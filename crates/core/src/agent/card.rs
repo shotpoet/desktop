@@ -32,7 +32,7 @@ fn strings_or_one<'de, D: Deserializer<'de>>(deserializer: D) -> Result<BTreeMap
 }
 
 /// 消息选用的技能：标识与当时的名称
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct SkillRef {
     #[serde(default)]
     pub key: String,
@@ -42,7 +42,7 @@ pub struct SkillRef {
 
 /// 文本类内容（`text`、`thought`、`event`）：`edit` 为画布上的编辑事件，不唤醒 Agent；用户消息的 `checkpoint` 为发出前画布快照的标识，
 /// 有它的消息可以回退或编辑后重发
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct TextContent {
     #[serde(default)]
     pub text: String,
@@ -63,7 +63,7 @@ pub struct TextContent {
 }
 
 /// 操作记录涉及的对象：`kind` 为 `script`、`asset`、`shot`、`plan`
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct OperationTarget {
     #[serde(default)]
     pub kind: String,
@@ -72,7 +72,7 @@ pub struct OperationTarget {
 }
 
 /// 操作记录：`targets` 为涉及的全部对象（`target` 为其中第一个），`delta` 为剧本改写前后的字数差
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct OperationContent {
     #[serde(default)]
     pub text: String,
@@ -85,13 +85,13 @@ pub struct OperationContent {
 }
 
 /// 选项上记着的偏好：它来自哪个项目
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct QuestionPreferred {
     #[serde(default)]
     pub project: String,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct QuestionOption {
     #[serde(default)]
     pub label: String,
@@ -99,7 +99,7 @@ pub struct QuestionOption {
     pub preferred: Option<QuestionPreferred>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct QuestionItem {
     #[serde(default)]
     pub key: String,
@@ -111,7 +111,7 @@ pub struct QuestionItem {
 
 /// 问答卡：`status` 为 `open`、`answered`、`skipped`，`stage` 为问题所属的阶段（`script`、`assets`、`storyboard`、`video`，早期的卡没有），
 /// `note` 为 Agent 提问时的说明
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct QuestionContent {
     #[serde(default)]
     pub key: String,
@@ -129,7 +129,7 @@ pub struct QuestionContent {
 
 /// 确认卡：`status` 为 `open`、`confirmed`、`declined`、`superseded`（Agent 再次请求确认时被新卡接替），连续生成卡另有 `running`；
 /// `target` 为 `script`、`outline` 或 `run`，连续生成卡（`run`）带 `nodes`、`versions`，开始后带 `run`（队列标识）与 `started`（发起的节点数）
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ConfirmationContent {
     #[serde(default)]
     pub key: String,
@@ -152,7 +152,7 @@ pub struct ConfirmationContent {
 }
 
 /// 结果组卡里一项的目标：资产或镜头
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct CardTarget {
     #[serde(default)]
     pub asset: Option<String>,
@@ -161,7 +161,7 @@ pub struct CardTarget {
 }
 
 /// 评审：`verdict` 为 `pass` 或 `fail`
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ResultReview {
     #[serde(default)]
     pub verdict: String,
@@ -170,7 +170,7 @@ pub struct ResultReview {
 }
 
 /// 结果组卡里的一项：`status` 为 `succeeded`、`failed`、`skipped`、`superseded`，`kind` 为计划项的类型（`image` 或 `video`）
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ResultCardItem {
     #[serde(default)]
     pub key: String,
@@ -193,7 +193,7 @@ pub struct ResultCardItem {
 }
 
 /// 结果组卡：`status` 为 `open`、`confirmed`、`superseded`、`changes`（用户随消息要求修改），`plan` 为所属计划卡的标识
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ResultsContent {
     #[serde(default)]
     pub key: String,
@@ -208,7 +208,7 @@ pub struct ResultsContent {
 }
 
 /// 待办项：`status` 为 `pending`、`in_progress`、`completed`
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct TodoItem {
     #[serde(default)]
     pub title: String,
@@ -217,7 +217,7 @@ pub struct TodoItem {
 }
 
 /// 待办卡：Agent 本轮工作的步骤，随进度在原卡上改写
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct TodoContent {
     #[serde(default, deserialize_with = "nullable")]
     pub items: Vec<TodoItem>,
@@ -280,7 +280,7 @@ pub struct RunMemberInput {
 }
 
 /// 队列的一个成员：`status` 为 `waiting`、`launching`、`launched`、`skipped`、`failed`，`reason` 为原因代码
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct CardRunMember {
     #[serde(default)]
     pub node: String,
@@ -299,7 +299,7 @@ pub struct CardRunMember {
 }
 
 /// 画布上的连续生成队列
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct CardRun {
     #[serde(default)]
     pub key: String,

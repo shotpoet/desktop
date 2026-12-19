@@ -1,7 +1,7 @@
 """桌面客户端的本机模拟站点：不请求线上站点，供界面联调与旧界面的参照渲染共用。
 用法：python3 scripts/mock_site.py（端口取 MOCK_PORT，默认 29021）；扩展数据放进 scripts/mock_plugins/*.py。
 """
-import json, sys, time, base64, hashlib, os, glob, importlib.util
+import json, re, sys, time, base64, hashlib, os, glob, importlib.util
 
 PORT = int(os.environ.get('MOCK_PORT', '29021'))
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -25,6 +25,14 @@ def plugin_reply(method, path, query, body):
             return result
     return None
 
+
+def plugin_after(method, path, query, body, result):
+    """插件可导出 after(method, path, query, body, state, result)，在基础处理的结果上补数据"""
+    for module in PLUGINS:
+        if hasattr(module, 'after'):
+            result = module.after(method, path, query, body, STATE, result)
+    return result
+
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
@@ -44,6 +52,11 @@ auth = {'challenge': None}
 class H(BaseHTTPRequestHandler):
     def log_message(self, fmt, *a): sys.stderr.write('MOCK ' + (fmt % a) + '\n')
     def js(self, code, body):
+        if code == 204:
+            self.send_response(204); self.end_headers(); return
+        req = getattr(self, '_req', None)
+        if req and code == 200:
+            code, body = plugin_after(req[0], req[1], req[2], None, (code, body))
         d = json.dumps(body).encode()
         self.send_response(code); self.send_header('Content-Type','application/json'); self.send_header('Content-Length',str(len(d))); self.end_headers(); self.wfile.write(d)
     def authed(self):
@@ -51,6 +64,7 @@ class H(BaseHTTPRequestHandler):
         self.js(401, {'message': 'unauthorized'}); return False
     def do_GET(self):
         u = urlparse(self.path); q = parse_qs(u.query)
+        self._req = ('GET', u.path, q)
         if u.path == '/desktop/authorize':
             auth['challenge'] = q['challenge'][0]
             sys.stderr.write(f"MOCK AUTHORIZE state={q['state'][0]}\n")
@@ -96,7 +110,9 @@ class H(BaseHTTPRequestHandler):
         if u.path in ('/api/features','/api/enhancement','/api/store','/api/analytics'): return self.js(200, {})
         self.js(404, {})
     def do_POST(self):
-        n = int(self.headers.get('Content-Length',0)); body = json.loads(self.rfile.read(n) or b'{}')
+        n = int(self.headers.get('Content-Length',0)); raw = self.rfile.read(n)
+        try: body = json.loads(raw or b'{}')
+        except Exception: body = {'text': ''.join(re.findall(rb'name="text"\r\n\r\n(.*?)\r\n--', raw, re.S) and [re.findall(rb'name="text"\r\n\r\n(.*?)\r\n--', raw, re.S)[0].decode()]) or '(附件)', 'multipart': True}
         if self.path == '/api/desktop/session':
             d = base64.urlsafe_b64encode(hashlib.sha256(body['verifier'].encode()).digest()).rstrip(b'=').decode()
             if body['code'] == 'good-code' and d == auth['challenge']:

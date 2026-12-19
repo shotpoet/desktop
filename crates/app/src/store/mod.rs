@@ -13,17 +13,11 @@ use crate::images::{self, Images};
 
 mod account;
 mod assets;
-mod chat;
+pub mod chat;
 mod editing;
 mod script;
 mod start;
 mod storyboard;
-
-/// 最近一页的消息数
-const PAGE: u32 = 50;
-
-/// 内容状态还会变化、需要按序号持续刷新的卡片种类
-const LIVE_KINDS: [&str; 5] = ["todo", "plan", "question", "confirmation", "results"];
 
 /// 本地任务：工作目录、认领循环与云端产物下载
 pub struct Local {
@@ -50,12 +44,23 @@ pub struct AppStore {
     epoch: u64,
     pub follow: bool,
     pub error: Option<String>,
+    pub chat: chat::ChatState,
 }
 
 /// 存储向视图发出的事件
 pub enum StoreEvent {
     /// 对话有新消息，开启跟随时视图滚到底部
     ScrollToBottom,
+    /// 向上翻页读到了更早的消息
+    OlderLoaded,
+    /// 发送失败，输入框据此放回内容
+    SendFailed(u64),
+    /// 回退后把被删的用户消息放回输入框
+    Restore(Box<shotpoet_core::agent::TextContent>),
+    /// 编辑重发完成
+    ReplaceDone,
+    /// 计划已变化，卡片上的本地勾选作废
+    PlanChanged,
 }
 
 impl EventEmitter<StoreEvent> for AppStore {}
@@ -79,6 +84,7 @@ impl AppStore {
             epoch: 0,
             follow: true,
             error: None,
+            chat: chat::ChatState::default(),
         };
 
         this.load_projects(cx);
@@ -89,6 +95,7 @@ impl AppStore {
     }
 
     pub fn fail(&mut self, error: &Error, cx: &mut Context<Self>) {
+        eprintln!("STORE ERROR {error}");
         self.error = Some(error.to_string());
         cx.notify();
     }
@@ -244,108 +251,6 @@ impl AppStore {
         .detach();
     }
 
-    pub fn create_session(&mut self, cx: &mut Context<Self>) {
-        let Some(project) = self.project.clone() else { return };
-        let client = self.client.clone();
-        let epoch = self.epoch;
-
-        cx.spawn(async move |this, cx| {
-            let result = shotpoet_core::spawn(async move { client.create_session(&project, "").await }).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.epoch != epoch {
-                    return;
-                }
-
-                match result {
-                    Ok(Ok(session)) => {
-                        let key = session.key.clone();
-                        this.sessions.insert(0, session);
-                        this.select_session(&key, cx);
-                    }
-                    Ok(Err(error)) => this.fail(&error, cx),
-                    Err(_) => {}
-                }
-            });
-        })
-        .detach();
-    }
-
-    pub fn select_session(&mut self, key: &str, cx: &mut Context<Self>) {
-        self.epoch += 1;
-        let epoch = self.epoch;
-        self.session = self.sessions.iter().find(|session| session.key == key).cloned();
-        self.messages.clear();
-        self.follow = true;
-        cx.notify();
-
-        self.fetch(epoch, 0, cx);
-    }
-
-    /// 读取消息并合并：`after` 为 0 时取最近一页，否则读取新消息与状态变化的卡片
-    pub fn fetch(&mut self, epoch: u64, after: i64, cx: &mut Context<Self>) {
-        let Some(session) = self.session.as_ref().map(|session| session.key.clone()) else { return };
-        let client = self.client.clone();
-        let watched: Vec<i64> = self.messages.iter().filter(|message| LIVE_KINDS.contains(&message.kind.as_str())).map(|message| message.seq).collect();
-        let limit = if after == 0 { PAGE } else { 0 };
-
-        cx.spawn(async move |this, cx| {
-            let result = shotpoet_core::spawn(async move { client.messages(&session, after, limit, &watched).await }).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.epoch != epoch {
-                    return;
-                }
-
-                match result {
-                    Ok(Ok(page)) => {
-                        let changed = !page.messages.is_empty();
-                        for message in page.messages {
-                            match this.messages.iter_mut().find(|item| item.seq == message.seq) {
-                                Some(item) => *item = message,
-                                None => this.messages.push(message),
-                            }
-                        }
-                        this.messages.sort_by_key(|message| message.seq);
-
-                        if let Some(entry) = this.sessions.iter_mut().find(|item| item.key == page.session.key) {
-                            *entry = page.session.clone();
-                        }
-                        this.session = Some(page.session);
-                        this.error = None;
-
-                        if changed && this.follow {
-                            cx.emit(StoreEvent::ScrollToBottom);
-                        }
-                        cx.notify();
-                    }
-                    Ok(Err(error)) => this.fail(&error, cx),
-                    Err(_) => {}
-                }
-            });
-        })
-        .detach();
-    }
-
-    /// 定时刷新当前对话：工作中每 1.5 秒一次，空闲时每 5 秒一次
-    pub fn poll(&mut self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| loop {
-            let busy = this.update(cx, |this, _| this.session.as_ref().is_some_and(Session::busy)).unwrap_or(false);
-            cx.background_executor().timer(Duration::from_millis(if busy { 1500 } else { 5000 })).await;
-
-            let alive = this.update(cx, |this, cx| {
-                if this.session.is_some() {
-                    let after = this.messages.last().map_or(0, |message| message.seq);
-                    let epoch = this.epoch;
-                    this.fetch(epoch, after, cx);
-                }
-                this.check_board(cx);
-            });
-            if alive.is_err() {
-                break;
-            }
-        })
-        .detach();
-    }
-
     /// 重算剪辑片段的素材信息，布局按它得出片段的时长
     pub fn rebuild_sources(&mut self) {
         self.sources.clear();
@@ -429,53 +334,6 @@ impl AppStore {
                     cx.notify();
                 }
             });
-        })
-        .detach();
-    }
-
-    /// 发送一条文字消息
-    pub fn send(&mut self, text: String, cx: &mut Context<Self>) {
-        let Some(session) = self.session.as_ref().map(|session| session.key.clone()) else { return };
-        let text = text.trim().to_owned();
-        if text.is_empty() {
-            return;
-        }
-
-        self.follow = true;
-
-        let client = self.client.clone();
-        let epoch = self.epoch;
-
-        cx.spawn(async move |this, cx| {
-            let result = shotpoet_core::spawn(async move { client.send_message(&session, &text).await }).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.epoch != epoch {
-                    return;
-                }
-
-                match result {
-                    Ok(Ok(message)) => {
-                        if !this.messages.iter().any(|item| item.seq == message.seq) {
-                            this.messages.push(message);
-                            this.messages.sort_by_key(|message| message.seq);
-                        }
-                        cx.emit(StoreEvent::ScrollToBottom);
-                        cx.notify();
-                    }
-                    Ok(Err(error)) => this.fail(&error, cx),
-                    Err(_) => {}
-                }
-            });
-        })
-        .detach();
-    }
-
-    pub fn stop(&mut self, cx: &mut Context<Self>) {
-        let Some(session) = self.session.as_ref().map(|session| session.key.clone()) else { return };
-        let client = self.client.clone();
-
-        cx.spawn(async move |_, _| {
-            let _ = shotpoet_core::spawn(async move { client.stop_session(&session).await }).await;
         })
         .detach();
     }
