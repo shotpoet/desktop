@@ -1,0 +1,283 @@
+{
+  "projects": {
+    "title": "畫布",
+    "new": "新增專案",
+    "empty": "還沒有專案",
+    "open": "開啟 {name}",
+    "options": "{name} 的選項",
+    "name": "專案名稱",
+    "rename": "重新命名",
+    "renameName": "重新命名 {name}",
+    "nodes": {
+      "other": "{count} 個節點"
+    },
+    "delete": "刪除專案",
+    "deleteText": "「{name}」及其畫布將被刪除。生成結果和上傳檔案仍保留在資源庫中。",
+    "loadFailed": "無法載入專案",
+    "createFailed": "無法新增專案",
+    "renameFailed": "無法重新命名專案",
+    "deleteFailed": "無法刪除專案"
+  },
+  "board": {
+    "loadFailed": "無法載入此專案"
+  },
+  "header": {
+    "mode": "排版方式",
+    "auto": "自動排版",
+    "free": "自由擺放",
+    "tool": "工具",
+    "select": "選取",
+    "hand": "抓手",
+    "group": "群組",
+    "groups": "群組列表",
+    "tidy": "整理",
+    "shortcuts": "快速鍵"
+  },
+  "toolbar": {
+    "position": "工具列位置",
+    "left": "左側",
+    "right": "右側",
+    "top": "頂部",
+    "bottom": "底部"
+  },
+  "hud": {
+    "zoomOut": "縮小",
+    "zoomIn": "放大",
+    "fitTree": "符合目前的樹",
+    "fitAll": "符合全部"
+  },
+  "node": {
+    "waiting": "等待輸入",
+    "newImage": "新增圖片",
+    "newVideo": "新增影片",
+    "textToImage": "文生圖",
+    "textToVideo": "文生影片",
+    "inputs": {
+      "other": "{count} 個輸入"
+    },
+    "chooseFailed": "無法切換輸出",
+    "deleteFailed": "無法從畫布移除"
+  },
+  "labels": {
+    "composition": "合成",
+    "variation": "變體",
+    "upload": "上傳",
+    "draft": "草稿"
+  },
+  "edges": {
+    "ref": "參考 {index}",
+    "start": "首幀",
+    "end": "尾幀",
+    "video": "影片",
+    "skipped": {
+      "other": "中間隱藏了 {count} 個節點"
+    },
+    "menu": {
+      "ref": "參考圖",
+      "start": "首幀",
+      "end": "尾幀",
+      "video": "參考影片",
+      "remove": "移除輸入"
+    },
+    "removed": {
+      "other": "已移除 {count} 個模型無法使用的輸入"
+    }
+  },
+  "plus": {
+    "continue": "繼續",
+    "newVersion": "新版本",
+    "newSource": "用其他來源新增版本"
+  },
+  "wire": {
+    "refused": "已生成的結果不能變更輸入，拖到空白處可新增節點",
+    "addInput": "新增輸入",
+    "loop": "這樣連接會形成循環",
+    "audio": "音訊不能作為輸入"
+  },
+  "paste": {
+    "unsupported": "請貼上圖片、影片或音訊檔案"
+  },
+  "mode": {
+    "freeTitle": "切換為自由擺放？",
+    "freeText": "節點保持目前位置，可以拖到任意位置。",
+    "freeOk": "切換",
+    "autoTitle": "切換為自動排版？",
+    "autoText": "手動擺放的位置將被捨棄，節點依來源關係排列。",
+    "autoOk": "切換並捨棄",
+    "failed": "無法切換排版方式"
+  },
+  "layout": {
+    "saveFailed": "無法儲存排版"
+  },
+  "tidy": {
+    "select": "請選取節點以整理它所在的樹"
+  },
+  "composer": {
+    "inputDraft": "請先生成作為輸入的節點",
+    "inputRunning": "等待作為輸入的節點生成完成",
+    "inputFailed": "作為輸入的節點生成失敗，請改連其他節點",
+    "showInput": "查看",
+    "placeholder": "描述你想生成的內容……",
+    "placeholderChange": "描述要修改的內容……",
+    "prompt": "提示詞",
+    "forkHint": "修改此提示詞會在旁邊新增一個版本",
+    "variation": "變體",
+    "continue": "繼續",
+    "edit": "編輯"
+  },
+  "draft": {
+    "createFailed": "無法新增草稿",
+    "saveFailed": "無法儲存草稿"
+  },
+  "groups": {
+    "title": "群組",
+    "showAll": "顯示全部",
+    "close": "隱藏面板",
+    "empty": "選取節點後按 {keys}。一個節點可以屬於多個群組。",
+    "ungrouped": "未分組",
+    "name": "群組名稱",
+    "only": "僅此",
+    "onlyName": "只顯示 {name}",
+    "hideName": "隱藏 {name}",
+    "showName": "顯示 {name}",
+    "onlyThis": "只看此群組",
+    "onlyUngrouped": "只看未分組的節點",
+    "showEverything": "顯示全部",
+    "hide": "隱藏",
+    "show": "顯示",
+    "rename": "重新命名……",
+    "delete": "刪除群組",
+    "needNode": "請選取已生成或已上傳的節點再建立群組",
+    "noneGrouped": "所選節點都不在群組中",
+    "createFailed": "無法新增群組",
+    "saveFailed": "無法更新群組",
+    "renameFailed": "無法重新命名群組",
+    "deleteFailed": "無法刪除群組"
+  },
+  "menu": {
+    "continue": "從此繼續",
+    "newVersion": "新版本",
+    "duplicate": "複製為草稿",
+    "animate": "生成影片",
+    "editMarks": "標註修改……",
+    "openDetail": "開啟詳情",
+    "openLibrary": "在資源庫中開啟",
+    "addToGroup": "加入群組……",
+    "addToGroupTitle": "加入群組",
+    "newGroup": "新增群組……",
+    "removeFrom": "從 {name} 移除",
+    "fitTree": "符合此樹",
+    "tidyTree": "整理此樹",
+    "delete": "刪除",
+    "removeFromCanvas": "從畫布移除",
+    "selected": {
+      "other": "已選取 {count} 個節點"
+    },
+    "continueWith": {
+      "other": "以 {count} 個輸入繼續"
+    },
+    "group": "群組",
+    "removeFromGroups": "移出群組",
+    "deleteSelected": "刪除所選",
+    "generate": "生成",
+    "discard": "捨棄草稿",
+    "newNode": "新增節點",
+    "newNodeHere": "在此新增節點",
+    "selectAll": "全選",
+    "fitAll": "符合全部",
+    "fitCurrentTree": "符合目前的樹",
+    "actualSize": "實際大小",
+    "tidyAll": "整理全部的樹",
+    "showAllGroups": "顯示全部群組",
+    "hidePanel": "隱藏群組面板",
+    "showPanel": "顯示群組面板",
+    "handTool": "抓手工具",
+    "selectTool": "選取工具",
+    "selectMembers": "選取成員（{count}）",
+    "addSelected": "加入所選的 {count} 個",
+    "removeSelected": "將所選移出群組",
+    "useAs": "用作",
+    "addFromLibrary": "從資源庫新增"
+  },
+  "remove": {
+    "title": {
+      "other": "從畫布移除 {count} 個節點？"
+    },
+    "text": {
+      "other": "{count} 個節點將從畫布移除。生成結果和上傳檔案仍保留在資源庫中。"
+    },
+    "textWithSteps": "{count} 個節點及其後續步驟將從畫布移除。生成結果和上傳檔案仍保留在資源庫中。",
+    "ok": "移除"
+  },
+  "find": {
+    "title": "尋找節點",
+    "placeholder": "依標題、提示詞或標籤搜尋",
+    "empty": "沒有符合的節點"
+  },
+  "shortcuts": {
+    "title": "鍵盤快速鍵",
+    "close": "關閉",
+    "or": "或",
+    "create": "創作",
+    "select": "選取",
+    "groups": "群組",
+    "canvas": "畫布",
+    "general": "通用",
+    "continue": "從節點繼續",
+    "newVersion": "新版本",
+    "generate": "生成草稿",
+    "duplicate": "複製為草稿",
+    "link": "將所選連接到新節點",
+    "paste": "貼上檔案為節點",
+    "newNode": "新增節點",
+    "marquee": "框選",
+    "addToSelection": "加入選取",
+    "selectAll": "全選",
+    "find": "尋找節點",
+    "moveAlongTree": "沿樹移動",
+    "deselect": "取消選取",
+    "delete": "刪除所選",
+    "group": "將所選組成群組",
+    "ungroup": "移出群組",
+    "selectTool": "選取工具",
+    "handTool": "抓手工具",
+    "pan": "平移",
+    "panWheel": "滾輪平移",
+    "zoom": "縮放",
+    "fitAll": "符合全部",
+    "fitTree": "符合目前的樹",
+    "actualSize": "實際大小",
+    "contextMenu": "右鍵選單",
+    "thisPanel": "此面板",
+    "doubleClickCanvas": "按兩下畫布",
+    "dragCanvas": "拖曳畫布",
+    "click": "按一下",
+    "drag": "拖曳",
+    "middleDrag": "中鍵拖曳",
+    "scroll": "捲動",
+    "pinch": "雙指縮放",
+    "rightClick": "按右鍵",
+    "space": "空白鍵",
+    "freeLayout": "自由擺放",
+    "autoLayout": "自動排版",
+    "noUndo": "畫布不支援復原",
+    "noRedo": "畫布不支援重做"
+  },
+  "mention": {
+    "thisCanvas": "此畫布",
+    "search": {
+      "other": "搜尋 {amount} 個節點"
+    },
+    "none": "沒有符合的節點"
+  },
+  "addTo": {
+    "title": "加入畫布",
+    "newProject": "新增專案……",
+    "loading": "載入中……",
+    "loadFailed": "載入失敗，請重試",
+    "failed": "無法加入畫布"
+  },
+  "added": "已加入 {name}",
+  "alreadyAdded": "已在 {name} 中",
+  "alreadyHere": "已在此畫布中"
+}

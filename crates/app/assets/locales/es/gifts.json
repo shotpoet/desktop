@@ -1,0 +1,35 @@
+{
+  "title": "Tarjetas regalo",
+  "purchase": "Comprar",
+  "tabs": {
+    "redeem": "Canjear",
+    "buy": "Regalar",
+    "cards": "Mis tarjetas"
+  },
+  "code": "Código de la tarjeta regalo",
+  "redeemHint": "El total de créditos se añade a tu cuenta una sola vez.",
+  "redeem": "Canjear tarjeta regalo",
+  "redeeming": "Canjeando…",
+  "buyHint": "Después del pago, copia el código de la tarjeta regalo en Mis tarjetas y dáselo a quien vaya a recibirlo. La validez de los créditos empieza al canjear la tarjeta.",
+  "buy": "Comprar tarjeta regalo",
+  "loading": "Cargando…",
+  "empty": "Aún no has comprado tarjetas regalo",
+  "status": {
+    "canceled": "Cancelada",
+    "redeemed": "Canjeada",
+    "expired": "Caducada",
+    "ready": "Lista para compartir"
+  },
+  "validity": {
+    "one": "Créditos válidos durante {count} día desde el canje",
+    "other": "Créditos válidos durante {count} días desde el canje"
+  },
+  "noExpiry": "Los créditos no caducan",
+  "copyCode": "Copiar código",
+  "codeCopied": "Código de la tarjeta regalo copiado",
+  "tryAgain": "Volver a intentarlo",
+  "errors": {
+    "load": "No se pudieron cargar las tarjetas regalo",
+    "redeem": "No se pudo canjear la tarjeta regalo"
+  }
+}

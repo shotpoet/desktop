@@ -1,0 +1,40 @@
+{
+  "main": "メイン",
+  "explore": "探索",
+  "create": "作成",
+  "library": "ライブラリ",
+  "agent": "エージェント",
+  "canvas": "キャンバス",
+  "beta": "beta",
+  "buyCredits": "クレジットを購入",
+  "buyCreditsDiscount": "クレジットを購入（{discount}% オフ）",
+  "save": "{discount}% オフ",
+  "signIn": "ログイン",
+  "referral": "招待",
+  "menu": "メニュー",
+  "accountLabel": {
+    "other": "アカウント、{amount} クレジット"
+  },
+  "credit": "クレジット",
+  "buyCredit": "クレジットを購入",
+  "manageAccount": "アカウント管理",
+  "folder": "ローカルフォルダ",
+  "channels": "自分のチャネル",
+  "adminConsole": "管理コンソール",
+  "logOut": "ログアウト",
+  "themes": {
+    "light": "ライト",
+    "dark": "ダーク",
+    "system": "システム"
+  },
+  "support": {
+    "title": "サポート",
+    "help": "ヘルプ",
+    "whatsNew": "アップデート情報",
+    "feedback": "フィードバック",
+    "socials": "SNS",
+    "followX": "X でフォロー",
+    "terms": "利用規約",
+    "privacy": "プライバシーポリシー"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "title": "アップデート情報",
+  "subtitle": "ShotPoet の新機能、改善、修正。",
+  "tags": {
+    "new": "新機能",
+    "improved": "改善",
+    "fixed": "修正"
+  },
+  "empty": "まだ更新はありません",
+  "loadFailed": "更新を読み込めませんでした"
+}

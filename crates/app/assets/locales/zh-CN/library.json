@@ -1,0 +1,115 @@
+{
+  "title": "资源库",
+  "sourceLabel": "资源库分区",
+  "sources": {
+    "generated": "已生成",
+    "uploaded": "已上传",
+    "favorites": "收藏",
+    "collections": "合集"
+  },
+  "search": "搜索资源库",
+  "createNew": "新建",
+  "uploadFiles": "上传文件",
+  "closeCollection": "关闭合集「{name}」",
+  "fit": {
+    "full": "显示完整图片",
+    "fill": "填满缩略图"
+  },
+  "thumbnailSize": "缩略图大小",
+  "uploading": {
+    "other": "正在上传文件（{done}/{count}）"
+  },
+  "loadFailed": "无法加载上传的文件与合集。重试",
+  "empty": {
+    "search": "没有找到「{query}」的结果",
+    "uploaded": "还没有上传文件",
+    "favorites": "还没有收藏",
+    "collection": "此合集中没有内容",
+    "filters": "没有符合筛选条件的内容"
+  },
+  "removeFavorite": "取消收藏",
+  "favoriteFailed": "无法更新收藏",
+  "saveFailed": "保存失败，请重试",
+  "removeFromCollection": "移出合集",
+  "removeFailed": "移出合集失败",
+  "export": {
+    "tooLarge": "导出内容超过 4 GB",
+    "done": {
+      "other": "已导出 {count} 项"
+    },
+    "failed": "导出失败"
+  },
+  "deleted": {
+    "other": "已删除 {count} 项"
+  },
+  "upload": {
+    "done": {
+      "other": "已上传 {count} 个文件"
+    },
+    "failed": "上传失败",
+    "failedFile": "{name}：{reason}"
+  },
+  "tile": {
+    "uploading": "正在上传 {name}",
+    "select": "选择"
+  },
+  "filters": {
+    "trigger": "筛选",
+    "clear": "清除筛选",
+    "mediaType": "媒体类型",
+    "separator": "、"
+  },
+  "sort": {
+    "trigger": "排序",
+    "order": "排序方式",
+    "newest": "从新到旧",
+    "oldest": "从旧到新"
+  },
+  "date": {
+    "trigger": "日期",
+    "range": "日期范围",
+    "start": "开始日期",
+    "end": "结束日期",
+    "clearStart": "清除开始日期",
+    "clearEnd": "清除结束日期",
+    "all": "全部",
+    "pastWeek": "最近一周",
+    "pastMonth": "最近一个月",
+    "past3Months": "最近 3 个月",
+    "previousMonth": "上个月",
+    "nextMonth": "下个月"
+  },
+  "collections": {
+    "new": "新建合集",
+    "untitled": "未命名",
+    "open": "打开「{name}」",
+    "name": "合集名称",
+    "updated": "更新于 {date}",
+    "options": "「{name}」的选项",
+    "rename": "重命名",
+    "delete": "删除合集",
+    "add": "添加到合集",
+    "button": "合集",
+    "added": "已添加到合集",
+    "removed": "已移出合集",
+    "loading": "加载中……",
+    "loadFailed": "加载失败，重试",
+    "create": "新建合集",
+    "createFailed": "无法新建合集",
+    "deleteFailed": "无法删除合集",
+    "renameFailed": "无法重命名合集",
+    "saveFailed": "无法保存合集"
+  },
+  "selection": {
+    "label": "已选内容",
+    "clear": "取消选择",
+    "count": {
+      "other": "已选 {n} 项"
+    },
+    "export": "导出",
+    "moreActions": "更多操作"
+  },
+  "preview": {
+    "uploaded": "上传时间"
+  }
+}

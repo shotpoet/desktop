@@ -1,0 +1,24 @@
+{
+  "noResults": "没有找到「{query}」的结果",
+  "rerun": "重新生成",
+  "downloadAll": "全部下载",
+  "draft": "样片",
+  "finalize": "补全为 1080p",
+  "promptCopied": "已复制提示词",
+  "collapsePrompt": "收起提示词",
+  "expandPrompt": "展开提示词",
+  "generateFailed": "生成失败，请稍后再试",
+  "deleteFailed": "删除失败",
+  "failureDetails": "失败原因",
+  "failedNotice": "生成失败：{reason}",
+  "view": {
+    "masonry": "瀑布流",
+    "list": "列表",
+    "small": "小",
+    "medium": "中",
+    "large": "大",
+    "sound": "悬停时播放声音",
+    "info": "显示卡片信息",
+    "prompts": "悬停时显示提示词"
+  }
+}

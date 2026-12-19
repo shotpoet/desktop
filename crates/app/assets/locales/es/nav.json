@@ -1,0 +1,41 @@
+{
+  "main": "Principal",
+  "explore": "Explorar",
+  "create": "Crear",
+  "library": "Biblioteca",
+  "agent": "Agente",
+  "canvas": "Lienzo",
+  "beta": "beta",
+  "buyCredits": "Comprar créditos",
+  "buyCreditsDiscount": "Comprar créditos, {discount}% de descuento",
+  "save": "-{discount}%",
+  "signIn": "Entrar",
+  "referral": "Invitaciones",
+  "menu": "Menú",
+  "accountLabel": {
+    "one": "Cuenta, {amount} crédito",
+    "other": "Cuenta, {amount} créditos"
+  },
+  "credit": "Créditos",
+  "buyCredit": "Comprar créditos",
+  "manageAccount": "Gestionar cuenta",
+  "folder": "Carpeta local",
+  "channels": "Tus canales",
+  "adminConsole": "Consola de administración",
+  "logOut": "Cerrar sesión",
+  "themes": {
+    "light": "Claro",
+    "dark": "Oscuro",
+    "system": "Sistema"
+  },
+  "support": {
+    "title": "Soporte",
+    "help": "Ayuda",
+    "whatsNew": "Novedades",
+    "feedback": "Enviar comentarios",
+    "socials": "Redes sociales",
+    "followX": "Síguenos en X",
+    "terms": "Términos de uso",
+    "privacy": "Política de privacidad"
+  }
+}

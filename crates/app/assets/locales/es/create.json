@@ -1,0 +1,24 @@
+{
+  "noResults": "No hay resultados para «{query}»",
+  "rerun": "Regenerar",
+  "downloadAll": "Descargar todo",
+  "draft": "Borrador",
+  "finalize": "Finalizar en 1080p",
+  "promptCopied": "Prompt copiado",
+  "collapsePrompt": "Contraer prompt",
+  "expandPrompt": "Expandir prompt",
+  "generateFailed": "No se pudo generar. Inténtalo más tarde",
+  "deleteFailed": "No se pudo eliminar",
+  "failureDetails": "Detalles del error",
+  "failedNotice": "La generación falló: {reason}",
+  "view": {
+    "masonry": "Mosaico",
+    "list": "Lista",
+    "small": "Pequeño",
+    "medium": "Mediano",
+    "large": "Grande",
+    "sound": "Sonido al pasar el cursor",
+    "info": "Mostrar información",
+    "prompts": "Prompt al pasar el cursor"
+  }
+}

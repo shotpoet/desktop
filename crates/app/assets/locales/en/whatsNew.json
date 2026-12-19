@@ -1,0 +1,11 @@
+{
+  "title": "What's New",
+  "subtitle": "New features, improvements and fixes in ShotPoet.",
+  "tags": {
+    "new": "New",
+    "improved": "Improved",
+    "fixed": "Fixed"
+  },
+  "empty": "No updates yet",
+  "loadFailed": "Couldn't load updates"
+}

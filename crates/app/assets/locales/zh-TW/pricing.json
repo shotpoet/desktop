@@ -1,0 +1,114 @@
+{
+  "title": "選擇你的{plan}",
+  "titlePlan": "方案",
+  "subtitle": "一次購買點數，所有模型通用。",
+  "logIn": "登入",
+  "promotion": "優惠活動",
+  "countdown": {
+    "label": "剩餘時間",
+    "days": "天",
+    "hours": "時",
+    "minutes": "分",
+    "seconds": "秒"
+  },
+  "plans": {
+    "upgrade": "升級",
+    "coming": "即將推出",
+    "packs": "點數包"
+  },
+  "packs": {
+    "empty": "目前沒有可購買的點數包",
+    "images": {
+      "other": "約可生成 {amount} 張 {resolution} 圖片（{model}）"
+    },
+    "validity": {
+      "other": "{count} 天內有效"
+    },
+    "noExpiry": "永不過期",
+    "everyModel": "全部模型可用，可商用",
+    "twoModels": "{first} 和 {second}",
+    "moreModels": "{model} 及其他 {count} 個模型",
+    "getCredits": "取得點數"
+  },
+  "custom": {
+    "title": "購買更多點數，繼續創作",
+    "balance": "目前餘額",
+    "validity": {
+      "other": "購買的點數自儲值日起 {count} 天後到期"
+    },
+    "noExpiry": "購買的點數永不過期",
+    "purchase": "購買"
+  },
+  "rates": {
+    "title": "模型價格",
+    "free": "免費",
+    "limited": "額度有限",
+    "packs": "點數包",
+    "everyModel": "全部模型",
+    "creditsPerImage": {
+      "other": "{amount} 點數/張"
+    },
+    "creditsPerSecond": {
+      "other": "{amount} 點數/秒"
+    },
+    "imagesPerDay": {
+      "other": "{amount} 張/天"
+    },
+    "secondsPerDay": "{amount} 秒/天",
+    "pricePerImage": "~${price}/張",
+    "pricePerSecond": "~${price}/秒",
+    "frames": "首尾幀",
+    "videoRef": "參考影片",
+    "imageRef": "單張參考圖",
+    "multiRef": "多張參考圖",
+    "videoSeconds": "部分模型的參考影片也按秒計費，單價與輸出影片相同。",
+    "viewMore": "查看更多",
+    "disclaimer": "ShotPoet 為獨立產品，與這些模型的提供者並無關聯。模型名稱為其各自所有者的商標。"
+  },
+  "faq": {
+    "title": "常見問題",
+    "more": "查看更多常見問題",
+    "charging": {
+      "question": "點數如何扣除？",
+      "answer": "點數會在開始生成時扣除，依所選的模型、解析度與品質計算，單價請見模型價格。"
+    },
+    "failed": {
+      "question": "生成失敗會怎樣？",
+      "answer": "失敗結果的點數會自動退還至餘額，失敗的結果會顯示原因。"
+    },
+    "models": {
+      "question": "點數可以用於哪些模型？",
+      "answer": "購買的點數（含點數包贈送的點數）適用於模型價格中列出的所有模型。免費點數（如每日登入獎勵和邀請獎勵）只能用於模型選單中帶「免費點數」標籤的模型。每個模型依解析度定價，提供品質等級的模型另依品質定價。"
+    },
+    "deleted": {
+      "question": "刪除結果會退還點數嗎？",
+      "answer": "不會。在創作或資源庫中刪除結果後，結果不再顯示，已使用的點數不會退還。"
+    },
+    "added": {
+      "question": "購買的點數何時入帳？",
+      "answer": "付款確認後立即入帳，新的餘額會顯示在側邊欄。"
+    },
+    "bonus": {
+      "question": "什麼是贈送點數？",
+      "answer": "較大的點數包會在基本點數之外額外贈送點數。贈送點數隨點數包一起入帳，使用方式相同，效期也與點數包一致。"
+    },
+    "gifts": {
+      "question": "禮品卡如何使用？",
+      "answer": "開啟禮品卡，即可購買點數作為禮物，或輸入兌換碼兌換。付款後，請在我的禮品卡中複製兌換碼並交給收禮人。每個兌換碼只能兌換一次，點數效期從兌換時開始計算。"
+    },
+    "expiry": {
+      "question": "點數會過期嗎？",
+      "answer": "點數包或自訂購買的點數在標示的效期內有效，自付款時起算。使用時會先扣每日登入點數，再扣最早到期的點數。沒有效期的點數包與免費點數（如每日登入獎勵與邀請獎勵）只要帳戶存在，就會一直保留在餘額中。"
+    },
+    "refund": {
+      "question": "點數包可以退款嗎？",
+      "answer": "付款後 7 天內，若該筆購買的點數皆未使用，即可申請全額退款。詳情請參閱{link}。"
+    }
+  },
+  "footer": {
+    "label": "頁尾",
+    "terms": "服務條款",
+    "acceptableUse": "可接受使用政策",
+    "refunds": "退款政策"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "title": "Novedades",
+  "subtitle": "Nuevas funciones, mejoras y correcciones de ShotPoet.",
+  "tags": {
+    "new": "Nuevo",
+    "improved": "Mejorado",
+    "fixed": "Corregido"
+  },
+  "empty": "Aún no hay novedades",
+  "loadFailed": "No se pudieron cargar las novedades"
+}

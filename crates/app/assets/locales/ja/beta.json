@@ -1,0 +1,10 @@
+{
+  "joining": "ベータに参加しています…",
+  "joined": "{name} に参加しました",
+  "invalidTitle": "この招待リンクは無効です",
+  "invalid": "新しい招待リンクを依頼するか、Create に戻ってください。",
+  "failedTitle": "参加できませんでした",
+  "failed": "問題が発生しました。しばらくしてからもう一度お試しください。",
+  "retry": "もう一度試す",
+  "goCreate": "Create へ"
+}

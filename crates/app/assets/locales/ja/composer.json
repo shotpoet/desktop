@@ -1,0 +1,156 @@
+{
+  "placeholder": {
+    "image": "生成したい画像を説明してください…",
+    "video": "生成したい動画を説明してください…"
+  },
+  "generate": "生成",
+  "notEnoughCredits": "クレジット不足",
+  "freeCreditsUnavailable": "無料クレジットはこのモデルでは使えません",
+  "freeCreditsTier": "無料クレジットはこの解像度または品質では使えません",
+  "expand": "展開",
+  "enlarge": "入力欄を広げる",
+  "shrink": "入力欄を元に戻す",
+  "undo": "元に戻す",
+  "undoEnhancement": "補正を元に戻す",
+  "exitEditing": "編集を終了",
+  "scrollToBottom": "最新へ移動",
+  "addReference": "参照を追加",
+  "removeReference": "参照画像を削除",
+  "removeReferenceVideo": "参照動画を削除",
+  "removeReferenceAudio": "参照音声を削除",
+  "referenceAudio": "参照音声 {index}",
+  "seconds": "{seconds}秒",
+  "on": "オン",
+  "off": "オフ",
+  "options": {
+    "title": "生成オプション",
+    "button": "オプション"
+  },
+  "models": "モデル",
+  "searchModels": "モデルを検索",
+  "noModels": "モデルが見つかりません",
+  "subscription": "サブスクリプション",
+  "newTag": "NEW",
+  "from": {
+    "other": "{price} クレジットから"
+  },
+  "fromPerSecond": {
+    "other": "1 秒あたり {price} クレジットから"
+  },
+  "perSecond": "{price}/秒",
+  "tags": {
+    "imageRef": "参照画像",
+    "videoRef": "参照動画",
+    "audioRef": "参照音声",
+    "freeCredits": "無料クレジット"
+  },
+  "quality": {
+    "low": "低",
+    "medium": "中",
+    "high": "高",
+    "xhigh": "超高",
+    "max": "最高",
+    "xhighShort": "超高",
+    "maxShort": "最高"
+  },
+  "frames": {
+    "button": "フレーム",
+    "title": "開始フレームと終了フレーム",
+    "start": "開始",
+    "end": "終了",
+    "addStart": "開始フレームを追加",
+    "addEnd": "終了フレームを追加",
+    "removeStart": "開始フレームを削除",
+    "removeEnd": "終了フレームを削除",
+    "swap": "フレームを入れ替え",
+    "missingStart": "開始フレームを追加してください",
+    "firstImageKept": "最初の画像のみを開始フレームとして残しました",
+    "videosRemoved": "開始・終了フレームでは参照動画を使えないため削除しました",
+    "audiosRemoved": "開始・終了フレームでは参照音声を使えないため削除しました"
+  },
+  "draft": {
+    "title": "下書きプレビュー",
+    "hint": "480p で生成します。7 日以内に 1080p で仕上げられます。",
+    "tag": "下書き"
+  },
+  "background": {
+    "title": "背景",
+    "opaque": "不透明",
+    "transparent": "透明"
+  },
+  "references": {
+    "unavailable": "このモデルは現在の入力では使用できません",
+    "unsupported": "このモデルは参照画像に対応していません",
+    "min": {
+      "other": "参照画像を {count} 枚以上追加してください"
+    },
+    "max": {
+      "other": "参照画像は {count} 枚まで追加できます"
+    },
+    "maxVideos": {
+      "other": "参照動画は {count} 本まで追加できます"
+    },
+    "maxAudios": {
+      "other": "参照音声は {count} 件まで追加できます"
+    }
+  },
+  "files": {
+    "mediaFormats": "PNG、JPEG、WebP の画像、または MP4、WebM、MOV の動画を追加してください",
+    "mediaAudioFormats": "PNG、JPEG、WebP の画像、MP4、WebM、MOV の動画、または MP3、WAV の音声を追加してください",
+    "imageFormats": "PNG、JPEG、WebP の画像を追加してください",
+    "imageTooLarge": "参照画像は {size} MB 未満にしてください",
+    "frameFormat": "PNG、JPEG、WebP の画像を追加してください",
+    "videosWithFrames": "開始・終了フレームと参照動画は同時に使えません",
+    "videosUnsupported": "このモデルは参照動画に対応していません",
+    "videoFormats": "MP4、WebM、MOV の動画を追加してください",
+    "videoTooLarge": "参照動画は {size} MB 未満にしてください",
+    "videosRemoved": "このモデルは参照動画に対応していないため削除しました",
+    "audiosWithFrames": "開始・終了フレームと参照音声は同時に使えません",
+    "audiosUnsupported": "このモデルは参照音声に対応していません",
+    "audioTooLarge": "参照音声は {size} MB 未満にしてください",
+    "audiosRemoved": "このモデルは参照音声に対応していないため削除しました",
+    "uploadTooLarge": "アップロードするファイルは合計 {size} MB 未満にしてください"
+  },
+  "enhance": {
+    "title": "AI 補正",
+    "button": "補正",
+    "prompt": "プロンプトを補正",
+    "hint": "プロンプトをより詳しく書き直します。結果は編集することも、元に戻すこともできます。",
+    "running": "補正中…",
+    "failed": "補正できませんでした。しばらくしてからもう一度お試しください"
+  },
+  "library": {
+    "upload": "デバイスからアップロード",
+    "empty": "ライブラリに画像がありません"
+  },
+  "mention": {
+    "title": "参照画像",
+    "empty": "参照画像がありません",
+    "upload": "画像をアップロード",
+    "uploadVideo": "動画をアップロード",
+    "uploadMedia": "画像または動画をアップロード",
+    "library": "ライブラリ",
+    "image": "画像{index}",
+    "video": "動画{index}",
+    "added": "追加済み",
+    "images": "画像",
+    "videos": "動画",
+    "tooLarge": "{size} MB 超",
+    "search": "ライブラリを検索",
+    "searchImages": {
+      "other": "{amount} 件の画像を検索"
+    },
+    "searchVideos": {
+      "other": "{amount} 件の動画を検索"
+    },
+    "all": "すべて表示",
+    "noImages": "一致する画像はありません",
+    "noVideos": "一致する動画はありません",
+    "replace": "{name} を差し替え",
+    "enlarge": "拡大表示"
+  },
+  "slot": {
+    "next": "次の空欄",
+    "reset": "リセット"
+  }
+}

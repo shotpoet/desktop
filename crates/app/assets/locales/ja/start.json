@@ -1,0 +1,25 @@
+{
+  "title": {
+    "lead": "プロンプトで",
+    "accent": "画像を生成",
+    "accentVideo": "動画を生成"
+  },
+  "subtitle": "プロンプトひとつで始められます",
+  "usePrompt": "このプロンプトを使用",
+  "templates": {
+    "coverDesign": "カバーデザイン",
+    "storyboard": "絵コンテ",
+    "chineseStyle": "中華風",
+    "animeCharacter": "アニメキャラクター",
+    "filmTitleCard": "映画タイトル",
+    "movieKeyArt": "映画キービジュアル",
+    "faceOff": "緊迫の対峙",
+    "summerSelfie": "夏の自撮り",
+    "animation3d": "3D アニメーション",
+    "brandMascot": "ブランドマスコット",
+    "feltToyScene": "フェルトの情景",
+    "epicLandscape": "壮大な風景",
+    "sciFiPortrait": "SF ポートレート",
+    "snowscape": "雪景色"
+  }
+}

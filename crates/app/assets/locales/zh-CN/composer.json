@@ -1,0 +1,156 @@
+{
+  "placeholder": {
+    "image": "描述你想生成的图片……",
+    "video": "描述你想生成的视频……"
+  },
+  "generate": "生成",
+  "notEnoughCredits": "积分不足",
+  "freeCreditsUnavailable": "免费积分不能用于此模型",
+  "freeCreditsTier": "免费积分不能用于此分辨率或质量",
+  "expand": "展开",
+  "enlarge": "放大输入框",
+  "shrink": "还原输入框",
+  "undo": "撤销",
+  "undoEnhancement": "撤销优化",
+  "exitEditing": "退出编辑",
+  "scrollToBottom": "回到底部",
+  "addReference": "添加参考",
+  "removeReference": "移除参考图",
+  "removeReferenceVideo": "移除参考视频",
+  "removeReferenceAudio": "移除参考音频",
+  "referenceAudio": "参考音频 {index}",
+  "seconds": "{seconds} 秒",
+  "on": "开",
+  "off": "关",
+  "options": {
+    "title": "生成选项",
+    "button": "选项"
+  },
+  "models": "模型",
+  "searchModels": "搜索模型",
+  "noModels": "没有找到模型",
+  "subscription": "订阅",
+  "newTag": "新",
+  "from": {
+    "other": "{price} 积分起"
+  },
+  "fromPerSecond": {
+    "other": "每秒 {price} 积分起"
+  },
+  "perSecond": "{price}/秒",
+  "tags": {
+    "imageRef": "参考图",
+    "videoRef": "参考视频",
+    "audioRef": "参考音频",
+    "freeCredits": "免费积分"
+  },
+  "quality": {
+    "low": "低",
+    "medium": "中",
+    "high": "高",
+    "xhigh": "超高",
+    "max": "最高",
+    "xhighShort": "超高",
+    "maxShort": "最高"
+  },
+  "frames": {
+    "button": "首尾帧",
+    "title": "首帧与尾帧",
+    "start": "首帧",
+    "end": "尾帧",
+    "addStart": "添加首帧",
+    "addEnd": "添加尾帧",
+    "removeStart": "移除首帧",
+    "removeEnd": "移除尾帧",
+    "swap": "互换首尾帧",
+    "missingStart": "请添加首帧",
+    "firstImageKept": "仅保留第一张图片作为首帧",
+    "videosRemoved": "使用首尾帧时不能带参考视频，已移除",
+    "audiosRemoved": "使用首尾帧时不能带参考音频，已移除"
+  },
+  "draft": {
+    "title": "样片预览",
+    "hint": "以 480p 生成，7 天内可补全为 1080p。",
+    "tag": "样片"
+  },
+  "background": {
+    "title": "背景",
+    "opaque": "不透明",
+    "transparent": "透明"
+  },
+  "references": {
+    "unavailable": "该模型不支持当前的输入",
+    "unsupported": "该模型不支持参考图",
+    "min": {
+      "other": "至少添加 {count} 张参考图"
+    },
+    "max": {
+      "other": "最多添加 {count} 张参考图"
+    },
+    "maxVideos": {
+      "other": "最多添加 {count} 个参考视频"
+    },
+    "maxAudios": {
+      "other": "最多添加 {count} 段参考音频"
+    }
+  },
+  "files": {
+    "mediaFormats": "仅支持 PNG、JPEG、WebP 图片或 MP4、WebM、MOV 视频",
+    "mediaAudioFormats": "仅支持 PNG、JPEG、WebP 图片，MP4、WebM、MOV 视频或 MP3、WAV 音频",
+    "imageFormats": "仅支持 PNG、JPEG、WebP 图片",
+    "imageTooLarge": "参考图须小于 {size} MB",
+    "frameFormat": "仅支持 PNG、JPEG、WebP 图片",
+    "videosWithFrames": "使用首尾帧时不能添加参考视频",
+    "videosUnsupported": "该模型不支持参考视频",
+    "videoFormats": "仅支持 MP4、WebM、MOV 视频",
+    "videoTooLarge": "参考视频须小于 {size} MB",
+    "videosRemoved": "该模型不支持参考视频，已移除",
+    "audiosWithFrames": "使用首尾帧时不能添加参考音频",
+    "audiosUnsupported": "该模型不支持参考音频",
+    "audioTooLarge": "参考音频须小于 {size} MB",
+    "audiosRemoved": "该模型不支持参考音频，已移除",
+    "uploadTooLarge": "上传的文件合计须小于 {size} MB"
+  },
+  "enhance": {
+    "title": "AI 优化",
+    "button": "优化",
+    "prompt": "优化提示词",
+    "hint": "把提示词扩写得更完整，结果可以继续编辑或撤销。",
+    "running": "优化中…",
+    "failed": "优化失败，请稍后再试"
+  },
+  "library": {
+    "upload": "从本地上传",
+    "empty": "资源库中还没有图片"
+  },
+  "mention": {
+    "title": "参考图",
+    "empty": "还没有参考图",
+    "upload": "上传图片",
+    "uploadVideo": "上传视频",
+    "uploadMedia": "上传图片或视频",
+    "library": "资源库",
+    "image": "图{index}",
+    "video": "视频{index}",
+    "added": "已添加",
+    "images": "图片",
+    "videos": "视频",
+    "tooLarge": "超过 {size} MB",
+    "search": "搜索资源库",
+    "searchImages": {
+      "other": "搜索 {amount} 张图片"
+    },
+    "searchVideos": {
+      "other": "搜索 {amount} 个视频"
+    },
+    "all": "查看全部",
+    "noImages": "没有匹配的图片",
+    "noVideos": "没有匹配的视频",
+    "replace": "替换 {name}",
+    "enlarge": "查看大图"
+  },
+  "slot": {
+    "next": "下一个填空",
+    "reset": "恢复"
+  }
+}

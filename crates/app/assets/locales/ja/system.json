@@ -1,0 +1,44 @@
+{
+  "creditAmount": {
+    "other": "{amount} クレジット"
+  },
+  "creditsAdded": {
+    "other": "{amount} クレジットを追加しました"
+  },
+  "freeCreditsAdded": {
+    "other": "無料クレジットを {amount} 追加しました。「無料クレジット」タグのあるモデルで使えます"
+  },
+  "dailyBonus": {
+    "other": "デイリーボーナス {amount} クレジットを追加しました。「無料クレジット」タグのあるモデルで使えます"
+  },
+  "signupBonus": {
+    "other": "新規登録ボーナス {amount} クレジットを追加しました。「無料クレジット」タグのあるモデルで使えます"
+  },
+  "generation": {
+    "paused": "生成を一時停止しています",
+    "unavailable": "現在生成を利用できません"
+  },
+  "checkout": {
+    "unavailable": "決済はまだご利用いただけません",
+    "failed": "決済に失敗しました",
+    "chooseMethod": "支払い方法を選択",
+    "methods": {
+      "alipay": "Alipay",
+      "wechat_pay": "WeChat Pay（香港ドル）",
+      "card": "カード（銀聯を含む）",
+      "other": "その他の支払い方法"
+    }
+  },
+  "payment": {
+    "canceled": "支払いをキャンセルしました",
+    "processing": "支払いはまだ処理中です",
+    "giftReady": "ギフトカードを共有できます"
+  },
+  "analyticsConsent": {
+    "title": "アクセス解析 Cookie",
+    "text": "Google Analytics は Cookie を使用して、アクセス、操作、購入を測定します。",
+    "privacy": "プライバシーポリシー",
+    "reject": "拒否",
+    "accept": "許可"
+  }
+}

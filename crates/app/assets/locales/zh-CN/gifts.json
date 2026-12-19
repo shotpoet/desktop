@@ -1,0 +1,34 @@
+{
+  "title": "礼品卡",
+  "purchase": "购买",
+  "tabs": {
+    "redeem": "兑换",
+    "buy": "购买礼品卡",
+    "cards": "我的礼品卡"
+  },
+  "code": "礼品卡兑换码",
+  "redeemHint": "全部积分一次性充值到你的账户。",
+  "redeem": "兑换礼品卡",
+  "redeeming": "兑换中……",
+  "buyHint": "付款后，在我的礼品卡中复制兑换码并发给收礼人。积分有效期从兑换时开始计算。",
+  "buy": "购买礼品卡",
+  "loading": "加载中……",
+  "empty": "暂无已购买的礼品卡",
+  "status": {
+    "canceled": "已作废",
+    "redeemed": "已兑换",
+    "expired": "已过期",
+    "ready": "可赠送"
+  },
+  "validity": {
+    "other": "兑换后 {count} 天内有效"
+  },
+  "noExpiry": "积分永不过期",
+  "copyCode": "复制兑换码",
+  "codeCopied": "兑换码已复制",
+  "tryAgain": "重试",
+  "errors": {
+    "load": "礼品卡加载失败",
+    "redeem": "礼品卡兑换失败"
+  }
+}

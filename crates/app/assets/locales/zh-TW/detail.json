@@ -1,0 +1,69 @@
+{
+  "zoom": "縮放",
+  "zoomToFit": "符合視窗",
+  "removeFavorite": "取消收藏",
+  "evolution": "創作歷程",
+  "editPlaceholder": "想修改哪裡？",
+  "frameUnreadable": "無法讀取該幀，請重試",
+  "marksOutsideClip": "請把標註移到片段內，或擴大片段",
+  "reusePrompt": "重用提示詞",
+  "collapse": "收合",
+  "expand": "展開",
+  "collapsePrompt": "收合提示詞",
+  "expandPrompt": "展開提示詞",
+  "nodes": {
+    "original": "原始",
+    "reference": "參考圖生成",
+    "editing": "標記修改",
+    "clip": "片段修改",
+    "model": "換模型",
+    "settings": "參數調整",
+    "animate": "生成影片",
+    "finalize": "補全"
+  },
+  "edits": {
+    "style": "風格調整",
+    "expression": "表情修改",
+    "pose": "姿態調整",
+    "replace": "局部替換",
+    "background": "背景替換",
+    "add": "新增元素",
+    "remove": "移除元素",
+    "color": "色彩光線",
+    "composition": "構圖調整",
+    "text": "文字修改"
+  },
+  "video": {
+    "play": "播放",
+    "pause": "暫停",
+    "mute": "靜音",
+    "unmute": "取消靜音"
+  },
+  "marks": {
+    "limit": {
+      "other": "每張圖最多 {count} 處標註"
+    },
+    "remove": "刪除標註 {mark}",
+    "label": "標註 {mark}"
+  },
+  "timeline": {
+    "label": "時間軸",
+    "playSegment": "播放片段",
+    "previousFrame": "上一幀",
+    "nextFrame": "下一幀",
+    "frame": "目前幀",
+    "frameNumber": "第 {frame} 幀",
+    "fps": "{fps} fps",
+    "jumpToTime": "跳至時間",
+    "startTime": "開始時間",
+    "endTime": "結束時間",
+    "endTimeAt": "結束時間 {time}",
+    "clipAt": "片段 {start} – {end}"
+  },
+  "bytes": {
+    "b": "{value} B",
+    "kb": "{value} KB",
+    "mb": "{value} MB"
+  },
+  "agentProject": "Agent 專案"
+}

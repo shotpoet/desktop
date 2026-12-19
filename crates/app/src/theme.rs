@@ -1,0 +1,248 @@
+//! 主题：颜色、阴影、圆角与字号，取值同旧客户端 `ui/src/index.css`（`design/DesignSystem.html` 的 Token）；
+//! 深浅色跟随系统，通过全局 `Theme` 读取，用 `cx.theme()` 取当前色板
+
+use gpui_kit::*;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Palette {
+    pub dark: bool,
+    pub background: Rgba,
+    pub surface: Rgba,
+    pub surface_hover: Rgba,
+    pub surface_pressed: Rgba,
+    pub paper: Rgba,
+    pub paper_header: Rgba,
+    pub primary: Rgba,
+    pub secondary: Rgba,
+    pub tertiary: Rgba,
+    pub disabled: Rgba,
+    pub inverse: Rgba,
+    pub on_image: Rgba,
+    pub border: Rgba,
+    pub border_strong: Rgba,
+    pub accent: Rgba,
+    pub warning: Rgba,
+    pub success: Rgba,
+    pub overlay_image: Rgba,
+    pub alpha1: Rgba,
+    pub alpha2: Rgba,
+}
+
+impl Palette {
+    pub const LIGHT: Palette = Palette {
+        dark: false,
+        background: hex(0xF1EEE7),
+        surface: hex(0xFAF8F3),
+        surface_hover: hex(0xEAE5DC),
+        surface_pressed: hex(0xE0D9CE),
+        paper: hex(0xFCF6ED),
+        paper_header: hex(0xF2EACB),
+        primary: hex(0x191816),
+        secondary: hex(0x625F59),
+        tertiary: hex(0x8C8880),
+        disabled: hex(0xB6B0A7),
+        inverse: hex(0xFFFFFF),
+        on_image: hex(0xFFFFFF),
+        border: hex(0xD3CDC2),
+        border_strong: hex(0xBEB6AA),
+        accent: hex(0xB84F3A),
+        warning: hex(0xE5484D),
+        success: hex(0x2E9B62),
+        overlay_image: rgba_u32(0x0000007A),
+        alpha1: rgba_u32(0x0000000A),
+        alpha2: rgba_u32(0x00000014),
+    };
+
+    pub const DARK: Palette = Palette {
+        dark: true,
+        background: hex(0x0F0F0D),
+        surface: hex(0x181714),
+        surface_hover: hex(0x24231F),
+        surface_pressed: hex(0x2D2B26),
+        paper: hex(0x1E1B14),
+        paper_header: hex(0x2B2615),
+        primary: hex(0xF1EEE7),
+        secondary: hex(0xB7B2A8),
+        tertiary: hex(0x88837A),
+        disabled: hex(0x5E5B56),
+        inverse: hex(0x0D0D0D),
+        on_image: hex(0xFFFFFF),
+        border: hex(0x302E29),
+        border_strong: hex(0x46423B),
+        accent: hex(0xD36A53),
+        warning: hex(0xFF6369),
+        success: hex(0x45B97C),
+        overlay_image: rgba_u32(0x0000007A),
+        alpha1: rgba_u32(0xFFFFFF0F),
+        alpha2: rgba_u32(0xFFFFFF1A),
+    };
+
+    /// 弹层阴影：`--shadow-popover`
+    pub fn popover(&self) -> Vec<BoxShadow> {
+        if self.dark {
+            vec![shadow(0., 4., 8., 0., 0x0000003D), shadow(0., 1., 2., 0., 0x0000003D), shadow(0., 0., 0., 1., 0xF1EEE714)]
+        } else {
+            vec![shadow(0., 4., 8., 0., 0x0000000D), shadow(0., 1., 2., 0., 0x0000000D), shadow(0., 0., 1., 0., 0x0000004D)]
+        }
+    }
+
+    /// 卡片的描边与浅投影：`--shadow-tile`
+    pub fn tile(&self) -> Vec<BoxShadow> {
+        if self.dark {
+            vec![shadow(0., 1., 2., 0., 0x0000003D), shadow(0., 0., 0., 1., 0xF1EEE714)]
+        } else {
+            vec![shadow(0., 1., 2., 0., 0x0000000D), shadow(0., 0., 1., 0., 0x0000004D)]
+        }
+    }
+
+    /// 对话框阴影：`--shadow-dialog`
+    pub fn dialog(&self) -> Vec<BoxShadow> {
+        if self.dark {
+            vec![shadow(0., 20., 60., 0., 0x00000080), shadow(0., 1., 2., 0., 0x0000003D), shadow(0., 0., 0., 1., 0xF1EEE714)]
+        } else {
+            vec![shadow(0., 20., 60., 0., 0x0000001A), shadow(0., 1., 2., 0., 0x0000000D), shadow(0., 0., 1., 0., 0x0000004D)]
+        }
+    }
+
+    /// 缩略图的浅投影：`--shadow-thumb`
+    pub fn thumb(&self) -> Vec<BoxShadow> {
+        vec![shadow(0., 1., 2., 0., if self.dark { 0x00000066 } else { 0x1918160D })]
+    }
+}
+
+const fn hex(value: u32) -> Rgba {
+    // `Rgba` 的分量为 0 到 1 的浮点数，常量里用整数换算
+    Rgba { r: ((value >> 16) & 0xFF) as f32 / 255.0, g: ((value >> 8) & 0xFF) as f32 / 255.0, b: (value & 0xFF) as f32 / 255.0, a: 1.0 }
+}
+
+const fn rgba_u32(value: u32) -> Rgba {
+    Rgba { r: ((value >> 24) & 0xFF) as f32 / 255.0, g: ((value >> 16) & 0xFF) as f32 / 255.0, b: ((value >> 8) & 0xFF) as f32 / 255.0, a: (value & 0xFF) as f32 / 255.0 }
+}
+
+fn shadow(x: f32, y: f32, blur: f32, spread: f32, color: u32) -> BoxShadow {
+    BoxShadow { color: rgba(color).into(), offset: point(px(x), px(y)), blur_radius: px(blur), spread_radius: px(spread), inset: false }
+}
+
+/// 全局主题：深浅色跟随系统
+#[derive(Clone, Copy)]
+pub struct Theme(pub Palette);
+
+impl Global for Theme {}
+
+impl Theme {
+    pub fn of(appearance: WindowAppearance) -> Self {
+        Theme(match appearance {
+            WindowAppearance::Dark | WindowAppearance::VibrantDark => Palette::DARK,
+            _ => Palette::LIGHT,
+        })
+    }
+}
+
+pub trait ThemeExt {
+    fn theme(&self) -> Palette;
+}
+
+impl ThemeExt for App {
+    fn theme(&self) -> Palette {
+        self.try_global::<Theme>().map_or(Palette::LIGHT, |theme| theme.0)
+    }
+}
+
+/// 字号与行高：`text-body`、`text-caption` 等；`strong` 为 500 字重
+pub trait Typography: Styled + Sized {
+    fn t_display(self) -> Self {
+        self.text_size(px(36.)).line_height(px(44.)).font_weight(FontWeight::BOLD)
+    }
+
+    fn t_headline(self) -> Self {
+        self.text_size(px(24.)).line_height(px(32.)).font_weight(FontWeight::MEDIUM)
+    }
+
+    fn t_title(self) -> Self {
+        self.text_size(px(18.)).line_height(px(24.)).font_weight(FontWeight::MEDIUM)
+    }
+
+    fn t_heading(self) -> Self {
+        self.text_size(px(16.)).line_height(px(24.)).font_weight(FontWeight::MEDIUM)
+    }
+
+    fn t_lead(self) -> Self {
+        self.text_size(px(16.)).line_height(px(24.)).font_weight(FontWeight::NORMAL)
+    }
+
+    fn t_body(self) -> Self {
+        self.text_size(px(14.)).line_height(px(20.)).font_weight(FontWeight::NORMAL)
+    }
+
+    fn t_body_strong(self) -> Self {
+        self.text_size(px(14.)).line_height(px(20.)).font_weight(FontWeight::MEDIUM)
+    }
+
+    fn t_small(self) -> Self {
+        self.text_size(px(13.)).line_height(px(16.)).font_weight(FontWeight::NORMAL)
+    }
+
+    fn t_caption(self) -> Self {
+        self.text_size(px(12.)).line_height(px(16.)).font_weight(FontWeight::NORMAL)
+    }
+
+    fn t_caption_strong(self) -> Self {
+        self.text_size(px(12.)).line_height(px(16.)).font_weight(FontWeight::MEDIUM)
+    }
+
+    fn t_tag(self) -> Self {
+        self.text_size(px(11.)).line_height(px(12.)).font_weight(FontWeight::NORMAL)
+    }
+
+    fn t_label(self) -> Self {
+        self.text_size(px(10.)).line_height(px(12.)).font_weight(FontWeight::NORMAL)
+    }
+}
+
+impl<T: Styled + Sized> Typography for T {}
+
+/// 把品牌色板同步给 gpui-component 的主题，让它的按钮、对话框、菜单与输入框随品牌配色
+pub fn sync_components(cx: &mut App) {
+    use gpui_kit::component::{Theme as Components, ThemeMode};
+
+    let palette = cx.theme();
+    Components::change(if palette.dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
+
+    let theme = Components::global_mut(cx);
+    let c = |color: Rgba| -> Hsla { color.into() };
+    let colors = &mut theme.colors;
+
+    colors.background = c(palette.surface);
+    colors.foreground = c(palette.primary);
+    colors.border = c(palette.border);
+    colors.input = c(palette.border);
+    colors.primary = c(palette.primary);
+    colors.primary_hover = c(palette.primary).opacity(0.88);
+    colors.primary_active = c(palette.primary).opacity(0.8);
+    colors.primary_foreground = c(palette.inverse);
+    colors.secondary = c(palette.surface_hover);
+    colors.secondary_hover = c(palette.surface_pressed);
+    colors.secondary_active = c(palette.surface_pressed);
+    colors.secondary_foreground = c(palette.primary);
+    colors.muted = c(palette.surface_hover);
+    colors.muted_foreground = c(palette.tertiary);
+    colors.accent = c(palette.alpha1);
+    colors.accent_foreground = c(palette.primary);
+    colors.popover = c(palette.surface);
+    colors.popover_foreground = c(palette.primary);
+    colors.ring = c(palette.accent);
+    colors.link = c(palette.accent);
+    colors.danger = c(palette.warning);
+    colors.success = c(palette.success);
+    colors.list_hover = c(palette.alpha1);
+    colors.list_active = c(palette.alpha2);
+    colors.selection = c(palette.accent).opacity(0.25);
+    colors.caret = c(palette.primary);
+    colors.scrollbar_thumb = c(palette.alpha2);
+    colors.title_bar = c(palette.background);
+    colors.sidebar = c(palette.surface_hover);
+    colors.switch = c(palette.border_strong);
+
+    theme.radius = px(8.);
+    theme.radius_lg = px(12.);
+}

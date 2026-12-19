@@ -1,0 +1,20 @@
+{
+  "hero": {
+    "title": "TUYO PARA CREAR",
+    "accent": "CREAR"
+  },
+  "featured": "Destacados",
+  "inspired": "Inspírate",
+  "trending": "Tendencias",
+  "liked": "Me gusta",
+  "empty": "Todavía no hay obras",
+  "likedEmpty": "Las obras que te gustan aparecen aquí",
+  "unlike": "Ya no me gusta",
+  "likeFailed": "No se pudo guardar el me gusta",
+  "work": {
+    "usePrompt": "Usar prompt",
+    "reusePrompt": "Usar prompt",
+    "promptCopied": "Prompt copiado",
+    "editPlaceholder": "¿Qué quieres cambiar?"
+  }
+}

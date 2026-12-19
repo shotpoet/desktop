@@ -1,0 +1,20 @@
+{
+  "hero": {
+    "title": "由你創作",
+    "accent": "創作"
+  },
+  "featured": "精選",
+  "inspired": "尋找靈感",
+  "trending": "熱門",
+  "liked": "我喜歡的",
+  "empty": "暫無作品",
+  "likedEmpty": "你喜歡的作品會顯示在這裡",
+  "unlike": "取消喜歡",
+  "likeFailed": "無法更新喜歡狀態",
+  "work": {
+    "usePrompt": "使用提示詞",
+    "reusePrompt": "使用提示詞",
+    "promptCopied": "提示詞已複製",
+    "editPlaceholder": "想修改哪裡？"
+  }
+}

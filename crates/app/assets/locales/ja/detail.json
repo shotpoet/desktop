@@ -1,0 +1,69 @@
+{
+  "zoom": "ズーム",
+  "zoomToFit": "画面に合わせる",
+  "removeFavorite": "お気に入りから削除",
+  "evolution": "履歴",
+  "editPlaceholder": "どこを変更しますか？",
+  "frameUnreadable": "フレームを読み込めませんでした。もう一度お試しください",
+  "marksOutsideClip": "マークをクリップ内に移動するか、クリップを広げてください",
+  "reusePrompt": "プロンプトを再利用",
+  "collapse": "折りたたむ",
+  "expand": "展開",
+  "collapsePrompt": "プロンプトを折りたたむ",
+  "expandPrompt": "プロンプトを展開",
+  "nodes": {
+    "original": "オリジナル",
+    "reference": "参照画像で生成",
+    "editing": "マーク編集",
+    "clip": "クリップ編集",
+    "model": "モデル変更",
+    "settings": "設定変更",
+    "animate": "動画化",
+    "finalize": "仕上げ"
+  },
+  "edits": {
+    "style": "スタイル変更",
+    "expression": "表情変更",
+    "pose": "ポーズ変更",
+    "replace": "部分置換",
+    "background": "背景変更",
+    "add": "要素を追加",
+    "remove": "要素を削除",
+    "color": "色と光",
+    "composition": "構図変更",
+    "text": "文字の編集"
+  },
+  "video": {
+    "play": "再生",
+    "pause": "一時停止",
+    "mute": "ミュート",
+    "unmute": "ミュート解除"
+  },
+  "marks": {
+    "limit": {
+      "other": "マークは画像 1 枚につき {count} 個までです"
+    },
+    "remove": "マーク {mark} を削除",
+    "label": "マーク {mark}"
+  },
+  "timeline": {
+    "label": "タイムライン",
+    "playSegment": "区間を再生",
+    "previousFrame": "前のフレーム",
+    "nextFrame": "次のフレーム",
+    "frame": "現在のフレーム",
+    "frameNumber": "フレーム {frame}",
+    "fps": "{fps} fps",
+    "jumpToTime": "時間を指定して移動",
+    "startTime": "開始位置",
+    "endTime": "終了位置",
+    "endTimeAt": "終了位置 {time}",
+    "clipAt": "クリップ {start} – {end}"
+  },
+  "bytes": {
+    "b": "{value} B",
+    "kb": "{value} KB",
+    "mb": "{value} MB"
+  },
+  "agentProject": "エージェントプロジェクト"
+}

@@ -1,0 +1,28 @@
+{
+  "authorize": {
+    "title": "登录 ShotPoet 应用",
+    "account": "将以 {email} 的身份登录。",
+    "continue": "打开 ShotPoet",
+    "invalid": "这个登录链接无效，请在 ShotPoet 应用里重新登录。",
+    "leaving": "正在打开 ShotPoet……",
+    "failed": "登录失败，请重试。"
+  },
+  "login": {
+    "title": "登录 ShotPoet",
+    "text": "在浏览器中登录 shotpoet.ai，完成后回到应用。",
+    "browser": "用浏览器登录",
+    "waiting": "请在浏览器中完成登录。",
+    "reopen": "重新打开浏览器",
+    "failed": "登录失败，请重试。"
+  },
+  "sidebar": {
+    "show": "显示侧栏",
+    "hide": "隐藏侧栏",
+    "projects": "项目",
+    "credits": "积分"
+  },
+  "update": {
+    "install": "重启以更新到 {version}",
+    "download": "下载新版本 {version}"
+  }
+}

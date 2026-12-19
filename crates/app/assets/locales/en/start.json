@@ -1,0 +1,25 @@
+{
+  "title": {
+    "lead": "START PROMPTING",
+    "accent": "IMAGES",
+    "accentVideo": "VIDEOS"
+  },
+  "subtitle": "A prompt is all you need to get started",
+  "usePrompt": "Use this prompt",
+  "templates": {
+    "coverDesign": "Cover Design",
+    "storyboard": "Storyboard",
+    "chineseStyle": "Chinese Style",
+    "animeCharacter": "Anime Character",
+    "filmTitleCard": "Film Title Card",
+    "movieKeyArt": "Movie Key Art",
+    "faceOff": "Dramatic Face-off",
+    "summerSelfie": "Summer Selfie",
+    "animation3d": "3D Animation",
+    "brandMascot": "Brand Mascot",
+    "feltToyScene": "Felt Toy Scene",
+    "epicLandscape": "Epic Landscape",
+    "sciFiPortrait": "Sci-Fi Portrait",
+    "snowscape": "Snowscape"
+  }
+}

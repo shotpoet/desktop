@@ -1,0 +1,24 @@
+{
+  "noResults": "「{query}」に一致する結果はありません",
+  "rerun": "再生成",
+  "downloadAll": "すべてダウンロード",
+  "draft": "下書き",
+  "finalize": "1080p で仕上げる",
+  "promptCopied": "プロンプトをコピーしました",
+  "collapsePrompt": "プロンプトを折りたたむ",
+  "expandPrompt": "プロンプトを展開",
+  "generateFailed": "生成に失敗しました。しばらくしてからもう一度お試しください",
+  "deleteFailed": "削除できませんでした",
+  "failureDetails": "失敗の理由",
+  "failedNotice": "生成に失敗しました：{reason}",
+  "view": {
+    "masonry": "グリッド",
+    "list": "リスト",
+    "small": "小",
+    "medium": "中",
+    "large": "大",
+    "sound": "ホバーでサウンドを再生",
+    "info": "カード情報を表示",
+    "prompts": "ホバーでプロンプトを表示"
+  }
+}

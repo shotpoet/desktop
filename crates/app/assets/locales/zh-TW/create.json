@@ -1,0 +1,24 @@
+{
+  "noResults": "找不到「{query}」的結果",
+  "rerun": "重新生成",
+  "downloadAll": "全部下載",
+  "draft": "樣片",
+  "finalize": "補全為 1080p",
+  "promptCopied": "已複製提示詞",
+  "collapsePrompt": "收合提示詞",
+  "expandPrompt": "展開提示詞",
+  "generateFailed": "生成失敗，請稍後再試",
+  "deleteFailed": "刪除失敗",
+  "failureDetails": "失敗原因",
+  "failedNotice": "生成失敗：{reason}",
+  "view": {
+    "masonry": "瀑布流",
+    "list": "列表",
+    "small": "小",
+    "medium": "中",
+    "large": "大",
+    "sound": "懸停時播放聲音",
+    "info": "顯示卡片資訊",
+    "prompts": "懸停時顯示提示詞"
+  }
+}

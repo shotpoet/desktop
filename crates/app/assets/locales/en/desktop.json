@@ -1,0 +1,28 @@
+{
+  "authorize": {
+    "title": "Sign in to the ShotPoet app",
+    "account": "You'll be signed in as {email}.",
+    "continue": "Open ShotPoet",
+    "invalid": "This sign-in link is invalid. Start signing in from the ShotPoet app.",
+    "leaving": "Opening ShotPoet…",
+    "failed": "Couldn't sign in. Try again."
+  },
+  "login": {
+    "title": "Sign in to ShotPoet",
+    "text": "Sign in on shotpoet.ai in your browser, then return to the app.",
+    "browser": "Sign in with browser",
+    "waiting": "Finish signing in in your browser.",
+    "reopen": "Open the browser again",
+    "failed": "Couldn't sign in. Try again."
+  },
+  "sidebar": {
+    "show": "Show sidebar",
+    "hide": "Hide sidebar",
+    "projects": "Projects",
+    "credits": "Credits"
+  },
+  "update": {
+    "install": "Restart to update to {version}",
+    "download": "Download version {version}"
+  }
+}

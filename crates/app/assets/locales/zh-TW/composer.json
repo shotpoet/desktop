@@ -1,0 +1,156 @@
+{
+  "placeholder": {
+    "image": "描述你想生成的圖片……",
+    "video": "描述你想生成的影片……"
+  },
+  "generate": "生成",
+  "notEnoughCredits": "點數不足",
+  "freeCreditsUnavailable": "免費點數不能用於此模型",
+  "freeCreditsTier": "免費點數不能用於此解析度或品質",
+  "expand": "展開",
+  "enlarge": "放大輸入框",
+  "shrink": "還原輸入框",
+  "undo": "復原",
+  "undoEnhancement": "復原優化",
+  "exitEditing": "結束編輯",
+  "scrollToBottom": "回到底部",
+  "addReference": "新增參考",
+  "removeReference": "移除參考圖",
+  "removeReferenceVideo": "移除參考影片",
+  "removeReferenceAudio": "移除參考音訊",
+  "referenceAudio": "參考音訊 {index}",
+  "seconds": "{seconds} 秒",
+  "on": "開",
+  "off": "關",
+  "options": {
+    "title": "生成選項",
+    "button": "選項"
+  },
+  "models": "模型",
+  "searchModels": "搜尋模型",
+  "noModels": "找不到模型",
+  "subscription": "訂閱",
+  "newTag": "新",
+  "from": {
+    "other": "{price} 點數起"
+  },
+  "fromPerSecond": {
+    "other": "每秒 {price} 點數起"
+  },
+  "perSecond": "{price}/秒",
+  "tags": {
+    "imageRef": "參考圖",
+    "videoRef": "參考影片",
+    "audioRef": "參考音訊",
+    "freeCredits": "免費點數"
+  },
+  "quality": {
+    "low": "低",
+    "medium": "中",
+    "high": "高",
+    "xhigh": "超高",
+    "max": "最高",
+    "xhighShort": "超高",
+    "maxShort": "最高"
+  },
+  "frames": {
+    "button": "首尾幀",
+    "title": "首幀與尾幀",
+    "start": "首幀",
+    "end": "尾幀",
+    "addStart": "新增首幀",
+    "addEnd": "新增尾幀",
+    "removeStart": "移除首幀",
+    "removeEnd": "移除尾幀",
+    "swap": "交換首尾幀",
+    "missingStart": "請新增首幀",
+    "firstImageKept": "僅保留第一張圖片作為首幀",
+    "videosRemoved": "使用首尾幀時不能帶參考影片，已移除",
+    "audiosRemoved": "使用首尾幀時不能帶參考音訊，已移除"
+  },
+  "draft": {
+    "title": "樣片預覽",
+    "hint": "以 480p 生成，7 天內可補全為 1080p。",
+    "tag": "樣片"
+  },
+  "background": {
+    "title": "背景",
+    "opaque": "不透明",
+    "transparent": "透明"
+  },
+  "references": {
+    "unavailable": "此模型不支援目前的輸入",
+    "unsupported": "此模型不支援參考圖",
+    "min": {
+      "other": "至少新增 {count} 張參考圖"
+    },
+    "max": {
+      "other": "最多新增 {count} 張參考圖"
+    },
+    "maxVideos": {
+      "other": "最多新增 {count} 部參考影片"
+    },
+    "maxAudios": {
+      "other": "最多新增 {count} 段參考音訊"
+    }
+  },
+  "files": {
+    "mediaFormats": "僅支援 PNG、JPEG、WebP 圖片或 MP4、WebM、MOV 影片",
+    "mediaAudioFormats": "僅支援 PNG、JPEG、WebP 圖片，MP4、WebM、MOV 影片或 MP3、WAV 音訊",
+    "imageFormats": "僅支援 PNG、JPEG、WebP 圖片",
+    "imageTooLarge": "參考圖須小於 {size} MB",
+    "frameFormat": "僅支援 PNG、JPEG、WebP 圖片",
+    "videosWithFrames": "使用首尾幀時無法新增參考影片",
+    "videosUnsupported": "此模型不支援參考影片",
+    "videoFormats": "僅支援 MP4、WebM、MOV 影片",
+    "videoTooLarge": "參考影片須小於 {size} MB",
+    "videosRemoved": "此模型不支援參考影片，已移除",
+    "audiosWithFrames": "使用首尾幀時無法新增參考音訊",
+    "audiosUnsupported": "此模型不支援參考音訊",
+    "audioTooLarge": "參考音訊須小於 {size} MB",
+    "audiosRemoved": "此模型不支援參考音訊，已移除",
+    "uploadTooLarge": "上傳的檔案合計須小於 {size} MB"
+  },
+  "enhance": {
+    "title": "AI 優化",
+    "button": "優化",
+    "prompt": "優化提示詞",
+    "hint": "把提示詞擴寫得更完整，結果可以繼續編輯或復原。",
+    "running": "優化中…",
+    "failed": "優化失敗，請稍後再試"
+  },
+  "library": {
+    "upload": "從本機上傳",
+    "empty": "資源庫中還沒有圖片"
+  },
+  "mention": {
+    "title": "參考圖",
+    "empty": "還沒有參考圖",
+    "upload": "上傳圖片",
+    "uploadVideo": "上傳影片",
+    "uploadMedia": "上傳圖片或影片",
+    "library": "資源庫",
+    "image": "圖{index}",
+    "video": "影片{index}",
+    "added": "已加入",
+    "images": "圖片",
+    "videos": "影片",
+    "tooLarge": "超過 {size} MB",
+    "search": "搜尋資源庫",
+    "searchImages": {
+      "other": "搜尋 {amount} 張圖片"
+    },
+    "searchVideos": {
+      "other": "搜尋 {amount} 部影片"
+    },
+    "all": "查看全部",
+    "noImages": "沒有符合的圖片",
+    "noVideos": "沒有符合的影片",
+    "replace": "替換 {name}",
+    "enlarge": "查看大圖"
+  },
+  "slot": {
+    "next": "下一個填空",
+    "reset": "還原"
+  }
+}

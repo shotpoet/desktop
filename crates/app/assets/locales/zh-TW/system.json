@@ -1,0 +1,44 @@
+{
+  "creditAmount": {
+    "other": "{amount} 點數"
+  },
+  "creditsAdded": {
+    "other": "已入帳 {amount} 點數"
+  },
+  "freeCreditsAdded": {
+    "other": "已入帳 {amount} 免費點數，可用於帶「免費點數」標籤的模型"
+  },
+  "dailyBonus": {
+    "other": "每日登入獎勵 {amount} 點數已入帳，可用於帶「免費點數」標籤的模型"
+  },
+  "signupBonus": {
+    "other": "新用戶註冊獎勵 {amount} 點數已入帳，可用於帶「免費點數」標籤的模型"
+  },
+  "generation": {
+    "paused": "生成服務暫時暫停",
+    "unavailable": "生成服務暫不可用"
+  },
+  "checkout": {
+    "unavailable": "尚未開放結帳",
+    "failed": "結帳失敗",
+    "chooseMethod": "選擇付款方式",
+    "methods": {
+      "alipay": "支付寶",
+      "wechat_pay": "微信支付（港幣）",
+      "card": "銀行卡（含銀聯）",
+      "other": "其他付款方式"
+    }
+  },
+  "payment": {
+    "canceled": "已取消付款",
+    "processing": "付款仍在處理中",
+    "giftReady": "禮品卡已可贈送"
+  },
+  "analyticsConsent": {
+    "title": "統計 Cookie",
+    "text": "Google Analytics 使用 Cookie 統計造訪、使用行為與購買情況。",
+    "privacy": "隱私權政策",
+    "reject": "拒絕",
+    "accept": "允許"
+  }
+}

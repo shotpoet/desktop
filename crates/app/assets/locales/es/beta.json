@@ -1,0 +1,10 @@
+{
+  "joining": "Uniéndote a la beta…",
+  "joined": "Te has unido a {name}",
+  "invalidTitle": "Este enlace de invitación no es válido",
+  "invalid": "Pide un enlace de invitación nuevo o vuelve a Create.",
+  "failedTitle": "No se pudo unir",
+  "failed": "Algo salió mal. Inténtalo de nuevo más tarde.",
+  "retry": "Reintentar",
+  "goCreate": "Ir a Create"
+}

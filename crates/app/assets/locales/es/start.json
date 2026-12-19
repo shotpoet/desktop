@@ -1,0 +1,25 @@
+{
+  "title": {
+    "lead": "EMPIEZA A CREAR",
+    "accent": "IMÁGENES",
+    "accentVideo": "VÍDEOS"
+  },
+  "subtitle": "Solo necesitas un prompt para empezar",
+  "usePrompt": "Usar este prompt",
+  "templates": {
+    "coverDesign": "Diseño de portada",
+    "storyboard": "Storyboard",
+    "chineseStyle": "Estilo chino",
+    "animeCharacter": "Personaje anime",
+    "filmTitleCard": "Título de película",
+    "movieKeyArt": "Póster de película",
+    "faceOff": "Duelo dramático",
+    "summerSelfie": "Selfie de verano",
+    "animation3d": "Animación 3D",
+    "brandMascot": "Mascota de marca",
+    "feltToyScene": "Escena de fieltro",
+    "epicLandscape": "Paisaje épico",
+    "sciFiPortrait": "Retrato sci-fi",
+    "snowscape": "Paisaje nevado"
+  }
+}

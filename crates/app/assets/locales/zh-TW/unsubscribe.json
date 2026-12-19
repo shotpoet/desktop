@@ -1,0 +1,14 @@
+{
+  "title": "取消訂閱產品動態",
+  "description": "{email} 將不再收到 ShotPoet 的產品動態郵件，登入驗證碼等帳戶郵件照常寄送。",
+  "confirm": "取消訂閱",
+  "doneTitle": "已取消訂閱",
+  "done": "{email} 不會再收到產品動態郵件，可以在帳戶管理的個人資料中重新訂閱。",
+  "alreadyTitle": "未訂閱產品動態",
+  "already": "{email} 沒有訂閱產品動態，可以在帳戶管理的個人資料中訂閱。",
+  "invalidTitle": "連結無效",
+  "invalid": "請使用最近一封郵件中的取消訂閱連結，或在帳戶管理的個人資料中修改郵件偏好。",
+  "failedTitle": "取消訂閱失敗",
+  "failed": "發生問題，請稍後再試。",
+  "home": "前往 ShotPoet"
+}

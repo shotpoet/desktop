@@ -1,0 +1,16 @@
+{
+  "title": "Share",
+  "publicLink": "Public link",
+  "publicHint": "Anyone with the link can view this item, its title and model.",
+  "create": "Create public link",
+  "creating": "Creating…",
+  "revoke": "Revoke",
+  "revoked": "Link revoked",
+  "link": "Link",
+  "copy": "Copy",
+  "failed": "Couldn't update the link",
+  "loadFailed": "Couldn't load the link",
+  "page": {
+    "gone": "This link is no longer available"
+  }
+}

@@ -1,0 +1,70 @@
+{
+  "zoom": "Zoom",
+  "zoomToFit": "Ajustar a la pantalla",
+  "removeFavorite": "Quitar de favoritos",
+  "evolution": "Evolución",
+  "editPlaceholder": "¿Qué quieres cambiar?",
+  "frameUnreadable": "No se pudo leer el fotograma. Inténtalo de nuevo",
+  "marksOutsideClip": "Mueve las marcas dentro del fragmento o amplíalo",
+  "reusePrompt": "Reutilizar prompt",
+  "collapse": "Contraer",
+  "expand": "Expandir",
+  "collapsePrompt": "Contraer prompt",
+  "expandPrompt": "Expandir prompt",
+  "nodes": {
+    "original": "Original",
+    "reference": "Con referencia",
+    "editing": "Edición con marcas",
+    "clip": "Edición de clip",
+    "model": "Cambio de modelo",
+    "settings": "Ajuste de parámetros",
+    "animate": "Animar",
+    "finalize": "Finalizar"
+  },
+  "edits": {
+    "style": "Cambio de estilo",
+    "expression": "Cambio de expresión",
+    "pose": "Cambio de pose",
+    "replace": "Sustitución local",
+    "background": "Cambio de fondo",
+    "add": "Añadir elemento",
+    "remove": "Quitar elemento",
+    "color": "Color y luz",
+    "composition": "Composición",
+    "text": "Edición de texto"
+  },
+  "video": {
+    "play": "Reproducir",
+    "pause": "Pausar",
+    "mute": "Silenciar",
+    "unmute": "Activar sonido"
+  },
+  "marks": {
+    "limit": {
+      "one": "Hasta {count} marca por imagen",
+      "other": "Hasta {count} marcas por imagen"
+    },
+    "remove": "Quitar marca {mark}",
+    "label": "Marca {mark}"
+  },
+  "timeline": {
+    "label": "Línea de tiempo",
+    "playSegment": "Reproducir fragmento",
+    "previousFrame": "Fotograma anterior",
+    "nextFrame": "Fotograma siguiente",
+    "frame": "Fotograma actual",
+    "frameNumber": "Fotograma {frame}",
+    "fps": "{fps} fps",
+    "jumpToTime": "Ir a un momento",
+    "startTime": "Inicio",
+    "endTime": "Fin",
+    "endTimeAt": "Fin {time}",
+    "clipAt": "Fragmento {start} – {end}"
+  },
+  "bytes": {
+    "b": "{value} B",
+    "kb": "{value} KB",
+    "mb": "{value} MB"
+  },
+  "agentProject": "Proyecto de Agente"
+}

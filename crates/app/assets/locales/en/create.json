@@ -1,0 +1,24 @@
+{
+  "noResults": "No results for \"{query}\"",
+  "rerun": "Rerun",
+  "downloadAll": "Download all",
+  "draft": "Draft",
+  "finalize": "Finalize in 1080p",
+  "promptCopied": "Prompt copied",
+  "collapsePrompt": "Collapse prompt",
+  "expandPrompt": "Expand prompt",
+  "generateFailed": "Generation failed, try again later",
+  "deleteFailed": "Delete failed",
+  "failureDetails": "Failure details",
+  "failedNotice": "Generation failed: {reason}",
+  "view": {
+    "masonry": "Masonry",
+    "list": "List",
+    "small": "Small",
+    "medium": "Medium",
+    "large": "Large",
+    "sound": "Play sound on hover",
+    "info": "Show module info",
+    "prompts": "Show prompts on hover"
+  }
+}

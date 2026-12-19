@@ -1,0 +1,16 @@
+{
+  "title": "分享",
+  "publicLink": "公開連結",
+  "publicHint": "任何人都可以透過連結檢視此作品及其標題和模型。",
+  "create": "建立公開連結",
+  "creating": "建立中……",
+  "revoke": "撤銷",
+  "revoked": "連結已撤銷",
+  "link": "連結",
+  "copy": "複製",
+  "failed": "連結更新失敗",
+  "loadFailed": "連結讀取失敗",
+  "page": {
+    "gone": "此連結已失效"
+  }
+}

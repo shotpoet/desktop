@@ -1,0 +1,114 @@
+{
+  "title": "选择你的{plan}",
+  "titlePlan": "方案",
+  "subtitle": "一次购买积分，所有模型通用。",
+  "logIn": "登录",
+  "promotion": "促销活动",
+  "countdown": {
+    "label": "剩余时间",
+    "days": "天",
+    "hours": "时",
+    "minutes": "分",
+    "seconds": "秒"
+  },
+  "plans": {
+    "upgrade": "升级",
+    "coming": "即将推出",
+    "packs": "积分包"
+  },
+  "packs": {
+    "empty": "暂无可购买的积分包",
+    "images": {
+      "other": "约可生成 {amount} 张 {resolution} 图片（{model}）"
+    },
+    "validity": {
+      "other": "{count} 天内有效"
+    },
+    "noExpiry": "永不过期",
+    "everyModel": "全部模型可用，可商用",
+    "twoModels": "{first} 和 {second}",
+    "moreModels": "{model} 及其他 {count} 个模型",
+    "getCredits": "获取积分"
+  },
+  "custom": {
+    "title": "购买更多积分，继续创作",
+    "balance": "当前余额",
+    "validity": {
+      "other": "购买的积分自充值之日起 {count} 天后过期"
+    },
+    "noExpiry": "购买的积分永不过期",
+    "purchase": "购买"
+  },
+  "rates": {
+    "title": "模型价格",
+    "free": "免费",
+    "limited": "额度有限",
+    "packs": "积分包",
+    "everyModel": "全部模型",
+    "creditsPerImage": {
+      "other": "{amount} 积分/张"
+    },
+    "creditsPerSecond": {
+      "other": "{amount} 积分/秒"
+    },
+    "imagesPerDay": {
+      "other": "{amount} 张/天"
+    },
+    "secondsPerDay": "{amount} 秒/天",
+    "pricePerImage": "~${price}/张",
+    "pricePerSecond": "~${price}/秒",
+    "frames": "首尾帧",
+    "videoRef": "参考视频",
+    "imageRef": "单张参考图",
+    "multiRef": "多张参考图",
+    "videoSeconds": "部分模型的参考视频也按秒计费，单价与输出视频相同。",
+    "viewMore": "查看更多",
+    "disclaimer": "ShotPoet 是独立产品，与这些模型的提供方无关联。模型名称是其各自所有者的商标。"
+  },
+  "faq": {
+    "title": "常见问题",
+    "more": "查看更多常见问题",
+    "charging": {
+      "question": "积分如何扣除？",
+      "answer": "积分在发起生成时扣除，按所选的模型、分辨率与质量计算，单价见模型价格。"
+    },
+    "failed": {
+      "question": "生成失败会怎样？",
+      "answer": "失败结果的积分会自动退还到余额，失败的结果会显示原因。"
+    },
+    "models": {
+      "question": "积分可以用于哪些模型？",
+      "answer": "购买的积分（含积分包赠送的积分）适用于模型价格中列出的所有模型。免费积分（如每日登录奖励和邀请奖励）只能用于模型菜单中带「免费积分」标签的模型。每个模型按分辨率定价，提供质量档位的模型还按质量定价。"
+    },
+    "deleted": {
+      "question": "删除结果会退还积分吗？",
+      "answer": "不会。在创作或资源库中删除结果后，结果不再显示，已消耗的积分不退还。"
+    },
+    "added": {
+      "question": "购买的积分何时到账？",
+      "answer": "付款确认后立即到账，新的余额显示在侧栏中。"
+    },
+    "bonus": {
+      "question": "什么是赠送积分？",
+      "answer": "较大的积分包在基础积分之外额外赠送积分。赠送积分随积分包一起到账，使用方式相同，有效期也与积分包一致。"
+    },
+    "gifts": {
+      "question": "礼品卡如何使用？",
+      "answer": "打开礼品卡，可以购买积分作为礼物，或输入兑换码兑换。付款后，在我的礼品卡中复制兑换码并发给收礼人。每个兑换码只能兑换一次，积分有效期从兑换时开始计算。"
+    },
+    "expiry": {
+      "question": "积分会过期吗？",
+      "answer": "积分包或自定义购买的积分在标明的有效期内有效，自付款时起算。使用时先扣每日登录积分，再扣最早到期的积分。没有有效期的积分包与免费积分（如每日登录奖励和邀请奖励）只要账户存在，就一直保留在余额中。"
+    },
+    "refund": {
+      "question": "积分包可以退款吗？",
+      "answer": "付款后 7 天内，如果该笔购买的积分均未使用，可以申请全额退款。详情请参阅{link}。"
+    }
+  },
+  "footer": {
+    "label": "页脚",
+    "terms": "服务条款",
+    "acceptableUse": "可接受使用政策",
+    "refunds": "退款政策"
+  }
+}

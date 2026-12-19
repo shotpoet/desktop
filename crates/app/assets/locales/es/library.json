@@ -1,0 +1,120 @@
+{
+  "title": "Biblioteca",
+  "sourceLabel": "Sección de la biblioteca",
+  "sources": {
+    "generated": "Generados",
+    "uploaded": "Subidos",
+    "favorites": "Favoritos",
+    "collections": "Colecciones"
+  },
+  "search": "Buscar en la biblioteca",
+  "createNew": "Crear nuevo",
+  "uploadFiles": "Subir archivos",
+  "closeCollection": "Cerrar la colección {name}",
+  "fit": {
+    "full": "Mostrar imagen completa",
+    "fill": "Rellenar miniaturas"
+  },
+  "thumbnailSize": "Tamaño de las miniaturas",
+  "uploading": {
+    "one": "Subiendo {done} de {count} archivo…",
+    "other": "Subiendo {done} de {count} archivos…"
+  },
+  "loadFailed": "No se pudieron cargar los archivos subidos y las colecciones. Reintentar",
+  "empty": {
+    "search": "No hay resultados para «{query}»",
+    "uploaded": "Todavía no has subido archivos",
+    "favorites": "Todavía no tienes favoritos",
+    "collection": "Esta colección está vacía",
+    "filters": "Ningún elemento coincide con los filtros"
+  },
+  "removeFavorite": "Quitar de favoritos",
+  "favoriteFailed": "No se pudieron actualizar los favoritos",
+  "saveFailed": "No se pudo guardar. Inténtalo de nuevo",
+  "removeFromCollection": "Quitar de la colección",
+  "removeFailed": "No se pudieron quitar los elementos",
+  "export": {
+    "tooLarge": "La exportación supera los 4 GB",
+    "done": {
+      "one": "{count} elemento exportado",
+      "other": "{count} elementos exportados"
+    },
+    "failed": "No se pudo exportar"
+  },
+  "deleted": {
+    "one": "{count} elemento eliminado",
+    "other": "{count} elementos eliminados"
+  },
+  "upload": {
+    "done": {
+      "one": "{count} archivo subido",
+      "other": "{count} archivos subidos"
+    },
+    "failed": "No se pudo subir",
+    "failedFile": "{name}: {reason}"
+  },
+  "tile": {
+    "uploading": "Subiendo {name}",
+    "select": "Seleccionar"
+  },
+  "filters": {
+    "trigger": "Filtrar",
+    "clear": "Borrar filtros",
+    "mediaType": "Tipo de archivo",
+    "separator": ", "
+  },
+  "sort": {
+    "trigger": "Ordenar",
+    "order": "Orden",
+    "newest": "Más recientes",
+    "oldest": "Más antiguos"
+  },
+  "date": {
+    "trigger": "Fecha",
+    "range": "Rango de fechas",
+    "start": "Desde",
+    "end": "Hasta",
+    "clearStart": "Borrar fecha de inicio",
+    "clearEnd": "Borrar fecha de fin",
+    "all": "Cualquier fecha",
+    "pastWeek": "Última semana",
+    "pastMonth": "Último mes",
+    "past3Months": "Últimos 3 meses",
+    "previousMonth": "Mes anterior",
+    "nextMonth": "Mes siguiente"
+  },
+  "collections": {
+    "new": "Nueva colección",
+    "untitled": "Sin título",
+    "open": "Abrir {name}",
+    "name": "Nombre de la colección",
+    "updated": "Actualizada el {date}",
+    "options": "Opciones de {name}",
+    "rename": "Cambiar nombre",
+    "delete": "Eliminar colección",
+    "add": "Añadir a una colección",
+    "button": "Colección",
+    "added": "Añadido a la colección",
+    "removed": "Quitado de la colección",
+    "loading": "Cargando…",
+    "loadFailed": "No se pudo cargar. Reintentar",
+    "create": "Crear colección",
+    "createFailed": "No se pudo crear la colección",
+    "deleteFailed": "No se pudo eliminar la colección",
+    "renameFailed": "No se pudo cambiar el nombre de la colección",
+    "saveFailed": "No se pudo guardar la colección"
+  },
+  "selection": {
+    "label": "Selección",
+    "clear": "Borrar selección",
+    "count": {
+      "one": "{n} seleccionado",
+      "other": "{n} seleccionados"
+    },
+    "export": "Exportar",
+    "moreActions": "Más acciones"
+  },
+  "preview": {
+    "uploaded": "Subido"
+  }
+}

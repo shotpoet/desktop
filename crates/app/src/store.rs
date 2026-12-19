@@ -1,12 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
-use gpui_kit::base::StyledExt as _;
-use gpui_kit::component::button::*;
-use gpui_kit::component::input::{Textarea, TextareaState};
-use gpui_kit::component::text::TextView;
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use serde_json::Value;
 use shotpoet_core::{
     agent::{Message, Project, Session, Workspace as Board},
     api::{Account, Client, Error},
@@ -15,7 +9,6 @@ use shotpoet_core::{
 use shotpoet_local::{Chosen, Saver, TaskLoop, TaskStatus, Waiting, Workspace};
 use shotpoet_runner::runner::Runner;
 
-use crate::canvas::{self, Stage};
 use crate::images::{self, Images};
 
 /// 最近一页的消息数
@@ -25,57 +18,53 @@ const PAGE: u32 = 50;
 const LIVE_KINDS: [&str; 5] = ["todo", "plan", "question", "confirmation", "results"];
 
 /// 本地任务：工作目录、认领循环与云端产物下载
-struct Local {
-    workspace: Arc<Workspace>,
-    tasks: TaskLoop,
-    saver: Saver,
+pub struct Local {
+    pub workspace: Arc<Workspace>,
+    pub tasks: TaskLoop,
+    pub saver: Saver,
 }
 
-pub struct Workbench {
-    client: Arc<Client>,
-    account: Account,
-    sign_out: Box<dyn Fn(&mut App)>,
-    projects: Vec<Project>,
-    project: Option<String>,
-    sessions: Vec<Session>,
-    pub(crate) board: Option<Board>,
-    pub(crate) edit: Option<String>,
-    pub(crate) sources: std::collections::HashMap<String, shotpoet_editor::SourceInfo>,
-    images: Images,
-    stage: Stage,
-    session: Option<Session>,
-    messages: Vec<Message>,
-    composer: Entity<TextareaState>,
-    scroll: ScrollHandle,
-    local: Option<Arc<Local>>,
-    root: Option<std::path::PathBuf>,
-    tasks: TaskStatus,
+pub struct AppStore {
+    pub client: Arc<Client>,
+    pub account: Account,
+    pub projects: Vec<Project>,
+    pub project: Option<String>,
+    pub sessions: Vec<Session>,
+    pub board: Option<Board>,
+    pub sources: std::collections::HashMap<String, shotpoet_editor::SourceInfo>,
+    pub images: Images,
+    pub session: Option<Session>,
+    pub messages: Vec<Message>,
+    pub local: Option<Arc<Local>>,
+    pub root: Option<std::path::PathBuf>,
+    pub tasks: TaskStatus,
     /// 切换项目或对话时加一，丢弃之前发出的请求结果
     epoch: u64,
-    follow: bool,
-    error: Option<String>,
+    pub follow: bool,
+    pub error: Option<String>,
 }
 
-impl Workbench {
-    pub fn new(client: Arc<Client>, account: Account, sign_out: impl Fn(&mut App) + 'static, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let composer = cx.new(|cx| TextareaState::new(window, cx).placeholder("输入消息"));
+/// 存储向视图发出的事件
+pub enum StoreEvent {
+    /// 对话有新消息，开启跟随时视图滚到底部
+    ScrollToBottom,
+}
 
+impl EventEmitter<StoreEvent> for AppStore {}
+
+impl AppStore {
+    pub fn new(client: Arc<Client>, account: Account, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
             client,
             account,
-            sign_out: Box::new(sign_out),
             projects: Vec::new(),
             project: None,
             sessions: Vec::new(),
             board: None,
-            edit: None,
             sources: std::collections::HashMap::new(),
             images: Images::default(),
-            stage: Stage::Script,
             session: None,
             messages: Vec::new(),
-            composer,
-            scroll: ScrollHandle::new(),
             local: None,
             root: None,
             tasks: TaskStatus::default(),
@@ -91,13 +80,13 @@ impl Workbench {
         this
     }
 
-    fn fail(&mut self, error: &Error, cx: &mut Context<Self>) {
+    pub fn fail(&mut self, error: &Error, cx: &mut Context<Self>) {
         self.error = Some(error.to_string());
         cx.notify();
     }
 
     /// 启动本地任务：认领循环、云端产物下载与工作目录，状态变化时刷新界面
-    fn start_local(&mut self, cx: &mut Context<Self>) {
+    pub fn start_local(&mut self, cx: &mut Context<Self>) {
         let client = self.client.clone();
 
         cx.spawn(async move |this, cx| {
@@ -137,7 +126,7 @@ impl Workbench {
     }
 
     /// 选择工作目录：有本地任务在执行时不更换
-    fn choose_root(&mut self, cx: &mut Context<Self>) {
+    pub fn choose_root(&mut self, cx: &mut Context<Self>) {
         let Some(local) = self.local.clone() else { return };
         let picked = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("选择".into()) });
 
@@ -171,7 +160,7 @@ impl Workbench {
         .detach();
     }
 
-    fn load_projects(&mut self, cx: &mut Context<Self>) {
+    pub fn load_projects(&mut self, cx: &mut Context<Self>) {
         let client = self.client.clone();
 
         cx.spawn(async move |this, cx| {
@@ -188,7 +177,7 @@ impl Workbench {
         .detach();
     }
 
-    fn create_project(&mut self, cx: &mut Context<Self>) {
+    pub fn create_project(&mut self, cx: &mut Context<Self>) {
         let client = self.client.clone();
 
         cx.spawn(async move |this, cx| {
@@ -206,7 +195,7 @@ impl Workbench {
         .detach();
     }
 
-    fn select_project(&mut self, key: &str, cx: &mut Context<Self>) {
+    pub fn select_project(&mut self, key: &str, cx: &mut Context<Self>) {
         self.epoch += 1;
         let epoch = self.epoch;
         self.project = Some(key.to_owned());
@@ -247,7 +236,7 @@ impl Workbench {
         .detach();
     }
 
-    fn create_session(&mut self, cx: &mut Context<Self>) {
+    pub fn create_session(&mut self, cx: &mut Context<Self>) {
         let Some(project) = self.project.clone() else { return };
         let client = self.client.clone();
         let epoch = self.epoch;
@@ -273,7 +262,7 @@ impl Workbench {
         .detach();
     }
 
-    fn select_session(&mut self, key: &str, cx: &mut Context<Self>) {
+    pub fn select_session(&mut self, key: &str, cx: &mut Context<Self>) {
         self.epoch += 1;
         let epoch = self.epoch;
         self.session = self.sessions.iter().find(|session| session.key == key).cloned();
@@ -285,7 +274,7 @@ impl Workbench {
     }
 
     /// 读取消息并合并：`after` 为 0 时取最近一页，否则读取新消息与状态变化的卡片
-    fn fetch(&mut self, epoch: u64, after: i64, cx: &mut Context<Self>) {
+    pub fn fetch(&mut self, epoch: u64, after: i64, cx: &mut Context<Self>) {
         let Some(session) = self.session.as_ref().map(|session| session.key.clone()) else { return };
         let client = self.client.clone();
         let watched: Vec<i64> = self.messages.iter().filter(|message| LIVE_KINDS.contains(&message.kind.as_str())).map(|message| message.seq).collect();
@@ -316,7 +305,7 @@ impl Workbench {
                         this.error = None;
 
                         if changed && this.follow {
-                            this.scroll.scroll_to_bottom();
+                            cx.emit(StoreEvent::ScrollToBottom);
                         }
                         cx.notify();
                     }
@@ -329,7 +318,7 @@ impl Workbench {
     }
 
     /// 定时刷新当前对话：工作中每 1.5 秒一次，空闲时每 5 秒一次
-    fn poll(&mut self, cx: &mut Context<Self>) {
+    pub fn poll(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| loop {
             let busy = this.update(cx, |this, _| this.session.as_ref().is_some_and(Session::busy)).unwrap_or(false);
             cx.background_executor().timer(Duration::from_millis(if busy { 1500 } else { 5000 })).await;
@@ -350,7 +339,7 @@ impl Workbench {
     }
 
     /// 重算剪辑片段的素材信息，布局按它得出片段的时长
-    fn rebuild_sources(&mut self) {
+    pub fn rebuild_sources(&mut self) {
         self.sources.clear();
 
         let Some(board) = self.board.as_ref() else { return };
@@ -365,7 +354,7 @@ impl Workbench {
     }
 
     /// 读取工作台里还没缓存的预览图：资产的当前版本与镜头的采用视频封面
-    fn prefetch(&mut self, cx: &mut Context<Self>) {
+    pub fn prefetch(&mut self, cx: &mut Context<Self>) {
         let Some(board) = self.board.as_ref() else { return };
 
         let paths: Vec<String> = board
@@ -403,7 +392,7 @@ impl Workbench {
     }
 
     /// 项目版本变化时重新读取工作台
-    fn check_board(&mut self, cx: &mut Context<Self>) {
+    pub fn check_board(&mut self, cx: &mut Context<Self>) {
         let (Some(project), Some(board)) = (self.project.clone(), self.board.as_ref()) else { return };
         let known = board.project.version;
         let epoch = self.epoch;
@@ -436,14 +425,14 @@ impl Workbench {
         .detach();
     }
 
-    fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// 发送一条文字消息
+    pub fn send(&mut self, text: String, cx: &mut Context<Self>) {
         let Some(session) = self.session.as_ref().map(|session| session.key.clone()) else { return };
-        let text = self.composer.read(cx).value().trim().to_owned();
+        let text = text.trim().to_owned();
         if text.is_empty() {
             return;
         }
 
-        self.composer.update(cx, |state, cx| state.set_value("", window, cx));
         self.follow = true;
 
         let client = self.client.clone();
@@ -462,7 +451,7 @@ impl Workbench {
                             this.messages.push(message);
                             this.messages.sort_by_key(|message| message.seq);
                         }
-                        this.scroll.scroll_to_bottom();
+                        cx.emit(StoreEvent::ScrollToBottom);
                         cx.notify();
                     }
                     Ok(Err(error)) => this.fail(&error, cx),
@@ -473,7 +462,7 @@ impl Workbench {
         .detach();
     }
 
-    fn stop(&mut self, cx: &mut Context<Self>) {
+    pub fn stop(&mut self, cx: &mut Context<Self>) {
         let Some(session) = self.session.as_ref().map(|session| session.key.clone()) else { return };
         let client = self.client.clone();
 
@@ -481,252 +470,5 @@ impl Workbench {
             let _ = shotpoet_core::spawn(async move { client.stop_session(&session).await }).await;
         })
         .detach();
-    }
-}
-
-fn label(session: &Session) -> String {
-    if session.title.is_empty() { "新对话".to_owned() } else { session.title.clone() }
-}
-
-/// 一条消息的界面
-fn message_view(message: &Message) -> AnyElement {
-    let user = message.role == "user";
-
-    match message.kind.as_str() {
-        "text" => {
-            let body = TextView::markdown(("message", message.seq as usize), message.text().unwrap_or_default().to_owned());
-            let row = div().h_flex().w_full().when(user, |row| row.justify_end());
-
-            row.child(div().max_w(relative(0.92)).px_3().py_2().rounded(px(10.)).when(user, |bubble| bubble.bg(rgb(0xf1eee7))).child(body)).into_any_element()
-        }
-        "thought" => div().text_sm().opacity(0.55).child(message.text().unwrap_or_default().to_owned()).into_any_element(),
-        "operation" | "event" => div().w_full().flex().justify_center().text_xs().opacity(0.6).child(message.text().unwrap_or_default().to_owned()).into_any_element(),
-        "todo" => {
-            let items = message.content.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
-
-            div()
-                .v_flex()
-                .gap_1()
-                .p_3()
-                .rounded(px(10.))
-                .border_1()
-                .children(items.into_iter().map(|item| {
-                    let mark = match item.get("status").and_then(Value::as_str) {
-                        Some("completed") => "☑",
-                        Some("in_progress") => "◐",
-                        _ => "☐",
-                    };
-
-                    div().child(format!("{mark} {}", item.get("title").and_then(Value::as_str).unwrap_or_default()))
-                }))
-                .into_any_element()
-        }
-        "question" => {
-            let questions = message.content.get("questions").and_then(Value::as_array).cloned().unwrap_or_default();
-
-            div()
-                .v_flex()
-                .gap_2()
-                .p_3()
-                .rounded(px(10.))
-                .border_1()
-                .children(questions.into_iter().map(|question| {
-                    let options: Vec<String> = question
-                        .get("options")
-                        .and_then(Value::as_array)
-                        .map(|options| options.iter().filter_map(|option| option.get("label").and_then(Value::as_str).map(str::to_owned)).collect())
-                        .unwrap_or_default();
-
-                    div()
-                        .v_flex()
-                        .gap_1()
-                        .child(question.get("question").and_then(Value::as_str).unwrap_or_default().to_owned())
-                        .child(div().text_sm().opacity(0.6).child(options.join(" / ")))
-                }))
-                .into_any_element()
-        }
-        "plan" => {
-            let total = message.content.get("total").and_then(Value::as_i64).unwrap_or_default();
-            let items = message.content.get("items").and_then(Value::as_array).map_or(0, Vec::len);
-            let status = message.content.get("status").and_then(Value::as_str).unwrap_or_default();
-            let note = message.content.get("note").and_then(Value::as_str).unwrap_or_default().to_owned();
-
-            div()
-                .v_flex()
-                .gap_1()
-                .p_3()
-                .rounded(px(10.))
-                .border_1()
-                .child(div().child(format!("生成计划 · {items} 项 · {total} 积分 · {status}")))
-                .child(div().text_sm().opacity(0.7).child(note))
-                .into_any_element()
-        }
-        _ => {
-            let note = message.content.get("note").and_then(Value::as_str).unwrap_or_default().to_owned();
-
-            div().v_flex().gap_1().p_3().rounded(px(10.)).border_1().child(div().child(message.kind.clone())).child(div().text_sm().opacity(0.7).child(note)).into_any_element()
-        }
-    }
-}
-
-fn waiting_text(waiting: &Waiting) -> String {
-    match waiting {
-        Waiting::NoRoot => "未选择目录".to_owned(),
-        Waiting::CredentialsUnavailable => "钥匙串不可用".to_owned(),
-        Waiting::Outdated => "客户端版本过旧".to_owned(),
-        Waiting::Cloud { message, .. } if !message.is_empty() => message.clone(),
-        Waiting::Cloud { status, .. } => format!("云端拒绝认领（{status}）"),
-        Waiting::Failed(message) => message.clone(),
-    }
-}
-
-impl Workbench {
-    fn local_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let status = if !self.tasks.running.is_empty() {
-            format!("执行中 {} 项", self.tasks.running.len())
-        } else if let Some(waiting) = &self.tasks.waiting {
-            waiting_text(waiting)
-        } else {
-            "等待任务".to_owned()
-        };
-
-        div()
-            .v_flex()
-            .gap_1()
-            .child(div().h_flex().justify_between().items_center().child(div().child("本地任务")).child(Button::new("choose-root").label("目录").on_click(cx.listener(|this, _, _, cx| this.choose_root(cx)))))
-            .child(div().text_xs().opacity(0.6).child(self.root.as_ref().map_or_else(|| "未选择目录".to_owned(), |root| root.display().to_string())))
-            .child(div().text_xs().opacity(0.6).child(status))
-    }
-}
-
-impl Render for Workbench {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let busy = self.session.as_ref().is_some_and(Session::busy);
-
-        let projects = self.projects.iter().map(|project| {
-            let key = project.key.clone();
-            let active = self.project.as_deref() == Some(project.key.as_str());
-
-            div()
-                .id(SharedString::from(format!("project-{}", project.key)))
-                .px_2()
-                .py_1()
-                .rounded(px(6.))
-                .cursor_pointer()
-                .when(active, |item| item.bg(rgb(0xe8e4da)))
-                .child(if project.name.is_empty() { "未命名项目".to_owned() } else { project.name.clone() })
-                .on_click(cx.listener(move |this, _, _, cx| this.select_project(&key, cx)))
-        });
-
-        let sessions = self.sessions.iter().map(|session| {
-            let key = session.key.clone();
-            let active = self.session.as_ref().is_some_and(|current| current.key == session.key);
-
-            div()
-                .id(SharedString::from(format!("session-{}", session.key)))
-                .px_2()
-                .py_1()
-                .rounded(px(6.))
-                .cursor_pointer()
-                .text_sm()
-                .when(active, |item| item.bg(rgb(0xe8e4da)))
-                .child(label(session))
-                .on_click(cx.listener(move |this, _, _, cx| this.select_session(&key, cx)))
-        });
-
-        let sidebar = div()
-            .v_flex()
-            .w(px(260.))
-            .h_full()
-            .flex_none()
-            .p_3()
-            .gap_2()
-            .bg(rgb(0xfaf8f3))
-            .child(div().h_flex().justify_between().items_center().child(div().text_lg().child("项目")).child(Button::new("new-project").label("新建").on_click(cx.listener(|this, _, _, cx| this.create_project(cx)))))
-            .child(div().id("projects").v_flex().gap_1().flex_1().overflow_y_scroll().children(projects))
-            .when(self.project.is_some(), |side| {
-                side.child(div().h_flex().justify_between().items_center().child(div().child("对话")).child(Button::new("new-session").label("新建").on_click(cx.listener(|this, _, _, cx| this.create_session(cx)))))
-                    .child(div().id("sessions").v_flex().gap_1().max_h(px(240.)).overflow_y_scroll().children(sessions))
-            })
-            .child(self.local_panel(cx))
-            .child(
-                div()
-                    .v_flex()
-                    .gap_1()
-                    .child(div().text_sm().child(if self.account.name.is_empty() { self.account.email.clone() } else { self.account.name.clone() }))
-                    .child(div().text_xs().opacity(0.6).child(format!("积分 {}", self.account.credits)))
-                    .child(Button::new("sign-out").label("退出登录").on_click(cx.listener(|this, _, _, cx| (this.sign_out)(cx)))),
-            );
-
-        let main = if self.session.is_some() {
-            div()
-                .v_flex()
-                .flex_1()
-                .h_full()
-                .min_w_0()
-                .child(
-                    div()
-                        .id("messages")
-                        .track_scroll(&self.scroll)
-                        .v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_3()
-                        .p_4()
-                        .overflow_y_scroll()
-                        .children(self.messages.iter().map(message_view)),
-                )
-                .when_some(self.error.clone(), |column, error| column.child(div().px_4().text_sm().text_color(rgb(0xb3261e)).child(error)))
-                .child(
-                    div()
-                        .v_flex()
-                        .gap_2()
-                        .p_3()
-                        .child(Textarea::new(&self.composer).h(px(96.)))
-                        .child(
-                            div()
-                                .h_flex()
-                                .justify_end()
-                                .gap_2()
-                                .when(busy, |row| row.child(Button::new("stop").label("停止").on_click(cx.listener(|this, _, _, cx| this.stop(cx)))))
-                                .child(Button::new("send").primary().label("发送").on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))),
-                        ),
-                )
-        } else {
-            div().flex_1().flex().items_center().justify_center().opacity(0.6).child(if self.project.is_some() { "新建或选择一个对话" } else { "选择或新建一个项目" })
-        };
-
-        let tabs = div().h_flex().gap_1().children(Stage::ALL.into_iter().map(|stage| {
-            let active = self.stage == stage;
-
-            div()
-                .id(SharedString::from(format!("stage-{}", stage.label())))
-                .px_3()
-                .py_1()
-                .rounded(px(8.))
-                .cursor_pointer()
-                .when(active, |tab| tab.bg(rgb(0xe8e4da)))
-                .child(stage.label())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.stage = stage;
-                    cx.notify();
-                }))
-        }));
-
-        let canvas = div()
-            .v_flex()
-            .flex_1()
-            .h_full()
-            .min_w_0()
-            .bg(rgb(0xf1eee7))
-            .child(div().h_flex().justify_center().py_3().child(tabs))
-            .child(div().flex_1().min_h_0().flex().justify_center().px_6().pb_6().child(if self.stage == Stage::Editing { canvas::framed(Stage::Editing, self.editing_body(cx)) } else { canvas::stage_card(self.stage, self.board.as_ref(), &self.images) }));
-
-        div()
-            .h_flex()
-            .size_full()
-            .child(sidebar)
-            .child(main.w(px(420.)).flex_none().flex_basis(px(420.)))
-            .child(if self.project.is_some() { canvas.into_any_element() } else { div().into_any_element() })
     }
 }

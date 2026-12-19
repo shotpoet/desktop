@@ -1,0 +1,70 @@
+{
+  "zoom": "Zoom",
+  "zoomToFit": "Zoom to fit",
+  "removeFavorite": "Remove favorite",
+  "evolution": "Evolution",
+  "editPlaceholder": "Where do you want to change?",
+  "frameUnreadable": "Unable to read the frame, try again",
+  "marksOutsideClip": "Move the marks inside the clip or extend it",
+  "reusePrompt": "Reuse prompt",
+  "collapse": "Collapse",
+  "expand": "Expand",
+  "collapsePrompt": "Collapse prompt",
+  "expandPrompt": "Expand prompt",
+  "nodes": {
+    "original": "Original",
+    "reference": "Reference gen",
+    "editing": "Mark edit",
+    "clip": "Clip edit",
+    "model": "Model switch",
+    "settings": "Settings tweak",
+    "animate": "Animate",
+    "finalize": "Finalize"
+  },
+  "edits": {
+    "style": "Style change",
+    "expression": "Expression edit",
+    "pose": "Pose change",
+    "replace": "Object swap",
+    "background": "Background swap",
+    "add": "Add element",
+    "remove": "Remove element",
+    "color": "Color & light",
+    "composition": "Composition",
+    "text": "Text edit"
+  },
+  "video": {
+    "play": "Play",
+    "pause": "Pause",
+    "mute": "Mute",
+    "unmute": "Unmute"
+  },
+  "marks": {
+    "limit": {
+      "one": "Up to {count} mark per image",
+      "other": "Up to {count} marks per image"
+    },
+    "remove": "Remove mark {mark}",
+    "label": "Mark {mark}"
+  },
+  "timeline": {
+    "label": "Timeline",
+    "playSegment": "Play segment",
+    "previousFrame": "Previous frame",
+    "nextFrame": "Next frame",
+    "frame": "Frame",
+    "frameNumber": "Frame {frame}",
+    "fps": "{fps} fps",
+    "jumpToTime": "Jump to time",
+    "startTime": "Start time",
+    "endTime": "End time",
+    "endTimeAt": "End time {time}",
+    "clipAt": "Clip {start} – {end}"
+  },
+  "bytes": {
+    "b": "{value} B",
+    "kb": "{value} KB",
+    "mb": "{value} MB"
+  },
+  "agentProject": "Agent project"
+}

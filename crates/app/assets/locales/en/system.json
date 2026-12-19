@@ -1,0 +1,49 @@
+{
+  "creditAmount": {
+    "one": "{amount} credit",
+    "other": "{amount} credits"
+  },
+  "creditsAdded": {
+    "one": "{amount} credit added",
+    "other": "{amount} credits added"
+  },
+  "freeCreditsAdded": {
+    "one": "{amount} free credit added, for models tagged Free credits",
+    "other": "{amount} free credits added, for models tagged Free credits"
+  },
+  "dailyBonus": {
+    "one": "{amount} daily bonus credit added, for models tagged Free credits",
+    "other": "{amount} daily bonus credits added, for models tagged Free credits"
+  },
+  "signupBonus": {
+    "one": "{amount} sign-up bonus credit added, for models tagged Free credits",
+    "other": "{amount} sign-up bonus credits added, for models tagged Free credits"
+  },
+  "generation": {
+    "paused": "Generation is temporarily paused",
+    "unavailable": "Generation is unavailable"
+  },
+  "checkout": {
+    "unavailable": "Checkout isn't available yet",
+    "failed": "Checkout failed",
+    "chooseMethod": "Choose a payment method",
+    "methods": {
+      "alipay": "Alipay",
+      "wechat_pay": "WeChat Pay (HKD)",
+      "card": "Bank card (including UnionPay)",
+      "other": "Other payment methods"
+    }
+  },
+  "payment": {
+    "canceled": "Payment canceled",
+    "processing": "Payment is still processing",
+    "giftReady": "Gift card ready to share"
+  },
+  "analyticsConsent": {
+    "title": "Analytics cookies",
+    "text": "Google Analytics uses cookies to measure visits, activity and purchases.",
+    "privacy": "Privacy policy",
+    "reject": "Reject",
+    "accept": "Allow"
+  }
+}

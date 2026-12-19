@@ -1,0 +1,40 @@
+{
+  "main": "主导航",
+  "explore": "探索",
+  "create": "创作",
+  "library": "资源库",
+  "agent": "Agent",
+  "canvas": "画布",
+  "beta": "beta",
+  "buyCredits": "购买积分",
+  "buyCreditsDiscount": "购买积分，立减 {discount}%",
+  "save": "省 {discount}%",
+  "signIn": "登录",
+  "referral": "邀请",
+  "menu": "菜单",
+  "accountLabel": {
+    "other": "账户，{amount} 积分"
+  },
+  "credit": "积分",
+  "buyCredit": "购买积分",
+  "manageAccount": "账户管理",
+  "folder": "本地文件夹",
+  "channels": "自带渠道",
+  "adminConsole": "管理后台",
+  "logOut": "退出登录",
+  "themes": {
+    "light": "浅色",
+    "dark": "深色",
+    "system": "跟随系统"
+  },
+  "support": {
+    "title": "支持",
+    "help": "帮助",
+    "whatsNew": "更新日志",
+    "feedback": "反馈",
+    "socials": "社交媒体",
+    "followX": "在 X 上关注我们",
+    "terms": "使用条款",
+    "privacy": "隐私政策"
+  }
+}

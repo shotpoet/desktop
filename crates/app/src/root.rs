@@ -1,36 +1,44 @@
+//! 根视图：登录页与登录后的框架，深浅色跟随系统
+
 use std::sync::Arc;
 
-use gpui_kit::base::StyledExt as _;
-use gpui_kit::component::button::*;
 use gpui_kit::*;
-
-use crate::workbench::Workbench;
 use shotpoet_core::{
     api::{self, Account, Client},
     auth::Pending,
 };
 
-/// 登录与会话状态
+use crate::login::{self, LoginAction, LoginState};
+use crate::shell::Shell;
+use crate::store::AppStore;
+use crate::theme::{Theme, ThemeExt};
+
 enum Status {
     /// 正在读取本机保存的会话
     Loading,
-    SignedOut,
-    /// 已在系统浏览器里打开登录确认页，等待深链接带回交接码
-    Waiting(Pending),
+    SignedOut(LoginState),
     SignedIn(Account),
-    Failed(String),
 }
 
 pub struct Root {
     client: Arc<Client>,
     status: Status,
-    workbench: Option<Entity<Workbench>>,
+    /// 进行中的交接：状态值用于核对深链接来自这一次登录
+    pending: Option<Pending>,
+    shell: Option<Entity<Shell>>,
 }
 
 impl Root {
-    pub fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let client = Arc::new(Client::new());
-        let mut this = Self { client, status: Status::SignedOut, workbench: None };
+        let mut this = Self { client, status: Status::SignedOut(LoginState::Idle), pending: None, shell: None };
+
+        cx.observe_window_appearance(window, |_, window, cx| {
+            cx.set_global(Theme::of(window.appearance()));
+            crate::theme::sync_components(cx);
+            cx.notify();
+        })
+        .detach();
 
         if this.client.has_session() {
             this.status = Status::Loading;
@@ -49,8 +57,8 @@ impl Root {
             let _ = this.update(cx, |this, cx| {
                 this.status = match result {
                     Ok(Ok(account)) => Status::SignedIn(account),
-                    Ok(Err(api::Error::Unauthorized)) | Err(_) => Status::SignedOut,
-                    Ok(Err(error)) => Status::Failed(error.to_string()),
+                    Ok(Err(api::Error::Unauthorized)) | Err(_) => Status::SignedOut(LoginState::Idle),
+                    Ok(Err(error)) => Status::SignedOut(LoginState::Failed(error.to_string())),
                 };
                 cx.notify();
             });
@@ -61,19 +69,32 @@ impl Root {
     fn sign_in(&mut self, cx: &mut Context<Self>) {
         let (pending, url) = Pending::begin();
         cx.open_url(url.as_str());
-        self.status = Status::Waiting(pending);
+        self.pending = Some(pending);
+        self.status = Status::SignedOut(LoginState::Waiting { retry: false });
         cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(login::RETRY_DELAY).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Status::SignedOut(LoginState::Waiting { retry }) = &mut this.status {
+                    *retry = true;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
-        self.status = Status::SignedOut;
+        self.pending = None;
+        self.status = Status::SignedOut(LoginState::Idle);
         cx.notify();
     }
 
     pub fn sign_out(&mut self, cx: &mut Context<Self>) {
         let client = self.client.clone();
-        self.status = Status::SignedOut;
-        self.workbench = None;
+        self.status = Status::SignedOut(LoginState::Idle);
+        self.shell = None;
         cx.notify();
 
         drop(shotpoet_core::spawn(async move { client.sign_out().await }));
@@ -81,21 +102,25 @@ impl Root {
 
     /// 处理深链接：只接受属于进行中交接的 `shotpoet://auth`，其他链接忽略
     pub fn handle_link(&mut self, link: &str, cx: &mut Context<Self>) {
-        let Status::Waiting(pending) = &self.status else { return };
+        let Some(pending) = self.pending.clone() else { return };
         let Some(handoff) = pending.accept(link) else { return };
-
         let client = self.client.clone();
-        let pending = pending.clone();
 
         cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move { client.exchange(&handoff).await }).await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(Ok(account)) => this.status = Status::SignedIn(account),
+                    Ok(Ok(account)) => {
+                        this.pending = None;
+                        this.status = Status::SignedIn(account);
+                    }
                     // 交接码无效或已过期：交接仍在进行，用户可重新确认
-                    Ok(Err(api::Error::Expired)) => this.status = Status::Waiting(pending),
-                    Ok(Err(error)) => this.status = Status::Failed(error.to_string()),
-                    Err(error) => this.status = Status::Failed(error.to_string()),
+                    Ok(Err(api::Error::Expired)) => {}
+                    Ok(Err(error)) => {
+                        this.pending = None;
+                        this.status = Status::SignedOut(LoginState::Failed(error.to_string()));
+                    }
+                    Err(error) => this.status = Status::SignedOut(LoginState::Failed(error.to_string())),
                 }
                 cx.notify();
             });
@@ -107,53 +132,39 @@ impl Root {
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Status::SignedIn(account) = &self.status {
-            let workbench = match &self.workbench {
-                Some(workbench) => workbench.clone(),
+            let shell = match &self.shell {
+                Some(shell) => shell.clone(),
                 None => {
                     let root = cx.entity().downgrade();
                     let sign_out = move |cx: &mut App| {
                         let _ = root.update(cx, |root, cx| root.sign_out(cx));
                     };
-                    let created = cx.new(|cx| Workbench::new(self.client.clone(), account.clone(), sign_out, window, cx));
-                    self.workbench = Some(created.clone());
+                    let client = self.client.clone();
+                    let account = account.clone();
+                    let store = cx.new(|cx| AppStore::new(client, account, cx));
+                    let created = cx.new(|cx| Shell::new(store, sign_out, window, cx));
+                    self.shell = Some(created.clone());
                     created
                 }
             };
 
-            return div().size_full().child(workbench).into_any_element();
+            return div().size_full().child(shell).into_any_element();
         }
 
-        let body = match &self.status {
-            Status::Loading => div().child("正在读取登录状态…").into_any_element(),
-            Status::SignedOut => div()
-                .v_flex()
-                .gap_3()
-                .items_center()
-                .child(div().text_xl().child("ShotPoet"))
-                .child(
-                    Button::new("sign-in")
-                        .primary()
-                        .label("登录")
-                        .on_click(cx.listener(|this, _, _, cx| this.sign_in(cx))),
-                )
-                .into_any_element(),
-            Status::Waiting(_) => div()
-                .v_flex()
-                .gap_3()
-                .items_center()
-                .child("请在浏览器中完成登录并确认")
-                .child(Button::new("cancel").label("取消").on_click(cx.listener(|this, _, _, cx| this.cancel(cx))))
-                .into_any_element(),
-            Status::SignedIn(_) => unreachable!(),
-            Status::Failed(message) => div()
-                .v_flex()
-                .gap_3()
-                .items_center()
-                .child(if message.is_empty() { "登录失败".to_string() } else { message.clone() })
-                .child(Button::new("retry").primary().label("重新登录").on_click(cx.listener(|this, _, _, cx| this.sign_in(cx))))
-                .into_any_element(),
-        };
+        let p = cx.theme();
 
-        div().size_full().flex().items_center().justify_center().child(body).into_any_element()
+        match &self.status {
+            Status::Loading => div().size_full().bg(p.background).into_any_element(),
+            Status::SignedOut(state) => login::view(
+                state,
+                |this: &mut Root, action, cx| match action {
+                    LoginAction::SignIn => this.sign_in(cx),
+                    LoginAction::Cancel => this.cancel(cx),
+                },
+                cx,
+            )
+            .into_any_element(),
+            Status::SignedIn(_) => unreachable!(),
+        }
     }
 }

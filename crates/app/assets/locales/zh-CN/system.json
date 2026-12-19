@@ -1,0 +1,44 @@
+{
+  "creditAmount": {
+    "other": "{amount} 积分"
+  },
+  "creditsAdded": {
+    "other": "已到账 {amount} 积分"
+  },
+  "freeCreditsAdded": {
+    "other": "已到账 {amount} 免费积分，可用于带「免费积分」标签的模型"
+  },
+  "dailyBonus": {
+    "other": "每日登录奖励 {amount} 积分已到账，可用于带「免费积分」标签的模型"
+  },
+  "signupBonus": {
+    "other": "新用户注册奖励 {amount} 积分已到账，可用于带「免费积分」标签的模型"
+  },
+  "generation": {
+    "paused": "生成服务暂时暂停",
+    "unavailable": "生成服务暂不可用"
+  },
+  "checkout": {
+    "unavailable": "暂未开放结账",
+    "failed": "结账失败",
+    "chooseMethod": "选择付款方式",
+    "methods": {
+      "alipay": "支付宝",
+      "wechat_pay": "微信支付（港币）",
+      "card": "银行卡（含银联）",
+      "other": "其他付款方式"
+    }
+  },
+  "payment": {
+    "canceled": "已取消付款",
+    "processing": "付款仍在处理中",
+    "giftReady": "礼品卡已可赠送"
+  },
+  "analyticsConsent": {
+    "title": "统计 Cookie",
+    "text": "Google Analytics 使用 Cookie 统计访问、使用行为和购买情况。",
+    "privacy": "隐私政策",
+    "reject": "拒绝",
+    "accept": "允许"
+  }
+}

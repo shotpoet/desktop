@@ -1,0 +1,11 @@
+{
+  "title": "更新日誌",
+  "subtitle": "ShotPoet 的新功能、改進與修正。",
+  "tags": {
+    "new": "新功能",
+    "improved": "改進",
+    "fixed": "修正"
+  },
+  "empty": "暫無更新",
+  "loadFailed": "更新載入失敗"
+}

@@ -1,0 +1,14 @@
+{
+  "title": "Unsubscribe from product updates",
+  "description": "{email} will stop receiving product updates from ShotPoet. Account emails, such as sign-in codes, are still sent.",
+  "confirm": "Unsubscribe",
+  "doneTitle": "You're unsubscribed",
+  "done": "{email} won't receive product updates anymore. You can subscribe again from Profile in Manage Account.",
+  "alreadyTitle": "You're not subscribed",
+  "already": "{email} isn't subscribed to product updates. You can subscribe from Profile in Manage Account.",
+  "invalidTitle": "This link isn't valid",
+  "invalid": "Use the unsubscribe link in your latest email, or change email preferences from Profile in Manage Account.",
+  "failedTitle": "Unable to unsubscribe",
+  "failed": "Something went wrong. Try again later.",
+  "home": "Go to ShotPoet"
+}

@@ -1,0 +1,164 @@
+{
+  "placeholder": {
+    "image": "Describe la imagen que quieres generar...",
+    "video": "Describe el vídeo que quieres generar..."
+  },
+  "generate": "Generar",
+  "notEnoughCredits": "Créditos insuficientes",
+  "freeCreditsUnavailable": "Los créditos gratuitos no sirven para este modelo",
+  "freeCreditsTier": "Los créditos gratuitos no sirven para esta resolución o calidad",
+  "expand": "Expandir",
+  "enlarge": "Ampliar editor",
+  "shrink": "Reducir editor",
+  "undo": "Deshacer",
+  "undoEnhancement": "Deshacer mejora",
+  "exitEditing": "Salir de la edición",
+  "scrollToBottom": "Ir al final",
+  "addReference": "Añadir referencia",
+  "removeReference": "Quitar referencia",
+  "removeReferenceVideo": "Quitar vídeo de referencia",
+  "removeReferenceAudio": "Quitar audio de referencia",
+  "referenceAudio": "Audio de referencia {index}",
+  "seconds": "{seconds} s",
+  "on": "Sí",
+  "off": "No",
+  "options": {
+    "title": "Opciones de generación",
+    "button": "Opciones"
+  },
+  "models": "Modelos",
+  "searchModels": "Buscar modelos",
+  "noModels": "No se encontraron modelos",
+  "subscription": "Suscripción",
+  "newTag": "Nuevo",
+  "from": {
+    "one": "Desde {price} crédito",
+    "other": "Desde {price} créditos"
+  },
+  "fromPerSecond": {
+    "one": "Desde {price} crédito por segundo",
+    "other": "Desde {price} créditos por segundo"
+  },
+  "perSecond": "{price}/s",
+  "tags": {
+    "imageRef": "Ref. de imagen",
+    "videoRef": "Ref. de vídeo",
+    "audioRef": "Ref. de audio",
+    "freeCredits": "Créditos gratuitos"
+  },
+  "quality": {
+    "low": "Baja",
+    "medium": "Media",
+    "high": "Alta",
+    "xhigh": "Muy alta",
+    "max": "Máxima",
+    "xhighShort": "Extra",
+    "maxShort": "Máx."
+  },
+  "frames": {
+    "button": "Fotogramas",
+    "title": "Fotogramas inicial y final",
+    "start": "Inicio",
+    "end": "Final",
+    "addStart": "Añadir fotograma inicial",
+    "addEnd": "Añadir fotograma final",
+    "removeStart": "Quitar fotograma inicial",
+    "removeEnd": "Quitar fotograma final",
+    "swap": "Intercambiar fotogramas",
+    "missingStart": "Añade un fotograma inicial",
+    "firstImageKept": "Solo se conserva la primera imagen como fotograma inicial",
+    "videosRemoved": "Se quitaron los vídeos de referencia al usar fotogramas inicial y final",
+    "audiosRemoved": "Se quitaron los audios de referencia al usar fotogramas inicial y final"
+  },
+  "draft": {
+    "title": "Vista previa en borrador",
+    "hint": "Se genera en 480p. Finalízalo en 1080p en un plazo de 7 días.",
+    "tag": "Borrador"
+  },
+  "background": {
+    "title": "Fondo",
+    "opaque": "Opaco",
+    "transparent": "Transparente"
+  },
+  "references": {
+    "unavailable": "Este modelo no está disponible para esta entrada",
+    "unsupported": "Este modelo no admite imágenes de referencia",
+    "min": {
+      "one": "Añade al menos {count} imagen de referencia",
+      "other": "Añade al menos {count} imágenes de referencia"
+    },
+    "max": {
+      "one": "Añade hasta {count} imagen de referencia",
+      "other": "Añade hasta {count} imágenes de referencia"
+    },
+    "maxVideos": {
+      "one": "Añade hasta {count} vídeo de referencia",
+      "other": "Añade hasta {count} vídeos de referencia"
+    },
+    "maxAudios": {
+      "one": "Añade hasta {count} audio de referencia",
+      "other": "Añade hasta {count} audios de referencia"
+    }
+  },
+  "files": {
+    "mediaFormats": "Añade imágenes PNG, JPEG o WebP, o vídeos MP4, WebM o MOV",
+    "mediaAudioFormats": "Añade imágenes PNG, JPEG o WebP, vídeos MP4, WebM o MOV, o audios MP3 o WAV",
+    "imageFormats": "Añade imágenes PNG, JPEG o WebP",
+    "imageTooLarge": "Las imágenes de referencia deben pesar menos de {size} MB",
+    "frameFormat": "Añade una imagen PNG, JPEG o WebP",
+    "videosWithFrames": "Los vídeos de referencia no se pueden usar con fotogramas inicial y final",
+    "videosUnsupported": "Este modelo no admite vídeos de referencia",
+    "videoFormats": "Añade vídeos MP4, WebM o MOV",
+    "videoTooLarge": "Los vídeos de referencia deben pesar menos de {size} MB",
+    "videosRemoved": "Se quitaron los vídeos de referencia porque este modelo no los admite",
+    "audiosWithFrames": "Los audios de referencia no se pueden usar con fotogramas inicial y final",
+    "audiosUnsupported": "Este modelo no admite audios de referencia",
+    "audioTooLarge": "Los audios de referencia deben pesar menos de {size} MB",
+    "audiosRemoved": "Se quitaron los audios de referencia porque este modelo no los admite",
+    "uploadTooLarge": "Los archivos que subes deben sumar menos de {size} MB"
+  },
+  "enhance": {
+    "title": "Mejora con IA",
+    "button": "Mejorar",
+    "prompt": "Mejorar prompt",
+    "hint": "Amplía tu prompt con más detalle. Puedes editar el resultado o deshacerlo.",
+    "running": "Mejorando…",
+    "failed": "No se pudo mejorar el prompt. Inténtalo más tarde"
+  },
+  "library": {
+    "upload": "Subir desde el dispositivo",
+    "empty": "No hay imágenes en tu biblioteca"
+  },
+  "mention": {
+    "title": "Imágenes de referencia",
+    "empty": "No hay imágenes de referencia",
+    "upload": "Subir imagen",
+    "uploadVideo": "Subir vídeo",
+    "uploadMedia": "Subir imagen o vídeo",
+    "library": "Biblioteca",
+    "image": "Imagen {index}",
+    "video": "Vídeo {index}",
+    "added": "Añadidos",
+    "images": "Imágenes",
+    "videos": "Vídeos",
+    "tooLarge": "Más de {size} MB",
+    "search": "Buscar en la biblioteca",
+    "searchImages": {
+      "one": "Buscar en {amount} imagen",
+      "other": "Buscar en {amount} imágenes"
+    },
+    "searchVideos": {
+      "one": "Buscar en {amount} vídeo",
+      "other": "Buscar en {amount} vídeos"
+    },
+    "all": "Ver todo",
+    "noImages": "No hay imágenes que coincidan",
+    "noVideos": "No hay vídeos que coincidan",
+    "replace": "Reemplazar {name}",
+    "enlarge": "Ver más grande"
+  },
+  "slot": {
+    "next": "Siguiente hueco",
+    "reset": "Restablecer"
+  }
+}

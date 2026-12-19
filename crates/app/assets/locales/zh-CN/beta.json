@@ -1,0 +1,10 @@
+{
+  "joining": "正在加入内测……",
+  "joined": "已加入 {name}",
+  "invalidTitle": "邀请链接无效",
+  "invalid": "请向邀请人索取新的邀请链接，或回到 Create。",
+  "failedTitle": "加入失败",
+  "failed": "出现问题，请稍后重试。",
+  "retry": "重试",
+  "goCreate": "前往 Create"
+}

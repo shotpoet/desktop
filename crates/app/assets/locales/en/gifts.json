@@ -1,0 +1,35 @@
+{
+  "title": "Gift cards",
+  "purchase": "Purchase",
+  "tabs": {
+    "redeem": "Redeem",
+    "buy": "Buy a gift",
+    "cards": "My cards"
+  },
+  "code": "Gift card code",
+  "redeemHint": "The full credit amount is added to your account once.",
+  "redeem": "Redeem gift card",
+  "redeeming": "Redeeming…",
+  "buyHint": "After payment, copy the gift card code from My cards and give it to the recipient. Credit validity starts when the card is redeemed.",
+  "buy": "Purchase gift card",
+  "loading": "Loading…",
+  "empty": "No purchased gift cards yet",
+  "status": {
+    "canceled": "Canceled",
+    "redeemed": "Redeemed",
+    "expired": "Expired",
+    "ready": "Ready to share"
+  },
+  "validity": {
+    "one": "Credits valid for {count} day after redemption",
+    "other": "Credits valid for {count} days after redemption"
+  },
+  "noExpiry": "Credits have no expiry",
+  "copyCode": "Copy code",
+  "codeCopied": "Gift card code copied",
+  "tryAgain": "Try again",
+  "errors": {
+    "load": "Unable to load gift cards",
+    "redeem": "Unable to redeem gift card"
+  }
+}

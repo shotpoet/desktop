@@ -1,0 +1,292 @@
+{
+  "projects": {
+    "title": "Lienzo",
+    "new": "Nuevo proyecto",
+    "empty": "Aún no hay proyectos",
+    "open": "Abrir {name}",
+    "options": "Opciones de {name}",
+    "name": "Nombre del proyecto",
+    "rename": "Cambiar nombre",
+    "renameName": "Cambiar nombre de {name}",
+    "nodes": {
+      "one": "{count} nodo",
+      "other": "{count} nodos"
+    },
+    "delete": "Eliminar proyecto",
+    "deleteText": "Se eliminarán \"{name}\" y su lienzo. Las generaciones y los archivos subidos seguirán en tu biblioteca.",
+    "loadFailed": "No se pudieron cargar los proyectos",
+    "createFailed": "No se pudo crear el proyecto",
+    "renameFailed": "No se pudo cambiar el nombre del proyecto",
+    "deleteFailed": "No se pudo eliminar el proyecto"
+  },
+  "board": {
+    "loadFailed": "No se pudo cargar este proyecto"
+  },
+  "header": {
+    "mode": "Modo de diseño",
+    "auto": "Diseño automático",
+    "free": "Diseño libre",
+    "tool": "Herramienta",
+    "select": "Seleccionar",
+    "hand": "Mano",
+    "group": "Agrupar",
+    "groups": "Grupos",
+    "tidy": "Ordenar",
+    "shortcuts": "Atajos"
+  },
+  "toolbar": {
+    "position": "Posición de la barra",
+    "left": "Izquierda",
+    "right": "Derecha",
+    "top": "Arriba",
+    "bottom": "Abajo"
+  },
+  "hud": {
+    "zoomOut": "Alejar",
+    "zoomIn": "Acercar",
+    "fitTree": "Ajustar árbol actual",
+    "fitAll": "Ajustar todo"
+  },
+  "node": {
+    "waiting": "Esperando entradas",
+    "newImage": "Nueva imagen",
+    "newVideo": "Nuevo vídeo",
+    "textToImage": "Texto a imagen",
+    "textToVideo": "Texto a vídeo",
+    "inputs": {
+      "one": "{count} entrada",
+      "other": "{count} entradas"
+    },
+    "chooseFailed": "No se pudo cambiar la salida",
+    "deleteFailed": "No se pudo quitar del lienzo"
+  },
+  "labels": {
+    "composition": "Composición",
+    "variation": "Variación",
+    "upload": "Subida",
+    "draft": "Borrador"
+  },
+  "edges": {
+    "ref": "Ref. {index}",
+    "start": "Inicio",
+    "end": "Fin",
+    "video": "Vídeo",
+    "skipped": {
+      "one": "{count} nodo oculto entre medias",
+      "other": "{count} nodos ocultos entre medias"
+    },
+    "menu": {
+      "ref": "Imagen de referencia",
+      "start": "Fotograma inicial",
+      "end": "Fotograma final",
+      "video": "Vídeo de referencia",
+      "remove": "Quitar entrada"
+    },
+    "removed": {
+      "one": "Se quitó {count} entrada que el modelo no admite",
+      "other": "Se quitaron {count} entradas que el modelo no admite"
+    }
+  },
+  "plus": {
+    "continue": "Continuar",
+    "newVersion": "Nueva versión",
+    "newSource": "Nueva versión con otra fuente"
+  },
+  "wire": {
+    "refused": "Un resultado generado conserva sus entradas. Arrastra a un espacio vacío para crear un nodo",
+    "addInput": "Añadir entrada",
+    "loop": "Esta conexión formaría un bucle",
+    "audio": "El audio no se puede usar como entrada"
+  },
+  "paste": {
+    "unsupported": "Pega imágenes, vídeos o archivos de audio"
+  },
+  "mode": {
+    "freeTitle": "¿Cambiar a diseño libre?",
+    "freeText": "Los nodos conservan su posición actual y puedes arrastrarlos a cualquier lugar.",
+    "freeOk": "Cambiar",
+    "autoTitle": "¿Cambiar a diseño automático?",
+    "autoText": "Se descartarán las posiciones manuales. Los nodos se ordenan según su origen.",
+    "autoOk": "Cambiar y descartar",
+    "failed": "No se pudo cambiar el diseño"
+  },
+  "layout": {
+    "saveFailed": "No se pudo guardar el diseño"
+  },
+  "tidy": {
+    "select": "Selecciona un nodo para ordenar su árbol"
+  },
+  "composer": {
+    "inputDraft": "Genera primero su entrada",
+    "inputRunning": "Esperando a que termine su entrada",
+    "inputFailed": "Su entrada falló. Conecta otro nodo",
+    "showInput": "Ver",
+    "placeholder": "Describe qué quieres generar...",
+    "placeholderChange": "Describe el cambio...",
+    "prompt": "Prompt",
+    "forkHint": "Al editar este prompt se crea una nueva versión junto a esta",
+    "variation": "Variación",
+    "continue": "Continuar",
+    "edit": "Editar"
+  },
+  "draft": {
+    "createFailed": "No se pudo crear el borrador",
+    "saveFailed": "No se pudo guardar el borrador"
+  },
+  "groups": {
+    "title": "Grupos",
+    "showAll": "Mostrar todo",
+    "close": "Ocultar panel",
+    "empty": "Selecciona nodos y pulsa {keys}. Un nodo puede estar en varios grupos.",
+    "ungrouped": "Sin grupo",
+    "name": "Nombre del grupo",
+    "only": "Solo",
+    "onlyName": "Mostrar solo {name}",
+    "hideName": "Ocultar {name}",
+    "showName": "Mostrar {name}",
+    "onlyThis": "Solo este grupo",
+    "onlyUngrouped": "Solo nodos sin grupo",
+    "showEverything": "Mostrar todo",
+    "hide": "Ocultar",
+    "show": "Mostrar",
+    "rename": "Cambiar nombre...",
+    "delete": "Eliminar grupo",
+    "needNode": "Selecciona un nodo generado o subido para agrupar",
+    "noneGrouped": "Ningún nodo seleccionado está en un grupo",
+    "createFailed": "No se pudo crear el grupo",
+    "saveFailed": "No se pudo actualizar el grupo",
+    "renameFailed": "No se pudo cambiar el nombre del grupo",
+    "deleteFailed": "No se pudo eliminar el grupo"
+  },
+  "menu": {
+    "continue": "Continuar desde aquí",
+    "newVersion": "Nueva versión",
+    "duplicate": "Duplicar como borrador",
+    "animate": "Animar en vídeo",
+    "editMarks": "Editar con marcas...",
+    "openDetail": "Abrir detalle",
+    "openLibrary": "Abrir en Biblioteca",
+    "addToGroup": "Añadir a un grupo...",
+    "addToGroupTitle": "Añadir a un grupo",
+    "newGroup": "Nuevo grupo...",
+    "removeFrom": "Quitar de {name}",
+    "fitTree": "Ajustar este árbol",
+    "tidyTree": "Ordenar este árbol",
+    "delete": "Eliminar",
+    "removeFromCanvas": "Quitar del lienzo",
+    "selected": {
+      "one": "{count} nodo seleccionado",
+      "other": "{count} nodos seleccionados"
+    },
+    "continueWith": {
+      "one": "Continuar con {count} entrada",
+      "other": "Continuar con {count} entradas"
+    },
+    "group": "Agrupar",
+    "removeFromGroups": "Quitar de los grupos",
+    "deleteSelected": "Eliminar selección",
+    "generate": "Generar",
+    "discard": "Descartar borrador",
+    "newNode": "Nuevo nodo",
+    "newNodeHere": "Nuevo nodo aquí",
+    "selectAll": "Seleccionar todo",
+    "fitAll": "Ajustar todo",
+    "fitCurrentTree": "Ajustar árbol actual",
+    "actualSize": "Tamaño real",
+    "tidyAll": "Ordenar todos los árboles",
+    "showAllGroups": "Mostrar todos los grupos",
+    "hidePanel": "Ocultar panel de grupos",
+    "showPanel": "Mostrar panel de grupos",
+    "handTool": "Herramienta mano",
+    "selectTool": "Herramienta de selección",
+    "selectMembers": "Seleccionar miembros ({count})",
+    "addSelected": "Añadir {count} seleccionados",
+    "removeSelected": "Quitar selección del grupo",
+    "useAs": "Usar como",
+    "addFromLibrary": "Añadir desde Biblioteca"
+  },
+  "remove": {
+    "title": {
+      "one": "¿Quitar este nodo del lienzo?",
+      "other": "¿Quitar {count} nodos del lienzo?"
+    },
+    "text": {
+      "one": "Se quitará {count} nodo del lienzo. Las generaciones y los archivos subidos seguirán en tu biblioteca.",
+      "other": "Se quitarán {count} nodos del lienzo. Las generaciones y los archivos subidos seguirán en tu biblioteca."
+    },
+    "textWithSteps": "Se quitarán {count} nodos del lienzo, incluidos los pasos posteriores. Las generaciones y los archivos subidos seguirán en tu biblioteca.",
+    "ok": "Quitar"
+  },
+  "find": {
+    "title": "Buscar un nodo",
+    "placeholder": "Buscar por título, prompt o etiqueta",
+    "empty": "No hay nodos coincidentes"
+  },
+  "shortcuts": {
+    "title": "Atajos de teclado",
+    "close": "Cerrar",
+    "or": "o",
+    "create": "Crear",
+    "select": "Seleccionar",
+    "groups": "Grupos",
+    "canvas": "Lienzo",
+    "general": "General",
+    "continue": "Continuar desde el nodo",
+    "newVersion": "Nueva versión",
+    "generate": "Generar el borrador",
+    "duplicate": "Duplicar como borrador",
+    "link": "Unir selección en un nodo nuevo",
+    "paste": "Pegar archivos como nodos",
+    "newNode": "Nuevo nodo",
+    "marquee": "Selección por área",
+    "addToSelection": "Añadir a la selección",
+    "selectAll": "Seleccionar todo",
+    "find": "Buscar un nodo",
+    "moveAlongTree": "Moverse por el árbol",
+    "deselect": "Deseleccionar",
+    "delete": "Eliminar selección",
+    "group": "Agrupar selección",
+    "ungroup": "Quitar de los grupos",
+    "selectTool": "Herramienta de selección",
+    "handTool": "Herramienta mano",
+    "pan": "Desplazar",
+    "panWheel": "Desplazar con la rueda",
+    "zoom": "Zoom",
+    "fitAll": "Ajustar todo",
+    "fitTree": "Ajustar el árbol actual",
+    "actualSize": "Tamaño real",
+    "contextMenu": "Menú contextual",
+    "thisPanel": "Este panel",
+    "doubleClickCanvas": "Doble clic en el lienzo",
+    "dragCanvas": "Arrastrar el lienzo",
+    "click": "Clic",
+    "drag": "Arrastrar",
+    "middleDrag": "Arrastrar con botón central",
+    "scroll": "Desplazar",
+    "pinch": "Pellizcar",
+    "rightClick": "Clic derecho",
+    "space": "Espacio",
+    "freeLayout": "Diseño libre",
+    "autoLayout": "Diseño automático",
+    "noUndo": "Deshacer no está disponible en el lienzo",
+    "noRedo": "Rehacer no está disponible en el lienzo"
+  },
+  "mention": {
+    "thisCanvas": "Este lienzo",
+    "search": {
+      "one": "Buscar en {amount} nodo",
+      "other": "Buscar en {amount} nodos"
+    },
+    "none": "No hay nodos coincidentes"
+  },
+  "addTo": {
+    "title": "Añadir al lienzo",
+    "newProject": "Nuevo proyecto...",
+    "loading": "Cargando...",
+    "loadFailed": "No se pudo cargar, reintentar",
+    "failed": "No se pudo añadir al lienzo"
+  },
+  "added": "Añadido a {name}",
+  "alreadyAdded": "Ya está en {name}",
+  "alreadyHere": "Ya está en este lienzo"
+}

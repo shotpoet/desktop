@@ -1,0 +1,283 @@
+{
+  "projects": {
+    "title": "画布",
+    "new": "新建项目",
+    "empty": "还没有项目",
+    "open": "打开 {name}",
+    "options": "{name} 的选项",
+    "name": "项目名称",
+    "rename": "重命名",
+    "renameName": "重命名 {name}",
+    "nodes": {
+      "other": "{count} 个节点"
+    },
+    "delete": "删除项目",
+    "deleteText": "「{name}」及其画布将被删除。生成结果和上传文件仍保留在资源库中。",
+    "loadFailed": "无法加载项目",
+    "createFailed": "无法新建项目",
+    "renameFailed": "无法重命名项目",
+    "deleteFailed": "无法删除项目"
+  },
+  "board": {
+    "loadFailed": "无法加载此项目"
+  },
+  "header": {
+    "mode": "排版方式",
+    "auto": "自动排版",
+    "free": "自由摆放",
+    "tool": "工具",
+    "select": "选择",
+    "hand": "抓手",
+    "group": "编组",
+    "groups": "编组列表",
+    "tidy": "整理",
+    "shortcuts": "快捷键"
+  },
+  "toolbar": {
+    "position": "工具栏位置",
+    "left": "左侧",
+    "right": "右侧",
+    "top": "顶部",
+    "bottom": "底部"
+  },
+  "hud": {
+    "zoomOut": "缩小",
+    "zoomIn": "放大",
+    "fitTree": "适应当前树",
+    "fitAll": "适应全部"
+  },
+  "node": {
+    "waiting": "等待输入",
+    "newImage": "新建图片",
+    "newVideo": "新建视频",
+    "textToImage": "文生图",
+    "textToVideo": "文生视频",
+    "inputs": {
+      "other": "{count} 个输入"
+    },
+    "chooseFailed": "无法切换输出",
+    "deleteFailed": "无法从画布移除"
+  },
+  "labels": {
+    "composition": "合成",
+    "variation": "变体",
+    "upload": "上传",
+    "draft": "草稿"
+  },
+  "edges": {
+    "ref": "参考 {index}",
+    "start": "首帧",
+    "end": "尾帧",
+    "video": "视频",
+    "skipped": {
+      "other": "中间隐藏了 {count} 个节点"
+    },
+    "menu": {
+      "ref": "参考图",
+      "start": "首帧",
+      "end": "尾帧",
+      "video": "参考视频",
+      "remove": "移除输入"
+    },
+    "removed": {
+      "other": "已移除 {count} 个模型无法使用的输入"
+    }
+  },
+  "plus": {
+    "continue": "继续",
+    "newVersion": "新版本",
+    "newSource": "用其他来源新建版本"
+  },
+  "wire": {
+    "refused": "已生成的结果不能更改输入，拖到空白处可新建节点",
+    "addInput": "添加输入",
+    "loop": "这样连接会形成循环",
+    "audio": "音频不能作为输入"
+  },
+  "paste": {
+    "unsupported": "请粘贴图片、视频或音频文件"
+  },
+  "mode": {
+    "freeTitle": "切换为自由摆放？",
+    "freeText": "节点保持当前位置，可以拖到任意位置。",
+    "freeOk": "切换",
+    "autoTitle": "切换为自动排版？",
+    "autoText": "手动摆放的位置将被丢弃，节点按来源关系排列。",
+    "autoOk": "切换并丢弃",
+    "failed": "无法切换排版方式"
+  },
+  "layout": {
+    "saveFailed": "无法保存排版"
+  },
+  "tidy": {
+    "select": "请选择节点以整理它所在的树"
+  },
+  "composer": {
+    "inputDraft": "请先生成作为输入的节点",
+    "inputRunning": "等待作为输入的节点生成完成",
+    "inputFailed": "作为输入的节点生成失败，请改连其他节点",
+    "showInput": "查看",
+    "placeholder": "描述你想生成的内容……",
+    "placeholderChange": "描述要修改的内容……",
+    "prompt": "提示词",
+    "forkHint": "修改此提示词会在旁边新建一个版本",
+    "variation": "变体",
+    "continue": "继续",
+    "edit": "编辑"
+  },
+  "draft": {
+    "createFailed": "无法新建草稿",
+    "saveFailed": "无法保存草稿"
+  },
+  "groups": {
+    "title": "编组",
+    "showAll": "显示全部",
+    "close": "隐藏面板",
+    "empty": "选择节点后按 {keys}。一个节点可以属于多个编组。",
+    "ungrouped": "未编组",
+    "name": "编组名称",
+    "only": "仅此",
+    "onlyName": "只显示 {name}",
+    "hideName": "隐藏 {name}",
+    "showName": "显示 {name}",
+    "onlyThis": "只看此编组",
+    "onlyUngrouped": "只看未编组的节点",
+    "showEverything": "显示全部",
+    "hide": "隐藏",
+    "show": "显示",
+    "rename": "重命名……",
+    "delete": "删除编组",
+    "needNode": "请选择已生成或已上传的节点再编组",
+    "noneGrouped": "所选节点都不在编组中",
+    "createFailed": "无法新建编组",
+    "saveFailed": "无法更新编组",
+    "renameFailed": "无法重命名编组",
+    "deleteFailed": "无法删除编组"
+  },
+  "menu": {
+    "continue": "从此继续",
+    "newVersion": "新版本",
+    "duplicate": "复制为草稿",
+    "animate": "生成视频",
+    "editMarks": "标注修改……",
+    "openDetail": "打开详情",
+    "openLibrary": "在资源库中打开",
+    "addToGroup": "添加到编组……",
+    "addToGroupTitle": "添加到编组",
+    "newGroup": "新建编组……",
+    "removeFrom": "从 {name} 移除",
+    "fitTree": "适应此树",
+    "tidyTree": "整理此树",
+    "delete": "删除",
+    "removeFromCanvas": "从画布移除",
+    "selected": {
+      "other": "已选择 {count} 个节点"
+    },
+    "continueWith": {
+      "other": "以 {count} 个输入继续"
+    },
+    "group": "编组",
+    "removeFromGroups": "移出编组",
+    "deleteSelected": "删除所选",
+    "generate": "生成",
+    "discard": "丢弃草稿",
+    "newNode": "新建节点",
+    "newNodeHere": "在此新建节点",
+    "selectAll": "全选",
+    "fitAll": "适应全部",
+    "fitCurrentTree": "适应当前树",
+    "actualSize": "实际大小",
+    "tidyAll": "整理全部树",
+    "showAllGroups": "显示全部编组",
+    "hidePanel": "隐藏编组面板",
+    "showPanel": "显示编组面板",
+    "handTool": "抓手工具",
+    "selectTool": "选择工具",
+    "selectMembers": "选择成员（{count}）",
+    "addSelected": "添加所选的 {count} 个",
+    "removeSelected": "将所选移出编组",
+    "useAs": "用作",
+    "addFromLibrary": "从资源库添加"
+  },
+  "remove": {
+    "title": {
+      "other": "从画布移除 {count} 个节点？"
+    },
+    "text": {
+      "other": "{count} 个节点将从画布移除。生成结果和上传文件仍保留在资源库中。"
+    },
+    "textWithSteps": "{count} 个节点及其后续步骤将从画布移除。生成结果和上传文件仍保留在资源库中。",
+    "ok": "移除"
+  },
+  "find": {
+    "title": "查找节点",
+    "placeholder": "按标题、提示词或标签搜索",
+    "empty": "没有匹配的节点"
+  },
+  "shortcuts": {
+    "title": "键盘快捷键",
+    "close": "关闭",
+    "or": "或",
+    "create": "创作",
+    "select": "选择",
+    "groups": "编组",
+    "canvas": "画布",
+    "general": "通用",
+    "continue": "从节点继续",
+    "newVersion": "新版本",
+    "generate": "生成草稿",
+    "duplicate": "复制为草稿",
+    "link": "将所选连接到新节点",
+    "paste": "粘贴文件为节点",
+    "newNode": "新建节点",
+    "marquee": "框选",
+    "addToSelection": "加入选择",
+    "selectAll": "全选",
+    "find": "查找节点",
+    "moveAlongTree": "沿树移动",
+    "deselect": "取消选择",
+    "delete": "删除所选",
+    "group": "编组所选",
+    "ungroup": "移出编组",
+    "selectTool": "选择工具",
+    "handTool": "抓手工具",
+    "pan": "平移",
+    "panWheel": "滚轮平移",
+    "zoom": "缩放",
+    "fitAll": "适应全部",
+    "fitTree": "适应当前树",
+    "actualSize": "实际大小",
+    "contextMenu": "右键菜单",
+    "thisPanel": "此面板",
+    "doubleClickCanvas": "双击画布",
+    "dragCanvas": "拖动画布",
+    "click": "点击",
+    "drag": "拖动",
+    "middleDrag": "中键拖动",
+    "scroll": "滚动",
+    "pinch": "双指缩放",
+    "rightClick": "右键点击",
+    "space": "空格",
+    "freeLayout": "自由摆放",
+    "autoLayout": "自动排版",
+    "noUndo": "画布不支持撤销",
+    "noRedo": "画布不支持重做"
+  },
+  "mention": {
+    "thisCanvas": "此画布",
+    "search": {
+      "other": "搜索 {amount} 个节点"
+    },
+    "none": "没有匹配的节点"
+  },
+  "addTo": {
+    "title": "添加到画布",
+    "newProject": "新建项目……",
+    "loading": "加载中……",
+    "loadFailed": "加载失败，请重试",
+    "failed": "无法添加到画布"
+  },
+  "added": "已添加到 {name}",
+  "alreadyAdded": "已在 {name} 中",
+  "alreadyHere": "已在此画布中"
+}

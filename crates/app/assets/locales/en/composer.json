@@ -1,0 +1,164 @@
+{
+  "placeholder": {
+    "image": "Describe the image you want to generate...",
+    "video": "Describe the video you want to generate..."
+  },
+  "generate": "Generate",
+  "notEnoughCredits": "Not enough credits",
+  "freeCreditsUnavailable": "Free credits don't work on this model",
+  "freeCreditsTier": "Free credits don't work at this resolution or quality",
+  "expand": "Expand",
+  "enlarge": "Expand editor",
+  "shrink": "Collapse editor",
+  "undo": "Undo",
+  "undoEnhancement": "Undo enhancement",
+  "exitEditing": "Exit editing",
+  "scrollToBottom": "Scroll to bottom",
+  "addReference": "Add reference",
+  "removeReference": "Remove reference",
+  "removeReferenceVideo": "Remove reference video",
+  "removeReferenceAudio": "Remove reference audio",
+  "referenceAudio": "Reference audio {index}",
+  "seconds": "{seconds}s",
+  "on": "On",
+  "off": "Off",
+  "options": {
+    "title": "Generation options",
+    "button": "Options"
+  },
+  "models": "Models",
+  "searchModels": "Search models",
+  "noModels": "No models found",
+  "subscription": "Subscription",
+  "newTag": "New",
+  "from": {
+    "one": "From {price} credit",
+    "other": "From {price} credits"
+  },
+  "fromPerSecond": {
+    "one": "From {price} credit per second",
+    "other": "From {price} credits per second"
+  },
+  "perSecond": "{price}/s",
+  "tags": {
+    "imageRef": "Image Ref",
+    "videoRef": "Video Ref",
+    "audioRef": "Audio Ref",
+    "freeCredits": "Free credits"
+  },
+  "quality": {
+    "low": "Low",
+    "medium": "Medium",
+    "high": "High",
+    "xhigh": "Extra High",
+    "max": "Max",
+    "xhighShort": "X-High",
+    "maxShort": "Max"
+  },
+  "frames": {
+    "button": "Frames",
+    "title": "Start and end frames",
+    "start": "Start",
+    "end": "End",
+    "addStart": "Add start frame",
+    "addEnd": "Add end frame",
+    "removeStart": "Remove start frame",
+    "removeEnd": "Remove end frame",
+    "swap": "Swap frames",
+    "missingStart": "Add a start frame",
+    "firstImageKept": "Only the first image is kept as the start frame",
+    "videosRemoved": "Reference videos removed for start and end frames",
+    "audiosRemoved": "Reference audio removed for start and end frames"
+  },
+  "draft": {
+    "title": "Draft preview",
+    "hint": "Renders at 480p. Finalize in 1080p within 7 days.",
+    "tag": "Draft"
+  },
+  "background": {
+    "title": "Background",
+    "opaque": "Opaque",
+    "transparent": "Transparent"
+  },
+  "references": {
+    "unavailable": "This model is not available for the current input",
+    "unsupported": "This model does not support reference images",
+    "min": {
+      "one": "Add at least {count} reference image",
+      "other": "Add at least {count} reference images"
+    },
+    "max": {
+      "one": "Add up to {count} reference image",
+      "other": "Add up to {count} reference images"
+    },
+    "maxVideos": {
+      "one": "Add up to {count} reference video",
+      "other": "Add up to {count} reference videos"
+    },
+    "maxAudios": {
+      "one": "Add up to {count} reference audio clip",
+      "other": "Add up to {count} reference audio clips"
+    }
+  },
+  "files": {
+    "mediaFormats": "Add PNG, JPEG or WebP images, or MP4, WebM or MOV videos",
+    "mediaAudioFormats": "Add PNG, JPEG or WebP images, MP4, WebM or MOV videos, or MP3 or WAV audio",
+    "imageFormats": "Add PNG, JPEG or WebP images",
+    "imageTooLarge": "Reference images must be under {size} MB",
+    "frameFormat": "Add a PNG, JPEG or WebP image",
+    "videosWithFrames": "Reference videos can't be used with start and end frames",
+    "videosUnsupported": "This model doesn't accept reference videos",
+    "videoFormats": "Add MP4, WebM or MOV videos",
+    "videoTooLarge": "Reference videos must be under {size} MB",
+    "videosRemoved": "Reference videos removed for this model",
+    "audiosWithFrames": "Reference audio can't be used with start and end frames",
+    "audiosUnsupported": "This model doesn't accept reference audio",
+    "audioTooLarge": "Reference audio clips must be under {size} MB",
+    "audiosRemoved": "Reference audio removed for this model",
+    "uploadTooLarge": "Files to upload must be under {size} MB in total"
+  },
+  "enhance": {
+    "title": "AI Enhance",
+    "button": "Enhance",
+    "prompt": "Enhance prompt",
+    "hint": "Expands your prompt into a fuller one. Edit the result or undo it.",
+    "running": "Enhancing…",
+    "failed": "Enhancement failed, try again later"
+  },
+  "library": {
+    "upload": "Upload from device",
+    "empty": "No images in your Library"
+  },
+  "mention": {
+    "title": "Reference images",
+    "empty": "No reference images",
+    "upload": "Upload image",
+    "uploadVideo": "Upload video",
+    "uploadMedia": "Upload image or video",
+    "library": "Library",
+    "image": "Image {index}",
+    "video": "Video {index}",
+    "added": "Added",
+    "images": "Images",
+    "videos": "Videos",
+    "tooLarge": "Over {size} MB",
+    "search": "Search library",
+    "searchImages": {
+      "one": "Search {amount} image",
+      "other": "Search {amount} images"
+    },
+    "searchVideos": {
+      "one": "Search {amount} video",
+      "other": "Search {amount} videos"
+    },
+    "all": "View all",
+    "noImages": "No matching images",
+    "noVideos": "No matching videos",
+    "replace": "Replace {name}",
+    "enlarge": "View larger"
+  },
+  "slot": {
+    "next": "Next blank",
+    "reset": "Reset"
+  }
+}

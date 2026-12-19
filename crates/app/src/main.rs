@@ -1,8 +1,15 @@
+mod assets;
+mod i18n;
 mod canvas;
 mod editing;
 mod images;
+mod workspace;
+mod login;
 mod root;
-mod workbench;
+mod shell;
+mod store;
+mod theme;
+mod ui;
 
 use gpui_kit::*;
 use shotpoet_core::{auth, config};
@@ -10,7 +17,7 @@ use shotpoet_core::{auth, config};
 fn main() {
     let (links, inbox) = futures::channel::mpsc::unbounded::<String>();
 
-    let app = gpui_kit::application();
+    let app = gpui_kit::application().with_assets(assets::Assets::new());
     app.on_open_urls(move |urls| {
         for url in urls {
             let _ = links.unbounded_send(url);
@@ -19,12 +26,16 @@ fn main() {
 
     app.run(move |cx| {
         gpui_kit::init(cx);
+        cx.set_global(theme::Theme::of(cx.window_appearance()));
+        theme::sync_components(cx);
 
         // 开发时按需在运行期登记深链接协议；安装包由系统在安装时登记
         cx.register_url_scheme(config::LINK_SCHEME).detach();
 
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1280.), px(800.)), cx))),
+            titlebar: Some(TitlebarOptions { title: Some("ShotPoet".into()), appears_transparent: true, traffic_light_position: Some(point(px(20.), px(19.))) }),
+            window_min_size: Some(size(px(1024.), px(640.))),
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(cx.primary_display().map(|display| display.id()), size(px(1280.), px(800.)), cx))),
             ..Default::default()
         };
 

@@ -1,0 +1,25 @@
+{
+  "title": {
+    "lead": "用提示词",
+    "accent": "生成图片",
+    "accentVideo": "生成视频"
+  },
+  "subtitle": "只需一句提示词即可开始",
+  "usePrompt": "使用此提示词",
+  "templates": {
+    "coverDesign": "封面设计",
+    "storyboard": "分镜",
+    "chineseStyle": "中国风",
+    "animeCharacter": "动漫角色",
+    "filmTitleCard": "电影片名",
+    "movieKeyArt": "电影主视觉",
+    "faceOff": "戏剧对峙",
+    "summerSelfie": "夏日自拍",
+    "animation3d": "3D 动画",
+    "brandMascot": "品牌吉祥物",
+    "feltToyScene": "羊毛毡场景",
+    "epicLandscape": "史诗风景",
+    "sciFiPortrait": "科幻肖像",
+    "snowscape": "雪景"
+  }
+}

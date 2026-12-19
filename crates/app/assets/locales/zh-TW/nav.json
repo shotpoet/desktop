@@ -1,0 +1,40 @@
+{
+  "main": "主導覽",
+  "explore": "探索",
+  "create": "創作",
+  "library": "資源庫",
+  "agent": "Agent",
+  "canvas": "畫布",
+  "beta": "beta",
+  "buyCredits": "購買點數",
+  "buyCreditsDiscount": "購買點數，省 {discount}%",
+  "save": "省 {discount}%",
+  "signIn": "登入",
+  "referral": "邀請",
+  "menu": "選單",
+  "accountLabel": {
+    "other": "帳戶，{amount} 點數"
+  },
+  "credit": "點數",
+  "buyCredit": "購買點數",
+  "manageAccount": "帳戶管理",
+  "folder": "本機資料夾",
+  "channels": "自帶管道",
+  "adminConsole": "管理後台",
+  "logOut": "登出",
+  "themes": {
+    "light": "淺色",
+    "dark": "深色",
+    "system": "跟隨系統"
+  },
+  "support": {
+    "title": "支援",
+    "help": "說明",
+    "whatsNew": "更新日誌",
+    "feedback": "意見回饋",
+    "socials": "社群媒體",
+    "followX": "在 X 上追蹤我們",
+    "terms": "使用條款",
+    "privacy": "隱私權政策"
+  }
+}

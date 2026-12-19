@@ -1,0 +1,34 @@
+{
+  "title": "禮品卡",
+  "purchase": "購買",
+  "tabs": {
+    "redeem": "兌換",
+    "buy": "購買禮品卡",
+    "cards": "我的禮品卡"
+  },
+  "code": "禮品卡兌換碼",
+  "redeemHint": "全部點數會一次儲值到你的帳戶。",
+  "redeem": "兌換禮品卡",
+  "redeeming": "兌換中……",
+  "buyHint": "付款後，請在我的禮品卡中複製兌換碼並交給收禮人。點數效期從兌換時開始計算。",
+  "buy": "購買禮品卡",
+  "loading": "載入中……",
+  "empty": "尚未購買禮品卡",
+  "status": {
+    "canceled": "已作廢",
+    "redeemed": "已兌換",
+    "expired": "已過期",
+    "ready": "可贈送"
+  },
+  "validity": {
+    "other": "兌換後 {count} 天內有效"
+  },
+  "noExpiry": "點數永不過期",
+  "copyCode": "複製兌換碼",
+  "codeCopied": "已複製兌換碼",
+  "tryAgain": "重試",
+  "errors": {
+    "load": "無法載入禮品卡",
+    "redeem": "無法兌換禮品卡"
+  }
+}

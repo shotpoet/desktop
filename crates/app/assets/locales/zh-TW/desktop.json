@@ -1,0 +1,28 @@
+{
+  "authorize": {
+    "title": "登入 ShotPoet 應用程式",
+    "account": "將以 {email} 的身分登入。",
+    "continue": "開啟 ShotPoet",
+    "invalid": "這個登入連結無效，請在 ShotPoet 應用程式中重新登入。",
+    "leaving": "正在開啟 ShotPoet……",
+    "failed": "登入失敗，請重試。"
+  },
+  "login": {
+    "title": "登入 ShotPoet",
+    "text": "在瀏覽器中登入 shotpoet.ai，完成後回到應用程式。",
+    "browser": "用瀏覽器登入",
+    "waiting": "請在瀏覽器中完成登入。",
+    "reopen": "重新開啟瀏覽器",
+    "failed": "登入失敗，請重試。"
+  },
+  "sidebar": {
+    "show": "顯示側欄",
+    "hide": "隱藏側欄",
+    "projects": "專案",
+    "credits": "點數"
+  },
+  "update": {
+    "install": "重新啟動以更新到 {version}",
+    "download": "下載新版本 {version}"
+  }
+}

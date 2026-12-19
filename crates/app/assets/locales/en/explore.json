@@ -1,0 +1,20 @@
+{
+  "hero": {
+    "title": "YOURS TO CREATE",
+    "accent": "CREATE"
+  },
+  "featured": "Featured",
+  "inspired": "Get inspired",
+  "trending": "Trending",
+  "liked": "Liked",
+  "empty": "No works yet",
+  "likedEmpty": "Works you like appear here",
+  "unlike": "Unlike",
+  "likeFailed": "Unable to save like",
+  "work": {
+    "usePrompt": "Use Prompt",
+    "reusePrompt": "Use prompt",
+    "promptCopied": "Prompt copied",
+    "editPlaceholder": "Where do you want to change?"
+  }
+}

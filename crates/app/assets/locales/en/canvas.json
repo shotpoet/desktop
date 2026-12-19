@@ -1,0 +1,292 @@
+{
+  "projects": {
+    "title": "Canvas",
+    "new": "New project",
+    "empty": "No projects yet",
+    "open": "Open {name}",
+    "options": "Options for {name}",
+    "name": "Project name",
+    "rename": "Rename",
+    "renameName": "Rename {name}",
+    "nodes": {
+      "one": "{count} node",
+      "other": "{count} nodes"
+    },
+    "delete": "Delete project",
+    "deleteText": "\"{name}\" and its canvas will be deleted. Generations and uploads stay in your library.",
+    "loadFailed": "Couldn't load your projects",
+    "createFailed": "Couldn't create the project",
+    "renameFailed": "Couldn't rename the project",
+    "deleteFailed": "Couldn't delete the project"
+  },
+  "board": {
+    "loadFailed": "Couldn't load this project"
+  },
+  "header": {
+    "mode": "Layout mode",
+    "auto": "Auto layout",
+    "free": "Free layout",
+    "tool": "Tool",
+    "select": "Select",
+    "hand": "Hand",
+    "group": "Group",
+    "groups": "Groups",
+    "tidy": "Tidy",
+    "shortcuts": "Shortcuts"
+  },
+  "toolbar": {
+    "position": "Toolbar position",
+    "left": "Left",
+    "right": "Right",
+    "top": "Top",
+    "bottom": "Bottom"
+  },
+  "hud": {
+    "zoomOut": "Zoom out",
+    "zoomIn": "Zoom in",
+    "fitTree": "Fit current tree",
+    "fitAll": "Fit all"
+  },
+  "node": {
+    "waiting": "Waiting for inputs",
+    "newImage": "New image",
+    "newVideo": "New video",
+    "textToImage": "Text to image",
+    "textToVideo": "Text to video",
+    "inputs": {
+      "one": "{count} input",
+      "other": "{count} inputs"
+    },
+    "chooseFailed": "Couldn't change the output",
+    "deleteFailed": "Couldn't remove from the canvas"
+  },
+  "labels": {
+    "composition": "Composition",
+    "variation": "Variation",
+    "upload": "Upload",
+    "draft": "Draft"
+  },
+  "edges": {
+    "ref": "Ref {index}",
+    "start": "Start",
+    "end": "End",
+    "video": "Video",
+    "skipped": {
+      "one": "{count} hidden node in between",
+      "other": "{count} hidden nodes in between"
+    },
+    "menu": {
+      "ref": "Reference image",
+      "start": "Start frame",
+      "end": "End frame",
+      "video": "Reference video",
+      "remove": "Remove input"
+    },
+    "removed": {
+      "one": "Removed {count} input the model can't use",
+      "other": "Removed {count} inputs the model can't use"
+    }
+  },
+  "plus": {
+    "continue": "Continue",
+    "newVersion": "New version",
+    "newSource": "New version from another source"
+  },
+  "wire": {
+    "refused": "A generated result keeps its inputs. Drag to empty space to start a new node",
+    "addInput": "Add input",
+    "loop": "This connection would form a loop",
+    "audio": "Audio can't be used as an input"
+  },
+  "paste": {
+    "unsupported": "Paste images, videos or audio files"
+  },
+  "mode": {
+    "freeTitle": "Switch to free layout?",
+    "freeText": "Nodes keep their current positions and you can drag them anywhere.",
+    "freeOk": "Switch",
+    "autoTitle": "Switch to auto layout?",
+    "autoText": "Manual positions will be discarded. Nodes are arranged by their lineage.",
+    "autoOk": "Switch and discard",
+    "failed": "Couldn't switch the layout"
+  },
+  "layout": {
+    "saveFailed": "Couldn't save the layout"
+  },
+  "tidy": {
+    "select": "Select a node to tidy its tree"
+  },
+  "composer": {
+    "inputDraft": "Generate its input first",
+    "inputRunning": "Waiting for its input to finish",
+    "inputFailed": "Its input failed. Connect another node",
+    "showInput": "Show",
+    "placeholder": "Describe what to generate…",
+    "placeholderChange": "Describe the change…",
+    "prompt": "Prompt",
+    "forkHint": "Editing this prompt starts a new version next to this one",
+    "variation": "Variation",
+    "continue": "Continue",
+    "edit": "Edit"
+  },
+  "draft": {
+    "createFailed": "Couldn't create the draft",
+    "saveFailed": "Couldn't save the draft"
+  },
+  "groups": {
+    "title": "Groups",
+    "showAll": "Show all",
+    "close": "Hide panel",
+    "empty": "Select nodes and press {keys}. A node can be in several groups.",
+    "ungrouped": "Ungrouped",
+    "name": "Group name",
+    "only": "Only",
+    "onlyName": "Show only {name}",
+    "hideName": "Hide {name}",
+    "showName": "Show {name}",
+    "onlyThis": "Only this group",
+    "onlyUngrouped": "Only ungrouped nodes",
+    "showEverything": "Show everything",
+    "hide": "Hide",
+    "show": "Show",
+    "rename": "Rename…",
+    "delete": "Delete group",
+    "needNode": "Select a generated or uploaded node to group",
+    "noneGrouped": "None of the selected nodes are in a group",
+    "createFailed": "Couldn't create the group",
+    "saveFailed": "Couldn't update the group",
+    "renameFailed": "Couldn't rename the group",
+    "deleteFailed": "Couldn't delete the group"
+  },
+  "menu": {
+    "continue": "Continue from this",
+    "newVersion": "New version",
+    "duplicate": "Duplicate as draft",
+    "animate": "Animate into video",
+    "editMarks": "Edit with marks…",
+    "openDetail": "Open detail",
+    "openLibrary": "Open in Library",
+    "addToGroup": "Add to group…",
+    "addToGroupTitle": "Add to group",
+    "newGroup": "New group…",
+    "removeFrom": "Remove from {name}",
+    "fitTree": "Fit this tree",
+    "tidyTree": "Tidy this tree",
+    "delete": "Delete",
+    "removeFromCanvas": "Remove from canvas",
+    "selected": {
+      "one": "{count} node selected",
+      "other": "{count} nodes selected"
+    },
+    "continueWith": {
+      "one": "Continue with {count} input",
+      "other": "Continue with {count} inputs"
+    },
+    "group": "Group",
+    "removeFromGroups": "Remove from groups",
+    "deleteSelected": "Delete selected",
+    "generate": "Generate",
+    "discard": "Discard draft",
+    "newNode": "New node",
+    "newNodeHere": "New node here",
+    "selectAll": "Select all",
+    "fitAll": "Fit all",
+    "fitCurrentTree": "Fit current tree",
+    "actualSize": "Actual size",
+    "tidyAll": "Tidy all trees",
+    "showAllGroups": "Show all groups",
+    "hidePanel": "Hide group panel",
+    "showPanel": "Show group panel",
+    "handTool": "Hand tool",
+    "selectTool": "Select tool",
+    "selectMembers": "Select members ({count})",
+    "addSelected": "Add {count} selected",
+    "removeSelected": "Remove selected from group",
+    "useAs": "Use as",
+    "addFromLibrary": "Add from Library"
+  },
+  "remove": {
+    "title": {
+      "one": "Remove this node from the canvas?",
+      "other": "Remove {count} nodes from the canvas?"
+    },
+    "text": {
+      "one": "{count} node is removed from the canvas. Generations and uploads stay in your library.",
+      "other": "{count} nodes are removed from the canvas. Generations and uploads stay in your library."
+    },
+    "textWithSteps": "{count} nodes are removed from the canvas, including the steps after them. Generations and uploads stay in your library.",
+    "ok": "Remove"
+  },
+  "find": {
+    "title": "Find a node",
+    "placeholder": "Search by title, prompt or label",
+    "empty": "No matching nodes"
+  },
+  "shortcuts": {
+    "title": "Keyboard shortcuts",
+    "close": "Close",
+    "or": "or",
+    "create": "Create",
+    "select": "Select",
+    "groups": "Groups",
+    "canvas": "Canvas",
+    "general": "General",
+    "continue": "Continue from node",
+    "newVersion": "New version",
+    "generate": "Generate the draft",
+    "duplicate": "Duplicate as a draft",
+    "link": "Link selection into a new node",
+    "paste": "Paste files as nodes",
+    "newNode": "New node",
+    "marquee": "Marquee select",
+    "addToSelection": "Add to selection",
+    "selectAll": "Select all",
+    "find": "Find a node",
+    "moveAlongTree": "Move along tree",
+    "deselect": "Deselect",
+    "delete": "Delete selected",
+    "group": "Group the selection",
+    "ungroup": "Remove from groups",
+    "selectTool": "Select tool",
+    "handTool": "Hand tool",
+    "pan": "Pan",
+    "panWheel": "Pan with wheel",
+    "zoom": "Zoom",
+    "fitAll": "Fit everything",
+    "fitTree": "Fit the current tree",
+    "actualSize": "Actual size",
+    "contextMenu": "Context menu",
+    "thisPanel": "This panel",
+    "doubleClickCanvas": "Double-click canvas",
+    "dragCanvas": "Drag canvas",
+    "click": "Click",
+    "drag": "Drag",
+    "middleDrag": "Middle drag",
+    "scroll": "Scroll",
+    "pinch": "Pinch",
+    "rightClick": "Right click",
+    "space": "Space",
+    "freeLayout": "Free layout",
+    "autoLayout": "Auto layout",
+    "noUndo": "Undo isn't available on the canvas",
+    "noRedo": "Redo isn't available on the canvas"
+  },
+  "mention": {
+    "thisCanvas": "This canvas",
+    "search": {
+      "one": "Search {amount} node",
+      "other": "Search {amount} nodes"
+    },
+    "none": "No matching nodes"
+  },
+  "addTo": {
+    "title": "Add to Canvas",
+    "newProject": "New project…",
+    "loading": "Loading…",
+    "loadFailed": "Unable to load, retry",
+    "failed": "Couldn't add to the canvas"
+  },
+  "added": "Added to {name}",
+  "alreadyAdded": "Already on {name}",
+  "alreadyHere": "Already on this canvas"
+}

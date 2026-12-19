@@ -1,0 +1,14 @@
+{
+  "title": "Cancelar la suscripción a las novedades",
+  "description": "{email} dejará de recibir las novedades de ShotPoet. Los correos de la cuenta, como los códigos de acceso, se siguen enviando.",
+  "confirm": "Cancelar suscripción",
+  "doneTitle": "Suscripción cancelada",
+  "done": "{email} ya no recibirá las novedades del producto. Puedes volver a suscribirte desde Perfil en Gestionar cuenta.",
+  "alreadyTitle": "No estás suscrito",
+  "already": "{email} no está suscrito a las novedades del producto. Puedes suscribirte desde Perfil en Gestionar cuenta.",
+  "invalidTitle": "Este enlace no es válido",
+  "invalid": "Usa el enlace para cancelar la suscripción de tu correo más reciente o cambia tus preferencias desde Perfil en Gestionar cuenta.",
+  "failedTitle": "No se pudo cancelar la suscripción",
+  "failed": "Algo salió mal. Inténtalo de nuevo más tarde.",
+  "home": "Ir a ShotPoet"
+}

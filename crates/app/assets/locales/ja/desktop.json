@@ -1,0 +1,28 @@
+{
+  "authorize": {
+    "title": "ShotPoet アプリにログイン",
+    "account": "{email} としてログインします。",
+    "continue": "ShotPoet を開く",
+    "invalid": "このログインリンクは無効です。ShotPoet アプリからもう一度ログインしてください。",
+    "leaving": "ShotPoet を開いています…",
+    "failed": "ログインできませんでした。もう一度お試しください。"
+  },
+  "login": {
+    "title": "ShotPoet にログイン",
+    "text": "ブラウザで shotpoet.ai にログインしてから、アプリに戻ってください。",
+    "browser": "ブラウザでログイン",
+    "waiting": "ブラウザでログインを完了してください。",
+    "reopen": "ブラウザをもう一度開く",
+    "failed": "ログインできませんでした。もう一度お試しください。"
+  },
+  "sidebar": {
+    "show": "サイドバーを表示",
+    "hide": "サイドバーを隠す",
+    "projects": "プロジェクト",
+    "credits": "クレジット"
+  },
+  "update": {
+    "install": "再起動して {version} に更新",
+    "download": "バージョン {version} をダウンロード"
+  }
+}

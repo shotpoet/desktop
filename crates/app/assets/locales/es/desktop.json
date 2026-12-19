@@ -1,0 +1,28 @@
+{
+  "authorize": {
+    "title": "Inicia sesión en la app de ShotPoet",
+    "account": "Iniciarás sesión como {email}.",
+    "continue": "Abrir ShotPoet",
+    "invalid": "Este enlace de inicio de sesión no es válido. Vuelve a iniciar sesión desde la app de ShotPoet.",
+    "leaving": "Abriendo ShotPoet…",
+    "failed": "No se pudo iniciar sesión. Inténtalo de nuevo."
+  },
+  "login": {
+    "title": "Inicia sesión en ShotPoet",
+    "text": "Inicia sesión en shotpoet.ai en tu navegador y luego vuelve a la app.",
+    "browser": "Iniciar sesión con el navegador",
+    "waiting": "Termina de iniciar sesión en tu navegador.",
+    "reopen": "Abrir el navegador de nuevo",
+    "failed": "No se pudo iniciar sesión. Inténtalo de nuevo."
+  },
+  "sidebar": {
+    "show": "Mostrar barra lateral",
+    "hide": "Ocultar barra lateral",
+    "projects": "Proyectos",
+    "credits": "Créditos"
+  },
+  "update": {
+    "install": "Reiniciar para actualizar a {version}",
+    "download": "Descargar la versión {version}"
+  }
+}

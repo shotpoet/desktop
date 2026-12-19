@@ -1,0 +1,13 @@
+{
+  "title": "Help Center",
+  "subtitle": "Answers about creating, credits, your library and your account.",
+  "search": "Search help",
+  "sections": "Help topics",
+  "noResults": "No results for \"{query}\"",
+  "empty": "No help articles yet",
+  "loadFailed": "Couldn't load help",
+  "contact": {
+    "title": "Still need help?",
+    "text": "Write to {email} from the email of your account and include a link to the result if it is about a generation."
+  }
+}

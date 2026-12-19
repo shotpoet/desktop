@@ -1,0 +1,16 @@
+{
+  "title": "Compartir",
+  "publicLink": "Enlace público",
+  "publicHint": "Cualquier persona con el enlace puede ver este elemento, su título y su modelo.",
+  "create": "Crear enlace público",
+  "creating": "Creando…",
+  "revoke": "Revocar",
+  "revoked": "Enlace revocado",
+  "link": "Enlace",
+  "copy": "Copiar",
+  "failed": "No se pudo actualizar el enlace",
+  "loadFailed": "No se pudo cargar el enlace",
+  "page": {
+    "gone": "Este enlace ya no está disponible"
+  }
+}

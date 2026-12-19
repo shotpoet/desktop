@@ -1,0 +1,120 @@
+{
+  "title": "Elige tu {plan}",
+  "titlePlan": "plan",
+  "subtitle": "Compra créditos una vez y úsalos en todos los modelos.",
+  "logIn": "Iniciar sesión",
+  "promotion": "Promoción",
+  "countdown": {
+    "label": "Tiempo restante",
+    "days": "Días",
+    "hours": "Horas",
+    "minutes": "Min",
+    "seconds": "Seg"
+  },
+  "plans": {
+    "upgrade": "Mejorar",
+    "coming": "Próximamente",
+    "packs": "Paquetes de créditos"
+  },
+  "packs": {
+    "empty": "No hay paquetes de créditos disponibles",
+    "images": {
+      "one": "Aprox. {amount} imagen en {resolution} ({model})",
+      "other": "Aprox. {amount} imágenes en {resolution} ({model})"
+    },
+    "validity": {
+      "one": "Válido durante {count} día",
+      "other": "Válido durante {count} días"
+    },
+    "noExpiry": "Sin caducidad",
+    "everyModel": "Todos los modelos, uso comercial",
+    "twoModels": "{first} y {second}",
+    "moreModels": "{model} y {count} más",
+    "getCredits": "Comprar"
+  },
+  "custom": {
+    "title": "Compra más créditos para continuar",
+    "balance": "Tu saldo",
+    "validity": {
+      "one": "Los créditos comprados caducan {count} día después de la recarga",
+      "other": "Los créditos comprados caducan {count} días después de la recarga"
+    },
+    "noExpiry": "Los créditos comprados no caducan",
+    "purchase": "Comprar"
+  },
+  "rates": {
+    "title": "Tarifas por modelo",
+    "free": "Gratis",
+    "limited": "Uso limitado",
+    "packs": "Paquetes",
+    "everyModel": "Todos los modelos",
+    "creditsPerImage": {
+      "one": "{amount} crédito/imagen",
+      "other": "{amount} créditos/imagen"
+    },
+    "creditsPerSecond": {
+      "one": "{amount} crédito/s",
+      "other": "{amount} créditos/s"
+    },
+    "imagesPerDay": {
+      "one": "{amount} imagen/día",
+      "other": "{amount} imágenes/día"
+    },
+    "secondsPerDay": "{amount} s/día",
+    "pricePerImage": "~${price}/imagen",
+    "pricePerSecond": "~${price}/s",
+    "frames": "Fotogramas inicial y final",
+    "videoRef": "Ref. de vídeo",
+    "imageRef": "1 imagen de ref.",
+    "multiRef": "2+ imágenes de ref.",
+    "videoSeconds": "Algunos modelos también cobran cada segundo de vídeo de referencia a la misma tarifa por segundo.",
+    "viewMore": "Ver más",
+    "disclaimer": "ShotPoet es un producto independiente y no está afiliado a los proveedores de estos modelos. Los nombres de los modelos son marcas comerciales de sus respectivos propietarios."
+  },
+  "faq": {
+    "title": "Preguntas frecuentes",
+    "more": "Ver más preguntas frecuentes",
+    "charging": {
+      "question": "¿Cómo se cobran los créditos?",
+      "answer": "Los créditos se cobran al iniciar una generación, según el modelo, la resolución y la calidad que elijas, como se indica en Tarifas por modelo."
+    },
+    "failed": {
+      "question": "¿Qué pasa si una generación falla?",
+      "answer": "Los créditos de los resultados fallidos se devuelven automáticamente a tu saldo, y el resultado fallido muestra el motivo."
+    },
+    "models": {
+      "question": "¿En qué modelos puedo usar los créditos?",
+      "answer": "Los créditos que compras, incluidos los de bonificación de un paquete, sirven para todos los modelos de Tarifas por modelo. Los créditos gratuitos, como el bono diario y las recompensas por invitación, solo sirven para los modelos con la etiqueta Créditos gratuitos en el menú de modelos. Cada modelo tiene un precio por resolución y, si ofrece niveles de calidad, también por calidad."
+    },
+    "deleted": {
+      "question": "¿Se reembolsan los créditos si elimino un resultado?",
+      "answer": "No. Al eliminar un resultado en Crear o en la Biblioteca deja de mostrarse, y los créditos que usó no se devuelven."
+    },
+    "added": {
+      "question": "¿Cuándo se añaden los créditos comprados?",
+      "answer": "Justo después de confirmarse el pago. El nuevo saldo aparece en la barra lateral."
+    },
+    "bonus": {
+      "question": "¿Qué son los créditos de bonificación?",
+      "answer": "Los paquetes más grandes incluyen créditos extra además de la cantidad base. Los créditos de bonificación se añaden junto con el paquete, se usan igual y comparten su periodo de validez."
+    },
+    "gifts": {
+      "question": "¿Cómo funcionan las tarjetas regalo?",
+      "answer": "Abre Tarjetas regalo para comprar créditos como regalo o canjear un código. Después del pago, copia el código en Mis tarjetas y dáselo a quien vaya a recibirlo. Cada código se puede canjear una sola vez, y la validez de los créditos empieza al canjearlo."
+    },
+    "expiry": {
+      "question": "¿Caducan los créditos?",
+      "answer": "Los créditos de un paquete o de una compra personalizada son válidos durante el periodo indicado, contado desde el pago. Primero se usan los créditos del inicio de sesión diario y después los que caducan antes. Los paquetes sin periodo de validez y los créditos gratuitos, como el bono diario y las recompensas por invitación, permanecen en tu saldo mientras tu cuenta siga abierta."
+    },
+    "refund": {
+      "question": "¿Puedo pedir el reembolso de un paquete de créditos?",
+      "answer": "Puedes solicitar un reembolso completo en los 7 días siguientes al pago si no has usado ninguno de los créditos de esa compra. Consulta la {link} para más detalles."
+    }
+  },
+  "footer": {
+    "label": "Pie de página",
+    "terms": "Términos del servicio",
+    "acceptableUse": "Política de uso aceptable",
+    "refunds": "Política de reembolso"
+  }
+}

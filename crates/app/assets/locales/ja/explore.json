@@ -1,0 +1,20 @@
+{
+  "hero": {
+    "title": "創るのは、あなた",
+    "accent": "あなた"
+  },
+  "featured": "おすすめ",
+  "inspired": "インスピレーション",
+  "trending": "トレンド",
+  "liked": "いいね済み",
+  "empty": "作品はまだありません",
+  "likedEmpty": "いいねした作品はここに表示されます",
+  "unlike": "いいねを取り消す",
+  "likeFailed": "いいねを保存できませんでした",
+  "work": {
+    "usePrompt": "プロンプトを使用",
+    "reusePrompt": "プロンプトを使用",
+    "promptCopied": "プロンプトをコピーしました",
+    "editPlaceholder": "どこを変更しますか？"
+  }
+}

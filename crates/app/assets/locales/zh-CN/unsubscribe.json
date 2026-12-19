@@ -1,0 +1,14 @@
+{
+  "title": "退订产品动态",
+  "description": "{email} 将不再收到 ShotPoet 的产品动态邮件，登录验证码等账户邮件照常发送。",
+  "confirm": "退订",
+  "doneTitle": "已退订",
+  "done": "{email} 不会再收到产品动态邮件，可以在账户管理的个人资料中重新订阅。",
+  "alreadyTitle": "未订阅产品动态",
+  "already": "{email} 没有订阅产品动态，可以在账户管理的个人资料中订阅。",
+  "invalidTitle": "链接无效",
+  "invalid": "请使用最近一封邮件中的退订链接，或在账户管理的个人资料中修改邮件偏好。",
+  "failedTitle": "退订失败",
+  "failed": "出现问题，请稍后重试。",
+  "home": "前往 ShotPoet"
+}

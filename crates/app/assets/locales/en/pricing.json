@@ -1,0 +1,120 @@
+{
+  "title": "Choose Your {plan}",
+  "titlePlan": "Plan",
+  "subtitle": "Buy credits once and use them on every model.",
+  "logIn": "Log in",
+  "promotion": "Promotion",
+  "countdown": {
+    "label": "Time left",
+    "days": "Day",
+    "hours": "Hour",
+    "minutes": "Min",
+    "seconds": "Sec"
+  },
+  "plans": {
+    "upgrade": "Upgrade",
+    "coming": "Coming",
+    "packs": "Credit Packs"
+  },
+  "packs": {
+    "empty": "No credit packs available",
+    "images": {
+      "one": "About {amount} image at {resolution} ({model})",
+      "other": "About {amount} images at {resolution} ({model})"
+    },
+    "validity": {
+      "one": "Valid for {count} day",
+      "other": "Valid for {count} days"
+    },
+    "noExpiry": "No expiry",
+    "everyModel": "Every model, commercial use",
+    "twoModels": "{first} and {second}",
+    "moreModels": "{model} and {count} more",
+    "getCredits": "Get Credits"
+  },
+  "custom": {
+    "title": "Buy more credits to continue",
+    "balance": "Your balance",
+    "validity": {
+      "one": "Purchased credits expire {count} day after the top-up date",
+      "other": "Purchased credits expire {count} days after the top-up date"
+    },
+    "noExpiry": "Purchased credits don't expire",
+    "purchase": "Purchase"
+  },
+  "rates": {
+    "title": "Model Rates",
+    "free": "Free",
+    "limited": "Limited use",
+    "packs": "Credit Packs",
+    "everyModel": "Every model",
+    "creditsPerImage": {
+      "one": "{amount} credit/image",
+      "other": "{amount} credits/image"
+    },
+    "creditsPerSecond": {
+      "one": "{amount} credit/s",
+      "other": "{amount} credits/s"
+    },
+    "imagesPerDay": {
+      "one": "{amount} image/day",
+      "other": "{amount} images/day"
+    },
+    "secondsPerDay": "{amount} s/day",
+    "pricePerImage": "~${price}/image",
+    "pricePerSecond": "~${price}/s",
+    "frames": "Start/End Frames",
+    "videoRef": "Video Ref",
+    "imageRef": "1 Ref Image",
+    "multiRef": "2+ Ref Images",
+    "videoSeconds": "Some models also bill each second of reference video at the same per-second rate.",
+    "viewMore": "View More",
+    "disclaimer": "ShotPoet is an independent product and is not affiliated with the providers of these models. Model names are trademarks of their respective owners."
+  },
+  "faq": {
+    "title": "Frequently asked questions",
+    "more": "View more frequently asked questions",
+    "charging": {
+      "question": "How are credits charged?",
+      "answer": "Credits are charged when a generation starts, based on the model, resolution and quality you choose, as listed in Model Rates."
+    },
+    "failed": {
+      "question": "What happens if a generation fails?",
+      "answer": "Credits for failed results are refunded to your balance automatically, and the failed result shows the reason."
+    },
+    "models": {
+      "question": "Which models can I use credits on?",
+      "answer": "Credits you buy, including the bonus credits in a pack, work on every model listed in Model Rates. Free credits, such as the daily login bonus and referral rewards, only work on models tagged Free credits in the model menu. Each model is priced by resolution, and by quality where the model offers quality levels."
+    },
+    "deleted": {
+      "question": "Are credits refunded when I delete a result?",
+      "answer": "No. Deleting a result from Create or Library removes it from view, and its credits stay spent."
+    },
+    "added": {
+      "question": "When are purchased credits added?",
+      "answer": "Right after the payment is confirmed. The new balance shows in the sidebar."
+    },
+    "bonus": {
+      "question": "What are bonus credits?",
+      "answer": "Larger packs include extra credits on top of the base amount. Bonus credits are added together with the pack, are used the same way and share its validity period."
+    },
+    "gifts": {
+      "question": "How do gift cards work?",
+      "answer": "Open Gift cards to buy credits as a gift or redeem a code. After payment, copy the code from My cards and give it to the recipient. A code can be redeemed once, and the credit validity starts at redemption."
+    },
+    "expiry": {
+      "question": "Do credits expire?",
+      "answer": "Credits from a credit pack or a custom purchase are valid for the period shown with it, counted from the payment, Daily login credits are used first, then the credits that expire soonest. Packs without a validity period and free credits, such as the daily login bonus and referral rewards, stay in your balance as long as your account is open."
+    },
+    "refund": {
+      "question": "Can I get a refund for a credit pack?",
+      "answer": "You can request a full refund within 7 days of payment if none of the credits from that purchase have been used. See the {link} for details."
+    }
+  },
+  "footer": {
+    "label": "Footer",
+    "terms": "Terms of Service",
+    "acceptableUse": "Acceptable Use Policy",
+    "refunds": "Refund Policy"
+  }
+}

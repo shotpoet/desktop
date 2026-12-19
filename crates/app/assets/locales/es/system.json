@@ -1,0 +1,49 @@
+{
+  "creditAmount": {
+    "one": "{amount} crédito",
+    "other": "{amount} créditos"
+  },
+  "creditsAdded": {
+    "one": "Se añadió {amount} crédito",
+    "other": "Se añadieron {amount} créditos"
+  },
+  "freeCreditsAdded": {
+    "one": "Se añadió {amount} crédito gratuito, para modelos con la etiqueta Créditos gratuitos",
+    "other": "Se añadieron {amount} créditos gratuitos, para modelos con la etiqueta Créditos gratuitos"
+  },
+  "dailyBonus": {
+    "one": "Se añadió {amount} crédito del bono diario, para modelos con la etiqueta Créditos gratuitos",
+    "other": "Se añadieron {amount} créditos del bono diario, para modelos con la etiqueta Créditos gratuitos"
+  },
+  "signupBonus": {
+    "one": "Se añadió {amount} crédito del bono de registro, para modelos con la etiqueta Créditos gratuitos",
+    "other": "Se añadieron {amount} créditos del bono de registro, para modelos con la etiqueta Créditos gratuitos"
+  },
+  "generation": {
+    "paused": "La generación está en pausa temporalmente",
+    "unavailable": "La generación no está disponible"
+  },
+  "checkout": {
+    "unavailable": "El pago aún no está disponible",
+    "failed": "No se pudo completar el pago",
+    "chooseMethod": "Elige un método de pago",
+    "methods": {
+      "alipay": "Alipay",
+      "wechat_pay": "WeChat Pay (HKD)",
+      "card": "Tarjeta bancaria (incluida UnionPay)",
+      "other": "Otros métodos de pago"
+    }
+  },
+  "payment": {
+    "canceled": "Pago cancelado",
+    "processing": "El pago aún se está procesando",
+    "giftReady": "La tarjeta regalo está lista para compartir"
+  },
+  "analyticsConsent": {
+    "title": "Cookies de analítica",
+    "text": "Google Analytics utiliza cookies para medir visitas, actividad y compras.",
+    "privacy": "Política de privacidad",
+    "reject": "Rechazar",
+    "accept": "Permitir"
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "main": "Main",
+  "explore": "Explore",
+  "create": "Create",
+  "library": "Library",
+  "agent": "Agent",
+  "canvas": "Canvas",
+  "beta": "beta",
+  "buyCredits": "Buy credits",
+  "buyCreditsDiscount": "Buy credits, {discount}% off",
+  "save": "SAVE {discount}%",
+  "signIn": "Sign in",
+  "referral": "Referral",
+  "menu": "Menu",
+  "accountLabel": {
+    "one": "Account, {amount} credit",
+    "other": "Account, {amount} credits"
+  },
+  "credit": "Credit",
+  "buyCredit": "Buy Credit",
+  "manageAccount": "Manage Account",
+  "folder": "Local folder",
+  "channels": "Your channels",
+  "adminConsole": "Admin Console",
+  "logOut": "Log Out",
+  "themes": {
+    "light": "Light",
+    "dark": "Dark",
+    "system": "System"
+  },
+  "support": {
+    "title": "Support",
+    "help": "Help",
+    "whatsNew": "What's New",
+    "feedback": "Feedback",
+    "socials": "Socials",
+    "followX": "Follow on X",
+    "terms": "Terms of Use",
+    "privacy": "Privacy Policy"
+  }
+}

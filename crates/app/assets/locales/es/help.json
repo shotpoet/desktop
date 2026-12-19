@@ -1,0 +1,13 @@
+{
+  "title": "Centro de ayuda",
+  "subtitle": "Respuestas sobre la creación, los créditos, tu biblioteca y tu cuenta.",
+  "search": "Buscar en la ayuda",
+  "sections": "Temas de ayuda",
+  "noResults": "Sin resultados para \"{query}\"",
+  "empty": "Aún no hay artículos de ayuda",
+  "loadFailed": "No se pudo cargar la ayuda",
+  "contact": {
+    "title": "¿Necesitas más ayuda?",
+    "text": "Escríbenos desde el correo de tu cuenta e incluye un enlace al resultado si se trata de una generación."
+  }
+}

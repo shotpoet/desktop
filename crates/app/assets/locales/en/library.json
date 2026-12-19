@@ -1,0 +1,120 @@
+{
+  "title": "Library",
+  "sourceLabel": "Library source",
+  "sources": {
+    "generated": "Generated",
+    "uploaded": "Uploaded",
+    "favorites": "Favorites",
+    "collections": "Collections"
+  },
+  "search": "Search Library",
+  "createNew": "Create new",
+  "uploadFiles": "Upload files",
+  "closeCollection": "Close collection {name}",
+  "fit": {
+    "full": "Show full image",
+    "fill": "Fill thumbnails"
+  },
+  "thumbnailSize": "Thumbnail size",
+  "uploading": {
+    "one": "Uploading {done} of {count} file…",
+    "other": "Uploading {done} of {count} files…"
+  },
+  "loadFailed": "Unable to load uploads and collections. Retry",
+  "empty": {
+    "search": "No results for \"{query}\"",
+    "uploaded": "No uploaded files yet",
+    "favorites": "No favorites yet",
+    "collection": "No assets in this collection",
+    "filters": "No assets match your filters"
+  },
+  "removeFavorite": "Remove favorite",
+  "favoriteFailed": "Unable to save favorite",
+  "saveFailed": "Unable to save, try again",
+  "removeFromCollection": "Remove from collection",
+  "removeFailed": "Unable to remove assets",
+  "export": {
+    "tooLarge": "Export exceeds 4 GB",
+    "done": {
+      "one": "{count} item exported",
+      "other": "{count} items exported"
+    },
+    "failed": "Export failed"
+  },
+  "deleted": {
+    "one": "{count} item deleted",
+    "other": "{count} items deleted"
+  },
+  "upload": {
+    "done": {
+      "one": "{count} file uploaded",
+      "other": "{count} files uploaded"
+    },
+    "failed": "Upload failed",
+    "failedFile": "{name}: {reason}"
+  },
+  "tile": {
+    "uploading": "Uploading {name}",
+    "select": "Select"
+  },
+  "filters": {
+    "trigger": "Filter by",
+    "clear": "Clear filters",
+    "mediaType": "Media type",
+    "separator": ", "
+  },
+  "sort": {
+    "trigger": "Sort by",
+    "order": "Order",
+    "newest": "Newest",
+    "oldest": "Oldest"
+  },
+  "date": {
+    "trigger": "By date",
+    "range": "Date range",
+    "start": "Start date",
+    "end": "End date",
+    "clearStart": "Clear start date",
+    "clearEnd": "Clear end date",
+    "all": "All",
+    "pastWeek": "Past week",
+    "pastMonth": "Past month",
+    "past3Months": "Past 3 months",
+    "previousMonth": "Previous month",
+    "nextMonth": "Next month"
+  },
+  "collections": {
+    "new": "New Collection",
+    "untitled": "Untitled",
+    "open": "Open {name}",
+    "name": "Collection name",
+    "updated": "Updated {date}",
+    "options": "Options for {name}",
+    "rename": "Rename",
+    "delete": "Delete collection",
+    "add": "Add to collection",
+    "button": "Collection",
+    "added": "Added to collection",
+    "removed": "Removed from collection",
+    "loading": "Loading…",
+    "loadFailed": "Unable to load, retry",
+    "create": "Create new collection",
+    "createFailed": "Unable to create collection",
+    "deleteFailed": "Unable to delete collection",
+    "renameFailed": "Unable to rename collection",
+    "saveFailed": "Unable to save collection"
+  },
+  "selection": {
+    "label": "Selection",
+    "clear": "Clear selection",
+    "count": {
+      "one": "{n} selected",
+      "other": "{n} selected"
+    },
+    "export": "Export",
+    "moreActions": "More actions"
+  },
+  "preview": {
+    "uploaded": "Uploaded"
+  }
+}

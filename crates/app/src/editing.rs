@@ -6,7 +6,7 @@ use gpui_kit::*;
 use shotpoet_core::agent::Workspace as Board;
 use shotpoet_editor::{Edit, Item, Track, TrackKind, layout_timeline};
 
-use crate::workbench::Workbench;
+use crate::workspace::WorkspaceView;
 
 /// 时间轴的缩放：每秒占的像素
 const PIXELS_PER_SECOND: f32 = 28.;
@@ -60,10 +60,14 @@ fn block_color(kind: TrackKind) -> Rgba {
     }
 }
 
-impl Workbench {
+impl WorkspaceView {
     /// 剪辑阶段的卡片内容
     pub(crate) fn editing_body(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(board) = self.board.as_ref() else { return div().into_any_element() };
+        let (board, sources) = {
+            let store = self.store.read(cx);
+            (store.board.clone(), store.sources.clone())
+        };
+        let Some(board) = board.as_ref() else { return div().into_any_element() };
 
         if board.edits.is_empty() {
             return div().flex_1().flex().items_center().justify_center().opacity(0.5).child("还没有剪辑方案").into_any_element();
@@ -93,7 +97,7 @@ impl Workbench {
 
         let layout = layout_timeline(&edit.timeline, |item| {
             // 布局只需要时长；解析结果随调用释放，这里为每个片段缓存一份
-            self.sources.get(&item.key)
+            sources.get(&item.key)
         });
         let width = (layout.duration as f32 * PIXELS_PER_SECOND).max(480.) + 32.;
 
