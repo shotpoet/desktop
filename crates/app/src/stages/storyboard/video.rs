@@ -8,7 +8,6 @@ use shotpoet_core::api::models::Model;
 use shotpoet_player::Source;
 
 use super::block::{BlockMenu, SegmentBlock};
-use super::fit::Measure;
 use super::header::{model_icon, pill};
 use super::kit::{MenuRow, Tip, blob, credit_button, dropdown, menu_group, menu_separator, popup_box, progress_ring};
 use super::logic::*;
@@ -46,7 +45,7 @@ impl SegmentBlock {
         Source::url(url, headers)
     }
 
-    pub(super) fn render_video(&mut self, shot: &Shot, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_video(&mut self, shot: &Shot, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = cx.theme();
         let (board, messages, models, quotes, launching, uploading, images) = {
             let store = self.store.read(cx);
@@ -76,7 +75,26 @@ impl SegmentBlock {
         let silent_model = quote.as_ref().is_some_and(|quote| quote.error.as_deref().is_none_or(str::is_empty) && !quote.sound);
         let generating = matches!(state, VideoState::Generating) || launching.contains(&shot.key);
         let sound = state_media.as_ref().and_then(|media| media_sound(&board, media));
-        let silent = view.is_some() && sound == Some(false);
+        let silent = view.is_some() && (sound == Some(false) || (sound.is_none() && view.as_ref().is_some_and(|view| view.video && self.audio.get(&view.src) == Some(&false))));
+
+        // 上传与资源库里的视频不知道有没有声音：读文件头看有没有音轨，按地址缓存
+        if let Some(view) = view.as_ref().filter(|view| view.video && sound.is_none()) {
+            if !self.audio.contains_key(&view.src) && self.probing.insert(view.src.clone()) {
+                let source = self.player_source(view, cx);
+                let src = view.src.clone();
+                let task = shotpoet_player::probe_async(source);
+
+                cx.spawn(async move |this, cx| {
+                    let audio = task.await.map(|info| info.has_audio).unwrap_or(true);
+
+                    let _ = this.update(cx, |this, cx| {
+                        this.audio.insert(src, audio);
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+        }
         let reason = if let Some(error) = quote.as_ref().and_then(|quote| quote.error.clone()).filter(|error| !error.is_empty()) {
             Some(translate_server(&error))
         } else if quote.as_ref().is_some_and(|quote| credits < quote.credits) {

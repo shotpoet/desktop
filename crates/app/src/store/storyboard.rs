@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::PathBuf;
 
-use shotpoet_core::agent::{CanvasSend, Mention, MessageInput, Output, ProjectPatch, SegmentQuote, ShotContentPatch, ShotSettings};
+use shotpoet_core::agent::{CanvasSend, Mention, MessageInput, ProjectPatch, SegmentQuote, ShotContentPatch, ShotSettings};
 use shotpoet_core::api::models::Model;
 use shotpoet_core::agent::MediaSource;
 
@@ -29,6 +29,9 @@ pub struct StoryboardState {
     pub syncing: bool,
     /// 视频上传或加入中的段落
     pub uploading: HashSet<String>,
+    /// 聊天里定位到段落的请求：段落标识与序号，故事板读取后清空
+    pub focus: Option<(String, u64)>,
+    focus_id: u64,
     /// 提示条：序号与文字
     pub notice: Option<(u64, String)>,
     notice_id: u64,
@@ -38,7 +41,6 @@ pub struct StoryboardState {
 #[derive(Clone, Debug)]
 pub struct LibraryVideo {
     pub id: String,
-    pub title: String,
     pub poster: Option<String>,
 }
 
@@ -512,7 +514,7 @@ impl AppStore {
         let shot = shot.to_owned();
 
         match result {
-            Ok(()) => self.reload_board_then(cx, move |this, cx| {
+            Ok(()) => self.reload_board_then(cx, move |this, _| {
                 this.storyboard.uploading.remove(&shot);
             }),
             Err(error) => {
@@ -563,6 +565,7 @@ impl AppStore {
         });
     }
 
+    #[allow(dead_code)]
     /// 把段落发送到项目关联的画布项目，没有关联时由站点新建
     pub fn send_to_canvas(&mut self, shots: Vec<String>, done: impl FnOnce(Option<CanvasSend>, &mut AppStore, &mut Context<AppStore>) + 'static, cx: &mut Context<Self>) {
         let Some(project) = self.project.clone() else { return };
@@ -635,10 +638,6 @@ impl AppStore {
         self.client.file_source(path)
     }
 
-    /// 原文件在本机的产物
-    pub fn local_output<'a>(&'a self, output: &'a Output) -> bool {
-        output.location.as_deref() == Some("local")
-    }
 }
 
 impl AppStore {
@@ -681,7 +680,7 @@ impl AppStore {
             let videos: Vec<LibraryVideo> = uploads
                 .into_iter()
                 .filter(|upload| upload.output.kind == shotpoet_core::api::library::MediaKind::Video && upload.output.deleted_at.is_none())
-                .map(|upload| LibraryVideo { id: upload.output.id.clone(), title: upload.title.clone(), poster: upload.output.image.clone() })
+                .map(|upload| LibraryVideo { id: upload.output.id.clone(), poster: upload.output.image.clone() })
                 .collect();
             let paths: Vec<String> = videos.iter().filter_map(|video| video.poster.clone()).collect();
 
@@ -715,5 +714,15 @@ impl AppStore {
             })
             .detach();
         }
+    }
+}
+
+impl AppStore {
+    #[allow(dead_code)]
+    /// 请求把故事板定位到某个段落：切到它所在的集、选中它并滚到可见位置，详情块短暂高亮
+    pub fn focus_shot(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.storyboard.focus_id += 1;
+        self.storyboard.focus = Some((key.to_owned(), self.storyboard.focus_id));
+        cx.notify();
     }
 }

@@ -6,7 +6,7 @@ use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use shotpoet_core::agent::{Mention, ShotContentPatch};
+use shotpoet_core::agent::ShotContentPatch;
 
 use super::kit::{Tip, dropdown, popup_box};
 use super::logic::*;
@@ -42,6 +42,10 @@ pub struct SegmentBlock {
     pub(super) prompt: PromptState,
     pub(super) player: Option<(String, Entity<ShotPlayer>)>,
     pub(super) picking: bool,
+    flash: Option<Instant>,
+    /// 视频文件有没有音轨，按地址缓存
+    pub(super) audio: std::collections::HashMap<String, bool>,
+    pub(super) probing: std::collections::HashSet<String>,
     pub(super) video_measure: super::fit::Measure,
 }
 
@@ -52,12 +56,22 @@ impl SegmentBlock {
         let ask_input = cx.new(|cx| TextareaState::new(window, cx).placeholder(t("agent.workspace.askPlaceholder")));
         let prompt = PromptState::new(&key, &store, window, cx);
 
-        Self { key, store, host, wide: false, menu: None, closed: None, name_input: None, name_cancelled: false, ask_input, prompt, player: None, picking: false, video_measure: Default::default() }
+        Self { key, store, host, wide: false, menu: None, closed: None, name_input: None, name_cancelled: false, ask_input, prompt, player: None, picking: false, flash: None, audio: Default::default(), probing: Default::default(), video_measure: Default::default() }
     }
 
     /// 宿主给出的布局：块宽不足 760 时两个面板上下排列；新加的段落挂上后聚焦它的提示词
-    pub fn set_layout(&mut self, wide: bool, focus: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn set_layout(&mut self, wide: bool, focus: bool, flash: Option<Instant>, window: &mut Window, cx: &mut Context<Self>) {
         self.wide = wide;
+        self.flash = flash;
+
+        if flash.is_some() {
+            // 高亮 600ms 内持续重绘
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(30)).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }
 
         if focus {
             self.prompt.focus_end(window, cx);
@@ -223,16 +237,16 @@ impl SegmentBlock {
                         div().h_flex().justify_end().child(
                             div()
                                 .id("ask-send")
+                                .w(px(32.))
                                 .h(px(32.))
-                                .px(px(12.))
                                 .flex()
                                 .items_center()
+                                .justify_center()
                                 .rounded_full()
                                 .bg(p.primary)
-                                .text_color(p.inverse)
-                                .t_body_strong()
                                 .cursor_pointer()
-                                .child(t("agent.chat.send"))
+                                .hover(|el| el.opacity(0.88))
+                                .child(icon("arrow-up", 16, p.inverse))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     let text = this.ask_input.read(cx).value().to_string();
 
@@ -254,9 +268,6 @@ impl SegmentBlock {
         let _ = self.host.update(cx, |host, cx| host.ask_delete_segment(&key, cx));
     }
 
-    pub(super) fn mention_of(&self) -> Mention {
-        Mention { shot: Some(self.key.clone()), ..Default::default() }
-    }
 }
 
 impl Render for SegmentBlock {
@@ -271,6 +282,7 @@ impl Render for SegmentBlock {
 
         div()
             .v_flex()
+            .relative()
             .w_full()
             .rounded(px(18.))
             .bg(p.background)
@@ -329,6 +341,11 @@ impl Render for SegmentBlock {
                     .child(video_panel),
             )
             .children(enlarged)
+            .when_some(self.flash, |el, at| {
+                let fade = 1.0 - (at.elapsed().as_secs_f32() / 0.6).min(1.0);
+
+                el.child(div().absolute().inset_0().rounded(px(18.)).shadow(vec![BoxShadow { color: Rgba { a: fade, ..p.accent }.into(), offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(2.), inset: true }]))
+            })
             .into_any_element()
     }
 }

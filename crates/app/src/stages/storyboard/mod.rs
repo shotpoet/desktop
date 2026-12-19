@@ -19,7 +19,7 @@ use gpui_kit::*;
 
 use self::block::SegmentBlock;
 use self::fit::Measure;
-use self::kit::{Tip, body_bg, modal_layer};
+use self::kit::{body_bg, modal_layer};
 use self::logic::*;
 use crate::i18n::{t, t_with};
 use crate::store::AppStore;
@@ -83,6 +83,7 @@ impl Render for DragGhost {
 }
 
 /// 故事板向外框发出的事件
+#[allow(dead_code)]
 pub enum StoryboardEvent {
     /// 打开资产详情
     OpenAsset(String),
@@ -110,6 +111,8 @@ pub struct StoryboardStage {
     /// 新插入的段落：重新读取工作台后滚到它
     pending_jump: Option<String>,
     focus: Option<String>,
+    /// 定位到的段落的高亮：段落标识与开始时间
+    flash: Option<(String, Instant)>,
 }
 
 impl StoryboardStage {
@@ -146,6 +149,7 @@ impl StoryboardStage {
             body: Measure::default(),
             pending_jump: None,
             focus: None,
+            flash: None,
         }
     }
 
@@ -527,6 +531,22 @@ impl StoryboardStage {
 impl Render for StoryboardStage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.theme();
+
+        // 聊天里定位到段落：切到它所在的集并选中它，随后滚到它的详情块并高亮
+        let request = self.store.update(cx, |store, _| store.storyboard.focus.take());
+
+        if let Some((key, _)) = request {
+            let episode = self.store.read(cx).board.as_ref().and_then(|board| board.shots.iter().find(|shot| shot.key == key)).map(|shot| shot.episode.clone());
+
+            if let Some(episode) = episode {
+                self.selected = Some(episode.clone());
+                self.pick(&episode, &key);
+                self.flash = Some((key.clone(), Instant::now()));
+                self.pending_jump = Some(key);
+                cx.notify();
+            }
+        }
+
         let (episodes, all_shots, loaded) = {
             let store = self.store.read(cx);
 
@@ -549,11 +569,14 @@ impl Render for StoryboardStage {
         if let Some(key) = self.pending_jump.clone() {
             if self.blocks.contains_key(&key) && shots.iter().any(|shot| shot.key == key) {
                 self.pending_jump = None;
-                self.jump(&key, false, cx);
+                let smooth = self.flash.as_ref().is_some_and(|(flash, _)| *flash == key);
+
+                self.jump(&key, smooth, cx);
             }
         }
 
         self.follow_scroll(&current, &shots);
+
 
         let picked = self.picks.get(&current).filter(|key| shots.iter().any(|shot| &shot.key == *key)).cloned().or_else(|| shots.first().map(|shot| shot.key.clone())).unwrap_or_default();
 
@@ -573,7 +596,9 @@ impl Render for StoryboardStage {
                 cx.new(|cx| SegmentBlock::new(key, store, host, window, cx))
             });
 
-            block.update(cx, |block, cx| block.set_layout(wide, focus, window, cx));
+            let flash = self.flash.as_ref().filter(|(key, at)| *key == shot.key && at.elapsed() < Duration::from_millis(600)).map(|(_, at)| *at);
+
+            block.update(cx, |block, cx| block.set_layout(wide, focus, flash, window, cx));
         }
 
         if self.focus.is_some() {

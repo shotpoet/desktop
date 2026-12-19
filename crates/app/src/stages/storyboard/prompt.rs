@@ -7,7 +7,7 @@ use gpui_kit::*;
 use shotpoet_core::agent::{Asset, Shot, ShotContentPatch, Workspace};
 
 use super::block::{BlockMenu, SegmentBlock};
-use super::kit::{MenuRow, Tip, alpha, dropdown, modal_layer, popup_box};
+use super::kit::{MenuRow, Preview, Tip, alpha, dropdown, modal_layer, popup_box};
 use super::logic::*;
 use crate::images::Thumb;
 use crate::i18n::{t, t_with};
@@ -814,6 +814,10 @@ impl SegmentBlock {
             let current = current_assets.clone();
             let save = save_assets.clone();
             let group = SharedString::from(format!("ref-{}", asset.key));
+            let preview = board.asset_image(asset).and_then(|path| images.get(path)).and_then(|item| match item {
+                Thumb::Ready(image) => Some(ImageSource::Image(image)),
+                _ => None,
+            });
 
             row.push(
                 div()
@@ -828,7 +832,10 @@ impl SegmentBlock {
                             .id(SharedString::from(format!("ref-open-{}", asset.key)))
                             .size_full()
                             .cursor_pointer()
-                            .tip(asset.name.clone(), p)
+                            .map(|el| match preview {
+                                Some(source) => el.preview(source, p),
+                                None => el.tip(asset.name.clone(), p),
+                            })
                             .child(thumb(asset, 40., true))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 let key = asset_key.clone();

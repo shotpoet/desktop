@@ -49,6 +49,28 @@ pub trait Tip: StatefulInteractiveElement + Sized {
 
 impl<T: StatefulInteractiveElement + Sized> Tip for T {}
 
+/// 悬停预览：大图放在 `surface` 底的圆角弹层里
+struct PreviewView {
+    source: ImageSource,
+    palette: Palette,
+}
+
+impl Render for PreviewView {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette;
+
+        div().p(px(4.)).rounded(px(12.)).bg(p.surface).shadow(p.popover()).child(div().w(px(240.)).h(px(240.)).rounded(px(8.)).overflow_hidden().child(img(self.source.clone()).size_full().object_fit(ObjectFit::Contain)))
+    }
+}
+
+pub trait Preview: StatefulInteractiveElement + Sized {
+    fn preview(self, source: ImageSource, p: Palette) -> Self {
+        self.tooltip(move |_, cx| cx.new(|_| PreviewView { source: source.clone(), palette: p }).into())
+    }
+}
+
+impl<T: StatefulInteractiveElement + Sized> Preview for T {}
+
 /// 弹出层的外观：圆角 20、`surface` 底、`shadow-popover`、内边距 8
 pub fn popup_box(p: Palette) -> Div {
     div().v_flex().p(px(8.)).rounded(px(20.)).bg(p.surface).shadow(p.popover()).text_color(p.primary).t_body()
@@ -222,10 +244,6 @@ pub fn blob(id: impl Into<ElementId>, color: Rgba, size: Pixels, left: Option<Pi
         )
 }
 
-/// 圆形图标按钮：`size` 为按钮边长，悬停 `alpha1` 底
-pub fn round_button(id: impl Into<ElementId>, name: &str, icon_size: u32, size: f32, color: Rgba, hover: Rgba, p: Palette) -> Stateful<Div> {
-    div().id(id).w(px(size)).h(px(size)).flex_none().flex().items_center().justify_center().rounded_full().cursor_pointer().hover(move |el| el.bg(p.alpha1).text_color(hover)).text_color(color).child(icon(name, icon_size, color))
-}
 
 /// 卡片的描边：`shadow-ring`
 pub fn ring(p: Palette) -> Vec<BoxShadow> {

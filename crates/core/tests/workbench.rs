@@ -231,3 +231,25 @@ async fn asset_requests() {
     assert_eq!(mock.last().json(), json!({ "tags": ["t"] }));
     assert!(matches!(client.update_asset("gone", &AssetPatch::default()).await, Err(Error::Status { status: 404, .. })));
 }
+
+#[tokio::test]
+async fn parses_video_outputs_and_exposes_the_file_source() {
+    let mut body = workspace();
+    body["generations"] = json!([{ "key": "g1", "duration": 5, "sound": false, "outputs": [{ "id": "o1", "kind": "video", "image": "/api/files/p.jpg", "video": "/api/files/v.mp4", "file": "/api/files/v.mp4", "location": "local" }] }]);
+    body["shots"][0]["media"][0]["generation"] = json!("g1");
+    body["shots"][0]["media"][0]["output"] = json!(0);
+
+    let mock = Mock::start(move |_| Canned::ok(body.clone())).await;
+    let client = mock.client();
+    let board = client.workspace("p1").await.unwrap();
+    let output = board.media_output(&board.shots[0].media[0]).unwrap();
+
+    assert_eq!((output.video.as_deref(), output.location.as_deref()), (Some("/api/files/v.mp4"), Some("local")));
+    assert_eq!(board.generations[0].sound, Some(false));
+
+    let (url, headers) = client.file_source("/api/files/v.mp4");
+
+    assert!(url.ends_with("/api/files/v.mp4"));
+    assert_eq!(headers.len(), 1);
+    assert!(headers[0].1.starts_with("sp_session="));
+}
