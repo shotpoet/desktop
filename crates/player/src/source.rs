@@ -68,6 +68,12 @@ impl From<PathBuf> for Source {
     }
 }
 
+impl From<&PathBuf> for Source {
+    fn from(path: &PathBuf) -> Self {
+        Source::Path(path.clone())
+    }
+}
+
 impl From<&Path> for Source {
     fn from(path: &Path) -> Self {
         Source::Path(path.to_owned())
