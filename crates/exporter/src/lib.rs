@@ -3,13 +3,18 @@
 
 mod color;
 mod error;
+mod export;
 mod expr;
+pub mod graph;
 mod options;
+mod run;
 mod source;
 mod text;
 mod tools;
 
 pub use error::ExportError;
+pub use export::{ExportReport, export};
 pub use options::{AUDIO_BITRATE, ExportOptions, Progress, Resolution, export_bitrate, frame_size};
 pub use source::{Source, SourceResolver, probe, source_id};
+pub use tokio_util::sync::CancellationToken;
 pub use tools::Toolchain;

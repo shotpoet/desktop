@@ -1,0 +1,278 @@
+//! 端到端：用 `lavfi` 生成素材，导出后用 ffprobe 检查成片；没有 ffmpeg 时跳过
+
+mod common;
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use common::{Env, clip, env, pixel, sources, timeline, track};
+use shotpoet_editor::{Crop, Item, Keyframe, Keyframes, TextAnimation, TextStyle, Track, TrackKind, Transform, Transition, TransitionKind};
+use shotpoet_exporter::{CancellationToken, ExportError, ExportOptions, Progress, Resolution, export};
+
+fn options() -> ExportOptions {
+    let mut options = ExportOptions::new(Resolution::P720, 30, 16.0 / 9.0);
+
+    options.local = true;
+
+    options
+}
+
+fn assert_video(env: &Env, path: &std::path::Path, duration: f64, size: (u32, u32), fps: f64) {
+    let info = env.inspect(path);
+
+    assert!((info.duration - duration).abs() < 0.1, "时长 {} 应为 {duration}", info.duration);
+    assert_eq!((info.width, info.height), size);
+    assert!((info.fps - fps).abs() < 0.01, "帧率 {}", info.fps);
+    assert_eq!(info.video_codec, "h264");
+    assert_eq!(info.audio_codec.as_deref(), Some("aac"));
+}
+
+fn style() -> TextStyle {
+    TextStyle { font: "sans".into(), size: 0.08, weight: 700, italic: None, color: "#ff0000".into(), stroke: Some(0.08), stroke_color: Some("#000000".into()), shadow: Some(true), background: None, align: "center".into(), line_height: 1.25, width: 0.8 }
+}
+
+#[test]
+fn plain_concat() {
+    let Some(env) = env() else { return };
+    let library = sources(vec![("a", env.video("a.mp4", 2.0, "640x360", true)), ("b", env.video("b.mp4", 3.0, "640x360", true))]);
+    let plan = timeline(vec![track("main", TrackKind::Video, true, vec![clip("a", "a"), clip("b", "b")])]);
+    let output = env.path("concat.mp4");
+    let ticks = AtomicUsize::new(0);
+    let last = std::cell::Cell::new(0.0);
+    let report = export(&plan, &library, &options(), &output, |progress: Progress| {
+        ticks.fetch_add(1, Ordering::Relaxed);
+        assert!(progress.fraction() >= last.get() - 1e-9, "进度回退");
+        last.set(progress.fraction());
+    }, CancellationToken::new())
+    .unwrap();
+
+    assert_video(&env, &output, 5.0, (1280, 720), 30.0);
+    assert_eq!((report.width, report.height, report.encoder.is_empty()), (1280, 720, false));
+    assert!(ticks.load(Ordering::Relaxed) >= 2 && (last.get() - 1.0).abs() < 1e-9);
+    assert!(!env.path("concat.mp4.part").exists());
+}
+
+#[test]
+fn two_clips_with_transition_speed_and_intro() {
+    let Some(env) = env() else { return };
+    let library = sources(vec![("a", env.video("a.mp4", 4.0, "640x360", true)), ("b", env.video("b.mp4", 4.0, "360x640", true))]);
+    let mut first = clip("a", "a");
+
+    first.transition = Some(Transition { kind: TransitionKind::SlideLeft, duration: 1.0 });
+    first.fade_in = Some(0.5);
+
+    let mut second = clip("b", "b");
+
+    second.speed = Some(2.0);
+    second.source_in = Some(1.0);
+    second.fit = Some("cover".into());
+
+    let mut main = track("main", TrackKind::Video, true, vec![first, second]);
+
+    main.intro = Some(Transition { kind: TransitionKind::White, duration: 0.5 });
+    main.outro = Some(Transition { kind: TransitionKind::Circle, duration: 0.5 });
+
+    // 4 秒 + 3 秒（入点 1，两倍速：3/2 = 1.5 秒）：长度 4 + 1.5 - 转场 min(1, 2, 0.75) = 4.75
+    let plan = timeline(vec![main]);
+    let output = env.path("transition.mp4");
+
+    export(&plan, &library, &options(), &output, |_| {}, CancellationToken::new()).unwrap();
+    assert_video(&env, &output, 4.75, (1280, 720), 30.0);
+}
+
+#[test]
+fn overlay_and_text() {
+    let Some(env) = env() else { return };
+    let library = sources(vec![("a", env.video("a.mp4", 4.0, "640x360", true)), ("pip", env.video("pip.mp4", 2.0, "320x180", true)), ("pic", env.image("pic.png", "320x180")), ("bgm", env.sound("bgm.m4a", 4.0))]);
+
+    let mut pip = clip("pip", "pip");
+
+    pip.start = Some(1.0);
+    pip.transform = Some(Transform { x: 0.25, y: -0.25, scale: 0.3, rotation: 15.0, flip_x: Some(true), flip_y: None });
+    pip.crop = Some(Crop { left: 0.1, top: 0.1, right: 0.1, bottom: 0.1 });
+    pip.enter = Some(Transition { kind: TransitionKind::Fade, duration: 0.3 });
+    pip.exit = Some(Transition { kind: TransitionKind::SlideLeft, duration: 0.3 });
+    pip.keyframes = Some(Keyframes::from([("opacity".into(), vec![Keyframe { t: 0.0, v: 0.4, ease: None }, Keyframe { t: 1.0, v: 1.0, ease: None }]), ("x".into(), vec![Keyframe { t: 0.0, v: -0.3, ease: None }, Keyframe { t: 1.5, v: 0.3, ease: Some(shotpoet_editor::Ease::InOut) }]), ("rotation".into(), vec![Keyframe { t: 0.0, v: 0.0, ease: None }, Keyframe { t: 2.0, v: 40.0, ease: None }]), ("scale".into(), vec![Keyframe { t: 0.0, v: 0.2, ease: None }, Keyframe { t: 2.0, v: 0.4, ease: None }])]));
+
+    let mut pic = clip("pic", "pic");
+
+    pic.start = Some(2.0);
+    pic.duration = Some(1.5);
+    pic.zoom = Some(1.5);
+    pic.transform = Some(Transform { x: -0.3, y: 0.2, scale: 0.25, rotation: 0.0, flip_x: None, flip_y: None });
+    pic.opacity = Some(0.8);
+
+    let mut text = Item { key: "t".into(), start: Some(0.5), duration: Some(2.5), text: Some("你好 ShotPoet\n第二行字幕".into()), style: Some(style()), animation: Some(TextAnimation { enter: "rise".into(), out: "fade".into(), duration: 0.4 }), ..Default::default() };
+
+    text.transform = Some(Transform { x: 0.0, y: 0.3, scale: 1.0, rotation: 0.0, flip_x: None, flip_y: None });
+
+    let mut bgm = clip("bgm", "bgm");
+
+    bgm.start = Some(0.5);
+    bgm.volume = Some(0.5);
+    bgm.fade_out = Some(1.0);
+
+    let mut a = clip("a", "a");
+
+    a.color = Some(shotpoet_editor::ColorAdjust { brightness: Some(0.2), saturation: Some(0.3), temperature: Some(0.4), filter: Some("warm".into()), strength: Some(0.5), ..Default::default() });
+
+    let plan = timeline(vec![track("t1", TrackKind::Text, false, vec![text]), track("v2", TrackKind::Video, false, vec![pip, pic]), track("main", TrackKind::Video, true, vec![a]), track("a1", TrackKind::Audio, false, vec![bgm])]);
+    let output = env.path("overlay.mp4");
+    let report = export(&plan, &library, &options(), &output, |_| {}, CancellationToken::new()).unwrap();
+
+    // 背景音乐 0.5 秒起、长 4 秒，成片 4.5 秒
+    assert_video(&env, &output, 4.5, (1280, 720), 30.0);
+    // 叠加画面的滑动出场降级为淡出，其余特性都支持
+    assert_eq!(report.warnings, vec!["overlay exit transition slideleft is approximated with a fade".to_owned()]);
+
+    // 文字出现在画面下方：红字像素存在于 t=1.5 秒的下三分之一
+    let frame = env.frame(&output, 1.5, 320, 180);
+    let reds = (0..320 * 60).filter(|index| {
+        let offset = (180 - 60) * 320 * 3 + index * 3;
+
+        frame[offset] > 200 && frame[offset + 1] < 60 && frame[offset + 2] < 60
+    });
+
+    assert!(reds.count() > 30, "没有看到红色文字");
+}
+
+#[test]
+fn images_only() {
+    let Some(env) = env() else { return };
+    let library = sources(vec![("p", env.image("p.png", "640x480")), ("q", env.image("q.png", "480x640"))]);
+    let mut first = clip("p", "p");
+
+    first.duration = Some(2.0);
+    first.zoom = Some(1.3);
+    first.transition = Some(Transition { kind: TransitionKind::Fade, duration: 0.5 });
+
+    let mut second = clip("q", "q");
+
+    second.duration = Some(2.0);
+    second.fit = Some("cover".into());
+    second.zoom = Some(1.2);
+
+    let plan = timeline(vec![track("main", TrackKind::Video, true, vec![first, second])]);
+    let output = env.path("images.mp4");
+    let mut options = options();
+
+    options.ratio = 9.0 / 16.0;
+    options.fps = 24;
+    export(&plan, &library, &options, &output, |_| {}, CancellationToken::new()).unwrap();
+    assert_video(&env, &output, 3.5, (720, 1280), 24.0);
+}
+
+#[test]
+fn cancel_removes_partial_output() {
+    let Some(env) = env() else { return };
+    let library = sources(vec![("a", env.video("a.mp4", 20.0, "1280x720", true))]);
+    let plan = timeline(vec![track("main", TrackKind::Video, true, vec![clip("a", "a"), clip("b", "a"), clip("c", "a")])]);
+    let output = env.path("cancel.mp4");
+    let mut options = options();
+
+    options.resolution = Resolution::P1080;
+
+    let token = CancellationToken::new();
+    let started = std::time::Instant::now();
+    let handle = token.clone();
+    let canceller = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(600));
+        handle.cancel();
+    });
+    let result = export(&plan, &library, &options, &output, |_| {}, token);
+
+    canceller.join().unwrap();
+    assert!(matches!(result, Err(ExportError::Cancelled)), "{result:?}");
+    assert!(started.elapsed() < Duration::from_secs(20));
+    assert!(!output.exists() && !env.path("cancel.mp4.part").exists());
+}
+
+#[test]
+fn too_long_and_errors() {
+    let Some(env) = env() else { return };
+    let mut long = env.video("long.mp4", 1.0, "320x180", true);
+
+    // 声明 2 小时，实际文件不读；按上传体积预算码率低于最低码率
+    long.info.duration = 7200.0;
+
+    let library = sources(vec![("long", long)]);
+    let plan = timeline(vec![track("main", TrackKind::Video, true, vec![clip("a", "long")])]);
+    let mut options = ExportOptions::new(Resolution::P720, 30, 16.0 / 9.0);
+
+    assert!(matches!(export(&plan, &library, &options, &env.path("x.mp4"), |_| {}, CancellationToken::new()), Err(ExportError::TooLong)));
+
+    options.local = true;
+    assert!(matches!(export(&timeline(vec![]), &library, &options, &env.path("x.mp4"), |_| {}, CancellationToken::new()), Err(ExportError::Empty)));
+    assert!(matches!(export(&timeline(vec![track("main", TrackKind::Video, true, vec![clip("a", "missing")])]), &library, &options, &env.path("x.mp4"), |_| {}, CancellationToken::new()), Err(ExportError::Missing(id)) if id == "missing"));
+}
+
+#[test]
+fn normalize_and_muted() {
+    let Some(env) = env() else { return };
+    let library = sources(vec![("a", env.video("a.mp4", 2.0, "640x360", true)), ("silent", env.video("s.mp4", 2.0, "640x360", false))]);
+    let mut muted = clip("m", "a");
+
+    muted.muted = Some(true);
+
+    let mut options = options();
+
+    options.normalize = true;
+
+    let plan = timeline(vec![track("main", TrackKind::Video, true, vec![clip("a", "a"), muted, clip("s", "silent")])]);
+    let output = env.path("normalize.mp4");
+
+    export(&plan, &library, &options, &output, |_| {}, CancellationToken::new()).unwrap();
+    assert_video(&env, &output, 6.0, (1280, 720), 30.0);
+
+    // 只有无声素材时仍有音轨
+    let plan = timeline(vec![track("main", TrackKind::Video, true, vec![clip("s", "silent")])]);
+
+    options.normalize = true;
+    export(&plan, &library, &options, &output, |_| {}, CancellationToken::new()).unwrap();
+    assert_video(&env, &output, 2.0, (1280, 720), 30.0);
+}
+
+#[test]
+fn hidden_and_muted_tracks_are_skipped() {
+    let Some(env) = env() else { return };
+    let library = sources(vec![("a", env.video("a.mp4", 2.0, "640x360", false)), ("pic", env.image("pic.png", "320x180"))]);
+    let mut overlay: Track = track("v2", TrackKind::Video, false, vec![{
+        let mut pic = clip("pic", "pic");
+
+        pic.duration = Some(2.0);
+        pic.transform = Some(Transform { x: 0.0, y: 0.0, scale: 1.0, rotation: 0.0, flip_x: None, flip_y: None });
+        pic
+    }]);
+
+    overlay.hidden = Some(true);
+
+    let output = env.path("hidden.mp4");
+    let plan = timeline(vec![overlay, track("main", TrackKind::Video, true, vec![clip("a", "a")])]);
+
+    export(&plan, &library, &options(), &output, |_| {}, CancellationToken::new()).unwrap();
+
+    // 隐藏的叠加轨不画：画面中心不是彩条
+    let frame = env.frame(&output, 1.0, 64, 36);
+
+    assert_ne!(pixel(&frame, 64, 36, 0.05, 0.5), [180, 180, 180]);
+}
+
+#[test]
+fn main_track_transform_and_text_animations() {
+    let Some(env) = env() else { return };
+    let library = sources(vec![("a", env.video("a.mp4", 3.0, "640x360", true)), ("tall", env.video("tall.mp4", 3.0, "360x640", true))]);
+    let mut moved = clip("m", "a");
+
+    moved.transform = Some(Transform { x: 0.1, y: 0.1, scale: 0.6, rotation: 20.0, flip_x: None, flip_y: Some(true) });
+    moved.opacity = Some(0.6);
+    moved.crop = Some(Crop { left: 0.2, top: 0.0, right: 0.0, bottom: 0.2 });
+
+    let tall = clip("t", "tall");
+    let words = |key: &str, enter: &str, out: &str, start: f64| Item { key: key.into(), start: Some(start), duration: Some(1.5), text: Some(key.into()), style: Some(style()), animation: Some(TextAnimation { enter: enter.into(), out: out.into(), duration: 0.4 }), ..Default::default() };
+    let plan = timeline(vec![track("t1", TrackKind::Text, false, vec![words("zoom", "zoom", "pop", 0.0), words("pop", "pop", "zoom", 1.5), words("typewriter", "typewriter", "none", 3.0)]), track("main", TrackKind::Video, true, vec![moved, tall])]);
+    let output = env.path("transform.mp4");
+    let report = export(&plan, &library, &options(), &output, |_| {}, CancellationToken::new()).unwrap();
+
+    assert_video(&env, &output, 6.0, (1280, 720), 30.0);
+    assert_eq!(report.warnings, vec!["text animation typewriter is approximated with a fade".to_owned()]);
+}
