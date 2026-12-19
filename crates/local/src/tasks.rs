@@ -283,7 +283,7 @@ impl<C: Cloud, S: Credentials> Engine<C, S> {
         self.device.get_or_try_init(|| device::id(self.workspace.data_dir())).await
     }
 
-    /// 钥匙串能否保存与读取：探测通过后不再重复探测，读取失败时由执行任务时的错误提示
+    /// 凭证能否保存与读取：探测通过后不再重复探测，读取失败时由执行任务时的错误提示
     async fn credentials_available(&self) -> bool {
         if self.credentials_ok.load(Ordering::Relaxed) {
             return true;

@@ -4,10 +4,9 @@ use reqwest::{StatusCode, header};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use crate::{auth::Handoff, config, vault};
+use crate::{auth::Handoff, config, session_file};
 
 const SESSION_COOKIE: &str = "sp_session";
-const VAULT_SESSION: &str = "session";
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -27,6 +26,8 @@ pub enum Error {
     Network(#[from] reqwest::Error),
     #[error("secure storage error: {0}")]
     Vault(#[from] keyring::Error),
+    #[error("cannot save the session: {0}")]
+    Session(#[from] std::io::Error),
 }
 
 /// 当前登录的账户，字段与站点 `GET /api/session` 一致，只取客户端用到的
@@ -53,7 +54,7 @@ struct Failure {
     message: String,
 }
 
-/// 站点接口的客户端：登录会话令牌存在系统钥匙串，请求时以 Cookie 带上
+/// 站点接口的客户端：登录会话令牌存在用户数据目录的 `session` 文件，请求时以 Cookie 带上
 pub struct Client {
     http: reqwest::Client,
     site: Url,
@@ -66,7 +67,7 @@ impl Client {
             .user_agent(concat!("ShotPoet-Desktop/", env!("CARGO_PKG_VERSION")))
             .build()
             .expect("valid http client");
-        let token = vault::get(VAULT_SESSION).ok().flatten().filter(|token| !token.is_empty());
+        let token = session_file::get();
 
         Self { http, site: config::site(), token: Mutex::new(token) }
     }
@@ -113,7 +114,7 @@ impl Client {
             .map(str::to_owned)
             .ok_or_else(|| Error::Server(String::new()))?;
 
-        vault::set(VAULT_SESSION, &token)?;
+        session_file::set(&token)?;
         *self.token.lock().unwrap() = Some(token);
 
         Ok(response.json().await?)
@@ -215,13 +216,10 @@ impl Client {
         Ok((response.bytes().await?.to_vec(), content_type))
     }
 
-    /// 清除本机的登录会话：先清内存里的令牌；钥匙串删除失败（如条目的访问控制不允许）时改写为空值，下次启动不会恢复会话
+    /// 清除本机的登录会话
     fn forget(&self) -> Result<(), Error> {
         *self.token.lock().unwrap() = None;
-
-        if let Err(error) = vault::remove(VAULT_SESSION) {
-            vault::set(VAULT_SESSION, "").map_err(|_| error)?;
-        }
+        session_file::remove()?;
 
         Ok(())
     }

@@ -7,7 +7,6 @@ use serde_json::Value;
 use shotpoet_core::{
     api::{self, Client},
     credentials::{self, Entry, Saved, Store},
-    vault,
 };
 
 /// 云端接口的错误：`Status` 为非 2xx 响应，`Network` 为没有拿到响应（连接失败、超时、读取失败等）
@@ -143,7 +142,7 @@ pub async fn parse_json(response: reqwest::Response) -> Result<Value, CloudError
 
 /// 本机保存的渠道凭证：方法同 `credentials::Store`
 pub trait Credentials: Send + Sync + 'static {
-    /// 凭证能否保存与读取（钥匙串可用）
+    /// 凭证能否保存与读取；实现不得为此访问钥匙串
     fn available(&self) -> bool;
 
     fn list(&self) -> Result<BTreeMap<String, Entry>, credentials::Error>;
@@ -153,15 +152,10 @@ pub trait Credentials: Send + Sync + 'static {
     fn reject(&self, channel: &str, api_key: &str) -> Result<(), credentials::Error>;
 }
 
-/// 钥匙串探测用的条目：写入、读回再删除，任何一步失败都视为不可用
-const PROBE: &str = "availability-probe";
-
 impl Credentials for Store {
+    /// 不探测钥匙串：启动时不访问它，保存或读取凭证失败时由那一步报错
     fn available(&self) -> bool {
-        let written = vault::set(PROBE, "probe").is_ok() && matches!(vault::get(PROBE), Ok(Some(value)) if value == "probe");
-        let _ = vault::remove(PROBE);
-
-        written
+        true
     }
 
     fn list(&self) -> Result<BTreeMap<String, Entry>, credentials::Error> {
