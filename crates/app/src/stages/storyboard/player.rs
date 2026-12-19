@@ -379,6 +379,7 @@ impl Render for ShotPlayer {
             })
             .child(
                 div()
+                    .id("shot-controls")
                     .absolute()
                     .left_0()
                     .right_0()
@@ -389,7 +390,6 @@ impl Render for ShotPlayer {
                     .gap(px(8.))
                     .px(px(8.))
                     .bg(linear_gradient(180., linear_color_stop(Rgba { r: 0., g: 0., b: 0., a: 0. }, 0.), linear_color_stop(Rgba { r: 0., g: 0., b: 0., a: 0.5 }, 1.)))
-                    .opacity(if controls { 1. } else { 0. })
                     .child(button("shot-toggle").child(icon(if self.playing { "pause" } else { "play" }, 20, icon_color)).on_click(cx.listener(|this, _, _, cx| this.toggle(cx))))
                     .child(self.seek_bar(cx))
                     .when(box_width >= 280., |row| row.child(div().flex_none().t_caption().text_color(p.on_image).child(format!("{} / {}", clock(current), clock(self.duration)))))
@@ -413,7 +413,8 @@ impl Render for ShotPlayer {
                                     ),
                                 )
                             }),
-                    ),
+                    )
+                    .with_animation(SharedString::from(format!("controls-{controls}")), Animation::new(std::time::Duration::from_millis(150)), move |el, delta| el.opacity(if controls { delta } else { 1. - delta })),
             );
 
         div()

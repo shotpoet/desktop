@@ -112,6 +112,7 @@ pub struct StoryboardStage {
     pending_jump: Option<String>,
     focus: Option<String>,
     focus_handle: FocusHandle,
+    heights: block::Heights,
     /// 段落缩略图条：有焦点时左右键、Home、End 切换段落
     pub(super) strip_focus: FocusHandle,
     /// 定位到的段落的高亮：段落标识与开始时间
@@ -153,6 +154,7 @@ impl StoryboardStage {
             pending_jump: None,
             focus: None,
             focus_handle: cx.focus_handle(),
+            heights: Default::default(),
             strip_focus: cx.focus_handle(),
             flash: None,
         }
@@ -654,14 +656,31 @@ impl Render for StoryboardStage {
 
         let wide = f32::from(self.body.size().width) - 32. >= 760.;
         let host = cx.entity().downgrade();
-        // 段落块的高度固定（块头 36、面板 404、间距 4），只给可见范围及其前后各一屏的段落建块，其余用等高的占位
-        let block_height = if wide { 36. + 404. + 4. } else { 36. + 404. + 4. + 404. + 4. } + 16.;
+        // 只给可见范围及其前后各一屏的段落建块，其余用等高的占位；块高按最近一次渲染的实际高度，没渲染过的按估算值
+        let estimate = if wide { 36. + 382. + 4. } else { 36. + 230. + 4. + 382. + 4. };
         let head = 16. + 64. + Self::STRIP_HEIGHT;
         let scrolled = (-f32::from(self.scroll.offset().y)).max(0.);
         let viewport = f32::from(self.scroll.bounds().size.height).max(700.);
-        let first = ((scrolled - head) / block_height).floor().max(0.) as usize;
-        let first = first.saturating_sub(1);
-        let last = (((scrolled + viewport - head) / block_height).ceil().max(0.) as usize + 1).min(shots.len());
+        let heights = self.heights.borrow().clone();
+        let height_of = |key: &str| heights.get(key).copied().unwrap_or(estimate) + 16.;
+        let mut first = 0;
+        let mut last = 0;
+        let mut top = head;
+
+        for (position, shot) in shots.iter().enumerate() {
+            let bottom = top + height_of(&shot.key);
+
+            if bottom < scrolled - viewport {
+                first = position + 1;
+            }
+
+            if top <= scrolled + viewport * 2. {
+                last = position + 1;
+            }
+
+            top = bottom;
+        }
+
         let jump_to = self.pending_jump.clone();
 
         for (position, shot) in shots.iter().enumerate() {
@@ -676,8 +695,9 @@ impl Render for StoryboardStage {
                 let key = shot.key.clone();
                 let store = self.store.clone();
                 let host = host.clone();
+                let heights = self.heights.clone();
 
-                cx.new(|cx| SegmentBlock::new(key, store, host, window, cx))
+                cx.new(|cx| SegmentBlock::new(key, store, host, heights, window, cx))
             });
 
             let flash = self.flash.as_ref().filter(|(key, at)| *key == shot.key && at.elapsed() < Duration::from_millis(600)).map(|(_, at)| *at);
@@ -711,7 +731,7 @@ impl Render for StoryboardStage {
                 .enumerate()
                 .map(|(position, shot)| match self.blocks.get(&shot.key).filter(|_| (position >= first && position < last) || jump_to.as_deref() == Some(shot.key.as_str())) {
                     Some(block) => block.clone().into_any_element(),
-                    None => div().h(px(block_height - 16.)).into_any_element(),
+                    None => div().h(px(height_of(&shot.key) - 16.)).into_any_element(),
                 })
                 .collect();
 

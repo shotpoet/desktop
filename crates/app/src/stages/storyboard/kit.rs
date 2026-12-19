@@ -185,7 +185,8 @@ pub fn modal_layer(window: &Window, backdrop: Option<Rgba>, close: impl Fn(&mut 
                 .occlude()
                 .when_some(backdrop, |layer, color| layer.bg(color))
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| close(window, cx))
-                .child(div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(content)),
+                .child(div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(content))
+                .with_animation("modal-in", Animation::new(Duration::from_millis(150)), |el, delta| el.opacity(delta)),
         ),
     )
     .with_priority(2)
@@ -208,7 +209,7 @@ pub fn dropdown(side_top: bool, align_end: bool, trigger_height: f32, close: imp
         .when(!align_end, |el| el.left_0())
         .when(side_top, |el| el.top(px(-4.)))
         .when(!side_top, |el| el.top(px(trigger_height + 4.)))
-        .child(deferred(anchored().anchor(anchor).position(point(px(0.), px(0.))).position_mode(AnchoredPositionMode::Local).snap_to_window_with_margin(px(16.)).child(div().on_mouse_down_out(move |_, window, cx| close(window, cx)).child(content))).with_priority(1))
+        .child(deferred(anchored().anchor(anchor).position(point(px(0.), px(0.))).position_mode(AnchoredPositionMode::Local).snap_to_window_with_margin(px(16.)).child(div().id("dropdown-content").on_mouse_down_out(move |_, window, cx| close(window, cx)).child(content).with_animation("dropdown-in", Animation::new(Duration::from_millis(150)), |el, delta| el.opacity(delta)))).with_priority(1))
 }
 
 /// 生成中的不定型进度环：20 的 `accent` 弧线旋转

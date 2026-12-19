@@ -514,7 +514,6 @@ impl SegmentBlock {
             .v_flex()
             .flex_1()
             .min_w_0()
-            .h(px(404.))
             .rounded(px(16.))
             .bg(p.surface)
             .child(

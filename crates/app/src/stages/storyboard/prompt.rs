@@ -285,7 +285,7 @@ impl PromptState {
 
             (board.and_then(|board| board.shots.iter().find(|shot| shot.key == key)).map(|shot| shot.prompt.clone()).unwrap_or_default(), board.map(|board| board.assets.clone()).unwrap_or_default())
         };
-        let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder(t("agent.storyboard.promptPlaceholder")));
+        let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder(t("agent.storyboard.promptPlaceholder")).auto_grow(1, 40));
         let dialog = cx.new(|cx| TextareaState::new(window, cx).placeholder(t("agent.storyboard.promptPlaceholder")));
         let content = prompt_content(&prompt, &assets);
         let count = content.text().chars().count();
@@ -677,7 +677,6 @@ impl SegmentBlock {
             .v_flex()
             .flex_1()
             .min_w_0()
-            .h(px(404.))
             .rounded(px(16.))
             .overflow_hidden()
             .bg(p.surface)
@@ -708,7 +707,7 @@ impl SegmentBlock {
                     .v_flex()
                     .flex_1()
                     .min_h_0()
-                    .child(mention_keys(div().id("prompt-editor"), cx).h(px(231.)).flex_none().overflow_hidden().px(px(16.)).child(div().ml(px(-10.)).mt(px(-10.)).w_full().child(Textarea::new(&self.prompt.editor).appearance(false).bordered(false).p(px(0.)).h(px(241.)).token(chip))))
+                    .child(mention_keys(div().id("prompt-editor"), cx).flex_1().min_h(px(24.)).overflow_hidden().px(px(16.)).child(div().ml(px(-10.)).mt(px(-10.)).mb(px(-10.)).w_full().child(Textarea::new(&self.prompt.editor).appearance(false).bordered(false).p(px(0.)).token(chip))))
                     .child(counter(count, p)),
             )
             .child(self.reference_subject(shot, &assets, &images, &board, p, cx))
