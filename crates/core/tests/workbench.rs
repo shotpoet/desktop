@@ -248,3 +248,48 @@ async fn library_images_merge_generations_and_uploads() {
     assert_eq!(images.iter().map(|image| image.id.as_str()).collect::<Vec<_>>(), ["u1", "o1"]);
     assert_eq!((images[1].name.as_str(), images[1].url.as_str(), images[1].preview.as_deref()), ("Cat", "/api/files/f1", Some("/api/files/p1")));
 }
+
+#[tokio::test]
+async fn parses_video_outputs_and_exposes_the_file_source() {
+    let mut body = workspace();
+    body["generations"] = json!([{ "key": "g1", "duration": 5, "sound": false, "outputs": [{ "id": "o1", "kind": "video", "image": "/api/files/p.jpg", "video": "/api/files/v.mp4", "file": "/api/files/v.mp4", "location": "local" }] }]);
+    body["shots"][0]["media"][0]["generation"] = json!("g1");
+    body["shots"][0]["media"][0]["output"] = json!(0);
+
+    let mock = Mock::start(move |_| Canned::ok(body.clone())).await;
+    let client = mock.client();
+    let board = client.workspace("p1").await.unwrap();
+    let output = board.media_output(&board.shots[0].media[0]).unwrap();
+
+    assert_eq!((output.video.as_deref(), output.location.as_deref()), (Some("/api/files/v.mp4"), Some("local")));
+    assert_eq!(board.generations[0].sound, Some(false));
+
+    let (url, headers) = client.file_source("/api/files/v.mp4");
+
+    assert!(url.ends_with("/api/files/v.mp4"));
+    assert_eq!(headers.len(), 1);
+    assert!(headers[0].1.starts_with("sp_session="));
+}
+
+#[tokio::test]
+async fn batch_generation_conflicts_and_partial_shot_updates() {
+    let mock = Mock::start(|request| match request.route() {
+        "/api/agent/projects/p1/segments/generate" => Canned::json(409, json!({ "error": "The credits changed, please check again" })),
+        _ => Canned::empty(204),
+    })
+    .await;
+    let client = mock.client();
+
+    // 积分重算不一致时为 409，调用方据此提示站点给出的原因
+    match client.generate_segments("p1", Some("c1"), &["s1".into(), "s2".into()], 20).await {
+        Err(Error::Status { status: 409, message }) => assert!(message.contains("credits")),
+        other => panic!("unexpected {other:?}"),
+    }
+    assert_eq!(mock.last().json(), json!({ "session": "c1", "shots": ["s1", "s2"], "expected": 20 }));
+
+    // 只提交给出的字段
+    client.update_shot("s1", &ShotContentPatch { prompt: Some("p".into()), assets: Some(vec!["a1".into()]), ..Default::default() }).await.unwrap();
+    assert_eq!(mock.last().json(), json!({ "prompt": "p", "assets": ["a1"] }));
+    client.update_shot("s1", &ShotContentPatch { name: Some(String::new()), ..Default::default() }).await.unwrap();
+    assert_eq!(mock.last().json(), json!({ "name": "" }));
+}

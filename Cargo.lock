@@ -7104,6 +7104,7 @@ version = "0.7.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "directories",
  "futures",
  "gpui-kit",
  "image",

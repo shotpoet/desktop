@@ -222,7 +222,7 @@ pub struct Output {
     pub image: Option<String>,
     #[serde(default)]
     pub file: Option<String>,
-    /// 视频产物的原文件
+    /// 视频产物的播放地址
     #[serde(default)]
     pub video: Option<String>,
     /// 原文件的大小（字节），未知时为 0
@@ -257,6 +257,9 @@ pub struct Generation {
     /// 请求生成的视频时长（秒）
     #[serde(default)]
     pub duration: f64,
+    /// 生成的视频是否带声音
+    #[serde(default)]
+    pub sound: Option<bool>,
     #[serde(default, deserialize_with = "nullable")]
     pub outputs: Vec<Output>,
 }
@@ -382,6 +385,11 @@ impl Workspace {
         let version = asset.versions.iter().find(|version| version.number == asset.current).or(asset.versions.last())?;
 
         self.output(version.generation.as_deref(), version.output, version.upload.as_deref())?.image.as_deref()
+    }
+
+    /// 媒体指向的产物
+    pub fn media_output(&self, media: &Media) -> Option<&Output> {
+        self.output(media.generation.as_deref(), media.output, media.upload.as_deref())
     }
 
     /// 镜头的缩略图地址：优先取采用的媒体，其次取最后一个有预览图的媒体

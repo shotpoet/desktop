@@ -22,7 +22,7 @@ mod editing;
 mod export;
 pub mod script;
 pub mod start;
-mod storyboard;
+pub mod storyboard;
 
 /// 最近一页的消息数
 const PAGE: u32 = 50;
@@ -59,6 +59,7 @@ pub struct AppStore {
     pub start: start::StartState,
     pub acct: AccountState,
     pub assets: assets::AssetsState,
+    pub storyboard: storyboard::StoryboardState,
 }
 
 /// 存储向视图发出的事件
@@ -97,6 +98,7 @@ impl AppStore {
             start: Default::default(),
             acct: AccountState::default(),
             assets: Default::default(),
+            storyboard: Default::default(),
         };
 
         this.load_projects(cx);
