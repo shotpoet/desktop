@@ -1,6 +1,6 @@
 //! 时间：RFC 3339 时间戳转毫秒、对话列表里的相对时间与用时
 
-use crate::i18n::{Language, language};
+use crate::i18n::{Language, language, t, t_with};
 
 /// 解析 `2026-12-18T10:00:00Z`、`...+02:00`、带小数秒的时间戳，返回毫秒时间戳
 pub fn parse_millis(value: &str) -> Option<i64> {
@@ -50,44 +50,27 @@ pub fn now_millis() -> i64 {
 /// 对话的最近更新时间：一分钟内为「现在」，按分钟、小时、天，一个月以前显示月日
 pub fn ago(value: &str) -> String {
     let Some(at) = parse_millis(value) else { return String::new() };
-    let seconds = (now_millis() - at) / 1000;
-    let (count, unit) = if seconds >= 86_400 {
-        (seconds / 86_400, 2)
+
+    ago_of((now_millis() - at) / 1000, at)
+}
+
+/// `seconds` 为距今的秒数，`at` 为时间戳（一个月以前显示月日）
+pub fn ago_of(seconds: i64, at: i64) -> String {
+    let (count, key) = if seconds >= 86_400 {
+        (seconds / 86_400, "days")
     } else if seconds >= 3600 {
-        (seconds / 3600, 1)
+        (seconds / 3600, "hours")
     } else if seconds >= 60 {
-        (seconds / 60, 0)
+        (seconds / 60, "minutes")
     } else {
-        return match language() {
-            Language::ZhCn | Language::ZhTw => "现在",
-            Language::Ja => "今",
-            Language::Es => "ahora",
-            Language::En => "now",
-        }
-        .to_owned();
+        return t("agent.chat.ago.now");
     };
 
-    if count >= 30 && unit == 2 {
+    if key == "days" && count >= 30 {
         return month_day(at);
     }
 
-    match (language(), unit) {
-        (Language::ZhCn, 0) => format!("{count}分钟前"),
-        (Language::ZhCn, 1) => format!("{count}小时前"),
-        (Language::ZhCn, _) => format!("{count}天前"),
-        (Language::ZhTw, 0) => format!("{count}分鐘前"),
-        (Language::ZhTw, 1) => format!("{count}小時前"),
-        (Language::ZhTw, _) => format!("{count}天前"),
-        (Language::Ja, 0) => format!("{count}分前"),
-        (Language::Ja, 1) => format!("{count}時間前"),
-        (Language::Ja, _) => format!("{count}日前"),
-        (Language::Es, 0) => format!("hace {count} min"),
-        (Language::Es, 1) => format!("hace {count} h"),
-        (Language::Es, _) => format!("hace {count} d"),
-        (Language::En, 0) => format!("{count} min. ago"),
-        (Language::En, 1) => format!("{count} hr. ago"),
-        (Language::En, _) => format!("{count} days ago"),
-    }
+    t_with(&format!("agent.chat.ago.{key}"), &[("count", count.to_string())])
 }
 
 fn month_day(millis: i64) -> String {
@@ -136,5 +119,16 @@ mod tests {
         assert_eq!(parse_millis("2026-12-18T12:00:00+02:00"), Some(1_797_588_000_000));
         assert_eq!(parse_millis("2026-12-18T10:00:00.500Z"), Some(1_797_588_000_500));
         assert_eq!(parse_millis(""), None);
+    }
+
+    #[test]
+    fn relative_times_use_the_language_pack() {
+        use crate::i18n::t_with;
+
+        assert_eq!(ago_of(10, 0), crate::i18n::t("agent.chat.ago.now"));
+        assert_eq!(ago_of(300, 0), t_with("agent.chat.ago.minutes", &[("count", "5".into())]));
+        assert_eq!(ago_of(7200, 0), t_with("agent.chat.ago.hours", &[("count", "2".into())]));
+        assert_eq!(ago_of(86_400 * 3, 0), t_with("agent.chat.ago.days", &[("count", "3".into())]));
+        assert!(!ago_of(86_400 * 40, 0).contains("agent.chat"));
     }
 }

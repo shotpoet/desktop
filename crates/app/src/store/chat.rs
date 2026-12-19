@@ -159,6 +159,93 @@ impl ChatState {
     }
 }
 
+impl ChatState {
+    /// 乐观插入一条消息
+    pub fn push_local(&mut self, id: u64, message: Message) {
+        self.local.push(LocalMessage { id, message });
+    }
+
+    /// 请求成功或失败后移除乐观消息
+    pub fn remove_local(&mut self, id: u64) {
+        self.local.retain(|local| local.id != id);
+    }
+
+    /// 排进队列：重新排队后允许再次自动发出
+    pub fn queue_push(&mut self, session: &str, item: Queued) {
+        self.stalled.remove(session);
+        self.queues.entry(session.to_owned()).or_default().push(item);
+    }
+
+    pub fn queue_remove(&mut self, session: &str, id: u64) -> Option<Queued> {
+        let items = self.queues.get_mut(session)?;
+        let index = items.iter().position(|item| item.id == id)?;
+
+        Some(items.remove(index))
+    }
+
+    pub fn queue_take_first(&mut self, session: &str) -> Option<Queued> {
+        self.queues.get_mut(session).filter(|items| !items.is_empty()).map(|items| items.remove(0))
+    }
+
+    /// 发送失败：放回队首，队列没有变化时不再自动发出
+    pub fn queue_requeue(&mut self, session: &str, item: Queued) {
+        self.stalled.insert(session.to_owned());
+        self.queues.entry(session.to_owned()).or_default().insert(0, item);
+    }
+
+    /// 可以发出排队消息的对话：有排队消息，不在发送中、没有停住，且对话空闲
+    pub fn queues_ready(&self, sessions: &[Session]) -> Vec<String> {
+        let mut ready: Vec<String> = self
+            .queues
+            .iter()
+            .filter(|(key, items)| !items.is_empty() && !self.dispatching.contains(*key) && !self.stalled.contains(*key) && sessions.iter().any(|session| &session.key == *key && session.status == "idle" && !session.pending))
+            .map(|(key, _)| key.clone())
+            .collect();
+
+        ready.sort();
+
+        ready
+    }
+}
+
+/// 合并读到的消息：同一序号的换掉，没有的加入并按序号排列；返回是否有新消息
+pub fn merge_messages(messages: &mut Vec<Message>, incoming: Vec<Message>) -> bool {
+    let mut added = false;
+
+    for message in incoming {
+        match messages.iter_mut().find(|item| item.seq == message.seq) {
+            Some(item) => *item = message,
+            None => {
+                messages.push(message);
+                added = true;
+            }
+        }
+    }
+
+    messages.sort_by_key(|message| message.seq);
+
+    added
+}
+
+/// 本机文件的校验失败原因
+#[derive(Debug, PartialEq, Eq)]
+pub enum AttachError {
+    Unsupported,
+    /// 超出上限，`mb` 为提示里的上限（MB）
+    TooLarge { mb: usize },
+}
+
+/// 校验一个要添加的本机文件：格式、单个上限、合计不超过 40 MB，文本文件合计同样不超过单个的上限
+pub fn check_attachment(name: &str, size: usize, total: usize, texts: usize) -> Result<FileKind, AttachError> {
+    let kind = FileKind::of(name, &FileKind::mime(name)).ok_or(AttachError::Unsupported)?;
+
+    if size > kind.limit() || total + size > MAX_TOTAL || (kind == FileKind::Text && texts + size > FileKind::Text.limit()) {
+        return Err(AttachError::TooLarge { mb: (if total + size > MAX_TOTAL { MAX_TOTAL } else { kind.limit() }) >> 20 });
+    }
+
+    Ok(kind)
+}
+
 /// 失败的原因：站点给出了原因时为译文，否则为 `fallback`
 pub fn failure_text(error: &Error, fallback: &str) -> String {
     match error {
@@ -377,17 +464,7 @@ impl AppStore {
                             this.chat.has_more = page.has_more;
                         }
 
-                        let mut changed = false;
-                        for message in page.messages {
-                            match this.messages.iter_mut().find(|item| item.seq == message.seq) {
-                                Some(item) => *item = message,
-                                None => {
-                                    this.messages.push(message);
-                                    changed = true;
-                                }
-                            }
-                        }
-                        this.messages.sort_by_key(|message| message.seq);
+                        let changed = merge_messages(&mut this.messages, page.messages);
 
                         this.apply_session(page.session);
                         this.error = None;
@@ -453,12 +530,7 @@ impl AppStore {
                 match result {
                     Ok(Ok(page)) => {
                         this.chat.has_more = page.has_more;
-                        for message in page.messages {
-                            if !this.messages.iter().any(|item| item.seq == message.seq) {
-                                this.messages.push(message);
-                            }
-                        }
-                        this.messages.sort_by_key(|message| message.seq);
+                        merge_messages(&mut this.messages, page.messages);
                         cx.emit(StoreEvent::OlderLoaded);
                         cx.notify();
                     }
@@ -514,21 +586,10 @@ impl AppStore {
 
     /// 各对话空闲且没有在发的排队消息时发出它排队的第一条；发送失败时放回队首并不再自动发出
     pub fn dispatch_queues(&mut self, cx: &mut Context<Self>) {
-        let ready: Vec<String> = self
-            .chat
-            .queues
-            .iter()
-            .filter(|(key, items)| {
-                !items.is_empty()
-                    && !self.chat.dispatching.contains(*key)
-                    && !self.chat.stalled.contains(*key)
-                    && self.sessions.iter().find(|session| &session.key == *key).is_some_and(|session| session.status == "idle" && !session.pending)
-            })
-            .map(|(key, _)| key.clone())
-            .collect();
+        let ready = self.chat.queues_ready(&self.sessions);
 
         for key in ready {
-            let Some(item) = self.chat.queues.get_mut(&key).filter(|items| !items.is_empty()).map(|items| items.remove(0)) else { continue };
+            let Some(item) = self.chat.queue_take_first(&key) else { continue };
 
             self.chat.dispatching.insert(key.clone());
             self.send_queued(key, item, cx);
@@ -544,15 +605,12 @@ impl AppStore {
     pub fn enqueue(&mut self, session: &str, input: MessageInput, draft: Draft, cx: &mut Context<Self>) {
         let id = self.chat.next_id();
 
-        self.chat.stalled.remove(session);
-        self.chat.queues.entry(session.to_owned()).or_default().push(Queued { id, input, draft });
+        self.chat.queue_push(session, Queued { id, input, draft });
         cx.notify();
     }
 
     pub fn dequeue(&mut self, session: &str, id: u64, cx: &mut Context<Self>) -> Option<Queued> {
-        let items = self.chat.queues.get_mut(session)?;
-        let index = items.iter().position(|item| item.id == id)?;
-        let item = items.remove(index);
+        let item = self.chat.queue_remove(session, id)?;
 
         cx.notify();
 
@@ -687,8 +745,7 @@ impl AppStore {
                         cx.emit(StoreEvent::SendFailed(token));
                     }
                     if let (Some(item), Some(key)) = (requeue, failed_session) {
-                        this.chat.stalled.insert(key.clone());
-                        this.chat.queues.entry(key).or_default().insert(0, item);
+                        this.chat.queue_requeue(&key, item);
                     }
                     this.toast(failure_text(&error, &t("agent.composer.sendFailed")), false, cx);
                 }
@@ -1088,4 +1145,122 @@ impl AppStore {
 
 fn title_key(sessions: &[Session], _old: &str, new: &str) -> Option<String> {
     sessions.iter().find(|item| item.title == new).map(|item| item.key.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use core::prelude::v1::test;
+
+    use super::*;
+
+    fn message(seq: i64, text: &str) -> Message {
+        Message { seq, role: "agent".into(), kind: "text".into(), created_at: String::new(), content: serde_json::json!({ "text": text }) }
+    }
+
+    fn session(key: &str, status: &str) -> Session {
+        Session { key: key.into(), title: String::new(), status: status.into(), step: String::new(), pending: false, updated_at: String::new(), rewinds: 0 }
+    }
+
+    fn queued(id: u64) -> Queued {
+        Queued { id, input: MessageInput::default(), draft: Draft::default() }
+    }
+
+    #[test]
+    fn merging_replaces_cards_and_pages_older_messages() {
+        let mut messages = vec![message(3, "c"), message(4, "d")];
+
+        // 更新已有的卡片：不算新消息
+        assert!(!merge_messages(&mut messages, vec![message(4, "d2")]));
+        assert_eq!(messages[1].text(), Some("d2"));
+
+        // 新消息加在后面，向上翻页的消息按序号排在前面
+        assert!(merge_messages(&mut messages, vec![message(5, "e"), message(1, "a"), message(2, "b")]));
+        assert_eq!(messages.iter().map(|message| message.seq).collect::<Vec<_>>(), [1, 2, 3, 4, 5]);
+
+        // 重复读到同一页不会重复
+        assert!(!merge_messages(&mut messages, vec![message(1, "a"), message(2, "b")]));
+        assert_eq!(messages.len(), 5);
+    }
+
+    #[test]
+    fn optimistic_messages_roll_back() {
+        let mut chat = ChatState::default();
+
+        chat.push_local(1, message(9, "x"));
+        chat.push_local(2, message(10, "y"));
+        chat.remove_local(1);
+
+        assert_eq!(chat.local.len(), 1);
+        assert_eq!(chat.local[0].id, 2);
+    }
+
+    #[test]
+    fn queue_sends_only_when_idle_and_stalls_after_failure() {
+        let mut chat = ChatState::default();
+        let sessions = [session("a", "idle"), session("b", "running"), session("c", "idle")];
+
+        chat.queue_push("a", queued(1));
+        chat.queue_push("a", queued(2));
+        chat.queue_push("b", queued(3));
+
+        // 工作中的对话不发，空闲且有排队的发
+        assert_eq!(chat.queues_ready(&sessions), ["a"]);
+
+        // 发出第一条，其余留着
+        assert_eq!(chat.queue_take_first("a").map(|item| item.id), Some(1));
+        assert_eq!(chat.queues["a"].len(), 1);
+
+        // 发送失败：放回队首并停住，队列有新内容后才再发
+        let first = queued(1);
+        chat.queue_requeue("a", first);
+        assert_eq!(chat.queues["a"].iter().map(|item| item.id).collect::<Vec<_>>(), [1, 2]);
+        assert!(chat.queues_ready(&sessions).is_empty());
+        chat.queue_push("a", queued(4));
+        assert_eq!(chat.queues_ready(&sessions), ["a"]);
+
+        // 移除排队的一条
+        assert_eq!(chat.queue_remove("a", 2).map(|item| item.id), Some(2));
+        assert!(chat.queue_remove("a", 99).is_none());
+
+        // 发送中的对话不重复发
+        chat.dispatching.insert("a".into());
+        assert!(chat.queues_ready(&sessions).is_empty());
+    }
+
+    #[test]
+    fn attachments_follow_format_and_size_limits() {
+        assert_eq!(check_attachment("a.png", 1 << 20, 0, 0), Ok(FileKind::Image));
+        assert_eq!(check_attachment("a.MP4", 5 << 20, 0, 0), Ok(FileKind::Video));
+        assert_eq!(check_attachment("a.mp3", 1, 0, 0), Ok(FileKind::Audio));
+        assert_eq!(check_attachment("a.gif", 1, 0, 0), Err(AttachError::Unsupported));
+        assert_eq!(check_attachment("a.png", 21 << 20, 0, 0), Err(AttachError::TooLarge { mb: 20 }));
+        assert_eq!(check_attachment("a.mp4", 31 << 20, 0, 0), Err(AttachError::TooLarge { mb: 30 }));
+        // 合计不超过 40 MB
+        assert_eq!(check_attachment("a.png", 10 << 20, 35 << 20, 0), Err(AttachError::TooLarge { mb: 40 }));
+        // 文本文件合计不超过 1 MB
+        assert_eq!(check_attachment("a.md", 600 << 10, 0, 600 << 10), Err(AttachError::TooLarge { mb: 1 }));
+        assert_eq!(check_attachment("a.txt", 600 << 10, 0, 0), Ok(FileKind::Text));
+    }
+
+    #[test]
+    fn card_contents_round_trip_through_messages() {
+        use shotpoet_core::agent::{MessageContent, PlanContent, PlanItem};
+
+        let plan = PlanContent {
+            key: "p1".into(),
+            status: "pending".into(),
+            total: 24,
+            items: vec![PlanItem { key: "i1".into(), credits: 24, depends_on: vec!["i0".into()], muted: true, ..PlanItem::default() }],
+            ..PlanContent::default()
+        };
+        // 409 带回的计划卡写回消息后再按卡片读出，字段不丢
+        let mut stored = message(1, "");
+        stored.kind = "plan".into();
+        stored.content = serde_json::to_value(&plan).unwrap();
+
+        match stored.card().unwrap() {
+            MessageContent::Plan(read) => assert_eq!((read.key.as_str(), read.total, read.items[0].depends_on.clone(), read.items[0].muted), ("p1", 24, vec!["i0".to_owned()], true)),
+            other => panic!("{other:?}"),
+        }
+    }
 }

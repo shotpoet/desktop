@@ -93,7 +93,13 @@
     "retry": "Retry",
     "editHint": "Sending deletes everything after this message and puts the canvas back to how it was before it",
     "editTooLong": "Messages can be up to {count} characters",
-    "rewindFailed": "Couldn't go back"
+    "rewindFailed": "Couldn't go back",
+    "ago": {
+      "now": "now",
+      "minutes": { "other": "{count} min. ago" },
+      "hours": { "other": "{count} hr. ago" },
+      "days": { "other": "{count} days ago" }
+    }
   },
   "composer": {
     "placeholder": "Start with an idea, \"@\" for context, \"/\" for skills",

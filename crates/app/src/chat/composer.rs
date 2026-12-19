@@ -19,7 +19,7 @@ use crate::{
     i18n::{t, t_with},
     store::{
         AppStore, StoreEvent,
-        chat::{Attached, Draft, FileKind, MAX_TOTAL},
+        chat::{AttachError, Attached, Draft, FileKind, check_attachment},
     },
     theme::{Palette, ThemeExt, Typography},
     ui::icon,
@@ -473,17 +473,17 @@ impl Composer {
         let mut texts: usize = self.attachments.iter().filter(|file| file.kind == FileKind::Text).map(|file| file.data.len()).sum();
 
         for (name, data) in files {
-            let Some(kind) = FileKind::of(&name, &FileKind::mime(&name)) else {
-                self.store.update(cx, |store, cx| store.toast(t("agent.composer.unsupported"), false, cx));
-                continue;
+            let kind = match check_attachment(&name, data.len(), total, texts) {
+                Ok(kind) => kind,
+                Err(AttachError::Unsupported) => {
+                    self.store.update(cx, |store, cx| store.toast(t("agent.composer.unsupported"), false, cx));
+                    continue;
+                }
+                Err(AttachError::TooLarge { mb }) => {
+                    self.store.update(cx, |store, cx| store.toast(t_with("agent.composer.tooLarge", &[("size", mb.to_string())]), false, cx));
+                    continue;
+                }
             };
-
-            // 文本文件合计同样不超过单个的上限
-            if data.len() > kind.limit() || total + data.len() > MAX_TOTAL || (kind == FileKind::Text && texts + data.len() > FileKind::Text.limit()) {
-                let size = if total + data.len() > MAX_TOTAL { MAX_TOTAL } else { kind.limit() } >> 20;
-                self.store.update(cx, |store, cx| store.toast(t_with("agent.composer.tooLarge", &[("size", size.to_string())]), false, cx));
-                continue;
-            }
 
             total += data.len();
             if kind == FileKind::Text {

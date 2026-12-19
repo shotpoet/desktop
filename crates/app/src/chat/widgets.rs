@@ -3,7 +3,6 @@
 use std::{sync::Arc, time::Duration};
 
 use gpui_kit::base::StyledExt as _;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -35,7 +34,7 @@ impl Tip for Stateful<Div> {
     fn tip(self, text: impl Into<SharedString>) -> Self {
         let text: SharedString = text.into();
 
-        self.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
+        self.tooltip(crate::ui::tooltip::text(text))
     }
 }
 

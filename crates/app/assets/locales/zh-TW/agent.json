@@ -93,7 +93,13 @@
     "retry": "重試",
     "editHint": "傳送後，這則之後的對話會刪除，畫布回到傳送這則訊息前的狀態",
     "editTooLong": "訊息至多 {count} 個字元",
-    "rewindFailed": "無法回退"
+    "rewindFailed": "無法回退",
+    "ago": {
+      "now": "現在",
+      "minutes": { "other": "{count}分鐘前" },
+      "hours": { "other": "{count}小時前" },
+      "days": { "other": "{count}天前" }
+    }
   },
   "composer": {
     "placeholder": "從一個想法開始，輸入「@」引用內容，輸入「/」使用技能",
