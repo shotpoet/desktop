@@ -6372,6 +6372,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "shotpoet-editor"
+version = "0.7.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "shotpoet-local"
 version = "0.7.0"
 dependencies = [
