@@ -265,7 +265,7 @@ pub fn credit_button(id: impl Into<ElementId>, label: String, credits: Option<i6
         .items_center()
         .gap(px(8.))
         .rounded_full()
-        .t_body_strong()
+        .t_body_strong().font_weight(FontWeight::SEMIBOLD)
         .whitespace_nowrap()
         .text_color(p.inverse)
         .bg(if disabled { p.disabled } else { p.accent })
@@ -274,4 +274,24 @@ pub fn credit_button(id: impl Into<ElementId>, label: String, credits: Option<i6
         .when_some(credits.filter(|value| *value > 0), |el, value| {
             el.child(div().h_flex().items_center().gap(px(2.)).t_caption().child(icon("credit", 12, p.inverse)).child(crate::ui::compact_credits(value)))
         })
+}
+
+/// 按 Esc 时调用 `f` 的监听元素：绘制时登记，浮层打开期间放进元素树
+pub fn escape_listener(f: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
+    let f = std::rc::Rc::new(f);
+
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            let f = f.clone();
+
+            window.on_key_event(move |event: &KeyDownEvent, phase, window, cx| {
+                if phase == DispatchPhase::Bubble && event.keystroke.key == "escape" {
+                    f(window, cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
 }

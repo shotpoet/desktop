@@ -166,7 +166,7 @@ impl SegmentBlock {
                     .flex()
                     .items_center()
                     .rounded(px(6.))
-                    .t_body_strong()
+                    .t_body_strong().font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.primary)
                     .cursor_pointer()
                     .hover(|el| el.bg(p.alpha1))
@@ -183,7 +183,7 @@ impl SegmentBlock {
                 .gap(px(4.))
                 .rounded(px(6.))
                 .bg(p.surface_hover)
-                .t_body_strong()
+                .t_body_strong().font_weight(FontWeight::SEMIBOLD)
                 .child(div().flex_none().child(shot_number(shot.number)))
                 .child(div().w(px(160.)).child(Input::new(&input).appearance(false).bordered(false).focus_bordered(false)))
                 .on_key_down(cx.listener({
@@ -274,6 +274,27 @@ impl Render for SegmentBlock {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.theme();
         let Some(shot) = self.shot(cx) else { return div().into_any_element() };
+        let escape = (self.menu.is_some() || self.picking || self.prompt.enlarged).then(|| {
+            let this = cx.entity().downgrade();
+
+            super::kit::escape_listener(move |_, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    if this.prompt.mention.is_some() {
+                        return;
+                    }
+
+                    if this.menu.is_some() {
+                        this.close_menu(cx);
+                    } else if this.picking {
+                        this.picking = false;
+                        cx.notify();
+                    } else if this.prompt.enlarged {
+                        this.close_enlarged(cx);
+                    }
+                });
+            })
+        });
+
         let name = self.name_field(&shot, p, cx);
         let ask = self.ask_popover(p, cx);
         let prompt_panel = self.render_prompt(&shot, window, cx);
@@ -341,6 +362,7 @@ impl Render for SegmentBlock {
                     .child(video_panel),
             )
             .children(enlarged)
+            .children(escape)
             .when_some(self.flash, |el, at| {
                 let fade = 1.0 - (at.elapsed().as_secs_f32() / 0.6).min(1.0);
 

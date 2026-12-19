@@ -563,7 +563,7 @@ impl SegmentBlock {
                     .gap(px(4.))
                     .pr(px(8.))
                     .pl(px(16.))
-                    .child(div().mr_auto().t_body_strong().text_color(p.primary).child(t("agent.storyboard.prompt")))
+                    .child(div().mr_auto().t_body_strong().font_weight(FontWeight::SEMIBOLD).text_color(p.primary).child(t("agent.storyboard.prompt")))
                     .child(panel_button("prompt-undo", "undo", t("agent.storyboard.undo"), can_undo).on_click(cx.listener(|this, _, window, cx| this.step(-1, window, cx))))
                     .child(panel_button("prompt-redo", "redo", t("agent.storyboard.redo"), can_redo).on_click(cx.listener(|this, _, window, cx| this.step(1, window, cx))))
                     .child(div().w(px(1.)).h(px(16.)).bg(p.alpha2))
@@ -581,7 +581,7 @@ impl SegmentBlock {
                     .v_flex()
                     .flex_1()
                     .min_h_0()
-                    .child(mention_keys(div().id("prompt-editor"), cx).h(px(231.)).flex_none().px(px(16.)).child(Textarea::new(&self.prompt.editor).appearance(false).bordered(false).p(px(0.)).h(px(231.)).token(chip)))
+                    .child(mention_keys(div().id("prompt-editor"), cx).h(px(231.)).flex_none().overflow_hidden().px(px(16.)).child(div().ml(px(-10.)).mt(px(-10.)).w_full().child(Textarea::new(&self.prompt.editor).appearance(false).bordered(false).p(px(0.)).h(px(241.)).token(chip))))
                     .child(counter(count, p)),
             )
             .child(self.reference_subject(shot, &assets, &images, &board, p, cx))
@@ -682,7 +682,7 @@ impl SegmentBlock {
         Some(modal_layer(window, Some(p.overlay_image), close, dialog).into_any_element())
     }
 
-    fn close_enlarged(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn close_enlarged(&mut self, cx: &mut Context<Self>) {
         let value = serialize_prompt(&self.prompt.dialog.read(cx).content());
 
         if self.prompt.dialog_editing && !self.commit(value, cx) {
@@ -720,7 +720,7 @@ impl SegmentBlock {
                 .text_color(p.tertiary)
                 .map(|el| match image {
                     Some(source) => el.child(img(source).size_full().object_fit(ObjectFit::Cover)),
-                    None if large => el.child(div().v_flex().items_center().gap(px(2.)).child(icon(asset_kind_icon(&asset.kind), 16, p.tertiary)).child(div().t_caption_strong().text_color(p.secondary).child(asset.name.chars().next().map(|c| c.to_string()).unwrap_or_default()))),
+                    None if large => el.child(div().v_flex().items_center().gap(px(2.)).child(icon(asset_kind_icon(&asset.kind), 16, p.tertiary)).child(div().t_caption_strong().font_weight(FontWeight::SEMIBOLD).text_color(p.secondary).child(asset.name.chars().next().map(|c| c.to_string()).unwrap_or_default()))),
                     None => el.child(icon(asset_kind_icon(&asset.kind), 12, p.tertiary)),
                 })
                 .into_any_element()
@@ -884,7 +884,7 @@ impl SegmentBlock {
                     .items_center()
                     .gap(px(4.))
                     .pl(px(16.))
-                    .child(div().t_caption_strong().text_color(p.secondary).child(t("agent.storyboard.referenceSubject")))
+                    .child(div().t_caption_strong().font_weight(FontWeight::SEMIBOLD).text_color(p.secondary).child(t("agent.storyboard.referenceSubject")))
                     .child(
                         div()
                             .id("ref-sync")

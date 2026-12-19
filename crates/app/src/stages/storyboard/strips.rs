@@ -79,7 +79,7 @@ impl StoryboardStage {
                             .cursor_pointer()
                             .when(selected, |el| el.bg(p.primary).text_color(p.inverse))
                             .when(!selected, |el| el.bg(p.background).text_color(p.primary).hover(|el| el.bg(p.surface_hover)))
-                            .child(div().t_body_strong().child(tag))
+                            .child(div().t_body_strong().font_weight(FontWeight::SEMIBOLD).child(tag))
                             .when(!episode.title.is_empty(), |el| el.child(div().max_w_full().truncate().t_caption().text_color(if selected { p.inverse } else { p.secondary }).child(episode.title.clone())))
                             .on_drag(item, move |_, _, _, cx| {
                                 let ghost = ghost.clone();
@@ -249,7 +249,7 @@ impl StoryboardStage {
                                 .child(div().absolute().top(px(8.)).right(px(8.)).child(progress_ring(SharedString::from(format!("ring-{}", shot.key)), 16., p.accent)))
                         })
                         .when(failed, |el| el.child(div().absolute().top(px(8.)).right(px(8.)).child(icon("info", 16, p.warning))))
-                        .child(div().absolute().top(px(6.)).left(px(6.)).t_body_strong().opacity(1.).group_hover(group.clone(), |el| el.opacity(0.)).child(shot.number.to_string()))
+                        .child(div().absolute().top(px(6.)).left(px(6.)).t_body_strong().font_weight(FontWeight::SEMIBOLD).opacity(1.).group_hover(group.clone(), |el| el.opacity(0.)).child(shot.number.to_string()))
                         .child(div().absolute().bottom(px(6.)).left(px(6.)).t_caption().text_color(if !covered && !empty { p.secondary } else { text }).child(duration_label(shot.seconds)))
                         .on_drag(item, move |_, _, _, cx| {
                             let ghost = ghost.clone();

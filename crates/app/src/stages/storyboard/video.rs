@@ -267,7 +267,7 @@ impl SegmentBlock {
                 .rounded_full()
                 .bg(p.accent)
                 .text_color(p.inverse)
-                .t_body_strong()
+                .t_body_strong().font_weight(FontWeight::SEMIBOLD)
                 .whitespace_nowrap()
                 .cursor_pointer()
                 .hover(|el| el.opacity(0.92))
@@ -516,7 +516,7 @@ impl SegmentBlock {
                     .gap(px(4.))
                     .pr(px(8.))
                     .pl(px(16.))
-                    .child(div().flex_none().t_body_strong().text_color(p.primary).child(t("agent.storyboard.video")))
+                    .child(div().flex_none().t_body_strong().font_weight(FontWeight::SEMIBOLD).text_color(p.primary).child(t("agent.storyboard.video")))
                     .child(div().flex_1().min_w_0().h_flex().items_center().justify_center().gap(px(4.)).children(version_menu).children(adopt_button))
                     .child(download)
                     .child(more),

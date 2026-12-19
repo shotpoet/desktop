@@ -76,7 +76,7 @@ impl Render for DragGhost {
             .shadow(p.dialog())
             .bg(if episode { p.background } else { p.surface_hover })
             .text_color(p.primary)
-            .t_body_strong()
+            .t_body_strong().font_weight(FontWeight::SEMIBOLD)
             .when_some(self.item.image.clone(), |el, source| el.child(img(source).size_full().object_fit(ObjectFit::Cover)))
             .child(div().absolute().top(px(6.)).left(px(6.)).child(self.item.label.clone()))
     }
@@ -301,7 +301,7 @@ impl StoryboardStage {
                             .rounded_full()
                             .bg(p.primary)
                             .text_color(p.inverse)
-                            .t_body_strong()
+                            .t_body_strong().font_weight(FontWeight::SEMIBOLD)
                             .cursor_pointer()
                             .hover(|el| el.opacity(0.88))
                             .child(icon("plus", 16, p.inverse))
@@ -489,7 +489,7 @@ impl StoryboardStage {
                             .rounded_full()
                             .bg(p.warning)
                             .text_color(p.inverse)
-                            .t_body_strong()
+                            .t_body_strong().font_weight(FontWeight::SEMIBOLD)
                             .cursor_pointer()
                             .hover(|el| el.opacity(0.92))
                             .child(t("agent.storyboard.delete"))
@@ -605,6 +605,20 @@ impl Render for StoryboardStage {
             self.focus = None;
         }
 
+        let escape = (self.confirm.is_some() || self.menu.is_some()).then(|| {
+            let this = cx.entity().downgrade();
+
+            kit::escape_listener(move |_, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    if this.confirm.take().is_some() {
+                        cx.notify();
+                    } else {
+                        this.close_menu(cx);
+                    }
+                });
+            })
+        });
+
         let header = self.render_header(&episodes, window, cx);
         let strips = self.render_strips(&episodes, &shots, &current, &picked, window, cx);
         let confirm = self.confirm_dialog(window, p, cx);
@@ -656,7 +670,7 @@ impl Render for StoryboardStage {
             .child(header)
             .child(div().relative().flex_1().min_h_0().rounded(px(20.)).overflow_hidden().bg(body_bg(p)).child(self.body.element(entity)).child(content));
 
-        div().size_full().flex().justify_center().child(card).children(confirm).children(notice)
+        div().size_full().flex().justify_center().child(card).children(confirm).children(notice).children(escape)
     }
 }
 

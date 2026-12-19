@@ -282,7 +282,7 @@ impl StoryboardStage {
             .pl(px(16.))
             .pr(px(8.))
             .child(icon("agent-storyboard", 20, p.primary))
-            .child(div().min_w_0().truncate().t_body_strong().text_color(p.primary).child(t("agent.storyboard.title")))
+            .child(div().min_w_0().truncate().t_body_strong().font_weight(FontWeight::SEMIBOLD).text_color(p.primary).child(t("agent.storyboard.title")))
             .children(sync)
             .child(
                 div()
