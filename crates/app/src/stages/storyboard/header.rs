@@ -56,21 +56,11 @@ impl StoryboardStage {
 
         // 全部生成：范围内还没有视频版本（或最近一次失败）且能报价的段落；不知道报价时照常发起，由服务端校验
         let in_scope: Vec<&Shot> = shots.iter().filter(|shot| shot.status != "skipped" && if scope == "all" { episodes.iter().any(|episode| episode.key == shot.episode) } else { shot.episode == scope }).collect();
-        let states: Vec<(&Shot, VideoState)> = in_scope.iter().map(|shot| (*shot, video_state(shot, &index))).collect();
-        let busy = states.iter().any(|(shot, state)| matches!(state, VideoState::Generating) || launching.contains(&shot.key));
-        let pending: Vec<&Shot> = states
-            .iter()
-            .filter(|(shot, state)| {
-                let quote = quotes.and_then(|list| list.get(&shot.key));
-
-                matches!(state, VideoState::Empty | VideoState::Failed(_)) && (quotes.is_none() || quote.is_some_and(|quote| quote.error.as_deref().is_none_or(str::is_empty)))
-            })
-            .map(|(shot, _)| *shot)
-            .collect();
-        let total: i64 = pending.iter().map(|shot| quotes.and_then(|list| list.get(&shot.key)).map_or(0, |quote| quote.credits)).sum();
+        let busy = in_scope.iter().any(|shot| matches!(video_state(shot, &index), VideoState::Generating) || launching.contains(&shot.key));
+        let (keys, total) = pending_generation(&in_scope, &index, quotes);
+        let pending_count = keys.len();
         let short = quotes.is_some() && total > credits;
-        let disabled = pending.is_empty() || busy || short;
-        let keys: Vec<String> = pending.iter().map(|shot| shot.key.clone()).collect();
+        let disabled = pending_count == 0 || busy || short;
 
         let scope_label = match episodes.iter().find(|episode| episode.key == scope) {
             Some(episode) => episode_tag(episode.number),
@@ -236,7 +226,7 @@ impl StoryboardStage {
             });
 
         let generate = {
-            let label = t_with("agent.storyboard.generateAll", &[("count", pending.len().to_string())]);
+            let label = t_with("agent.storyboard.generateAll", &[("count", pending_count.to_string())]);
             let button = credit_button("generate-all", label, quotes.map(|_| total), true, disabled, p);
             let button = if disabled {
                 button.on_click(|_, _, _| {})

@@ -11,6 +11,7 @@ use shotpoet_core::agent::MediaSource;
 
 use super::*;
 use crate::i18n::{t, translate_server};
+use crate::stages::storyboard::logic;
 
 /// 故事板的状态
 #[derive(Default)]
@@ -155,23 +156,8 @@ impl AppStore {
     /// 修改段落：先改本地再请求，失败时恢复改过的字段并提示；`done` 收到是否保存成功
     pub fn save_shot(&mut self, key: &str, patch: ShotContentPatch, failure: String, done: impl FnOnce(bool, &mut AppStore, &mut Context<AppStore>) + 'static, cx: &mut Context<Self>) {
         let Some(previous) = self.board.as_ref().and_then(|board| board.shots.iter().find(|shot| shot.key == key)).cloned() else { return done(false, self, cx) };
-        let apply = |shot: &mut shotpoet_core::agent::Shot, patch: &ShotContentPatch| {
-            if let Some(name) = &patch.name {
-                shot.name = name.clone();
-            }
-            if let Some(prompt) = &patch.prompt {
-                shot.prompt = prompt.clone();
-            }
-            if let Some(assets) = &patch.assets {
-                shot.assets = assets.clone();
-            }
-            if let Some(seconds) = patch.seconds {
-                shot.seconds = seconds;
-            }
-        };
-
         if let Some(shot) = self.shot_mut(key) {
-            apply(shot, &patch);
+            logic::apply_patch(shot, &patch);
         }
         cx.notify();
 
@@ -187,14 +173,9 @@ impl AppStore {
             }
             Err(error) => {
                 if let Some(shot) = this.shot_mut(&key) {
-                    let restore = ShotContentPatch {
-                        name: patch.name.as_ref().map(|_| previous.name.clone()),
-                        prompt: patch.prompt.as_ref().map(|_| previous.prompt.clone()),
-                        assets: patch.assets.as_ref().map(|_| previous.assets.clone()),
-                        seconds: patch.seconds.map(|_| previous.seconds),
-                        ..Default::default()
-                    };
-                    apply(shot, &restore);
+                    let restore = logic::restore_patch(&patch, &previous);
+
+                    logic::apply_patch(shot, &restore);
                 }
                 this.toast(failure_text(&error, &failure), cx);
                 done(false, this, cx);
@@ -313,11 +294,7 @@ impl AppStore {
         let Some(board) = self.board.as_mut() else { return };
         let previous = board.shots.clone();
 
-        for shot in board.shots.iter_mut().filter(|shot| shot.episode == episode) {
-            if let Some(position) = keys.iter().position(|key| key == &shot.key) {
-                shot.number = position as i64 + 1;
-            }
-        }
+        logic::apply_order(&mut board.shots, episode, &keys);
         cx.notify();
 
         let client = self.client.clone();
@@ -343,13 +320,7 @@ impl AppStore {
         self.run(cx, async move { client.delete_shot(&target).await }, move |this, result, cx| match result {
             Ok(()) => {
                 if let Some(board) = this.board.as_mut() {
-                    if let Some(shot) = board.shots.iter().find(|shot| shot.key == key).cloned() {
-                        board.shots.retain(|item| item.key != key);
-
-                        for item in board.shots.iter_mut().filter(|item| item.episode == shot.episode && item.number > shot.number) {
-                            item.number -= 1;
-                        }
-                    }
+                    logic::remove_shot(&mut board.shots, &key);
                 }
                 this.reload_board(cx);
                 done(true, this, cx);
@@ -371,13 +342,7 @@ impl AppStore {
                 let key = episode.key.clone();
 
                 if let Some(board) = this.board.as_mut() {
-                    board.episodes.retain(|item| item.key != key);
-                    board.episodes.sort_by_key(|item| item.number);
-                    board.episodes.insert(index.min(board.episodes.len()), episode);
-
-                    for (position, item) in board.episodes.iter_mut().enumerate() {
-                        item.number = position as i64 + 1;
-                    }
+                    logic::insert_episode_at(&mut board.episodes, episode, index);
                 }
                 this.reload_board(cx);
                 done(Some(key), this, cx);
@@ -445,9 +410,7 @@ impl AppStore {
         let key = media.to_owned();
 
         if let Some(item) = self.shot_mut(shot) {
-            for media in item.media.iter_mut().filter(|media| media.kind == "video") {
-                media.adopted = media.key == key;
-            }
+            logic::set_adopted(item, &key);
         }
         cx.notify();
 
@@ -724,5 +687,22 @@ impl AppStore {
         self.storyboard.focus_id += 1;
         self.storyboard.focus = Some((key.to_owned(), self.storyboard.focus_id));
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::failure_text;
+    use crate::i18n::translate_server;
+    use shotpoet_core::api::Error;
+
+    #[test]
+    fn failure_text_prefers_the_site_reason() {
+        let status = Error::Status { status: 409, message: "The segment has an adopted video".into() };
+        let empty = Error::Status { status: 500, message: String::new() };
+
+        assert_eq!(failure_text(&status, "fallback"), translate_server("The segment has an adopted video"));
+        assert_eq!(failure_text(&empty, "fallback"), "fallback");
+        assert_eq!(failure_text(&Error::Server("boom".into()), "fallback"), translate_server("boom"));
     }
 }

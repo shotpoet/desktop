@@ -1,6 +1,6 @@
 //! 故事板的纯数据逻辑：提示词引用、标签、视频状态、媒体显示信息与模型参数
 
-use shotpoet_core::agent::{Asset, Media, MessageContent, Message, Output, PlanContent, PlanItem, Shot, Workspace};
+use shotpoet_core::agent::{Asset, Episode, Media, Message, MessageContent, Output, PlanContent, PlanItem, SegmentQuote, Shot, ShotContentPatch, Workspace};
 use shotpoet_core::api::models::{InputMode, Kind, Model};
 
 /// 段落提示词里的一段：文字，或对资产的引用（提示词里写成 `@[资产标识]`）
@@ -407,6 +407,89 @@ pub fn asset_kind_label(kind: &str) -> &'static str {
     }
 }
 
+/// 本地先改：把修改应用到段落上
+pub fn apply_patch(shot: &mut Shot, patch: &ShotContentPatch) {
+    if let Some(name) = &patch.name {
+        shot.name = name.clone();
+    }
+    if let Some(prompt) = &patch.prompt {
+        shot.prompt = prompt.clone();
+    }
+    if let Some(assets) = &patch.assets {
+        shot.assets = assets.clone();
+    }
+    if let Some(seconds) = patch.seconds {
+        shot.seconds = seconds;
+    }
+}
+
+/// 保存失败时用来恢复的修改：只含 `patch` 改过的字段，取值为段落原来的
+pub fn restore_patch(patch: &ShotContentPatch, previous: &Shot) -> ShotContentPatch {
+    ShotContentPatch {
+        name: patch.name.as_ref().map(|_| previous.name.clone()),
+        prompt: patch.prompt.as_ref().map(|_| previous.prompt.clone()),
+        assets: patch.assets.as_ref().map(|_| previous.assets.clone()),
+        seconds: patch.seconds.map(|_| previous.seconds),
+        ..Default::default()
+    }
+}
+
+/// 采用一个视频版本：这个段落的视频只有它被采用
+pub fn set_adopted(shot: &mut Shot, media: &str) {
+    for item in shot.media.iter_mut().filter(|item| item.kind == "video") {
+        item.adopted = item.key == media;
+    }
+}
+
+/// 按给出的顺序给一集的段落重新编号，不在 `keys` 里的段落不动
+pub fn apply_order(shots: &mut [Shot], episode: &str, keys: &[String]) {
+    for shot in shots.iter_mut().filter(|shot| shot.episode == episode) {
+        if let Some(position) = keys.iter().position(|key| key == &shot.key) {
+            shot.number = position as i64 + 1;
+        }
+    }
+}
+
+/// 删除段落：同集其后的段落依次前移
+pub fn remove_shot(shots: &mut Vec<Shot>, key: &str) {
+    let Some(removed) = shots.iter().find(|shot| shot.key == key).cloned() else { return };
+
+    shots.retain(|shot| shot.key != key);
+
+    for shot in shots.iter_mut().filter(|shot| shot.episode == removed.episode && shot.number > removed.number) {
+        shot.number -= 1;
+    }
+}
+
+/// 在第 `index` 个位置插入一集，之后各集的集号依次后移
+pub fn insert_episode_at(episodes: &mut Vec<Episode>, episode: Episode, index: usize) {
+    episodes.retain(|item| item.key != episode.key);
+    episodes.sort_by_key(|item| item.number);
+    episodes.insert(index.min(episodes.len()), episode);
+
+    for (position, item) in episodes.iter_mut().enumerate() {
+        item.number = position as i64 + 1;
+    }
+}
+
+/// 全部生成：范围内还没有视频版本（或最近一次失败）且能报价的段落标识，与它们的积分合计；不知道报价时照常发起，由服务端校验
+pub fn pending_generation(shots: &[&Shot], index: &VideoIndex, quotes: Option<&std::collections::HashMap<String, SegmentQuote>>) -> (Vec<String>, i64) {
+    let mut keys = Vec::new();
+    let mut total = 0;
+
+    for shot in shots {
+        let quote = quotes.and_then(|list| list.get(&shot.key));
+        let state = video_state(shot, index);
+
+        if matches!(state, VideoState::Empty | VideoState::Failed(_)) && (quotes.is_none() || quote.is_some_and(|quote| quote.error.as_deref().is_none_or(str::is_empty))) {
+            keys.push(shot.key.clone());
+            total += quote.map_or(0, |quote| quote.credits);
+        }
+    }
+
+    (keys, total)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -425,5 +508,72 @@ mod tests {
         assert_eq!(duration_label(8.0), "00:08");
         assert_eq!(episode_tag(3), "EP 03");
         assert_eq!(move_key(&["a".into(), "b".into(), "c".into()], "a", 1), vec!["b", "a", "c"]);
+    }
+
+    fn shot(key: &str, number: i64) -> Shot {
+        Shot { key: key.into(), episode: "e1".into(), number, name: "n".into(), prompt: "p".into(), seconds: 4.0, ..Default::default() }
+    }
+
+    fn media(key: &str, status: &str, adopted: bool) -> Media {
+        Media { key: key.into(), kind: "video".into(), number: 1, status: status.into(), adopted, ..Default::default() }
+    }
+
+    #[test]
+    fn patch_applies_and_restores_only_given_fields() {
+        let mut item = shot("s1", 1);
+        let patch = ShotContentPatch { prompt: Some("new".into()), assets: Some(vec!["a1".into()]), ..Default::default() };
+        let restore = restore_patch(&patch, &item);
+
+        apply_patch(&mut item, &patch);
+        assert_eq!((item.prompt.as_str(), item.assets.len(), item.name.as_str()), ("new", 1, "n"));
+
+        apply_patch(&mut item, &restore);
+        assert_eq!((item.prompt.as_str(), item.assets.len(), restore.name.is_none()), ("p", 0, true));
+    }
+
+    #[test]
+    fn adopting_keeps_a_single_adopted_video() {
+        let mut item = shot("s1", 1);
+
+        item.media = vec![media("m1", "ready", true), media("m2", "ready", false)];
+        set_adopted(&mut item, "m2");
+
+        assert_eq!(item.media.iter().map(|media| media.adopted).collect::<Vec<_>>(), vec![false, true]);
+    }
+
+    #[test]
+    fn ordering_deleting_and_inserting_renumber() {
+        let mut shots = vec![shot("a", 1), shot("b", 2), shot("c", 3)];
+
+        apply_order(&mut shots, "e1", &["c".into(), "a".into(), "b".into()]);
+        assert_eq!(shots.iter().map(|shot| shot.number).collect::<Vec<_>>(), vec![2, 3, 1]);
+
+        remove_shot(&mut shots, "a");
+        assert_eq!(shots.iter().map(|shot| (shot.key.as_str(), shot.number)).collect::<Vec<_>>(), vec![("b", 2), ("c", 1)]);
+
+        let mut episodes = vec![Episode { key: "e1".into(), number: 1, ..Default::default() }, Episode { key: "e2".into(), number: 2, ..Default::default() }];
+
+        insert_episode_at(&mut episodes, Episode { key: "e3".into(), ..Default::default() }, 1);
+        assert_eq!(episodes.iter().map(|episode| (episode.key.as_str(), episode.number)).collect::<Vec<_>>(), vec![("e1", 1), ("e3", 2), ("e2", 3)]);
+    }
+
+    #[test]
+    fn generate_all_picks_empty_and_failed_shots_with_valid_quotes() {
+        let empty = shot("s1", 1);
+        let mut failed = shot("s2", 2);
+        let mut done = shot("s3", 3);
+        let blocked = shot("s4", 4);
+
+        failed.media = vec![media("m1", "failed", false)];
+        done.media = vec![media("m2", "ready", true)];
+
+        let list = [&empty, &failed, &done, &blocked];
+        let index = VideoIndex::default();
+        let quote = |key: &str, credits: i64, error: Option<&str>| (key.to_owned(), SegmentQuote { shot: key.into(), credits, error: error.map(str::to_owned), ..Default::default() });
+        let quotes: std::collections::HashMap<String, SegmentQuote> = [quote("s1", 8, None), quote("s2", 10, None), quote("s3", 6, None), quote("s4", 0, Some("no model"))].into_iter().collect();
+
+        assert_eq!(pending_generation(&list, &index, Some(&quotes)), (vec!["s1".to_owned(), "s2".to_owned()], 18));
+        // 不知道报价时全部照常发起
+        assert_eq!(pending_generation(&list, &index, None).0, vec!["s1", "s2", "s4"]);
     }
 }

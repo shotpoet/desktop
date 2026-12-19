@@ -253,3 +253,26 @@ async fn parses_video_outputs_and_exposes_the_file_source() {
     assert_eq!(headers.len(), 1);
     assert!(headers[0].1.starts_with("sp_session="));
 }
+
+#[tokio::test]
+async fn batch_generation_conflicts_and_partial_shot_updates() {
+    let mock = Mock::start(|request| match request.route() {
+        "/api/agent/projects/p1/segments/generate" => Canned::json(409, json!({ "error": "The credits changed, please check again" })),
+        _ => Canned::empty(204),
+    })
+    .await;
+    let client = mock.client();
+
+    // 积分重算不一致时为 409，调用方据此提示站点给出的原因
+    match client.generate_segments("p1", Some("c1"), &["s1".into(), "s2".into()], 20).await {
+        Err(Error::Status { status: 409, message }) => assert!(message.contains("credits")),
+        other => panic!("unexpected {other:?}"),
+    }
+    assert_eq!(mock.last().json(), json!({ "session": "c1", "shots": ["s1", "s2"], "expected": 20 }));
+
+    // 只提交给出的字段
+    client.update_shot("s1", &ShotContentPatch { prompt: Some("p".into()), assets: Some(vec!["a1".into()]), ..Default::default() }).await.unwrap();
+    assert_eq!(mock.last().json(), json!({ "prompt": "p", "assets": ["a1"] }));
+    client.update_shot("s1", &ShotContentPatch { name: Some(String::new()), ..Default::default() }).await.unwrap();
+    assert_eq!(mock.last().json(), json!({ "name": "" }));
+}

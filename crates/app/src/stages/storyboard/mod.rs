@@ -4,7 +4,7 @@ mod block;
 mod fit;
 mod header;
 mod kit;
-mod logic;
+pub(crate) mod logic;
 mod player;
 mod prompt;
 mod strips;
