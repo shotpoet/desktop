@@ -1,0 +1,15 @@
+[package]
+name = 'shotpoet-exporter'
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+shotpoet-editor = { path = '../editor' }
+ab_glyph = '0.2'
+fontdb = '0.24'
+image = { version = '0.25', default-features = false, features = ['png'] }
+serde_json = '1'
+tempfile = '3'
+thiserror = '2'
+tokio-util = '0.7'
