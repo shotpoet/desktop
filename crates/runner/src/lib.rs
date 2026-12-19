@@ -2,4 +2,6 @@
 //! 取代旧客户端经标准输入输出交换 JSON 行消息的 Go 子进程，改为进程内的异步 API
 
 pub mod localrun;
+pub mod runner;
+pub mod thumbnail;
 pub mod upstream;
