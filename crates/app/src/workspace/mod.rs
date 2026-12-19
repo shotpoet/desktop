@@ -18,8 +18,10 @@ use crate::ui::icon;
 pub mod card;
 pub mod chrome;
 pub mod layout;
+pub mod overlays;
 
 use card::Fullscreen;
+use overlays::{ImageViewer, Overlays, ShareDialog, ShareTarget, ViewedImage};
 use chrome::{TITLE_BAR, stage_tabs, window_controls};
 use layout::{CHAT_MAX_WIDTH, CHAT_MIN_WIDTH, Layout, clamp_chat, spring};
 
@@ -85,6 +87,8 @@ pub struct WorkspaceView {
     fullscreen_seq: u32,
     /// 阶段请求打开资产详情窗
     focus: FocusHandle,
+    share: Option<Entity<ShareDialog>>,
+    viewer: Option<Entity<ImageViewer>>,
     asset_handler: std::rc::Rc<std::cell::RefCell<Option<Box<dyn Fn(&str, Option<i64>, bool, &mut Window, &mut App)>>>>,
 }
 
@@ -117,7 +121,7 @@ impl WorkspaceView {
         cx.subscribe_in(&storyboard, window, |this, _, event: &StageEvent, window, cx| this.on_stage(event, window, cx)).detach();
         cx.subscribe_in(&editing, window, |this, _, event: &StageEvent, window, cx| this.on_stage(event, window, cx)).detach();
 
-        Self {
+        let this = Self {
             project_menu,
             header_controls: None,
             export,
@@ -140,7 +144,48 @@ impl WorkspaceView {
             fullscreen_seq: 0,
             asset_handler: Default::default(),
             focus: cx.focus_handle(),
-        }
+            share: None,
+            viewer: None,
+        };
+
+        let weak = cx.entity().downgrade();
+        cx.set_global(Overlays {
+            share: std::rc::Rc::new({
+                let weak = weak.clone();
+                move |target, window, cx| {
+                    let _ = weak.update(cx, |this, cx| this.show_share(target, window, cx));
+                }
+            }),
+            image: std::rc::Rc::new(move |images, index, window, cx| {
+                let _ = weak.update(cx, |this, cx| this.show_viewer(images, index, window, cx));
+            }),
+        });
+
+        this
+    }
+
+    fn show_share(&mut self, target: ShareTarget, window: &mut Window, cx: &mut Context<Self>) {
+        let dialog = cx.new(|cx| ShareDialog::new(self.store.clone(), target, window, cx));
+        cx.subscribe_in(&dialog, window, |this, _, _: &DismissEvent, window, cx| {
+            this.share = None;
+            this.focus.focus(window, cx);
+            cx.notify();
+        })
+        .detach();
+        self.share = Some(dialog);
+        cx.notify();
+    }
+
+    fn show_viewer(&mut self, images: Vec<ViewedImage>, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let viewer = cx.new(|cx| ImageViewer::new(self.store.clone(), images, index, window, cx));
+        cx.subscribe_in(&viewer, window, |this, _, _: &DismissEvent, window, cx| {
+            this.viewer = None;
+            this.focus.focus(window, cx);
+            cx.notify();
+        })
+        .detach();
+        self.viewer = Some(viewer);
+        cx.notify();
     }
 
     /// 处理阶段视图发出的事件
@@ -521,7 +566,7 @@ impl Render for WorkspaceView {
         div()
             .id("workspace")
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" && Fullscreen::get(cx) {
                     Fullscreen::set(false, cx);
                 }
@@ -549,5 +594,7 @@ impl Render for WorkspaceView {
                     .when(!(loading && load_failed), |column| column.child(self.header(p, cx)).child(self.canvas(p, fullscreen, cx))),
             )
             .children(capture)
+            .children(self.share.clone().map(|view| div().child(view)))
+            .children(self.viewer.clone().map(|view| div().child(view)))
     }
 }

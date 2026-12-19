@@ -13,6 +13,7 @@ shotpoet-core = { path = '../core' }
 gpui-kit = '1.0.0'
 futures = '0.3'
 serde_json = '1'
+url = '2'
 serde = { version = '1', features = ['derive'] }
 rust-embed = '8'
 sys-locale = '0.3'

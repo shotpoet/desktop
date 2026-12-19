@@ -121,6 +121,17 @@ def handle(method, path, query, body, state):
             sess = m.group(1)
             return 200, {'session': {'key': sess, 'title': '', 'status': 'idle'}, 'messages': state.get('frame_messages', {}).get(sess, []), 'hasMore': False}
 
+    m = re.fullmatch(r'/api/assets/([^/]+)/share', path)
+    if m:
+        if method == 'GET':
+            return 200, state.get('frame_share')
+        if method == 'POST':
+            state['frame_share'] = {'token': 'abc123xyz', 'createdAt': '2026-12-19T08:00:00Z', 'allowDownload': False}
+            return 200, state['frame_share']
+        if method == 'DELETE':
+            state['frame_share'] = None
+            return 200, {}
+
     if path == '/api/models' and method == 'GET':
         return 200, MODELS
     if path == '/api/agent/styles' and method == 'GET':
