@@ -4,6 +4,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 use shotpoet_core::agent::PlanItem;
+use shotpoet_core::api::models::{InputCounts, InputMode, Kind, Model};
 
 use crate::i18n::{t, t_with};
 
@@ -223,6 +224,49 @@ pub fn script_preview(body: &str) -> ScriptPreview {
     }
 }
 
+/// 把文字切成可以换行的片段：中日文逐字，英文与数字连同其后的空白为一段；换行符单独成段
+pub fn wrap_units(text: &str) -> Vec<String> {
+    let mut units: Vec<String> = Vec::new();
+    let mut word = String::new();
+
+    for ch in text.chars() {
+        if ch == '\n' {
+            if !word.is_empty() {
+                units.push(std::mem::take(&mut word));
+            }
+            units.push("\n".into());
+        } else if ch.is_ascii_alphanumeric() || (!ch.is_ascii() && ch.is_alphanumeric() && !is_wide(ch)) {
+            // 一个词里已经出现空白后，再遇到字母说明是下一个词
+            if word.ends_with(' ') {
+                units.push(std::mem::take(&mut word));
+            }
+            word.push(ch);
+        } else if ch == ' ' {
+            word.push(ch);
+        } else if is_wide(ch) || !ch.is_ascii() {
+            if !word.is_empty() {
+                units.push(std::mem::take(&mut word));
+            }
+            units.push(ch.to_string());
+        } else {
+            if word.ends_with(' ') {
+                units.push(std::mem::take(&mut word));
+            }
+            word.push(ch);
+        }
+    }
+
+    if !word.is_empty() {
+        units.push(word);
+    }
+
+    units
+}
+
+fn is_wide(ch: char) -> bool {
+    matches!(ch as u32, 0x2E80..=0x9FFF | 0xA960..=0xA97F | 0xAC00..=0xD7FF | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF00..=0xFFEF | 0x3000..=0x303F)
+}
+
 /// 参数小字：比例 · 分辨率[ · 时长][ · 参考音频][ · 无声]，`silent` 为假时不标无声（旁边另有声音开关）
 pub fn plan_params(item: &PlanItem, silent: bool) -> String {
     let video = item.kind == "video";
@@ -264,6 +308,53 @@ pub fn format_number(value: i64) -> String {
     if value < 0 { format!("-{out}") } else { out }
 }
 
+fn item_mode(model: &Model, item: &PlanItem) -> InputMode {
+    match item.mode.as_deref() {
+        Some("text") => InputMode::Text,
+        Some("image") => InputMode::Image,
+        Some("reference") => InputMode::Reference,
+        Some("frames") => InputMode::Frames,
+        Some("video") => InputMode::Video,
+        _ => {
+            let references = if item.refs.is_empty() { u32::from(item.start_frame.is_some()) } else { item.refs.len() as u32 };
+
+            InputMode::of(model.kind, InputCounts { references, audios: item.audios.len() as u32, ..InputCounts::default() })
+        }
+    }
+}
+
+/// 模型能否以计划项的生成方式承接它的比例、分辨率、时长、参考图与参考音频数量，规则同后端的 `upstream.Capabilities.Validate`
+pub fn fits_item(model: &Model, item: &PlanItem) -> bool {
+    let mode = item_mode(model, item);
+    let capabilities = model.capabilities_of(Some(mode));
+    let references = if item.refs.is_empty() { i64::from(item.start_frame.is_some()) } else { item.refs.len() as i64 };
+    let audios = item.audios.len() as i64;
+
+    if references > capabilities.max_references || references < capabilities.min_references || audios > capabilities.max_audios {
+        return false;
+    }
+
+    let ratios = capabilities.ratios_by_resolution.get(&item.resolution).map(Vec::as_slice).unwrap_or_default();
+
+    if !capabilities.resolutions.contains(&item.resolution) || !capabilities.ratios.contains(&item.ratio) || (!ratios.is_empty() && !ratios.contains(&item.ratio)) {
+        return false;
+    }
+
+    if model.kind != Kind::Video {
+        return true;
+    }
+
+    let duration = item.duration.unwrap_or(0.0) as i64;
+    let durations = capabilities.duration_by_resolution.get(&item.resolution).map(Vec::as_slice).unwrap_or_default();
+
+    capabilities.durations.contains(&duration) && (durations.is_empty() || durations.contains(&duration))
+}
+
+/// 模型以计划项的生成方式能否出声
+pub fn silent_model(model: &Model, item: &PlanItem) -> bool {
+    model.capabilities_of(Some(item_mode(model, item))).sound == "off"
+}
+
 /// 不同模型与参数的项各取一行模型小字
 pub fn model_lines(items: &[PlanItem]) -> Vec<&PlanItem> {
     let mut seen = std::collections::HashSet::new();
@@ -291,6 +382,28 @@ mod tests {
         assert_eq!(preview.subtitle, "一个关于雨夜的故事。");
         assert_eq!(preview.section, "开场");
         assert_eq!(preview.text, "林夏出场\n下雨");
+    }
+
+    #[test]
+    fn models_fit_plan_items_by_capabilities() {
+        let model = |value: serde_json::Value| -> Model { serde_json::from_value(value).unwrap() };
+        let item = |value: serde_json::Value| -> PlanItem { serde_json::from_value(value).unwrap() };
+        let video = model(serde_json::json!({ "id": "v", "kind": "video", "capabilities": { "ratios": ["16:9"], "resolutions": ["1080p"], "durations": [5, 10], "maxReferences": 2, "sound": "off" } }));
+        let plan = item(serde_json::json!({ "kind": "video", "ratio": "16:9", "resolution": "1080p", "duration": 5, "refs": ["a"] }));
+
+        assert!(fits_item(&video, &plan));
+        assert!(silent_model(&video, &plan));
+        // 比例、时长、参考图数量超出时承接不了
+        assert!(!fits_item(&video, &item(serde_json::json!({ "kind": "video", "ratio": "9:16", "resolution": "1080p", "duration": 5 }))));
+        assert!(!fits_item(&video, &item(serde_json::json!({ "kind": "video", "ratio": "16:9", "resolution": "1080p", "duration": 7 }))));
+        assert!(!fits_item(&video, &item(serde_json::json!({ "kind": "video", "ratio": "16:9", "resolution": "1080p", "duration": 5, "refs": ["a", "b", "c"] }))));
+    }
+
+    #[test]
+    fn wrapping_units() {
+        assert_eq!(wrap_units("你好，ab cd\nef"), ["你", "好", "，", "ab ", "cd", "\n", "ef"]);
+        assert_eq!(wrap_units("hello world"), ["hello ", "world"]);
+        assert!(wrap_units("").is_empty());
     }
 
     #[test]

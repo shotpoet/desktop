@@ -25,6 +25,16 @@ pub fn spinner(id: impl Into<ElementId>, size: f32, color: Rgba) -> impl IntoEle
         .with_animation(id, Animation::new(Duration::from_millis(900)).repeat(), |svg, delta| svg.with_transformation(Transformation::rotate(percentage(delta))))
 }
 
+/// 淡入：150ms，元素以同一个 `id` 再次渲染时不重播；`id` 变化（如展开状态变化）时重新播放
+pub fn fade_in<E: IntoElement + Styled + 'static>(element: E, id: impl Into<ElementId>) -> impl IntoElement {
+    element.with_animation(id, Animation::new(Duration::from_millis(150)).with_easing(ease_out_quint()), |element, delta| element.opacity(delta))
+}
+
+/// 持续的明暗起伏：用在「正在……」这类工作中的文字上，近似旧界面的扫光
+pub fn pulse<E: IntoElement + Styled + 'static>(element: E, id: impl Into<ElementId>) -> impl IntoElement {
+    element.with_animation(id, Animation::new(Duration::from_millis(1600)).repeat(), |element, delta| element.opacity(0.55 + 0.45 * (delta * std::f32::consts::TAU).cos().abs()))
+}
+
 /// 悬停提示
 pub trait Tip: Sized {
     fn tip(self, text: impl Into<SharedString>) -> Self;
@@ -64,6 +74,35 @@ pub fn quiet_button(id: impl Into<ElementId>, enabled: bool, p: Palette) -> Stat
     let base = div().id(id).h(px(36.)).px(px(16.)).flex().items_center().justify_center().gap(px(4.)).rounded_full().t_body_strong().text_color(p.secondary);
 
     if enabled { base.cursor_pointer().hover(|s| s.bg(p.alpha1).text_color(p.primary)) } else { base.opacity(0.5) }
+}
+
+/// 模型的厂商图标：读到前与没有厂商图标时按类型使用通用图标
+pub fn model_icon(store: &crate::store::AppStore, model: &str, kind: &str, size: f32, p: Palette) -> AnyElement {
+    match store.model_icon(model, p.dark) {
+        Some(image) => img(ImageSource::Image(image)).size(px(size)).flex_none().object_fit(ObjectFit::Contain).into_any_element(),
+        None => icon(if kind == "video" { "type-video" } else { "image-sparkle" }, size as u32, p.secondary).into_any_element(),
+    }
+}
+
+/// 模型菜单的一行：模型图标、名称、标注与右侧的对勾；`enabled` 为假时置灰、不可选
+pub fn model_row(id: impl Into<ElementId>, leading: AnyElement, label: String, trail: Option<String>, selected: bool, enabled: bool, p: Palette) -> Stateful<Div> {
+    div()
+        .id(id)
+        .h(px(36.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .px(px(8.))
+        .rounded(px(12.))
+        .t_body()
+        .text_color(if enabled { p.primary } else { p.disabled })
+        .when(selected, |s| s.bg(p.surface_hover))
+        .when(enabled, |s| s.cursor_pointer().hover(|s| s.bg(p.surface_hover)))
+        .child(leading)
+        .child(div().min_w_0().flex_1().truncate().child(label))
+        .children(trail.map(|trail| div().flex_none().t_caption().text_color(p.secondary).child(trail)))
+        .child(div().size(px(16.)).flex_none().when(selected, |s| s.child(icon("check", 16, p.accent))))
 }
 
 /// 弹出层：`surface` 底、圆角 20、弹层阴影、内边距 8

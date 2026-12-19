@@ -50,6 +50,7 @@ impl ChatPanel {
         let shown = body.is_some() && (!foldable || open);
         let line = shown || connect;
         let title_id = SharedString::from(format!("row-title-{id}"));
+        let body_id = id.clone();
 
         let head = div().min_h(px(24.)).min_w_0().py(px(4.)).h_flex().items_start().gap(px(4.)).t_caption_strong().text_color(p.secondary);
         let title: AnyElement = match action {
@@ -85,7 +86,7 @@ impl ChatPanel {
             .when(connect, |s| s.pb(px(if shown { 8. } else { 24. })))
             .when(line, |s| s.child(div().absolute().top(px(28.)).left(px(11.)).w(px(1.)).bg(p.border).bottom(px(if connect { 4. } else { 0. }))))
             .child(div().size(px(24.)).flex_none().flex().items_center().justify_center().child(icon_el))
-            .child(div().flex_1().min_w_0().v_flex().child(title).when_some(body.filter(|_| shown), |col, body| col.child(div().pt(px(8.)).child(body))))
+            .child(div().flex_1().min_w_0().v_flex().child(title).when_some(body.filter(|_| shown), |col, body| col.child(super::widgets::fade_in(div().pt(px(8.)).child(body), SharedString::from(format!("row-body-{body_id}-{open}"))))))
     }
 
     fn plain_row(&self, id: String, icon_el: AnyElement, label: AnyElement, connect: bool, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
@@ -212,7 +213,7 @@ impl ChatPanel {
                     .gap(px(6.))
                     .t_caption_strong()
                     .text_color(p.secondary)
-                    .child(div().min_w_0().truncate().child(t(&format!("agent.steps.{key}"))))
+                    .child(super::widgets::pulse(div().min_w_0().truncate().child(t(&format!("agent.steps.{key}"))), SharedString::from(format!("working-{key}"))))
                     .child(div().flex_none().font_weight(FontWeight::NORMAL).text_color(p.disabled).child(duration_text(elapsed))),
             )
     }
@@ -370,7 +371,7 @@ impl ChatPanel {
                     div().v_flex().child(div().text_color(p.tertiary).child(question.question.clone())).child(div().text_color(p.disabled).child(if given.is_empty() { t("agent.cards.skipped") } else { given }))
                 }));
 
-                self.timeline_row(RowSpec { id: id.clone(), icon: ask(), label: t("agent.timeline.ask").into_any_element(), body: Some(body.into_any_element()), connect, action: RowAction::Fold { key: id, default: false } }, p, cx).into_any_element()
+                self.timeline_row(RowSpec { id: id.clone(), icon: ask(), label: t("agent.timeline.ask").into_any_element(), body: Some(body.into_any_element()), connect, action: RowAction::Fold { key: id, default: true } }, p, cx).into_any_element()
             }
             MessageContent::Confirmation(content) => {
                 let target = if content.target == "outline" { "outline" } else { "script" };
@@ -444,7 +445,7 @@ impl ChatPanel {
                     .v_flex()
                     .gap(px(4.))
                     .child(div().t_body().text_color(p.tertiary).child(t("agent.cards.startedFinish")))
-                    .children(model_lines(&content.items).into_iter().map(|item| div().t_caption().text_color(p.disabled).truncate().child(format!("{} · {}", item.model_name, plan_params(item, true)))));
+                    .children(model_lines(&content.items).into_iter().map(|item| div().h_flex().items_center().gap(px(4.)).t_caption().text_color(p.disabled).child(super::widgets::model_icon(self.store.read(cx), &item.model, &item.kind, 16., p)).child(div().min_w_0().truncate().child(format!("{} · {}", item.model_name, plan_params(item, true))))));
 
                 self.timeline_row(RowSpec { id, icon: ask(), label: t("agent.timeline.generating").into_any_element(), body: Some(body.into_any_element()), connect, action: RowAction::None }, p, cx).into_any_element()
             }

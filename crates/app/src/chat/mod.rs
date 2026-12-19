@@ -33,20 +33,27 @@ pub const MIN_WIDTH: f32 = 320.;
 pub const MAX_WIDTH: f32 = 560.;
 pub const DEFAULT_WIDTH: f32 = 400.;
 
-/// 对话栏向工作台发出的事件
+/// 对话栏向外框与工作台发出的事件，外框订阅 `ChatPanel`（`cx.subscribe(&chat, ..)`）后处理
 pub enum ChatEvent {
-    /// 点击操作记录或结果缩略图：定位到对应的剧本、资产或镜头，`media` 为所点的媒体
+    /// 点击操作记录、剧本小卡或结果缩略图：定位到对应的对象，`kind` 为 `script`、`asset`、`shot`、`plan` 或 `node`，
+    /// `key` 为对象标识（剧本为项目标识），`media` 为所点的镜头媒体或资产版本的标识
     Locate { kind: String, key: String, media: Option<String> },
     /// 项目菜单的操作
     Project(ProjectAction),
 }
 
+/// 项目名菜单里的操作，除 `Deleted` 外都只是用户的选择，由外框打开对应的窗口或页面
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ProjectAction {
+    /// 打开项目设置
     Settings,
+    /// 打开偏好记忆
     Preferences,
+    /// 打开导出中心
     Export,
+    /// 回到全部项目
     AllProjects,
+    /// 项目已删除（云端成功后发出），外框回到项目列表
     Deleted,
 }
 
@@ -108,6 +115,11 @@ pub struct ChatPanel {
     pub(crate) typing: String,
     pub(crate) last_session: Option<String>,
     pub(crate) resizing: Option<(f32, f32)>,
+    /// 每次打开弹层加一，淡入动画按它重播
+    pub(crate) popup_id: u64,
+    /// 对话里在看着的时候新到的 Agent 文字，自上而下显现一次
+    pub(crate) fresh: std::collections::HashSet<String>,
+    pub(crate) known: Option<(String, std::collections::HashSet<String>)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -181,6 +193,9 @@ impl ChatPanel {
             typing: String::new(),
             last_session: None,
             resizing: None,
+            popup_id: 0,
+            fresh: Default::default(),
+            known: None,
             _subscriptions: subscriptions,
         }
     }
@@ -217,6 +232,7 @@ impl ChatPanel {
     /// 打开菜单：位置取点击处，再按菜单的对齐方式偏移
     pub(crate) fn open_popup(&mut self, popup: Popup, at: Point<Pixels>, cx: &mut Context<Self>) {
         self.popup = Some((popup, at));
+        self.popup_id += 1;
         cx.notify();
     }
 
@@ -425,7 +441,7 @@ impl ChatPanel {
 
         div()
             .child(backdrop("popup-backdrop", move |_, cx| this.update(cx, |this, cx| this.close_popup(cx))))
-            .child(deferred(anchored().position(at).anchor(anchor).snap_to_window_with_margin(px(16.)).child(content)).with_priority(3))
+            .child(deferred(anchored().position(at).anchor(anchor).snap_to_window_with_margin(px(16.)).child(widgets::fade_in(div().child(content), SharedString::from(format!("popup-{}", self.popup_id))))).with_priority(3))
             .into_any_element()
     }
 

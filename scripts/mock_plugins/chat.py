@@ -196,6 +196,13 @@ def handle(method, path, query, body, state):
     chat = view(state)
     sessions = chat['sessions']
 
+    if method == 'GET' and path == '/api/uploads':
+        def upload(id, title, kind, image, file):
+            return {'title': title, 'kind': kind, 'createdAt': '2026-12-18T00:00:00Z',
+                    'output': {'id': id, 'title': title, 'kind': kind, 'status': 'succeeded', 'image': image, 'file': file, 'width': 640, 'height': 360}}
+        return 200, [upload('img-a.png', '街景参考', 'image', '/api/files/img-a.png', '/api/files/img-a.png'), upload('img-b.jpg', '人物参考', 'image', '/api/files/img-b.jpg', '/api/files/img-b.jpg'),
+                     upload('img-c.png', '竖版参考', 'image', '/api/files/img-c.png', '/api/files/img-c.png'), upload('clip.mp4', '镜头草稿', 'video', '/api/files/img-b.jpg', '/api/files/v.mp4')]
+
     if method == 'GET' and path == '/api/models':
         def model(id, kind, name, default=False):
             return {'id': id, 'kind': kind, 'name': name, 'default': default, 'pricing': {'1K': 12}, 'capabilities': {'ratios': ['1:1', '16:9'], 'resolutions': ['1K']}}

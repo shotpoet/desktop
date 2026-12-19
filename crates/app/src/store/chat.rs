@@ -18,6 +18,7 @@ use super::{AppStore, StoreEvent};
 use crate::{
     chat::time::now_millis,
     i18n::{t, translate_server},
+    theme::ThemeExt,
     images::{self, Thumb},
 };
 
@@ -129,6 +130,8 @@ pub struct ChatState {
     pub skills: Option<Vec<AgentSkill>>,
     skills_loading: bool,
     pub models: Vec<Model>,
+    /// 账户启用了自带渠道的产品模型与启用的自定义模型
+    pub own_models: HashSet<String>,
     models_loading: bool,
     pub library: Vec<Upload>,
     library_loading: bool,
@@ -206,6 +209,24 @@ impl ChatState {
 
         ready
     }
+}
+
+fn model_icon_key(model: &str, dark: bool) -> String {
+    format!("model-icon:{model}:{dark}")
+}
+
+/// 单色的 SVG 图标把根元素的填充换成文字颜色；其余格式按文件头识别
+pub fn decode_model_icon(bytes: Vec<u8>, content_type: Option<&str>, mono: bool, color: &str) -> Option<Arc<Image>> {
+    let is_svg = content_type.is_some_and(|value| value.contains("svg")) || bytes.starts_with(b"<svg") || bytes.starts_with(b"<?xml");
+
+    if !is_svg {
+        return images::decode(bytes, content_type);
+    }
+
+    let text = String::from_utf8(bytes).ok()?;
+    let text = if mono { text.replacen("<svg", &format!("<svg fill=\"{color}\""), 1).replace("currentColor", color) } else { text };
+
+    Some(Arc::new(Image::from_bytes(ImageFormat::Svg, text.into_bytes())))
 }
 
 /// 合并读到的消息：同一序号的换掉，没有的加入并按序号排列；返回是否有新消息
@@ -1038,18 +1059,73 @@ impl AppStore {
         self.chat.models_loading = true;
 
         let client = self.client.clone();
+        let owner = self.client.clone();
 
         cx.spawn(async move |this, cx| {
+            let own = shotpoet_core::spawn(async move {
+                let channels = owner.channels().await.unwrap_or_default();
+                let own = owner.own_models().await.unwrap_or_default();
+
+                channels.into_iter().filter(|channel| channel.enabled).map(|channel| channel.model).chain(own.into_iter().filter(|model| model.enabled).map(|model| model.id)).collect::<HashSet<String>>()
+            });
             let result = shotpoet_core::spawn(async move { client.models().await }).await;
+            let own = own.await.unwrap_or_default();
             let _ = this.update(cx, |this, cx| {
                 this.chat.models_loading = false;
+                this.chat.own_models = own;
                 if let Ok(Ok(models)) = result {
                     this.chat.models = models;
+                    this.load_model_icons(cx);
                     cx.notify();
                 }
             });
         })
         .detach();
+    }
+
+    /// 读取各模型的厂商图标：单色图标按当前主题的文字颜色着色后缓存，彩色图标按原色
+    fn load_model_icons(&mut self, cx: &mut Context<Self>) {
+        let dark = cx.theme().dark;
+        let color = format!("#{:02X}{:02X}{:02X}", (cx.theme().primary.r * 255.) as u8, (cx.theme().primary.g * 255.) as u8, (cx.theme().primary.b * 255.) as u8);
+
+        for model in self.chat.models.clone() {
+            let Some(icon) = model.icon.clone() else { continue };
+            let key = model_icon_key(&model.id, dark);
+
+            if !self.images.claim(&key) {
+                continue;
+            }
+
+            let client = self.client.clone();
+            let id = model.id.clone();
+            let url = icon.url.clone();
+            let mono = icon.mono;
+            let color = color.clone();
+
+            cx.spawn(async move |this, cx| {
+                let result = shotpoet_core::spawn(async move {
+                    let token = url.split_once("key=").map(|(_, key)| key.split('&').next().unwrap_or_default().to_owned());
+
+                    client.model_icon(&id, token.as_deref()).await
+                })
+                .await;
+                let image = match result {
+                    Ok(Ok((bytes, content_type))) => decode_model_icon(bytes, content_type.as_deref(), mono, &color),
+                    _ => None,
+                };
+
+                let _ = this.update(cx, |this, cx| {
+                    this.images.finish(&key, image);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
+
+    /// 模型的厂商图标，没读到时为空（显示按类型的通用图标）
+    pub fn model_icon(&self, model: &str, dark: bool) -> Option<Arc<Image>> {
+        self.image(&model_icon_key(model, dark))
     }
 
     /// 资源库的上传文件：消息里的附件与资源库引用在这里，发出文件后重新读取

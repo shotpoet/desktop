@@ -13,7 +13,7 @@ use super::{
     ChatPanel, Popup, Snap,
     text::{format_number, model_lines, plan_params, script_preview},
     typed,
-    widgets::{Tip, alpha, menu_item, menu_separator, outline_button, popup, primary_button, quiet_button, solid_button, spinner, thumb},
+    widgets::{Tip, alpha, menu_separator, model_row, outline_button, popup, primary_button, quiet_button, solid_button, spinner, thumb},
 };
 use crate::{
     i18n::{t, t_with, translate_server},
@@ -300,7 +300,7 @@ impl ChatPanel {
                         cx.notify();
                     })),
             )
-            .when(open, |card| card.child(div().pt(px(8.)).v_flex().child(body)))
+            .when(open, |card| card.child(super::widgets::fade_in(div().pt(px(8.)).v_flex().child(body), SharedString::from(format!("card-body-{seq}-{open}")))))
             .into_any_element()
     }
 
@@ -644,8 +644,8 @@ impl ChatPanel {
 
     // ---------- 计划卡 ----------
 
-    fn model_line(&self, item: &PlanItem, color: Rgba) -> impl IntoElement {
-        div().h_flex().min_w_0().items_center().gap(px(4.)).t_caption().text_color(color).child(icon("cube", 16, color)).child(div().min_w_0().truncate().child(format!("{} · {}", item.model_name, plan_params(item, true))))
+    fn model_line(&self, item: &PlanItem, color: Rgba, p: Palette, cx: &App) -> impl IntoElement {
+        div().h_flex().min_w_0().items_center().gap(px(4.)).t_caption().text_color(color).child(super::widgets::model_icon(self.store.read(cx), &item.model, &item.kind, 16., p)).child(div().min_w_0().truncate().child(format!("{} · {}", item.model_name, plan_params(item, true))))
     }
 
     fn plan_card(&mut self, snap: &Snap, seq: i64, content: &PlanContent, last: bool, p: Palette, cx: &mut Context<Self>) -> AnyElement {
@@ -769,7 +769,7 @@ impl ChatPanel {
                                             .t_caption()
                                             .text_color(p.tertiary)
                                             .when(!busy, |s| s.cursor_pointer().hover(|s| s.bg(p.alpha1).text_color(p.secondary)))
-                                            .child(icon("cube", 16, p.tertiary))
+                                            .child(super::widgets::model_icon(self.store.read(cx), &item.model, &item.kind, 16., p))
                                             .child(div().min_w_0().truncate().child(format!("{} · {}", item.model_name, plan_params(item, false))))
                                             .child(icon("chevron-down", 16, p.tertiary))
                                             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
@@ -808,7 +808,7 @@ impl ChatPanel {
                                     })
                                     .into_any_element()
                             } else {
-                                self.model_line(item, p.tertiary).into_any_element()
+                                self.model_line(item, p.tertiary, p, cx).into_any_element()
                             })
                             .when(item.status == "failed", |s| s.child(div().t_caption().text_color(p.warning).child(item.error.as_ref().map_or_else(|| t("agent.cards.status.failed"), |error| translate_server(error))))),
                     )
@@ -1010,7 +1010,7 @@ impl ChatPanel {
         div()
             .v_flex()
             .child(div().t_body().text_color(p.primary).child(t("agent.cards.startedFinish")))
-            .child(div().mt(px(4.)).v_flex().gap(px(4.)).children(model_lines(&content.items).into_iter().map(|item| self.model_line(item, p.tertiary))))
+            .child(div().mt(px(4.)).v_flex().gap(px(4.)).children(model_lines(&content.items).into_iter().map(|item| self.model_line(item, p.tertiary, p, cx))))
             .child(div().mt(px(12.)).v_flex().gap(px(1.)).children(rows))
             .when(running, |s| {
                 s.child(outline_button(format!("plan-stop-{seq}"), !busy, p).mt(px(16.)).w_full().child(t("agent.cards.stop")).on_click(cx.listener(|this, _, _, cx| {
@@ -1263,13 +1263,14 @@ impl ChatPanel {
 
     // ---------- 模型菜单 ----------
 
-    fn model_choices(&self, kind: &str, cx: &App) -> Vec<(String, String)> {
+    fn model_choices(&self, kind: &str, cx: &App) -> Vec<shotpoet_core::api::models::Model> {
         let target = if kind == "video" { Kind::Video } else { Kind::Image };
 
-        self.store.read(cx).chat.models.iter().filter(|model| model.kind == target).map(|model| (model.id.clone(), model.name.clone())).collect()
+        self.store.read(cx).chat.models.iter().filter(|model| model.kind == target).cloned().collect()
     }
 
-    /// 计划项的模型菜单：「自动」与同类型的模型，当前的打勾
+    /// 计划项的模型菜单：「自动」与同类型的模型，当前的打勾；承接不了这一项参数的模型置灰，都承接不了时「自动」也置灰；
+    /// 自带渠道的模型标出「自带渠道」，想要声音的视频项里不支持声音的模型标出「无声」
     pub(super) fn plan_model_menu(&self, snap: &Snap, item_key: &str, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let found = snap.messages.iter().filter_map(|message| match typed(message) {
             MessageContent::Plan(plan) if plan.status == "pending" => plan.items.iter().find(|item| item.key == item_key).cloned().map(|item| (plan.key.clone(), item)),
@@ -1278,7 +1279,9 @@ impl ChatPanel {
         let Some((plan, item)) = found else { return div().into_any_element() };
         let current = if item.auto { "auto".to_owned() } else { item.model.clone() };
         let models = self.model_choices(&item.kind, cx);
-        let kind_icon = if item.kind == "video" { "type-video" } else { "image-sparkle" };
+        let store = self.store.read(cx);
+        let wants_sound = item.kind == "video" && !item.muted;
+        let any_fits = models.iter().any(|model| super::text::fits_item(model, &item));
         let pick = |id: &str, plan: &str, item: &str| {
             let (id, plan, item) = (id.to_owned(), plan.to_owned(), item.to_owned());
 
@@ -1287,17 +1290,30 @@ impl ChatPanel {
                 this.store.update(cx, |store, cx| store.plan_action(plan.clone(), PlanOp::Model { item: item.clone(), model: id.clone() }, "agent.cards.changeModelFailed", cx));
             })
         };
+        let auto_enabled = current == "auto" || any_fits;
+        let auto_row = model_row("pm-auto", super::widgets::model_icon(store, "", &item.kind, 20., p), t("agent.composer.auto"), None, current == "auto", auto_enabled, p);
 
         popup(p)
             .w(px(288.))
             .max_h(px(440.))
-            .child(div().id("plan-model-list").v_flex().overflow_y_scroll().child(menu_item("pm-auto", Some(kind_icon), t("agent.composer.auto"), p).when(current == "auto", |s| s.bg(p.surface_hover)).on_click(pick("auto", &plan, &item.key)).child(div().size(px(16.)).when(current == "auto", |s| s.child(icon("check", 16, p.accent)))))
-                .child(menu_separator(p))
-                .children(models.into_iter().map(|(id, name)| {
-                    let selected = id == current;
+            .child(
+                div()
+                    .id("plan-model-list")
+                    .v_flex()
+                    .overflow_y_scroll()
+                    .child(if auto_enabled { auto_row.on_click(pick("auto", &plan, &item.key)).into_any_element() } else { auto_row.into_any_element() })
+                    .child(menu_separator(p))
+                    .children(models.iter().map(|model| {
+                        let selected = model.id == current;
+                        let enabled = selected || super::text::fits_item(model, &item);
+                        let own = store.chat.own_models.contains(&model.id);
+                        let silent = wants_sound && super::text::silent_model(model, &item);
+                        let trail = [own.then(|| t("agent.cards.local")), silent.then(|| t("agent.cards.silent"))].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+                        let row = model_row(SharedString::from(format!("pm-{}", model.id)), super::widgets::model_icon(store, &model.id, &item.kind, 20., p), model.name.clone(), (!trail.is_empty()).then_some(trail), selected, enabled, p);
 
-                    menu_item(SharedString::from(format!("pm-{id}")), Some("cube"), name, p).when(selected, |s| s.bg(p.surface_hover)).on_click(pick(&id, &plan, &item.key)).child(div().size(px(16.)).when(selected, |s| s.child(icon("check", 16, p.accent))))
-                })))
+                        if enabled { row.on_click(pick(&model.id, &plan, &item.key)).into_any_element() } else { row.into_any_element() }
+                    })),
+            )
             .into_any_element()
     }
 
@@ -1313,7 +1329,7 @@ impl ChatPanel {
         let kind = plan.as_ref().and_then(|plan| plan.items.iter().find(|item| item.key == item_key)).map(|item| item.kind.clone()).or(result.kind.clone()).unwrap_or_else(|| "image".into());
         let models = self.model_choices(&kind, cx);
         let credits = retry_credits(plan.as_ref(), item_key);
-        let kind_icon = if kind == "video" { "type-video" } else { "image-sparkle" };
+        let store = self.store.read(cx);
         let pick = |id: &str| {
             let (id, plan, item) = (id.to_owned(), plan_key.clone(), item_key.to_owned());
 
@@ -1326,12 +1342,19 @@ impl ChatPanel {
         popup(p)
             .w(px(240.))
             .max_h(px(320.))
-            .child(div().id("retry-model-list").v_flex().overflow_y_scroll().child(menu_item("rm-auto", Some(kind_icon), t("agent.composer.auto"), p).on_click(pick("auto")))
-                .children(models.into_iter().map(|(id, name)| {
-                    let selected = current.as_deref() == Some(id.as_str());
+            .child(
+                div()
+                    .id("retry-model-list")
+                    .v_flex()
+                    .overflow_y_scroll()
+                    .child(model_row("rm-auto", super::widgets::model_icon(store, "", &kind, 20., p), t("agent.composer.auto"), None, false, true, p).on_click(pick("auto")))
+                    .children(models.iter().map(|model| {
+                        let selected = current.as_deref() == Some(model.id.as_str());
+                        let row = model_row(SharedString::from(format!("rm-{}", model.id)), super::widgets::model_icon(store, &model.id, &kind, 20., p), model.name.clone(), None, selected, !selected, p);
 
-                    menu_item(SharedString::from(format!("rm-{id}")), Some("cube"), name, p).when(selected, |s| s.opacity(0.5)).when(!selected, |s| s.on_click(pick(&id))).child(div().size(px(16.)).when(selected, |s| s.child(icon("check", 16, p.tertiary))))
-                })))
+                        if selected { row.into_any_element() } else { row.on_click(pick(&model.id)).into_any_element() }
+                    })),
+            )
             .into_any_element()
     }
 }

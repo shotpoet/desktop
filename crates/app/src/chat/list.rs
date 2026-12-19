@@ -130,6 +130,21 @@ impl ChatPanel {
     pub(super) fn render_list(&mut self, snap: &Snap, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _ = window;
         let entries = entries_of(snap);
+
+        // 打开对话或首次读到消息时已有的各条不算新到的；之后新到的 Agent 文字显现一次
+        match self.known.as_mut() {
+            Some((session, keys)) if Some(session.as_str()) == snap.session.as_ref().map(|item| item.key.as_str()) => {
+                for entry in &entries {
+                    if keys.insert(entry.key.clone()) && entry.kind == Kind::Text {
+                        self.fresh.insert(entry.key.clone());
+                    }
+                }
+            }
+            _ => {
+                self.known = snap.session.as_ref().map(|item| (item.key.clone(), entries.iter().map(|entry| entry.key.clone()).collect()));
+                self.fresh.clear();
+            }
+        }
         let running = snap.session.as_ref().is_some_and(|session| session.status == "running");
         let idle = !running && !snap.busy;
         let session = snap.session.clone();
@@ -349,8 +364,15 @@ impl ChatPanel {
         }
 
         let text = text_of(message);
+        let body = div().min_w_0().t_body().text_color(p.primary).child(TextView::markdown(SharedString::from(format!("md-{}", entry.key)), text.clone()));
 
-        div().min_w_0().t_body().text_color(p.primary).child(TextView::markdown(SharedString::from(format!("md-{}", entry.key)), text)).into_any_element()
+        if self.fresh.contains(&entry.key) {
+            let lines = text.split('\n').map(|line| (line.chars().count() / 40 + 1) as u64).sum::<u64>();
+
+            return body.with_animation(SharedString::from(format!("reveal-{}", entry.key)), Animation::new(std::time::Duration::from_millis((lines * 90).clamp(500, 1500))), |element, delta| element.opacity(delta)).into_any_element();
+        }
+
+        body.into_any_element()
     }
 
     /// 用户消息：`background` 底、圆角 18、内边距 12 x 8 的气泡，右对齐，左侧至少留 24；附件缩略图在文字之上，
@@ -390,7 +412,16 @@ impl ChatPanel {
             .collect();
         let results = content.results.as_ref().map(|results| self.results_title(snap, results, cx));
         let skill = content.skill.as_ref().map(|skill| if skill.name.is_empty() { skill.key.clone() } else { skill.name.clone() });
-        let names: Vec<String> = inline.iter().map(|(_, visual)| format!("@{}", visual.name)).collect();
+        let inline_items: Vec<(String, Option<std::sync::Arc<Image>>, &'static str)> = inline
+            .iter()
+            .map(|(_, visual)| {
+                if let Some(path) = &visual.image {
+                    wanted.push(path.clone());
+                }
+
+                (visual.name.clone(), visual.image.as_deref().and_then(|path| store.image(path)), visual.icon)
+            })
+            .collect();
         let _ = key;
 
         let pill = |label: String, name: &'static str, image: Option<std::sync::Arc<Image>>| {
@@ -413,7 +444,7 @@ impl ChatPanel {
             .t_body()
             .text_color(p.primary)
             .when(!files.is_empty(), |bubble| bubble.child(div().h_flex().flex_wrap().gap(px(4.)).children(files.into_iter().map(|(image, fallback)| thumb(image, px(64.), px(64.), 8., fallback, p)))))
-            .when(!content.text.is_empty(), |bubble| bubble.child(self.highlighted(&content.text, &names, p)))
+            .when(!content.text.is_empty(), |bubble| bubble.child(self.inline_text(&content.text, &inline_items, p)))
             .when(!loose_images.is_empty() || skill.is_some() || results.is_some(), |bubble| {
                 bubble.child(
                     div()
@@ -428,18 +459,48 @@ impl ChatPanel {
             .into_any_element()
     }
 
-    /// 文字里的 @ 名称显示为 `accent`
-    fn highlighted(&self, text: &str, names: &[String], p: Palette) -> impl IntoElement {
-        let mut highlights: Vec<(std::ops::Range<usize>, HighlightStyle)> = Vec::new();
+    /// 用户消息的文字：文字里的 @ 名称换成引用的胶囊（16 缩略图加 `accent` 8% 底的名称），其余文字按字或词换行排列
+    fn inline_text(&self, text: &str, mentions: &[(String, Option<std::sync::Arc<Image>>, &'static str)], p: Palette) -> impl IntoElement {
+        let mut pieces: Vec<AnyElement> = Vec::new();
+        let mut rest = text;
 
-        for name in names {
-            for (at, _) in text.match_indices(name.as_str()) {
-                highlights.push((at..at + name.len(), HighlightStyle { color: Some(p.accent.into()), ..HighlightStyle::default() }));
+        let push_text = |pieces: &mut Vec<AnyElement>, chunk: &str| {
+            for unit in super::text::wrap_units(chunk) {
+                if unit == "\n" {
+                    pieces.push(div().w_full().h(px(0.)).into_any_element());
+                } else {
+                    pieces.push(div().flex_none().whitespace_nowrap().child(unit).into_any_element());
+                }
             }
-        }
-        highlights.sort_by_key(|(range, _)| range.start);
+        };
 
-        div().min_w_0().child(StyledText::new(text.to_owned()).with_highlights(highlights))
+        while !rest.is_empty() {
+            let next = mentions.iter().filter_map(|item| rest.find(&format!("@{}", item.0)).map(|at| (at, item))).min_by_key(|(at, item)| (*at, std::cmp::Reverse(item.0.len())));
+            let Some((at, (name, image, icon_name))) = next else {
+                push_text(&mut pieces, rest);
+                break;
+            };
+
+            push_text(&mut pieces, &rest[..at]);
+            pieces.push(
+                div()
+                    .flex_none()
+                    .max_w(px(240.))
+                    .h_flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .mx(px(2.))
+                    .child(match image {
+                        Some(image) => img(ImageSource::Image(image.clone())).size(px(16.)).rounded(px(4.)).object_fit(ObjectFit::Cover).into_any_element(),
+                        None => div().size(px(16.)).flex_none().rounded(px(4.)).bg(p.surface).flex().items_center().justify_center().child(icon(icon_name, 12, p.secondary)).into_any_element(),
+                    })
+                    .child(div().min_w_0().truncate().rounded(px(4.)).px(px(2.)).bg(alpha(p.accent, 0.08)).text_color(p.accent).child(name.clone()))
+                    .into_any_element(),
+            );
+            rest = &rest[at + 1 + name.len()..];
+        }
+
+        div().min_w_0().flex().flex_wrap().items_center().children(pieces)
     }
 
     /// 消息下方的操作按钮：24 的圆形，悬停这条消息时淡入；用户消息的在右侧，Agent 文字的在左侧
