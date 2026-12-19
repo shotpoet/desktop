@@ -141,6 +141,13 @@ impl Root {
 
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // 品牌色板跟随组件主题的深浅（系统外观变化与驱动命令 `appearance` 都会改组件主题）
+        if gpui_kit::component::Theme::global(cx).is_dark() != cx.theme().dark {
+            let appearance = if cx.theme().dark { WindowAppearance::Light } else { WindowAppearance::Dark };
+            cx.set_global(Theme::of(appearance));
+            crate::theme::sync_components(cx);
+        }
+
         if let Status::SignedIn(account) = &self.status {
             let shell = match &self.shell {
                 Some(shell) => shell.clone(),

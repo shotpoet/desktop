@@ -53,6 +53,24 @@ impl Stage {
     }
 }
 
+/// 阶段视图向工作台发出的事件：各阶段视图实现 `EventEmitter<StageEvent>`，工作台订阅并处理
+#[derive(Clone, Debug, PartialEq)]
+pub enum StageEvent {
+    /// 卡片进入或退出全屏
+    Fullscreen(bool),
+    /// 打开导出中心
+    OpenExportCenter,
+    /// 切换到另一个阶段
+    SwitchStage(Stage),
+    /// 打开资产详情窗：资产标识、先显示的版本、是否直接展开 AI Edit
+    OpenAsset { key: String, version: Option<i64>, edit: bool },
+}
+
+impl EventEmitter<StageEvent> for script::ScriptStage {}
+impl EventEmitter<StageEvent> for assets::AssetsStage {}
+impl EventEmitter<StageEvent> for storyboard::StoryboardStage {}
+impl EventEmitter<StageEvent> for editing::EditingStage {}
+
 pub fn card(stage: Stage, title: String, body: impl IntoElement) -> impl IntoElement {
     crate::workspace::card::CardShell::new(stage, title).body(body)
 }

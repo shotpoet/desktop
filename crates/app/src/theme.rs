@@ -144,11 +144,6 @@ pub trait ThemeExt {
 
 impl ThemeExt for App {
     fn theme(&self) -> Palette {
-        // 深浅色以组件主题的模式为准：随系统变化时由 `sync_components` 同步，驱动命令 `appearance` 也只改它
-        if self.has_global::<gpui_kit::component::Theme>() {
-            return if gpui_kit::component::Theme::global(self).is_dark() { Palette::DARK } else { Palette::LIGHT };
-        }
-
         self.try_global::<Theme>().map_or(Palette::LIGHT, |theme| theme.0)
     }
 }

@@ -10,7 +10,7 @@ use crate::chat::ChatPanel;
 use crate::i18n::t;
 use crate::pages::project_menu::ProjectMenu;
 use crate::pages::widgets::{TipExt as _, overlay, ring};
-use crate::stages::{Stage, assets::AssetsStage, editing::EditingStage, script::ScriptStage, storyboard::StoryboardStage};
+use crate::stages::{Stage, StageEvent, assets::AssetsStage, editing::EditingStage, script::ScriptStage, storyboard::StoryboardStage};
 use crate::store::AppStore;
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
@@ -39,6 +39,9 @@ pub fn card_margin_y(stage: Stage) -> f32 {
 
 /// 居中与适应的过渡：400ms 弹簧曲线
 const PAN_MS: u64 = 420;
+
+/// 进出全屏时卡片尺寸与位置的过渡：420ms 弹簧曲线
+const FULLSCREEN_MS: u64 = 420;
 
 /// 切换阶段时卡片淡入并上移 8px
 const NODE_IN_MS: u64 = 300;
@@ -73,6 +76,16 @@ pub struct WorkspaceView {
     stage_seq: u32,
     drag: Option<Drag>,
     live_width: Option<f32>,
+    /// 画布区域在窗口中的位置与大小（上一帧量得）
+    frame: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
+    /// 上一次渲染时是否全屏，变化时开始过渡
+    was_fullscreen: bool,
+    /// 进出全屏的过渡：（序号，是否进入）
+    fullscreen_anim: Option<(u32, bool)>,
+    fullscreen_seq: u32,
+    /// 阶段请求打开资产详情窗
+    focus: FocusHandle,
+    asset_handler: std::rc::Rc<std::cell::RefCell<Option<Box<dyn Fn(&str, Option<i64>, bool, &mut Window, &mut App)>>>>,
 }
 
 impl WorkspaceView {
@@ -94,15 +107,25 @@ impl WorkspaceView {
             )
         });
 
+        let script = cx.new(|cx| ScriptStage::new(store.clone(), cx));
+        let assets = cx.new(|cx| AssetsStage::new(store.clone(), cx));
+        let storyboard = cx.new(|cx| StoryboardStage::new(store.clone(), cx));
+        let editing = cx.new(|cx| EditingStage::new(store.clone(), cx));
+
+        cx.subscribe_in(&script, window, |this, _, event: &StageEvent, window, cx| this.on_stage(event, window, cx)).detach();
+        cx.subscribe_in(&assets, window, |this, _, event: &StageEvent, window, cx| this.on_stage(event, window, cx)).detach();
+        cx.subscribe_in(&storyboard, window, |this, _, event: &StageEvent, window, cx| this.on_stage(event, window, cx)).detach();
+        cx.subscribe_in(&editing, window, |this, _, event: &StageEvent, window, cx| this.on_stage(event, window, cx)).detach();
+
         Self {
             project_menu,
             header_controls: None,
             export,
             chat: cx.new(|cx| ChatPanel::new(store.clone(), window, cx)),
-            script: cx.new(|cx| ScriptStage::new(store.clone(), cx)),
-            assets: cx.new(|cx| AssetsStage::new(store.clone(), cx)),
-            storyboard: cx.new(|cx| StoryboardStage::new(store.clone(), cx)),
-            editing: cx.new(|cx| EditingStage::new(store.clone(), cx)),
+            script,
+            assets,
+            storyboard,
+            editing,
             store,
             stage: Stage::Script,
             pan: point(0., 0.),
@@ -111,7 +134,36 @@ impl WorkspaceView {
             stage_seq: 0,
             drag: None,
             live_width: None,
+            frame: Default::default(),
+            was_fullscreen: false,
+            fullscreen_anim: None,
+            fullscreen_seq: 0,
+            asset_handler: Default::default(),
+            focus: cx.focus_handle(),
         }
+    }
+
+    /// 处理阶段视图发出的事件
+    fn on_stage(&mut self, event: &StageEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            StageEvent::Fullscreen(on) => Fullscreen::set(*on, cx),
+            StageEvent::OpenExportCenter => {
+                if let Some(open) = self.export.borrow().as_ref() {
+                    open(window, cx);
+                }
+            }
+            StageEvent::SwitchStage(stage) => self.set_stage(*stage, cx),
+            StageEvent::OpenAsset { key, version, edit } => {
+                if let Some(open) = self.asset_handler.borrow().as_ref() {
+                    open(key, *version, *edit, window, cx);
+                }
+            }
+        }
+    }
+
+    /// 登记打开资产详情窗的动作（资产阶段与故事板请求时调用）
+    pub fn set_asset_handler(&mut self, handler: impl Fn(&str, Option<i64>, bool, &mut Window, &mut App) + 'static) {
+        *self.asset_handler.borrow_mut() = Some(Box::new(handler));
     }
 
     /// 登记项目菜单里「导出」的动作（打开导出中心）
@@ -140,6 +192,9 @@ impl WorkspaceView {
         self.pan = point(0., 0.);
         self.pan_anim = None;
         Fullscreen::set(false, cx);
+        // 切换阶段时退出全屏不带过渡
+        self.was_fullscreen = false;
+        self.fullscreen_anim = None;
         cx.notify();
     }
 
@@ -287,13 +342,36 @@ impl WorkspaceView {
                 .child(div().w_full().max_w(px(stage.width())).min_w(px(CARD_MIN_WIDTH)).h_full().min_h(px(CARD_MIN_HEIGHT)).occlude().child(self.card()))
         };
 
-        let positioned = match anim {
-            Some((seq, from)) if !fullscreen => content
+        let frame = self.frame.get().size;
+        let (fw, fh) = (f32::from(frame.width), f32::from(frame.height));
+
+        let positioned = match (self.fullscreen_anim, anim) {
+            // 进出全屏：卡片的位置与尺寸在居中的卡片与整个画布区域之间过渡
+            (Some((seq, entering)), _) if fw > 0. => {
+                let cw = stage.width().min(fw - CARD_MARGIN_X * 2.).max(CARD_MIN_WIDTH);
+                let ch = (fh - margin_y * 2.).max(CARD_MIN_HEIGHT);
+                let normal = ((fw - cw) / 2. + pan.x, (fh - ch) / 2. + pan.y, cw, ch);
+                let full = (0., 0., fw, fh);
+                let (from, to) = if entering { (normal, full) } else { (full, normal) };
+                let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+
+                div()
+                    .absolute()
+                    .left(px(from.0))
+                    .top(px(from.1))
+                    .w(px(from.2))
+                    .h(px(from.3))
+                    .child(div().size_full().occlude().child(self.card()))
+                    .with_animation(SharedString::from(format!("fullscreen-{seq}")), Animation::new(Duration::from_millis(FULLSCREEN_MS)).with_easing(spring), move |el, t| el.left(px(lerp(from.0, to.0, t))).top(px(lerp(from.1, to.1, t))).w(px(lerp(from.2, to.2, t))).h(px(lerp(from.3, to.3, t))))
+                    .into_any_element()
+            }
+            (_, Some((seq, from))) if !fullscreen => content
                 .with_animation(SharedString::from(format!("pan-{seq}")), Animation::new(Duration::from_millis(PAN_MS)).with_easing(spring), move |el, delta| el.left(px(from.x * (1. - delta))).top(px(from.y * (1. - delta))))
                 .into_any_element(),
             _ if fullscreen => content.into_any_element(),
             _ => content.left(px(pan.x)).top(px(pan.y)).into_any_element(),
         };
+        let measure = self.frame.clone();
 
         div()
             .id("canvas")
@@ -312,6 +390,9 @@ impl WorkspaceView {
                 this.pan_anim = None;
                 cx.notify();
             }))
+            .child(
+                canvas(move |bounds, _, _| measure.set(bounds), |_, _, _, _| ()).absolute().size_full(),
+            )
             .child(
                 div()
                     .id("canvas-blank")
@@ -350,6 +431,29 @@ impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.theme();
         let fullscreen = Fullscreen::get(cx);
+        // 全屏状态变化（卡片的按钮、Esc 或阶段事件）：开始一段尺寸过渡
+        if fullscreen != self.was_fullscreen {
+            self.was_fullscreen = fullscreen;
+            self.fullscreen_seq += 1;
+            let seq = self.fullscreen_seq;
+            self.fullscreen_anim = Some((seq, fullscreen));
+            // Esc 退出全屏要有焦点
+            if fullscreen {
+                let focus = self.focus.clone();
+                window.defer(cx, move |window, cx| focus.focus(window, cx));
+            }
+
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_millis(FULLSCREEN_MS + 60)).await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.fullscreen_anim.is_some_and(|(id, _)| id == seq) {
+                        this.fullscreen_anim = None;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
         let layout = Layout::get(cx);
         let width = clamp_chat(self.live_width.unwrap_or(layout.chat_width)).min((f32::from(window.viewport_size().width) - 320.).max(CHAT_MIN_WIDTH));
         let loading = {
@@ -416,15 +520,16 @@ impl Render for WorkspaceView {
 
         div()
             .id("workspace")
-            .h_flex()
-            .size_full()
-            .bg(p.background)
-            .text_color(p.primary)
+            .track_focus(&self.focus)
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" && Fullscreen::get(cx) {
                     Fullscreen::set(false, cx);
                 }
             }))
+            .h_flex()
+            .size_full()
+            .bg(p.background)
+            .text_color(p.primary)
             .child(div().relative().w(px(width)).h_full().flex_none().bg(p.surface).shadow(ring(p)).child(
                         div()
                             .v_flex()
