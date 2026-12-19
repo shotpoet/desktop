@@ -66,7 +66,7 @@ impl Client {
             .user_agent(concat!("ShotPoet-Desktop/", env!("CARGO_PKG_VERSION")))
             .build()
             .expect("valid http client");
-        let token = vault::get(VAULT_SESSION).ok().flatten();
+        let token = vault::get(VAULT_SESSION).ok().flatten().filter(|token| !token.is_empty());
 
         Self { http, site: config::site(), token: Mutex::new(token) }
     }
@@ -191,9 +191,13 @@ impl Client {
         self.json(self.request(reqwest::Method::POST, path)?.json(body)).await
     }
 
+    /// 清除本机的登录会话：先清内存里的令牌；钥匙串删除失败（如条目的访问控制不允许）时改写为空值，下次启动不会恢复会话
     fn forget(&self) -> Result<(), Error> {
-        vault::remove(VAULT_SESSION)?;
         *self.token.lock().unwrap() = None;
+
+        if let Err(error) = vault::remove(VAULT_SESSION) {
+            vault::set(VAULT_SESSION, "").map_err(|_| error)?;
+        }
 
         Ok(())
     }
