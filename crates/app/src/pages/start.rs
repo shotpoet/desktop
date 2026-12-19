@@ -9,12 +9,14 @@ use gpui_kit::*;
 use shotpoet_core::agent::Project;
 
 use super::composer::StartComposer;
-use super::dialogs::ConfirmDialog;
-use super::widgets::{TipExt as _, backdrop, cover, date_medium, dropdown, menu_item, menu_separator, popup};
+use super::widgets::{cover, date_medium};
 use crate::i18n::{language, t, t_with};
 use crate::store::AppStore;
 use crate::theme::{Palette, ThemeExt, Typography};
-use crate::ui::icon;
+use crate::ui::dialog::{Confirm, confirm};
+use crate::ui::menu::{Entry, Item, MenuEvent, MenuView, show};
+use crate::ui::popup::{Align, CellMap, Place, Side};
+use crate::ui::{icon, tooltip};
 use crate::workspace::chrome::{TITLE_BAR, window_controls, window_start};
 use crate::workspace::layout::{Layout, SIDEBAR_WIDTH};
 
@@ -31,8 +33,9 @@ pub struct StartPage {
     /// 正在改名的项目与它的输入框
     editing: Option<(String, Entity<InputState>)>,
     /// 打开了选项菜单的项目
-    menu: Option<String>,
-    confirm: Option<Entity<ConfirmDialog>>,
+    menu: Option<(String, Entity<MenuView>)>,
+    /// 各项目选项按钮的位置，菜单据此定位
+    cells: CellMap,
     removing: Vec<String>,
     saving: bool,
     opener: Rc<std::cell::RefCell<Option<Box<dyn Fn(&str, &mut App)>>>>,
@@ -52,7 +55,7 @@ impl StartPage {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
         store.update(cx, |store, cx| store.reload_projects(cx));
 
-        Self { store, composer, strip: ScrollHandle::new(), editing: None, menu: None, confirm: None, removing: Vec::new(), saving: false, opener }
+        Self { store, composer, strip: ScrollHandle::new(), editing: None, menu: None, cells: CellMap::default(), removing: Vec::new(), saving: false, opener }
     }
 
     pub fn set_opener(&mut self, opener: Box<dyn Fn(&str, &mut App)>) {
@@ -132,20 +135,52 @@ impl StartPage {
         cx.notify();
     }
 
-    fn ask_delete(&mut self, project: &Project, window: &mut Window, cx: &mut Context<Self>) {
+    fn ask_delete(&mut self, project: &Project, cx: &mut Context<Self>) {
         let key = project.key.clone();
-        let dialog = cx.new(|cx| ConfirmDialog::new(t("agent.projects.delete"), t_with("agent.projects.deleteText", &[("name", project.name.clone())]), t("common.delete"), true, window, cx));
+        let entity = cx.entity();
 
-        cx.subscribe(&dialog, move |this, _, event: &super::dialogs::Confirmed, cx| {
-            this.confirm = None;
-            if event.0 {
-                this.remove(&key, cx);
-            }
+        self.menu = None;
+        confirm(
+            cx,
+            Confirm {
+                title: t("agent.projects.delete").into(),
+                text: t_with("agent.projects.deleteText", &[("name", project.name.clone())]).into(),
+                ok: t("common.delete").into(),
+                danger: true,
+                on_ok: std::rc::Rc::new(move |_, cx| {
+                    let key = key.clone();
+                    entity.update(cx, |this, cx| this.remove(&key, cx));
+                }),
+            },
+        );
+        cx.notify();
+    }
+
+    /// 打开项目的选项菜单：重命名、删除
+    fn open_menu(&mut self, project: &Project, cx: &mut Context<Self>) {
+        let page = cx.entity().downgrade();
+        let (key, name, owned) = (project.key.clone(), project.name.clone(), project.clone());
+        let rename = {
+            let page = page.clone();
+            Item::new(t("agent.projects.rename"), move |window, cx| {
+                let (key, name) = (key.clone(), name.clone());
+                let _ = page.update(cx, |this, cx| this.start_rename(&key, &name, window, cx));
+            })
+            .icon("edit")
+        };
+        let delete = Item::new(t("common.delete"), move |_, cx| {
+            let owned = owned.clone();
+            let _ = page.update(cx, |this, cx| this.ask_delete(&owned, cx));
+        })
+        .icon("delete");
+        let view = cx.new(|_| MenuView::new(vec![Entry::Item(rename), Entry::Separator, Entry::Item(delete)], 196.));
+
+        cx.subscribe(&view, |this, _, _: &MenuEvent, cx| {
+            this.menu = None;
             cx.notify();
         })
         .detach();
-        self.confirm = Some(dialog);
-        self.menu = None;
+        self.menu = Some((project.key.clone(), view));
         cx.notify();
     }
 
@@ -193,7 +228,8 @@ impl StartPage {
         let removing = self.removing.contains(&project.key);
         let has_image = project.covers.iter().any(|output| output.image.is_some());
         let editing = self.editing.as_ref().filter(|(editing, _)| *editing == project.key).map(|(_, state)| state.clone());
-        let menu_open = self.menu.as_deref() == Some(project.key.as_str());
+        let menu_open = self.menu.as_ref().is_some_and(|(key, _)| *key == project.key);
+        let cell = self.cells.get(&project.key);
         let group = SharedString::from(format!("card-name-{}", project.key));
         let name = project.name.clone();
         let date = t_with("agent.projects.updated", &[("date", date_medium(&project.updated_at))]);
@@ -243,6 +279,7 @@ impl StartPage {
             .child(
                 div()
                     .id(SharedString::from(format!("options-{}", project.key)))
+                    .relative()
                     .mt(px(-2.))
                     .size(px(24.))
                     .flex()
@@ -252,37 +289,29 @@ impl StartPage {
                     .cursor_pointer()
                     .when(menu_open, |b| b.bg(p.surface_hover))
                     .hover(|b| b.bg(p.surface_hover))
+                    .child(cell.track())
                     .child(icon("menu", 16, p.secondary))
                     .on_click(cx.listener({
-                        let key = key.clone();
+                        let project = project.clone();
                         move |this, _, _, cx| {
-                            this.menu = if this.menu.as_deref() == Some(key.as_str()) { None } else { Some(key.clone()) };
-                            cx.notify();
+                            if this.menu.as_ref().is_some_and(|(key, _)| *key == project.key) {
+                                this.menu = None;
+                                cx.notify();
+                            } else {
+                                this.open_menu(&project, cx);
+                            }
                         }
                     })),
             )
-            .when(menu_open, |holder| {
-                let entity = cx.entity();
-                let rename_key = key.clone();
-                let rename_name = name.clone();
-                let delete_project = project.clone();
+            .when_some(self.menu.as_ref().filter(|(key, _)| *key == project.key).map(|(_, view)| view.clone()), |holder, view| {
+                let page = cx.entity().downgrade();
 
-                holder
-                    .child(backdrop(window, "card-menu-backdrop", move |_, cx| {
-                        entity.update(cx, |this, cx| {
-                            this.menu = None;
-                            cx.notify();
-                        })
-                    }))
-                    .child(dropdown(
-                        false,
-                        true,
-                        4.,
-                        popup(p, 196.)
-                            .child(menu_item("menu-rename", p, "edit", t("agent.projects.rename")).on_click(cx.listener(move |this, _, window, cx| this.start_rename(&rename_key, &rename_name, window, cx))))
-                            .child(menu_separator(p))
-                            .child(menu_item("menu-delete", p, "delete", t("common.delete")).on_click(cx.listener(move |this, _, window, cx| this.ask_delete(&delete_project, window, cx)))),
-                    ))
+                holder.child(show(window, &view, cell.get(), Place::new(Side::Below, Align::End, 4.), move |_, cx| {
+                    let _ = page.update(cx, |this, cx| {
+                        this.menu = None;
+                        cx.notify();
+                    });
+                }))
             });
 
         div()
@@ -376,7 +405,7 @@ impl StartPage {
                         .shadow(super::widgets::ring(p))
                         .cursor_pointer()
                         .hover(|b| b.bg(p.surface_hover))
-                        .tip(t(if side_end { "agent.storyboard.scrollForward" } else { "agent.storyboard.scrollBack" }), p)
+                        .tooltip(tooltip::text(t(if side_end { "agent.storyboard.scrollForward" } else { "agent.storyboard.scrollBack" })))
                         .child(icon(if side_end { "chevron-right" } else { "chevron-left" }, 20, p.primary))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let mut offset = this.strip.offset();
@@ -424,7 +453,7 @@ impl StartPage {
                                     this.composer.update(cx, |composer, cx| composer.pick_skill(&key, window, cx));
                                 }));
 
-                            if skill.description.is_empty() { chip.into_any_element() } else { chip.tip(skill.description.clone(), p).into_any_element() }
+                            if skill.description.is_empty() { chip.into_any_element() } else { chip.tooltip(tooltip::text(skill.description.clone())).into_any_element() }
                         })),
                 )
                 .child(edge(false, start, "skills-back", cx))
@@ -516,6 +545,5 @@ impl Render for StartPage {
                         .child(div().mx_auto().mt(px(60.)).w_full().max_w(px(1296.)).child(div().t_heading().child(t("agent.start.myProjects"))).child(div().mt(px(16.)).child(grid))),
                 ),
             )
-            .children(self.confirm.clone())
     }
 }

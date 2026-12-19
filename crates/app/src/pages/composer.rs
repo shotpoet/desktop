@@ -12,7 +12,6 @@ use shotpoet_core::agent::AgentStyle;
 
 use super::models::{Changed, ModelMenu, Picked};
 use super::styles::{StyleDialog, StylePicked};
-use super::widgets::TipExt as _;
 use crate::i18n::{t, t_with};
 use crate::store::AppStore;
 use crate::store::start::{StartInput, file_kind};
@@ -231,7 +230,7 @@ impl Render for StartComposer {
                             .rounded_full()
                             .cursor_pointer()
                             .hover(|b| b.bg(p.surface_pressed))
-                            .tip(t_with("agent.composer.remove", &[("name", name)]), p)
+                            .tooltip(crate::ui::tooltip::text(t_with("agent.composer.remove", &[("name", name)])))
                             .child(icon("close", 12, p.primary))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.files.retain(|path| *path != remove);
@@ -311,7 +310,7 @@ impl Render for StartComposer {
                     .min_w_0()
                     .items_center()
                     .gap(px(4.))
-                    .child(div().id("start-attach").size(px(36.)).flex_none().flex().items_center().justify_center().rounded_full().cursor_pointer().hover(|b| b.bg(p.surface_hover)).tip(t("agent.composer.attach"), p).child(icon("plus", 20, p.primary)).on_click(cx.listener(|this, _, _, cx| this.browse(cx))))
+                    .child(div().id("start-attach").size(px(36.)).flex_none().flex().items_center().justify_center().rounded_full().cursor_pointer().hover(|b| b.bg(p.surface_hover)).tooltip(crate::ui::tooltip::text(t("agent.composer.attach"))).child(icon("plus", 20, p.primary)).on_click(cx.listener(|this, _, _, cx| this.browse(cx))))
                     .child(self.models.clone())
                     .child(style_tool)
                     .child(div().flex_1())

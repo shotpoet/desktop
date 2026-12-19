@@ -5,7 +5,6 @@ pub mod dialogs;
 pub mod library_picker;
 pub mod models;
 pub mod nav;
-pub mod project_menu;
 pub mod start;
 pub mod styles;
 pub mod widgets;

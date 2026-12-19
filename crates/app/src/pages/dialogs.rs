@@ -6,63 +6,15 @@ use gpui_kit::*;
 use shotpoet_core::agent::Preference;
 
 use super::nav;
-use super::widgets::{date_medium, dialog, outline_button, segmented, solid_button, switch};
+use super::widgets::date_medium;
 use crate::i18n::{t, t_with};
 use crate::store::AppStore;
-use crate::theme::{ThemeExt, Typography};
-use crate::ui::icon;
+use crate::theme::{Palette, ThemeExt, Typography};
+use crate::ui::{button, dialog::modal, icon, segmented::segmented_grid, switch::switch};
 
-/// 确认框的结果：`true` 为确认
-pub struct Confirmed(pub bool);
-
-pub struct ConfirmDialog {
-    title: String,
-    text: String,
-    ok: String,
-    danger: bool,
-    focus: FocusHandle,
-}
-
-impl EventEmitter<Confirmed> for ConfirmDialog {}
-
-impl ConfirmDialog {
-    pub fn new(title: String, text: String, ok: String, danger: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let focus = cx.focus_handle();
-        focus.focus(window, cx);
-
-        Self { title, text, ok, danger, focus }
-    }
-}
-
-impl Render for ConfirmDialog {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = cx.theme();
-        let entity = cx.entity();
-
-        let content = div()
-            .id("confirm")
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    cx.stop_propagation();
-                    cx.emit(Confirmed(false));
-                }
-            }))
-            .v_flex()
-            .child(div().t_title().child(self.title.clone()))
-            .child(div().mt(px(12.)).t_body().text_color(p.secondary).child(self.text.clone()))
-            .child(
-                div()
-                    .mt(px(32.))
-                    .h_flex()
-                    .justify_end()
-                    .gap(px(8.))
-                    .child(outline_button("confirm-cancel", p, false, t("common.cancel")).on_click(cx.listener(|_, _, _, cx| cx.emit(Confirmed(false)))))
-                    .child(solid_button("confirm-ok", p, if self.danger { p.warning } else { p.primary }, self.ok.clone()).on_click(cx.listener(|_, _, _, cx| cx.emit(Confirmed(true))))),
-            );
-
-        dialog(window, p, 420., 20., 32., move |_, cx| entity.update(cx, |_, cx| cx.emit(Confirmed(false))), content)
-    }
+/// 对话框面板：圆角、`surface` 底、对话框阴影，宽度在窗口较小时四周各留 16
+fn panel(window: &Window, p: Palette, width: f32, radius: f32, pad: f32) -> Div {
+    div().v_flex().w(px(width.min(f32::from(window.viewport_size().width) - 32.))).max_h(window.viewport_size().height - px(32.)).overflow_hidden().rounded(px(radius)).bg(p.surface).text_color(p.primary).shadow(p.dialog()).p(px(pad))
 }
 
 // 项目设置 ---------------------------------------------------------------------------------------------------------
@@ -187,12 +139,13 @@ impl Render for SettingsDialog {
         let p = cx.theme();
         let entity = cx.entity();
         let has_channels = self.store.read(cx).start.own_channels;
-        let options = |items: &[String]| items.iter().map(|value| (value.clone(), value.clone())).collect::<Vec<_>>();
+        let options = |items: &[String]| items.iter().map(|value| (value.clone(), SharedString::from(value.clone()))).collect::<Vec<_>>();
         let (ratios, resolutions) = (options(&self.ratios), options(&self.resolutions));
         let title = match &self.episode {
             Some((_, number)) => t_with("agent.storyboard.episodeSettingsTitle", &[("episode", format!("EP {number:02}"))]),
             None => t("agent.workspace.settingsTitle"),
         };
+        let (set_ratio, set_resolution, set_own, cancel, save) = (entity.clone(), entity.clone(), entity.clone(), entity.clone(), entity.clone());
 
         let content = div()
             .id("settings")
@@ -206,31 +159,34 @@ impl Render for SettingsDialog {
             .v_flex()
             .child(div().t_title().child(title))
             .child(div().mt(px(24.)).mb(px(8.)).t_body_strong().child(t("agent.workspace.ratio")))
-            .child(segmented("settings-ratio", p, &ratios, &self.ratio, self.ratios.len().min(5), cx, |this: &mut Self, value, cx| {
-                this.ratio = value;
-                cx.notify();
+            .child(segmented_grid("settings-ratio", ratios, &[], &self.ratio.clone(), self.ratios.len().min(5), cx, move |value, _, cx| {
+                set_ratio.update(cx, |this, cx| {
+                    this.ratio = value;
+                    cx.notify();
+                })
             }))
             .child(div().mt(px(24.)).mb(px(8.)).t_body_strong().child(t("agent.workspace.resolution")))
-            .child(segmented("settings-resolution", p, &resolutions, &self.resolution, self.resolutions.len().min(5), cx, |this: &mut Self, value, cx| {
-                this.resolution = value;
-                cx.notify();
+            .child(segmented_grid("settings-resolution", resolutions, &[], &self.resolution.clone(), self.resolutions.len().min(5), cx, move |value, _, cx| {
+                set_resolution.update(cx, |this, cx| {
+                    this.resolution = value;
+                    cx.notify();
+                })
             }))
             .when(self.episode.is_none() && has_channels, |column| {
                 column.child(
                     div()
-                        .id("settings-own")
                         .mt(px(24.))
                         .h_flex()
                         .items_center()
                         .justify_between()
                         .gap(px(16.))
-                        .cursor_pointer()
-                        .child(div().v_flex().child(div().t_body_strong().child(t("agent.workspace.ownChannel"))).child(div().mt(px(4.)).t_caption().text_color(p.tertiary).child(t("agent.workspace.ownChannelHint"))))
-                        .child(switch("settings-own-switch", p, self.own_channel))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.own_channel = !this.own_channel;
-                            cx.notify();
-                        })),
+                        .child(div().v_flex().flex_1().min_w_0().child(div().t_body_strong().child(t("agent.workspace.ownChannel"))).child(div().mt(px(4.)).t_caption().text_color(p.tertiary).child(t("agent.workspace.ownChannelHint"))))
+                        .child(div().flex_none().child(switch("settings-own-switch", self.own_channel, cx, move |checked, _, cx| {
+                            set_own.update(cx, |this, cx| {
+                                this.own_channel = checked;
+                                cx.notify();
+                            })
+                        }))),
                 )
             })
             .child(
@@ -239,11 +195,11 @@ impl Render for SettingsDialog {
                     .h_flex()
                     .justify_end()
                     .gap(px(8.))
-                    .child(outline_button("settings-cancel", p, false, t("agent.workspace.cancel")).on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))))
-                    .child(solid_button("settings-save", p, p.primary, t("agent.workspace.save")).when(self.saving, |button| button.opacity(0.6)).on_click(cx.listener(|this, _, _, cx| this.save(cx)))),
+                    .child(button::outline("settings-cancel", t("agent.workspace.cancel")).on_click(move |_, _, cx| cancel.update(cx, |_, cx| cx.emit(DismissEvent))))
+                    .child(button::dark("settings-save", t("agent.workspace.save")).busy(self.saving).on_click(move |_, _, cx| save.update(cx, |this, cx| this.save(cx)))),
             );
 
-        dialog(window, p, 480., 24., 32., move |_, cx| entity.update(cx, |_, cx| cx.emit(DismissEvent)), content)
+        modal(window, p, panel(window, p, 480., 24., 32.).child(content), move |_, cx| entity.update(cx, |_, cx| cx.emit(DismissEvent))).into_any_element()
     }
 }
 
@@ -380,7 +336,10 @@ impl Render for PreferencesDialog {
                                     .child(div().h_flex().items_baseline().gap(px(8.)).min_w_0().child(div().flex_none().t_body().text_color(p.secondary).child(preference_label(&item.key))).child(div().min_w_0().truncate().t_body_strong().child(item.value.clone())))
                                     .child(div().mt(px(2.)).h_flex().items_center().gap(px(4.)).min_w_0().t_caption().text_color(p.tertiary).child(source).child("·").child(div().flex_none().child(date_medium(&item.created_at)))),
                             )
-                            .child(outline_button(SharedString::from(format!("preference-remove-{}", item.key)), p, true, t("agent.preferences.remove")).when(removing, |button| button.opacity(0.6)).on_click(cx.listener(move |this, _, _, cx| this.remove(&key, cx))))
+                            .child(button::outline(SharedString::from(format!("preference-remove-{}", item.key)), t("agent.preferences.remove")).small().busy(removing).on_click({
+                                let entity = cx.entity();
+                                move |_, _, cx| entity.update(cx, |this, cx| this.remove(&key, cx))
+                            }))
                     }))
                     .into_any_element(),
             }
@@ -409,6 +368,6 @@ impl Render for PreferencesDialog {
             .child(div().mt(px(8.)).t_body().text_color(p.secondary).child(t("agent.preferences.description")))
             .child(body);
 
-        dialog(window, p, 480., 24., 32., move |_, cx| entity.update(cx, |_, cx| cx.emit(DismissEvent)), content)
+        modal(window, p, panel(window, p, 480., 24., 32.).child(content), move |_, cx| entity.update(cx, |_, cx| cx.emit(DismissEvent))).into_any_element()
     }
 }

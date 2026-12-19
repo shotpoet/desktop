@@ -6,7 +6,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use shotpoet_core::agent::AgentStyle;
 
-use super::widgets::{cover, overlay};
+use super::widgets::cover;
+use crate::ui::dialog::modal;
 use crate::i18n::t;
 use crate::store::AppStore;
 use crate::theme::{ThemeExt, Typography};
@@ -154,8 +155,6 @@ impl Render for StyleDialog {
             .bg(p.surface)
             .text_color(p.primary)
             .shadow(p.dialog())
-            .occlude()
-            .on_click(|_, _, cx| cx.stop_propagation())
             .child(div().absolute().top_0().left_0().right_0().h(px(60.)).bg(linear_gradient(180., linear_color_stop(p.background, 0.), linear_color_stop(p.background.opacity(0.), 1.))))
             .child(
                 div()
@@ -187,9 +186,8 @@ impl Render for StyleDialog {
             .child(div().relative().mt(px(8.)).flex_none().h_flex().items_center().justify_between().gap(px(8.)).px(px(24.)).child(tabs).child(search))
             .child(div().id("style-list").mt(px(24.)).flex_1().min_h_0().px(px(24.)).pb(px(24.)).overflow_y_scroll().child(body));
 
-        overlay(
-            window,
-            div().id("style-backdrop").size_full().flex().items_center().justify_center().bg(p.overlay_image).occlude().on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))).child(panel),
-        )
+        let entity = cx.entity();
+
+        modal(window, p, panel, move |_, cx| entity.update(cx, |_, cx| cx.emit(DismissEvent))).into_any_element()
     }
 }

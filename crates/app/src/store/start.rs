@@ -24,8 +24,6 @@ pub struct StartState {
     pub sending: bool,
     /// 有自带渠道（项目设置里才显示「使用自带渠道」）
     pub own_channels: bool,
-    /// 最近一次动作的失败提示，界面取走后清空
-    pub toast: Option<String>,
 }
 
 /// 起始输入框发出的内容
@@ -76,14 +74,9 @@ impl AppStore {
         self.load_projects(cx);
     }
 
-    /// 取走最近一次动作的失败提示
-    pub fn take_toast(&mut self) -> Option<String> {
-        self.start.toast.take()
-    }
-
+    /// 动作失败的提示：走共用的提示条
     pub fn toast(&mut self, text: String, cx: &mut Context<Self>) {
-        self.start.toast = Some(text);
-        cx.notify();
+        crate::ui::toast::error(cx, text);
     }
 
     /// 起始页项目列表的新建格：新建空项目并打开

@@ -115,6 +115,8 @@ pub struct ChatPanel {
     pub(crate) typing: String,
     pub(crate) last_session: Option<String>,
     pub(crate) resizing: Option<(f32, f32)>,
+    /// 对话栏左上角在窗口中的位置（绘制时记录），弹出菜单据此定位
+    pub(crate) origin: std::rc::Rc<std::cell::Cell<Point<Pixels>>>,
     /// 每次打开弹层加一，淡入动画按它重播
     pub(crate) popup_id: u64,
     /// 对话里在看着的时候新到的 Agent 文字，自上而下显现一次
@@ -193,6 +195,7 @@ impl ChatPanel {
             typing: String::new(),
             last_session: None,
             resizing: None,
+            origin: Default::default(),
             popup_id: 0,
             fresh: Default::default(),
             known: None,
@@ -291,7 +294,7 @@ pub(crate) fn session_title(session: &Session) -> String {
 impl Render for ChatPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.theme();
-        let width = self.resizing.map_or(self.width, |(_, current)| current);
+        let _ = self.resizing.map_or(self.width, |(_, current)| current);
         let (has_session, has_sessions) = {
             let store = self.store.read(cx);
 
@@ -357,15 +360,17 @@ impl Render for ChatPanel {
             .id("chat-panel")
             .relative()
             .v_flex()
-            .w(px(width))
-            .flex_none()
-            .h_full()
+            .size_full()
             .bg(p.surface)
             .on_action(cx.listener(header::escape_cancel))
+            .child({
+                let origin = self.origin.clone();
+
+                canvas(move |bounds, _, _| origin.set(bounds.origin), |_, _, _, _| {}).absolute().size_full()
+            })
             .child(self.render_header(&snap, p, cx))
             .child(body)
             .child(div().id("chat-dock").v_flex().flex_none().gap(px(8.)).px(px(12.)).pb(px(12.)).child(dock))
-            .child(self.render_resize_handle(p, cx))
             .when(self.popup.is_some(), |panel| panel.child(self.render_popup(&snap, p, cx)))
             .when_some(self.confirm.clone(), |panel, confirm| panel.child(self.render_confirm(confirm, p, cx)))
             .child(self.render_toasts(&snap, p))

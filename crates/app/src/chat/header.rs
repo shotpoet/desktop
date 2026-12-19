@@ -45,7 +45,7 @@ impl ChatPanel {
                 .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
                     let at = event.position();
 
-                    this.open_popup(Popup::Project, point(px(12.), at.y.max(px(48.)) + px(4.) - px(0.)), cx);
+                    this.open_popup(Popup::Project, point(this.origin.get().x + px(12.), at.y.max(px(48.)) + px(4.)), cx);
                 }))
                 .into_any_element()
         };
@@ -96,7 +96,18 @@ impl ChatPanel {
                 .into_any_element()
         };
 
-        div().h(px(52.)).flex_none().h_flex().items_center().gap(px(4.)).px(px(12.)).bg(p.surface).child(div().flex_1().min_w_0().h_flex().child(project)).child(controls)
+        div()
+            .h(px(52.))
+            .flex_none()
+            .h_flex()
+            .items_center()
+            .gap(px(4.))
+            .px(px(12.))
+            .bg(p.surface)
+            .window_control_area(WindowControlArea::Drag)
+            .children(crate::workspace::chrome::window_start(cx))
+            .child(div().flex_1().min_w_0().h_flex().child(project))
+            .child(controls)
     }
 
     /// 就地改名的输入框：打开即选中全部文字，回车或失焦保存，Esc 取消
