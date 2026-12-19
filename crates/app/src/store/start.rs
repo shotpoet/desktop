@@ -58,6 +58,11 @@ pub fn file_kind(path: &std::path::Path) -> Option<(&'static str, &'static str, 
     })
 }
 
+/// 完成回调推迟到存储更新结束之后执行：回调里会再改存储或别的视图，不能在存储更新期间进行
+fn later<A: 'static>(done: impl FnOnce(A, &mut App) + 'static) -> impl FnOnce(A, &mut App) + 'static {
+    move |arg, cx| cx.defer(move |cx| done(arg, cx))
+}
+
 /// 项目名称取自开场消息的第一行，至多 40 个字符
 pub fn project_name(text: &str) -> String {
     let line = text.lines().next().unwrap_or_default().trim();
@@ -83,6 +88,7 @@ impl AppStore {
 
     /// 起始页项目列表的新建格：新建空项目并打开
     pub fn create_blank_project(&mut self, done: impl FnOnce(&str, &mut App) + 'static, cx: &mut Context<Self>) {
+        let done = later(move |key: String, cx: &mut App| done(&key, cx));
         if self.start.creating {
             return;
         }
@@ -100,7 +106,7 @@ impl AppStore {
                         let key = project.key.clone();
                         this.projects.insert(0, project);
                         cx.notify();
-                        done(&key, cx);
+                        done(key.clone(), cx);
                     }
                     Ok(Err(error)) => this.toast(error_text(&error, "agent.projects.createFailed"), cx),
                     Err(_) => this.start.creating = false,
@@ -112,6 +118,7 @@ impl AppStore {
 
     /// 起始输入框发送：新建项目（名称取第一行文字），按所选模型与风格写入设置，新建对话并发出这条消息，随后打开项目
     pub fn start_project(&mut self, input: StartInput, skill_name: String, done: impl FnOnce(&str, &mut App) + 'static, cx: &mut Context<Self>) {
+        let done = later(move |key: String, cx: &mut App| done(&key, cx));
         if self.start.sending {
             return;
         }
@@ -165,7 +172,7 @@ impl AppStore {
                         let key = project.key.clone();
                         this.projects.insert(0, project);
                         cx.notify();
-                        done(&key, cx);
+                        done(key.clone(), cx);
                     }
                     Ok(Err(error)) => this.toast(error_text(&error, "agent.projects.createFailed"), cx),
                     Err(_) => {}
@@ -177,6 +184,7 @@ impl AppStore {
 
     /// 项目改名：改名会更新修改时间，项目移到最前；`done` 带回是否成功
     pub fn rename_project(&mut self, key: &str, name: String, done: impl FnOnce(bool, &mut App) + 'static, cx: &mut Context<Self>) {
+        let done = later(done);
         let client = self.client.clone();
         let key = key.to_owned();
         let name_for_board = name.clone();
@@ -210,6 +218,7 @@ impl AppStore {
 
     /// 删除项目；删除的是当前项目时清空当前选择
     pub fn delete_project(&mut self, key: &str, done: impl FnOnce(bool, &mut App) + 'static, cx: &mut Context<Self>) {
+        let done = later(done);
         let client = self.client.clone();
         let key = key.to_owned();
 
@@ -247,9 +256,10 @@ impl AppStore {
 
     /// 在项目里新建对话：已打开的项目直接切到新对话，其他项目打开工作台（对话按最近更新排列，新对话排在最前）
     pub fn new_session_in(&mut self, key: &str, done: impl FnOnce(&mut App) + 'static, cx: &mut Context<Self>) {
+        let done = later(move |_: (), cx: &mut App| done(cx));
         if self.project.as_deref() == Some(key) {
             self.create_session(cx);
-            done(cx);
+            done((), cx);
             return;
         }
 
@@ -262,7 +272,7 @@ impl AppStore {
             let _ = this.update(cx, |this, cx| match result {
                 Ok(Ok(_)) => {
                     this.select_project(&key, cx);
-                    done(cx);
+                    done((), cx);
                 }
                 Ok(Err(error)) => this.toast(error_text(&error, "agent.chat.createFailed"), cx),
                 Err(_) => {}
@@ -361,6 +371,7 @@ impl AppStore {
 
     /// 偏好记忆
     pub fn load_preferences(&mut self, done: impl FnOnce(Option<Vec<Preference>>, &mut App) + 'static, cx: &mut Context<Self>) {
+        let done = later(done);
         let client = self.client.clone();
 
         cx.spawn(async move |this, cx| {
@@ -371,6 +382,7 @@ impl AppStore {
     }
 
     pub fn remove_preference(&mut self, key: &str, done: impl FnOnce(bool, &mut App) + 'static, cx: &mut Context<Self>) {
+        let done = later(done);
         let client = self.client.clone();
         let key = key.to_owned();
 
@@ -389,6 +401,7 @@ impl AppStore {
 
     /// 保存项目默认的画幅、分辨率与自带渠道，写回当前工作台；`episode` 给出时只改这一集（与项目相同时保存为沿用项目）
     pub fn save_project_settings(&mut self, ratio: String, resolution: String, own_channel: Option<bool>, done: impl FnOnce(bool, &mut App) + 'static, cx: &mut Context<Self>) {
+        let done = later(done);
         let Some(key) = self.project.clone() else { return };
         let client = self.client.clone();
 
@@ -419,6 +432,7 @@ impl AppStore {
 
     /// 保存一集的画幅与分辨率：与项目相同时保存为沿用项目
     pub fn save_episode_settings(&mut self, episode: &str, ratio: String, resolution: String, done: impl FnOnce(bool, &mut App) + 'static, cx: &mut Context<Self>) {
+        let done = later(done);
         let client = self.client.clone();
         let key = episode.to_owned();
         let (project_ratio, project_resolution) = self.board.as_ref().map(|board| (board.project.ratio.clone(), board.project.resolution.clone())).unwrap_or_default();
