@@ -66,14 +66,6 @@ impl ExportJob {
     }
 }
 
-/// 一条短暂显示的提示
-#[derive(Clone, Debug)]
-pub struct Notice {
-    pub id: u64,
-    pub text: String,
-    pub ok: bool,
-}
-
 /// 导出中心打包完成
 #[derive(Clone, Debug)]
 pub enum ZipEvent {
@@ -90,8 +82,6 @@ pub struct ExportHub {
     pub volume: f32,
     pub muted: bool,
     pub job: Option<ExportJob>,
-    pub notice: Option<Notice>,
-    notices: u64,
 }
 
 impl ExportHub {
@@ -628,26 +618,9 @@ impl AppStore {
 
     // ---------- 提示 ----------
 
-    /// 显示一条提示，几秒后消失
+    /// 显示一条提示（统一的 `ui::toast`）
     pub fn notify_export(&mut self, text: String, ok: bool, cx: &mut Context<Self>) {
-        self.export.notices += 1;
-
-        let id = self.export.notices;
-
-        self.export.notice = Some(Notice { id, text, ok });
-        cx.notify();
-
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(4500)).await;
-
-            let _ = this.update(cx, |this, cx| {
-                if this.export.notice.as_ref().is_some_and(|notice| notice.id == id) {
-                    this.export.notice = None;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
+        crate::ui::toast::show(cx, text, ok);
     }
 
     // ---------- 导出 ----------
@@ -823,6 +796,13 @@ impl AppStore {
             });
         })
         .detach();
+    }
+
+    /// 成片版本对应的产物（预览图与原文件）
+    pub fn export_output(&self, upload: &str) -> Option<shotpoet_core::agent::Output> {
+        let board = self.board.as_ref()?;
+
+        board.uploads.iter().find(|item| item.output.id == upload).map(|item| item.output.clone()).or_else(|| board.generations.iter().flat_map(|generation| generation.outputs.iter()).find(|output| output.id == upload).cloned())
     }
 
     /// 成片版本的本机文件：本机产物或下载到缓存的云端文件

@@ -1,7 +1,6 @@
 //! 成片版本下拉：第一项为剪辑方案的预览，其下为这套方案的成片版本（新的在前），选中即在预览区播放；
 //! 点击版本名称就地改名，回车或失焦保存，Esc 取消；行尾的按钮下载这个版本的成片
 
-use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -12,44 +11,38 @@ use crate::store::AppStore;
 use crate::theme::{ThemeExt, Typography};
 use crate::ui::icon;
 
-/// 版本菜单向外发出的事件：选中成片版本（`None` 为剪辑方案的预览）
-pub enum VersionMenuEvent {
-    Choose(Option<Export>),
-}
-
-impl EventEmitter<VersionMenuEvent> for VersionMenu {}
-
 pub struct VersionMenu {
     store: Entity<AppStore>,
     edit: String,
-    current: Option<String>,
+    episode: String,
     open: bool,
     rename: Option<(String, Entity<InputState>)>,
 }
 
 impl VersionMenu {
-    pub fn new(store: Entity<AppStore>, edit: &str, cx: &mut Context<Self>) -> Self {
+    pub fn new(store: Entity<AppStore>, edit: &str, episode: &str, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
 
-        Self { store, edit: edit.to_owned(), current: None, open: false, rename: None }
+        Self { store, edit: edit.to_owned(), episode: episode.to_owned(), open: false, rename: None }
     }
 
-    pub fn set_edit(&mut self, edit: &str, cx: &mut Context<Self>) {
-        if self.edit != edit {
+    pub fn set_edit(&mut self, edit: &str, episode: &str, cx: &mut Context<Self>) {
+        if self.edit != edit || self.episode != episode {
             self.edit = edit.to_owned();
-            self.current = None;
+            self.episode = episode.to_owned();
             cx.notify();
         }
     }
 
-    pub fn current(&self) -> Option<&str> {
-        self.current.as_deref()
-    }
-
-    /// 这套方案已经导出且文件可用的成片，新的在前
-    pub fn versions(store: &AppStore, edit: &str) -> Vec<Export> {
+    /// 这套方案已经导出且文件可用的成片，新的在前；没有记下方案的旧成片按所在集归属
+    pub fn versions(store: &AppStore, edit: &str, episode: &str) -> Vec<Export> {
         let Some(board) = store.board.as_ref() else { return Vec::new() };
-        let mut list: Vec<Export> = board.exports.iter().filter(|export| export.edit.as_deref() == Some(edit) && export.upload.as_deref().is_some_and(|upload| store.export_file(upload).is_some())).cloned().collect();
+        let mut list: Vec<Export> = board
+            .exports
+            .iter()
+            .filter(|export| export.status == "done" && (export.edit.as_deref() == Some(edit) || (export.edit.is_none() && export.episode == episode)) && export.upload.as_deref().is_some_and(|upload| store.export_file(upload).is_some()))
+            .cloned()
+            .collect();
 
         list.sort_by_key(|export| std::cmp::Reverse(export.number));
 
@@ -65,11 +58,15 @@ impl VersionMenu {
         }
     }
 
+    /// 选中成片版本（`None` 为剪辑方案的预览）：暂停后交给编辑状态，预览随之切换
     fn choose(&mut self, version: Option<Export>, cx: &mut Context<Self>) {
         self.commit_rename(cx);
-        self.current = version.as_ref().map(|version| version.key.clone());
         self.open = false;
-        cx.emit(VersionMenuEvent::Choose(version));
+        self.store.update(cx, |store, cx| {
+            store.editing.playing = false;
+            store.editing.version = version.map(|version| version.key);
+            cx.notify();
+        });
         cx.notify();
     }
 
@@ -107,8 +104,12 @@ impl VersionMenu {
 impl Render for VersionMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.theme();
-        let versions = Self::versions(self.store.read(cx), &self.edit);
-        let current = versions.iter().find(|version| Some(&version.key) == self.current.as_ref()).cloned();
+        let (versions, selected) = {
+            let store = self.store.read(cx);
+
+            (Self::versions(store, &self.edit, &self.episode), store.editing.version.clone())
+        };
+        let current = versions.iter().find(|version| Some(&version.key) == selected.as_ref()).cloned();
         let label = |version: &Export| {
             if versions.first().is_some_and(|first| first.key == version.key) {
                 t_with("agent.editing.current", &[("version", version.number.to_string())])

@@ -6,7 +6,6 @@ use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use shotpoet_core::agent::Workspace as Board;
-use shotpoet_editor::SourceKind;
 
 use super::export::{modal, outline_button, solid_button};
 use crate::i18n::{t, t_with};

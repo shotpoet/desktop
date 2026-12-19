@@ -11,20 +11,29 @@ use gpui_kit::*;
 use shotpoet_editor::{Layout, Timeline, TrackKind};
 
 use crate::i18n::t;
-use crate::store::AppStore;
+use crate::store::{AppStore, PreviewEvent, edit_format};
 use crate::store::editing::FPS;
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
 
 mod bar;
+mod export;
+mod export_center;
+mod export_versions;
 mod inspector;
 mod material;
 mod media;
 mod panels;
+mod preview;
+mod preview_overlay;
 mod timeline;
 mod widgets;
 
+pub use export_center::{ExportCenter, ExportCenterEvent};
+use export::{ExportDialog, ExportDialogEvent};
+use export_versions::VersionMenu;
 use material::MaterialDrag;
+use preview::{PreviewView, PreviewViewEvent};
 use timeline::{ClipDrag, Marquee, TrimDrag};
 use widgets::SliderTarget;
 
@@ -51,7 +60,6 @@ pub enum Gesture {
 pub enum Menu {
     Scope,
     Cuts,
-    Versions,
     Choice(Choice),
 }
 
@@ -107,6 +115,20 @@ pub struct EditingStage {
     pub(crate) incoming: Option<(shotpoet_editor::DropTarget, f32)>,
     pub(crate) fit_for: Option<(Option<String>, i64, bool)>,
     pub(crate) focus_text: bool,
+    /// 预览、导出对话框与成片版本下拉
+    pub(crate) preview: Entity<PreviewView>,
+    pub(crate) version_menu: Entity<VersionMenu>,
+    export_dialog: Option<Entity<ExportDialog>>,
+    /// 已处理的导出与分享请求次数
+    seen_exports: u64,
+    seen_shares: u64,
+    /// 默认方案要先保存才有标识，保存好后再打开导出对话框
+    pending_export: bool,
+    /// 预览与编辑状态上次对齐的播放头与播放状态，对齐时只发出有变化的指令
+    synced_head: f64,
+    synced_playing: bool,
+    /// 预览汇报播放头时重画本视图的节流
+    painted: std::time::Instant,
 }
 
 impl EditingStage {
@@ -128,6 +150,58 @@ impl EditingStage {
             if matches!(event, InputEvent::Change) && !this.text_syncing {
                 let value = input.read(cx).value().to_string();
                 this.edit_text_content(value, cx);
+            }
+        })
+        .detach();
+
+        let preview = cx.new(|cx| PreviewView::new(store.clone(), cx));
+        let version_menu = cx.new(|cx| VersionMenu::new(store.clone(), "", "", cx));
+
+        // 预览汇报的播放状态写回编辑状态（不重画整个存储，只按 30 帧的节奏重画剪辑台）
+        cx.subscribe(&store, |this, store, event: &PreviewEvent, cx| {
+            if !matches!(event, PreviewEvent::Changed) {
+                return;
+            }
+
+            let state = store.read(cx).export.preview;
+            let version = store.read(cx).editing.version.is_some();
+
+            store.update(cx, |store, _| {
+                if !version {
+                    store.editing.playhead = state.position;
+                }
+
+                store.editing.playing = state.playing;
+            });
+
+            if !version {
+                this.synced_head = state.position;
+            }
+
+            this.synced_playing = state.playing;
+
+            if this.painted.elapsed() >= std::time::Duration::from_millis(33) {
+                this.painted = std::time::Instant::now();
+                cx.notify();
+            }
+        })
+        .detach();
+
+        // 预览里的选择、拖动与双击文字交给编辑状态
+        cx.subscribe(&preview, |this, _, event: &PreviewViewEvent, cx| match event {
+            PreviewViewEvent::Select(key) => {
+                let keys = key.iter().cloned().collect();
+
+                this.store.update(cx, |store, cx| store.select_items(keys, cx));
+            }
+            PreviewViewEvent::Change { timeline, tag } => {
+                let (timeline, tag) = (timeline.clone(), tag.clone());
+
+                this.store.update(cx, |store, cx| store.change(timeline, Some(tag), cx));
+            }
+            PreviewViewEvent::EditText(_) => {
+                this.focus_text = true;
+                cx.notify();
             }
         })
         .detach();
@@ -157,6 +231,15 @@ impl EditingStage {
             incoming: None,
             fit_for: None,
             focus_text: false,
+            preview,
+            version_menu,
+            export_dialog: None,
+            seen_exports: 0,
+            seen_shares: 0,
+            pending_export: false,
+            synced_head: 0.0,
+            synced_playing: false,
+            painted: std::time::Instant::now(),
         }
     }
 
@@ -188,24 +271,126 @@ impl EditingStage {
         (timeline, layout)
     }
 
-    /// 预览区域：由预览模块的 `PreviewPane` 占位
-    fn preview_pane(&self, p: Palette) -> AnyElement {
-        div().size_full().rounded(px(12.)).bg(p.background).into_any_element()
+    /// 预览区域
+    fn preview_pane(&self) -> AnyElement {
+        div().size_full().child(self.preview.clone().cached(StyleRefinement::default().size_full())).into_any_element()
+    }
+
+    /// 把编辑状态对齐到预览：时间线、画幅、选中片段、成片版本、播放与播放头；预览汇报的变化已在 `new` 里写回，这里只发出有差别的指令
+    fn sync_preview(&mut self, timeline: &Timeline, cx: &mut Context<Self>) {
+        let (format, edit, selected, playing, head, version) = {
+            let store = self.store.read(cx);
+            let edit = store.current_edit();
+            let format = store.board.as_ref().zip(edit.as_ref()).map(|(board, edit)| edit_format(board, &edit.episode));
+            let upload = store.editing.version.as_ref().and_then(|key| store.board.as_ref()?.exports.iter().find(|export| &export.key == key)?.upload.clone());
+            let selected = match store.editing.selected.as_slice() {
+                [key] => Some(key.clone()),
+                _ => None,
+            };
+
+            (format, edit, selected, store.editing.playing, store.editing.playhead, upload)
+        };
+        let Some(format) = format else { return };
+
+        self.version_menu.update(cx, |menu, cx| menu.set_edit(edit.as_ref().map_or("", |edit| edit.key.as_str()), edit.as_ref().map_or("", |edit| edit.episode.as_str()), cx));
+        self.preview.update(cx, |preview, cx| {
+            preview.set_timeline(timeline, format.ratio, &format.resolution, cx);
+            preview.set_selected(selected, cx);
+            preview.set_version(version, head, cx);
+        });
+
+        let store = self.store.clone();
+
+        if playing != self.synced_playing {
+            self.synced_playing = playing;
+            store.update(cx, |store, cx| if playing { store.play_preview(cx) } else { store.pause_preview(cx) });
+        }
+
+        if (head - self.synced_head).abs() > 1e-4 {
+            self.synced_head = head;
+            store.update(cx, |store, cx| store.seek_preview(head, cx));
+        }
+    }
+
+    /// 顶栏的导出与分享按钮改了请求次数后，在这里打开对话框
+    fn handle_requests(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (exports, shares) = {
+            let editing = &self.store.read(cx).editing;
+
+            (editing.export_requests, editing.share_requests)
+        };
+
+        if exports != self.seen_exports {
+            self.seen_exports = exports;
+            self.pending_export = true;
+            self.store.update(cx, |store, cx| {
+                store.editing.playing = false;
+                store.pause_preview(cx);
+                store.flush_all(cx);
+            });
+        }
+
+        if self.pending_export
+            && let Some(edit) = self.store.read(cx).current_edit()
+            && !edit.key.is_empty()
+        {
+            self.pending_export = false;
+            self.open_export(edit, window, cx);
+        }
+
+        if shares != self.seen_shares {
+            self.seen_shares = shares;
+            self.open_share(window, cx);
+        }
+    }
+
+    fn open_export(&mut self, edit: shotpoet_editor::Edit, window: &mut Window, cx: &mut Context<Self>) {
+        let dialog = cx.new(|cx| ExportDialog::new(self.store.clone(), &edit.key, &edit.episode, edit.timeline.clone(), cx));
+
+        cx.subscribe(&dialog, |this, _, _: &ExportDialogEvent, cx| {
+            this.export_dialog = None;
+            cx.notify();
+        })
+        .detach();
+        dialog.update(cx, |dialog, cx| dialog.focus(window, cx));
+
+        self.export_dialog = Some(dialog);
+        cx.notify();
+    }
+
+    /// 分享当前播放的成片版本，没有选版本时分享最新的一版
+    fn open_share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let target = {
+            let store = self.store.read(cx);
+            let edit = store.current_edit();
+            let versions = edit.map(|edit| VersionMenu::versions(store, &edit.key, &edit.episode)).unwrap_or_default();
+            let version = store.editing.version.as_ref().and_then(|key| versions.iter().find(|item| &item.key == key)).or(versions.first()).cloned();
+
+            version.and_then(|version| {
+                let upload = version.upload.clone()?;
+                let output = store.export_output(&upload)?;
+
+                Some(crate::workspace::overlays::ShareTarget { asset: Some(upload), title: version.name.clone(), image: output.image.clone(), video: output.file.clone(), ..Default::default() })
+            })
+        };
+
+        if let Some(target) = target {
+            crate::workspace::overlays::open_share(target, window, cx);
+        }
     }
 
     // —— 快捷键 ——
 
     /// 空格播放暂停，S 分割，Delete 与 Backspace 删除，⌘D 复制一份，⌘C、⌘V 复制与粘贴，⌘Z 撤销，⇧⌘Z 重做，左右键逐帧（Shift 加左右键一秒），Home、End 到两端，J、K、L 倒放、暂停、播放
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if event.keystroke.key == "escape" && (self.menu.is_some() || self.dialog.is_some()) {
+        if event.keystroke.key == "escape" && self.menu.is_some() {
             self.finish_rename(false, cx);
             self.menu = None;
-            self.dialog = None;
             cx.notify();
             return;
         }
 
-        if self.menu.is_some() || self.dialog.is_some() || !self.focus.is_focused(window) {
+        if self.menu.is_some() || !self.focus.is_focused(window) {
             return;
         }
 
@@ -433,9 +618,10 @@ impl Render for EditingStage {
             self.render_body(p, window, cx)
         };
 
-        let dialog = self.render_dialog(p, cx);
+        self.handle_requests(window, cx);
+        self.show_confirm(cx);
+
         let menu = self.render_menu(p, cx);
-        let notice = self.render_notice(p, cx);
         let ghost = self.material_ghost(p, cx);
         let focus = self.focus.clone();
 
@@ -483,8 +669,7 @@ impl Render for EditingStage {
             .child(div().flex_1().min_h_0().rounded(px(20.)).bg(p.surface).overflow_hidden().child(body))
             .when(self.gesture.is_some(), |root| root.child(self.gesture_layer(cx)))
             .children(menu)
-            .children(dialog)
-            .children(notice)
+            .children(self.export_dialog.clone())
             .children(ghost)
             .child(self.measure("editing-root"))
     }
@@ -540,7 +725,8 @@ impl EditingStage {
         let body_height = self.bounds_of("body").map_or(f32::from(window.viewport_size().height) - 104.0, |bounds| f32::from(bounds.size.height) + 52.0);
         let panel = timeline::panel_height(&timeline);
         let height = self.timeline_height.unwrap_or_else(|| (panel + 16.0).clamp(248.0, (body_height - 52.0 - 280.0 - 16.0).max(248.0)));
-        let preview = self.preview_pane(p);
+        let preview = self.preview_pane();
+        self.sync_preview(&timeline, cx);
         let material = self.render_material_panel(p, window, cx);
         let inspector = self.render_inspector(p, &timeline, &layout, window, cx);
         let timeline_view = self.render_timeline(p, &timeline, &layout, height, window, cx);
@@ -551,7 +737,7 @@ impl EditingStage {
             .v_flex()
             .size_full()
             .child(bar)
-            .child(div().h_flex().flex_1().min_h_0().pt_4().child(material).child(div().flex_1().min_w_0().px_4().child(preview)).child(inspector))
+            .child(div().h_flex().flex_1().min_h_0().pt_4().child(material).child(div().flex_1().min_w_0().h_full().px_4().child(preview)).child(inspector))
             .child(
                 div()
                     .id("timeline-splitter")

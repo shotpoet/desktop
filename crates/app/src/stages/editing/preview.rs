@@ -290,11 +290,13 @@ impl PreviewView {
     }
 
     /// 播放成片版本（资源库里的文件名），`None` 回到剪辑方案的预览
-    pub fn set_version(&mut self, upload: Option<String>, cx: &mut Context<Self>) {
+    /// `position` 为切换后开始的位置：成片从头，回到剪辑方案时取播放头
+    pub fn set_version(&mut self, upload: Option<String>, position: f64, cx: &mut Context<Self>) {
         if self.version == upload {
             return;
         }
 
+        self.resume = Some((position, false));
         self.selected = None;
         self.timeline = match &upload {
             Some(id) => Timeline {
@@ -332,7 +334,7 @@ impl PreviewView {
     /// 显示尺寸对应的画布：长边取不小于显示尺寸 1.5 倍的最小档位
     fn canvas_size(&self) -> (u32, u32) {
         let (width, height) = self.fit_box();
-        let long = f64::from(width.max(height)) * 1.5;
+        let long = if width > 0.0 { f64::from(width.max(height)) * 1.5 } else { 960.0 };
         let tier = f64::from(TIERS.into_iter().find(|tier| f64::from(*tier) >= long).unwrap_or(TIERS[2]));
         let even = |value: f64| ((value / 2.0).round() as u32).max(1) * 2;
 
@@ -344,7 +346,7 @@ impl PreviewView {
         let (width, height) = (f32::from(self.last_area.width), f32::from(self.last_area.height));
 
         if width <= 0.0 || height <= 0.0 {
-            return (640.0, (640.0 / self.ratio) as f32);
+            return (0.0, 0.0);
         }
 
         let ratio = self.ratio as f32;
@@ -359,7 +361,7 @@ impl PreviewView {
         let position = self.engine.as_ref().map_or(self.state.position, |engine| engine.player.position());
         let playing = self.engine.as_ref().is_some_and(|engine| engine.player.is_playing());
 
-        self.resume = Some((position, playing));
+        self.resume.get_or_insert((position, playing));
 
         if let Some(engine) = self.engine.take() {
             engine.player.pause();
@@ -896,6 +898,7 @@ impl PreviewView {
             .flex()
             .items_center()
             .justify_center()
+            .overflow_hidden()
             .when(self.actual, |area| area.overflow_scroll())
             .child(
                 canvas(

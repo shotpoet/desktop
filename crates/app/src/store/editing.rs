@@ -23,14 +23,6 @@ const COALESCE: Duration = Duration::from_millis(1000);
 /// 保存的防抖时间
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 
-/// 提示条：`ok` 为假时是失败提示
-#[derive(Clone, Debug)]
-pub struct Notice {
-    pub id: u64,
-    pub text: String,
-    pub ok: bool,
-}
-
 /// 撤销记录：`revision` 为记录所基于的方案版本，方案在别处保存过（版本变了）时从新内容重新开始
 struct History {
     past: Vec<Timeline>,
@@ -81,8 +73,6 @@ pub struct EditingState {
     savers: HashMap<String, Saver>,
     /// 还没保存完的本地时间线与它基于的版本
     held: HashMap<String, (Timeline, Option<i64>)>,
-    pub notice: Option<Notice>,
-    notices: u64,
     pub clipboard: Vec<Copied>,
     pub quote: Option<TranscriptionQuote>,
     pub transcribing: bool,
@@ -113,8 +103,6 @@ impl Default for EditingState {
             histories: HashMap::new(),
             savers: HashMap::new(),
             held: HashMap::new(),
-            notice: None,
-            notices: 0,
             clipboard: Vec::new(),
             quote: None,
             transcribing: false,
@@ -211,23 +199,9 @@ impl AppStore {
         self.current_edit().and_then(|edit| self.editing.histories.get(&edit_id(&edit))).is_some_and(|history| !history.future.is_empty())
     }
 
-    /// 提示条，3 秒后消失
+    /// 提示条（统一的 `ui::toast`）
     pub fn notify_editing(&mut self, text: String, ok: bool, cx: &mut Context<Self>) {
-        self.editing.notices += 1;
-        let id = self.editing.notices;
-        self.editing.notice = Some(Notice { id, text, ok });
-        cx.notify();
-
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_secs(3)).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.editing.notice.as_ref().is_some_and(|notice| notice.id == id) {
-                    this.editing.notice = None;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
+        crate::ui::toast::show(cx, text, ok);
     }
 
     fn failure(&mut self, error: &dyn std::fmt::Display, fallback: &str, cx: &mut Context<Self>) {

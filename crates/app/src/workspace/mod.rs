@@ -10,7 +10,7 @@ use crate::chat::ChatPanel;
 use crate::i18n::t;
 use crate::pages::project_menu::ProjectMenu;
 use crate::pages::widgets::{TipExt as _, overlay, ring};
-use crate::stages::{Stage, StageEvent, assets::AssetsStage, editing::EditingStage, script::ScriptStage, storyboard::StoryboardStage};
+use crate::stages::{Stage, StageEvent, assets::AssetsStage, editing::{EditingStage, ExportCenter, ExportCenterEvent}, script::ScriptStage, storyboard::StoryboardStage};
 use crate::store::AppStore;
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
@@ -89,6 +89,7 @@ pub struct WorkspaceView {
     focus: FocusHandle,
     share: Option<Entity<ShareDialog>>,
     viewer: Option<Entity<ImageViewer>>,
+    center: Option<Entity<ExportCenter>>,
     asset_handler: std::rc::Rc<std::cell::RefCell<Option<Box<dyn Fn(&str, Option<i64>, bool, &mut Window, &mut App)>>>>,
 }
 
@@ -146,9 +147,17 @@ impl WorkspaceView {
             focus: cx.focus_handle(),
             share: None,
             viewer: None,
+            center: None,
         };
 
         let weak = cx.entity().downgrade();
+        let opener = weak.clone();
+
+        // 项目菜单与各阶段的「导出」打开导出中心
+        *this.export.borrow_mut() = Some(Box::new(move |window, cx| {
+            let _ = opener.update(cx, |this, cx| this.show_export_center(window, cx));
+        }));
+
         cx.set_global(Overlays {
             share: std::rc::Rc::new({
                 let weak = weak.clone();
@@ -173,6 +182,20 @@ impl WorkspaceView {
         })
         .detach();
         self.share = Some(dialog);
+        cx.notify();
+    }
+
+    fn show_export_center(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let center = cx.new(|cx| ExportCenter::new(self.store.clone(), cx));
+
+        cx.subscribe_in(&center, window, |this, _, _: &ExportCenterEvent, window, cx| {
+            this.center = None;
+            this.focus.focus(window, cx);
+            cx.notify();
+        })
+        .detach();
+        center.update(cx, |center, cx| center.focus(window, cx));
+        self.center = Some(center);
         cx.notify();
     }
 
@@ -596,5 +619,6 @@ impl Render for WorkspaceView {
             .children(capture)
             .children(self.share.clone().map(|view| div().child(view)))
             .children(self.viewer.clone().map(|view| div().child(view)))
+            .children(self.center.clone().map(|view| div().child(view)))
     }
 }
