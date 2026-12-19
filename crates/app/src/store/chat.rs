@@ -177,16 +177,6 @@ impl ChatState {
 }
 
 impl ChatState {
-    /// 乐观插入一条消息
-    pub fn push_local(&mut self, id: u64, message: Message) {
-        self.local.push(LocalMessage { id, message });
-    }
-
-    /// 请求成功或失败后移除乐观消息
-    pub fn remove_local(&mut self, id: u64) {
-        self.local.retain(|local| local.id != id);
-    }
-
     /// 排进队列：重新排队后允许再次自动发出
     pub fn queue_push(&mut self, session: &str, item: Queued) {
         self.stalled.remove(session);
@@ -1385,18 +1375,6 @@ mod tests {
         // 重复读到同一页不会重复
         assert!(!merge_messages(&mut messages, vec![message(1, "a"), message(2, "b")]));
         assert_eq!(messages.len(), 5);
-    }
-
-    #[test]
-    fn optimistic_messages_roll_back() {
-        let mut chat = ChatState::default();
-
-        chat.push_local(1, message(9, "x"));
-        chat.push_local(2, message(10, "y"));
-        chat.remove_local(1);
-
-        assert_eq!(chat.local.len(), 1);
-        assert_eq!(chat.local[0].id, 2);
     }
 
     #[test]

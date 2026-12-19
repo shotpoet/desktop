@@ -21,11 +21,14 @@ use crate::{
     ui::icon,
 };
 
+/// 点击行时执行的操作
+pub type ClickHandler = Box<dyn Fn(&mut ChatPanel, &mut Context<ChatPanel>)>;
+
 /// 点击标题行：展开收起正文，或执行一个操作
 pub enum RowAction {
     None,
     Fold { key: String, default: bool },
-    Click(Box<dyn Fn(&mut ChatPanel, &mut Context<ChatPanel>)>),
+    Click(ClickHandler),
 }
 
 pub struct RowSpec {

@@ -51,7 +51,7 @@ pub enum Gesture {
     Trim(TrimDrag),
     Marquee(Marquee),
     Splitter { origin: f32, start: f32 },
-    Material(MaterialDrag),
+    Material(Box<MaterialDrag>),
 }
 
 /// 弹出的菜单
@@ -62,13 +62,16 @@ pub enum Menu {
     Choice(Choice),
 }
 
+/// 选中某一项后的回调：参数为选项的值
+pub type PickCallback = Rc<dyn Fn(&mut EditingStage, &str, &mut Context<EditingStage>)>;
+
 /// 一组选项的下拉：`anchor` 为触发处的量取键
 #[derive(Clone)]
 pub struct Choice {
     pub anchor: String,
     pub options: Vec<(String, String)>,
     pub current: String,
-    pub on_pick: Rc<dyn Fn(&mut EditingStage, &str, &mut Context<EditingStage>)>,
+    pub on_pick: PickCallback,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -198,7 +201,7 @@ impl EditingStage {
 
                 this.store.update(cx, |store, cx| store.change(timeline, Some(tag), cx));
             }
-            PreviewViewEvent::EditText(_) => {
+            PreviewViewEvent::EditText => {
                 this.focus_text = true;
                 cx.notify();
             }
@@ -536,7 +539,7 @@ impl EditingStage {
                 self.trimming = None;
             }
             Gesture::Marquee(marquee) => self.marquee_end(marquee, cx),
-            Gesture::Material(drag) => self.material_end(drag, position, cancel, cx),
+            Gesture::Material(drag) => self.material_end(*drag, position, cancel, cx),
             _ => {}
         }
 

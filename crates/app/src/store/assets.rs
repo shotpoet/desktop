@@ -104,19 +104,9 @@ pub struct AssetsState {
     pub saving_prompt: HashSet<String>,
 }
 
-/// 缩略图的长边档位，与站点一致
-pub const EDGES: [u32; 4] = [320, 640, 1024, 2048];
-
 /// 站内文件地址的缩略图地址：长边为 `edge` 的 WebP；本机键与带查询串的地址原样返回
 pub fn thumb(url: &str, edge: u32) -> String {
     if url.starts_with("/api/files/") && !url.contains('?') { format!("{url}?w={edge}&format=webp") } else { url.to_owned() }
-}
-
-/// 显示宽度（逻辑像素）对应的缩略图档位：按 2 倍屏取不小于所需的最小档位
-pub fn edge_for(width: f32) -> u32 {
-    let need = width * 2.0;
-
-    EDGES.into_iter().find(|edge| *edge as f32 >= need).unwrap_or(2048)
 }
 
 /// 版本对应的文件：产物与是否缺失；`local_copy` 为真表示原文件在云端、本机有保存的副本

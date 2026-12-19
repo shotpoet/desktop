@@ -9,6 +9,7 @@ use gpui_kit::*;
 use shotpoet_core::agent::Project;
 
 use super::composer::StartComposer;
+use super::nav::OpenProject;
 use super::widgets::{cover, date_medium};
 use crate::i18n::{language, t, t_with};
 use crate::store::AppStore;
@@ -25,6 +26,10 @@ const CARD_MIN: f32 = 280.;
 const GRID_GAP: f32 = 16.;
 const GUTTER: f32 = 32.;
 
+/// 页面登记后才有的打开项目回调，登记前为空
+type Opener = Box<dyn Fn(&str, &mut App)>;
+type SharedOpener = Rc<std::cell::RefCell<Option<Opener>>>;
+
 pub struct StartPage {
     store: Entity<AppStore>,
     composer: Entity<StartComposer>,
@@ -38,14 +43,14 @@ pub struct StartPage {
     cells: CellMap,
     removing: Vec<String>,
     saving: bool,
-    opener: Rc<std::cell::RefCell<Option<Box<dyn Fn(&str, &mut App)>>>>,
+    opener: SharedOpener,
 }
 
 impl StartPage {
     pub fn new(store: Entity<AppStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let opener: Rc<std::cell::RefCell<Option<Box<dyn Fn(&str, &mut App)>>>> = Rc::default();
+        let opener: SharedOpener = Rc::default();
         let shared = opener.clone();
-        let open: Rc<dyn Fn(&str, &mut App)> = Rc::new(move |key, cx| {
+        let open: OpenProject = Rc::new(move |key, cx| {
             if let Some(open) = shared.borrow().as_ref() {
                 open(key, cx);
             }
@@ -68,7 +73,7 @@ impl StartPage {
         }
     }
 
-    pub fn set_opener(&mut self, opener: Box<dyn Fn(&str, &mut App)>) {
+    pub fn set_opener(&mut self, opener: Opener) {
         *self.opener.borrow_mut() = Some(opener);
     }
 
@@ -576,7 +581,7 @@ impl Render for StartPage {
             (store.projects.clone(), store.start.loaded, store.start.failed)
         };
         let rail = if layout.sidebar_collapsed { 0. } else { SIDEBAR_WIDTH };
-        let area = (f32::from(window.viewport_size().width) - rail - GUTTER * 2.).max(280.).min(1296.);
+        let area = (f32::from(window.viewport_size().width) - rail - GUTTER * 2.).clamp(280., 1296.);
         let columns = (((area + GRID_GAP) / (CARD_MIN + GRID_GAP)).floor() as usize).max(1);
         let card_width = ((area - GRID_GAP * (columns as f32 - 1.)) / columns as f32).floor();
         let height = f32::from(window.viewport_size().height);

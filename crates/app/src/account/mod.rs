@@ -29,18 +29,6 @@ mod usage;
 pub use dialog::Tab;
 use dialog::{AccountDialog, DialogEvent};
 
-/// 账户入口的宿主：全局句柄，其他区域经 `open` 打开账户管理的某个分页
-struct Handle(WeakEntity<Footer>);
-
-impl Global for Handle {}
-
-/// 打开账户管理弹窗的某个分页
-pub fn open(cx: &mut App, tab: Tab) {
-    if let Some(handle) = cx.try_global::<Handle>().map(|handle| handle.0.clone()) {
-        let _ = handle.update(cx, |footer, cx| footer.request(Request::Dialog(tab), cx));
-    }
-}
-
 enum Request {
     Dialog(Tab),
 }
@@ -61,7 +49,6 @@ pub struct Footer {
 impl Footer {
     pub fn new(store: Entity<AppStore>, sign_out: Rc<dyn Fn(&mut App)>, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
-        cx.set_global(Handle(cx.entity().downgrade()));
 
         Self {
             store,

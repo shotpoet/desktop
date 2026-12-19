@@ -73,10 +73,6 @@ impl Shell {
         Self { store, workspace, start, footer, page: Page::Projects }
     }
 
-    pub fn store(&self) -> &Entity<AppStore> {
-        &self.store
-    }
-
     pub fn open_project(&mut self, key: &str, cx: &mut Context<Self>) {
         self.page = Page::Workspace;
         self.footer.update(cx, |footer, cx| footer.set_in_project(true, cx));

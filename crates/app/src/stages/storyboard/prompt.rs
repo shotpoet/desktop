@@ -1018,7 +1018,7 @@ impl SegmentBlock {
                 .items_center()
                 .justify_center()
                 .overflow_hidden()
-                .rounded(px(if large { 8. } else { 8. }))
+                .rounded(px(8.))
                 .bg(p.surface_hover)
                 .text_color(p.tertiary)
                 .map(|el| match image {

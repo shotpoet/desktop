@@ -13,7 +13,7 @@ pub fn view(store: &Entity<AppStore>, p: Palette, cx: &App) -> AnyElement {
     let count = |key: &str, count: i64, credits: i64| t_with(key, &[("count", count.to_string()), ("credits", group(credits))]);
 
     let body = match &state {
-        Load::Failed(_) => div().mt(px(12.)).t_caption().text_color(p.tertiary).child(t("agent.credits.loadFailed")).into_any_element(),
+        Load::Failed => div().mt(px(12.)).t_caption().text_color(p.tertiary).child(t("agent.credits.loadFailed")).into_any_element(),
         Load::Ready(summary) => {
             let mut rows: Vec<(String, String)> = vec![
                 (t("agent.credits.available"), group(summary.balance)),

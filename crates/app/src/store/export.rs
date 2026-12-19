@@ -1,7 +1,7 @@
 //! 存储的「导出」部分：预览的播放头状态、片段素材的本机路径与缓存、成片的导出与登记、版本改名
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
@@ -12,7 +12,7 @@ use shotpoet_core::{
     agent::{ExportRecord, ExportUpload, LocalExportRecord, Workspace as Board},
     api::Error as ApiError,
 };
-use shotpoet_editor::{Export, Item, SourceKind, Timeline, layout_timeline};
+use shotpoet_editor::{Export, Item, Timeline, layout_timeline};
 use shotpoet_exporter::{
     CancellationToken, ExportError, ExportOptions, Resolution, Source as FileSource, Toolchain, export, export_bitrate, probe, source_id,
 };
@@ -36,8 +36,6 @@ pub enum PreviewEvent {
     Play,
     Pause,
     Toggle,
-    /// 前进或后退若干帧
-    Step(i32),
 }
 
 impl EventEmitter<PreviewEvent> for AppStore {}
@@ -59,7 +57,6 @@ pub enum ExportPhase {
 /// 进行中或失败的导出
 #[derive(Clone)]
 pub struct ExportJob {
-    pub edit: String,
     pub phase: ExportPhase,
     cancel: CancellationToken,
 }
@@ -141,7 +138,6 @@ pub fn default_resolution(value: &str) -> &'static str {
 /// 没有采用视频、不会出现在成片里的段落
 #[derive(Clone, Debug)]
 pub struct MissingShot {
-    pub key: String,
     pub label: String,
     pub seconds: f64,
     /// 最近一条可用的视频封面或分镜图（站内路径）
@@ -184,7 +180,6 @@ pub fn export_check(board: &Board, scope: &str, timeline: &Timeline) -> (Vec<Mis
             let number = format!("{:02}", shot.number);
 
             missing.push(MissingShot {
-                key: shot.key.clone(),
                 label: if name.is_empty() { number } else { format!("{number} {name}") },
                 seconds: shot.seconds,
                 cover,
@@ -226,7 +221,6 @@ pub fn output_of<'a>(
 pub struct Material {
     pub id: String,
     pub file: String,
-    pub kind: SourceKind,
 }
 
 /// 片段对应的文件；文字片段、没有文件或已删除的素材为 `None`
@@ -258,18 +252,13 @@ pub fn material_of(board: &Board, item: &Item) -> Option<Material> {
 
 /// 产物的原文件：视频取 `video`，其次 `file`，图片再其次取预览图
 pub fn material_of_output(output: &shotpoet_core::agent::Output) -> Option<Material> {
-    let kind = match output.kind.as_str() {
-        "image" => SourceKind::Image,
-        "audio" => SourceKind::Audio,
-        _ => SourceKind::Video,
-    };
-    let file = if kind == SourceKind::Image {
+    let file = if output.kind == "image" {
         output.file.clone().or_else(|| output.image.clone())
     } else {
         output.video.clone().or_else(|| output.file.clone())
     }?;
 
-    Some(Material { id: output.id.clone(), file, kind })
+    Some(Material { id: output.id.clone(), file })
 }
 
 /// 应用缓存目录里的云端素材
@@ -675,10 +664,6 @@ async fn publish(
 impl AppStore {
     // ---------- 预览 ----------
 
-    pub fn preview_state(&self) -> PreviewState {
-        self.export.preview
-    }
-
     /// 预览汇报状态：不触发存储的 `notify`，订阅 `PreviewEvent::Changed` 的视图自行读取
     pub fn report_preview(&mut self, state: PreviewState, cx: &mut Context<Self>) {
         if self.export.preview == state {
@@ -705,17 +690,6 @@ impl AppStore {
 
     pub fn pause_preview(&mut self, cx: &mut Context<Self>) {
         cx.emit(PreviewEvent::Pause);
-    }
-
-    /// 逐帧：前进或后退 `frames` 帧
-    pub fn step_preview(&mut self, frames: i32, cx: &mut Context<Self>) {
-        cx.emit(PreviewEvent::Step(frames));
-    }
-
-    pub fn set_preview_volume(&mut self, volume: f32, muted: bool, cx: &mut Context<Self>) {
-        self.export.volume = volume.clamp(0.0, 1.0);
-        self.export.muted = muted;
-        cx.emit(PreviewEvent::Changed);
     }
 
     // ---------- 素材 ----------
@@ -757,8 +731,7 @@ impl AppStore {
             Pipeline { materials, client: self.client.clone(), workspace: self.local.as_ref().map(|local| local.workspace.clone()), local };
         let epoch = self.epoch;
 
-        self.export.job =
-            Some(ExportJob { edit: request.edit.clone(), phase: ExportPhase::Preparing { done: 0, total: 0 }, cancel: cancel.clone() });
+        self.export.job = Some(ExportJob { phase: ExportPhase::Preparing { done: 0, total: 0 }, cancel: cancel.clone() });
         cx.notify();
 
         let resolution = request.resolution.clone();
@@ -968,19 +941,6 @@ impl AppStore {
             });
         })
         .detach();
-    }
-
-    /// 剪辑方案里用到的素材文件的集合，供检查器之类使用
-    pub fn timeline_sources(&self, timeline: &Timeline) -> HashSet<String> {
-        let Some(board) = self.board.as_ref() else { return HashSet::new() };
-
-        timeline
-            .tracks
-            .iter()
-            .flat_map(|track| &track.items)
-            .filter_map(|item| material_of(board, item))
-            .map(|material| material.id)
-            .collect()
     }
 
     /// 时间线的总时长（秒），按工作台里的素材信息推算

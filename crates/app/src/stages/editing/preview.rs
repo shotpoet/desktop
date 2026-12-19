@@ -41,7 +41,7 @@ pub enum PreviewViewEvent {
     /// 拖动画面改了选中片段的参数；同一次拖动的 `tag` 相同，撤销时并为一步
     Change { timeline: Timeline, tag: String },
     /// 双击选中的文字片段：聚焦属性面板的文字输入
-    EditText(String),
+    EditText,
 }
 
 impl EventEmitter<PreviewViewEvent> for PreviewView {}
@@ -235,7 +235,6 @@ pub struct PreviewView {
     redraw: bool,
     /// 拖动画面时重新打开播放器的节流
     reload_pending: bool,
-    focus: FocusHandle,
 }
 
 impl PreviewView {
@@ -267,7 +266,6 @@ impl PreviewView {
             resume: None,
             redraw: false,
             reload_pending: false,
-            focus: cx.focus_handle(),
         }
     }
 
@@ -340,10 +338,6 @@ impl PreviewView {
             self.refresh_overlay(cx);
             cx.notify();
         }
-    }
-
-    pub fn is_playing(&self) -> bool {
-        self.state.playing
     }
 
     fn on_store(&mut self, cx: &mut Context<Self>) {
@@ -544,7 +538,7 @@ impl PreviewView {
         self.store.update(cx, |store, cx| store.report_preview(state, cx));
     }
 
-    /// 存储里的播放指令：定位、播放、暂停、逐帧与音量
+    /// 存储里的播放指令：定位、播放、暂停与音量
     fn command(&mut self, event: &PreviewEvent, cx: &mut Context<Self>) {
         let Some(engine) = self.engine.as_ref() else { return };
         let player = engine.player.clone();
@@ -559,10 +553,6 @@ impl PreviewView {
                 } else {
                     player.play();
                 }
-            }
-            PreviewEvent::Step(frames) => {
-                player.pause();
-                player.seek((player.position() + f64::from(*frames) / 30.0).clamp(0.0, player.duration()));
             }
             PreviewEvent::Changed => {
                 let hub = &self.store.read(cx).export;
@@ -645,7 +635,7 @@ impl PreviewView {
 
         if key.is_some() && key == self.selected {
             if clicks >= 2 && self.active().iter().any(|visual| visual.text && Some(&visual.item.key) == key.as_ref()) {
-                cx.emit(PreviewViewEvent::EditText(key.unwrap_or_default()));
+                cx.emit(PreviewViewEvent::EditText);
 
                 return;
             }

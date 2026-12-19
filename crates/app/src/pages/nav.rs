@@ -4,10 +4,13 @@ use std::rc::Rc;
 
 use gpui_kit::*;
 
+/// 按项目标识打开项目的回调
+pub type OpenProject = Rc<dyn Fn(&str, &mut App)>;
+
 #[derive(Clone)]
 pub struct Nav {
     pub projects: Rc<dyn Fn(&mut App)>,
-    pub project: Rc<dyn Fn(&str, &mut App)>,
+    pub project: OpenProject,
 }
 
 impl Global for Nav {}

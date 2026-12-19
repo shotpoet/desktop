@@ -435,7 +435,6 @@ impl SegmentBlock {
             rows
         };
         let library_picker_slot = if self.picking { Some(self.library_picker(p, cx)) } else { None };
-        let library_picker_slot = library_picker_slot;
         let more = div()
             .relative()
             .flex_none()

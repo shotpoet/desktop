@@ -1,13 +1,11 @@
 //! 对话框：`modal` 是居中的弹窗外壳（遮罩淡出内容、点击遮罩关闭），`confirm` 是确认框（宽 420）
 
-use std::rc::Rc;
-
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::*;
 
 use crate::i18n::t;
 use crate::theme::{ThemeExt, Typography};
-use crate::ui::button;
+use crate::ui::{WindowCallback, button};
 
 /// 在窗口中居中显示 `panel`，窗口较小时四周各留 16；点击遮罩时调用 `on_dismiss`
 pub fn modal(
@@ -47,7 +45,7 @@ pub struct Confirm {
     pub text: SharedString,
     pub ok: SharedString,
     pub danger: bool,
-    pub on_ok: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub on_ok: WindowCallback,
 }
 
 pub struct Confirms {

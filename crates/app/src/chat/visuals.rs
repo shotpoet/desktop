@@ -12,13 +12,12 @@ use crate::{
 pub struct Visual {
     pub name: String,
     pub image: Option<String>,
-    pub video: bool,
     pub icon: &'static str,
 }
 
 impl Visual {
     fn icon(name: String, icon: &'static str) -> Self {
-        Self { name, image: None, video: false, icon }
+        Self { name, image: None, icon }
     }
 }
 
@@ -72,21 +71,15 @@ pub fn visual(store: &AppStore, key: &str) -> Visual {
 
     match kind {
         "asset" => match board.assets.iter().find(|asset| asset.key == value) {
-            Some(asset) => Visual {
-                name: asset.name.clone(),
-                image: board.asset_image(asset).map(str::to_owned),
-                video: false,
-                icon: asset_icon(&asset.kind),
-            },
+            Some(asset) => {
+                Visual { name: asset.name.clone(), image: board.asset_image(asset).map(str::to_owned), icon: asset_icon(&asset.kind) }
+            }
             None => Visual::icon(t("agent.chat.missing"), "type-image"),
         },
         "shot" => match board.shots.iter().find(|shot| shot.key == value) {
-            Some(shot) => Visual {
-                name: shot_name(store, shot),
-                image: board.shot_image(shot).map(str::to_owned),
-                video: shot.media.iter().any(|media| media.kind == "video" && media.adopted),
-                icon: "agent-storyboard",
-            },
+            Some(shot) => {
+                Visual { name: shot_name(store, shot), image: board.shot_image(shot).map(str::to_owned), icon: "agent-storyboard" }
+            }
             None => Visual::icon(t("agent.chat.missing"), "type-image"),
         },
         "export" => match board.exports.iter().find(|item| item.key == value) {
@@ -114,7 +107,6 @@ pub fn visual(store: &AppStore, key: &str) -> Visual {
                 return Visual {
                     name,
                     image: if audio { None } else { upload.output.image.clone().or_else(|| upload.output.file.clone()) },
-                    video,
                     icon: if audio {
                         "music"
                     } else if video {
@@ -127,7 +119,7 @@ pub fn visual(store: &AppStore, key: &str) -> Visual {
 
             match upload {
                 Some((id, image, kind, _)) => {
-                    Visual { name: id.clone(), image, video: kind == "video", icon: if kind == "audio" { "music" } else { "type-image" } }
+                    Visual { name: id.clone(), image, icon: if kind == "audio" { "music" } else { "type-image" } }
                 }
                 None => Visual::icon(value.to_owned(), "type-image"),
             }
@@ -150,7 +142,6 @@ pub struct ProjectMention {
     pub mention: String,
     pub name: String,
     pub image: Option<String>,
-    pub video: bool,
     pub icon: &'static str,
     pub group: &'static str,
 }
@@ -164,7 +155,6 @@ pub fn project_mentions(store: &AppStore) -> Vec<ProjectMention> {
             mention: format!("asset:{}", asset.key),
             name: asset.name.clone(),
             image: board.asset_image(asset).map(str::to_owned),
-            video: false,
             icon: asset_icon(&asset.kind),
             group: "asset",
         })
@@ -178,7 +168,6 @@ pub fn project_mentions(store: &AppStore) -> Vec<ProjectMention> {
         mention: format!("shot:{}", shot.key),
         name: shot_name(store, shot),
         image: board.shot_image(shot).map(str::to_owned),
-        video: shot.media.iter().any(|media| media.kind == "video" && media.adopted),
         icon: "agent-storyboard",
         group: "shot",
     }));
@@ -187,7 +176,6 @@ pub fn project_mentions(store: &AppStore) -> Vec<ProjectMention> {
         mention: format!("export:{}", item.key),
         name: t_with("agent.composer.film", &[("episode", pad(number(&item.episode))), ("number", item.number.to_string())]),
         image: None,
-        video: true,
         icon: "type-video",
         group: "film",
     }));

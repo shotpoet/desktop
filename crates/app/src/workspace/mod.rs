@@ -25,7 +25,7 @@ pub mod overlays;
 use card::Fullscreen;
 use chrome::{TITLE_BAR, stage_tabs, window_controls};
 use layout::{CHAT_MAX_WIDTH, CHAT_MIN_WIDTH, Layout, clamp_chat, spring};
-use overlays::{ImageViewer, Overlays, ShareDialog, ShareTarget, ViewedImage};
+use overlays::{Overlays, ShareDialog, ShareTarget};
 
 /// 阶段卡片的宽度（剧本 640，其余 1080）、画布区域放不下时左右各留 48，上下留白按阶段，卡片至少宽 320、高 480
 const CARD_MARGIN_X: f32 = 48.;
@@ -87,7 +87,6 @@ pub struct WorkspaceView {
     fullscreen_seq: u32,
     focus: FocusHandle,
     share: Option<Entity<ShareDialog>>,
-    viewer: Option<Entity<ImageViewer>>,
 }
 
 impl WorkspaceView {
@@ -130,21 +129,13 @@ impl WorkspaceView {
             fullscreen_seq: 0,
             focus: cx.focus_handle(),
             share: None,
-            viewer: None,
         };
 
         let weak = cx.entity().downgrade();
-        let _opener = weak.clone();
 
         cx.set_global(Overlays {
-            share: std::rc::Rc::new({
-                let weak = weak.clone();
-                move |target, window, cx| {
-                    let _ = weak.update(cx, |this, cx| this.show_share(target, window, cx));
-                }
-            }),
-            image: std::rc::Rc::new(move |images, index, window, cx| {
-                let _ = weak.update(cx, |this, cx| this.show_viewer(images, index, window, cx));
+            share: std::rc::Rc::new(move |target, window, cx| {
+                let _ = weak.update(cx, |this, cx| this.show_share(target, window, cx));
             }),
         });
 
@@ -163,24 +154,10 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    fn show_viewer(&mut self, images: Vec<ViewedImage>, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let viewer = cx.new(|cx| ImageViewer::new(self.store.clone(), images, index, window, cx));
-        cx.subscribe_in(&viewer, window, |this, _, _: &DismissEvent, window, cx| {
-            this.viewer = None;
-            this.focus.focus(window, cx);
-            cx.notify();
-        })
-        .detach();
-        self.viewer = Some(viewer);
-        cx.notify();
-    }
-
     /// 处理阶段视图发出的事件
     fn on_stage(&mut self, event: &StageEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
-            StageEvent::Fullscreen(on) => Fullscreen::set(*on, cx),
             StageEvent::OpenExportCenter => self.open_export(window, cx),
-            StageEvent::SwitchStage(stage) => self.set_stage(*stage, cx),
             StageEvent::OpenAsset { key, version, edit } => self.open_asset(key, *version, *edit, cx),
         }
     }
@@ -254,10 +231,6 @@ impl WorkspaceView {
                 ProjectAction::AllProjects | ProjectAction::Deleted => nav::go_projects(cx),
             },
         }
-    }
-
-    pub fn stage(&self) -> Stage {
-        self.stage
     }
 
     /// 切换阶段：退出全屏、回到居中位置
@@ -683,6 +656,5 @@ impl Render for WorkspaceView {
             .children(self.preferences.clone().map(|view| div().child(view)))
             .children(self.export_center.clone().map(|view| div().child(view)))
             .children(self.share.clone().map(|view| div().child(view)))
-            .children(self.viewer.clone().map(|view| div().child(view)))
     }
 }

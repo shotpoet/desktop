@@ -395,10 +395,6 @@ impl ExportCenter {
         Self { store, entries, filter: None, selected: HashSet::new(), focus: cx.focus_handle() }
     }
 
-    pub fn focus(&self, window: &mut Window, cx: &mut App) {
-        window.focus(&self.focus, cx);
-    }
-
     fn busy(&self, cx: &App) -> bool {
         self.store.read(cx).export.zip.is_some()
     }

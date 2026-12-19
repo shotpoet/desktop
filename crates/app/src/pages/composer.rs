@@ -2,7 +2,6 @@
 //! 发送时新建项目（名称取第一行文字），按所选模型与风格写入项目设置，新建对话并发出这条消息，随后进入工作台
 
 use std::path::PathBuf;
-use std::rc::Rc;
 
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
@@ -11,6 +10,7 @@ use gpui_kit::*;
 use shotpoet_core::agent::AgentStyle;
 
 use super::models::{Changed, ModelMenu, Picked};
+use super::nav::OpenProject;
 use super::styles::{StyleDialog, StylePicked};
 use crate::i18n::{t, t_with};
 use crate::store::AppStore;
@@ -31,11 +31,11 @@ pub struct StartComposer {
     models: Entity<ModelMenu>,
     picked: Picked,
     style_dialog: Option<Entity<StyleDialog>>,
-    opener: Rc<dyn Fn(&str, &mut App)>,
+    opener: OpenProject,
 }
 
 impl StartComposer {
-    pub fn new(store: Entity<AppStore>, opener: Rc<dyn Fn(&str, &mut App)>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(store: Entity<AppStore>, opener: OpenProject, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let editor = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 10).placeholder(t("agent.start.placeholder")));
         let models = cx.new(|cx| ModelMenu::new(store.clone(), window, cx));
 

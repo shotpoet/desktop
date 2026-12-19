@@ -9,7 +9,7 @@ use gpui_kit::*;
 use shotpoet_editor::Edit;
 
 use super::widgets::{Tip as _, inset_ring, pill};
-use super::{Choice, Dialog, EditingStage, Menu};
+use super::{Choice, Dialog, EditingStage, Menu, PickCallback};
 use crate::i18n::{t, t_with};
 use crate::store::editing::edit_id;
 use crate::theme::{Palette, Typography};
@@ -442,7 +442,7 @@ impl EditingStage {
     ) -> AnyElement {
         let label = options.iter().find(|(_, value)| *value == current).map(|(label, _)| label.clone()).unwrap_or_default();
         let anchor = format!("select:{id}");
-        let on_pick: Rc<dyn Fn(&mut EditingStage, &str, &mut Context<EditingStage>)> = Rc::new(on_pick);
+        let on_pick: PickCallback = Rc::new(on_pick);
         let choice = Choice { anchor: anchor.clone(), options, current, on_pick };
 
         div()

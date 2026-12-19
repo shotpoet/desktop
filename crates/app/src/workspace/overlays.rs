@@ -9,9 +9,8 @@ use shotpoet_core::api::library::ShareLink;
 
 use crate::i18n::t;
 use crate::images::Thumb;
-use crate::pages::widgets::overlay;
 use crate::store::AppStore;
-use crate::theme::{Palette, ThemeExt, Typography};
+use crate::theme::{ThemeExt, Typography};
 use crate::ui::dialog::modal;
 use crate::ui::icon;
 
@@ -27,20 +26,13 @@ pub struct ShareTarget {
     pub model: Option<String>,
 }
 
-/// 大图：`src` 为站内路径，`label` 为引用名称，`name` 为文件名；`on_edit` 给出时右下角为「剪辑」入口
-#[derive(Clone)]
-pub struct ViewedImage {
-    pub src: String,
-    pub label: String,
-    pub name: Option<String>,
-    pub on_edit: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
-}
+/// 打开分享弹窗的回调
+type ShareOpener = Rc<dyn Fn(ShareTarget, &mut Window, &mut App)>;
 
 /// 登记在全局的入口，工作台建立时设置
 #[derive(Clone)]
 pub struct Overlays {
-    pub share: Rc<dyn Fn(ShareTarget, &mut Window, &mut App)>,
-    pub image: Rc<dyn Fn(Vec<ViewedImage>, usize, &mut Window, &mut App)>,
+    pub share: ShareOpener,
 }
 
 impl Global for Overlays {}
@@ -48,13 +40,6 @@ impl Global for Overlays {}
 pub fn open_share(target: ShareTarget, window: &mut Window, cx: &mut App) {
     if let Some(overlays) = cx.try_global::<Overlays>().cloned() {
         (overlays.share)(target, window, cx);
-    }
-}
-
-/// 打开大图：给出一组时先显示第 `index` 张，可在组内左右切换
-pub fn open_image(images: Vec<ViewedImage>, index: usize, window: &mut Window, cx: &mut App) {
-    if let Some(overlays) = cx.try_global::<Overlays>().cloned() {
-        (overlays.image)(images, index, window, cx);
     }
 }
 
@@ -439,185 +424,5 @@ impl Render for ShareDialog {
         let entity = cx.entity();
 
         modal(window, p, panel, move |_, cx| entity.update(cx, |_, cx| cx.emit(DismissEvent))).into_any_element()
-    }
-}
-
-// 大图 -------------------------------------------------------------------------------------------------------------
-
-pub struct ImageViewer {
-    store: Entity<AppStore>,
-    images: Vec<ViewedImage>,
-    index: usize,
-    focus: FocusHandle,
-}
-
-impl EventEmitter<DismissEvent> for ImageViewer {}
-
-impl ImageViewer {
-    pub fn new(store: Entity<AppStore>, images: Vec<ViewedImage>, index: usize, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let focus = cx.focus_handle();
-        focus.focus(window, cx);
-        cx.observe(&store, |_, _, cx| cx.notify()).detach();
-
-        let paths = images.iter().map(|image| image.src.clone()).collect();
-        store.update(cx, |store, cx| store.prefetch_paths(paths, cx));
-
-        Self { store, index: index.min(images.len().saturating_sub(1)), images, focus }
-    }
-
-    fn go(&mut self, next: isize, cx: &mut Context<Self>) {
-        if next >= 0 && (next as usize) < self.images.len() && next as usize != self.index {
-            self.index = next as usize;
-            cx.notify();
-        }
-    }
-
-    fn arrow(&self, id: &'static str, left: bool, visible: bool, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .id(id)
-            .absolute()
-            .top_1_2()
-            .mt(px(-18.))
-            .when(left, |a| a.left(px(24.)))
-            .when(!left, |a| a.right(px(24.)))
-            .size(px(36.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .bg(p.surface)
-            .shadow(p.popover())
-            .cursor_pointer()
-            .hover(|b| b.bg(p.surface_hover))
-            .when(!visible, |a| a.invisible())
-            .child(icon(if left { "chevron-left" } else { "chevron-right" }, 20, p.primary))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                this.go(this.index as isize + if left { -1 } else { 1 }, cx);
-            }))
-    }
-}
-
-impl Render for ImageViewer {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = cx.theme();
-        let Some(current) = self.images.get(self.index).cloned() else { return div().into_any_element() };
-        let images = self.store.read(cx).images.clone();
-        let gallery = self.images.len() > 1;
-        let gap_x = if gallery { 80. } else { 32. };
-        let viewport = window.viewport_size();
-        let (max_w, max_h) = (f32::from(viewport.width) - gap_x * 2., f32::from(viewport.height) - 64.);
-
-        let picture = match images.get(&current.src) {
-            Some(Thumb::Ready(image)) => {
-                img(ImageSource::Image(image)).max_w(px(max_w)).max_h(px(max_h)).object_fit(ObjectFit::Contain).into_any_element()
-            }
-            _ => div().size(px(120.)).into_any_element(),
-        };
-        let edit = current.on_edit.clone();
-
-        let frame = div()
-            .id("viewer-frame")
-            .relative()
-            .overflow_hidden()
-            .rounded(px(20.))
-            .bg(p.surface)
-            .shadow(p.dialog())
-            .occlude()
-            .on_click(|_, _, cx| cx.stop_propagation())
-            .child(picture)
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .bottom_0()
-                    .h_flex()
-                    .items_baseline()
-                    .gap(px(8.))
-                    .px(px(16.))
-                    .pt(px(40.))
-                    .pb(px(if edit.is_some() { 20. } else { 12. }))
-                    .pr(px(if edit.is_some() { 128. } else { 16. }))
-                    .bg(linear_gradient(180., linear_color_stop(rgba(0x00000000), 0.), linear_color_stop(rgba(0x00000080), 1.)))
-                    .text_color(p.on_image)
-                    .child(div().flex_none().t_body_strong().child(current.label.clone()))
-                    .children(current.name.clone().map(|name| div().min_w_0().truncate().t_caption().child(name))),
-            )
-            .children(edit.map(|edit| {
-                div()
-                    .id("viewer-edit")
-                    .absolute()
-                    .right(px(12.))
-                    .bottom(px(12.))
-                    .h(px(36.))
-                    .h_flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .pr(px(12.))
-                    .pl(px(8.))
-                    .rounded_full()
-                    .bg(p.surface)
-                    .text_color(p.primary)
-                    .shadow(p.popover())
-                    .t_body()
-                    .cursor_pointer()
-                    .hover(|b| b.bg(p.surface_hover))
-                    .child(icon("editing", 20, p.primary))
-                    .child(t("common.editing"))
-                    .on_click(cx.listener(move |_, _, window, cx| {
-                        cx.emit(DismissEvent);
-                        edit(window, cx);
-                    }))
-            }))
-            .child(
-                div()
-                    .id("viewer-close")
-                    .absolute()
-                    .top(px(12.))
-                    .right(px(12.))
-                    .size(px(36.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .bg(p.surface)
-                    .shadow(p.popover())
-                    .cursor_pointer()
-                    .hover(|b| b.bg(p.surface_hover))
-                    .child(icon("close", 20, p.primary))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
-            );
-
-        let (previous, next) = (self.index > 0, self.index + 1 < self.images.len());
-
-        overlay(
-            window,
-            div()
-                .id("viewer")
-                .track_focus(&self.focus)
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| match event.keystroke.key.as_str() {
-                    "escape" => {
-                        cx.stop_propagation();
-                        cx.emit(DismissEvent);
-                    }
-                    "left" => this.go(this.index as isize - 1, cx),
-                    "right" => this.go(this.index as isize + 1, cx),
-                    _ => {}
-                }))
-                .relative()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(p.overlay_image)
-                .occlude()
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
-                .child(frame)
-                .when(gallery, |root| {
-                    root.child(self.arrow("viewer-prev", true, previous, p, cx)).child(self.arrow("viewer-next", false, next, p, cx))
-                }),
-        )
-        .into_any_element()
     }
 }

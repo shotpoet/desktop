@@ -283,26 +283,6 @@ impl CellMap {
     }
 }
 
-/// 弹层在触发元素旁的位置：右侧弹出时按窗口边缘内缩 16，其他方向放不下时换到对侧
-fn placed(
-    anchor: Anchor,
-    corner: Anchor,
-    target: Bounds<Pixels>,
-    offset: Point<Pixels>,
-    place: Place,
-    window_height: Pixels,
-    child: impl IntoElement,
-) -> Anchored {
-    if place.side == Side::Right {
-        let x = target.right() + offset.x;
-        let y = if place.align == Align::End { target.bottom().min(window_height - px(16.)) } else { target.top() };
-
-        return anchored().anchor(anchor).position(point(x, y)).snap_to_window_with_margin(px(16.)).child(child);
-    }
-
-    anchored().anchor(anchor).attach(target, corner).offset(offset).child(child)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

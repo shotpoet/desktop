@@ -138,14 +138,14 @@ impl EditingStage {
     // —— 拖动 ——
 
     fn material_down(&mut self, material: MaterialView, position: Point<Pixels>, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
-        self.gesture = Some(Gesture::Material(MaterialDrag {
+        self.gesture = Some(Gesture::Material(Box::new(MaterialDrag {
             material,
             origin: position,
             grab: point(position.x - bounds.origin.x, position.y - bounds.origin.y),
             size: bounds.size,
             pointer: position,
             started: false,
-        }));
+        })));
         cx.notify();
     }
 

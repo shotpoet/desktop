@@ -108,7 +108,7 @@ pub struct MenuRow {
     pub checked: Option<bool>,
     pub disabled: bool,
     pub warning: bool,
-    pub on_select: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    pub on_select: Option<crate::ui::WindowCallback>,
 }
 
 impl MenuRow {
@@ -316,27 +316,6 @@ pub fn blob(
                 el.ml(px(wave * 18.)).mt(px((wave * 0.8) * 10.))
             }),
     )
-}
-
-/// 卡片的描边：`shadow-ring`
-pub fn ring(p: Palette) -> Vec<BoxShadow> {
-    if p.dark {
-        vec![BoxShadow {
-            color: Rgba { r: 0.945, g: 0.933, b: 0.906, a: 0.08 }.into(),
-            offset: point(px(0.), px(0.)),
-            blur_radius: px(0.),
-            spread_radius: px(1.),
-            inset: false,
-        }]
-    } else {
-        vec![BoxShadow {
-            color: Rgba { r: 0., g: 0., b: 0., a: 0.3 }.into(),
-            offset: point(px(0.), px(0.)),
-            blur_radius: px(1.),
-            spread_radius: px(0.),
-            inset: false,
-        }]
-    }
 }
 
 /// 带积分的主按钮：`accent` 底、`text.inverse` 文字，右侧为 12 的积分图标与积分；不可用时为 `disabled` 底

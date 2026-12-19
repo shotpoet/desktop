@@ -556,7 +556,7 @@ impl Render for ChannelsPanel {
                     ));
                 }
             }
-            Load::Failed(_) => table = table.child(table_empty(t("account.loadFailed"), p)),
+            Load::Failed => table = table.child(table_empty(t("account.loadFailed"), p)),
             _ => {}
         }
 

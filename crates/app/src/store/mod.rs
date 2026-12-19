@@ -227,24 +227,6 @@ impl AppStore {
         .detach();
     }
 
-    pub fn create_project(&mut self, cx: &mut Context<Self>) {
-        let client = self.client.clone();
-
-        cx.spawn(async move |this, cx| {
-            let result = shotpoet_core::spawn(async move { client.create_project("").await }).await;
-            let _ = this.update(cx, |this, cx| match result {
-                Ok(Ok(project)) => {
-                    let key = project.key.clone();
-                    this.projects.insert(0, project);
-                    this.select_project(&key, cx);
-                }
-                Ok(Err(error)) => this.fail(&error, cx),
-                Err(_) => {}
-            });
-        })
-        .detach();
-    }
-
     pub fn select_project(&mut self, key: &str, cx: &mut Context<Self>) {
         self.epoch += 1;
         let epoch = self.epoch;

@@ -29,7 +29,7 @@ pub enum Load<T> {
     Idle,
     Loading,
     Ready(T),
-    Failed(String),
+    Failed,
 }
 
 impl<T> Load<T> {
@@ -41,7 +41,7 @@ impl<T> Load<T> {
     }
 
     pub fn failed(&self) -> bool {
-        matches!(self, Load::Failed(_))
+        matches!(self, Load::Failed)
     }
 }
 
@@ -300,7 +300,7 @@ impl AppStore {
         self.task(cx, async move { client.devices().await }, |this, result, cx| {
             this.acct.devices = match result {
                 Ok(devices) => Load::Ready(devices),
-                Err(error) => Load::Failed(message(&error)),
+                Err(_) => Load::Failed,
             };
             cx.notify();
         });
@@ -338,7 +338,7 @@ impl AppStore {
         self.task(cx, async move { client.credit_lots().await }, |this, result, cx| {
             this.acct.lots = match result {
                 Ok(lots) => Load::Ready(lots),
-                Err(error) => Load::Failed(message(&error)),
+                Err(_) => Load::Failed,
             };
             cx.notify();
         });
@@ -355,7 +355,7 @@ impl AppStore {
         self.task(cx, async move { client.credit_logs(page, &filter).await }, |this, result, cx| {
             match result {
                 Ok(page) => this.acct.logs = Load::Ready(page),
-                Err(error) if !matches!(this.acct.logs, Load::Ready(_)) => this.acct.logs = Load::Failed(message(&error)),
+                Err(_) if !matches!(this.acct.logs, Load::Ready(_)) => this.acct.logs = Load::Failed,
                 Err(error) => toast::error(cx, message(&error)),
             }
             cx.notify();
@@ -401,7 +401,7 @@ impl AppStore {
         self.task(cx, async move { client.orders(page).await }, |this, result, cx| {
             match result {
                 Ok(page) => this.acct.orders = Load::Ready(page),
-                Err(error) if !matches!(this.acct.orders, Load::Ready(_)) => this.acct.orders = Load::Failed(message(&error)),
+                Err(_) if !matches!(this.acct.orders, Load::Ready(_)) => this.acct.orders = Load::Failed,
                 Err(error) => toast::error(cx, message(&error)),
             }
             cx.notify();
@@ -427,7 +427,7 @@ impl AppStore {
         self.task(cx, async move { client.referral(page).await }, |this, result, cx| {
             match result {
                 Ok(referral) => this.acct.referral = Load::Ready(referral),
-                Err(error) if !matches!(this.acct.referral, Load::Ready(_)) => this.acct.referral = Load::Failed(message(&error)),
+                Err(_) if !matches!(this.acct.referral, Load::Ready(_)) => this.acct.referral = Load::Failed,
                 Err(error) => toast::error(cx, message(&error)),
             }
             cx.notify();
@@ -456,7 +456,7 @@ impl AppStore {
         self.task(cx, async move { client.mcp_tokens().await }, |this, result, cx| {
             this.acct.tokens = match result {
                 Ok(tokens) => Load::Ready(tokens),
-                Err(error) => Load::Failed(message(&error)),
+                Err(_) => Load::Failed,
             };
             cx.notify();
         });
@@ -466,7 +466,7 @@ impl AppStore {
         self.task(cx, async move { client.mcp_apps().await }, |this, result, cx| {
             this.acct.apps = match result {
                 Ok(apps) => Load::Ready(apps),
-                Err(error) => Load::Failed(message(&error)),
+                Err(_) => Load::Failed,
             };
             cx.notify();
         });
@@ -531,7 +531,7 @@ impl AppStore {
         self.task(cx, async move { client.channels().await }, |this, result, cx| {
             this.acct.channels = match result {
                 Ok(channels) => Load::Ready(channels),
-                Err(error) => Load::Failed(message(&error)),
+                Err(_) => Load::Failed,
             };
             cx.notify();
         });
@@ -540,7 +540,7 @@ impl AppStore {
         self.task(cx, async move { client.channel_providers().await }, |this, result, cx| {
             this.acct.providers = match result {
                 Ok(providers) => Load::Ready(providers),
-                Err(error) => Load::Failed(message(&error)),
+                Err(_) => Load::Failed,
             };
             cx.notify();
         });
@@ -549,7 +549,7 @@ impl AppStore {
         self.task(cx, async move { client.own_models().await }, |this, result, cx| {
             this.acct.own_models = match result {
                 Ok(models) => Load::Ready(models),
-                Err(error) => Load::Failed(message(&error)),
+                Err(_) => Load::Failed,
             };
             cx.notify();
         });
@@ -654,6 +654,7 @@ impl AppStore {
     }
 
     /// 新建或修改自定义模型；ComfyUI 另存工作流
+    #[allow(clippy::too_many_arguments)] // 表单各项与完成回调各为独立参数
     pub fn save_own_model(
         &mut self,
         existing: Option<String>,
@@ -780,7 +781,7 @@ impl AppStore {
         self.task(cx, async move { client.project_credits(&project).await }, |this, result, cx| {
             this.acct.project_credits = match result {
                 Ok(summary) => Load::Ready(summary),
-                Err(error) => Load::Failed(message(&error)),
+                Err(_) => Load::Failed,
             };
             cx.notify();
         });

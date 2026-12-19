@@ -12,7 +12,7 @@ use crate::i18n::{t, t_with};
 use crate::images::Thumb;
 use crate::store::{AppStore, assets::current_version};
 use crate::theme::{Palette, Typography};
-use crate::ui::icon;
+use crate::ui::{WindowCallback, icon};
 
 fn ease_in_out(x: f32) -> f32 {
     if x < 0.5 { 2.0 * x * x } else { 1.0 - (-2.0 * x + 2.0).powi(2) / 2.0 }
@@ -158,13 +158,7 @@ pub fn generating_cover(p: Palette, kind: Kind, progress: f32, opacity: f32, fad
 }
 
 /// 生成进度条：高 32 的胶囊，1px `accent` 描边；内缩 3 为 `accent` 渐变的填充，左端 20 的圆形取消按钮；百分比居中，被填充盖住的部分为白色
-pub fn progress_bar(
-    p: Palette,
-    width: f32,
-    progress: f32,
-    cancelling: bool,
-    on_cancel: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
-) -> AnyElement {
+pub fn progress_bar(p: Palette, width: f32, progress: f32, cancelling: bool, on_cancel: Option<WindowCallback>) -> AnyElement {
     let value = progress.clamp(0.0, 100.0);
     let fill = (26.0f32).max((width - 6.0) * value / 100.0);
     let label = format!("{}%", value.floor() as i32);
@@ -289,17 +283,20 @@ pub fn episode_tags(p: Palette, numbers: &[i64], wrap: bool, width: f32) -> AnyE
         .into_any_element()
 }
 
+/// 带图片缓存键的回调
+pub type KeyCallback = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+
 /// 版本图片所在框里要显示的内容
 pub struct ImageOptions {
     /// 版本号，不给时为当前版本
     pub number: Option<i64>,
     pub contain: bool,
     /// 点击图片（查看原图）：参数为原图缓存键
-    pub on_open: Option<Rc<dyn Fn(&str, &mut Window, &mut App)>>,
+    pub on_open: Option<KeyCallback>,
     /// 本机文件缺失时可以重新指定位置
     pub relocatable: bool,
     /// 重新指定位置
-    pub on_relocate: Option<Rc<dyn Fn(&str, &mut Window, &mut App)>>,
+    pub on_relocate: Option<KeyCallback>,
     /// 生成中的版本是否在图片框里直接画占位
     pub cover_pending: bool,
     /// 缩略图的长边档位

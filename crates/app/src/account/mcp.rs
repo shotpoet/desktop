@@ -429,7 +429,7 @@ impl Render for McpPanel {
                 token_rows.unwrap_or_default(),
                 t("account.mcp.empty"),
                 "account.mcp.createdAt",
-                matches!(tokens, Load::Failed(_)),
+                matches!(tokens, Load::Failed),
             ));
 
         let apps_section = div()
@@ -440,7 +440,7 @@ impl Render for McpPanel {
                 app_rows.unwrap_or_default(),
                 t("account.mcp.appsEmpty"),
                 "account.mcp.authorizedAt",
-                matches!(apps, Load::Failed(_)),
+                matches!(apps, Load::Failed),
             ));
 
         let overlay = self.open.clone().map(|open| {

@@ -428,7 +428,6 @@ impl Composer {
                     mention: format!("file:{}", upload.output.id),
                     name: if name.is_empty() { upload.output.id.clone() } else { name },
                     image: upload.output.image.clone().or_else(|| (!video).then(|| upload.output.file.clone()).flatten()),
-                    video,
                     icon: if video { "type-video" } else { "type-image" },
                     group: if video { "video" } else { "image" },
                 }

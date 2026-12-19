@@ -89,7 +89,7 @@ impl EditingStage {
         let key = item.key.clone();
 
         if track.kind == TrackKind::Text {
-            return self.render_text_inspector(frame, p, &item, length, timeline, window, cx);
+            return self.render_text_inspector(frame, p, &item, length, window, cx);
         }
 
         let transform = item.transform.unwrap_or(Transform::IDENTITY);
@@ -653,7 +653,7 @@ impl EditingStage {
                 );
             }
 
-            let limit = (length / 2.0).min(5.0).max(0.0);
+            let limit = (length / 2.0).clamp(0.0, 5.0);
 
             if limit >= 0.1 {
                 for (id, label, current, fade_in) in [
@@ -964,7 +964,6 @@ impl EditingStage {
         p: Palette,
         item: &Item,
         length: f64,
-        timeline: &Timeline,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -972,7 +971,6 @@ impl EditingStage {
         let transform = item.transform.unwrap_or(Transform::IDENTITY);
         let animation = item.animation.clone().unwrap_or(TextAnimation { enter: "none".into(), out: "none".into(), duration: 0.4 });
         let key = item.key.clone();
-        let _ = timeline;
 
         // 文字输入框显示选中的文字片段的内容
         if self.text_for.as_deref() != Some(key.as_str()) {

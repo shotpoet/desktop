@@ -630,18 +630,17 @@ impl ChatPanel {
     // ---------- 剧本确认卡 ----------
 
     /// 一行原因输入：高 36、圆角 12、`background` 底，右侧 24 的清除按钮收起，其后 8 为 36 圆形的发送；Enter 发送、Esc 收起
+    #[allow(clippy::too_many_arguments)] // 输入框、回调与绘制上下文各为独立参数
     fn reason_input(
         &self,
         id: &str,
         input: &Entity<InputState>,
-        placeholder: &str,
         busy: bool,
         on_send: impl Fn(&mut Self, String, &mut Context<Self>) + 'static,
         on_cancel: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         p: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let _ = placeholder;
         let input_for_send = input.clone();
         let on_send = std::rc::Rc::new(on_send);
         let send = on_send.clone();
@@ -821,7 +820,6 @@ impl ChatPanel {
                     self.reason_input(
                         &format!("reason-{seq}"),
                         &input,
-                        &t("agent.cards.changesPlaceholder"),
                         busy,
                         move |this, value, cx| {
                             this.store.update(cx, |store, cx| store.respond_confirmation(seq, send_card.clone(), false, value, cx));
@@ -1189,7 +1187,6 @@ impl ChatPanel {
                     self.reason_input(
                         &format!("decline-{seq}"),
                         &input,
-                        &t("agent.cards.notNowPlaceholder"),
                         busy,
                         move |this, value, cx| {
                             let plan = send_card.clone();

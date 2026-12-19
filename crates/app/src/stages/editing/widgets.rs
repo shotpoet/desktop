@@ -208,6 +208,7 @@ pub fn chip(id: impl Into<ElementId>, active: bool, p: Palette) -> Stateful<Div>
 
 impl EditingStage {
     /// 属性面板的滑块：高 40 的圆角槽，填充段 `surface` 最小宽 28，右端是 12 宽的把手，当前值显示在填充段左侧；`id` 同时是量取位置的键
+    #[allow(clippy::too_many_arguments)] // 滑块的取值范围、显示与回调各为独立参数
     pub fn slider(
         &self,
         id: &str,

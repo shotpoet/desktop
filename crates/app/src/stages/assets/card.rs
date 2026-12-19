@@ -17,7 +17,7 @@ use crate::store::{
     assets::{COVER_FADE, FINISH_HOLD, OpenRequest, Toast, asset_episodes, current_version, pending_version, spendable},
 };
 use crate::theme::{Palette, Typography};
-use crate::ui::{compact_credits, icon};
+use crate::ui::{WindowCallback, compact_credits, icon};
 
 /// 网格列的最小宽度与列间距
 const MIN_COLUMN: f32 = 232.0;
@@ -251,17 +251,17 @@ impl AssetsStage {
             .when_some(reason.clone(), |button, reason| button.tooltip(move |window, cx| Tooltip::new(reason.clone()).build(window, cx)));
 
         let bottom = if state.covered {
-            let cancel: Option<Rc<dyn Fn(&mut Window, &mut App)>> = state.pending.then(|| {
+            let cancel: Option<WindowCallback> = state.pending.then(|| {
                 let store = store.clone();
                 let asset = key.clone();
 
                 Rc::new(move |_: &mut Window, cx: &mut App| {
                     cx.stop_propagation();
                     store.update(cx, |store, cx| store.asset_cancel(&asset, false, cx));
-                }) as Rc<dyn Fn(&mut Window, &mut App)>
+                }) as WindowCallback
             });
 
-            div().relative().child(div().opacity(if state.active { 0.0 } else { 0.0 }).child(button)).child(
+            div().relative().child(div().opacity(0.0).child(button)).child(
                 div().absolute().top_0().left_0().opacity(state.opacity).child(progress_bar(p, inner, state.progress, cancelling, cancel)),
             )
         } else {

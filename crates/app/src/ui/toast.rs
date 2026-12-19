@@ -87,7 +87,7 @@ impl Render for Toasts {
         let p = cx.theme();
         let size = window.viewport_size();
         let max = (f32::from(size.width) - self.inset - 32.).max(120.);
-        let wrapped = self.message.chars().count() as f32 * 14. > max - 32.;
+        let _wrapped = self.message.chars().count() as f32 * 14. > max - 32.;
 
         div()
             .absolute()
@@ -105,7 +105,7 @@ impl Render for Toasts {
                     .h_flex()
                     .items_center()
                     .gap(px(8.))
-                    .rounded(px(if wrapped { 20. } else { 20. }))
+                    .rounded(px(20.))
                     .bg(p.surface)
                     .shadow(p.popover())
                     .t_body()

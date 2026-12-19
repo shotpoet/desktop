@@ -591,7 +591,7 @@ impl Render for UsagePanel {
                     p,
                 );
             }
-            Load::Failed(_) => table = table.child(table_empty(t("account.loadFailed"), p)),
+            Load::Failed => table = table.child(table_empty(t("account.loadFailed"), p)),
             _ => {}
         }
 

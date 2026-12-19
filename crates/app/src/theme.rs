@@ -10,8 +10,6 @@ pub struct Palette {
     pub surface: Rgba,
     pub surface_hover: Rgba,
     pub surface_pressed: Rgba,
-    pub paper: Rgba,
-    pub paper_header: Rgba,
     pub primary: Rgba,
     pub secondary: Rgba,
     pub tertiary: Rgba,
@@ -35,8 +33,6 @@ impl Palette {
         surface: hex(0xFAF8F3),
         surface_hover: hex(0xEAE5DC),
         surface_pressed: hex(0xE0D9CE),
-        paper: hex(0xFCF6ED),
-        paper_header: hex(0xF2EACB),
         primary: hex(0x191816),
         secondary: hex(0x625F59),
         tertiary: hex(0x8C8880),
@@ -59,8 +55,6 @@ impl Palette {
         surface: hex(0x181714),
         surface_hover: hex(0x24231F),
         surface_pressed: hex(0x2D2B26),
-        paper: hex(0x1E1B14),
-        paper_header: hex(0x2B2615),
         primary: hex(0xF1EEE7),
         secondary: hex(0xB7B2A8),
         tertiary: hex(0x88837A),
@@ -238,10 +232,6 @@ impl ThemeExt for App {
 
 /// 字号与行高：`text-body`、`text-caption` 等；`strong` 为 500 字重
 pub trait Typography: Styled + Sized {
-    fn t_display(self) -> Self {
-        self.text_size(px(36.)).line_height(px(44.)).font_weight(FontWeight::BOLD)
-    }
-
     fn t_headline(self) -> Self {
         self.text_size(px(24.)).line_height(px(32.)).font_weight(FontWeight::MEDIUM)
     }

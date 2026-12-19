@@ -9,7 +9,7 @@ use gpui_kit::*;
 
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
-use crate::ui::popup::{Align, BoundsCell, Place, Placed, Side, popup};
+use crate::ui::popup::{BoundsCell, Place, Placed, popup};
 
 pub type Action = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -51,23 +51,8 @@ impl Item {
         self
     }
 
-    pub fn trail(mut self, text: impl Into<SharedString>) -> Self {
-        self.trail = Some(text.into());
-        self
-    }
-
     pub fn checked(mut self, checked: bool) -> Self {
         self.checked = Some(checked);
-        self
-    }
-
-    pub fn keep_open(mut self) -> Self {
-        self.close = false;
-        self
-    }
-
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
         self
     }
 }
@@ -121,13 +106,6 @@ impl MenuView {
     pub fn max_height(mut self, height: f32) -> Self {
         self.max_height = Some(height);
         self
-    }
-
-    pub fn set_entries(&mut self, entries: Vec<Entry>, cx: &mut Context<Self>) {
-        self.rows = entries.iter().map(|_| BoundsCell::default()).collect();
-        self.entries = entries;
-        self.open = None;
-        cx.notify();
     }
 
     /// 可用方向键到达的项
@@ -358,6 +336,3 @@ pub fn show(
 ) -> AnyElement {
     popup(window, cx, target, place, view.clone(), on_dismiss)
 }
-
-pub const BELOW_START: Place = Place::new(Side::Below, Align::Start, 4.).menu();
-pub const BELOW_END: Place = Place::new(Side::Below, Align::End, 4.).menu();

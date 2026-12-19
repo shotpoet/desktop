@@ -28,15 +28,11 @@ use cards::CardUi;
 use composer::{Composer, ComposerEvent, ResultsRef};
 use widgets::{alpha, backdrop};
 
-/// 对话栏宽度：320 到 560，默认 400
-pub const MIN_WIDTH: f32 = 320.;
-pub const MAX_WIDTH: f32 = 560.;
-pub const DEFAULT_WIDTH: f32 = 400.;
-
 /// 对话栏向外框与工作台发出的事件，外框订阅 `ChatPanel`（`cx.subscribe(&chat, ..)`）后处理
 pub enum ChatEvent {
     /// 点击操作记录、剧本小卡或结果缩略图：定位到对应的对象，`kind` 为 `script`、`asset`、`shot`、`plan` 或 `node`，
     /// `key` 为对象标识（剧本为项目标识），`media` 为所点的镜头媒体或资产版本的标识
+    #[allow(dead_code)] // 工作台目前只读 `kind` 与 `key`，`media` 随事件带出
     Locate { kind: String, key: String, media: Option<String> },
     /// 项目菜单的操作
     Project(ProjectAction),
@@ -98,7 +94,6 @@ pub struct ChatPanel {
     pub(crate) store: Entity<AppStore>,
     pub(crate) composer: Entity<Composer>,
     pub(crate) scroll: ScrollHandle,
-    pub(crate) width: f32,
     pub(crate) popup: Option<(Popup, Point<Pixels>)>,
     pub(crate) rename: Option<Rename>,
     pub(crate) confirm: Option<Confirm>,
@@ -114,7 +109,6 @@ pub struct ChatPanel {
     /// 用户点了「输入消息」后输入框回来时的卡片标识，之后出现新的卡片再让位
     pub(crate) typing: String,
     pub(crate) last_session: Option<String>,
-    pub(crate) resizing: Option<(f32, f32)>,
     /// 对话栏左上角在窗口中的位置（绘制时记录），弹出菜单据此定位
     pub(crate) origin: std::rc::Rc<std::cell::Cell<Point<Pixels>>>,
     /// 每次打开弹层加一，淡入动画按它重播
@@ -182,7 +176,6 @@ impl ChatPanel {
             store,
             composer,
             scroll: ScrollHandle::new(),
-            width: DEFAULT_WIDTH,
             popup: None,
             rename: None,
             confirm: None,
@@ -196,7 +189,6 @@ impl ChatPanel {
             changes: None,
             typing: String::new(),
             last_session: None,
-            resizing: None,
             origin: Default::default(),
             popup_id: 0,
             fresh: Default::default(),
@@ -310,7 +302,6 @@ pub(crate) fn session_title(session: &Session) -> String {
 impl Render for ChatPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.theme();
-        let _ = self.resizing.map_or(self.width, |(_, current)| current);
         let (has_session, has_sessions) = {
             let store = self.store.read(cx);
 
@@ -415,48 +406,6 @@ impl Render for ChatPanel {
 }
 
 impl ChatPanel {
-    /// 右缘 6 的拖宽区域：拖动期间只改显示宽度，松手后记下
-    fn render_resize_handle(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let width = self.width;
-
-        div()
-            .id("chat-resize")
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .right(px(-3.))
-            .w(px(6.))
-            .cursor_ew_resize()
-            .on_drag(ResizeDrag, |drag, _, _, cx| cx.new(|_| drag.clone()))
-            .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<ResizeDrag>, _, cx| {
-                // 对话栏左缘在侧栏右侧，宽度取指针到左缘的距离
-                let left = event.bounds.left();
-                let target = (event.event.position.x - left).as_f32().clamp(MIN_WIDTH, MAX_WIDTH);
-
-                this.resizing = Some((width, target));
-                cx.notify();
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    if let Some((_, current)) = this.resizing.take() {
-                        this.width = current;
-                        cx.notify();
-                    }
-                }),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    if let Some((_, current)) = this.resizing.take() {
-                        this.width = current;
-                        cx.notify();
-                    }
-                }),
-            )
-            .bg(if self.resizing.is_some() { alpha(p.accent, 0.2) } else { alpha(p.alpha1, 0.0) })
-    }
-
     fn render_toasts(&self, snap: &Snap, p: Palette) -> impl IntoElement {
         div().absolute().bottom(px(96.)).left_0().right_0().v_flex().items_center().gap(px(8.)).children(snap.toasts.iter().map(|toast| {
             div()
@@ -588,7 +537,7 @@ impl ChatPanel {
                                     .flex()
                                     .items_center()
                                     .rounded_full()
-                                    .bg(if matches!(accept, Confirm::Rewind(_)) { p.warning } else { p.warning })
+                                    .bg(p.warning)
                                     .t_body_strong()
                                     .text_color(p.inverse)
                                     .cursor_pointer()
@@ -615,15 +564,6 @@ impl ChatPanel {
     }
 }
 
-#[derive(Clone)]
-struct ResizeDrag;
-
-impl Render for ResizeDrag {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-    }
-}
-
 /// 渲染一次用到的存储快照，避免渲染期间一直借用上下文
 pub struct Snap {
     pub session: Option<Session>,
@@ -631,7 +571,6 @@ pub struct Snap {
     pub project_name: String,
     /// 服务端消息，之后接着乐观插入的消息
     pub messages: Vec<Message>,
-    pub local_from: usize,
     /// 条目键：乐观消息换成服务端消息后沿用原来的键
     pub aliases: HashMap<i64, String>,
     pub read_next: Vec<i64>,
@@ -646,8 +585,6 @@ impl ChatPanel {
     fn snapshot(&self, cx: &App) -> Snap {
         let store = self.store.read(cx);
         let mut messages = store.messages.clone();
-        let local_from = messages.len();
-
         messages.extend(store.chat.local.iter().map(|local| {
             let mut message = local.message.clone();
             message.content["entry"] = serde_json::json!(format!("local-{}", local.id));
@@ -659,7 +596,6 @@ impl ChatPanel {
             sessions: store.sessions.clone(),
             project_name: store.board.as_ref().map(|board| board.project.name.clone()).unwrap_or_default(),
             messages,
-            local_from,
             aliases: store.chat.aliases.clone(),
             read_next: store.read_next(),
             since: store.session.as_ref().and_then(|session| store.turn_start(session)).unwrap_or(0),

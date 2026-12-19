@@ -66,10 +66,6 @@ impl ModelMenu {
         Self { store, picked: Picked::default(), open: false, kind: Kind::Image, query, bounds: Default::default() }
     }
 
-    pub fn picked(&self) -> Picked {
-        self.picked.clone()
-    }
-
     fn set(&mut self, picked: Picked, cx: &mut Context<Self>) {
         self.picked = picked.clone();
         cx.emit(Changed(picked));

@@ -503,13 +503,11 @@ fn draw_image(canvas: &mut Canvas, image: &RgbaImage, pose: Pose) {
 
 // ---------- 组装 ----------
 
+/// 叠加层列表与各片段的画面尺寸
+pub type OverlaySet = (Vec<Box<dyn Overlay>>, HashMap<String, (u32, u32)>);
+
 /// 预览用的全部叠加层，按绘制顺序：调色、转场黑白场与片头片尾、文字
-pub fn overlays(
-    timeline: &Timeline,
-    layout: &Layout,
-    canvas: (u32, u32),
-    placeholder: &str,
-) -> (Vec<Box<dyn Overlay>>, HashMap<String, (u32, u32)>) {
+pub fn overlays(timeline: &Timeline, layout: &Layout, canvas: (u32, u32), placeholder: &str) -> OverlaySet {
     let mut list: Vec<Box<dyn Overlay>> = Vec::new();
 
     if let Some(track) = timeline.main_track().filter(|track| track.hidden != Some(true)) {
