@@ -15,7 +15,7 @@ fn group_in(language: Language, digits: &str) -> String {
     let mut out = String::new();
 
     for (index, ch) in digits.chars().enumerate() {
-        if digits.len() >= minimum && index > 0 && (digits.len() - index) % 3 == 0 {
+        if digits.len() >= minimum && index > 0 && (digits.len() - index).is_multiple_of(3) {
             out.push(separator);
         }
         out.push(ch);

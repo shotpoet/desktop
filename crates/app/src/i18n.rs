@@ -171,13 +171,7 @@ pub fn apply_published(language: Language, entries: &serde_json::Map<String, Val
 
 fn plural_form(language: Language, count: i64) -> &'static str {
     match language {
-        Language::En | Language::Es => {
-            if count == 1 {
-                "one"
-            } else {
-                "other"
-            }
-        }
+        Language::En | Language::Es if count == 1 => "one",
         _ => "other",
     }
 }

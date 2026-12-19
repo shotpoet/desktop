@@ -275,7 +275,7 @@ impl AssetDialog {
                 Some("jpg" | "jpeg") => "image/jpeg",
                 Some("webp") => "image/webp",
                 _ => {
-                    let _ = store.update(cx, |store, cx| store.assets_toast(t("agent.assets.unsupported"), false, cx));
+                    store.update(cx, |store, cx| store.assets_toast(t("agent.assets.unsupported"), false, cx));
                     return;
                 }
             };
@@ -285,13 +285,13 @@ impl AssetDialog {
                 Ok(bytes) if bytes.len() <= MAX_IMAGE => {
                     let source = MediaSource::File { name, mime: mime.to_owned(), bytes };
 
-                    let _ = store.update(cx, |store, cx| store.asset_add_version(&key, source, cx));
+                    store.update(cx, |store, cx| store.asset_add_version(&key, source, cx));
                 }
                 Ok(_) => {
-                    let _ = store.update(cx, |store, cx| store.assets_toast(t("agent.assets.tooLarge"), false, cx));
+                    store.update(cx, |store, cx| store.assets_toast(t("agent.assets.tooLarge"), false, cx));
                 }
                 Err(_) => {
-                    let _ = store.update(cx, |store, cx| store.assets_toast(t("agent.assets.uploadFailed"), false, cx));
+                    store.update(cx, |store, cx| store.assets_toast(t("agent.assets.uploadFailed"), false, cx));
                 }
             }
         })

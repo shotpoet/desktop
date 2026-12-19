@@ -436,7 +436,7 @@ impl ScriptStage {
 
     /// 卡头右侧的操作：历史版本、下载；查看历史版本时为恢复与返回
     fn header(&mut self, p: Palette, version: i64, has_script: bool, cx: &mut Context<Self>) -> Div {
-        let actions = if let Some(preview) = &self.preview {
+        if let Some(preview) = &self.preview {
             let number = preview.number;
             let restoring = self.restoring;
 
@@ -503,9 +503,7 @@ impl ScriptStage {
                     Self::head_button("script-download", "download", t("agent.script.download"), !has_script, p)
                         .when(has_script, |el| el.on_click(cx.listener(|this, _, _, cx| this.download(cx)))),
                 )
-        };
-
-        actions
+        }
     }
 
     fn tabs(&self, p: Palette, editing: bool, cx: &mut Context<Self>) -> Div {

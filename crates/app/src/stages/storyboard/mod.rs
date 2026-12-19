@@ -19,7 +19,7 @@ use gpui_kit::*;
 
 use self::block::SegmentBlock;
 use self::fit::Measure;
-use self::kit::{body_bg, modal_layer};
+use self::kit::modal_layer;
 use self::logic::*;
 use crate::i18n::{t, t_with};
 use crate::store::AppStore;
@@ -661,13 +661,13 @@ impl Render for StoryboardStage {
         };
 
         // 新插入的段落挂上之后直接滚到它
-        if let Some(key) = self.pending_jump.clone() {
-            if shots.iter().any(|shot| shot.key == key) {
-                self.pending_jump = None;
-                let smooth = self.flash.as_ref().is_some_and(|(flash, _)| *flash == key);
+        if let Some(key) = self.pending_jump.clone()
+            && shots.iter().any(|shot| shot.key == key)
+        {
+            self.pending_jump = None;
+            let smooth = self.flash.as_ref().is_some_and(|(flash, _)| *flash == key);
 
-                self.jump(&key, smooth, cx);
-            }
+            self.jump(&key, smooth, cx);
         }
 
         self.follow_scroll(&current, &shots);

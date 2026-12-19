@@ -962,8 +962,8 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn provider_defaults_exist_for_every_kind() {
-        assert_eq!(kind_of("comfyui").workflow, true);
-        assert_eq!(kind_of("kling").key_format, true);
+        assert!(kind_of("comfyui").workflow);
+        assert!(kind_of("kling").key_format);
         assert_eq!(kind_of("nope").value, "ark");
         assert!(KINDS.iter().all(|kind| !kind.modes.is_empty()));
     }

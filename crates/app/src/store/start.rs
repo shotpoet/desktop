@@ -143,11 +143,11 @@ impl AppStore {
                 };
 
                 // 设置写不进去（如所选风格已停用）时删掉刚建的空项目，重试不会留下多个空项目
-                if patch.image_model.is_some() || patch.style.is_some() {
-                    if let Err(error) = client.update_project(&project.key, &patch).await {
-                        let _ = client.delete_project(&project.key).await;
-                        return Err(error);
-                    }
+                if (patch.image_model.is_some() || patch.style.is_some())
+                    && let Err(error) = client.update_project(&project.key, &patch).await
+                {
+                    let _ = client.delete_project(&project.key).await;
+                    return Err(error);
                 }
 
                 let session = client.create_session(&project.key, "").await?;

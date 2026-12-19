@@ -81,18 +81,18 @@ pub fn entries_of(snap: &Snap) -> Vec<Entry> {
             continue;
         }
 
-        if is_step(message) {
-            if let Some(previous) = entries.last_mut() {
-                if !previous.steps.is_empty() {
-                    previous.steps.push(index);
-                    continue;
-                }
+        if is_step(message)
+            && let Some(previous) = entries.last_mut()
+        {
+            if !previous.steps.is_empty() {
+                previous.steps.push(index);
+                continue;
+            }
 
-                if let Some(first) = previous.index.filter(|first| is_step(&snap.messages[*first])) {
-                    let key = previous.key.clone();
-                    *previous = Entry { key, kind: Kind::Timeline, index: None, steps: vec![first, index], working: false };
-                    continue;
-                }
+            if let Some(first) = previous.index.filter(|first| is_step(&snap.messages[*first])) {
+                let key = previous.key.clone();
+                *previous = Entry { key, kind: Kind::Timeline, index: None, steps: vec![first, index], working: false };
+                continue;
             }
         }
 

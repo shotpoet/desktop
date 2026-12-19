@@ -151,7 +151,7 @@ fn compose(base: Option<Arc<Vec<u8>>>, canvas: (u32, u32), overlays: &Mutex<Vec<
         overlay.draw(time, &mut frame);
     }
 
-    for pixel in frame.data.chunks_exact_mut(4) {
+    for pixel in frame.data.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
 
@@ -503,10 +503,10 @@ impl PreviewView {
                             return;
                         }
 
-                        if let Some(image) = image {
-                            if let Some(old) = this.image.replace(image) {
-                                this.stale.push(old);
-                            }
+                        if let Some(image) = image
+                            && let Some(old) = this.image.replace(image)
+                        {
+                            this.stale.push(old);
                         }
 
                         this.report(state, cx);

@@ -475,10 +475,10 @@ impl Client {
     pub async fn health(&self) -> Result<Health, Error> {
         let reply = self.public("/api/health").await?;
 
-        if reply.is_success() || reply.status.as_u16() == 503 {
-            if let Ok(health) = reply.json::<Health>() {
-                return Ok(health);
-            }
+        if (reply.is_success() || reply.status.as_u16() == 503)
+            && let Ok(health) = reply.json::<Health>()
+        {
+            return Ok(health);
         }
 
         Err(reply.failure())

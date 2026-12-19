@@ -550,7 +550,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::upstream::testing::{Recorded, Reply, fast_waits, serve};
+    use crate::upstream::testing::{Reply, fast_waits, serve};
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
 

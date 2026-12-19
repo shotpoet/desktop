@@ -258,7 +258,7 @@ impl Compositor {
             && frame.height == self.height
             && axis_aligned(&layer.placement)
             && layer.placement.opacity >= 1.0
-            && frame.rgba().chunks_exact(4).all(|pixel| pixel[3] == 255)
+            && frame.rgba().as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255)
         {
             return Frame { time, ..frame.clone() };
         }
@@ -421,10 +421,10 @@ fn blit(canvas: &mut Canvas, frame: &Frame, x: i32, y: i32, opacity: f32) {
         let source = &frame.rgba()[from..from + length];
         let target = &mut canvas.data[to..to + length];
 
-        if opaque && source.chunks_exact(4).all(|pixel| pixel[3] == 255) {
+        if opaque && source.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255) {
             target.copy_from_slice(source);
         } else {
-            for (target, source) in target.chunks_exact_mut(4).zip(source.chunks_exact(4)) {
+            for (target, source) in target.as_chunks_mut::<4>().0.iter_mut().zip(source.chunks_exact(4)) {
                 over(target, [source[0], source[1], source[2], source[3]], opacity);
             }
         }

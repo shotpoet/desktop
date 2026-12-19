@@ -198,7 +198,7 @@ fn ratio_value(ratio: &str) -> f32 {
 }
 
 impl ChatPanel {
-    fn plan_of<'a>(&self, snap: &'a Snap, key: &str) -> Option<PlanContent> {
+    fn plan_of(&self, snap: &Snap, key: &str) -> Option<PlanContent> {
         snap.messages
             .iter()
             .find(|item| item.kind == "plan" && item.content.get("key").and_then(|value| value.as_str()) == Some(key))
@@ -1811,7 +1811,7 @@ impl ChatPanel {
                 }
                 _ => None,
             })
-            .last();
+            .next_back();
         let Some((plan, item)) = found else { return div().into_any_element() };
         let current = if item.auto { "auto".to_owned() } else { item.model.clone() };
         let models = self.model_choices(&item.kind, cx);
@@ -1894,8 +1894,7 @@ impl ChatPanel {
                 _ => None,
             })
             .flat_map(|card| card.items.into_iter().map(move |item| (card.plan.clone(), item)))
-            .filter(|(_, item)| item.key == item_key)
-            .last();
+            .rfind(|(_, item)| item.key == item_key);
         let Some((plan_key, result)) = found else { return div().into_any_element() };
         let plan = self.plan_of(snap, &plan_key);
         let current = plan.as_ref().and_then(|plan| plan.items.iter().find(|item| item.key == item_key)).map(|item| item.model.clone());

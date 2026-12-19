@@ -12,7 +12,6 @@ use crate::store::{
     assets::{OpenRequest, asset_episodes},
 };
 use crate::theme::{Palette, ThemeExt, Typography};
-use crate::ui::icon;
 
 mod card;
 mod cover;
@@ -23,7 +22,7 @@ mod picker;
 mod viewer;
 
 use dialog::{AssetDialog, DialogEvent};
-use kit::{Kind, alpha, head_button, layer, ring};
+use kit::{Kind, head_button, layer};
 use viewer::ViewedImage;
 
 pub struct AssetsStage {

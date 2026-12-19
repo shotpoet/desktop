@@ -134,7 +134,7 @@ impl WorkspaceView {
         };
 
         let weak = cx.entity().downgrade();
-        let opener = weak.clone();
+        let _opener = weak.clone();
 
         cx.set_global(Overlays {
             share: std::rc::Rc::new({
@@ -644,7 +644,7 @@ impl Render for WorkspaceView {
         div()
             .id("workspace")
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            .on_key_down(cx.listener(|_this, event: &KeyDownEvent, _window, cx| {
                 if event.keystroke.key == "escape" && Fullscreen::get(cx) {
                     Fullscreen::set(false, cx);
                 }

@@ -147,7 +147,7 @@ impl StartComposer {
                 move |key, cx| {
                     opener(key, cx);
                     // 发出后清空输入框，回到起始页时是空白的
-                    let _ = entity.update(cx, |this, cx| {
+                    entity.update(cx, |this, cx| {
                         this.files.clear();
                         this.skill = None;
                         cx.notify();
@@ -201,7 +201,7 @@ impl StartComposer {
 }
 
 impl Render for StartComposer {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.theme();
         let (sending, skills) = {
             let store = self.store.read(cx);

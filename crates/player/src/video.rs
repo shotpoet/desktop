@@ -482,7 +482,7 @@ impl Reader {
 
             unsafe {
                 let coefficients = ffmpeg::ffi::sws_getCoefficients(space);
-                let default = ffmpeg::ffi::sws_getCoefficients(ffmpeg::ffi::SWS_CS_DEFAULT as i32);
+                let default = ffmpeg::ffi::sws_getCoefficients(ffmpeg::ffi::SWS_CS_DEFAULT);
 
                 ffmpeg::ffi::sws_setColorspaceDetails(
                     context.as_mut_ptr(),

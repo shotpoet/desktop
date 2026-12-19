@@ -708,7 +708,7 @@ impl Model {
 
         if typed == ' ' && matches!(block.kind, Kind::Paragraph) {
             let prefix = before.trim_end_matches(' ');
-            let kind = if prefix.len() > 0 && prefix.chars().all(|c| c == '#') && prefix.len() <= 6 {
+            let kind = if !prefix.is_empty() && prefix.chars().all(|c| c == '#') && prefix.len() <= 6 {
                 Some(Rule::Heading(prefix.len() as u8))
             } else if prefix == "-" || prefix == "*" || prefix == "+" {
                 Some(Rule::List(ListKind::Bullet, 1))
@@ -720,19 +720,20 @@ impl Model {
                 Some(Rule::Quote)
             } else if prefix == "```" {
                 Some(Rule::Code)
-            } else if let Some(number) =
-                prefix.strip_suffix('.').and_then(|digits| digits.parse::<u32>().ok()).filter(|_| prefix.len() <= 10)
-            {
-                Some(Rule::List(ListKind::Ordered, number))
             } else {
-                None
+                prefix
+                    .strip_suffix('.')
+                    .and_then(|digits| digits.parse::<u32>().ok())
+                    .filter(|_| prefix.len() <= 10)
+                    .map(|number| Rule::List(ListKind::Ordered, number))
             };
 
-            if let Some(rule) = kind {
-                if before.len() == pos.off && block.text[..pos.off].iter().all(|ch| ch.s == Style::default()) {
-                    self.apply_rule(rule, pos);
-                    return;
-                }
+            if let Some(rule) = kind
+                && before.len() == pos.off
+                && block.text[..pos.off].iter().all(|ch| ch.s == Style::default())
+            {
+                self.apply_rule(rule, pos);
+                return;
             }
         }
 

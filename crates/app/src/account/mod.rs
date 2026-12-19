@@ -10,7 +10,7 @@ use crate::i18n::{self, Language, t};
 use crate::store::AppStore;
 use crate::theme::{self, Palette, Preference, ThemeExt, Typography};
 use crate::ui::avatar::{Tone, avatar};
-use crate::ui::menu::{self, Entry, Item, MenuEvent, MenuView};
+use crate::ui::menu::{Entry, Item, MenuEvent, MenuView};
 use crate::ui::popup::{Align, BoundsCell, Place, Side, popup};
 use crate::ui::{account_name, compact_credits, icon};
 
@@ -251,7 +251,7 @@ impl Footer {
                 Entry::Item(
                     Item::new(language.label(), move |_, cx| {
                         i18n::set_language(language);
-                        let _ = store.update(cx, |store, cx| store.save_language(language.code(), cx));
+                        store.update(cx, |store, cx| store.save_language(language.code(), cx));
                         cx.refresh_windows();
                     })
                     .checked(i18n::language() == language),

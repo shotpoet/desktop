@@ -727,23 +727,6 @@ impl AppStore {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::failure_text;
-    use crate::i18n::translate_server;
-    use shotpoet_core::api::Error;
-
-    #[test]
-    fn failure_text_prefers_the_site_reason() {
-        let status = Error::Status { status: 409, message: "The segment has an adopted video".into() };
-        let empty = Error::Status { status: 500, message: String::new() };
-
-        assert_eq!(failure_text(&status, "fallback"), translate_server("The segment has an adopted video"));
-        assert_eq!(failure_text(&empty, "fallback"), "fallback");
-        assert_eq!(failure_text(&Error::Server("boom".into()), "fallback"), translate_server("boom"));
-    }
-}
-
 impl AppStore {
     /// 读取视频模型的厂商图标：单色图标按当前深浅色着色后各存一份
     pub fn ensure_model_icons(&mut self, dark: bool, color: Rgba, cx: &mut Context<Self>) {
@@ -786,5 +769,22 @@ impl AppStore {
             })
             .detach();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::failure_text;
+    use crate::i18n::translate_server;
+    use shotpoet_core::api::Error;
+
+    #[test]
+    fn failure_text_prefers_the_site_reason() {
+        let status = Error::Status { status: 409, message: "The segment has an adopted video".into() };
+        let empty = Error::Status { status: 500, message: String::new() };
+
+        assert_eq!(failure_text(&status, "fallback"), translate_server("The segment has an adopted video"));
+        assert_eq!(failure_text(&empty, "fallback"), "fallback");
+        assert_eq!(failure_text(&Error::Server("boom".into()), "fallback"), translate_server("boom"));
     }
 }

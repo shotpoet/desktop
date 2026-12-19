@@ -350,9 +350,7 @@ impl Materials {
         let path = if path.starts_with('/') && !path.starts_with("//") {
             path.to_owned()
         } else {
-            let url = url_path(self.client.site().as_str(), path).ok_or_else(|| "unsupported file address".to_owned())?;
-
-            url
+            url_path(self.client.site().as_str(), path).ok_or_else(|| "unsupported file address".to_owned())?
         };
         let mut response = self
             .client

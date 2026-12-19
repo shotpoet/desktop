@@ -1275,7 +1275,6 @@ impl AppStore {
                 shotpoet_core::spawn(async move { client.create_edit(&project, &input).await })
                     .await
                     .unwrap_or(Err(shotpoet_core::api::Error::Unauthorized))
-                    .map(|plan| plan)
             } else {
                 Ok(EditPlan { edit: first_edit.clone(), transcription: None })
             };

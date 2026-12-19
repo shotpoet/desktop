@@ -350,7 +350,7 @@ impl Render for ShareDialog {
                             .t_body_strong()
                             .when(ready, |button| button.cursor_pointer())
                             .child(t("share.copy"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_click(cx.listener(move |_this, _, _, cx| {
                                 if copy_url.is_empty() {
                                     return;
                                 }

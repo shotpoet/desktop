@@ -3,7 +3,7 @@
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use shotpoet_core::agent::{Media, ProjectDetail, SegmentQuote, Shot, ShotSettings};
+use shotpoet_core::agent::{Media, ProjectDetail, Shot, ShotSettings};
 use shotpoet_core::api::models::Model;
 use shotpoet_player::Source;
 
@@ -90,22 +90,23 @@ impl SegmentBlock {
                 || (sound.is_none() && view.as_ref().is_some_and(|view| view.video && self.audio.get(&view.src) == Some(&false))));
 
         // 上传与资源库里的视频不知道有没有声音：读文件头看有没有音轨，按地址缓存
-        if let Some(view) = view.as_ref().filter(|view| view.video && sound.is_none()) {
-            if !self.audio.contains_key(&view.src) && self.probing.insert(view.src.clone()) {
-                let source = self.player_source(view, cx);
-                let src = view.src.clone();
-                let task = shotpoet_player::probe_async(source);
+        if let Some(view) = view.as_ref().filter(|view| view.video && sound.is_none())
+            && !self.audio.contains_key(&view.src)
+            && self.probing.insert(view.src.clone())
+        {
+            let source = self.player_source(view, cx);
+            let src = view.src.clone();
+            let task = shotpoet_player::probe_async(source);
 
-                cx.spawn(async move |this, cx| {
-                    let audio = task.await.map(|info| info.has_audio).unwrap_or(true);
+            cx.spawn(async move |this, cx| {
+                let audio = task.await.map(|info| info.has_audio).unwrap_or(true);
 
-                    let _ = this.update(cx, |this, cx| {
-                        this.audio.insert(src, audio);
-                        cx.notify();
-                    });
-                })
-                .detach();
-            }
+                let _ = this.update(cx, |this, cx| {
+                    this.audio.insert(src, audio);
+                    cx.notify();
+                });
+            })
+            .detach();
         }
         let reason = if let Some(error) = quote.as_ref().and_then(|quote| quote.error.clone()).filter(|error| !error.is_empty()) {
             Some(translate_server(&error))
@@ -378,10 +379,10 @@ impl SegmentBlock {
                         let store = this.store.clone();
 
                         cx.spawn(async move |_, cx| {
-                            if let Ok(Ok(Some(paths))) = paths.await {
-                                if let Some(path) = paths.into_iter().next() {
-                                    let _ = store.update(cx, |store, cx| store.upload_video(&key, path, cx));
-                                }
+                            if let Ok(Ok(Some(paths))) = paths.await
+                                && let Some(path) = paths.into_iter().next()
+                            {
+                                store.update(cx, |store, cx| store.upload_video(&key, path, cx));
                             }
                         })
                         .detach();
@@ -434,7 +435,7 @@ impl SegmentBlock {
             rows
         };
         let library_picker_slot = if self.picking { Some(self.library_picker(p, cx)) } else { None };
-        let library_picker_slot = library_picker_slot.map(|element| element);
+        let library_picker_slot = library_picker_slot;
         let more = div()
             .relative()
             .flex_none()

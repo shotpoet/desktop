@@ -6,7 +6,6 @@ use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use shotpoet_core::agent::{Episode, ProjectPatch, SegmentQuote, Shot};
-use shotpoet_core::api::models::Model;
 
 use super::kit::{MenuRow, Tip, credit_button, dropdown, menu_group, menu_separator, popup_box};
 use super::logic::*;

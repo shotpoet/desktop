@@ -142,7 +142,7 @@ impl SettingsDialog {
         self.saving = true;
         let entity = cx.entity();
         let done = move |ok: bool, cx: &mut App| {
-            let _ = entity.update(cx, |this, cx| {
+            entity.update(cx, |this, cx| {
                 this.saving = false;
                 if ok {
                     cx.emit(DismissEvent);
@@ -296,7 +296,7 @@ impl PreferencesDialog {
         store.update(cx, |store, cx| {
             store.load_preferences(
                 move |items, cx| {
-                    let _ = entity.update(cx, |this, cx| {
+                    entity.update(cx, |this, cx| {
                         this.failed = items.is_none();
                         this.items = items;
                         cx.notify();
@@ -325,12 +325,10 @@ impl PreferencesDialog {
             store.remove_preference(
                 key,
                 move |ok, cx| {
-                    let _ = entity.update(cx, |this, cx| {
+                    entity.update(cx, |this, cx| {
                         this.removing.retain(|item| *item != target);
-                        if ok {
-                            if let Some(items) = this.items.as_mut() {
-                                items.retain(|item| item.key != target);
-                            }
+                        if ok && let Some(items) = this.items.as_mut() {
+                            items.retain(|item| item.key != target);
                         }
                         cx.notify();
                     });

@@ -54,7 +54,7 @@ pub fn show(cx: &mut App, text: impl AsRef<str>, success: bool) {
 
     cx.spawn(async move |cx| {
         cx.background_executor().timer(duration).await;
-        let _ = host.update(cx, |toasts, cx| {
+        host.update(cx, |toasts, cx| {
             if toasts.serial == serial {
                 toasts.visible = false;
                 cx.notify();

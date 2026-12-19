@@ -137,7 +137,7 @@ impl StartPage {
                 key,
                 name,
                 move |ok, cx| {
-                    let _ = entity.update(cx, |this, cx| {
+                    entity.update(cx, |this, cx| {
                         this.saving = false;
                         if ok || !keep {
                             this.editing = None;
@@ -209,7 +209,7 @@ impl StartPage {
             store.delete_project(
                 key,
                 move |_, cx| {
-                    let _ = entity.update(cx, |this, cx| {
+                    entity.update(cx, |this, cx| {
                         this.removing.retain(|key| *key != target);
                         cx.notify();
                     });

@@ -6,7 +6,7 @@ use shotpoet_core::{
     api::{Account, Client, Error},
     credentials::Store,
 };
-use shotpoet_local::{Chosen, Saver, TaskLoop, TaskStatus, Waiting, Workspace};
+use shotpoet_local::{Chosen, Saver, TaskLoop, TaskStatus, Workspace};
 use shotpoet_runner::runner::Runner;
 
 use crate::i18n::{t, translate_server};
@@ -15,7 +15,7 @@ use crate::images::{self, Images};
 pub use export::*;
 
 mod account;
-pub use account::{AccountState, Load, message};
+pub use account::{AccountState, Load};
 pub mod assets;
 pub mod chat;
 pub mod editing;

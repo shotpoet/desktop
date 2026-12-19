@@ -257,7 +257,7 @@ pub fn save_file(cx: &mut App, name: &str, bytes: Vec<u8>) {
         let Ok(Ok(Some(path))) = chosen.await else { return };
 
         if let Err(error) = std::fs::write(&path, bytes) {
-            let _ = cx.update(|cx| crate::ui::toast::error(cx, error.to_string()));
+            cx.update(|cx| crate::ui::toast::error(cx, error.to_string()));
         }
     })
     .detach();

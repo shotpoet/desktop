@@ -969,6 +969,37 @@ fn number(value: i64) -> Value {
 }
 
 #[cfg(test)]
+const SPEC1: &str = r#"{"model": "bytedance/seedance", "name": "Seedance", "kind": "video", "capabilities": {"draft": true, "endFrame": true, "ratiosByResolution": {"1080p": ["16:9", "1:1", "9:16", "auto"], "480p": ["16:9", "1:1", "9:16", "auto"], "720p": ["16:9", "1:1", "9:16", "auto"]}, "ratios": ["16:9", "1:1", "9:16", "auto"], "resolutions": ["480p", "720p", "1080p"], "durations": [5, 10], "maxReferences": 1, "sound": "optional"}, "input": {"properties": {"aspect_ratio": {"type": "string", "enum": ["16:9", "9:16", "1:1", "adaptive"]}, "draft": {"type": "boolean", "description": "Use bytedance/seedance-2.5/draft-complete to finish"}, "duration": {"type": "integer", "enum": [5, 10]}, "generate_audio": {"type": "boolean"}, "image": {"type": "string"}, "last_image": {"type": "string"}, "prompt": {"type": "string", "maxLength": 2000}, "prompt_extend": {"type": "boolean"}, "resolution": {"type": "string", "enum": ["480p", "720p", "1080p"]}, "seed": {"type": "integer", "default": -1}}, "required": ["prompt", "seed"]}, "draftComplete": "bytedance/seedance-2.5/draft-complete"}"#;
+
+#[cfg(test)]
+const PAY1: &str = r#"{"aspect_ratio": "adaptive", "duration": 5, "generate_audio": true, "image": "https://x/a.png", "last_image": "https://x/e.png", "model": "bytedance/seedance", "prompt": "a cat", "prompt_extend": false, "resolution": "720p", "seed": -1}"#;
+
+#[cfg(test)]
+const PAY3: &str = r#"{"aspect_ratio": "9:16", "draft": true, "duration": 10, "generate_audio": false, "model": "bytedance/seedance", "prompt": "a cat", "prompt_extend": false, "resolution": "480p", "seed": -1}"#;
+
+#[cfg(test)]
+const SPEC2: &str = r#"{"model": "openai/gpt-image", "name": "GPT", "kind": "image", "capabilities": {"transparent": true, "ratiosByResolution": {"1K": ["21:9", "16:9", "3:2", "4:3", "5:4", "1:1", "4:5", "3:4", "2:3", "9:16", "9:21"], "2K": ["21:9", "16:9", "3:2", "4:3", "5:4", "1:1", "4:5", "3:4", "2:3", "9:16", "9:21"]}, "ratios": ["21:9", "16:9", "3:2", "4:3", "5:4", "1:1", "4:5", "3:4", "2:3", "9:16", "9:21"], "resolutions": ["1K", "2K"], "maxReferences": 3}, "input": {"properties": {"background": {"type": "string", "enum": ["auto", "transparent", "opaque"]}, "images": {"type": "array", "maxItems": 3}, "num_images": {"type": "integer", "minimum": 1, "maximum": 4}, "output_format": {"type": "string", "enum": ["png", "jpeg", "webp"]}, "prompt": {"type": "string"}, "quality": {"type": "string", "enum": ["low", "medium", "high", "auto"]}, "size": {"type": "string", "description": "Valid range: 512*512–2048*2048. The product of width × height must not exceed 2,359,296", "default": "1024*1024", "minimum": 512, "maximum": 2048}, "thinking": {"type": "string", "enum": ["enabled", "disabled"]}}, "required": ["prompt"]}}"#;
+
+#[cfg(test)]
+const SPEC3: &str = r#"{"model": "fal/x", "name": "X", "kind": "image", "capabilities": {"ratiosByResolution": {"1K": ["16:9", "4:3", "1:1", "3:4", "9:16"]}, "ratios": ["16:9", "4:3", "1:1", "3:4", "9:16"], "resolutions": ["1K"], "maxReferences": 0}, "input": {"properties": {"image_size": {"type": "string", "enum": ["square_hd", "square", "landscape_16_9", "portrait_9_16", "landscape_4_3", "portrait_3_4", "portrait_4_3"]}, "prompt": {"type": "string"}}, "required": ["prompt"]}}"#;
+
+#[cfg(test)]
+const PAYP: &str = r#"{"image_size": "portrait_3_4", "model": "fal/x", "prompt": "x"}"#;
+
+#[cfg(test)]
+const PAYI_1K_11: &str = r#"{"images": ["u1", "u2"], "model": "openai/gpt-image", "num_images": 1, "output_format": "png", "prompt": "x", "quality": "high", "size": "1024*1024"}"#;
+
+#[cfg(test)]
+const PAYI_2K_169: &str = r#"{"background": "transparent", "images": ["u1", "u2"], "model": "openai/gpt-image", "num_images": 1, "output_format": "png", "prompt": "x", "size": "2048*1152", "thinking": "disabled"}"#;
+
+#[cfg(test)]
+const PAYI_4K_169: &str =
+    r#"{"images": ["u1", "u2"], "model": "openai/gpt-image", "num_images": 1, "output_format": "png", "prompt": "x", "size": ""}"#;
+
+#[cfg(test)]
+const PAYI_1K_34: &str = r#"{"images": ["u1", "u2"], "model": "openai/gpt-image", "num_images": 1, "output_format": "png", "prompt": "x", "quality": "auto", "size": "880*1168", "thinking": "disabled"}"#;
+
+#[cfg(test)]
 mod tests {
     //! 期望值由旧执行器的 Go 实现（`internal/upstream`）在同样的规格与请求下生成
 
@@ -1103,34 +1134,3 @@ mod tests {
         let _ = json!(null);
     }
 }
-
-#[cfg(test)]
-const SPEC1: &str = r#"{"model": "bytedance/seedance", "name": "Seedance", "kind": "video", "capabilities": {"draft": true, "endFrame": true, "ratiosByResolution": {"1080p": ["16:9", "1:1", "9:16", "auto"], "480p": ["16:9", "1:1", "9:16", "auto"], "720p": ["16:9", "1:1", "9:16", "auto"]}, "ratios": ["16:9", "1:1", "9:16", "auto"], "resolutions": ["480p", "720p", "1080p"], "durations": [5, 10], "maxReferences": 1, "sound": "optional"}, "input": {"properties": {"aspect_ratio": {"type": "string", "enum": ["16:9", "9:16", "1:1", "adaptive"]}, "draft": {"type": "boolean", "description": "Use bytedance/seedance-2.5/draft-complete to finish"}, "duration": {"type": "integer", "enum": [5, 10]}, "generate_audio": {"type": "boolean"}, "image": {"type": "string"}, "last_image": {"type": "string"}, "prompt": {"type": "string", "maxLength": 2000}, "prompt_extend": {"type": "boolean"}, "resolution": {"type": "string", "enum": ["480p", "720p", "1080p"]}, "seed": {"type": "integer", "default": -1}}, "required": ["prompt", "seed"]}, "draftComplete": "bytedance/seedance-2.5/draft-complete"}"#;
-
-#[cfg(test)]
-const PAY1: &str = r#"{"aspect_ratio": "adaptive", "duration": 5, "generate_audio": true, "image": "https://x/a.png", "last_image": "https://x/e.png", "model": "bytedance/seedance", "prompt": "a cat", "prompt_extend": false, "resolution": "720p", "seed": -1}"#;
-
-#[cfg(test)]
-const PAY3: &str = r#"{"aspect_ratio": "9:16", "draft": true, "duration": 10, "generate_audio": false, "model": "bytedance/seedance", "prompt": "a cat", "prompt_extend": false, "resolution": "480p", "seed": -1}"#;
-
-#[cfg(test)]
-const SPEC2: &str = r#"{"model": "openai/gpt-image", "name": "GPT", "kind": "image", "capabilities": {"transparent": true, "ratiosByResolution": {"1K": ["21:9", "16:9", "3:2", "4:3", "5:4", "1:1", "4:5", "3:4", "2:3", "9:16", "9:21"], "2K": ["21:9", "16:9", "3:2", "4:3", "5:4", "1:1", "4:5", "3:4", "2:3", "9:16", "9:21"]}, "ratios": ["21:9", "16:9", "3:2", "4:3", "5:4", "1:1", "4:5", "3:4", "2:3", "9:16", "9:21"], "resolutions": ["1K", "2K"], "maxReferences": 3}, "input": {"properties": {"background": {"type": "string", "enum": ["auto", "transparent", "opaque"]}, "images": {"type": "array", "maxItems": 3}, "num_images": {"type": "integer", "minimum": 1, "maximum": 4}, "output_format": {"type": "string", "enum": ["png", "jpeg", "webp"]}, "prompt": {"type": "string"}, "quality": {"type": "string", "enum": ["low", "medium", "high", "auto"]}, "size": {"type": "string", "description": "Valid range: 512*512–2048*2048. The product of width × height must not exceed 2,359,296", "default": "1024*1024", "minimum": 512, "maximum": 2048}, "thinking": {"type": "string", "enum": ["enabled", "disabled"]}}, "required": ["prompt"]}}"#;
-
-#[cfg(test)]
-const SPEC3: &str = r#"{"model": "fal/x", "name": "X", "kind": "image", "capabilities": {"ratiosByResolution": {"1K": ["16:9", "4:3", "1:1", "3:4", "9:16"]}, "ratios": ["16:9", "4:3", "1:1", "3:4", "9:16"], "resolutions": ["1K"], "maxReferences": 0}, "input": {"properties": {"image_size": {"type": "string", "enum": ["square_hd", "square", "landscape_16_9", "portrait_9_16", "landscape_4_3", "portrait_3_4", "portrait_4_3"]}, "prompt": {"type": "string"}}, "required": ["prompt"]}}"#;
-
-#[cfg(test)]
-const PAYP: &str = r#"{"image_size": "portrait_3_4", "model": "fal/x", "prompt": "x"}"#;
-
-#[cfg(test)]
-const PAYI_1K_11: &str = r#"{"images": ["u1", "u2"], "model": "openai/gpt-image", "num_images": 1, "output_format": "png", "prompt": "x", "quality": "high", "size": "1024*1024"}"#;
-
-#[cfg(test)]
-const PAYI_2K_169: &str = r#"{"background": "transparent", "images": ["u1", "u2"], "model": "openai/gpt-image", "num_images": 1, "output_format": "png", "prompt": "x", "size": "2048*1152", "thinking": "disabled"}"#;
-
-#[cfg(test)]
-const PAYI_4K_169: &str =
-    r#"{"images": ["u1", "u2"], "model": "openai/gpt-image", "num_images": 1, "output_format": "png", "prompt": "x", "size": ""}"#;
-
-#[cfg(test)]
-const PAYI_1K_34: &str = r#"{"images": ["u1", "u2"], "model": "openai/gpt-image", "num_images": 1, "output_format": "png", "prompt": "x", "quality": "auto", "size": "880*1168", "thinking": "disabled"}"#;

@@ -1,8 +1,5 @@
 //! 画布的阶段：剧本、资产、故事板、剪辑，每个阶段是一个独立的视图；阶段卡片的外框与共用部件在本文件
 
-use gpui_kit::base::StyledExt as _;
-use gpui_kit::component::text::TextView;
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::images::{Images, Thumb};

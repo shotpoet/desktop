@@ -314,7 +314,7 @@ pub(crate) fn detect_content_type(data: &[u8]) -> &'static str {
     if data.len() >= 8 && &data[4..8] == b"ftyp" {
         let size = u32::from_be_bytes([data[0], data[1], data[2], data[3]]) as usize;
 
-        if data.len() >= size && size % 4 == 0 {
+        if data.len() >= size && size.is_multiple_of(4) {
             let mut start = 8;
 
             while start + 3 <= size.min(data.len()) {

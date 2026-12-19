@@ -59,10 +59,10 @@ pub fn mentioned_assets(text: &str) -> Vec<String> {
     let mut keys: Vec<String> = Vec::new();
 
     for part in parse_prompt(text) {
-        if let Part::Asset(key) = part {
-            if !keys.contains(&key) {
-                keys.push(key);
-            }
+        if let Part::Asset(key) = part
+            && !keys.contains(&key)
+        {
+            keys.push(key);
         }
     }
 

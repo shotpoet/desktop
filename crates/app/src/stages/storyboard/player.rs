@@ -11,7 +11,6 @@ use shotpoet_player::{Frame, Player, PlayerState, Source};
 use super::fit::Measure;
 use super::kit::{alpha, over};
 use super::logic::clock;
-use crate::i18n::t;
 use crate::theme::{ThemeExt, Typography};
 use crate::ui::icon;
 
@@ -19,7 +18,7 @@ use crate::ui::icon;
 fn render_image(frame: &Frame) -> Arc<RenderImage> {
     let mut data = frame.rgba().to_vec();
 
-    for pixel in data.chunks_exact_mut(4) {
+    for pixel in data.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
 
@@ -271,7 +270,7 @@ impl ShotPlayer {
     /// 播放条里的进度条：点击跳转，按住拖动
     fn seek_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.theme();
-        let current = self.seeking.map_or(self.position, |time| time);
+        let current = self.seeking.unwrap_or(self.position);
         let fraction = if self.duration > 0.0 { (current / self.duration).min(1.0) as f32 } else { 0.0 };
         let dragging = self.seeking.is_some();
         let measure = self.bar.clone();

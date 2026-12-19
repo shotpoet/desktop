@@ -253,9 +253,8 @@ fn grade(canvas: &mut Canvas, color: &ColorAdjust) {
     let curve: Vec<f64> = (0..256)
         .map(|index| {
             let x = f64::from(index) / 255.0;
-            let y = ((x - 0.5) * (1.0 + contrast).max(0.0) + 0.5 + (brightness * 0.3).clamp(-1.0, 1.0)).clamp(0.0, 1.0);
 
-            y
+            ((x - 0.5) * (1.0 + contrast).max(0.0) + 0.5 + (brightness * 0.3).clamp(-1.0, 1.0)).clamp(0.0, 1.0)
         })
         .collect();
     let tone: Vec<f64> = (0..256)
@@ -267,7 +266,7 @@ fn grade(canvas: &mut Canvas, color: &ColorAdjust) {
         .collect();
     let at = |table: &[f64], value: f64| table[(value.clamp(0.0, 1.0) * 255.0).round() as usize];
 
-    for pixel in canvas.data.chunks_exact_mut(4) {
+    for pixel in canvas.data.as_chunks_mut::<4>().0 {
         let mut rgb = [f64::from(pixel[0]) / 255.0, f64::from(pixel[1]) / 255.0, f64::from(pixel[2]) / 255.0];
 
         if basic {
