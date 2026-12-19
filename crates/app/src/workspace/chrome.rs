@@ -6,7 +6,6 @@ use gpui_kit::*;
 
 use super::layout::Layout;
 use crate::i18n::t;
-use crate::pages::widgets::TipExt as _;
 use crate::stages::Stage;
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::{TRAFFIC_LIGHTS, icon};
@@ -40,7 +39,7 @@ pub fn sidebar_toggle(p: Palette, collapsed: bool) -> impl IntoElement {
         .cursor_pointer()
         .hover(|item| item.bg(p.alpha1))
         .child(icon(if collapsed { "panel-expand" } else { "panel-collapse" }, 20, p.secondary))
-        .tip(t(if collapsed { "desktop.sidebar.show" } else { "desktop.sidebar.hide" }), p)
+        .tooltip(crate::ui::tooltip::text(t(if collapsed { "desktop.sidebar.show" } else { "desktop.sidebar.hide" })))
         .on_click(|_, _, cx| Layout::toggle_sidebar(cx))
 }
 

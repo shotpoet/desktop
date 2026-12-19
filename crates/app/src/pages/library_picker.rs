@@ -1,5 +1,5 @@
 //! 从资源库选图的弹层面板：上方为从设备上传，其下为资源库中生成完成的图片与上传的文件，新的在前，每行 4 张；
-//! 面板本身不定位，由使用方放进 `widgets::dropdown`；已是参考图的图片描边并在右上角标出序号
+//! 面板本身不定位，由使用方放进 `ui::popup::popup`；已是参考图的图片描边并在右上角标出序号
 
 use std::rc::Rc;
 
@@ -8,7 +8,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use shotpoet_core::api::library::MediaKind;
 
-use super::widgets::{cover, menu_separator, popup};
+use super::widgets::cover;
+use crate::ui::menu::{card, separator};
 use crate::i18n::t;
 use crate::store::AppStore;
 use crate::theme::{ThemeExt, Typography};
@@ -177,7 +178,7 @@ impl Render for LibraryPicker {
             )
         };
 
-        popup(p, 320.)
+        card(p).w(px(320.)).occlude()
             .when(self.upload, |panel| {
                 panel
                     .child(
@@ -196,7 +197,7 @@ impl Render for LibraryPicker {
                             .child(t("composer.library.upload"))
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(LibraryUpload))),
                     )
-                    .child(menu_separator(p))
+                    .child(separator(p))
             })
             .child(div().px(px(8.)).pb(px(8.)).when(!self.upload, |label| label.pt(px(4.))).t_caption().text_color(p.tertiary).child(t("composer.mention.library")))
             .children(grid)

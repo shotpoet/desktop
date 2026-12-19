@@ -9,7 +9,8 @@ use shotpoet_core::api::library::ShareLink;
 
 use crate::images::Thumb;
 use crate::i18n::t;
-use crate::pages::widgets::{TipExt as _, overlay, ring};
+use crate::pages::widgets::overlay;
+use crate::ui::dialog::modal;
 use crate::store::AppStore;
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
@@ -177,7 +178,7 @@ impl ShareDialog {
                     Ok(Ok(None)) => {}
                     Ok(Err(error)) => {
                         let text = crate::store::start::error_text(&error, "share.failed");
-                        this.store.update(cx, |store, cx| store.toast(text, cx));
+                        crate::ui::toast::error(cx, text);
                     }
                     Err(_) => {}
                 }
@@ -200,11 +201,11 @@ impl ShareDialog {
                 match result {
                     Ok(Ok(())) => {
                         this.link = Link::None;
-                        this.store.update(cx, |store, cx| store.toast(t("share.revoked"), cx));
+                        crate::ui::toast::show(cx, t("share.revoked"), true);
                     }
                     Ok(Err(error)) => {
                         let text = crate::store::start::error_text(&error, "share.failed");
-                        this.store.update(cx, |store, cx| store.toast(text, cx));
+                        crate::ui::toast::error(cx, text);
                     }
                     Err(_) => {}
                 }
@@ -328,7 +329,7 @@ impl Render for ShareDialog {
                                     return;
                                 }
                                 cx.write_to_clipboard(ClipboardItem::new_string(copy_url.clone()));
-                                this.store.update(cx, |store, cx| store.toast(t("menu.linkCopied"), cx));
+                                crate::ui::toast::show(cx, t("menu.linkCopied"), true);
                             })),
                     )
                     .into_any_element()
@@ -355,7 +356,7 @@ impl Render for ShareDialog {
                 .border_1()
                 .border_color(p.border)
                 .when(enabled, |button| button.cursor_pointer().hover(|b| b.border_color(p.border_strong)))
-                .tip(platform.name, p)
+                .tooltip(crate::ui::tooltip::text(platform.name))
                 .child(icon(platform.icon, 20, if enabled { p.primary } else { p.disabled }))
                 .on_click(move |_, _, cx| {
                     if enabled {
@@ -383,8 +384,6 @@ impl Render for ShareDialog {
             .text_color(p.primary)
             .shadow(p.dialog())
             .p(px(32.))
-            .occlude()
-            .on_click(|_, _, cx| cx.stop_propagation())
             .child(div().t_title().child(t("share.title")))
             .children(preview)
             .children(titles)
@@ -410,7 +409,9 @@ impl Render for ShareDialog {
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
             );
 
-        overlay(window, div().id("share-backdrop").size_full().flex().items_center().justify_center().bg(p.overlay_image).occlude().on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))).child(panel))
+        let entity = cx.entity();
+
+        modal(window, p, panel, move |_, cx| entity.update(cx, |_, cx| cx.emit(DismissEvent))).into_any_element()
     }
 }
 
@@ -560,8 +561,7 @@ impl Render for ImageViewer {
             );
 
         let (previous, next) = (self.index > 0, self.index + 1 < self.images.len());
-        let _ = ring;
-
+        
         overlay(
             window,
             div()

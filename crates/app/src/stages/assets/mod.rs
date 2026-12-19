@@ -26,16 +26,6 @@ use dialog::{AssetDialog, DialogEvent};
 use kit::{Kind, alpha, head_button, layer, ring};
 use viewer::ViewedImage;
 
-/// 阶段向工作台发出的事件
-pub enum AssetsEvent {
-    /// 打开导出中心
-    Export,
-    /// 全屏状态变化
-    #[allow(dead_code)]
-    Fullscreen(bool),
-}
-
-impl EventEmitter<AssetsEvent> for AssetsStage {}
 
 pub struct AssetsStage {
     store: Entity<AppStore>,
@@ -46,7 +36,6 @@ pub struct AssetsStage {
     pending_open: Option<OpenRequest>,
     viewer: Option<ViewedImage>,
     history: bool,
-    fullscreen: bool,
     /// 新建卡的资源库选图弹层所属的类别
     picking: Option<Kind>,
     /// 「问 Agent」弹层所属的资产
@@ -77,7 +66,7 @@ impl AssetsStage {
 
         store.update(cx, |store, cx| store.assets_changed(cx));
 
-        Self { store, kind: Kind::Character, grid_width: Rc::new(Cell::new(0.)), dialog: None, pending_open: None, viewer: None, history: false, fullscreen: false, picking: None, asking: None, ask_input: None, focus: cx.focus_handle(), viewer_focus: cx.focus_handle(), focus_viewer: false, watching: false, confirm_focused: false, dismissed: None, scroll: ScrollHandle::new() }
+        Self { store, kind: Kind::Character, grid_width: Rc::new(Cell::new(0.)), dialog: None, pending_open: None, viewer: None, history: false, picking: None, asking: None, ask_input: None, focus: cx.focus_handle(), viewer_focus: cx.focus_handle(), focus_viewer: false, watching: false, confirm_focused: false, dismissed: None, scroll: ScrollHandle::new() }
     }
 
     /// 「问 Agent」的输入框，第一次用到时创建，Enter 发送
@@ -100,6 +89,11 @@ impl AssetsStage {
     }
 
     /// 打开资产详情窗：`version` 为先显示的版本，`edit` 为打开时就展开 AI 修改
+    /// 资产详情窗或大图正开着：别的阶段显示时，工作台仍要渲染资产阶段，让浮层留在界面上
+    pub fn has_overlay(&self) -> bool {
+        self.dialog.is_some() || self.viewer.is_some()
+    }
+
     pub fn open_asset(&mut self, request: OpenRequest, window: &mut Window, cx: &mut Context<Self>) {
         let store = self.store.clone();
         let dialog = cx.new(|cx| AssetDialog::new(store, request, window, cx));
@@ -201,27 +195,15 @@ impl AssetsStage {
         }))
     }
 
+    /// 卡头右侧的操作：历史版本与导出
     fn header(&self, p: Palette, has_assets: bool, has_versions: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let history = self.history;
         let entries = self.history_view(p, cx);
 
         div()
-            .h(px(44.))
-            .flex_none()
             .h_flex()
             .items_center()
-            .gap(px(8.))
-            .pr(px(8.))
-            .pl_4()
-            .child(icon("agent-assets", 20, p.primary))
-            .child(div().min_w_0().truncate().t_body_strong().text_color(p.primary).child(t("agent.workspace.assets")))
-            .child(
-                div()
-                    .ml_auto()
-                    .flex_none()
-                    .h_flex()
-                    .items_center()
-                    .gap_1()
+            .gap_1()
                     .child(
                         div()
                             .relative()
@@ -236,20 +218,7 @@ impl AssetsStage {
                             }))
                             .when(history, |wrapper| wrapper.child(entries)),
                     )
-                    .child(head_button("export", "download", p, false, !has_assets).tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new(t("agent.workspace.export")).build(window, cx)).when(has_assets, |button| button.on_click(cx.listener(|_, _, _, cx| cx.emit(AssetsEvent::Export)))))
-                    .child(
-                        head_button("fullscreen", if self.fullscreen { "fullscreen-exit" } else { "fullscreen" }, p, false, false)
-                            .tooltip({
-                                let fullscreen = self.fullscreen;
-                                move |window, cx| gpui_kit::component::tooltip::Tooltip::new(t(if fullscreen { "agent.workspace.exitFullscreen" } else { "agent.workspace.fullscreen" })).build(window, cx)
-                            })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.fullscreen = !this.fullscreen;
-                                cx.emit(AssetsEvent::Fullscreen(this.fullscreen));
-                                cx.notify();
-                            })),
-                    ),
-            )
+                    .child(head_button("export", "download", p, false, !has_assets).tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new(t("agent.workspace.export")).build(window, cx)).when(has_assets, |button| button.on_click(cx.listener(|_, _, _, cx| cx.emit(super::StageEvent::OpenExportCenter)))))
     }
 }
 
@@ -292,8 +261,6 @@ impl Render for AssetsStage {
         div()
             .relative()
             .size_full()
-            .flex()
-            .justify_center()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key != "escape" {
@@ -318,42 +285,28 @@ impl Render for AssetsStage {
                 cx.notify();
             }))
             .child(
-                div()
-                    .v_flex()
-                    .w_full()
-                    .when(!self.fullscreen, |card| card.max_w(px(1080.)))
-                    .h_full()
-                    .overflow_hidden()
-                    .rounded(px(20.))
-                    .bg(p.background)
-                    .shadow(ring(p))
-                    .child(self.header(p, has_assets, has_versions, cx))
-                    .child(
-                        div()
-                            .v_flex()
-                            .flex_1()
-                            .min_h_0()
-                            .relative()
-                            .overflow_hidden()
-                            .rounded(px(20.))
-                            .bg(alpha(p.surface, 0.85))
-                            .child(
-                                canvas(
-                                    {
-                                        let width = width.clone();
+                crate::workspace::card::CardShell::new(super::Stage::Assets, t("agent.workspace.assets")).compact().actions([self.header(p, has_assets, has_versions, cx).into_any_element()]).scroll(false).body(
+                    div()
+                        .v_flex()
+                        .size_full()
+                        .relative()
+                        .child(
+                            canvas(
+                                {
+                                    let width = width.clone();
 
-                                        move |bounds, _, _| width.set(bounds.size.width.into())
-                                    },
-                                    |_, _, _, _| {},
-                                )
-                                .absolute()
-                                .top_0()
-                                .left_0()
-                                .size_full(),
+                                    move |bounds, _, _| width.set(bounds.size.width.into())
+                                },
+                                |_, _, _, _| {},
                             )
-                            .child(self.segmented(p, cx))
-                            .child(div().id("assets-scroll").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.scroll).child(body)),
-                    ),
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full(),
+                        )
+                        .child(self.segmented(p, cx))
+                        .child(div().id("assets-scroll").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.scroll).child(body)),
+                ),
             )
             .when_some(self.dialog.clone(), |root, dialog| root.child(layer(window, 10, dialog)))
             .when_some(self.viewer.clone(), |root, image| root.child(layer(window, 20, self.viewer_view(p, image, window, cx))))

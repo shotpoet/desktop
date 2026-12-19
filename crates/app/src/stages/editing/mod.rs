@@ -17,15 +17,15 @@ use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
 
 mod bar;
-mod export;
-mod export_center;
-mod export_versions;
+pub mod export;
+pub mod preview;
+pub mod preview_overlay;
+pub mod export_versions;
+pub mod export_center;
 mod inspector;
 mod material;
 mod media;
 mod panels;
-mod preview;
-mod preview_overlay;
 mod timeline;
 mod widgets;
 
@@ -648,25 +648,8 @@ impl Render for EditingStage {
                 }
             }))
             .relative()
-            .v_flex()
             .size_full()
-            .overflow_hidden()
-            .rounded(px(20.))
-            .bg(p.background)
-            .shadow(p.tile())
-            .child(
-                div()
-                    .h_flex()
-                    .h(px(52.))
-                    .flex_none()
-                    .items_center()
-                    .gap_2()
-                    .pl_4()
-                    .pr_2()
-                    .child(icon("agent-editing", 20, p.primary))
-                    .child(div().min_w_0().truncate().t_body_strong().text_color(p.primary).child(t("agent.workspace.editing"))),
-            )
-            .child(div().flex_1().min_h_0().rounded(px(20.)).bg(p.surface).overflow_hidden().child(body))
+            .child(crate::workspace::card::CardShell::new(crate::stages::Stage::Editing, t("agent.workspace.editing")).scroll(false).body(div().v_flex().size_full().child(body)))
             .when(self.gesture.is_some(), |root| root.child(self.gesture_layer(cx)))
             .children(menu)
             .children(self.export_dialog.clone())

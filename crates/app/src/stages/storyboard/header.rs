@@ -30,12 +30,13 @@ impl StoryboardStage {
         }
     }
 
-    pub(super) fn render_header(&mut self, episodes: &[Episode], _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// 卡头的内容：标题右侧紧挨的同步按钮与右侧的操作
+    pub(super) fn render_header(&mut self, episodes: &[Episode], _window: &mut Window, cx: &mut Context<Self>) -> (Option<AnyElement>, AnyElement) {
         let p = cx.theme();
         let handle = self.store.clone();
         let store = handle.read(cx);
         let Some(board) = store.board.as_ref() else {
-            return div().h(px(52.)).into_any_element();
+            return (None, div().into_any_element());
         };
         let project = board.project.clone();
         let shots = &board.shots;
@@ -264,32 +265,20 @@ impl StoryboardStage {
 
         let _ = HashMap::<String, SegmentQuote>::new();
 
-        div()
-            .h(px(52.))
+        let actions = div()
             .flex_none()
+            .min_w_0()
             .h_flex()
             .items_center()
             .gap(px(8.))
-            .pl(px(16.))
-            .pr(px(8.))
-            .child(icon("agent-storyboard", 20, p.primary))
-            .child(div().min_w_0().truncate().t_body_strong().font_weight(FontWeight::SEMIBOLD).text_color(p.primary).child(t("agent.storyboard.title")))
-            .children(sync)
-            .child(
-                div()
-                    .ml_auto()
-                    .flex_none()
-                    .min_w_0()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(scope_pill)
-                    .child(lock)
-                    .child(model_pill)
-                    .child(params_pill)
-                    .child(generate),
-            )
-            .into_any_element()
+            .child(scope_pill)
+            .child(lock)
+            .child(model_pill)
+            .child(params_pill)
+            .child(generate)
+            .into_any_element();
+
+        (sync.map(IntoElement::into_any_element), actions)
     }
 
     /// 选定项目的视频模型：当前比例或分辨率新模型用不了的，一并换成最接近的可选值

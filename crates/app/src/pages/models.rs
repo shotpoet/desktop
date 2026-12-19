@@ -6,7 +6,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use shotpoet_core::api::models::{Kind, Model, default_model};
 
-use super::widgets::{backdrop, dropdown, segmented_with, switch};
+use crate::ui::popup::{Align, BoundsCell, Place, Side, popup};
+use crate::ui::segmented::segmented_grid;
+use crate::ui::switch::switch;
 use crate::i18n::t;
 use crate::store::AppStore;
 use crate::theme::{ThemeExt, Typography};
@@ -46,7 +48,7 @@ pub struct ModelMenu {
     kind: Kind,
     query: Entity<InputState>,
     /// 按钮在窗口中的位置，弹层据此决定高度
-    bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
+    bounds: BoundsCell,
 }
 
 impl ModelMenu {
@@ -169,8 +171,6 @@ impl ModelMenu {
             self.picked.video.clone()
         };
         let shown: Vec<&Model> = models.iter().filter(|m| m.kind == self.kind && (keyword.is_empty() || m.name.to_lowercase().contains(&keyword) || m.description.to_lowercase().contains(&keyword))).collect();
-        let kinds = vec![("image".to_owned(), t("common.image")), ("video".to_owned(), t("common.video"))];
-        let value = if self.kind == Kind::Image { "image" } else { "video" };
         let label = if self.kind == Kind::Image { t("common.image") } else { t("common.video") };
 
         div()
@@ -221,27 +221,27 @@ impl ModelMenu {
                             .justify_between()
                             .gap(px(8.))
                             .child(div().t_body().child(t("composer.models")))
-                            .child(
-                                div()
-                                    .id("model-auto")
-                                    .h_flex()
-                                    .items_center()
-                                    .gap(px(8.))
-                                    .t_body()
-                                    .text_color(p.secondary)
-                                    .cursor_pointer()
-                                    .child(t("agent.composer.auto"))
-                                    .child(switch("model-auto-switch", p, auto))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
+                            .child({
+                                let entity = cx.entity();
+
+                                div().h_flex().items_center().gap(px(8.)).t_body().text_color(p.secondary).child(t("agent.composer.auto")).child(switch("model-auto-switch", auto, cx, move |_, _, cx| {
+                                    entity.update(cx, |this, cx| {
                                         let next = if this.picked.auto() { Picked { image: defaults.0.clone(), video: defaults.1.clone() } } else { Picked::default() };
                                         this.set(next, cx);
-                                    })),
-                            ),
+                                    })
+                                }))
+                            }),
                     )
-                    .child(div().mt(px(8.)).child(segmented_with("model-kind", p, &kinds, &["cat-image", "cat-video"], value, 2, cx, |this: &mut Self, key, cx| {
-                        this.kind = if key == "video" { Kind::Video } else { Kind::Image };
-                        cx.notify();
-                    }))),
+                    .child(div().mt(px(8.)).child({
+                        let entity = cx.entity();
+
+                        segmented_grid("model-kind", vec![(Kind::Image, t("common.image").into()), (Kind::Video, t("common.video").into())], &["cat-image", "cat-video"], &self.kind, 2, cx, move |kind, _, cx| {
+                            entity.update(cx, |this, cx| {
+                                this.kind = kind;
+                                cx.notify();
+                            })
+                        })
+                    })),
             )
     }
 }
@@ -264,43 +264,29 @@ impl Render for ModelMenu {
             this.open = !this.open;
             cx.notify();
         }));
-        let measure = self.bounds.clone();
-        let trigger = div().relative().child(trigger).child(canvas(move |bounds, _, _| measure.set(bounds), |_, _, _, _| ()).absolute().size_full());
+        let trigger = div().relative().child(trigger).child(self.bounds.track());
 
         div()
             .relative()
             .flex_none()
             .child(trigger)
             .when(self.open, |wrapper| {
+                // 下方放得下就在下方，否则上方，都放不下时在按钮右侧并贴着窗口上下边缘移动
+                let target = self.bounds.get();
+                let win_h = f32::from(window.viewport_size().height);
+                let below = win_h - f32::from(target.bottom()) - 24.;
+                let above = f32::from(target.top()) - 24.;
+                let side = if below >= 528. { Side::Below } else if above >= 528. { Side::Above } else { Side::Right };
+                let panel = self.panel(p, window, cx).into_any_element();
                 let entity = cx.entity();
-
-                wrapper
-                    .child(backdrop(window, "model-backdrop", move |_, cx| {
-                        entity.update(cx, |this, cx| {
-                            this.open = false;
-                            cx.notify();
-                        })
-                    }))
-                    .child({
-                        // 下方放得下就在下方，否则上方，都放不下时在按钮右侧并贴着窗口上下边缘移动
-                        let b = self.bounds.get();
-                        let (win_w, win_h) = (f32::from(window.viewport_size().width), f32::from(window.viewport_size().height));
-                        let _ = win_w;
-                        let below = win_h - f32::from(b.bottom()) - 24.;
-                        let above = f32::from(b.top()) - 24.;
-                        let panel = self.panel(p, window, cx);
-
-                        if below >= 528. {
-                            dropdown(false, false, 8., panel)
-                        } else if above >= 528. {
-                            dropdown(true, false, 8., panel)
-                        } else {
-                            let height = 528f32.min(win_h - 32.);
-                            let top = f32::from(b.top()).min(win_h - 16. - height).max(16.);
-
-                            deferred(anchored().position(point(b.right() + px(8.), px(top))).anchor(Anchor::TopLeft).child(panel)).with_priority(5).into_any_element()
-                        }
+                let dismiss = move |_: &mut Window, cx: &mut App| {
+                    entity.update(cx, |this, cx| {
+                        this.open = false;
+                        cx.notify();
                     })
+                };
+
+                wrapper.child(popup(window, target, Place::new(side, Align::Start, 8.), panel, dismiss))
             })
     }
 }

@@ -82,15 +82,6 @@ impl Render for DragGhost {
     }
 }
 
-/// 故事板向外框发出的事件
-#[allow(dead_code)]
-pub enum StoryboardEvent {
-    /// 打开资产详情
-    OpenAsset(String),
-}
-
-impl EventEmitter<StoryboardEvent> for StoryboardStage {}
-
 pub struct StoryboardStage {
     pub(super) store: Entity<AppStore>,
     pub(super) scroll: ScrollHandle,
@@ -161,7 +152,7 @@ impl StoryboardStage {
     }
 
     pub(super) fn open_asset(&mut self, key: &str, cx: &mut Context<Self>) {
-        cx.emit(StoryboardEvent::OpenAsset(key.to_owned()));
+        cx.emit(super::StageEvent::OpenAsset { key: key.to_owned(), version: None, edit: false });
     }
 
     pub(super) fn toggle_menu(&mut self, menu: MenuId, cx: &mut Context<Self>) {
@@ -714,7 +705,7 @@ impl Render for StoryboardStage {
             window.focus(&self.focus_handle, cx);
         }
 
-        let header = self.render_header(&episodes, window, cx);
+        let (title_extra, actions) = self.render_header(&episodes, window, cx);
         let strips = self.render_strips(&episodes, &shots, &current, &picked, window, cx);
         let confirm = self.confirm_dialog(window, p, cx);
         let notice = self.notice(window, p, cx);
@@ -759,18 +750,11 @@ impl Render for StoryboardStage {
                 .into_any_element()
         };
 
-        let card = div()
-            .id("storyboard-card")
-            .v_flex()
-            .size_full()
-            .max_w(px(1080.))
-            .rounded(px(20.))
-            .bg(p.background)
-            .shadow(kit::ring(p))
-            .overflow_hidden()
-            .text_color(p.primary)
-            .child(header)
-            .child(div().relative().flex_1().min_h_0().rounded(px(20.)).overflow_hidden().bg(body_bg(p)).child(self.body.element(entity)).child(content));
+        let mut shell = crate::workspace::card::CardShell::new(super::Stage::Storyboard, t("agent.storyboard.title")).actions([actions]).scroll(false);
+        if let Some(extra) = title_extra {
+            shell = shell.title_extra(extra);
+        }
+        let card = div().id("storyboard-card").size_full().text_color(p.primary).child(shell.body(div().relative().size_full().child(self.body.element(entity)).child(content)));
 
         div()
             .id("storyboard-root")
@@ -787,8 +771,6 @@ impl Render for StoryboardStage {
                 }
             }))
             .size_full()
-            .flex()
-            .justify_center()
             .child(card)
             .children(confirm)
             .children(notice)

@@ -98,6 +98,7 @@ impl Layout {
         layout.sidebar_collapsed = !layout.sidebar_collapsed;
         layout.toggles += 1;
         layout.save();
+        crate::ui::toast::set_inset(cx, if layout.sidebar_collapsed { 0. } else { SIDEBAR_WIDTH });
         cx.set_global(layout);
         cx.refresh_windows();
     }

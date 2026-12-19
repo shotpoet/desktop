@@ -1,14 +1,11 @@
 //! 登录后的框架：左侧为导航侧栏，右侧为项目列表（新建项目起始页）或项目的工作台；会话失效时由根视图回到登录页
 
-use std::time::Duration;
-
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::i18n::t;
 use crate::pages::StartPage;
-use crate::pages::widgets::TipExt as _;
 use crate::store::AppStore;
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
@@ -37,9 +34,6 @@ pub struct Shell {
     start: Entity<StartPage>,
     footer: Entity<crate::account::Footer>,
     page: Page,
-    /// 提示条：文字与序号，序号用来让较早的计时器失效
-    toast: Option<(String, u32)>,
-    toast_seq: u32,
 }
 
 impl Shell {
@@ -63,13 +57,9 @@ impl Shell {
             }),
         });
 
-        cx.observe(&store, |this, store, cx| {
-            if let Some(message) = store.update(cx, |store, _| store.take_toast()) {
-                this.show_toast(message, cx);
-            }
-            cx.notify();
-        })
-        .detach();
+        cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        let collapsed = Layout::get(cx).sidebar_collapsed;
+        crate::ui::toast::set_inset(cx, if collapsed { 0. } else { SIDEBAR_WIDTH });
         store.update(cx, |store, cx| store.load_start(cx));
         start.update(cx, |start, _| start.set_opener(Box::new(move |key, cx| {
             let _ = shell.update(cx, |this, cx| this.open_project(key, cx));
@@ -78,31 +68,11 @@ impl Shell {
         let sign_out: std::rc::Rc<dyn Fn(&mut App)> = std::rc::Rc::new(sign_out);
         let footer = cx.new(|cx| crate::account::Footer::new(store.clone(), sign_out, cx));
 
-        Self { store, workspace, start, footer, page: Page::Projects, toast: None, toast_seq: 0 }
+        Self { store, workspace, start, footer, page: Page::Projects }
     }
 
     pub fn store(&self) -> &Entity<AppStore> {
         &self.store
-    }
-
-    /// 提示条：至少显示 1.6 秒，较长的提示按每字 80ms 延长，最长 5 秒
-    pub fn show_toast(&mut self, message: String, cx: &mut Context<Self>) {
-        self.toast_seq += 1;
-        let seq = self.toast_seq;
-        let millis = (message.chars().count() as u64 * 80).clamp(1600, 5000);
-        self.toast = Some((message, seq));
-        cx.notify();
-
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(millis)).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.toast.as_ref().is_some_and(|(_, id)| *id == seq) {
-                    this.toast = None;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
     }
 
     pub fn open_project(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -242,7 +212,7 @@ impl Shell {
                                     .group_hover(group, |button| button.opacity(1.))
                                     .hover(|button| button.bg(p.alpha1))
                                     .child(icon("plus", 16, p.secondary))
-                                    .tip(t("agent.chat.newSession"), p)
+                                    .tooltip(crate::ui::tooltip::text(t("agent.chat.newSession")))
                                     .on_click(cx.listener(move |this, _, _, cx| this.new_session(&add_key, cx))),
                             ),
                     )
@@ -318,35 +288,12 @@ impl Shell {
                 .into_any_element()
         }
     }
-
-
-    /// 提示条：窗口底部、侧栏右侧的内容区内居中
-    fn toast_view(&self, p: Palette, layout: &Layout) -> Option<AnyElement> {
-        let (message, seq) = self.toast.as_ref()?;
-        let left = if layout.sidebar_collapsed { 0. } else { SIDEBAR_WIDTH };
-
-        Some(
-            div()
-                .id(SharedString::from(format!("toast-{seq}")))
-                .absolute()
-                .left(px(left))
-                .right_0()
-                .bottom(px(16.))
-                .flex()
-                .justify_center()
-                .px(px(16.))
-                .child(div().min_h(px(40.)).max_w_full().flex().items_center().px(px(16.)).py(px(10.)).rounded(px(20.)).bg(p.surface).shadow(p.popover()).t_body().text_color(p.primary).child(message.clone()))
-                .with_animation(SharedString::from(format!("toast-in-{seq}")), Animation::new(Duration::from_millis(200)), |el, delta| el.opacity(delta))
-                .into_any_element(),
-        )
-    }
 }
 
 impl Render for Shell {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.theme();
         let layout = Layout::get(cx);
-        let toast = self.toast_view(p, &layout);
 
         div()
             .id("shell")
@@ -359,7 +306,6 @@ impl Render for Shell {
                 Page::Projects => self.start.clone().into_any_element(),
                 Page::Workspace => self.workspace.clone().into_any_element(),
             }))
-            .children(toast)
             .child(crate::ui::overlays(cx))
     }
 }

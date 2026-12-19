@@ -6,7 +6,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::i18n::t;
-use crate::pages::widgets::{TipExt as _, ring};
+use crate::pages::widgets::ring;
 use crate::stages::Stage;
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
@@ -34,7 +34,7 @@ impl Fullscreen {
 
 /// 卡头的 36 圆形图标按钮：图标 20、`secondary`，悬停 `alpha1` 底
 pub fn head_button(id: impl Into<ElementId>, p: Palette, name: &str, label: impl Into<SharedString>) -> Stateful<Div> {
-    div().id(id).size(px(36.)).flex_none().flex().items_center().justify_center().rounded_full().cursor_pointer().hover(|item| item.bg(p.alpha1)).child(icon(name, 20, p.secondary)).tip(label, p)
+    div().id(id).size(px(36.)).flex_none().flex().items_center().justify_center().rounded_full().cursor_pointer().hover(|item| item.bg(p.alpha1)).child(icon(name, 20, p.secondary)).tooltip(crate::ui::tooltip::text(label))
 }
 
 #[derive(IntoElement)]
@@ -110,7 +110,7 @@ impl RenderOnce for CardShell {
                     .pr(px(8.))
                     .pl(px(16.))
                     .child(icon(self.stage.icon(), 20, p.primary))
-                    .child(div().min_w_0().truncate().t_body_strong().text_color(p.primary).child(self.title))
+                    .child(div().min_w_0().truncate().t_body_strong().font_weight(FontWeight::SEMIBOLD).text_color(p.primary).child(self.title))
                     .children(self.title_extra)
                     .child(
                         div()

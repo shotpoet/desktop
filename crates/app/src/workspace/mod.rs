@@ -6,11 +6,13 @@ use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::chat::ChatPanel;
+use crate::chat::{ChatEvent, ChatPanel, ProjectAction};
+use crate::stages::editing::export_center::{ExportCenter, ExportCenterEvent};
 use crate::i18n::t;
-use crate::pages::project_menu::ProjectMenu;
-use crate::pages::widgets::{TipExt as _, overlay, ring};
-use crate::stages::{Stage, StageEvent, assets::AssetsStage, editing::{EditingStage, ExportCenter, ExportCenterEvent}, script::ScriptStage, storyboard::StoryboardStage};
+use crate::pages::dialogs::{PreferencesDialog, SettingsDialog};
+use crate::pages::nav;
+use crate::pages::widgets::{overlay, ring};
+use crate::stages::{Stage, StageEvent, assets::AssetsStage, editing::EditingStage, script::ScriptStage, storyboard::StoryboardStage};
 use crate::store::AppStore;
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
@@ -59,11 +61,9 @@ enum Drag {
 pub struct WorkspaceView {
     store: Entity<AppStore>,
     chat: Entity<ChatPanel>,
-    project_menu: Entity<ProjectMenu>,
-    /// 对话栏标题栏右侧的会话控件（新建与切换对话），由对话栏提供
-    header_controls: Option<AnyView>,
-    /// 项目菜单里的「导出」
-    export: std::rc::Rc<std::cell::RefCell<Option<Box<dyn Fn(&mut Window, &mut App)>>>>,
+    settings: Option<Entity<SettingsDialog>>,
+    preferences: Option<Entity<PreferencesDialog>>,
+    export_center: Option<Entity<ExportCenter>>,
     script: Entity<ScriptStage>,
     assets: Entity<AssetsStage>,
     storyboard: Entity<StoryboardStage>,
@@ -85,32 +85,14 @@ pub struct WorkspaceView {
     /// 进出全屏的过渡：（序号，是否进入）
     fullscreen_anim: Option<(u32, bool)>,
     fullscreen_seq: u32,
-    /// 阶段请求打开资产详情窗
     focus: FocusHandle,
     share: Option<Entity<ShareDialog>>,
     viewer: Option<Entity<ImageViewer>>,
-    center: Option<Entity<ExportCenter>>,
-    asset_handler: std::rc::Rc<std::cell::RefCell<Option<Box<dyn Fn(&str, Option<i64>, bool, &mut Window, &mut App)>>>>,
 }
 
 impl WorkspaceView {
     pub fn new(store: Entity<AppStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
-
-        let export: std::rc::Rc<std::cell::RefCell<Option<Box<dyn Fn(&mut Window, &mut App)>>>> = Default::default();
-        let handler = export.clone();
-        let project_menu = cx.new(|cx| {
-            ProjectMenu::new(
-                store.clone(),
-                move |window, cx| {
-                    if let Some(open) = handler.borrow().as_ref() {
-                        open(window, cx);
-                    }
-                },
-                window,
-                cx,
-            )
-        });
 
         let script = cx.new(|cx| ScriptStage::new(store.clone(), window, cx));
         let assets = cx.new(|cx| AssetsStage::new(store.clone(), cx));
@@ -122,11 +104,14 @@ impl WorkspaceView {
         cx.subscribe_in(&storyboard, window, |this, _, event: &StageEvent, window, cx| this.on_stage(event, window, cx)).detach();
         cx.subscribe_in(&editing, window, |this, _, event: &StageEvent, window, cx| this.on_stage(event, window, cx)).detach();
 
+        let chat = cx.new(|cx| ChatPanel::new(store.clone(), window, cx));
+        cx.subscribe_in(&chat, window, |this, _, event: &ChatEvent, window, cx| this.on_chat(event, window, cx)).detach();
+
         let this = Self {
-            project_menu,
-            header_controls: None,
-            export,
-            chat: cx.new(|cx| ChatPanel::new(store.clone(), window, cx)),
+            settings: None,
+            preferences: None,
+            export_center: None,
+            chat,
             script,
             assets,
             storyboard,
@@ -143,20 +128,13 @@ impl WorkspaceView {
             was_fullscreen: false,
             fullscreen_anim: None,
             fullscreen_seq: 0,
-            asset_handler: Default::default(),
             focus: cx.focus_handle(),
             share: None,
             viewer: None,
-            center: None,
         };
 
         let weak = cx.entity().downgrade();
         let opener = weak.clone();
-
-        // 项目菜单与各阶段的「导出」打开导出中心
-        *this.export.borrow_mut() = Some(Box::new(move |window, cx| {
-            let _ = opener.update(cx, |this, cx| this.show_export_center(window, cx));
-        }));
 
         cx.set_global(Overlays {
             share: std::rc::Rc::new({
@@ -185,20 +163,6 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    fn show_export_center(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let center = cx.new(|cx| ExportCenter::new(self.store.clone(), cx));
-
-        cx.subscribe_in(&center, window, |this, _, _: &ExportCenterEvent, window, cx| {
-            this.center = None;
-            this.focus.focus(window, cx);
-            cx.notify();
-        })
-        .detach();
-        center.update(cx, |center, cx| center.focus(window, cx));
-        self.center = Some(center);
-        cx.notify();
-    }
-
     fn show_viewer(&mut self, images: Vec<ViewedImage>, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let viewer = cx.new(|cx| ImageViewer::new(self.store.clone(), images, index, window, cx));
         cx.subscribe_in(&viewer, window, |this, _, _: &DismissEvent, window, cx| {
@@ -215,34 +179,81 @@ impl WorkspaceView {
     fn on_stage(&mut self, event: &StageEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             StageEvent::Fullscreen(on) => Fullscreen::set(*on, cx),
-            StageEvent::OpenExportCenter => {
-                if let Some(open) = self.export.borrow().as_ref() {
-                    open(window, cx);
-                }
-            }
+            StageEvent::OpenExportCenter => self.open_export(window, cx),
             StageEvent::SwitchStage(stage) => self.set_stage(*stage, cx),
-            StageEvent::OpenAsset { key, version, edit } => {
-                if let Some(open) = self.asset_handler.borrow().as_ref() {
-                    open(key, *version, *edit, window, cx);
-                }
-            }
+            StageEvent::OpenAsset { key, version, edit } => self.open_asset(key, *version, *edit, cx),
         }
     }
 
-    /// 登记打开资产详情窗的动作（资产阶段与故事板请求时调用）
-    pub fn set_asset_handler(&mut self, handler: impl Fn(&str, Option<i64>, bool, &mut Window, &mut App) + 'static) {
-        *self.asset_handler.borrow_mut() = Some(Box::new(handler));
+    /// 打开资产详情窗：资产阶段监听存储里的请求并在自己的界面层里显示
+    fn open_asset(&mut self, key: &str, version: Option<i64>, edit: bool, cx: &mut Context<Self>) {
+        let request = crate::store::assets::OpenRequest { key: key.to_owned(), version, edit };
+
+        self.store.update(cx, |store, cx| {
+            store.assets.open = Some(request);
+            cx.notify();
+        });
     }
 
-    /// 登记项目菜单里「导出」的动作（打开导出中心）
-    pub fn set_export_handler(&mut self, handler: impl Fn(&mut Window, &mut App) + 'static) {
-        *self.export.borrow_mut() = Some(Box::new(handler));
-    }
+    fn open_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let center = cx.new(|cx| ExportCenter::new(self.store.clone(), cx));
 
-    /// 登记对话栏标题栏右侧的会话控件
-    pub fn set_header_controls(&mut self, controls: AnyView, cx: &mut Context<Self>) {
-        self.header_controls = Some(controls);
+        cx.subscribe_in(&center, window, |this, _, _: &ExportCenterEvent, window, cx| {
+            this.export_center = None;
+            this.focus.focus(window, cx);
+            cx.notify();
+        })
+        .detach();
+        self.export_center = Some(center);
         cx.notify();
+    }
+
+    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dialog = cx.new(|cx| SettingsDialog::new(self.store.clone(), None, window, cx));
+
+        cx.subscribe_in(&dialog, window, |this, _, _: &DismissEvent, window, cx| {
+            this.settings = None;
+            this.focus.focus(window, cx);
+            cx.notify();
+        })
+        .detach();
+        self.settings = Some(dialog);
+        cx.notify();
+    }
+
+    fn open_preferences(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dialog = cx.new(|cx| PreferencesDialog::new(self.store.clone(), window, cx));
+
+        cx.subscribe_in(&dialog, window, |this, _, _: &DismissEvent, window, cx| {
+            this.preferences = None;
+            this.focus.focus(window, cx);
+            cx.notify();
+        })
+        .detach();
+        self.preferences = Some(dialog);
+        cx.notify();
+    }
+
+    /// 处理对话栏发出的事件：点击记录定位到对象，项目菜单的操作
+    fn on_chat(&mut self, event: &ChatEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            ChatEvent::Locate { kind, key, .. } => match kind.as_str() {
+                "script" => self.set_stage(Stage::Script, cx),
+                "asset" => self.open_asset(key, None, false, cx),
+                "shot" => {
+                    self.set_stage(Stage::Storyboard, cx);
+                    let key = key.clone();
+                    self.store.update(cx, |store, cx| store.focus_shot(&key, cx));
+                }
+                _ => {}
+            },
+            ChatEvent::Project(action) => match action {
+                ProjectAction::Settings => self.open_settings(window, cx),
+                ProjectAction::Preferences => self.open_preferences(window, cx),
+                ProjectAction::Export => self.open_export(window, cx),
+                ProjectAction::AllProjects | ProjectAction::Deleted => nav::go_projects(cx),
+            },
+        }
     }
 
     pub fn stage(&self) -> Stage {
@@ -318,7 +329,7 @@ impl WorkspaceView {
 
     /// 画布右下角的视图组：适应画布、缩放百分比（桌面版画面不缩放，固定 100%）与帮助
     fn view_controls(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let button = |id: &'static str, name: &str, label: String| div().id(id).size(px(28.)).flex().items_center().justify_center().rounded_full().cursor_pointer().hover(|item| item.bg(p.alpha1)).child(icon(name, 16, p.tertiary)).tip(label, p);
+        let button = |id: &'static str, name: &str, label: String| div().id(id).size(px(28.)).flex().items_center().justify_center().rounded_full().cursor_pointer().hover(|item| item.bg(p.alpha1)).child(icon(name, 16, p.tertiary)).tooltip(crate::ui::tooltip::text(label));
 
         div()
             .absolute()
@@ -347,7 +358,7 @@ impl WorkspaceView {
                     .text_color(p.tertiary)
                     .cursor_pointer()
                     .hover(|item| item.bg(p.alpha1).text_color(p.primary))
-                    .tip(t("agent.workspace.actualSize"), p)
+                    .tooltip(crate::ui::tooltip::text(t("agent.workspace.actualSize")))
                     .child("100%")
                     .on_click(cx.listener(|this, _, _, cx| this.recenter(cx))),
             )
@@ -598,15 +609,7 @@ impl Render for WorkspaceView {
             .size_full()
             .bg(p.background)
             .text_color(p.primary)
-            .child(div().relative().w(px(width)).h_full().flex_none().bg(p.surface).shadow(ring(p)).child(
-                        div()
-                            .v_flex()
-                            .size_full()
-                            .overflow_hidden()
-                            .child(div().h(px(TITLE_BAR)).flex_none().h_flex().items_center().gap(px(4.)).px(px(12.)).bg(p.surface).window_control_area(WindowControlArea::Drag).children(chrome::window_start(cx)).child(self.project_menu.clone()).children(self.header_controls.clone()))
-                            .child(div().flex_1().min_h_0().child(self.chat.clone())),
-                    )
-                    .child(handle))
+            .child(div().relative().w(px(width)).h_full().flex_none().bg(p.surface).shadow(ring(p)).child(div().size_full().child(self.chat.clone())).child(handle))
             .child(
                 div()
                     .v_flex()
@@ -617,8 +620,12 @@ impl Render for WorkspaceView {
                     .when(!(loading && load_failed), |column| column.child(self.header(p, cx)).child(self.canvas(p, fullscreen, cx))),
             )
             .children(capture)
+            // 资产详情窗从别的阶段打开时，资产阶段隐藏渲染，浮层照常显示
+            .when(self.stage != Stage::Assets && (self.store.read(cx).assets.open.is_some() || self.assets.read(cx).has_overlay()), |root| root.child(div().absolute().size(px(0.)).overflow_hidden().child(self.assets.clone())))
+            .children(self.settings.clone().map(|view| div().child(view)))
+            .children(self.preferences.clone().map(|view| div().child(view)))
+            .children(self.export_center.clone().map(|view| div().child(view)))
             .children(self.share.clone().map(|view| div().child(view)))
             .children(self.viewer.clone().map(|view| div().child(view)))
-            .children(self.center.clone().map(|view| div().child(view)))
     }
 }

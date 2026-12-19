@@ -28,14 +28,6 @@ use editor::{Editor, EditorEvent};
 /// 旧界面的 500 字重：原生字体渲染 500 时偏细，取 600 才与之等重
 pub const MEDIUM: FontWeight = FontWeight(600.);
 
-/// 阶段向工作台发出的事件
-pub enum ScriptEvent {
-    /// 点了全屏或退出全屏按钮
-    Fullscreen,
-}
-
-impl EventEmitter<ScriptEvent> for ScriptStage {}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Story,
@@ -111,7 +103,6 @@ pub struct ScriptStage {
     history: History,
     restoring: bool,
     saving: Option<Tab>,
-    fullscreen: bool,
     notice: Option<(String, u64)>,
     keep: Rc<Cell<Bounds<Pixels>>>,
     focus: FocusHandle,
@@ -156,13 +147,7 @@ impl ScriptStage {
         let story = make("agent.script.storyPlaceholder", cx);
         let worldview = make("agent.script.worldviewPlaceholder", cx);
 
-        Self { store, story, worldview, tab: Tab::Story, scroll, preview: None, history: History::Closed, restoring: false, saving: None, fullscreen: false, notice: None, keep, focus: cx.focus_handle(), project: None, asking: None }
-    }
-
-    #[allow(dead_code)]
-    pub fn set_fullscreen(&mut self, value: bool, cx: &mut Context<Self>) {
-        self.fullscreen = value;
-        cx.notify();
+        Self { store, story, worldview, tab: Tab::Story, scroll, preview: None, history: History::Closed, restoring: false, saving: None, notice: None, keep, focus: cx.focus_handle(), project: None, asking: None }
     }
 
     fn editor(&self, tab: Tab) -> Option<&Entity<Editor>> {
@@ -415,17 +400,8 @@ impl ScriptStage {
             .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
     }
 
+    /// 卡头右侧的操作：历史版本、下载；查看历史版本时为恢复与返回
     fn header(&mut self, p: Palette, version: i64, has_script: bool, cx: &mut Context<Self>) -> Div {
-        let title = div().flex().items_center().gap_2().child(icon("agent-script", 20, p.primary)).child(div().t_body().font_weight(MEDIUM).text_color(p.primary).child(t(Stage::Script.label_key())));
-        let fullscreen = Self::head_button(
-            "script-fullscreen",
-            if self.fullscreen { "fullscreen-exit" } else { "fullscreen" },
-            t(if self.fullscreen { "agent.workspace.exitFullscreen" } else { "agent.workspace.fullscreen" }),
-            false,
-            p,
-        )
-        .on_click(cx.listener(|_, _, _, cx| cx.emit(ScriptEvent::Fullscreen)));
-
         let actions = if let Some(preview) = &self.preview {
             let number = preview.number;
             let restoring = self.restoring;
@@ -480,7 +456,7 @@ impl ScriptStage {
                 .child(Self::head_button("script-download", "download", t("agent.script.download"), !has_script, p).when(has_script, |el| el.on_click(cx.listener(|this, _, _, cx| this.download(cx)))))
         };
 
-        div().h(px(52.)).flex_none().flex().items_center().gap_2().pl_4().pr_2().child(title).child(div().ml_auto().flex().items_center().gap_1().child(actions).child(fullscreen))
+        actions
     }
 
     fn tabs(&self, p: Palette, editing: bool, cx: &mut Context<Self>) -> Div {
@@ -800,12 +776,7 @@ impl Render for ScriptStage {
 
         let body = div()
             .relative()
-            .flex_1()
-            .min_h_0()
-            .overflow_hidden()
-            .rounded_t(radius)
-            .when(!self.fullscreen, |el| el.rounded_b(radius))
-            .bg(p.surface.opacity(0.85))
+            .size_full()
             .child(
                 div()
                     .id("script-scroll")
@@ -891,23 +862,14 @@ impl Render for ScriptStage {
             .id("script-card")
             .relative()
             .track_focus(&self.focus)
-            .v_flex()
-            .w_full()
-            .max_w(px(Stage::Script.width()))
-            .h_full()
-            .overflow_hidden()
-            .rounded_t(radius)
-            .when(!self.fullscreen, |el| el.rounded_b(radius))
-            .bg(p.background)
-            .shadow(ring)
+            .size_full()
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" && this.fullscreen && !this.editing(cx) && matches!(this.history, History::Closed) {
-                    cx.emit(ScriptEvent::Fullscreen);
+                if event.keystroke.key == "escape" && crate::workspace::card::Fullscreen::get(cx) && !this.editing(cx) && matches!(this.history, History::Closed) {
+                    crate::workspace::card::Fullscreen::set(false, cx);
                     cx.stop_propagation();
                 }
             }))
-            .child(header)
-            .child(body)
+            .child(crate::workspace::card::CardShell::new(Stage::Script, t(Stage::Script.label_key())).actions([header.into_any_element()]).scroll(false).body(body))
             .children(history)
             .children(pill)
             .children(composer)
