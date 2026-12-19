@@ -6,7 +6,8 @@ use gpui_kit::*;
 use shotpoet_core::agent::Workspace as Board;
 use shotpoet_editor::{Edit, Item, Track, TrackKind, layout_timeline};
 
-use crate::workspace::WorkspaceView;
+use crate::stages::{Stage, card, empty};
+use crate::store::AppStore;
 
 /// 时间轴的缩放：每秒占的像素
 const PIXELS_PER_SECOND: f32 = 28.;
@@ -60,9 +61,9 @@ fn block_color(kind: TrackKind) -> Rgba {
     }
 }
 
-impl WorkspaceView {
+impl EditingStage {
     /// 剪辑阶段的卡片内容
-    pub(crate) fn editing_body(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn body(&self, cx: &mut Context<Self>) -> AnyElement {
         let (board, sources) = {
             let store = self.store.read(cx);
             (store.board.clone(), store.sources.clone())
@@ -178,5 +179,27 @@ impl WorkspaceView {
             )
             .child(div().v_flex().gap_2().child(div().text_sm().opacity(0.6).child("导出记录")).children(exports))
             .into_any_element()
+    }
+}
+
+pub struct EditingStage {
+    store: Entity<AppStore>,
+    edit: Option<String>,
+}
+
+impl EditingStage {
+    pub fn new(store: Entity<AppStore>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&store, |_, _, cx| cx.notify()).detach();
+
+        Self { store, edit: None }
+    }
+}
+
+impl Render for EditingStage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let loaded = self.store.read(cx).board.is_some();
+        let body = if loaded { self.body(cx) } else { empty(&crate::i18n::t("common.loading")) };
+
+        card(Stage::Editing, crate::i18n::t(Stage::Editing.label_key()), body)
     }
 }

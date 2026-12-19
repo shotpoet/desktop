@@ -1,8 +1,10 @@
 mod assets;
 mod i18n;
-mod canvas;
-mod editing;
 mod images;
+mod account;
+mod chat;
+mod pages;
+mod stages;
 mod workspace;
 mod login;
 mod root;

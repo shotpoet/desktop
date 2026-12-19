@@ -11,6 +11,14 @@ use shotpoet_runner::runner::Runner;
 
 use crate::images::{self, Images};
 
+mod account;
+mod assets;
+mod chat;
+mod editing;
+mod script;
+mod start;
+mod storyboard;
+
 /// 最近一页的消息数
 const PAGE: u32 = 50;
 

@@ -1,4 +1,15 @@
-//! 共用的界面部件：图标等
+//! 共用的界面部件：图标等；优先用已套用品牌主题的 gpui-component 部件（Button、Dialog、PopupMenu、Switch、Slider、Tooltip、Notification 等），
+//! 没有现成部件的再在本目录新增，一个部件一个文件
+
+pub mod avatar;
+pub mod dialog;
+pub mod menu;
+pub mod segmented;
+pub mod slider;
+pub mod spinner;
+pub mod switch;
+pub mod toast;
+pub mod tooltip;
 
 use gpui_kit::*;
 
