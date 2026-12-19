@@ -563,3 +563,30 @@ impl Render for ExportCenter {
         modal(window, p, 800., 24., 0., body, move |_, cx| entity.update(cx, |this, cx| if !this.busy(cx) { cx.emit(ExportCenterEvent::Close) }))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Board, entry_name, fits_zip, mentions_to_names, unique_names};
+
+    #[test]
+    fn names_are_cleaned_and_made_unique() {
+        assert_eq!(entry_name("a/b:c", Some("/api/files/x.MP4?v=1")), "a_b_c.mp4");
+        assert_eq!(entry_name("  ", None), "file.md");
+        assert_eq!(unique_names(vec!["a.png".into(), "A.png".into(), "a.png".into()]), vec!["a.png", "A (2).png", "a (3).png"]);
+    }
+
+    #[test]
+    fn mentions_become_names() {
+        let mut board = Board::default();
+
+        board.assets.push(shotpoet_core::agent::Asset { key: "a1".into(), name: "林夏".into(), ..Default::default() });
+
+        assert_eq!(mentions_to_names("@[a1] 撑伞 @[zz] @[", &board), "林夏 撑伞  @[");
+    }
+
+    #[test]
+    fn zip_limit() {
+        assert!(fits_zip(&[1 << 30, 1 << 30]));
+        assert!(!fits_zip(&[1 << 31, 1 << 31]));
+    }
+}

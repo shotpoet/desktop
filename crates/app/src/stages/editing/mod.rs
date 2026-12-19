@@ -19,7 +19,7 @@ use crate::ui::icon;
 use export::{ExportDialog, ExportDialogEvent};
 use export_center::{ExportCenter, ExportCenterEvent};
 use export_versions::{VersionMenu, VersionMenuEvent};
-use preview::PreviewView;
+use preview::{PreviewView, PreviewViewEvent};
 
 /// 时间轴的缩放：每秒占的像素
 const PIXELS_PER_SECOND: f32 = 28.;
@@ -92,7 +92,9 @@ impl EditingStage {
 
         let format = edit_format(board, &edit.episode);
 
-        self.preview.update(cx, |preview, cx| preview.set_timeline(&edit.timeline, format.ratio, &format.resolution, cx));
+        let shown = self.edited.clone().unwrap_or_else(|| edit.timeline.clone());
+
+        self.preview.update(cx, |preview, cx| preview.set_timeline(&shown, format.ratio, &format.resolution, cx));
 
         self.versions.update(cx, |versions, cx| versions.set_edit(&edit.key, cx));
 
@@ -238,6 +240,8 @@ pub struct EditingStage {
     dialog: Option<Entity<ExportDialog>>,
     versions: Entity<VersionMenu>,
     center: Option<Entity<ExportCenter>>,
+    /// 预览里拖动画面产生的改动（时间线编辑器接入前暂存在这里）
+    edited: Option<Timeline>,
 }
 
 impl EditingStage {
@@ -245,6 +249,14 @@ impl EditingStage {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
 
         let preview = cx.new(|cx| PreviewView::new(store.clone(), cx));
+
+        cx.subscribe(&preview, |this, _, event: &PreviewViewEvent, cx| {
+            if let PreviewViewEvent::Change { timeline, .. } = event {
+                this.edited = Some(timeline.clone());
+                cx.notify();
+            }
+        })
+        .detach();
 
         let versions = cx.new(|cx| VersionMenu::new(store.clone(), "", cx));
 
@@ -256,7 +268,7 @@ impl EditingStage {
         })
         .detach();
 
-        Self { store, edit: None, preview, dialog: None, versions, center: None }
+        Self { store, edit: None, preview, dialog: None, versions, center: None, edited: None }
     }
 }
 

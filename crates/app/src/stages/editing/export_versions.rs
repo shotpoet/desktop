@@ -56,7 +56,17 @@ impl VersionMenu {
         list
     }
 
+    /// 正在改名的名称随菜单关闭或切换保存
+    fn commit_rename(&mut self, cx: &mut Context<Self>) {
+        if let Some((key, state)) = self.rename.clone() {
+            let value = state.read(cx).value();
+
+            self.save_rename(&key, &value, cx);
+        }
+    }
+
     fn choose(&mut self, version: Option<Export>, cx: &mut Context<Self>) {
+        self.commit_rename(cx);
         self.current = version.as_ref().map(|version| version.key.clone());
         self.open = false;
         cx.emit(VersionMenuEvent::Choose(version));
@@ -131,6 +141,7 @@ impl Render for VersionMenu {
             .child(div().min_w_0().truncate().child(text))
             .child(icon("chevron-down", 16, p.secondary))
             .on_click(cx.listener(|this, _, _, cx| {
+                this.commit_rename(cx);
                 this.open = !this.open;
                 cx.notify();
             }));
@@ -150,6 +161,15 @@ impl Render for VersionMenu {
             .bg(p.surface)
             .shadow(p.popover())
             .occlude()
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    if this.rename.take().is_none() {
+                        this.open = false;
+                    }
+
+                    cx.notify();
+                }
+            }))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 row("version-sequence".into(), current.is_none())
@@ -224,6 +244,7 @@ impl Render for VersionMenu {
                 anchored().position(point(px(0.), px(0.))).snap_to_window().child(
                     div().id("version-backdrop").w(size.width).h(size.height).on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         entity.update(cx, |this, cx| {
+                            this.commit_rename(cx);
                             this.open = false;
                             cx.notify();
                         })

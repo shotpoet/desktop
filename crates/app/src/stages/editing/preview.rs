@@ -836,13 +836,14 @@ impl PreviewView {
             frame = frame.child(
                 canvas(
                     move |_, _, _| {},
-                    move |_, _, window, _| {
+                    move |bounds, _, window, _| {
                         let mut path = PathBuilder::stroke(px(1.5));
+                        let at = |corner: (f64, f64)| point(bounds.origin.x + px(corner.0 as f32), bounds.origin.y + px(corner.1 as f32));
 
-                        path.move_to(point(px(outline[0].0 as f32), px(outline[0].1 as f32)));
+                        path.move_to(at(outline[0]));
 
                         for corner in &outline[1..] {
-                            path.line_to(point(px(corner.0 as f32), px(corner.1 as f32)));
+                            path.line_to(at(*corner));
                         }
 
                         path.close();

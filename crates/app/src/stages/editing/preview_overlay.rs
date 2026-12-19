@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use image::RgbaImage;
-use shotpoet_editor::{ColorAdjust, Item, Keyframe, Layout, SourceInfo, SourceKind, TextAnimation, Timeline, TrackKind, Transition, TransitionKind, edge_length, layout_timeline, transform_at};
+use shotpoet_editor::{ColorAdjust, Item, Keyframe, Keyframes, Layout, SourceInfo, SourceKind, TextAnimation, Timeline, TrackKind, Transition, TransitionKind, edge_length, layout_timeline, transform_at};
 use shotpoet_exporter::text::{FontBook, render};
 use shotpoet_player::{Canvas, Overlay};
 
@@ -528,4 +528,88 @@ pub fn overlays(timeline: &Timeline, layout: &Layout, canvas: (u32, u32), placeh
     }
 
     (list, sizes)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use shotpoet_editor::{ColorAdjust, Item, Keyframe, Keyframes, SourceInfo, SourceKind, TextAnimation, Timeline, Track, TrackKind, Transition, TransitionKind};
+    use shotpoet_player::Canvas;
+
+    use super::{Dip, Shape, grade, motion, prepare_timeline};
+    use shotpoet_player::Overlay as _;
+
+    fn clip(key: &str, transition: Option<Transition>) -> Item {
+        Item { key: key.into(), upload: Some(format!("{key}.mp4")), transition, ..Default::default() }
+    }
+
+    fn info(duration: f64) -> SourceInfo {
+        SourceInfo { kind: SourceKind::Video, src: String::new(), duration, width: 640, height: 360 }
+    }
+
+    fn main(items: Vec<Item>) -> Timeline {
+        Timeline { tracks: vec![Track { key: "main".into(), kind: TrackKind::Video, main: Some(true), muted: None, hidden: None, locked: None, subtitles: None, intro: None, outro: None, items }] }
+    }
+
+    #[test]
+    fn slide_and_fade_become_keyframes() {
+        let timeline = main(vec![clip("a", Some(Transition { kind: TransitionKind::SlideLeft, duration: 1.0 })), clip("b", Some(Transition { kind: TransitionKind::Fade, duration: 1.0 })), clip("c", None)]);
+        let infos: HashMap<String, SourceInfo> = ["a", "b", "c"].into_iter().map(|key| (key.to_owned(), info(4.0))).collect();
+        let out = prepare_timeline(&timeline, &infos);
+        let items = &out.tracks[0].items;
+        let x = |item: &Item, name: &str| item.keyframes.as_ref().and_then(|map| map.get(name)).cloned();
+
+        // a 向左滑出：结尾 1 秒 x 从 0 到 -1
+        let a = x(&items[0], "x").unwrap();
+        assert_eq!((a[0].t, a[0].v), (0.0, 0.0));
+        assert_eq!((a[1].t, a[1].v, a[2].t, a[2].v), (3.0, 0.0, 4.0, -1.0));
+        // b 从右侧滑入，又以叠化接 c
+        let b = x(&items[1], "x").unwrap();
+        assert_eq!((b[0].t, b[0].v, b[1].t, b[1].v), (0.0, 1.0, 1.0, 0.0));
+        assert!(x(&items[1], "opacity").is_none());
+        let c = x(&items[2], "opacity").unwrap();
+        assert_eq!((c[0].v, c[1].v), (0.0, 1.0));
+    }
+
+    #[test]
+    fn user_keyframes_are_kept() {
+        let mut item = clip("b", None);
+
+        item.keyframes = Some(Keyframes::from([("x".to_owned(), vec![Keyframe { t: 0.0, v: 0.3, ease: None }])]));
+
+        let timeline = main(vec![clip("a", Some(Transition { kind: TransitionKind::SlideLeft, duration: 1.0 })), item]);
+        let infos: HashMap<String, SourceInfo> = ["a", "b"].into_iter().map(|key| (key.to_owned(), info(4.0))).collect();
+        let out = prepare_timeline(&timeline, &infos);
+
+        assert_eq!(out.tracks[0].items[1].keyframes.as_ref().unwrap()["x"].len(), 1);
+    }
+
+    #[test]
+    fn dip_and_motion() {
+        let mut canvas = Canvas::new(4, 4, [200, 200, 200, 255]);
+        let mut dip = Dip { start: 0.0, end: 1.0, color: [0, 0, 0], shape: Shape::In };
+
+        dip.draw(0.0, &mut canvas);
+        assert_eq!(canvas.data[0], 0);
+
+        let mut canvas = Canvas::new(4, 4, [200, 200, 200, 255]);
+
+        dip.draw(1.0, &mut canvas);
+        assert_eq!(canvas.data[0], 200);
+
+        let animation = TextAnimation { enter: "pop".into(), out: "fade".into(), duration: 0.4 };
+
+        assert!(motion(&animation, 0.0, 2.0).0 < 0.01);
+        assert_eq!(motion(&animation, 1.0, 2.0), (1.0, 0.0, 1.0));
+    }
+
+    #[test]
+    fn grade_mono() {
+        let mut canvas = Canvas::new(2, 2, [255, 0, 0, 255]);
+
+        grade(&mut canvas, &ColorAdjust { filter: Some("mono".into()), ..Default::default() });
+        assert_eq!(canvas.data[0], canvas.data[1]);
+        assert_eq!(canvas.data[1], canvas.data[2]);
+    }
 }

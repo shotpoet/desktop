@@ -323,7 +323,7 @@ impl Materials {
             std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
 
-        let part = target.with_extension("part");
+        let part = target.with_extension(format!("part-{}", client_key()));
         let mut file = std::fs::File::create(&part).map_err(|error| error.to_string())?;
 
         while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
@@ -561,6 +561,7 @@ async fn publish(context: &Pipeline, request: &ExportRequest, shared: &Shared, t
 
     // 云端成片同时存一份到本机下载目录，文件名为资源库里的文件名
     if let Some(directory) = downloads() {
+        let _ = std::fs::create_dir_all(&directory);
         let name = record.title.clone().filter(|title| !title.is_empty()).unwrap_or_else(|| format!("{}.mp4", record.name));
         let target = directory.join(shotpoet_local::workspace::export_name(&name, 1));
 
@@ -1152,5 +1153,49 @@ impl AppStore {
             });
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Board, ZipWriter, client_key, crc32, default_resolution, edit_format};
+
+    #[test]
+    fn crc_matches_the_standard_check_value() {
+        assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
+    }
+
+    #[test]
+    fn zip_has_local_headers_and_the_end_record() {
+        let path = std::env::temp_dir().join(format!("shotpoet-zip-{}.zip", client_key()));
+        let mut writer = ZipWriter::create(&path).unwrap();
+
+        writer.add("a.txt", b"hello").unwrap();
+        writer.add("b/c.txt", b"world!").unwrap();
+        writer.finish().unwrap();
+
+        let bytes = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(&bytes[..4], &[0x50, 0x4b, 3, 4]);
+        assert_eq!(&bytes[bytes.len() - 22..bytes.len() - 18], &[0x50, 0x4b, 5, 6]);
+        assert_eq!(u16::from_le_bytes([bytes[bytes.len() - 12], bytes[bytes.len() - 11]]), 2);
+    }
+
+    #[test]
+    fn format_from_episode_or_project() {
+        let mut board = Board::default();
+
+        board.project.ratio = "9:16".into();
+        board.project.resolution = "720p".into();
+        board.episodes.push(shotpoet_core::agent::Episode { key: "e1".into(), ratio: Some("1:1".into()), ..Default::default() });
+
+        let episode = edit_format(&board, "e1");
+        let collection = edit_format(&board, "");
+
+        assert_eq!((episode.ratio, episode.resolution.as_str()), (1.0, "720p"));
+        assert!((collection.ratio - 9.0 / 16.0).abs() < 1e-9);
+        assert_eq!(default_resolution("2k"), "2K");
+        assert_eq!(default_resolution("8K"), "1080p");
     }
 }

@@ -76,6 +76,9 @@ def record(state, edit, form_text):
 
 def handle(method, path, query, body, state):
     s = state.setdefault(STATE_KEY, {})
+    if method == 'GET' and path == '/mock/export-reject':
+        s['reject'] = query.get('on', ['1'])[0] == '1'
+        return 200, {'reject': s['reject']}
     if method == 'GET' and path == '/api/agent/projects':
         return 200, [{'key': 'p1', 'name': '夜景短片', 'ratio': '16:9', 'resolution': '1080p', 'assets': 4, 'updatedAt': ''}, {'key': 'p2', 'name': '未命名项目'},
                      {'key': 'px', 'name': '导出验证', 'ratio': '16:9', 'resolution': '1080p', 'assets': 0, 'updatedAt': ''}]
