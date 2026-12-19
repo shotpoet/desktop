@@ -6370,6 +6370,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "shotpoet-local"
+version = "0.7.0"
+dependencies = [
+ "base64 0.22.1",
+ "directories",
+ "image",
+ "rand 0.9.5",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "shotpoet-core",
+ "shotpoet-runner",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tokio-util",
+ "url",
+]
+
+[[package]]
 name = "shotpoet-runner"
 version = "0.7.0"
 dependencies = [
