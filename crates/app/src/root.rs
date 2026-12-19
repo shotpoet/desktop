@@ -3,6 +3,8 @@ use std::sync::Arc;
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::button::*;
 use gpui_kit::*;
+
+use crate::workbench::Workbench;
 use shotpoet_core::{
     api::{self, Account, Client},
     auth::Pending,
@@ -22,12 +24,13 @@ enum Status {
 pub struct Root {
     client: Arc<Client>,
     status: Status,
+    workbench: Option<Entity<Workbench>>,
 }
 
 impl Root {
     pub fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
         let client = Arc::new(Client::new());
-        let mut this = Self { client, status: Status::SignedOut };
+        let mut this = Self { client, status: Status::SignedOut, workbench: None };
 
         if this.client.has_session() {
             this.status = Status::Loading;
@@ -67,9 +70,10 @@ impl Root {
         cx.notify();
     }
 
-    fn sign_out(&mut self, cx: &mut Context<Self>) {
+    pub fn sign_out(&mut self, cx: &mut Context<Self>) {
         let client = self.client.clone();
         self.status = Status::SignedOut;
+        self.workbench = None;
         cx.notify();
 
         drop(shotpoet_core::spawn(async move { client.sign_out().await }));
@@ -101,7 +105,24 @@ impl Root {
 }
 
 impl Render for Root {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Status::SignedIn(account) = &self.status {
+            let workbench = match &self.workbench {
+                Some(workbench) => workbench.clone(),
+                None => {
+                    let root = cx.entity().downgrade();
+                    let sign_out = move |cx: &mut App| {
+                        let _ = root.update(cx, |root, cx| root.sign_out(cx));
+                    };
+                    let created = cx.new(|cx| Workbench::new(self.client.clone(), account.clone(), sign_out, window, cx));
+                    self.workbench = Some(created.clone());
+                    created
+                }
+            };
+
+            return div().size_full().child(workbench).into_any_element();
+        }
+
         let body = match &self.status {
             Status::Loading => div().child("正在读取登录状态…").into_any_element(),
             Status::SignedOut => div()
@@ -123,15 +144,7 @@ impl Render for Root {
                 .child("请在浏览器中完成登录并确认")
                 .child(Button::new("cancel").label("取消").on_click(cx.listener(|this, _, _, cx| this.cancel(cx))))
                 .into_any_element(),
-            Status::SignedIn(account) => div()
-                .v_flex()
-                .gap_3()
-                .items_center()
-                .child(div().text_xl().child(if account.name.is_empty() { account.email.clone() } else { account.name.clone() }))
-                .child(div().child(account.email.clone()))
-                .child(div().child(format!("积分 {}", account.credits)))
-                .child(Button::new("sign-out").label("退出登录").on_click(cx.listener(|this, _, _, cx| this.sign_out(cx))))
-                .into_any_element(),
+            Status::SignedIn(_) => unreachable!(),
             Status::Failed(message) => div()
                 .v_flex()
                 .gap_3()
@@ -141,6 +154,6 @@ impl Render for Root {
                 .into_any_element(),
         };
 
-        div().size_full().flex().items_center().justify_center().child(body)
+        div().size_full().flex().items_center().justify_center().child(body).into_any_element()
     }
 }

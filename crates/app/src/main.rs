@@ -1,4 +1,5 @@
 mod root;
+mod workbench;
 
 use gpui_kit::*;
 use shotpoet_core::{auth, config};

@@ -1,5 +1,6 @@
 //! ShotPoet 桌面客户端的核心逻辑：站点配置、交接登录、会话与本机凭据
 
+pub mod agent;
 pub mod api;
 pub mod auth;
 pub mod config;
