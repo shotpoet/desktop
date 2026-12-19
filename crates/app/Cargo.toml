@@ -20,3 +20,5 @@ anyhow = '1'
 shotpoet-editor = { path = '../editor' }
 shotpoet-local = { path = '../local' }
 shotpoet-runner = { path = '../runner' }
+shotpoet-player = { path = '../player' }
+image = { version = '0.25', default-features = false }

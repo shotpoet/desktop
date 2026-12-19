@@ -187,6 +187,13 @@ impl Client {
         self.token.lock().unwrap().is_some()
     }
 
+    /// 站内路径的完整地址与带登录会话的请求头，供播放器等直接读取站内文件的组件使用；没有保存会话时请求头为空
+    pub fn file_source(&self, path: &str) -> (String, Vec<(String, String)>) {
+        let headers = self.cookie().map(|cookie| vec![("Cookie".to_owned(), cookie)]).unwrap_or_default();
+
+        (self.url(path).to_string(), headers)
+    }
+
     fn url(&self, path: &str) -> Url {
         self.site.join(path).expect("valid path")
     }

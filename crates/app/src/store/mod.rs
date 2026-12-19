@@ -17,7 +17,7 @@ mod chat;
 mod editing;
 mod script;
 mod start;
-mod storyboard;
+pub mod storyboard;
 
 /// 最近一页的消息数
 const PAGE: u32 = 50;
@@ -50,6 +50,7 @@ pub struct AppStore {
     epoch: u64,
     pub follow: bool,
     pub error: Option<String>,
+    pub storyboard: storyboard::StoryboardState,
 }
 
 /// 存储向视图发出的事件
@@ -79,6 +80,7 @@ impl AppStore {
             epoch: 0,
             follow: true,
             error: None,
+            storyboard: Default::default(),
         };
 
         this.load_projects(cx);
