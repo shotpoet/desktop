@@ -1,4 +1,4 @@
-"""预览与导出的模拟数据：项目 px（导出验证）带视频、图片、画中画、文字与音频，一个已导出的成片和一个失败的导出；
+"""预览与导出的模拟数据（文件名以下划线开头，排在其他插件之前，项目列表在这里合并后追加 px）：项目 px（导出验证）带视频、图片、画中画、文字与音频，一个已导出的成片和一个失败的导出；
 导出接口（POST /api/agent/edits/<key>/exports，上传与本机登记两种）、导出改名与导出状态。"""
 import copy, json, re
 
@@ -33,8 +33,8 @@ TIMELINE = {'tracks': [
 
 def workspace(state):
     exports = [
-        {'key': 'x1', 'episode': 'e1', 'edit': 'ed1', 'number': 1, 'name': '夜景短片 v1', 'status': 'done', 'resolution': '1080p', 'fps': 30, 'upload': 'film-1', 'title': '夜景短片 v1.mp4', 'createdAt': '2026-12-18T00:00:00Z'},
-        {'key': 'x2', 'episode': 'e1', 'edit': 'ed1', 'number': 2, 'name': '试导出', 'status': 'failed', 'error': 'x', 'resolution': '720p', 'fps': 24, 'createdAt': '2026-12-18T00:00:00Z'},
+        {'key': 'x1', 'episode': 'e1', 'edit': 'edpx', 'number': 1, 'name': '夜景短片 v1', 'status': 'done', 'resolution': '1080p', 'fps': 30, 'upload': 'film-1', 'title': '夜景短片 v1.mp4', 'createdAt': '2026-12-18T00:00:00Z'},
+        {'key': 'x2', 'episode': 'e1', 'edit': 'edpx', 'number': 2, 'name': '试导出', 'status': 'failed', 'error': 'x', 'resolution': '720p', 'fps': 24, 'createdAt': '2026-12-18T00:00:00Z'},
     ] + state.get('exports', [])
     uploads = [
         {'title': 'pip', 'kind': 'video', 'createdAt': '2026-12-18T00:00:00Z', 'output': out('u-pip', 'video', '/api/files/clip-c.mp4', None, 360, 640, 3)},
@@ -52,7 +52,7 @@ def workspace(state):
             {'key': 's4', 'episode': 'e1', 'number': 4, 'name': '尾声', 'seconds': 3, 'prompt': '', 'assets': [], 'status': 'planned', 'media': [{'key': 'm4', 'kind': 'image', 'number': 1, 'generation': 'g3', 'output': 0, 'adopted': True, 'status': 'ready'}]},
         ],
         'assets': [],
-        'edits': [{'key': 'ed1', 'episode': 'e1', 'name': '', 'revision': 3, 'timeline': state.get('timeline', TIMELINE)}],
+        'edits': [{'key': 'edpx', 'episode': 'e1', 'name': '方案 1', 'revision': state.get('revision', 3), 'timeline': state.get('timeline', TIMELINE)}],
         'exports': exports,
         'generations': [
             gen('g1', 'video', [out('ov1', 'video', '/api/files/clip-a.mp4', '/api/files/poster-a.jpg', 640, 360, 4)], 4),
@@ -80,12 +80,29 @@ def handle(method, path, query, body, state):
         s['reject'] = query.get('on', ['1'])[0] == '1'
         return 200, {'reject': s['reject']}
     if method == 'GET' and path == '/api/agent/projects':
-        return 200, [{'key': 'p1', 'name': '夜景短片', 'ratio': '16:9', 'resolution': '1080p', 'assets': 4, 'updatedAt': ''}, {'key': 'p2', 'name': '未命名项目'},
-                     {'key': 'px', 'name': '导出验证', 'ratio': '16:9', 'resolution': '1080p', 'assets': 0, 'updatedAt': ''}]
+        import sys
+        others = [module for module in getattr(sys.modules.get('__main__'), 'PLUGINS', []) if module.handle is not handle]
+        base = None
+        for module in others:
+            result = module.handle(method, path, query, body, state)
+            if result is not None:
+                base = result[1]
+                break
+        if base is None:
+            base = [{'key': 'p1', 'name': '夜景短片', 'ratio': '16:9', 'resolution': '1080p', 'assets': 4, 'updatedAt': ''}, {'key': 'p2', 'name': '未命名项目'}]
+        return 200, list(base) + [{'key': 'px', 'name': '导出验证', 'ratio': '16:9', 'resolution': '1080p', 'assets': 0, 'updatedAt': ''}]
+    m = re.fullmatch(r'/api/agent/edits/edpx', path)
+    if m and method in ('PUT', 'PATCH'):
+        if method == 'PUT' and isinstance(body, dict) and 'timeline' in body:
+            s['timeline'] = body['timeline']
+        s['revision'] = s.get('revision', 3) + 1
+        return 200, {'key': 'edpx', 'episode': 'e1', 'name': '方案 1', 'revision': s['revision'], 'timeline': s.get('timeline', TIMELINE), 'transcription': None}
     if method == 'GET' and path == '/api/agent/projects/px':
         return 200, workspace(s)
     if method == 'GET' and path == '/api/agent/projects/px/version':
         return 200, {'version': 5 + len(s.get('exports', [])), 'credits': 120}
+    if method == 'GET' and path == '/api/uploads':
+        return None
     if method == 'GET' and path == '/api/agent/sessions/s1/messages' and False:
         return None
     m = re.fullmatch(r'/api/agent/edits/([^/]+)/exports', path)

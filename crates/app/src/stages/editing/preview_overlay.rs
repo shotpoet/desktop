@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use image::RgbaImage;
-use shotpoet_editor::{ColorAdjust, Item, Keyframe, Keyframes, Layout, SourceInfo, SourceKind, TextAnimation, Timeline, TrackKind, Transition, TransitionKind, edge_length, layout_timeline, transform_at};
+use shotpoet_editor::{ColorAdjust, Item, Keyframe, Layout, SourceInfo, SourceKind, TextAnimation, Timeline, TrackKind, Transition, TransitionKind, edge_length, layout_timeline, transform_at};
 use shotpoet_exporter::text::{FontBook, render};
 use shotpoet_player::{Canvas, Overlay};
 

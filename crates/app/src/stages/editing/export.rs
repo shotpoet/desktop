@@ -22,40 +22,22 @@ pub enum ExportDialogEvent {
 
 impl EventEmitter<ExportDialogEvent> for ExportDialog {}
 
-/// 带遮罩的居中弹窗，铺满窗口；`width` 为弹窗宽度，`on_backdrop` 为点击遮罩的动作
+/// 居中弹窗：外壳（遮罩与居中）用 `ui::dialog::modal`，这里给出弹窗面板；`width` 为面板宽度，`on_backdrop` 为点击遮罩的动作
 pub fn modal(window: &Window, p: Palette, width: f32, radius: f32, padding: f32, content: impl IntoElement, on_backdrop: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
     let size = window.viewport_size();
-    let max_height = f32::from(size.height) - 32.0;
+    let panel = div()
+        .id("modal-popup")
+        .w(px(width.min(f32::from(size.width) - 32.0)))
+        .max_h(px(f32::from(size.height) - 32.0))
+        .overflow_y_scroll()
+        .p(px(padding))
+        .rounded(px(radius))
+        .bg(p.surface)
+        .text_color(p.primary)
+        .shadow(p.dialog())
+        .child(content);
 
-    deferred(
-        anchored().position(point(px(0.), px(0.))).snap_to_window().child(
-            div()
-                .id("modal-backdrop")
-                .w(size.width)
-                .h(size.height)
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(p.overlay_image)
-                .occlude()
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| on_backdrop(window, cx))
-                .child(
-                    div()
-                        .id("modal-popup")
-                        .w(px(width.min(f32::from(size.width) - 32.0)))
-                        .max_h(px(max_height))
-                        .overflow_y_scroll()
-                        .p(px(padding))
-                        .rounded(px(radius))
-                        .bg(p.surface)
-                        .text_color(p.primary)
-                        .shadow(p.dialog())
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(content),
-                ),
-        ),
-    )
-    .with_priority(20)
+    crate::ui::dialog::modal(window, p, panel, on_backdrop)
 }
 
 /// 分段控件：轨道 `surface_hover`，选中块 `surface` 加浅投影
@@ -386,30 +368,4 @@ impl Render for ExportDialog {
 
         modal(window, p, 420., 20., 24., body, move |_, cx| entity.update(cx, |this, cx| this.close(cx)))
     }
-}
-
-/// 短暂显示的提示：窗口底部居中的深色条，失败时为警告色
-pub fn notice(window: &Window, store: &AppStore, p: Palette) -> Option<impl IntoElement> {
-    let notice = store.export.notice.clone()?;
-    let size = window.viewport_size();
-
-    Some(
-        deferred(
-            anchored().position(point(px(0.), px(0.))).snap_to_window().child(
-                div().w(size.width).h(size.height).flex().items_end().justify_center().pb(px(32.)).child(
-                    div()
-                        .max_w(px(560.))
-                        .px(px(16.))
-                        .py(px(10.))
-                        .rounded(px(12.))
-                        .t_body()
-                        .bg(if notice.ok { p.primary } else { p.warning })
-                        .text_color(if notice.ok { p.inverse } else { p.on_image })
-                        .shadow(p.popover())
-                        .child(notice.text),
-                ),
-            ),
-        )
-        .with_priority(30),
-    )
 }

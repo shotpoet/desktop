@@ -73,23 +73,7 @@ impl EditingStage {
                 }))
         });
 
-        let version_pill = current.is_some().then(|| {
-            let store = self.store.read(cx);
-            let label = match store.editing.version.as_ref().and_then(|key| versions.iter().find(|item| &item.key == key)) {
-                Some(version) => self.version_label(version, &versions),
-                None if versions.is_empty() => t("agent.editing.noExport"),
-                None => t("agent.editing.sequence"),
-            };
-
-            pill("versions-pill", open(&menu, |menu| matches!(menu, Menu::Versions)), p)
-                .child(div().min_w_0().truncate().child(label))
-                .child(icon("chevron-down", 16, p.secondary))
-                .child(self.measure("pill:versions"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.menu = Some(Menu::Versions);
-                    cx.notify();
-                }))
-        });
+        let version_pill = current.is_some().then(|| self.version_menu.clone());
 
         // 顶栏宽度不足 768 时分享与导出只显示图标
         let narrow = self.bounds_of("body").is_some_and(|bounds| f32::from(bounds.size.width) < 768.0);
@@ -183,12 +167,6 @@ impl EditingStage {
         versions
     }
 
-    pub(super) fn version_label(&self, version: &shotpoet_editor::Export, versions: &[shotpoet_editor::Export]) -> String {
-        let key = if versions.first().is_some_and(|first| first.key == version.key) { "agent.editing.current" } else { "agent.editing.version" };
-
-        t_with(key, &[("version", version.number.to_string())])
-    }
-
     pub(super) fn finish_rename(&mut self, commit: bool, cx: &mut Context<Self>) {
         if !self.renaming {
             return;
@@ -212,7 +190,6 @@ impl EditingStage {
         let anchor = match &menu {
             Menu::Scope => "pill:scope".to_owned(),
             Menu::Cuts => "pill:cuts".to_owned(),
-            Menu::Versions => "pill:versions".to_owned(),
             Menu::Choice(choice) => choice.anchor.clone(),
         };
         let bounds = self.bounds_of(&anchor)?;
@@ -221,7 +198,6 @@ impl EditingStage {
         let (width, body) = match menu {
             Menu::Scope => (256., self.scope_menu(p, cx)),
             Menu::Cuts => (288., self.cuts_menu(p, cx)),
-            Menu::Versions => (320., self.versions_menu(p, cx)),
             Menu::Choice(choice) => (f32::from(bounds.size.width).max(120.), self.choice_menu(choice, p, cx)),
         };
 
@@ -376,55 +352,6 @@ impl EditingStage {
         rows
     }
 
-    fn versions_menu(&mut self, p: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let versions = self.versions(cx);
-        let selected = self.store.read(cx).editing.version.clone();
-        let mut rows: Vec<AnyElement> = Vec::new();
-
-        rows.push(
-            menu_row("version-sequence", selected.is_none(), p)
-                .child(div().flex_1().min_w_0().truncate().px_1().child(t("agent.editing.sequence")))
-                .when(selected.is_none(), |row| row.child(icon("check", 16, p.accent)))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.menu = None;
-                    this.store.update(cx, |store, cx| {
-                        store.editing.version = None;
-                        cx.notify();
-                    });
-                }))
-                .into_any_element(),
-        );
-
-        if !versions.is_empty() {
-            rows.push(menu_separator(p).into_any_element());
-        }
-
-        for version in &versions {
-            let key = version.key.clone();
-            let active = selected.as_ref() == Some(&key);
-            let name = if version.name.is_empty() { format!("v{}", version.number) } else { version.name.clone() };
-
-            rows.push(
-                menu_row(SharedString::from(format!("version-{key}")), active, p)
-                    .child(div().w(px(96.)).flex_none().truncate().t_caption().text_color(p.tertiary).child(self.version_label(version, &versions)))
-                    .child(div().flex_1().min_w_0().truncate().px_1().child(name))
-                    .when(active, |row| row.child(icon("check", 16, p.accent)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.menu = None;
-                        let key = key.clone();
-                        this.store.update(cx, |store, cx| {
-                            store.editing.playing = false;
-                            store.editing.version = Some(key);
-                            cx.notify();
-                        });
-                    }))
-                    .into_any_element(),
-            );
-        }
-
-        rows
-    }
-
     fn choice_menu(&mut self, choice: Choice, p: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         choice
             .options
@@ -480,13 +407,14 @@ impl EditingStage {
             .into_any_element()
     }
 
-    /// 确认框：宽 420，居中，遮罩 `overlay-image`
-    pub(super) fn render_dialog(&mut self, p: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let dialog = self.dialog?;
+    /// 打开待显示的确认框：统一用 `ui::dialog::confirm`
+    pub(super) fn show_confirm(&mut self, cx: &mut Context<Self>) {
+        let Some(dialog) = self.dialog.take() else { return };
         let store = self.store.read(cx);
         let edit: Option<Edit> = store.current_edit();
         let layout_duration = self.snapshot(cx).1.duration;
         let quote = store.editing.quote.clone();
+        let entity = self.store.clone();
 
         let (title, text, ok, danger) = match dialog {
             Dialog::DeleteCut => (t("agent.editing.deleteCutTitle"), t_with("agent.editing.deleteCutText", &[("name", edit.map(|edit| edit.name).unwrap_or_default())]), t("agent.editing.deleteCut"), true),
@@ -502,115 +430,18 @@ impl EditingStage {
             }
         };
 
-        let confirm = div()
-            .id("dialog-ok")
-            .h_flex()
-            .h(px(36.))
-            .px_4()
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .t_body_strong()
-            .text_color(p.inverse)
-            .bg(if danger { p.warning } else { p.primary })
-            .cursor_pointer()
-            .child(ok)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.dialog = None;
-
-                match dialog {
-                    Dialog::DeleteCut => this.store.update(cx, |store, cx| store.delete_cut(cx)),
-                    Dialog::Transcribe => this.store.update(cx, |store, cx| store.transcribe(cx)),
-                }
-
-                cx.notify();
-            }));
-
-        let cancel = div()
-            .id("dialog-cancel")
-            .h_flex()
-            .h(px(36.))
-            .px_4()
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .bg(p.surface)
-            .t_body()
-            .text_color(p.primary)
-            .shadow(vec![inset_ring(p.border)])
-            .cursor_pointer()
-            .child(t("common.cancel"))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.dialog = None;
-                cx.notify();
-            }));
-
-        Some(
-            deferred(
-                div()
-                    .id("dialog-scrim")
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(p.overlay_image)
-                    .occlude()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.dialog = None;
-                            cx.notify();
-                        }),
-                    )
-                    .child(
-                        div()
-                            .id("dialog-panel")
-                            .v_flex()
-                            .w(px(420.))
-                            .max_w_full()
-                            .p(px(32.))
-                            .rounded(px(20.))
-                            .bg(p.surface)
-                            .shadow(p.dialog())
-                            .text_color(p.primary)
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .child(div().t_title().child(title))
-                            .child(div().mt_3().t_body().text_color(p.secondary).child(text))
-                            .child(div().mt_8().h_flex().justify_end().gap_2().child(cancel).child(confirm)),
-                    ),
-            )
-            .with_priority(20)
-            .into_any_element(),
-        )
-    }
-
-    /// 提示条：底部居中
-    pub(super) fn render_notice(&mut self, p: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let notice = self.store.read(cx).editing.notice.clone()?;
-
-        Some(
-            deferred(
-                div().absolute().bottom(px(24.)).left_0().right_0().flex().justify_center().child(
-                    div()
-                        .h_flex()
-                        .max_w(px(480.))
-                        .gap_2()
-                        .px_4()
-                        .py(px(10.))
-                        .items_center()
-                        .rounded_full()
-                        .bg(p.primary)
-                        .text_color(p.inverse)
-                        .t_body()
-                        .when(!notice.ok, |toast| toast.child(icon("info", 16, p.inverse)))
-                        .child(notice.text),
-                ),
-            )
-            .with_priority(30)
-            .into_any_element(),
-        )
+        crate::ui::dialog::confirm(
+            cx,
+            crate::ui::dialog::Confirm {
+                title: title.into(),
+                text: text.into(),
+                ok: ok.into(),
+                danger,
+                on_ok: Rc::new(move |_, cx| match dialog {
+                    Dialog::DeleteCut => entity.update(cx, |store, cx| store.delete_cut(cx)),
+                    Dialog::Transcribe => entity.update(cx, |store, cx| store.transcribe(cx)),
+                }),
+            },
+        );
     }
 }
