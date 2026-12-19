@@ -8,6 +8,7 @@ use gpui_kit::*;
 use shotpoet_core::agent::{Episode, ProjectPatch, SegmentQuote, Shot};
 use shotpoet_core::api::models::Model;
 
+use crate::ui::model_icon::model_icon;
 use super::kit::{MenuRow, Tip, credit_button, dropdown, menu_group, menu_separator, popup_box};
 use super::logic::*;
 use super::{MenuId, StoryboardStage};
@@ -18,11 +19,6 @@ use crate::ui::icon;
 /// 卡头与面板上的下拉胶囊：无底色，悬停与展开时 `alpha1` 底
 pub fn pill(id: impl Into<ElementId>, open: bool, p: Palette) -> Stateful<Div> {
     div().id(id).h_flex().flex_none().items_center().rounded_full().t_body().cursor_pointer().text_color(p.primary).when(open, |el| el.bg(p.alpha1)).hover(|el| el.bg(p.alpha1))
-}
-
-/// 模型图标：没有厂商图标时为通用的视频图标
-pub fn model_icon(_model: &Model, p: Palette) -> impl IntoElement {
-    icon("type-video", 20, p.primary)
 }
 
 impl StoryboardStage {
@@ -49,6 +45,7 @@ impl StoryboardStage {
         let index = VideoIndex::build(&store.messages);
         let credits = board.member_left.map_or(board.credits, |left| left.min(board.credits));
         let syncing = store.storyboard.syncing;
+        let images = store.images.clone();
         let scope = if episodes.iter().any(|episode| episode.key == self.scope) { self.scope.clone() } else { "all".to_owned() };
         let auto = is_auto_model(&project.video_model);
         let model = if auto { None } else { models.iter().find(|item| item.id == project.video_model) };
@@ -141,7 +138,7 @@ impl StoryboardStage {
                     .gap(px(6.))
                     .when(self.menu != Some(MenuId::Model), |el| el.tip(t("agent.storyboard.model"), p))
                     .child(match model {
-                        Some(model) => model_icon(model, p).into_any_element(),
+                        Some(model) => model_icon(model, &images, p).into_any_element(),
                         None => icon("sliders", 20, p.primary).into_any_element(),
                     })
                     .child(div().max_w(px(160.)).truncate().child(model.map_or_else(|| t("agent.storyboard.auto"), |model| model.name.clone())))
@@ -157,7 +154,7 @@ impl StoryboardStage {
                 for item in segment_models(models) {
                     rows.push(
                         MenuRow::new(SharedString::from(format!("model-{}", item.id)), item.name.clone())
-                            .leading(model_icon(item, p))
+                            .leading(model_icon(item, &images, p))
                             .checked(current == item.id)
                             .on_select(self.model_choice(item.id.clone(), cx))
                             .render(p)

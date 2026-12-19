@@ -8,7 +8,8 @@ use shotpoet_core::api::models::Model;
 use shotpoet_player::Source;
 
 use super::block::{BlockMenu, SegmentBlock};
-use super::header::{model_icon, pill};
+use super::header::pill;
+use crate::ui::model_icon::model_icon;
 use super::kit::{MenuRow, Tip, blob, credit_button, dropdown, menu_group, menu_separator, popup_box, progress_ring};
 use super::logic::*;
 use super::player::ShotPlayer;
@@ -389,7 +390,7 @@ impl SegmentBlock {
                 .gap(px(12.))
                 .min_w_0()
                 .child(div().h_flex().min_w_0().items_center().gap(px(6.)).t_body().text_color(p.primary).opacity(0.45).child(match model {
-                    Some(model) => model_icon(model, p).into_any_element(),
+                    Some(model) => model_icon(model, &images, p).into_any_element(),
                     None => icon("sliders", 20, p.primary).into_any_element(),
                 }).child(div().truncate().child(model_name.clone())))
                 .child(div().h_flex().flex_none().items_center().gap(px(6.)).t_body().text_color(p.primary).opacity(0.45).child(icon("sliders", 20, p.primary)).child(format!("{} · {}", ratio, resolution)))
@@ -406,7 +407,7 @@ impl SegmentBlock {
 
                     rows.push(
                         MenuRow::new(SharedString::from(format!("seg-model-{}", item.id)), item.name.clone())
-                            .leading(model_icon(item, p))
+                            .leading(model_icon(item, &images, p))
                             .checked(model_id == item.id)
                             .disabled(!supported.contains(&ratio))
                             .on_select(self.shot_model_choice(item.id.clone(), resolution.clone(), cx))
@@ -457,7 +458,7 @@ impl SegmentBlock {
                                 .pr(px(10.))
                                 .when(!model_menu_open, |el| el.tip(t("agent.storyboard.model"), p))
                                 .child(match model {
-                                    Some(model) => model_icon(model, p).into_any_element(),
+                                    Some(model) => model_icon(model, &images, p).into_any_element(),
                                     None => icon("sliders", 20, p.primary).into_any_element(),
                                 })
                                 .child(div().truncate().child(model_name.clone()))

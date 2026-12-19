@@ -269,7 +269,10 @@ impl StoryboardStage {
 
                             cx.new(|_| DragGhost { item: ghost, palette: p })
                         })
-                        .on_click(cx.listener(move |this, _, _, cx| this.jump(&key, true, cx))),
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            window.focus(&this.strip_focus, cx);
+                            this.jump(&key, true, cx)
+                        })),
                 )
                 .child(div().absolute().inset_0().rounded(px(6.)).opacity(if selected { 1. } else { 0. }).shadow(vec![
                     BoxShadow { color: p.surface.into(), offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(2.), inset: true },
@@ -337,6 +340,9 @@ impl StoryboardStage {
         let total = keys.len();
 
         div()
+            .id("seg-strip-frame")
+            .track_focus(&self.strip_focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.strip_key(event.keystroke.key.as_str(), cx)))
             .w_full()
             .px(px(16.))
             .py(px(16.))

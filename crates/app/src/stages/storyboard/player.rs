@@ -409,14 +409,7 @@ impl Render for ShotPlayer {
                             .when(self.volume_open, |el| {
                                 el.child(
                                     div().absolute().right_0().bottom(px(32.)).w(px(144.)).pb(px(8.)).child(
-                                        div()
-                                            .v_flex()
-                                            .p(px(8.))
-                                            .rounded(px(12.))
-                                            .bg(p.surface)
-                                            .shadow(p.popover())
-                                            .child(div().h_flex().justify_between().t_caption().text_color(p.secondary).child(t("agent.shot.volume")).child(format!("{}%", (volume_value * 100.).round() as i32)))
-                                            .child(self.volume_slider(volume_value, cx)),
+                                        div().p(px(4.)).rounded(px(12.)).bg(p.surface).shadow(p.popover()).child(self.volume_slider(volume_value, cx)),
                                     ),
                                 )
                             }),
@@ -436,41 +429,57 @@ impl Render for ShotPlayer {
 }
 
 impl ShotPlayer {
-    /// 音量滑块：0 到 100，步长 5
+    /// 音量滑块（旧界面的 `Slider`）：轨道高 40、圆角 12、`surface.hover` 底，填充段 `surface` 最小宽 28，右端是 12 宽的把手，数值在填充段左侧；放不下时移到把手右侧
     fn volume_slider(&self, value: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.theme();
-        let track = Rc::new(std::cell::Cell::new((px(0.), px(1.))));
+        let track = Rc::new(std::cell::Cell::new(Bounds::<Pixels>::default()));
         let capture = track.clone();
-        let read = move |x: Pixels, track: &std::cell::Cell<(Pixels, Pixels)>| -> f32 {
-            let (origin, width) = track.get();
+        let width = f32::from(track.get().size.width).max(128.);
+        let travel = width - 32.;
+        let thumb_left = 18. + travel * value;
+        let text = format!("{}%", (value * 100.).round() as i32);
+        let outside = 8. + text.chars().count() as f32 * 7. + 4. > thumb_left;
+        let pick = move |x: Pixels, track: &std::cell::Cell<Bounds<Pixels>>| -> f32 {
+            let bounds = track.get();
+            let travel = f32::from(bounds.size.width) - 32.;
 
-            (((f32::from(x - origin) / f32::from(width).max(1.)).clamp(0., 1.) * 20.).round()) / 20.
+            if travel <= 0. {
+                return 0.;
+            }
+
+            (((f32::from(x - bounds.origin.x) - 24.) / travel).clamp(0., 1.) * 20.).round() / 20.
         };
 
         div()
             .id("volume-slider")
             .relative()
-            .h(px(20.))
-            .flex()
-            .items_center()
-            .cursor_pointer()
-            .child(canvas(move |bounds, _, _| capture.set((bounds.origin.x, bounds.size.width)), |_, _, _, _| {}).absolute().size_full())
-            .child(div().relative().w_full().h(px(4.)).rounded_full().bg(p.alpha2).child(div().absolute().left_0().top_0().h_full().rounded_full().bg(p.primary).w(relative(value))))
-            .child(div().absolute().top(px(2.)).left(relative(value)).ml(px(-8.)).w(px(16.)).h(px(16.)).rounded_full().bg(p.primary))
+            .w_full()
+            .h(px(40.))
+            .p(px(2.))
+            .rounded(px(12.))
+            .bg(p.surface_hover)
+            .cursor(CursorStyle::ResizeLeftRight)
+            .child(canvas(move |bounds, _, _| capture.set(bounds), |_, _, _, _| {}).absolute().size_full())
+            .child(div().h(px(36.)).w(px(width - 4. - (width - 4. - 28.) * (1. - value))).rounded(px(10.)).bg(p.surface))
+            .child(div().absolute().top(px(2.)).left(px(thumb_left)).w(px(12.)).h(px(36.)).rounded_full().bg(p.surface).border_1().border_color(p.border).shadow(p.thumb()))
+            .child(div().absolute().top(px(10.)).left(px(if outside { thumb_left + 20. } else { 8. })).t_body().text_color(p.primary).whitespace_nowrap().child(text))
             .on_mouse_down(MouseButton::Left, {
                 let track = track.clone();
-                let read = read.clone();
 
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    this.set_volume(read(event.position.x, &track));
+                    this.set_volume(pick(event.position.x, &track));
                     cx.notify();
                 })
             })
-            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-                if event.dragging() {
-                    this.set_volume(read(event.position.x, &track));
-                    cx.notify();
-                }
-            }))
+            .on_mouse_move({
+                let track = track.clone();
+
+                cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                    if event.dragging() {
+                        this.set_volume(pick(event.position.x, &track));
+                        cx.notify();
+                    }
+                })
+            })
     }
 }

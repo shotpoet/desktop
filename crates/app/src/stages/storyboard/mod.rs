@@ -112,6 +112,8 @@ pub struct StoryboardStage {
     pending_jump: Option<String>,
     focus: Option<String>,
     focus_handle: FocusHandle,
+    /// 段落缩略图条：有焦点时左右键、Home、End 切换段落
+    pub(super) strip_focus: FocusHandle,
     /// 定位到的段落的高亮：段落标识与开始时间
     flash: Option<(String, Instant)>,
 }
@@ -151,6 +153,7 @@ impl StoryboardStage {
             pending_jump: None,
             focus: None,
             focus_handle: cx.focus_handle(),
+            strip_focus: cx.focus_handle(),
             flash: None,
         }
     }
@@ -245,6 +248,61 @@ impl StoryboardStage {
             });
         })
         .detach();
+    }
+
+    /// 键盘切换段落：左右键选相邻的，Home 与 End 选两端的
+    pub(super) fn strip_key(&mut self, key: &str, cx: &mut Context<Self>) {
+        let (episode, keys) = {
+            let store = self.store.read(cx);
+            let Some(board) = store.board.as_ref() else { return };
+            let mut episodes = board.episodes.clone();
+
+            episodes.sort_by_key(|episode| episode.number);
+
+            let episode = self.current_episode(&episodes);
+            let mut shots: Vec<&shotpoet_core::agent::Shot> = board.shots.iter().filter(|shot| shot.episode == episode).collect();
+
+            shots.sort_by_key(|shot| shot.number);
+
+            (episode, shots.iter().map(|shot| shot.key.clone()).collect::<Vec<String>>())
+        };
+
+        if keys.is_empty() {
+            return;
+        }
+
+        let current = self.picks.get(&episode).and_then(|picked| keys.iter().position(|key| key == picked)).unwrap_or(0);
+        let target = match key {
+            "left" => current.saturating_sub(1),
+            "right" => (current + 1).min(keys.len() - 1),
+            "home" => 0,
+            "end" => keys.len() - 1,
+            _ => return,
+        };
+
+        if target != current {
+            let key = keys[target].clone();
+
+            self.jump(&key, true, cx);
+            self.reveal_thumb(target);
+        }
+    }
+
+    /// 把选中的缩略图滚进条带的可见范围（两端各留 40 给渐隐）
+    pub(super) fn reveal_thumb(&mut self, index: usize) {
+        let pitch = 72.;
+        let left = index as f32 * pitch - 40.;
+        let right = index as f32 * pitch + 64. + 40.;
+        let width = f32::from(self.seg_scroll.bounds().size.width);
+        let offset = self.seg_scroll.offset();
+        let scrolled = -f32::from(offset.x);
+        let max = f32::from(self.seg_scroll.max_offset().x);
+
+        if left < scrolled {
+            self.seg_scroll.set_offset(point(px(-left.max(0.)), offset.y));
+        } else if right > scrolled + width {
+            self.seg_scroll.set_offset(point(px(-(right - width).min(max.max(0.))), offset.y));
+        }
     }
 
     /// 选中的缩略图跟随可见的段落：顶边越过缩略图条下沿（留 24）的最后一个段落，滚到底时为最后一个
@@ -548,6 +606,9 @@ impl Render for StoryboardStage {
                 cx.notify();
             }
         }
+
+        let (dark, ink) = (p.dark, p.primary);
+        self.store.update(cx, |store, cx| store.ensure_model_icons(dark, ink, cx));
 
         let (episodes, current, shots, loaded) = {
             let store = self.store.read(cx);

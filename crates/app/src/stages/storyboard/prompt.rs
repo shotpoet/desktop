@@ -86,6 +86,161 @@ pub fn serialize_prompt(content: &InputContent) -> String {
     out
 }
 
+/// 资产引用的胶囊：16 的缩略图（圆角 4、1px `background` 描边）与 `accent` 8% 底的资产名；资产已删除时为 `text.tertiary` 的说明
+type ChipAsset = (String, String, String, Option<ImageSource>);
+
+fn chip(found: Option<&ChipAsset>, label: SharedString, selected: bool, height: Pixels, p: Palette) -> AnyElement {
+    div()
+        .h(height)
+        .mx(px(2.))
+        .h_flex()
+        .items_center()
+        .gap(px(2.))
+        .child(match found {
+            Some((_, _, kind, image)) => div().w(px(16.)).h(px(16.)).flex_none().flex().items_center().justify_center().rounded(px(4.)).overflow_hidden().bg(p.surface_hover).border_1().border_color(p.background).map(|el| match image {
+                Some(source) => el.child(img(source.clone()).size_full().object_fit(ObjectFit::Cover)),
+                None => el.child(icon(asset_kind_icon(kind), 12, p.tertiary)),
+            }),
+            None => div().w(px(16.)).h(px(16.)).flex_none().flex().items_center().justify_center().rounded(px(4.)).bg(p.surface_hover).child(icon("image-sparkle", 12, p.tertiary)),
+        })
+        .child(
+            div()
+                .h(px(16.))
+                .px(px(4.))
+                .flex()
+                .items_center()
+                .rounded(px(8.))
+                .t_caption()
+                .whitespace_nowrap()
+                .when(found.is_some(), |el| el.bg(alpha(p.accent, 0.08)).text_color(p.accent))
+                .when(found.is_none(), |el| el.bg(p.alpha1).text_color(p.tertiary))
+                .when(selected, |el| el.border_1().border_color(p.accent))
+                .child(label),
+        )
+        .into_any_element()
+}
+
+/// 小标题：以 `# ` 开头的行，或不超过 40 个字符、以冒号结尾的行
+fn is_heading(line: &str) -> bool {
+    let text = line.trim();
+
+    text.starts_with("# ") || (text.chars().count() > 1 && text.chars().count() <= 40 && (text.ends_with(':') || text.ends_with('：')))
+}
+
+/// 风格小节的小标题：去掉开头的 `#` 与结尾的冒号后按小写比较
+fn is_style_heading(line: &str) -> bool {
+    let text = line.trim().trim_start_matches('#').trim().trim_end_matches([':', '：']).trim().to_lowercase();
+
+    ["style", "visual style", "estilo", "estilo visual", "风格", "風格", "画风", "畫風", "スタイル"].contains(&text.as_str())
+}
+
+/// 一行文字拆成可换行的单位：连续的英文字母数字为一个，其余逐字；引号中的台词标为 `true`
+fn text_units(text: &str) -> Vec<(String, bool)> {
+    let mut units = Vec::new();
+    let mut quoted = false;
+    let mut word = String::new();
+
+    let flush = |word: &mut String, units: &mut Vec<(String, bool)>, quoted: bool| {
+        if !word.is_empty() {
+            units.push((std::mem::take(word), quoted));
+        }
+    };
+
+    for ch in text.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '\'' || ch == '-' {
+            word.push(ch);
+            continue;
+        }
+
+        flush(&mut word, &mut units, quoted);
+
+        match ch {
+            '"' | '\u{201c}' | '\u{201d}' => {
+                let open = ch == '"' && !quoted || ch == '\u{201c}';
+
+                if open {
+                    quoted = true;
+                }
+
+                units.push((ch.to_string(), true));
+
+                if !open {
+                    quoted = false;
+                }
+            }
+            _ => units.push((ch.to_string(), quoted)),
+        }
+    }
+
+    flush(&mut word, &mut units, quoted);
+
+    units
+}
+
+/// 放大编辑弹窗的文档式显示：小标题 16/24 粗体，上方 24（第一行除外）、下方 8；空行保留 20 的行高，小标题之后的空行收为 8；
+/// 引号中的台词为粗斜体；风格小节连同小标题整节为次要文字色；资产引用为胶囊
+fn doc_view(prompt: &str, table: &[ChipAsset], placeholder: String, p: Palette) -> AnyElement {
+    let lines: Vec<&str> = prompt.split('\n').collect();
+
+    if prompt.is_empty() {
+        return div().t_body().text_color(p.disabled).child(placeholder).into_any_element();
+    }
+
+    let mut muted = false;
+    let mut out: Vec<AnyElement> = Vec::new();
+
+    for (index, line) in lines.iter().enumerate() {
+        let previous = index.checked_sub(1).map(|before| lines[before]);
+        let heading = is_heading(line);
+
+        if line.is_empty() {
+            out.push(div().h(px(if previous.is_some_and(is_heading) { 8. } else { 20. })).into_any_element());
+            continue;
+        }
+
+        if heading {
+            muted = is_style_heading(line);
+
+            let first = lines[..index].iter().all(|item| item.is_empty());
+            let top = if first {
+                0.
+            } else if previous.is_some_and(|item| !item.is_empty()) {
+                24.
+            } else if index >= 2 && is_heading(lines[index - 2]) {
+                16.
+            } else {
+                4.
+            };
+            let bottom = if lines.get(index + 1).is_some_and(|next| !next.is_empty()) { 8. } else { 0. };
+
+            out.push(div().mt(px(top)).mb(px(bottom)).t_heading().font_weight(FontWeight::BOLD).text_color(if muted { p.secondary } else { p.primary }).child(line.trim().to_owned()).into_any_element());
+            continue;
+        }
+
+        let mut pieces: Vec<AnyElement> = Vec::new();
+
+        for part in parse_prompt(line) {
+            match part {
+                Part::Asset(key) => {
+                    let found = table.iter().find(|(item, _, _, _)| *item == key);
+                    let label = found.map_or_else(|| t("agent.storyboard.removedAsset"), |(_, name, _, _)| name.clone());
+
+                    pieces.push(chip(found, label.into(), false, px(20.), p));
+                }
+                Part::Text(text) => {
+                    for (unit, quoted) in text_units(&text) {
+                        pieces.push(div().flex_none().whitespace_nowrap().when(quoted, |el| el.font_weight(FontWeight::SEMIBOLD).italic()).child(unit).into_any_element());
+                    }
+                }
+            }
+        }
+
+        out.push(div().w_full().flex().flex_wrap().items_start().t_body().text_color(if muted { p.secondary } else { p.primary }).children(pieces).into_any_element());
+    }
+
+    div().v_flex().w_full().children(out).into_any_element()
+}
+
 /// 给包着编辑器的元素挂上 `@` 选择的按键接管
 fn mention_keys(element: Stateful<Div>, cx: &mut Context<SegmentBlock>) -> Stateful<Div> {
     use gpui_kit::component::input::{Enter, Escape, IndentInline, MoveDown, MoveUp};
@@ -483,36 +638,8 @@ impl SegmentBlock {
         move |context, _, _| {
             let id = context.token().id().to_string();
             let found = table.iter().find(|(key, _, _, _)| *key == id);
-            let selected = context.is_selected();
 
-            div()
-                .h(context.line_height())
-                .mx(px(2.))
-                .h_flex()
-                .items_center()
-                .gap(px(2.))
-                .child(match found {
-                    Some((_, _, kind, image)) => div().w(px(16.)).h(px(16.)).flex_none().flex().items_center().justify_center().rounded(px(4.)).overflow_hidden().bg(p.surface_hover).border_1().border_color(p.background).map(|el| match image {
-                        Some(source) => el.child(img(source.clone()).size_full().object_fit(ObjectFit::Cover)),
-                        None => el.child(icon(asset_kind_icon(kind), 12, p.tertiary)),
-                    }),
-                    None => div().w(px(16.)).h(px(16.)).flex_none().flex().items_center().justify_center().rounded(px(4.)).bg(p.surface_hover).child(icon("image-sparkle", 12, p.tertiary)),
-                })
-                .child(
-                    div()
-                        .h(px(16.))
-                        .px(px(4.))
-                        .flex()
-                        .items_center()
-                        .rounded(px(8.))
-                        .t_caption()
-                        .whitespace_nowrap()
-                        .when(found.is_some(), |el| el.bg(alpha(p.accent, 0.08)).text_color(p.accent))
-                        .when(found.is_none(), |el| el.bg(p.alpha1).text_color(p.tertiary))
-                        .when(selected, |el| el.border_1().border_color(p.accent))
-                        .child(context.token().label().clone()),
-                )
-                .into_any_element()
+            chip(found, context.token().label().clone(), context.is_selected(), context.line_height(), p)
         }
     }
 
@@ -603,6 +730,17 @@ impl SegmentBlock {
             (board.assets.clone(), store.images.clone(), slim_assets(board))
         };
         let chip = Self::asset_chip(&assets, &images, &board, p);
+        let doc_table: Vec<ChipAsset> = assets
+            .iter()
+            .map(|asset| {
+                let image = board.asset_image(asset).and_then(|path| images.get(path)).and_then(|thumb| match thumb {
+                    Thumb::Ready(image) => Some(ImageSource::Image(image)),
+                    _ => None,
+                });
+
+                (asset.key.clone(), asset.name.clone(), asset.kind.clone(), image)
+            })
+            .collect();
         let size = window.viewport_size();
         let width = (f32::from(size.width) - 32.).min(800.);
         let height = (f32::from(size.height) - 32.).min(600.);
@@ -614,7 +752,6 @@ impl SegmentBlock {
                 let _ = this.update(cx, |this, cx| this.close_enlarged(cx));
             }
         };
-        let readonly = !editing;
 
         let dialog = div()
             .v_flex()
@@ -673,7 +810,11 @@ impl SegmentBlock {
                             cx.notify();
                         }
                     }))
-                    .child(Textarea::new(&self.prompt.dialog).appearance(false).bordered(false).p(px(0.)).readonly(readonly).h(px(height - 60. - 40. - 28. - 32. - 24. - 97.)).token(chip)),
+                    .child(if editing {
+                        div().ml(px(-10.)).mt(px(-10.)).child(Textarea::new(&self.prompt.dialog).appearance(false).bordered(false).p(px(0.)).h(px(height - 60. - 40. - 28. - 32. - 24. - 97. + 10.)).token(chip)).into_any_element()
+                    } else {
+                        div().id("doc-scroll").h(px(height - 60. - 40. - 28. - 32. - 24. - 97.)).overflow_y_scroll().child(doc_view(&shot.prompt, &doc_table, t("agent.storyboard.promptPlaceholder"), p)).into_any_element()
+                    }),
             )
             .child(counter(self.prompt.count, p))
             .child(self.reference_subject(shot, &assets, &images, &board, p, cx))

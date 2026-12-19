@@ -4,6 +4,7 @@
 pub mod avatar;
 pub mod dialog;
 pub mod menu;
+pub mod model_icon;
 pub mod segmented;
 pub mod slider;
 pub mod spinner;
