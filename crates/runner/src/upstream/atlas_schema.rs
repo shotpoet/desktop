@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, sync::LazyLock};
 
 use regex::Regex;
-use serde_json::{Map, Number, Value};
+use serde_json::{Map, Value};
 
 use super::{
     AtlasBilling, Capabilities, Error, ImageRequest, InputField, ModelSpec, Result, VideoRequest,
@@ -962,12 +962,6 @@ impl ModelSpec {
 
         (area > lower && (upper == 0.0 || area <= upper)).then_some((width, height))
     }
-}
-
-/// 把整数写成 JSON 数字的便捷函数
-#[allow(dead_code)]
-fn number(value: i64) -> Value {
-    Value::Number(Number::from(value))
 }
 
 #[cfg(test)]

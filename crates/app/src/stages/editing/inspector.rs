@@ -6,8 +6,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use shotpoet_editor::{
     ColorField, CropSide, Item, KeyframeProp, Layout, SourceKind, TEXT_COLORS, TEXT_MOTIONS, TEXT_OUT_MOTIONS, TRANSITION_KINDS,
-    TextAnimation, TextStyle, Timeline, Track, TrackKind, Transform, Transition, TransitionKind, edge_transition_kinds, find_item,
-    has_keyframes, keyframe_at, overlay_transition_kinds, remove_keyframe, set_keyframe, set_value, value_at,
+    TextAnimation, TextStyle, Timeline, TrackKind, Transform, Transition, TransitionKind, edge_transition_kinds, find_item, has_keyframes,
+    keyframe_at, overlay_transition_kinds, remove_keyframe, set_keyframe, set_value, value_at,
 };
 
 use super::EditingStage;
@@ -1600,6 +1600,3 @@ fn diamond_outline(color: Rgba, background: Rgba, filled: bool) -> impl IntoElem
 
     if filled { diamond(color, color, 7.).into_any_element() } else { diamond(background, color, 6.).into_any_element() }
 }
-
-#[allow(dead_code)]
-fn unused(_: &Track) {}

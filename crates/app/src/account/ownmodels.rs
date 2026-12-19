@@ -9,7 +9,7 @@ use shotpoet_core::api::channels::{KeyState, OwnModel, OwnModelInput, OwnModelSp
 use super::channels::key_label;
 use super::mcp::form_card;
 use super::parts::*;
-use crate::i18n::{t, translate_server};
+use crate::i18n::t;
 use crate::store::{AppStore, Load};
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::menu::{Entry, Item, MenuEvent, MenuView};
@@ -937,11 +937,6 @@ impl Render for OwnModelsSection {
 
         div().child(section).children(overlay)
     }
-}
-
-#[allow(dead_code)]
-fn unused(_: &str) -> String {
-    translate_server("")
 }
 
 #[cfg(test)]

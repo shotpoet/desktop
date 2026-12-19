@@ -558,8 +558,8 @@ impl AppStore {
         );
     }
 
+    /// 把段落发送到项目关联的画布项目，没有关联时由站点新建；界面尚未接入
     #[allow(dead_code)]
-    /// 把段落发送到项目关联的画布项目，没有关联时由站点新建
     pub fn send_to_canvas(
         &mut self,
         shots: Vec<String>,
@@ -718,7 +718,6 @@ impl AppStore {
 }
 
 impl AppStore {
-    #[allow(dead_code)]
     /// 请求把故事板定位到某个段落：切到它所在的集、选中它并滚到可见位置，详情块短暂高亮
     pub fn focus_shot(&mut self, key: &str, cx: &mut Context<Self>) {
         self.storyboard.focus_id += 1;

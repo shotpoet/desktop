@@ -11,7 +11,7 @@ use shotpoet_core::api::account::Device;
 use super::parts::*;
 use crate::i18n::{t, t_with};
 use crate::store::{AppStore, Load};
-use crate::theme::{Palette, ThemeExt, Typography};
+use crate::theme::{ThemeExt, Typography};
 use crate::ui::avatar::{Tone, avatar};
 use crate::ui::popup::{Align, BoundsCell, CellMap, Place, Side, popup};
 use crate::ui::{account_name, button, dialog, field, icon, switch};
@@ -430,6 +430,3 @@ impl Render for ProfilePanel {
         panel("profile-panel").child(info).child(connections).child(emails).child(devices_section).children(overlay)
     }
 }
-
-#[allow(dead_code)]
-fn unused(_: Palette) {}

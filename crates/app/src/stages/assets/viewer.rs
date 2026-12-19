@@ -4,7 +4,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::AssetsStage;
-use super::kit::{ring, shadow_dialog};
+use super::kit::shadow_dialog;
 use crate::images::Thumb;
 use crate::theme::{Palette, Typography};
 use crate::ui::icon;
@@ -118,9 +118,4 @@ impl AssetsStage {
             )
             .into_any_element()
     }
-}
-
-#[allow(dead_code)]
-fn unused(p: Palette) -> Vec<BoxShadow> {
-    ring(p)
 }
