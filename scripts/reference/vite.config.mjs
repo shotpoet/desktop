@@ -31,5 +31,5 @@ export default {
   root,
   plugins: [react(), tailwindcss(), { name: 'bridge-stub', transformIndexHtml: (html) => html.replace('<head>', '<head>' + stub) }],
   clearScreen: false,
-  server: { port: 2904, strictPort: true, host: '127.0.0.1', proxy: { '/api': { target: process.env.SHOTPOET_BACKEND, changeOrigin: false } } },
+  server: { port: Number(process.env.REFERENCE_PORT || 2904), strictPort: true, host: '127.0.0.1', proxy: { '/api': { target: process.env.SHOTPOET_BACKEND, changeOrigin: false } } },
 }
