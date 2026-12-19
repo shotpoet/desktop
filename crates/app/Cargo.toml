@@ -20,3 +20,9 @@ anyhow = '1'
 shotpoet-editor = { path = '../editor' }
 shotpoet-local = { path = '../local' }
 shotpoet-runner = { path = '../runner' }
+shotpoet-player = { path = '../player' }
+shotpoet-exporter = { path = '../exporter' }
+image = { version = '0.25', default-features = false }
+smallvec = '1'
+reqwest = { version = '0.12', default-features = false }
+tokio = { version = '1', features = ['rt-multi-thread', 'time'] }

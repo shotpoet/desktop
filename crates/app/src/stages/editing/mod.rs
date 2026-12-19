@@ -7,7 +7,11 @@ use shotpoet_core::agent::Workspace as Board;
 use shotpoet_editor::{Edit, Item, Track, TrackKind, layout_timeline};
 
 use crate::stages::{Stage, card, empty};
-use crate::store::AppStore;
+
+pub mod preview;
+mod preview_overlay;
+use crate::store::{AppStore, edit_format};
+use preview::PreviewView;
 
 /// 时间轴的缩放：每秒占的像素
 const PIXELS_PER_SECOND: f32 = 28.;
@@ -76,6 +80,10 @@ impl EditingStage {
 
         let selected = self.edit.clone().filter(|key| board.edits.iter().any(|edit| &edit.key == key)).unwrap_or_else(|| board.edits[0].key.clone());
         let edit = board.edits.iter().find(|edit| edit.key == selected).expect("selected edit exists");
+
+        let format = edit_format(board, &edit.episode);
+
+        self.preview.update(cx, |preview, cx| preview.set_timeline(&edit.timeline, format.ratio, &format.resolution, cx));
 
         let plans = board.edits.iter().map(|plan| {
             let key = plan.key.clone();
@@ -167,6 +175,7 @@ impl EditingStage {
             .v_flex()
             .gap_4()
             .child(div().h_flex().flex_wrap().gap_2().children(plans))
+            .child(div().h(px(380.)).flex_none().child(self.preview.clone()))
             .child(div().text_sm().opacity(0.6).child(format!("总时长 {}", clock(layout.duration))))
             .child(
                 div()
@@ -185,13 +194,16 @@ impl EditingStage {
 pub struct EditingStage {
     store: Entity<AppStore>,
     edit: Option<String>,
+    preview: Entity<PreviewView>,
 }
 
 impl EditingStage {
     pub fn new(store: Entity<AppStore>, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
 
-        Self { store, edit: None }
+        let preview = cx.new(|cx| PreviewView::new(store.clone(), cx));
+
+        Self { store, edit: None, preview }
     }
 }
 

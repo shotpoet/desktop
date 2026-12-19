@@ -11,10 +11,13 @@ use shotpoet_runner::runner::Runner;
 
 use crate::images::{self, Images};
 
+pub use export::*;
+
 mod account;
 mod assets;
 mod chat;
 mod editing;
+mod export;
 mod script;
 mod start;
 mod storyboard;
@@ -46,6 +49,7 @@ pub struct AppStore {
     pub local: Option<Arc<Local>>,
     pub root: Option<std::path::PathBuf>,
     pub tasks: TaskStatus,
+    pub export: ExportHub,
     /// 切换项目或对话时加一，丢弃之前发出的请求结果
     epoch: u64,
     pub follow: bool,
@@ -76,6 +80,7 @@ impl AppStore {
             local: None,
             root: None,
             tasks: TaskStatus::default(),
+            export: ExportHub::new(),
             epoch: 0,
             follow: true,
             error: None,
