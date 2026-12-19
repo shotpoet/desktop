@@ -6350,6 +6350,8 @@ dependencies = [
  "gpui-kit",
  "serde_json",
  "shotpoet-core",
+ "shotpoet-local",
+ "shotpoet-runner",
 ]
 
 [[package]]

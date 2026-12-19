@@ -10,13 +10,23 @@ use serde_json::Value;
 use shotpoet_core::{
     agent::{Message, Project, Session},
     api::{Account, Client, Error},
+    credentials::Store,
 };
+use shotpoet_local::{Chosen, Saver, TaskLoop, TaskStatus, Waiting, Workspace};
+use shotpoet_runner::runner::Runner;
 
 /// 最近一页的消息数
 const PAGE: u32 = 50;
 
 /// 内容状态还会变化、需要按序号持续刷新的卡片种类
 const LIVE_KINDS: [&str; 5] = ["todo", "plan", "question", "confirmation", "results"];
+
+/// 本地任务：工作目录、认领循环与云端产物下载
+struct Local {
+    workspace: Arc<Workspace>,
+    tasks: TaskLoop,
+    saver: Saver,
+}
 
 pub struct Workbench {
     client: Arc<Client>,
@@ -29,6 +39,9 @@ pub struct Workbench {
     messages: Vec<Message>,
     composer: Entity<TextareaState>,
     scroll: ScrollHandle,
+    local: Option<Arc<Local>>,
+    root: Option<std::path::PathBuf>,
+    tasks: TaskStatus,
     /// 切换项目或对话时加一，丢弃之前发出的请求结果
     epoch: u64,
     follow: bool,
@@ -50,6 +63,9 @@ impl Workbench {
             messages: Vec::new(),
             composer,
             scroll: ScrollHandle::new(),
+            local: None,
+            root: None,
+            tasks: TaskStatus::default(),
             epoch: 0,
             follow: true,
             error: None,
@@ -57,6 +73,7 @@ impl Workbench {
 
         this.load_projects(cx);
         this.poll(cx);
+        this.start_local(cx);
 
         this
     }
@@ -64,6 +81,81 @@ impl Workbench {
     fn fail(&mut self, error: &Error, cx: &mut Context<Self>) {
         self.error = Some(error.to_string());
         cx.notify();
+    }
+
+    /// 启动本地任务：认领循环、云端产物下载与工作目录，状态变化时刷新界面
+    fn start_local(&mut self, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+
+        cx.spawn(async move |this, cx| {
+            let started = shotpoet_core::spawn(async move {
+                let workspace = Arc::new(Workspace::open());
+                let runner = Arc::new(Runner::new(env!("CARGO_PKG_VERSION")));
+                let tasks = TaskLoop::start(client.clone(), Arc::new(Store::open()), runner, workspace.clone(), env!("CARGO_PKG_VERSION"));
+                let saver = Saver::start(client, workspace.clone());
+                let root = workspace.root().await.ok().flatten();
+
+                (Arc::new(Local { workspace, tasks, saver }), root)
+            })
+            .await;
+
+            let Ok((local, root)) = started else { return };
+            let mut status = local.tasks.subscribe();
+            let _ = this.update(cx, |this, cx| {
+                this.root = root;
+                this.tasks = status.borrow().clone();
+                this.local = Some(local);
+                cx.notify();
+            });
+
+            while status.changed().await.is_ok() {
+                let current = status.borrow().clone();
+                if this.update(cx, |this, cx| {
+                    this.tasks = current;
+                    cx.notify();
+                })
+                .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// 选择工作目录：有本地任务在执行时不更换
+    fn choose_root(&mut self, cx: &mut Context<Self>) {
+        let Some(local) = self.local.clone() else { return };
+        let picked = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("选择".into()) });
+
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+
+            let target = local.clone();
+            let result = shotpoet_core::spawn(async move {
+                let busy = target.tasks.busy();
+                let chosen = target.workspace.choose(path, busy).await;
+                if matches!(chosen, Ok(Chosen::Root(_))) {
+                    target.tasks.claim_now();
+                    target.saver.now();
+                }
+
+                chosen
+            })
+            .await;
+
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(Ok(Chosen::Root(root))) => this.root = Some(root),
+                    Ok(Ok(Chosen::Busy)) => this.error = Some("有本地任务在执行，暂时不能更换目录".to_owned()),
+                    Ok(Err(error)) => this.error = Some(error.to_string()),
+                    Err(_) => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn load_projects(&mut self, cx: &mut Context<Self>) {
@@ -371,6 +463,36 @@ fn message_view(message: &Message) -> AnyElement {
     }
 }
 
+fn waiting_text(waiting: &Waiting) -> String {
+    match waiting {
+        Waiting::NoRoot => "未选择目录".to_owned(),
+        Waiting::CredentialsUnavailable => "钥匙串不可用".to_owned(),
+        Waiting::Outdated => "客户端版本过旧".to_owned(),
+        Waiting::Cloud { message, .. } if !message.is_empty() => message.clone(),
+        Waiting::Cloud { status, .. } => format!("云端拒绝认领（{status}）"),
+        Waiting::Failed(message) => message.clone(),
+    }
+}
+
+impl Workbench {
+    fn local_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let status = if !self.tasks.running.is_empty() {
+            format!("执行中 {} 项", self.tasks.running.len())
+        } else if let Some(waiting) = &self.tasks.waiting {
+            waiting_text(waiting)
+        } else {
+            "等待任务".to_owned()
+        };
+
+        div()
+            .v_flex()
+            .gap_1()
+            .child(div().h_flex().justify_between().items_center().child(div().child("本地任务")).child(Button::new("choose-root").label("目录").on_click(cx.listener(|this, _, _, cx| this.choose_root(cx)))))
+            .child(div().text_xs().opacity(0.6).child(self.root.as_ref().map_or_else(|| "未选择目录".to_owned(), |root| root.display().to_string())))
+            .child(div().text_xs().opacity(0.6).child(status))
+    }
+}
+
 impl Render for Workbench {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let busy = self.session.as_ref().is_some_and(Session::busy);
@@ -420,6 +542,7 @@ impl Render for Workbench {
                 side.child(div().h_flex().justify_between().items_center().child(div().child("对话")).child(Button::new("new-session").label("新建").on_click(cx.listener(|this, _, _, cx| this.create_session(cx)))))
                     .child(div().id("sessions").v_flex().gap_1().max_h(px(240.)).overflow_y_scroll().children(sessions))
             })
+            .child(self.local_panel(cx))
             .child(
                 div()
                     .v_flex()

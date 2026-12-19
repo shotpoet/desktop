@@ -9,3 +9,5 @@ shotpoet-core = { path = '../core' }
 gpui-kit = '1.0.0'
 futures = '0.3'
 serde_json = '1'
+shotpoet-local = { path = '../local' }
+shotpoet-runner = { path = '../runner' }
