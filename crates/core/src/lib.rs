@@ -4,9 +4,11 @@ pub mod agent;
 pub mod api;
 pub mod auth;
 pub mod config;
+pub mod paths;
 pub mod credentials;
 pub mod session_file;
 pub mod update;
+pub mod update_install;
 pub mod vault;
 
 use std::sync::LazyLock;

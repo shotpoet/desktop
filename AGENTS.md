@@ -3,8 +3,24 @@
 - ShotPoet 桌面客户端的 Rust 原生实现，界面用 GPUI（`gpui-kit`），不含 Web 技术栈。工具链固定在 `rust-toolchain.toml`，`gpui` 要求高于 1.96 的 Rust。
 - `crates/core` 是与界面无关的逻辑：站点配置、交接登录、会话、钥匙串与渠道凭证；`crates/app` 是 GPUI 界面与深链接入口。
 - `crates/runner` 是进程内的本地执行器：直连各上游生成图片与视频并把产物写入本机目录（`Runner::check`、`execute`、`cancel`），上游适配在 `upstream/`，预览图与视频抽帧在 `thumbnail`，视频解码依赖系统的 FFmpeg 库；`localrun` 的 JSON 字段名与协议版本（任务协议 3、执行器协议 2）和旧客户端一致。
-- `crates/exporter` 是剪辑方案时间线到 MP4 的导出引擎：把时间线翻译成 ffmpeg 的 `filter_complex` 并调用 ffmpeg 可执行文件渲染，不链接 libav；ffmpeg 取环境变量 `SHOTPOET_FFMPEG`，没有则取 `PATH` 里的 `ffmpeg`、`ffprobe`。素材由调用方通过 `SourceResolver` 准备成本地文件，导出器不下载。文字片段用系统字体渲染成透明 PNG 叠加。端到端测试用 `lavfi` 生成素材，没有 ffmpeg 时自动跳过，设 `SHOTPOET_TEST_KEEP=<目录>` 可保留成片。
+- `crates/exporter` 是剪辑方案时间线到 MP4 的导出引擎：把时间线翻译成 ffmpeg 的 `filter_complex` 并调用 ffmpeg 可执行文件渲染，不链接 libav；ffmpeg 依次取显式指定的路径、环境变量 `SHOTPOET_FFMPEG`、应用可执行文件旁的 `ffmpeg`、`PATH` 里的 `ffmpeg`；ffprobe 取 `SHOTPOET_FFPROBE`、ffmpeg 同目录、`PATH`。素材由调用方通过 `SourceResolver` 准备成本地文件，导出器不下载。文字片段用系统字体渲染成透明 PNG 叠加。端到端测试用 `lavfi` 生成素材，没有 ffmpeg 时自动跳过，设 `SHOTPOET_TEST_KEEP=<目录>` 可保留成片。
 - 与主站共享的 `/api/desktop/*`、`/api/agent/local-tasks/*` 接口只增字段，保留现有语义；协议版本与旧客户端 `~/projects/shotpoet/desktop` 一致。
+- 用户数据目录一律取 `shotpoet_core::paths::data_dir()`（命令行 `--user-data-dir=<目录>` 可换成指定目录，用于隔离数据与实例），不要直接用 `ProjectDirs`；日志目录取 `paths::log_dir()`，未捕获的 panic 写入其中的 `crash.log`。
 - 渠道 API Key 与 ComfyUI 工作流存系统钥匙串，渠道元数据存用户数据目录的 `credentials.json`。
 - 登录会话令牌存用户数据目录的 `session` 文件（0600），启动时不访问钥匙串；钥匙串只在保存或使用渠道凭证时访问。
 - 本机验证：`SHOTPOET_URL` 指向本机模拟站点，`SHOTPOET_SESSION` 直接给出会话令牌（二者仅调试构建生效），不走浏览器登录；`scripts/dev-bundle.sh` 生成 `.app`，用 `open -g -n --env SHOTPOET_URL=… --env SHOTPOET_SESSION=… target/dev/ShotPoet.app` 在后台启动，不抢焦点。验证交接登录流程时才打开浏览器。结束后清理临时进程。
+
+## 打包与发布
+
+- 版本号只在根 `Cargo.toml` 的 `workspace.package.version`；发版时改版本、提交，再打标签 `v<版本>` 推送，`release.yml` 构建并发布。应用标识 `ai.shotpoet.desktop`，协议 `shotpoet://`。
+- 发行包由 `packaging/` 下的脚本生成，产物在 `packaging/dist/<平台>-<架构>/`，文件名与 `core::update::Asset::classify` 的识别规则一致：
+  - macOS：`packaging/macos/build.sh [--arch arm64|x64]` 生成 `ShotPoet.app`、`ShotPoet-<版本>[-arm64].dmg`、`ShotPoet-<版本>[-arm64]-mac.zip`。`CODESIGN_IDENTITY` 未设置或为 `-` 时 ad-hoc 签名（不启用 hardened runtime，不公证）；设置真实身份后启用 hardened runtime，并在提供 `NOTARY_PROFILE` 或 `APPLE_ID`、`APPLE_TEAM_ID`、`APPLE_APP_PASSWORD` 时公证并装订。`scripts/dev-bundle.sh` 只用于开发的最小包。
+  - Windows：`packaging/windows/build.ps1` 生成 `ShotPoet-Setup-<版本>.exe`（NSIS，仅 x64，按用户安装到 `%LOCALAPPDATA%\Programs\ShotPoet`，安装时写 `HKCU\Software\Classes\shotpoet` 协议项）。选 NSIS 而不是 WiX：更新流程需要自定义静默参数（`/S /UPDATE /PID=<进程号>`，等应用退出后覆盖安装并重启），NSIS 一个脚本即可做到并产出 `.exe`；WiX 产出 `.msi`，更新检查与旧客户端的 `.exe` 命名都要改。设置 `WINDOWS_CERT_PFX_BASE64` 与 `WINDOWS_CERT_PASSWORD` 时用 `signtool` 签名。
+  - Linux：`packaging/linux/build.sh [--arch x64|arm64]` 生成 `ShotPoet-<版本>[-arm64].AppImage` 与 `shotpoet_<版本>_<amd64|arm64>.deb`，必须在对应架构的机器上构建。布局为 `bin/{shotpoet,ffmpeg,ffprobe}` 与 `lib/*.so*`，rpath 为 `$ORIGIN/../lib`。deb 的 `.desktop` 带 `MimeType=x-scheme-handler/shotpoet`；AppImage 启动时由 `platform::protocol` 把指向 `$APPIMAGE` 的 `.desktop` 写入用户目录并登记协议。
+- 图标在 `packaging/icons/`，由 `icon.svg` 经 `generate.sh` 生成（需要 `rsvg-convert`、ImageMagick、`iconutil`），改图标后重新生成并提交。
+- ffmpeg 只分发 LGPL 构建，脚本、版本与许可证说明在 `packaging/ffmpeg/`：`fetch.sh <目标>` 准备 `out/<目标>/`（macOS 从官方源码构建，Windows 与 Linux 下载固定标签的 BtbN LGPL 共享库构建，均校验 SHA-256），打包脚本把 `ffmpeg`、`ffprobe` 与共享库放进安装包；macOS 用 `install_name_tool` 把库收集到 `Contents/Frameworks` 并改成 `@rpath`。升级 ffmpeg 时同步改 `versions.env`，并确认 `ffmpeg-next` 支持新的主版本。构建时 macOS 与 Linux 设 `PKG_CONFIG_PATH=<out>/lib/pkgconfig`，Windows 设 `FFMPEG_DIR=<out>`。
+- 单实例与链接转交在 `crates/app/src/platform/single_instance.rs`：第一个实例持有锁文件并监听本地套接字，后启动的实例把命令行转交后退出，套接字与锁按数据目录区分。调试构建默认不启用，设 `SHOTPOET_SINGLE_INSTANCE=1` 开启。macOS 的链接走 `open-url`。
+- 更新的非界面部分在 `crates/core/src/update_install.rs`：`plan` 选安装包与方式，`Downloader::download` 带进度、取消与断点续传并校验大小与 SHA-256，`install` 启动脱离当前进程的安装步骤，调用后界面应立即退出应用；macOS 只用 `open_release_page` 打开发布页。发布工作流同时上传 `SHA256SUMS.txt`。
+- 工作流：`ci.yml` 在推送 `master` 与 PR 时运行 clippy 与测试（三平台）和格式检查；`release.yml` 在推送 `v*` 标签或手动运行时，先在 `shotpoet/desktop-releases` 建草稿，再用五个矩阵任务（macOS arm64 与 x64、Windows x64、Linux x64 与 arm64）构建，全部成功后上传安装包、`SHA256SUMS.txt`、`latest.json` 并公开。手动运行勾选 `build_only` 只打包。runner 标签用 GitHub 托管的，需要改成自托管时改 `runs-on`。
+- 仓库机密（Settings → Secrets）：`RELEASES_TOKEN`（对 `shotpoet/desktop-releases` 有 contents 写权限的令牌，必需）；macOS 签名与公证（可选，缺省时 ad-hoc）：`CODESIGN_IDENTITY`、`APPLE_CERTIFICATE_P12_BASE64`、`APPLE_CERTIFICATE_PASSWORD`、`APPLE_ID`、`APPLE_TEAM_ID`、`APPLE_APP_PASSWORD`；Windows 签名（可选）：`WINDOWS_CERT_PFX_BASE64`、`WINDOWS_CERT_PASSWORD`。
+- 手动步骤：申请 Developer ID 证书与 Windows 代码签名证书并写入机密；发版后检查草稿已公开且 `releases/latest` 指向新版本；Windows 与 Linux 的安装包、静默更新需要在对应系统上装一次验证。

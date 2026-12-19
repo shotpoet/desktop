@@ -3,10 +3,8 @@
 
 use std::{fs, io, io::Write as _, path::PathBuf};
 
-use directories::ProjectDirs;
-
 fn path() -> Option<PathBuf> {
-    Some(ProjectDirs::from("ai", "shotpoet", "ShotPoet")?.data_dir().join("session"))
+    Some(crate::paths::data_dir().join("session"))
 }
 
 /// 读取保存的令牌，没有或为空时返回 `None`；调试构建可用环境变量 `SHOTPOET_SESSION` 直接给出令牌，不经浏览器登录

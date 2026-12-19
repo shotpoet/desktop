@@ -25,7 +25,6 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 use tokio::fs;
 
@@ -167,9 +166,7 @@ pub struct Workspace {
 impl Workspace {
     /// 使用用户数据目录，与 `shotpoet_core::credentials::Store::open()` 同一个
     pub fn open() -> Self {
-        let dirs = ProjectDirs::from("ai", "shotpoet", "ShotPoet").expect("a home directory");
-
-        Self::at(dirs.data_dir().to_path_buf())
+        Self::at(shotpoet_core::paths::data_dir())
     }
 
     pub fn at(data_dir: PathBuf) -> Self {

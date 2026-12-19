@@ -100,3 +100,22 @@ async fn failures() {
     let bad_tag = Mock::start(|_| Canned::ok(json!({ "tag_name": "nightly", "assets": null }))).await;
     assert!(matches!(Updater::with_api(bad_tag.url(), "a/b").latest().await, Err(Error::InvalidVersion(tag)) if tag == "nightly"));
 }
+
+#[tokio::test]
+async fn reads_asset_digests() {
+    let digest = "a".repeat(64);
+    let mock = Mock::start(move |_| {
+        Canned::ok(json!({
+            "tag_name": "v1.4.0",
+            "assets": [
+                { "name": "ShotPoet-Setup-1.4.0.exe", "browser_download_url": "https://example.test/a", "size": 1, "digest": format!("sha256:{}", digest.to_uppercase()) },
+                { "name": "ShotPoet-1.4.0.dmg", "browser_download_url": "https://example.test/b", "size": 1, "digest": null }
+            ]
+        }))
+    })
+    .await;
+    let release = Updater::with_api(mock.url(), "a/b").latest().await.unwrap();
+
+    assert_eq!(release.assets[0].sha256.as_deref(), Some("a".repeat(64).as_str()));
+    assert_eq!(release.assets[1].sha256, None);
+}

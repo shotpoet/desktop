@@ -1,9 +1,13 @@
+// Windows 的正式版是图形程序，不带控制台窗口
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod assets;
 mod i18n;
 mod images;
 mod account;
 mod chat;
 mod pages;
+mod platform;
 mod stages;
 mod workspace;
 mod login;
@@ -14,15 +18,72 @@ mod theme;
 mod ui;
 
 use gpui_kit::*;
-use shotpoet_core::{auth, config};
+use platform::single_instance::{self, Message, Startup};
+use shotpoet_core::{auth, config, paths};
+
+/// 命令行 `--version`：输出版本号后退出
+fn print_version() {
+    let text = format!("ShotPoet {}\n", env!("CARGO_PKG_VERSION"));
+
+    // Windows 的正式版没有控制台：接上父进程的控制台再输出
+    #[cfg(windows)]
+    {
+        use std::io::Write as _;
+
+        unsafe extern "system" {
+            fn AttachConsole(process: u32) -> i32;
+        }
+
+        // ATTACH_PARENT_PROCESS
+        if unsafe { AttachConsole(u32::MAX) } != 0
+            && let Ok(mut console) = std::fs::OpenOptions::new().write(true).open("CONOUT$")
+        {
+            let _ = console.write_all(text.as_bytes());
+            return;
+        }
+    }
+
+    print!("{text}");
+}
+
+/// 单实例：安装版默认启用；调试构建默认不启用（多个工作目录会同时运行调试版），设置 `SHOTPOET_SINGLE_INSTANCE=1` 可启用
+fn single_instance_enabled() -> bool {
+    !cfg!(debug_assertions) || std::env::var_os("SHOTPOET_SINGLE_INSTANCE").is_some_and(|value| !value.is_empty() && value != "0")
+}
 
 fn main() {
-    let (links, inbox) = futures::channel::mpsc::unbounded::<String>();
+    let arguments: Vec<String> = std::env::args().collect();
+
+    if arguments.iter().skip(1).any(|argument| matches!(argument.as_str(), "--version" | "-v" | "-V")) {
+        print_version();
+        return;
+    }
+
+    paths::init_from_arguments(&arguments);
+    platform::crash::install();
+
+    let (messages, inbox) = futures::channel::mpsc::unbounded::<Message>();
+
+    // 已有实例在运行时，把命令行（含 shotpoet:// 链接）交给它并退出
+    let _instance = if single_instance_enabled() {
+        let forwarded = messages.clone();
+
+        match single_instance::acquire(&paths::data_dir(), &arguments, move |message| {
+            let _ = forwarded.unbounded_send(message);
+        }) {
+            Startup::Primary(guard) => Some(guard),
+            Startup::Forwarded => return,
+        }
+    } else {
+        None
+    };
+
+    platform::protocol::register();
 
     let app = gpui_kit::application().with_assets(assets::Assets::new());
     app.on_open_urls(move |urls| {
         for url in urls {
-            let _ = links.unbounded_send(url);
+            let _ = messages.unbounded_send(Message::Link(url));
         }
     });
 
@@ -54,12 +115,12 @@ fn main() {
         let opened = gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| root::Root::new(window, cx)));
 
         // 启动参数里的深链接（Windows 与 Linux 经命令行传入）
-        let launch: Vec<String> = std::env::args().filter(|argument| auth::is_link(argument)).collect();
+        let launch: Vec<String> = arguments.iter().filter(|argument| auth::is_link(argument)).cloned().collect();
 
         cx.spawn(async move |cx| {
             use futures::StreamExt as _;
 
-            let Ok((_, root)) = opened.await else { return };
+            let Ok((window, root)) = opened.await else { return };
             let root = root.downgrade();
 
             let mut inbox = inbox;
@@ -67,9 +128,18 @@ fn main() {
                 let _ = root.update(cx, |this, cx| this.handle_link(&link, cx));
             }
 
-            while let Some(link) = inbox.next().await {
-                if root.update(cx, |this, cx| this.handle_link(&link, cx)).is_err() {
-                    break;
+            while let Some(message) = inbox.next().await {
+                match message {
+                    Message::Link(link) => {
+                        if root.update(cx, |this, cx| this.handle_link(&link, cx)).is_err() {
+                            break;
+                        }
+                    }
+                    // 另一个实例启动过：把窗口带到前台
+                    Message::Raise => {
+                        let _ = window.update(cx, |_, window, _| window.activate_window());
+                        cx.update(|cx| cx.activate(true));
+                    }
                 }
             }
         })
