@@ -6,6 +6,7 @@ pub mod device;
 pub mod error;
 mod fsutil;
 pub mod saving;
+pub mod tasks;
 pub mod workspace;
 
 #[cfg(test)]
@@ -14,6 +15,7 @@ mod testing;
 pub use cloud::{Cloud, CloudError, Credentials, FormParts};
 pub use error::{Error, Result};
 pub use saving::{Saver, SaverStatus, SaverTiming};
+pub use tasks::{TaskLoop, TaskStatus, TaskTiming, Waiting};
 pub use workspace::{Chosen, Committed, FileKind, LockTiming, Workspace};
 
 /// 在当前的异步运行时里执行后台任务，没有运行时（界面线程）时用客户端自己的运行时
