@@ -618,6 +618,8 @@ impl Render for WorkspaceView {
                     .when(!(loading && load_failed), |column| column.child(self.header(p, cx)).child(self.canvas(p, fullscreen, cx))),
             )
             .children(capture)
+            // 资产详情窗从别的阶段打开时，资产阶段隐藏渲染，浮层照常显示
+            .when(self.stage != Stage::Assets && (self.store.read(cx).assets.open.is_some() || self.assets.read(cx).has_overlay()), |root| root.child(div().absolute().size(px(0.)).overflow_hidden().child(self.assets.clone())))
             .children(self.settings.clone().map(|view| div().child(view)))
             .children(self.preferences.clone().map(|view| div().child(view)))
             .children(self.export_center.clone().map(|view| div().child(view)))

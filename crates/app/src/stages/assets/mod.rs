@@ -89,6 +89,11 @@ impl AssetsStage {
     }
 
     /// 打开资产详情窗：`version` 为先显示的版本，`edit` 为打开时就展开 AI 修改
+    /// 资产详情窗或大图正开着：别的阶段显示时，工作台仍要渲染资产阶段，让浮层留在界面上
+    pub fn has_overlay(&self) -> bool {
+        self.dialog.is_some() || self.viewer.is_some()
+    }
+
     pub fn open_asset(&mut self, request: OpenRequest, window: &mut Window, cx: &mut Context<Self>) {
         let store = self.store.clone();
         let dialog = cx.new(|cx| AssetDialog::new(store, request, window, cx));
