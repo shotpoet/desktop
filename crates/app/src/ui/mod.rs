@@ -6,8 +6,10 @@ pub mod button;
 pub mod dialog;
 pub mod field;
 pub mod menu;
-pub mod popup;
 pub mod model_icon;
+pub mod motion;
+pub mod number;
+pub mod popup;
 pub mod segmented;
 pub mod slider;
 pub mod spinner;
@@ -22,29 +24,9 @@ pub fn icon(name: &str, size: u32, color: impl Into<Hsla>) -> Svg {
     svg().path(SharedString::from(format!("icons/{name}.svg"))).size(px(size as f32)).flex_none().text_color(color)
 }
 
-/// 积分的紧凑写法：不到 100 万时按千分位写全，之后取一位小数的万、百万缩写
+/// 积分的紧凑写法：不到 100 万时按当前语言的千分位写全，之后取一位小数的简写
 pub fn compact_credits(value: i64) -> String {
-    fn group(value: i64) -> String {
-        let digits = value.abs().to_string();
-        let mut out = String::new();
-
-        for (index, ch) in digits.chars().enumerate() {
-            if index > 0 && (digits.len() - index) % 3 == 0 {
-                out.push(',');
-            }
-            out.push(ch);
-        }
-
-        if value < 0 { format!("-{out}") } else { out }
-    }
-
-    if value < 1_000_000 {
-        return group(value);
-    }
-
-    let floored = value / 100_000 * 100_000;
-
-    format!("{:.1}M", floored as f64 / 1_000_000.0).replace(".0M", "M")
+    number::compact(value)
 }
 
 /// 账户显示名：昵称，没有时取邮箱的本地部分

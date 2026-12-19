@@ -306,7 +306,7 @@ impl StartPage {
             .when_some(self.menu.as_ref().filter(|(key, _)| *key == project.key).map(|(_, view)| view.clone()), |holder, view| {
                 let page = cx.entity().downgrade();
 
-                holder.child(show(window, &view, cell.get(), Place::new(Side::Below, Align::End, 4.), move |_, cx| {
+                holder.child(show(window, cx, &view, cell.get(), Place::new(Side::Below, Align::End, 4.), move |_, cx| {
                     let _ = page.update(cx, |this, cx| {
                         this.menu = None;
                         cx.notify();

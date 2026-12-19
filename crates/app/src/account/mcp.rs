@@ -34,6 +34,7 @@ pub struct McpPanel {
     created: Option<String>,
     busy: bool,
     error: String,
+    focus_pending: Option<Entity<InputState>>,
 }
 
 fn digits(window: &mut Window, input: &Entity<InputState>, cx: &mut Context<McpPanel>) {
@@ -69,7 +70,7 @@ impl McpPanel {
             .detach();
         }
 
-        Self { store, open: None, cells: CellMap::default(), name, call_limit, daily_limit, server, created: None, busy: false, error: String::new() }
+        Self { store, open: None, cells: CellMap::default(), name, call_limit, daily_limit, server, created: None, busy: false, error: String::new(), focus_pending: None }
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
@@ -84,8 +85,8 @@ impl McpPanel {
         self.open = Some(Open::Create);
         self.name.update(cx, |input, cx| {
             input.set_value("", window, cx);
-            input.focus(window, cx);
         });
+        self.focus_pending = Some(self.name.clone());
         cx.notify();
     }
 
@@ -131,6 +132,7 @@ impl McpPanel {
         self.open = Some(Open::Limits(grant.key.clone()));
         self.call_limit.update(cx, |input, cx| input.set_value(grant.call_limit.map(|value| value.to_string()).unwrap_or_default(), window, cx));
         self.daily_limit.update(cx, |input, cx| input.set_value(grant.daily_limit.map(|value| value.to_string()).unwrap_or_default(), window, cx));
+        self.focus_pending = Some(self.call_limit.clone());
         cx.notify();
     }
 
@@ -202,11 +204,10 @@ impl Render for McpPanel {
         let intro = div()
             .child(section_title(t("account.mcp.title"), true, p))
             .child(div().mt(px(16.)).t_body_strong().child(t("account.mcp.server")))
-            .child(
-                div().mt(px(8.)).t_caption().text_color(p.tertiary).child(t("account.mcp.serverHint")).child(" ").child(
-                    div().id("mcp-guide").text_color(p.primary).cursor_pointer().hover(|link| link.opacity(0.7)).child(t("account.mcp.guide")).on_click(move |_, _, cx| cx.open_url(&guide)),
-                ),
-            )
+            .child(div().mt(px(8.)).t_caption().text_color(p.tertiary).child(inline_flow(
+                &t("account.mcp.serverHint"),
+                div().id("mcp-guide").text_color(p.primary).cursor_pointer().hover(|link| link.opacity(0.7)).child(t("account.mcp.guide")).on_click(move |_, _, cx| cx.open_url(&guide)).into_any_element(),
+            )))
             .child(
                 div()
                     .mt(px(16.))
@@ -252,8 +253,8 @@ impl Render for McpPanel {
                     &cols,
                     vec![
                         div().truncate().pr(px(16.)).child(grant.name.clone()).children((!host.is_empty()).then(|| div().ml(px(8.)).text_color(p.tertiary).child(host))).into_any_element(),
-                        div().child(format_datetime(&grant.created_at)).into_any_element(),
-                        div().child(grant.last_used_at.as_deref().map_or_else(|| t("account.mcp.never"), format_datetime)).into_any_element(),
+                        div().tabular().child(format_datetime(&grant.created_at)).into_any_element(),
+                        div().tabular().child(grant.last_used_at.as_deref().map_or_else(|| t("account.mcp.never"), format_datetime)).into_any_element(),
                         div()
                             .id(SharedString::from(format!("limits-{key}")))
                             .relative()
@@ -262,13 +263,14 @@ impl Render for McpPanel {
                             .cursor_pointer()
                             .child(cell.track())
                             .child(div().truncate().text_color(p.primary).child(limit_text(&grant)))
-                            .children((used > 0).then(|| div().truncate().text_color(p.tertiary).child(t_with("account.mcp.used", &[("amount", group(used))]))))
+                            .children((used > 0).then(|| div().truncate().tabular().text_color(p.tertiary).child(t_with("account.mcp.used", &[("amount", group(used))]))))
                             .on_click(cx.listener(move |this, _, window, cx| this.open_limits(&grant_for_limits, window, cx)))
                             .into_any_element(),
                         div()
                             .relative()
+                            .w_full()
                             .child(revoke_cell.track())
-                            .child(button::outline(SharedString::from(format!("revoke-{key}")), t("account.mcp.revoke")).small().on_click(cx.listener(move |this, _, _, cx| {
+                            .child(button::outline(SharedString::from(format!("revoke-{key}")), t("account.mcp.revoke")).small().fill().on_click(cx.listener(move |this, _, _, cx| {
                                 this.open = Some(Open::Revoke { key: revoke_key.clone(), app, name: name.clone() });
                                 cx.notify();
                             })))
@@ -361,7 +363,7 @@ impl Render for McpPanel {
                         }).into_any_element(),
                     ]);
 
-                    popup(window, create_cell.get(), Place::new(Side::Below, Align::End, 8.), card, close).into_any_element()
+                    popup(window, cx, create_cell.get(), Place::new(Side::Below, Align::End, 8.), card, close).into_any_element()
                 }
                 Open::Limits(key) => {
                     let grant = tokens.ready().and_then(|list| list.iter().find(|grant| grant.key == key).cloned()).or_else(|| apps.ready().and_then(|list| list.iter().find(|app| app.grant.key == key).map(|app| app.grant.clone())));
@@ -369,8 +371,8 @@ impl Render for McpPanel {
                     let (me, cancel) = (weak.clone(), weak.clone());
                     let body = div()
                         .child(div().mt(px(4.)).t_caption().text_color(p.tertiary).child(t_with("account.mcp.limitsHint", &[("amount", group(used))])))
-                        .child(div().mt(px(12.)).child(div().t_caption().text_color(p.secondary).child(t("account.mcp.callLimit"))).child(div().mt(px(4.)).child(field::input(&self.call_limit, window, cx))))
-                        .child(div().mt(px(12.)).child(div().t_caption().text_color(p.secondary).child(t("account.mcp.dailyLimit"))).child(div().mt(px(4.)).child(field::input(&self.daily_limit, window, cx))))
+                        .child(div().mt(px(12.)).child(field_label(t("account.mcp.callLimit"), p)).child(div().mt(px(4.)).child(field::input(&self.call_limit, window, cx))))
+                        .child(div().mt(px(12.)).child(field_label(t("account.mcp.dailyLimit"), p)).child(div().mt(px(4.)).child(field::input(&self.daily_limit, window, cx))))
                         .into_any_element();
                     let card = form_card(p, 320., t("account.mcp.limitsTitle"), body, &self.error, vec![
                         button::outline("limits-cancel", t("common.cancel")).disabled(self.busy).on_click(move |_, _, cx| {
@@ -381,7 +383,7 @@ impl Render for McpPanel {
                         }).into_any_element(),
                     ]);
 
-                    popup(window, self.cells.get(&format!("limits-{key}")).get(), Place::new(Side::Below, Align::End, 8.), card, close).into_any_element()
+                    popup(window, cx, self.cells.get(&format!("limits-{key}")).get(), Place::new(Side::Below, Align::End, 8.), card, close).into_any_element()
                 }
                 Open::Revoke { key, app, name } => {
                     let (cancel, accept) = (weak.clone(), weak.clone());
@@ -404,10 +406,14 @@ impl Render for McpPanel {
                         },
                     );
 
-                    popup(window, target, Place::new(Side::Below, Align::End, 8.), card, close).into_any_element()
+                    popup(window, cx, target, Place::new(Side::Below, Align::End, 8.), card, close).into_any_element()
                 }
             }
         });
+
+        if let Some(input) = self.focus_pending.take() {
+            input.update(cx, |input, cx| input.focus(window, cx));
+        }
 
         panel("mcp-panel").child(intro).child(tokens_section).child(apps_section).children(overlay)
     }

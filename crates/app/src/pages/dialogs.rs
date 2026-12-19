@@ -181,7 +181,7 @@ impl Render for SettingsDialog {
                         .justify_between()
                         .gap(px(16.))
                         .child(div().v_flex().flex_1().min_w_0().child(div().t_body_strong().child(t("agent.workspace.ownChannel"))).child(div().mt(px(4.)).t_caption().text_color(p.tertiary).child(t("agent.workspace.ownChannelHint"))))
-                        .child(div().flex_none().child(switch("settings-own-switch", self.own_channel, cx, move |checked, _, cx| {
+                        .child(div().flex_none().child(switch("settings-own-switch", self.own_channel, window, cx, move |checked, _, cx| {
                             set_own.update(cx, |this, cx| {
                                 this.own_channel = checked;
                                 cx.notify();

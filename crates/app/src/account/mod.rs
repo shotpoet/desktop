@@ -162,14 +162,13 @@ impl Footer {
             let usage = open_tab(Tab::Usage);
             let buy = page("/pricing");
 
-            Entry::Custom(Rc::new(move |_, cx, dismiss| {
+            Entry::Custom(Rc::new(move |window, cx, dismiss| {
                 let p = cx.theme();
-                let credits = i18n_number(store.read(cx).account.credits);
+                let credits = i18n_number(crate::ui::motion::tween_int(window, "menu-credits", store.read(cx).account.credits));
                 let (usage, buy, close_usage, close_buy) = (usage.clone(), buy.clone(), dismiss.clone(), dismiss);
 
                 div()
                     .mt(px(1.))
-                    .mb(px(1.))
                     .v_flex()
                     .gap(px(8.))
                     .p(px(8.))
@@ -185,7 +184,7 @@ impl Footer {
                             .cursor_pointer()
                             .t_caption_strong()
                             .child(div().flex_1().child(t("nav.credit")))
-                            .child(div().mr(px(2.)).t_caption().text_color(p.secondary).child(credits))
+                            .child(div().mr(px(2.)).t_caption().tabular().text_color(p.secondary).child(credits))
                             .child(icon("chevron-right", 16, p.tertiary))
                             .on_click(move |_, window, cx| {
                                 usage(window, cx);
@@ -343,7 +342,7 @@ impl Render for Footer {
         let menu = self.menu.as_ref().map(|(view, _)| {
             let me = cx.entity().downgrade();
 
-            popup(window, self.account_cell.get(), Place::new(Side::Right, Align::End, 8.), view.clone(), move |_, cx| {
+            popup(window, cx, self.account_cell.get(), Place::new(Side::Right, Align::End, 8.).menu(), view.clone(), move |_, cx| {
                 let _ = me.update(cx, |footer, cx| footer.close_menu(cx));
             })
         });
@@ -351,7 +350,7 @@ impl Render for Footer {
             let me = cx.entity().downgrade();
             let content = drawer::view(&self.store, p, cx);
 
-            popup(window, self.pill_cell.get(), Place::new(Side::Below, Align::End, 8.), content, move |_, cx| {
+            popup(window, cx, self.pill_cell.get(), Place::new(Side::Below, Align::End, 8.), content, move |_, cx| {
                 let _ = me.update(cx, |footer, cx| {
                     footer.drawer = false;
                     cx.notify();
@@ -414,6 +413,7 @@ impl Render for Footer {
                             .px(px(8.))
                             .rounded_full()
                             .t_caption_strong()
+                            .tabular()
                             .text_color(p.secondary)
                             .cursor_pointer()
                             .hover(|item| item.bg(p.alpha1))

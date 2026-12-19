@@ -25,7 +25,7 @@ pub fn segmented<T: Clone + PartialEq + 'static>(id: &'static str, options: Vec<
                 .id((id, index))
                 .flex_1()
                 .min_w_0()
-                .h(px(32.))
+                .h(px(36.))
                 .px(px(8.))
                 .flex()
                 .items_center()

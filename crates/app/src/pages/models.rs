@@ -157,7 +157,7 @@ impl ModelMenu {
             })
     }
 
-    fn panel(&self, p: crate::theme::Palette, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn panel(&self, p: crate::theme::Palette, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let height = 528f32.min(f32::from(window.viewport_size().height) - 32.);
         let models = self.store.read(cx).start.models.clone();
         let keyword = self.query.read(cx).value().trim().to_lowercase();
@@ -224,7 +224,7 @@ impl ModelMenu {
                             .child({
                                 let entity = cx.entity();
 
-                                div().h_flex().items_center().gap(px(8.)).t_body().text_color(p.secondary).child(t("agent.composer.auto")).child(switch("model-auto-switch", auto, cx, move |_, _, cx| {
+                                div().h_flex().items_center().gap(px(8.)).t_body().text_color(p.secondary).child(t("agent.composer.auto")).child(switch("model-auto-switch", auto, window, cx, move |_, _, cx| {
                                     entity.update(cx, |this, cx| {
                                         let next = if this.picked.auto() { Picked { image: defaults.0.clone(), video: defaults.1.clone() } } else { Picked::default() };
                                         this.set(next, cx);
@@ -286,7 +286,7 @@ impl Render for ModelMenu {
                     })
                 };
 
-                wrapper.child(popup(window, target, Place::new(side, Align::Start, 8.), panel, dismiss))
+                wrapper.child(popup(window, cx, target, Place::new(side, Align::Start, 8.), panel, dismiss))
             })
     }
 }

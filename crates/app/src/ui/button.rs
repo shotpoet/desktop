@@ -30,6 +30,7 @@ pub struct Btn {
     dim: bool,
     icon: Option<&'static str>,
     min_width: Option<f32>,
+    fill: bool,
     on_click: Option<Click>,
 }
 
@@ -51,7 +52,7 @@ pub fn danger(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Btn {
 
 impl Btn {
     fn new(id: impl Into<ElementId>, kind: Kind, label: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), kind, label: label.into(), small: false, disabled: false, dim: false, icon: None, min_width: None, on_click: None }
+        Self { id: id.into(), kind, label: label.into(), small: false, disabled: false, dim: false, icon: None, min_width: None, fill: false, on_click: None }
     }
 
     pub fn small(mut self) -> Self {
@@ -76,6 +77,12 @@ impl Btn {
         self
     }
 
+    /// 撑满所在的列
+    pub fn fill(mut self) -> Self {
+        self.fill = true;
+        self
+    }
+
     pub fn min_w(mut self, width: f32) -> Self {
         self.min_width = Some(width);
         self
@@ -90,6 +97,7 @@ impl Btn {
 impl RenderOnce for Btn {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = cx.theme();
+        let kind = self.kind;
         let (background, color) = match self.kind {
             Kind::Outline => (p.surface, p.primary),
             Kind::Dark => (p.primary, p.inverse),
@@ -97,12 +105,11 @@ impl RenderOnce for Btn {
             Kind::Danger => (p.warning, p.inverse),
         };
         let disabled = self.disabled;
-        let kind = self.kind;
 
         div()
             .id(self.id)
             .h(px(if self.small { 28. } else { 36. }))
-            .px(px(if self.small { 12. } else { 16. }))
+            .px(px((if self.small { 12. } else { 16. }) - if kind == Kind::Outline { 1. } else { 0. }))
             .flex_none()
             .flex()
             .items_center()
@@ -115,6 +122,7 @@ impl RenderOnce for Btn {
             .when(self.small, |button| button.t_caption())
             .when(!self.small, |button| if kind == Kind::Outline { button.t_body() } else { button.t_body_strong() })
             .when(kind == Kind::Outline, |button| button.border_1().border_color(p.border))
+            .when(self.fill, |button| button.w_full())
             .when_some(self.min_width, |button, width| button.min_w(px(width)))
             .when(self.dim, |button| button.opacity(0.6))
             .when(disabled, |button| button.cursor_default())

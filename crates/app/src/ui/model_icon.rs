@@ -30,3 +30,11 @@ pub fn model_icon(model: &Model, images: &Images, p: Palette) -> AnyElement {
         _ => div().w(px(20.)).h(px(20.)).flex_none().into_any_element(),
     }
 }
+
+/// 模型可能不在目录里时的图标：没有模型时用图片的通用图标
+pub fn model_icon_opt(model: Option<&Model>, images: &Images, p: Palette) -> AnyElement {
+    match model {
+        Some(model) => model_icon(model, images, p),
+        None => icon("image-sparkle", 20, p.primary).into_any_element(),
+    }
+}

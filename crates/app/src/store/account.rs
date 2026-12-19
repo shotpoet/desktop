@@ -117,9 +117,29 @@ impl AppStore {
         self.task(cx, async move { client.models().await }, |this, result, cx| {
             if let Ok(models) = result {
                 this.acct.models = models;
+                this.fetch_model_icons(cx);
                 cx.notify();
             }
         });
+    }
+
+    /// 读取模型的厂商图标，只取站内地址的
+    fn fetch_model_icons(&mut self, cx: &mut Context<Self>) {
+        let urls: Vec<String> = self.acct.models.iter().filter_map(|model| model.icon.as_ref().map(|icon| icon.url.clone())).filter(|url| url.starts_with('/')).collect();
+
+        for url in urls {
+            if !self.images.claim(&url) {
+                continue;
+            }
+
+            let client = self.client.clone();
+            let key = url.clone();
+
+            self.task(cx, async move { client.bytes(&key).await }, move |this, result, cx| {
+                this.images.finish(&url, result.ok().and_then(|(bytes, content_type)| images::decode(bytes, content_type.as_deref())));
+                cx.notify();
+            });
+        }
     }
 
     pub fn model(&self, id: &str) -> Option<&Model> {
