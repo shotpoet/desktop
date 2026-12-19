@@ -45,7 +45,9 @@ pub fn short(iso: &str) -> String {
     let Some(local) = parse(iso) else { return iso.to_owned() };
 
     match language() {
-        Language::ZhCn | Language::ZhTw | Language::Ja => format!("{}月{}日 {:02}:{:02}", local.month + 1, local.day, local.hour, local.minute),
+        Language::ZhCn | Language::ZhTw | Language::Ja => {
+            format!("{}月{}日 {:02}:{:02}", local.month + 1, local.day, local.hour, local.minute)
+        }
         Language::Es => {
             const MONTHS: [&str; 12] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"];
             format!("{} {}, {:02}:{:02}", local.day, MONTHS[local.month], local.hour, local.minute)

@@ -60,7 +60,14 @@ mod tests {
     use crate::upstream::testing::{Reply, serve};
 
     fn channel(base: &str) -> Channel {
-        Channel { provider: "openai".into(), kind: "image".into(), base_url: base.into(), api_key: "key".into(), model: "gpt-image-1".into(), ..Default::default() }
+        Channel {
+            provider: "openai".into(),
+            kind: "image".into(),
+            base_url: base.into(),
+            api_key: "key".into(),
+            model: "gpt-image-1".into(),
+            ..Default::default()
+        }
     }
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
@@ -85,7 +92,13 @@ mod tests {
     #[tokio::test]
     async fn edits_with_a_form() {
         let mock = serve(|_| Reply::json(200, json!({"data": [{"b64_json": "aGVsbG8="}]}))).await;
-        let request = ImageRequest { prompt: "p".into(), width: 512, height: 512, references: vec![PNG.to_vec(), b"plain".to_vec()], ..Default::default() };
+        let request = ImageRequest {
+            prompt: "p".into(),
+            width: 512,
+            height: 512,
+            references: vec![PNG.to_vec(), b"plain".to_vec()],
+            ..Default::default()
+        };
 
         channel(&mock.base).openai_image(&Ctx::default(), &request).await.unwrap();
         let recorded = &mock.requests()[0];

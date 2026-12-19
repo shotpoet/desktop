@@ -42,7 +42,7 @@ impl Frame {
 
         let (mut sum, mut count) = (0u64, 0u64);
 
-        for (a, b) in self.data.chunks_exact(4).zip(other.data.chunks_exact(4)) {
+        for (a, b) in self.data.as_chunks::<4>().0.iter().zip(other.data.as_chunks::<4>().0.iter()) {
             for channel in 0..3 {
                 sum += u64::from(a[channel].abs_diff(b[channel]));
             }
@@ -79,7 +79,9 @@ impl Size {
 
                 (((f64::from(width) * scale).round() as u32).max(1), ((f64::from(height) * scale).round() as u32).max(1))
             }
-            Size::Height(target) => (((f64::from(width) * f64::from(target.max(1)) / f64::from(height)).round() as u32).max(1), target.max(1)),
+            Size::Height(target) => {
+                (((f64::from(width) * f64::from(target.max(1)) / f64::from(height)).round() as u32).max(1), target.max(1))
+            }
             Size::Exact(w, h) => (w.max(1), h.max(1)),
         }
     }

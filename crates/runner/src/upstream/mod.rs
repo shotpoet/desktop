@@ -4,8 +4,8 @@
 //! 上游返回非 2xx 响应时，响应正文随 `ApiError::body` 一并返回，供按任务失败解析与记录用量
 
 mod ark;
-mod atlascloud;
 mod atlas_schema;
+mod atlascloud;
 mod balance;
 mod comfyui;
 mod dashscope;
@@ -29,8 +29,8 @@ mod schema_input;
 mod task;
 mod tencent;
 mod usage;
-mod vidu;
 mod video;
+mod vidu;
 mod xai;
 
 #[cfg(test)]
@@ -45,11 +45,11 @@ pub use balance::{Balance, Money};
 pub use failure::*;
 pub use http::{media_type, mp3_frame};
 pub use image::{ImageRequest, ImageResult};
-pub use provider::{Capabilities, Provider, PROVIDERS, MAX_DURATION};
+pub use provider::{Capabilities, MAX_DURATION, PROVIDERS, Provider};
 pub use ratio::*;
 pub use task::{Task, relative_path};
 pub use usage::{Call, Usage};
-pub use video::{VideoRequest, VideoResult, DRAFT_EXPIRY, DRAFT_RESOLUTION, FINAL_RESOLUTION, MAX_VIDEO_SIZE};
+pub use video::{DRAFT_EXPIRY, DRAFT_RESOLUTION, FINAL_RESOLUTION, MAX_VIDEO_SIZE, VideoRequest, VideoResult};
 
 pub(crate) use task::TaskResult;
 
@@ -225,7 +225,9 @@ pub fn reason(body: &[u8]) -> String {
 
     match payload.get("error") {
         Some(Value::Object(detail)) => {
-            if let Some(Value::String(message)) = detail.get("message") && !message.is_empty() {
+            if let Some(Value::String(message)) = detail.get("message")
+                && !message.is_empty()
+            {
                 return message.clone();
             }
         }
@@ -234,7 +236,9 @@ pub fn reason(body: &[u8]) -> String {
     }
 
     for field in ["message", "msg"] {
-        if let Some(Value::String(text)) = payload.get(field) && !text.is_empty() {
+        if let Some(Value::String(text)) = payload.get(field)
+            && !text.is_empty()
+        {
             return text.clone();
         }
     }

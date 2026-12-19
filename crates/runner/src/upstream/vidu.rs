@@ -64,9 +64,15 @@ fn vidu_task(body: &[u8]) -> Result<Task> {
 
 pub(crate) fn decode_vidu_task(body: &[u8]) -> Result<TaskResult> {
     let response: TaskResponse = serde_json::from_slice(body)?;
-    let address = response.creations.and_then(|creations| creations.into_iter().next()).and_then(|creation| creation.url).unwrap_or_default();
+    let address =
+        response.creations.and_then(|creations| creations.into_iter().next()).and_then(|creation| creation.url).unwrap_or_default();
 
-    Ok(TaskResult { status: response.state.unwrap_or_default(), address, code: response.err_code.unwrap_or_default(), reason: response.message.unwrap_or_default() })
+    Ok(TaskResult {
+        status: response.state.unwrap_or_default(),
+        address,
+        code: response.err_code.unwrap_or_default(),
+        reason: response.message.unwrap_or_default(),
+    })
 }
 
 #[cfg(test)]
@@ -84,7 +90,10 @@ mod tests {
         assert_eq!((task.status.as_str(), task.address.as_str()), ("success", "https://x/a.mp4"));
 
         let task = decode_vidu_task(br#"{"state":"failed","err_code":"CreditInsufficient","message":"m"}"#).unwrap();
-        assert_eq!((task.status.as_str(), task.code.as_str(), task.reason.as_str(), task.address.as_str()), ("failed", "CreditInsufficient", "m", ""));
+        assert_eq!(
+            (task.status.as_str(), task.code.as_str(), task.reason.as_str(), task.address.as_str()),
+            ("failed", "CreditInsufficient", "m", "")
+        );
     }
 
     #[tokio::test]
@@ -110,7 +119,10 @@ mod tests {
         let sent = mock.requests();
         assert_eq!(sent[0].path, "/text2video");
         assert_eq!(sent[0].headers["authorization"], "Token k");
-        assert_eq!(sent[0].json(), json!({"model": "viduq2", "prompt": "p", "duration": 5, "resolution": "720p", "aspect_ratio": "16:9", "audio": true}));
+        assert_eq!(
+            sent[0].json(),
+            json!({"model": "viduq2", "prompt": "p", "duration": 5, "resolution": "720p", "aspect_ratio": "16:9", "audio": true})
+        );
         assert_eq!(sent[1].path, "/tasks/t1/creations");
 
         let image_request = sent.iter().find(|item| item.path == "/img2video").unwrap();
@@ -132,7 +144,13 @@ mod tests {
         })
         .await;
 
-        let request = ImageRequest { prompt: "p".into(), ratio: "1:1".into(), resolution: "1K".into(), references: vec![b"\x89PNG\r\n\x1a\n".to_vec()], ..Default::default() };
+        let request = ImageRequest {
+            prompt: "p".into(),
+            ratio: "1:1".into(),
+            resolution: "1K".into(),
+            references: vec![b"\x89PNG\r\n\x1a\n".to_vec()],
+            ..Default::default()
+        };
 
         assert_eq!(channel(&mock.base).vidu_image(&Ctx::default(), &request).await.unwrap().data, b"PNG");
         assert_eq!(

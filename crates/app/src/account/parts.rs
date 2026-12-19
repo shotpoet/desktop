@@ -15,7 +15,10 @@ use crate::ui::popup::BoundsCell;
 pub type Callback<A> = Rc<dyn Fn(A, &mut Window, &mut App)>;
 
 /// 把视图的方法包成可克隆的回调，供按钮与分页等部件调用
-pub fn callback<V: 'static, A: 'static>(cx: &Context<V>, handler: impl Fn(&mut V, A, &mut Window, &mut Context<V>) + 'static) -> Callback<A> {
+pub fn callback<V: 'static, A: 'static>(
+    cx: &Context<V>,
+    handler: impl Fn(&mut V, A, &mut Window, &mut Context<V>) + 'static,
+) -> Callback<A> {
     let view = cx.entity().downgrade();
 
     Rc::new(move |arg, window, cx| {
@@ -30,7 +33,12 @@ pub fn panel(id: &'static str) -> Stateful<Div> {
 
 /// 分区标题 16/24 Medium，`divider` 时下方 16 处为 1px 分割线
 pub fn section_title(text: impl Into<SharedString>, divider: bool, p: Palette) -> Div {
-    div().t_heading().w_full().text_color(p.primary).when(divider, |title| title.pb(px(16.)).border_b_1().border_color(p.alpha2)).child(text.into())
+    div()
+        .t_heading()
+        .w_full()
+        .text_color(p.primary)
+        .when(divider, |title| title.pb(px(16.)).border_b_1().border_color(p.alpha2))
+        .child(text.into())
 }
 
 /// 一行设置：左侧为标题与说明，右侧为操作
@@ -40,7 +48,13 @@ pub fn setting(title: impl Into<SharedString>, hint: impl Into<SharedString>, wa
         .h_flex()
         .items_center()
         .gap(px(16.))
-        .child(div().flex_1().min_w_0().child(div().t_body_strong().child(title.into())).child(div().mt(px(8.)).t_caption().text_color(if warning { p.warning } else { p.tertiary }).child(hint.into())))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(div().t_body_strong().child(title.into()))
+                .child(div().mt(px(8.)).t_caption().text_color(if warning { p.warning } else { p.tertiary }).child(hint.into())),
+        )
         .children(right)
 }
 
@@ -68,12 +82,33 @@ fn cell(col: Col, child: impl IntoElement) -> Div {
 
 /// 表头：高 32、`background` 底色、圆角 10，左侧留 8
 pub fn table_header(cols: &[Col], labels: Vec<AnyElement>, secondary: bool, p: Palette) -> Div {
-    div().h(px(32.)).w_full().h_flex().items_center().pl(px(8.)).rounded(px(10.)).bg(p.background).t_caption().whitespace_nowrap().text_color(if secondary { p.secondary } else { p.tertiary }).children(cols.iter().zip(labels).map(|(col, label)| cell(*col, label)))
+    div()
+        .h(px(32.))
+        .w_full()
+        .h_flex()
+        .items_center()
+        .pl(px(8.))
+        .rounded(px(10.))
+        .bg(p.background)
+        .t_caption()
+        .whitespace_nowrap()
+        .text_color(if secondary { p.secondary } else { p.tertiary })
+        .children(cols.iter().zip(labels).map(|(col, label)| cell(*col, label)))
 }
 
 /// 表格的一行：高 48，底部 1px 分割线；`tall` 为真时按内容撑高（最小 48）
 pub fn table_row(cols: &[Col], cells: Vec<AnyElement>, p: Palette) -> Div {
-    div().min_h(px(48.)).w_full().h_flex().items_center().pl(px(8.)).border_b_1().border_color(p.alpha2).t_caption().text_color(p.primary).children(cols.iter().zip(cells).map(|(col, child)| cell(*col, child)))
+    div()
+        .min_h(px(48.))
+        .w_full()
+        .h_flex()
+        .items_center()
+        .pl(px(8.))
+        .border_b_1()
+        .border_color(p.alpha2)
+        .t_caption()
+        .text_color(p.primary)
+        .children(cols.iter().zip(cells).map(|(col, child)| cell(*col, child)))
 }
 
 /// 表格没有记录时占一行 48 高，居中显示说明
@@ -83,7 +118,17 @@ pub fn table_empty(text: impl Into<SharedString>, p: Palette) -> Div {
 
 /// 表格中的状态标签：高 20、左右 6、全圆角
 pub fn status_pill(text: impl Into<SharedString>, p: Palette) -> Div {
-    div().h(px(20.)).px(px(6.)).flex().items_center().rounded_full().bg(p.alpha2).t_caption().text_color(p.primary).whitespace_nowrap().child(text.into())
+    div()
+        .h(px(20.))
+        .px(px(6.))
+        .flex()
+        .items_center()
+        .rounded_full()
+        .bg(p.alpha2)
+        .t_caption()
+        .text_color(p.primary)
+        .whitespace_nowrap()
+        .child(text.into())
 }
 
 fn page_slots(page: u32, pages: u32) -> Vec<Option<u32>> {
@@ -110,7 +155,8 @@ pub fn pagination(page: u32, total: i64, page_size: i64, on_change: Callback<u32
     let step = |id: &'static str, label: String, previous: bool, enabled: bool, target: u32| {
         let on_change = on_change.clone();
         let color = if enabled { p.primary } else { p.disabled };
-        let chevron = move || icon(if previous { "chevron-left" } else { "chevron-right" }, 16, if enabled { p.tertiary } else { p.disabled });
+        let chevron =
+            move || icon(if previous { "chevron-left" } else { "chevron-right" }, 16, if enabled { p.tertiary } else { p.disabled });
 
         div()
             .id(id)
@@ -124,7 +170,9 @@ pub fn pagination(page: u32, total: i64, page_size: i64, on_change: Callback<u32
             .text_color(color)
             .when(previous, |step| step.pr(px(6.)).pl(px(2.)))
             .when(!previous, |step| step.pl(px(6.)).pr(px(2.)))
-            .when(enabled, |step| step.cursor_pointer().hover(|step| step.bg(p.surface_hover)).on_click(move |_, window, cx| on_change(target, window, cx)))
+            .when(enabled, |step| {
+                step.cursor_pointer().hover(|step| step.bg(p.surface_hover)).on_click(move |_, window, cx| on_change(target, window, cx))
+            })
             .when(previous, |step| step.child(chevron()))
             .child(div().min_w(px(if previous { 49. } else { 28. })).flex().justify_center().whitespace_nowrap().child(label))
             .when(!previous, |step| step.child(chevron()))
@@ -200,21 +248,29 @@ pub fn utc_offset() -> String {
 
 /// 把内容存成用户选择的文件，默认放在下载目录；失败时提示原因
 pub fn save_file(cx: &mut App, name: &str, bytes: Vec<u8>) {
-    let directory = directories::UserDirs::new().and_then(|dirs| dirs.download_dir().map(std::path::Path::to_path_buf)).unwrap_or_else(std::env::temp_dir);
+    let directory = directories::UserDirs::new()
+        .and_then(|dirs| dirs.download_dir().map(std::path::Path::to_path_buf))
+        .unwrap_or_else(std::env::temp_dir);
     let chosen = cx.prompt_for_new_path(&directory, Some(name));
 
     cx.spawn(async move |cx| {
         let Ok(Ok(Some(path))) = chosen.await else { return };
 
         if let Err(error) = std::fs::write(&path, bytes) {
-            let _ = cx.update(|cx| crate::ui::toast::error(cx, error.to_string()));
+            cx.update(|cx| crate::ui::toast::error(cx, error.to_string()));
         }
     })
     .detach();
 }
 
 /// 表头里带下拉箭头的筛选按钮：高 24、圆角 8、悬停与展开时有底色
-pub fn filter_trigger(id: impl Into<ElementId>, label: impl Into<SharedString>, open: bool, cell: &BoundsCell, p: Palette) -> Stateful<Div> {
+pub fn filter_trigger(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    open: bool,
+    cell: &BoundsCell,
+    p: Palette,
+) -> Stateful<Div> {
     div()
         .id(id)
         .relative()
@@ -277,7 +333,9 @@ pub fn chips(id: &'static str, options: Vec<(String, String, bool)>, on_toggle: 
             .t_caption()
             .cursor_pointer()
             .when(on, |chip| chip.bg(p.primary).text_color(p.inverse))
-            .when(!on, |chip| chip.bg(p.background).border_1().border_color(p.border).text_color(p.secondary).hover(|chip| chip.text_color(p.primary)))
+            .when(!on, |chip| {
+                chip.bg(p.background).border_1().border_color(p.border).text_color(p.secondary).hover(|chip| chip.text_color(p.primary))
+            })
             .child(label)
             .on_click(move |_, window, cx| on_toggle(value.clone(), window, cx))
     }))
@@ -310,7 +368,13 @@ pub fn inline_flow(text: &str, tail: AnyElement) -> Div {
         tokens.push(word);
     }
 
-    div().w_full().h_flex().flex_wrap().children(tokens.into_iter().map(|token| div().flex_none().child(token))).child(div().flex_none().child(" ")).child(tail)
+    div()
+        .w_full()
+        .h_flex()
+        .flex_wrap()
+        .children(tokens.into_iter().map(|token| div().flex_none().child(token)))
+        .child(div().flex_none().child(" "))
+        .child(tail)
 }
 
 /// 表单项的说明文字：行高 20，文字居中

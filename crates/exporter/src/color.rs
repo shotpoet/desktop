@@ -33,7 +33,12 @@ pub fn adjust_filters(color: &ColorAdjust) -> Option<String> {
     let mut filters: Vec<String> = Vec::new();
 
     if brightness != 0.0 || contrast != 0.0 || saturation != 0.0 {
-        filters.push(format!("eq=brightness={}:contrast={}:saturation={}", num((brightness * 0.3).clamp(-1.0, 1.0)), num((1.0 + contrast).max(0.0)), num((1.0 + saturation).clamp(0.0, 3.0))));
+        filters.push(format!(
+            "eq=brightness={}:contrast={}:saturation={}",
+            num((brightness * 0.3).clamp(-1.0, 1.0)),
+            num((1.0 + contrast).max(0.0)),
+            num((1.0 + saturation).clamp(0.0, 3.0))
+        ));
     }
 
     // 着色器：红加 temperature * 0.08、蓝减同样的量，绿加 tint * 0.06
@@ -46,7 +51,8 @@ pub fn adjust_filters(color: &ColorAdjust) -> Option<String> {
         let points: Vec<String> = (0..=8)
             .map(|index| {
                 let x = f64::from(index) / 8.0;
-                let y = (x + highlights * 0.25 * smoothstep(0.5, 1.0, x) + shadows * 0.25 * (1.0 - smoothstep(0.0, 0.5, x))).clamp(0.0, 1.0);
+                let y =
+                    (x + highlights * 0.25 * smoothstep(0.5, 1.0, x) + shadows * 0.25 * (1.0 - smoothstep(0.0, 0.5, x))).clamp(0.0, 1.0);
 
                 format!("{}/{}", num(x), num(y))
             })
@@ -83,7 +89,8 @@ mod tests {
     fn adjust() {
         assert_eq!(adjust_filters(&ColorAdjust::default()), None);
 
-        let color = ColorAdjust { brightness: Some(0.5), saturation: Some(-0.2), temperature: Some(0.5), shadows: Some(1.0), ..Default::default() };
+        let color =
+            ColorAdjust { brightness: Some(0.5), saturation: Some(-0.2), temperature: Some(0.5), shadows: Some(1.0), ..Default::default() };
         let text = adjust_filters(&color).unwrap();
 
         assert!(text.contains("eq=brightness=0.15:contrast=1:saturation=0.8"), "{text}");

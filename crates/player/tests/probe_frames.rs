@@ -161,7 +161,25 @@ fn variable_frame_rate_and_image() {
 
     let tmp = Tmp::new();
     // 每 10 帧只保留前 5 帧：画面出现在 0 到 0.13 秒，之后的 0.2 秒内没有新画面
-    let vfr = tmp.make("vfr.mp4", &["-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30:duration=4", "-vf", "select='lt(mod(n,10),5)'", "-fps_mode", "vfr", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"]);
+    let vfr = tmp.make(
+        "vfr.mp4",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x180:rate=30:duration=4",
+            "-vf",
+            "select='lt(mod(n,10),5)'",
+            "-fps_mode",
+            "vfr",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+        ],
+    );
     let decoder = Decoder::open(Source::path(&vfr)).unwrap();
     let held = decoder.frame_at(0.25, 320).unwrap();
     let anchor = cli_frame(&vfr, 4.0 / 30.0, 320, 180);

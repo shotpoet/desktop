@@ -9,7 +9,10 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use shotpoet_editor::{Item, Layout, Placement, SourceKind, TextAnimation, TextStyle, Timeline, Track, TrackKind, TransitionKind, edge_length, source_span, speed_of};
+use shotpoet_editor::{
+    Item, Layout, Placement, SourceKind, TextAnimation, TextStyle, Timeline, Track, TrackKind, TransitionKind, edge_length, source_span,
+    speed_of,
+};
 
 use crate::color::{adjust_filters, preset_filters};
 use crate::error::ExportError;
@@ -114,7 +117,13 @@ impl Geo {
 
     /// 画面不动、不缩放、不透明
     fn is_identity(&self) -> bool {
-        self.x == Ex::Const(0.0) && self.y == Ex::Const(0.0) && self.scale == Ex::Const(1.0) && self.rotation == Ex::Const(0.0) && self.opacity == Ex::Const(1.0) && !self.flip_x && !self.flip_y
+        self.x == Ex::Const(0.0)
+            && self.y == Ex::Const(0.0)
+            && self.scale == Ex::Const(1.0)
+            && self.rotation == Ex::Const(0.0)
+            && self.opacity == Ex::Const(1.0)
+            && !self.flip_x
+            && !self.flip_y
     }
 }
 
@@ -143,15 +152,42 @@ pub struct Builder<'a> {
     audible: bool,
 }
 
-pub fn build(timeline: &Timeline, layout: &Layout, sources: &HashMap<String, Source>, params: &Params, workdir: &Path) -> Result<Plan, ExportError> {
-    let mut builder = Builder { timeline, layout, sources, params, workdir, inputs: Vec::new(), input_of: HashMap::new(), video: Vec::new(), audio: Vec::new(), counter: 0, warnings: Vec::new(), fonts: None, audible: false };
+pub fn build(
+    timeline: &Timeline,
+    layout: &Layout,
+    sources: &HashMap<String, Source>,
+    params: &Params,
+    workdir: &Path,
+) -> Result<Plan, ExportError> {
+    let mut builder = Builder {
+        timeline,
+        layout,
+        sources,
+        params,
+        workdir,
+        inputs: Vec::new(),
+        input_of: HashMap::new(),
+        video: Vec::new(),
+        audio: Vec::new(),
+        counter: 0,
+        warnings: Vec::new(),
+        fonts: None,
+        audible: false,
+    };
 
     builder.compose_video()?;
     builder.compose_audio();
     builder.warnings.sort();
     builder.warnings.dedup();
 
-    Ok(Plan { inputs: builder.inputs, video: builder.video, audio: builder.audio, audible: builder.audible, duration: layout.duration, warnings: builder.warnings })
+    Ok(Plan {
+        inputs: builder.inputs,
+        video: builder.video,
+        audio: builder.audio,
+        audible: builder.audible,
+        duration: layout.duration,
+        warnings: builder.warnings,
+    })
 }
 
 impl Builder<'_> {
@@ -229,7 +265,14 @@ impl Builder<'_> {
         let mut base = self.compose_main()?;
 
         // 主轨比总时长短时后面补黑场
-        let main_end = self.timeline.main_track().map_or(0.0, |track| track.items.iter().filter_map(|item| self.layout.placements.get(&item.key)).map(|place| place.start + place.length).fold(0.0, f64::max));
+        let main_end = self.timeline.main_track().map_or(0.0, |track| {
+            track
+                .items
+                .iter()
+                .filter_map(|item| self.layout.placements.get(&item.key))
+                .map(|place| place.start + place.length)
+                .fold(0.0, f64::max)
+        });
 
         if base.is_none() {
             base = Some(self.blank("black", duration));
@@ -272,9 +315,19 @@ impl Builder<'_> {
             let segment = self.main_segment(track, index, item, &place)?;
 
             current = match (current.take(), previous) {
-                (Some((label, group_start)), Some((before, before_place))) if before_place.overlap >= 1.0 / fps && before.transition.is_some() => {
+                (Some((label, group_start)), Some((before, before_place)))
+                    if before_place.overlap >= 1.0 / fps && before.transition.is_some() =>
+                {
                     let transition = before.transition.unwrap();
-                    let out = self.join(&[&label, &segment], &format!("xfade=transition={}:duration={}:offset={}", xfade_name(transition.kind), num(before_place.overlap), num(place.start - group_start)));
+                    let out = self.join(
+                        &[&label, &segment],
+                        &format!(
+                            "xfade=transition={}:duration={}:offset={}",
+                            xfade_name(transition.kind),
+                            num(before_place.overlap),
+                            num(place.start - group_start)
+                        ),
+                    );
 
                     Some((out, group_start))
                 }
@@ -306,14 +359,18 @@ impl Builder<'_> {
     /// 主轨的一个片段：合成成片尺寸的画面，补足或截齐到时间线上的长度，再加上片头与片尾
     fn main_segment(&mut self, track: &Track, index: usize, item: &Item, place: &Placement) -> Result<String, ExportError> {
         let length = place.length;
-        let source = self.sources.get(&item.key).filter(|source| matches!(source.info.kind, SourceKind::Video | SourceKind::Image)).cloned();
+        let source =
+            self.sources.get(&item.key).filter(|source| matches!(source.info.kind, SourceKind::Video | SourceKind::Image)).cloned();
         let picture = match &source {
             Some(source) => self.main_picture(item, source, length),
             // 没有画面的片段（音频文件、缺素材）以黑场占位，保持时间线不错位
             None => self.blank("black", length),
         };
         let fps = self.params.fps;
-        let mut label = self.step(&picture, &format!("format=yuv420p,fps={fps},tpad=stop_mode=clone:stop_duration=0.5,trim=duration={},setpts=PTS-STARTPTS", num(length)));
+        let mut label = self.step(
+            &picture,
+            &format!("format=yuv420p,fps={fps},tpad=stop_mode=clone:stop_duration=0.5,trim=duration={},setpts=PTS-STARTPTS", num(length)),
+        );
 
         if index == 0 {
             label = self.main_edge(label, track.intro, length, true);
@@ -338,7 +395,11 @@ impl Builder<'_> {
         match transition.kind {
             TransitionKind::Fade | TransitionKind::Black | TransitionKind::White => {
                 let color = if transition.kind == TransitionKind::White { "white" } else { "black" };
-                let line = if entering { format!("fade=t=in:st=0:d={}:color={color}", num(span)) } else { format!("fade=t=out:st={}:d={}:color={color}", num(length - span), num(span)) };
+                let line = if entering {
+                    format!("fade=t=in:st=0:d={}:color={color}", num(span))
+                } else {
+                    format!("fade=t=out:st={}:d={}:color={color}", num(length - span), num(span))
+                };
 
                 self.step(&label, &line)
             }
@@ -485,7 +546,12 @@ impl Builder<'_> {
         let even = |value: u32| (value / 24).max(1) * 2;
         let (sw, sh) = (even(w), even(h));
 
-        self.step(label, &format!("scale={sw}:{sh}:force_original_aspect_ratio=increase,crop={sw}:{sh},gblur=sigma=1.8,scale={w}:{h}:flags=bilinear,setsar=1"))
+        self.step(
+            label,
+            &format!(
+                "scale={sw}:{sh}:force_original_aspect_ratio=increase,crop={sw}:{sh},gblur=sigma=1.8,scale={w}:{h}:flags=bilinear,setsar=1"
+            ),
+        )
     }
 
     /// 前景的滤镜链：裁切、翻转、按适配方式缩放（含画面缩放）、旋转与不透明度
@@ -530,7 +596,8 @@ impl Builder<'_> {
 
                 filters.push(format!("rotate=a={radians}:ow='rotw({radians})':oh='roth({radians})':c=black@0"));
             }
-            None => filters.push(format!("rotate=a='({})*PI/180':ow='ceil(hypot(iw,ih))':oh='ceil(hypot(iw,ih))':c=black@0", geo.rotation.text("t"))),
+            None => filters
+                .push(format!("rotate=a='({})*PI/180':ow='ceil(hypot(iw,ih))':oh='ceil(hypot(iw,ih))':c=black@0", geo.rotation.text("t"))),
         }
 
         if geo.opacity != Ex::Const(1.0) {
@@ -561,13 +628,21 @@ impl Builder<'_> {
             let path = self.workdir.join(format!("text-{}.png", self.inputs.len()));
 
             image.save(&path).map_err(|error| ExportError::Io(std::io::Error::other(error)))?;
-            self.inputs.push(["-loop", "1", "-framerate", &self.params.fps.to_string(), "-t", &num(length), "-i", &path.to_string_lossy()].map(str::to_owned).into());
+            self.inputs.push(
+                ["-loop", "1", "-framerate", &self.params.fps.to_string(), "-t", &num(length), "-i", &path.to_string_lossy()]
+                    .map(str::to_owned)
+                    .into(),
+            );
 
             let input = self.inputs.len() - 1;
 
             (self.step(&format!("{input}:v"), &format!("fps={},setsar=1,trim=duration={}", self.params.fps, num(length))), Fit::None)
         } else {
-            let Some(source) = self.sources.get(&item.key).filter(|source| matches!(source.info.kind, SourceKind::Video | SourceKind::Image)).cloned() else { return Ok(base) };
+            let Some(source) =
+                self.sources.get(&item.key).filter(|source| matches!(source.info.kind, SourceKind::Video | SourceKind::Image)).cloned()
+            else {
+                return Ok(base);
+            };
 
             if track.kind != TrackKind::Video {
                 return Ok(base);
@@ -613,7 +688,11 @@ impl Builder<'_> {
             }
 
             if !matches!(transition.kind, TransitionKind::Fade | TransitionKind::Black | TransitionKind::White) {
-                self.warn(format!("overlay {} transition {} is approximated with a fade", if entering { "enter" } else { "exit" }, xfade_name(transition.kind)));
+                self.warn(format!(
+                    "overlay {} transition {} is approximated with a fade",
+                    if entering { "enter" } else { "exit" },
+                    xfade_name(transition.kind)
+                ));
             }
 
             filters.push(alpha_fade(entering, span, length));
@@ -657,7 +736,11 @@ impl Builder<'_> {
 
         for (kind, entering) in [(animation.enter.as_str(), true), (animation.out.as_str(), false)] {
             // 进度 p 为 0 到 1，只在入场的头 `duration` 秒或出场的末 `duration` 秒里生效
-            let (progress, within) = if entering { (format!("(@/{})", num(duration)), format!("lt(@,{})", num(duration))) } else { (format!("(({}-@)/{})", num(length), num(duration)), format!("gt(@,{})", num(length - duration))) };
+            let (progress, within) = if entering {
+                (format!("(@/{})", num(duration)), format!("lt(@,{})", num(duration)))
+            } else {
+                (format!("(({}-@)/{})", num(length), num(duration)), format!("gt(@,{})", num(length - duration)))
+            };
             let mut fade = duration;
             let mut multiply = |ex: Ex| motion.scale = Some(motion.scale.take().map_or(ex.clone(), |scale| scale.mul(&ex)));
 
@@ -672,7 +755,9 @@ impl Builder<'_> {
                 }
                 "zoom" => multiply(Ex::Dyn(format!("if({within},0.6+0.4*(1-pow(1-{progress},3)),1)"))),
                 "pop" => {
-                    multiply(Ex::Dyn(format!("if({within},if(lt({progress},0.7),0.5+0.62*{progress}/0.7,1.12-0.12*({progress}-0.7)/0.3),1)")));
+                    multiply(Ex::Dyn(format!(
+                        "if({within},if(lt({progress},0.7),0.5+0.62*{progress}/0.7,1.12-0.12*({progress}-0.7)/0.3),1)"
+                    )));
                     fade = duration / 3.0;
                 }
                 "typewriter" => warnings.push("text animation typewriter is approximated with a fade".into()),
@@ -710,7 +795,14 @@ impl Builder<'_> {
 
             for (index, item) in track.items.iter().enumerate() {
                 let Some(place) = self.layout.placements.get(&item.key).copied().filter(|place| place.length > 0.0) else { continue };
-                let Some(source) = self.sources.get(&item.key).filter(|source| source.has_audio && matches!(source.info.kind, SourceKind::Video | SourceKind::Audio)).cloned() else { continue };
+                let Some(source) = self
+                    .sources
+                    .get(&item.key)
+                    .filter(|source| source.has_audio && matches!(source.info.kind, SourceKind::Video | SourceKind::Audio))
+                    .cloned()
+                else {
+                    continue;
+                };
 
                 if item.muted == Some(true) {
                     continue;
@@ -719,7 +811,11 @@ impl Builder<'_> {
                 let input = self.input(item, &source, place.length);
                 let length = place.length;
                 let (start, end) = source_span(item, Some(&source.info));
-                let mut filters = vec!["aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo".to_owned(), format!("atrim=duration={}", num(end - start)), "asetpts=PTS-STARTPTS".to_owned()];
+                let mut filters = vec![
+                    "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo".to_owned(),
+                    format!("atrim=duration={}", num(end - start)),
+                    "asetpts=PTS-STARTPTS".to_owned(),
+                ];
 
                 filters.extend(tempo_filters(speed_of(item)));
                 filters.push(format!("atrim=duration={}", num(length)));
@@ -752,11 +848,17 @@ impl Builder<'_> {
                     }
                 }
 
-                for (fade, entering) in [(item.fade_in.unwrap_or(0.0), true), (item.fade_out.unwrap_or(0.0), false), (cross_in, true), (cross_out, false)] {
+                for (fade, entering) in
+                    [(item.fade_in.unwrap_or(0.0), true), (item.fade_out.unwrap_or(0.0), false), (cross_in, true), (cross_out, false)]
+                {
                     let fade = fade.min(length);
 
                     if fade > 0.0 {
-                        filters.push(if entering { format!("afade=t=in:st=0:d={}", num(fade)) } else { format!("afade=t=out:st={}:d={}", num(length - fade), num(fade)) });
+                        filters.push(if entering {
+                            format!("afade=t=in:st=0:d={}", num(fade))
+                        } else {
+                            format!("afade=t=out:st={}:d={}", num(length - fade), num(fade))
+                        });
                     }
                 }
 
@@ -774,7 +876,11 @@ impl Builder<'_> {
 
         let heads: String = labels.iter().map(|label| format!("[{label}]")).collect();
 
-        self.audio.push(if labels.len() == 1 { format!("{heads}anull[mix]") } else { format!("{heads}amix=inputs={}:duration=longest:normalize=0:dropout_transition=0[mix]", labels.len()) });
+        self.audio.push(if labels.len() == 1 {
+            format!("{heads}anull[mix]")
+        } else {
+            format!("{heads}amix=inputs={}:duration=longest:normalize=0:dropout_transition=0[mix]", labels.len())
+        });
     }
 }
 
@@ -792,7 +898,11 @@ fn opacity_filter(opacity: &Ex) -> String {
 }
 
 fn alpha_fade(entering: bool, span: f64, length: f64) -> String {
-    if entering { format!("fade=t=in:st=0:d={}:alpha=1", num(span)) } else { format!("fade=t=out:st={}:d={}:alpha=1", num((length - span).max(0.0)), num(span)) }
+    if entering {
+        format!("fade=t=in:st=0:d={}:alpha=1", num(span))
+    } else {
+        format!("fade=t=out:st={}:d={}:alpha=1", num((length - span).max(0.0)), num(span))
+    }
 }
 
 /// 变速：`atempo` 每级 0.5 到 2，超出的拆成几级
@@ -819,7 +929,20 @@ fn tempo_filters(speed: f64) -> Vec<String> {
 
 /// 旧客户端的默认文字样式
 pub fn default_text_style() -> TextStyle {
-    TextStyle { font: "sans".into(), size: 0.045, weight: 700, italic: None, color: "#ffffff".into(), stroke: Some(0.1), stroke_color: Some("#000000".into()), shadow: Some(true), background: None, align: "center".into(), line_height: 1.25, width: 0.86 }
+    TextStyle {
+        font: "sans".into(),
+        size: 0.045,
+        weight: 700,
+        italic: None,
+        color: "#ffffff".into(),
+        stroke: Some(0.1),
+        stroke_color: Some("#000000".into()),
+        shadow: Some(true),
+        background: None,
+        align: "center".into(),
+        line_height: 1.25,
+        width: 0.86,
+    }
 }
 
 #[cfg(test)]
@@ -831,27 +954,87 @@ mod tests {
     use super::*;
 
     fn video(id: &str, duration: f64) -> Source {
-        Source { path: PathBuf::from(format!("/media/{id}.mp4")), info: SourceInfo { kind: SourceKind::Video, src: id.into(), duration, width: 640, height: 360 }, has_audio: true }
+        Source {
+            path: PathBuf::from(format!("/media/{id}.mp4")),
+            info: SourceInfo { kind: SourceKind::Video, src: id.into(), duration, width: 640, height: 360 },
+            has_audio: true,
+        }
     }
 
     fn track(key: &str, kind: TrackKind, main: bool, items: Vec<Item>) -> Track {
-        Track { key: key.into(), kind, main: main.then_some(true), muted: None, hidden: None, locked: None, subtitles: None, intro: None, outro: None, items }
+        Track {
+            key: key.into(),
+            kind,
+            main: main.then_some(true),
+            muted: None,
+            hidden: None,
+            locked: None,
+            subtitles: None,
+            intro: None,
+            outro: None,
+            items,
+        }
     }
 
     /// 含转场、变速、画中画与文字的时间线：滤镜图里的节点与参数齐全，转场的偏移与时长和布局一致
     #[test]
     fn filter_graph_matches_layout() {
-        let a = Item { key: "a".into(), upload: Some("a".into()), source_in: Some(1.0), source_out: Some(5.0), transition: Some(shotpoet_editor::Transition { kind: TransitionKind::SlideLeft, duration: 1.0 }), ..Default::default() };
-        let b = Item { key: "b".into(), media: Some("b".into()), source_out: Some(4.0), speed: Some(2.0), fade_out: Some(0.5), ..Default::default() };
-        let pip = Item { key: "pip".into(), upload: Some("a".into()), start: Some(1.0), source_out: Some(2.0), transform: Some(Transform { x: 0.25, y: -0.25, scale: 0.3, rotation: 10.0, flip_x: None, flip_y: None }), enter: Some(Transition { kind: TransitionKind::Fade, duration: 0.2 }), ..Default::default() };
-        let style = TextStyle { font: "sans".into(), size: 0.05, weight: 700, italic: None, color: "#ffffff".into(), stroke: None, stroke_color: None, shadow: None, background: None, align: "center".into(), line_height: 1.2, width: 0.8 };
-        let text = Item { key: "t".into(), start: Some(0.5), duration: Some(2.0), text: Some("Hello".into()), style: Some(style), ..Default::default() };
+        let a = Item {
+            key: "a".into(),
+            upload: Some("a".into()),
+            source_in: Some(1.0),
+            source_out: Some(5.0),
+            transition: Some(shotpoet_editor::Transition { kind: TransitionKind::SlideLeft, duration: 1.0 }),
+            ..Default::default()
+        };
+        let b = Item {
+            key: "b".into(),
+            media: Some("b".into()),
+            source_out: Some(4.0),
+            speed: Some(2.0),
+            fade_out: Some(0.5),
+            ..Default::default()
+        };
+        let pip = Item {
+            key: "pip".into(),
+            upload: Some("a".into()),
+            start: Some(1.0),
+            source_out: Some(2.0),
+            transform: Some(Transform { x: 0.25, y: -0.25, scale: 0.3, rotation: 10.0, flip_x: None, flip_y: None }),
+            enter: Some(Transition { kind: TransitionKind::Fade, duration: 0.2 }),
+            ..Default::default()
+        };
+        let style = TextStyle {
+            font: "sans".into(),
+            size: 0.05,
+            weight: 700,
+            italic: None,
+            color: "#ffffff".into(),
+            stroke: None,
+            stroke_color: None,
+            shadow: None,
+            background: None,
+            align: "center".into(),
+            line_height: 1.2,
+            width: 0.8,
+        };
+        let text = Item {
+            key: "t".into(),
+            start: Some(0.5),
+            duration: Some(2.0),
+            text: Some("Hello".into()),
+            style: Some(style),
+            ..Default::default()
+        };
         let mut main = track("main", TrackKind::Video, true, vec![a, b]);
 
         main.intro = Some(Transition { kind: TransitionKind::Black, duration: 0.5 });
 
-        let timeline = Timeline { tracks: vec![track("t1", TrackKind::Text, false, vec![text]), track("v2", TrackKind::Video, false, vec![pip]), main] };
-        let sources = HashMap::from([("a".to_owned(), video("a", 10.0)), ("pip".to_owned(), video("a", 10.0)), ("b".to_owned(), video("b", 8.0))]);
+        let timeline = Timeline {
+            tracks: vec![track("t1", TrackKind::Text, false, vec![text]), track("v2", TrackKind::Video, false, vec![pip]), main],
+        };
+        let sources =
+            HashMap::from([("a".to_owned(), video("a", 10.0)), ("pip".to_owned(), video("a", 10.0)), ("b".to_owned(), video("b", 8.0))]);
         let layout = layout_timeline(&timeline, |item| sources.get(&item.key).map(|source| &source.info));
         let dir = tempfile::tempdir().unwrap();
         let params = Params { width: 1280, height: 720, fps: 30 };
@@ -862,7 +1045,10 @@ mod tests {
         let b = layout.placements["b"];
 
         assert_eq!((layout.placements["a"].length, b.start, b.length, layout.placements["a"].overlap), (4.0, 3.0, 2.0, 1.0));
-        assert!(graph.contains(&format!("xfade=transition=slideleft:duration={}:offset={}", num(layout.placements["a"].overlap), num(b.start))), "{graph}");
+        assert!(
+            graph.contains(&format!("xfade=transition=slideleft:duration={}:offset={}", num(layout.placements["a"].overlap), num(b.start))),
+            "{graph}"
+        );
         assert_eq!(layout.duration, 5.0);
 
         // 变速、片头淡入、叠加位置与时间线平移、音频摆位与混音
@@ -885,7 +1071,11 @@ mod tests {
         assert!(graph.contains("setpts=PTS+0.5/TB"), "{graph}");
 
         // 视频输入带入点与区间
-        assert!(plan.inputs.iter().any(|args| args.starts_with(&["-ss".to_owned(), "1".to_owned(), "-t".to_owned(), "4".to_owned()])), "{:?}", plan.inputs);
+        assert!(
+            plan.inputs.iter().any(|args| args.starts_with(&["-ss".to_owned(), "1".to_owned(), "-t".to_owned(), "4".to_owned()])),
+            "{:?}",
+            plan.inputs
+        );
     }
 
     #[test]

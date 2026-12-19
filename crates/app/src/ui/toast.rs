@@ -54,7 +54,7 @@ pub fn show(cx: &mut App, text: impl AsRef<str>, success: bool) {
 
     cx.spawn(async move |cx| {
         cx.background_executor().timer(duration).await;
-        let _ = host.update(cx, |toasts, cx| {
+        host.update(cx, |toasts, cx| {
             if toasts.serial == serial {
                 toasts.visible = false;
                 cx.notify();
@@ -87,7 +87,7 @@ impl Render for Toasts {
         let p = cx.theme();
         let size = window.viewport_size();
         let max = (f32::from(size.width) - self.inset - 32.).max(120.);
-        let wrapped = self.message.chars().count() as f32 * 14. > max - 32.;
+        let _wrapped = self.message.chars().count() as f32 * 14. > max - 32.;
 
         div()
             .absolute()
@@ -105,14 +105,18 @@ impl Render for Toasts {
                     .h_flex()
                     .items_center()
                     .gap(px(8.))
-                    .rounded(px(if wrapped { 20. } else { 20. }))
+                    .rounded(px(20.))
                     .bg(p.surface)
                     .shadow(p.popover())
                     .t_body()
                     .text_color(p.primary)
                     .when(self.success, |toast| toast.child(icon("check", 16, p.success)))
                     .child(self.message.clone())
-                    .with_animation(("toast-fade", self.serial as usize), Animation::new(std::time::Duration::from_millis(200)).with_easing(crate::ui::motion::ease_out), |element, t| element.opacity(t)),
+                    .with_animation(
+                        ("toast-fade", self.serial as usize),
+                        Animation::new(std::time::Duration::from_millis(200)).with_easing(crate::ui::motion::ease_out),
+                        |element, t| element.opacity(t),
+                    ),
             )
             .into_any_element()
     }

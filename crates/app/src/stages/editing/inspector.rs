@@ -5,14 +5,15 @@ use gpui_kit::component::input::Textarea;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use shotpoet_editor::{
-    ColorField, CropSide, Item, KeyframeProp, Layout, SourceKind, TEXT_COLORS, TEXT_MOTIONS, TEXT_OUT_MOTIONS, TextAnimation, TextStyle, Timeline, Track, Transform, TrackKind, Transition, TransitionKind, TRANSITION_KINDS, edge_transition_kinds, find_item, has_keyframes,
+    ColorField, CropSide, Item, KeyframeProp, Layout, SourceKind, TEXT_COLORS, TEXT_MOTIONS, TEXT_OUT_MOTIONS, TRANSITION_KINDS,
+    TextAnimation, TextStyle, Timeline, TrackKind, Transform, Transition, TransitionKind, edge_transition_kinds, find_item, has_keyframes,
     keyframe_at, overlay_transition_kinds, remove_keyframe, set_keyframe, set_value, value_at,
 };
 
+use super::EditingStage;
 use super::panels::{FILTER_PRESETS, parse_color};
 use super::timeline::{diamond, transition_label, transition_value};
 use super::widgets::{Tip as _, chip, field, inset_ring, reset_button, section, segmented, switch};
-use super::EditingStage;
 use crate::i18n::{t, t_with};
 use crate::theme::{Palette, Typography};
 use crate::ui::icon;
@@ -40,15 +41,35 @@ fn transition_kind_of(value: &str) -> Option<TransitionKind> {
 
 impl EditingStage {
     /// 属性面板：宽 272、左侧一条竖分割线，栏内纵向滚动
-    pub(super) fn render_inspector(&mut self, p: Palette, timeline: &Timeline, layout: &Layout, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_inspector(
+        &mut self,
+        p: Palette,
+        timeline: &Timeline,
+        layout: &Layout,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let selected = self.store.read(cx).editing.selected.clone();
         let frame = div().id("inspector").flex_none().w(px(272.)).h_full().border_l_1().border_color(p.alpha2);
         let found = if selected.len() == 1 { find_item(timeline, &selected[0]) } else { None };
 
         let Some((track_index, item)) = found else {
-            let text = if selected.len() > 1 { t_with("agent.editing.multiSelected", &[("count", selected.len().to_string())]) } else { t("agent.editing.noSelection") };
+            let text = if selected.len() > 1 {
+                t_with("agent.editing.multiSelected", &[("count", selected.len().to_string())])
+            } else {
+                t("agent.editing.noSelection")
+            };
 
-            return frame.flex().items_center().justify_center().px_6().text_center().t_body().text_color(p.tertiary).child(text).into_any_element();
+            return frame
+                .flex()
+                .items_center()
+                .justify_center()
+                .px_6()
+                .text_center()
+                .t_body()
+                .text_color(p.tertiary)
+                .child(text)
+                .into_any_element();
         };
 
         let track = timeline.tracks[track_index].clone();
@@ -68,13 +89,17 @@ impl EditingStage {
         let key = item.key.clone();
 
         if track.kind == TrackKind::Text {
-            return self.render_text_inspector(frame, p, &item, length, timeline, window, cx);
+            return self.render_text_inspector(frame, p, &item, length, window, cx);
         }
 
         let transform = item.transform.unwrap_or(Transform::IDENTITY);
         let crop = item.crop.unwrap_or(shotpoet_editor::Crop { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 });
         let color = item.color.clone().unwrap_or_default();
-        let next = if track.is_main() { track.items.iter().position(|entry| entry.key == key).and_then(|index| track.items.get(index + 1)) } else { None };
+        let next = if track.is_main() {
+            track.items.iter().position(|entry| entry.key == key).and_then(|index| track.items.get(index + 1))
+        } else {
+            None
+        };
         let first = track.is_main() && track.items.first().is_some_and(|entry| entry.key == key);
         let last = track.is_main() && track.items.last().is_some_and(|entry| entry.key == key);
 
@@ -89,7 +114,9 @@ impl EditingStage {
                         transform: None,
                         fit: None,
                         opacity: None,
-                        keyframes: item.keyframes.as_ref().and_then(|frames| frames.get("volume").map(|volume| [("volume".to_owned(), volume.clone())].into_iter().collect())),
+                        keyframes: item.keyframes.as_ref().and_then(|frames| {
+                            frames.get("volume").map(|volume| [("volume".to_owned(), volume.clone())].into_iter().collect())
+                        }),
                         ..item.clone()
                     });
                 }))
@@ -99,26 +126,120 @@ impl EditingStage {
                 let key = key.clone();
                 let current = item.fit.clone().unwrap_or_else(|| "contain".to_owned());
 
-                segmented("fit", vec![(t("agent.editing.fitContain"), current == "contain"), (t("agent.editing.fitCover"), current == "cover")], p, move |index, this, _, cx| {
-                    let fit = if index == 0 { "contain" } else { "cover" };
-                    this.edit_item(&key, &format!("fit:{key}"), cx, |item| Item { fit: Some(fit.to_owned()), ..item.clone() });
-                }, cx)
+                segmented(
+                    "fit",
+                    vec![(t("agent.editing.fitContain"), current == "contain"), (t("agent.editing.fitCover"), current == "cover")],
+                    p,
+                    move |index, this, _, cx| {
+                        let fit = if index == 0 { "contain" } else { "cover" };
+                        this.edit_item(&key, &format!("fit:{key}"), cx, |item| Item { fit: Some(fit.to_owned()), ..item.clone() });
+                    },
+                    cx,
+                )
             };
 
             let mut children: Vec<AnyElement> = vec![fit.into_any_element()];
 
-            children.push(self.animated(&item, KeyframeProp::Scale, "scale", t("agent.editing.scale"), 100.0, 10.0, 400.0, 1.0, percent, local, inside, p, cx));
-            children.push(self.animated(&item, KeyframeProp::X, "x", t("agent.editing.positionX"), 100.0, -100.0, 100.0, 1.0, percent, local, inside, p, cx));
-            children.push(self.animated(&item, KeyframeProp::Y, "y", t("agent.editing.positionY"), 100.0, -100.0, 100.0, 1.0, percent, local, inside, p, cx));
-            children.push(self.animated(&item, KeyframeProp::Rotation, "rotation", t("agent.editing.rotation"), 1.0, -180.0, 180.0, 1.0, |value| format!("{}°", value.round() as i64), local, inside, p, cx));
-            children.push(self.animated(&item, KeyframeProp::Opacity, "opacity", t("agent.editing.opacity"), 100.0, 0.0, 100.0, 1.0, percent, local, inside, p, cx));
+            children.push(self.animated(
+                &item,
+                KeyframeProp::Scale,
+                "scale",
+                t("agent.editing.scale"),
+                100.0,
+                10.0,
+                400.0,
+                1.0,
+                percent,
+                local,
+                inside,
+                p,
+                cx,
+            ));
+            children.push(self.animated(
+                &item,
+                KeyframeProp::X,
+                "x",
+                t("agent.editing.positionX"),
+                100.0,
+                -100.0,
+                100.0,
+                1.0,
+                percent,
+                local,
+                inside,
+                p,
+                cx,
+            ));
+            children.push(self.animated(
+                &item,
+                KeyframeProp::Y,
+                "y",
+                t("agent.editing.positionY"),
+                100.0,
+                -100.0,
+                100.0,
+                1.0,
+                percent,
+                local,
+                inside,
+                p,
+                cx,
+            ));
+            children.push(self.animated(
+                &item,
+                KeyframeProp::Rotation,
+                "rotation",
+                t("agent.editing.rotation"),
+                1.0,
+                -180.0,
+                180.0,
+                1.0,
+                |value| format!("{}°", value.round() as i64),
+                local,
+                inside,
+                p,
+                cx,
+            ));
+            children.push(self.animated(
+                &item,
+                KeyframeProp::Opacity,
+                "opacity",
+                t("agent.editing.opacity"),
+                100.0,
+                0.0,
+                100.0,
+                1.0,
+                percent,
+                local,
+                inside,
+                p,
+                cx,
+            ));
 
             children.push(
                 div()
                     .h_flex()
                     .gap_2()
-                    .child(self.flip_chip("flip-h", "dock-left", t("agent.editing.flipH"), transform.flip_x.unwrap_or(false), true, &key, p, cx))
-                    .child(self.flip_chip("flip-v", "dock-top", t("agent.editing.flipV"), transform.flip_y.unwrap_or(false), false, &key, p, cx))
+                    .child(self.flip_chip(
+                        "flip-h",
+                        "dock-left",
+                        t("agent.editing.flipH"),
+                        transform.flip_x.unwrap_or(false),
+                        true,
+                        &key,
+                        p,
+                        cx,
+                    ))
+                    .child(self.flip_chip(
+                        "flip-v",
+                        "dock-top",
+                        t("agent.editing.flipV"),
+                        transform.flip_y.unwrap_or(false),
+                        false,
+                        &key,
+                        p,
+                        cx,
+                    ))
                     .into_any_element(),
             );
 
@@ -126,9 +247,29 @@ impl EditingStage {
                 let zoom = ((item.zoom.unwrap_or(1.0) - 1.0) * 100.0).round();
                 let slider_key = key.clone();
 
-                children.push(field(t("agent.editing.kenBurns"), None, self.slider("zoom-effect", zoom, -30.0, 50.0, 1.0, signed_percent(zoom), p, move |this, value, cx| {
-                    this.edit_item(&slider_key, &format!("zoom:{slider_key}"), cx, |item| shotpoet_editor::set_zoom(item, value));
-                }, cx), p).into_any_element());
+                children.push(
+                    field(
+                        t("agent.editing.kenBurns"),
+                        None,
+                        self.slider(
+                            "zoom-effect",
+                            zoom,
+                            -30.0,
+                            50.0,
+                            1.0,
+                            signed_percent(zoom),
+                            p,
+                            move |this, value, cx| {
+                                this.edit_item(&slider_key, &format!("zoom:{slider_key}"), cx, |item| {
+                                    shotpoet_editor::set_zoom(item, value)
+                                });
+                            },
+                            cx,
+                        ),
+                        p,
+                    )
+                    .into_any_element(),
+                );
             }
 
             sections.push(section(t("agent.editing.picture"), Some(reset.into_any_element()), children, p).into_any_element());
@@ -136,9 +277,16 @@ impl EditingStage {
             // 裁剪
             let reset = {
                 let key = key.clone();
-                reset_button("reset-crop", t("agent.editing.reset"), p).on_click(cx.listener(move |this, _, _, cx| this.edit_item(&key, &format!("cropReset:{key}"), cx, |item| Item { crop: None, ..item.clone() })))
+                reset_button("reset-crop", t("agent.editing.reset"), p).on_click(cx.listener(move |this, _, _, cx| {
+                    this.edit_item(&key, &format!("cropReset:{key}"), cx, |item| Item { crop: None, ..item.clone() })
+                }))
             };
-            let sides = [("left", CropSide::Left, crop.left), ("right", CropSide::Right, crop.right), ("top", CropSide::Top, crop.top), ("bottom", CropSide::Bottom, crop.bottom)];
+            let sides = [
+                ("left", CropSide::Left, crop.left),
+                ("right", CropSide::Right, crop.right),
+                ("top", CropSide::Top, crop.top),
+                ("bottom", CropSide::Bottom, crop.bottom),
+            ];
             let children: Vec<AnyElement> = sides
                 .into_iter()
                 .map(|(name, side, current)| {
@@ -146,9 +294,26 @@ impl EditingStage {
                     let label = t(&format!("agent.editing.cropSides.{name}"));
                     let value = (current * 100.0).round();
 
-                    field(label, None, self.slider(&format!("crop-{name}"), value, 0.0, 45.0, 1.0, percent(value), p, move |this, value, cx| {
-                        this.edit_item(&slider_key, &format!("crop-{name}:{slider_key}"), cx, |item| shotpoet_editor::set_crop(item, side, value));
-                    }, cx), p)
+                    field(
+                        label,
+                        None,
+                        self.slider(
+                            &format!("crop-{name}"),
+                            value,
+                            0.0,
+                            45.0,
+                            1.0,
+                            percent(value),
+                            p,
+                            move |this, value, cx| {
+                                this.edit_item(&slider_key, &format!("crop-{name}:{slider_key}"), cx, |item| {
+                                    shotpoet_editor::set_crop(item, side, value)
+                                });
+                            },
+                            cx,
+                        ),
+                        p,
+                    )
                     .into_any_element()
                 })
                 .collect();
@@ -173,7 +338,10 @@ impl EditingStage {
 
                         for track in &mut timeline.tracks {
                             if main && track.key == main_key {
-                                let (first, last) = (track.items.first().is_some_and(|item| item.key == key), track.items.last().is_some_and(|item| item.key == key));
+                                let (first, last) = (
+                                    track.items.first().is_some_and(|item| item.key == key),
+                                    track.items.last().is_some_and(|item| item.key == key),
+                                );
 
                                 if first {
                                     track.intro = None;
@@ -205,19 +373,59 @@ impl EditingStage {
 
             if track.is_main() {
                 if first {
-                    children.push(self.transition_field("intro", t("agent.editing.places.intro"), edge_transition_kinds(), track.intro, TransitionTarget::Track(main_key.clone(), true), p, cx));
+                    children.push(self.transition_field(
+                        "intro",
+                        t("agent.editing.places.intro"),
+                        edge_transition_kinds(),
+                        track.intro,
+                        TransitionTarget::Track(main_key.clone(), true),
+                        p,
+                        cx,
+                    ));
                 }
 
                 if next.is_some() {
-                    children.push(self.transition_field("join", t("agent.editing.toNext"), TRANSITION_KINDS.to_vec(), item.transition, TransitionTarget::Item(key.clone(), TransitionSlot::Join), p, cx));
+                    children.push(self.transition_field(
+                        "join",
+                        t("agent.editing.toNext"),
+                        TRANSITION_KINDS.to_vec(),
+                        item.transition,
+                        TransitionTarget::Item(key.clone(), TransitionSlot::Join),
+                        p,
+                        cx,
+                    ));
                 }
 
                 if last {
-                    children.push(self.transition_field("outro", t("agent.editing.places.outro"), edge_transition_kinds(), track.outro, TransitionTarget::Track(main_key.clone(), false), p, cx));
+                    children.push(self.transition_field(
+                        "outro",
+                        t("agent.editing.places.outro"),
+                        edge_transition_kinds(),
+                        track.outro,
+                        TransitionTarget::Track(main_key.clone(), false),
+                        p,
+                        cx,
+                    ));
                 }
             } else {
-                children.push(self.transition_field("enter", t("agent.editing.animationIn"), overlay_transition_kinds(), item.enter, TransitionTarget::Item(key.clone(), TransitionSlot::Enter), p, cx));
-                children.push(self.transition_field("exit", t("agent.editing.animationOut"), overlay_transition_kinds(), item.exit, TransitionTarget::Item(key.clone(), TransitionSlot::Exit), p, cx));
+                children.push(self.transition_field(
+                    "enter",
+                    t("agent.editing.animationIn"),
+                    overlay_transition_kinds(),
+                    item.enter,
+                    TransitionTarget::Item(key.clone(), TransitionSlot::Enter),
+                    p,
+                    cx,
+                ));
+                children.push(self.transition_field(
+                    "exit",
+                    t("agent.editing.animationOut"),
+                    overlay_transition_kinds(),
+                    item.exit,
+                    TransitionTarget::Item(key.clone(), TransitionSlot::Exit),
+                    p,
+                    cx,
+                ));
             }
 
             sections.push(section(t("agent.editing.transition"), Some(reset.into_any_element()), children, p).into_any_element());
@@ -227,16 +435,27 @@ impl EditingStage {
         if visual {
             let reset = {
                 let key = key.clone();
-                reset_button("reset-color", t("agent.editing.reset"), p).on_click(cx.listener(move |this, _, _, cx| this.edit_item(&key, &format!("colorReset:{key}"), cx, |item| Item { color: None, ..item.clone() })))
+                reset_button("reset-color", t("agent.editing.reset"), p).on_click(cx.listener(move |this, _, _, cx| {
+                    this.edit_item(&key, &format!("colorReset:{key}"), cx, |item| Item { color: None, ..item.clone() })
+                }))
             };
 
             let mut options = vec![(t("agent.editing.filters.none"), String::new())];
             options.extend(FILTER_PRESETS.iter().map(|preset| (t(&format!("agent.editing.filters.{preset}")), (*preset).to_owned())));
 
             let select_key = key.clone();
-            let filter = self.select_field("filter", options, color.filter.clone().unwrap_or_default(), p, move |this, value, cx| {
-                this.edit_item(&select_key, &format!("filter:{select_key}"), cx, |item| shotpoet_editor::set_filter(item, (!value.is_empty()).then_some(value)));
-            }, cx);
+            let filter = self.select_field(
+                "filter",
+                options,
+                color.filter.clone().unwrap_or_default(),
+                p,
+                move |this, value, cx| {
+                    this.edit_item(&select_key, &format!("filter:{select_key}"), cx, |item| {
+                        shotpoet_editor::set_filter(item, (!value.is_empty()).then_some(value))
+                    });
+                },
+                cx,
+            );
 
             let mut children: Vec<AnyElement> = vec![filter];
 
@@ -244,9 +463,29 @@ impl EditingStage {
                 let slider_key = key.clone();
                 let value = (color.strength.unwrap_or(1.0) * 100.0).round();
 
-                children.push(field(t("agent.editing.filterStrength"), None, self.slider("filter-strength", value, 0.0, 100.0, 1.0, percent(value), p, move |this, value, cx| {
-                    this.edit_item(&slider_key, &format!("strength:{slider_key}"), cx, |item| shotpoet_editor::set_filter_strength(item, value));
-                }, cx), p).into_any_element());
+                children.push(
+                    field(
+                        t("agent.editing.filterStrength"),
+                        None,
+                        self.slider(
+                            "filter-strength",
+                            value,
+                            0.0,
+                            100.0,
+                            1.0,
+                            percent(value),
+                            p,
+                            move |this, value, cx| {
+                                this.edit_item(&slider_key, &format!("strength:{slider_key}"), cx, |item| {
+                                    shotpoet_editor::set_filter_strength(item, value)
+                                });
+                            },
+                            cx,
+                        ),
+                        p,
+                    )
+                    .into_any_element(),
+                );
             }
 
             for color_field in ColorField::ALL {
@@ -255,9 +494,29 @@ impl EditingStage {
                 let current = color_value(&color, color_field);
                 let value = (current * 100.0).round();
 
-                children.push(field(t(&format!("agent.editing.adjust.{name}")), None, self.slider(&format!("adjust-{name}"), value, -100.0, 100.0, 1.0, signed(value), p, move |this, value, cx| {
-                    this.edit_item(&slider_key, &format!("{name}:{slider_key}"), cx, |item| shotpoet_editor::set_color(item, color_field, value));
-                }, cx), p).into_any_element());
+                children.push(
+                    field(
+                        t(&format!("agent.editing.adjust.{name}")),
+                        None,
+                        self.slider(
+                            &format!("adjust-{name}"),
+                            value,
+                            -100.0,
+                            100.0,
+                            1.0,
+                            signed(value),
+                            p,
+                            move |this, value, cx| {
+                                this.edit_item(&slider_key, &format!("{name}:{slider_key}"), cx, |item| {
+                                    shotpoet_editor::set_color(item, color_field, value)
+                                });
+                            },
+                            cx,
+                        ),
+                        p,
+                    )
+                    .into_any_element(),
+                );
             }
 
             sections.push(section(t("agent.editing.color"), Some(reset.into_any_element()), children, p).into_any_element());
@@ -267,15 +526,28 @@ impl EditingStage {
         if timed {
             let reset = {
                 let key = key.clone();
-                reset_button("reset-speed", t("agent.editing.reset"), p).on_click(cx.listener(move |this, _, _, cx| this.edit_item(&key, &format!("speed:{key}"), cx, |item| Item { speed: None, ..item.clone() })))
+                reset_button("reset-speed", t("agent.editing.reset"), p).on_click(cx.listener(move |this, _, _, cx| {
+                    this.edit_item(&key, &format!("speed:{key}"), cx, |item| Item { speed: None, ..item.clone() })
+                }))
             };
             let current = item.speed.unwrap_or(1.0);
             let slider_key = key.clone();
-            let mut children = vec![self
-                .slider("speed", current, 0.25, 4.0, 0.05, format!("{}×", (current * 100.0).round() / 100.0), p, move |this, value, cx| {
-                    this.edit_item(&slider_key, &format!("speed:{slider_key}"), cx, |item| shotpoet_editor::set_speed(item, value));
-                }, cx)
-                .into_any_element()];
+            let mut children = vec![
+                self.slider(
+                    "speed",
+                    current,
+                    0.25,
+                    4.0,
+                    0.05,
+                    format!("{}×", (current * 100.0).round() / 100.0),
+                    p,
+                    move |this, value, cx| {
+                        this.edit_item(&slider_key, &format!("speed:{slider_key}"), cx, |item| shotpoet_editor::set_speed(item, value));
+                    },
+                    cx,
+                )
+                .into_any_element(),
+            ];
 
             children.push(
                 div()
@@ -296,9 +568,13 @@ impl EditingStage {
                             .t_caption()
                             .cursor_pointer()
                             .when(active, |chip| chip.bg(p.primary).text_color(p.inverse))
-                            .when(!active, |chip| chip.bg(p.surface_hover).text_color(p.primary).hover(move |style| style.bg(p.surface_pressed)))
+                            .when(!active, |chip| {
+                                chip.bg(p.surface_hover).text_color(p.primary).hover(move |style| style.bg(p.surface_pressed))
+                            })
                             .child(format!("{value}×"))
-                            .on_click(cx.listener(move |this, _, _, cx| this.edit_item(&key, &format!("speedPreset:{key}"), cx, |item| shotpoet_editor::set_speed(item, value))))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.edit_item(&key, &format!("speedPreset:{key}"), cx, |item| shotpoet_editor::set_speed(item, value))
+                            }))
                     }))
                     .into_any_element(),
             );
@@ -310,25 +586,45 @@ impl EditingStage {
         if sound {
             let reset = {
                 let key = key.clone();
-                reset_button("reset-audio", t("agent.editing.reset"), p).on_click(cx.listener(move |this, _, _, cx| this.edit_item(&key, &format!("audioReset:{key}"), cx, shotpoet_editor::reset_audio)))
+                reset_button("reset-audio", t("agent.editing.reset"), p).on_click(
+                    cx.listener(move |this, _, _, cx| this.edit_item(&key, &format!("audioReset:{key}"), cx, shotpoet_editor::reset_audio)),
+                )
             };
             let muted = item.muted.unwrap_or(false);
             let mute_key = key.clone();
-            let mut children: Vec<AnyElement> = vec![div()
-                .id("mute-row")
-                .h_flex()
-                .h(px(32.))
-                .items_center()
-                .justify_between()
-                .t_body()
-                .text_color(p.primary)
-                .cursor_pointer()
-                .child(t("agent.editing.mute"))
-                .child(switch("mute-switch", muted, p))
-                .on_click(cx.listener(move |this, _, _, cx| this.edit_item(&mute_key, &format!("muted:{mute_key}"), cx, move |item| shotpoet_editor::set_muted(item, !muted))))
-                .into_any_element()];
+            let mut children: Vec<AnyElement> = vec![
+                div()
+                    .id("mute-row")
+                    .h_flex()
+                    .h(px(32.))
+                    .items_center()
+                    .justify_between()
+                    .t_body()
+                    .text_color(p.primary)
+                    .cursor_pointer()
+                    .child(t("agent.editing.mute"))
+                    .child(switch("mute-switch", muted, p))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.edit_item(&mute_key, &format!("muted:{mute_key}"), cx, move |item| shotpoet_editor::set_muted(item, !muted))
+                    }))
+                    .into_any_element(),
+            ];
 
-            children.push(self.animated(&item, KeyframeProp::Volume, "volume", t("agent.editing.volume"), 100.0, 0.0, 200.0, 1.0, percent, local, inside, p, cx));
+            children.push(self.animated(
+                &item,
+                KeyframeProp::Volume,
+                "volume",
+                t("agent.editing.volume"),
+                100.0,
+                0.0,
+                200.0,
+                1.0,
+                percent,
+                local,
+                inside,
+                p,
+                cx,
+            ));
 
             if visual && !muted {
                 let detach_key = key.clone();
@@ -357,16 +653,43 @@ impl EditingStage {
                 );
             }
 
-            let limit = (length / 2.0).min(5.0).max(0.0);
+            let limit = (length / 2.0).clamp(0.0, 5.0);
 
             if limit >= 0.1 {
-                for (id, label, current, fade_in) in [("fade-in", t("agent.editing.fadeIn"), item.fade_in.unwrap_or(0.0), true), ("fade-out", t("agent.editing.fadeOut"), item.fade_out.unwrap_or(0.0), false)] {
+                for (id, label, current, fade_in) in [
+                    ("fade-in", t("agent.editing.fadeIn"), item.fade_in.unwrap_or(0.0), true),
+                    ("fade-out", t("agent.editing.fadeOut"), item.fade_out.unwrap_or(0.0), false),
+                ] {
                     let slider_key = key.clone();
                     let value = current.min(limit);
 
-                    children.push(field(label, None, self.slider(id, value, 0.0, limit, 0.1, seconds(value), p, move |this, value, cx| {
-                        this.edit_item(&slider_key, &format!("{id}:{slider_key}"), cx, |item| if fade_in { shotpoet_editor::set_fade_in(item, value) } else { shotpoet_editor::set_fade_out(item, value) });
-                    }, cx), p).into_any_element());
+                    children.push(
+                        field(
+                            label,
+                            None,
+                            self.slider(
+                                id,
+                                value,
+                                0.0,
+                                limit,
+                                0.1,
+                                seconds(value),
+                                p,
+                                move |this, value, cx| {
+                                    this.edit_item(&slider_key, &format!("{id}:{slider_key}"), cx, |item| {
+                                        if fade_in {
+                                            shotpoet_editor::set_fade_in(item, value)
+                                        } else {
+                                            shotpoet_editor::set_fade_out(item, value)
+                                        }
+                                    });
+                                },
+                                cx,
+                            ),
+                            p,
+                        )
+                        .into_any_element(),
+                    );
                 }
             }
 
@@ -379,34 +702,100 @@ impl EditingStage {
             let value = (length * 10.0).round() / 10.0;
 
             sections.push(
-                section(t("agent.editing.durationTitle"), None, vec![self
-                    .slider("duration", value, MIN_LENGTH, 30f64.max(length.ceil()), 0.1, seconds(value), p, move |this, value, cx| {
-                        this.edit_item(&slider_key, &format!("duration:{slider_key}"), cx, |item| Item { duration: Some(value), ..item.clone() });
-                    }, cx)
-                    .into_any_element()], p)
+                section(
+                    t("agent.editing.durationTitle"),
+                    None,
+                    vec![
+                        self.slider(
+                            "duration",
+                            value,
+                            MIN_LENGTH,
+                            30f64.max(length.ceil()),
+                            0.1,
+                            seconds(value),
+                            p,
+                            move |this, value, cx| {
+                                this.edit_item(&slider_key, &format!("duration:{slider_key}"), cx, |item| Item {
+                                    duration: Some(value),
+                                    ..item.clone()
+                                });
+                            },
+                            cx,
+                        )
+                        .into_any_element(),
+                    ],
+                    p,
+                )
                 .into_any_element(),
             );
         }
 
-        sections.push(div().pb_4().t_caption().text_color(p.tertiary).child(t_with("agent.editing.clipLength", &[("seconds", format!("{length:.2}"))])).into_any_element());
+        sections.push(
+            div()
+                .pb_4()
+                .t_caption()
+                .text_color(p.tertiary)
+                .child(t_with("agent.editing.clipLength", &[("seconds", format!("{length:.2}"))]))
+                .into_any_element(),
+        );
 
-        frame.child(div().id("inspector-scroll").track_scroll(&self.inspector_scroll).v_flex().gap_6().size_full().overflow_y_scroll().px_4().py(px(1.)).children(sections)).into_any_element()
+        frame
+            .child(
+                div()
+                    .id("inspector-scroll")
+                    .track_scroll(&self.inspector_scroll)
+                    .v_flex()
+                    .gap_6()
+                    .size_full()
+                    .overflow_y_scroll()
+                    .px_4()
+                    .py(px(1.))
+                    .children(sections),
+            )
+            .into_any_element()
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn flip_chip(&self, id: &'static str, name: &'static str, label: String, active: bool, horizontal: bool, key: &str, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn flip_chip(
+        &self,
+        id: &'static str,
+        name: &'static str,
+        label: String,
+        active: bool,
+        horizontal: bool,
+        key: &str,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let key = key.to_owned();
 
         chip(id, active, p)
             .child(icon(name, 16, if active { p.inverse } else { p.primary }))
             .child(label)
-            .on_click(cx.listener(move |this, _, _, cx| this.edit_item(&key, &format!("{id}:{key}"), cx, move |item| shotpoet_editor::toggle_flip(item, horizontal))))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.edit_item(&key, &format!("{id}:{key}"), cx, move |item| shotpoet_editor::toggle_flip(item, horizontal))
+            }))
             .into_any_element()
     }
 
     /// 可设关键帧的滑块：标签右侧的菱形在播放头处加上或删掉关键帧，有关键帧时调整这一项改的是播放头处的关键帧
     #[allow(clippy::too_many_arguments)]
-    fn animated(&self, item: &Item, prop: KeyframeProp, id: &'static str, label: String, scale: f64, min: f64, max: f64, step: f64, format: fn(f64) -> String, local: f64, inside: bool, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn animated(
+        &self,
+        item: &Item,
+        prop: KeyframeProp,
+        id: &'static str,
+        label: String,
+        scale: f64,
+        min: f64,
+        max: f64,
+        step: f64,
+        format: fn(f64) -> String,
+        local: f64,
+        inside: bool,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let key = item.key.clone();
         let existing = keyframe_at(item, prop, local).is_some();
         let any = has_keyframes(item, prop);
@@ -436,7 +825,23 @@ impl EditingStage {
 
         let slider_key = key.clone();
 
-        field(label, Some(trail), self.slider(id, value, min, max, step, format(value), p, move |this, value, cx| this.animate(&slider_key, prop, value / scale, cx), cx), p).into_any_element()
+        field(
+            label,
+            Some(trail),
+            self.slider(
+                id,
+                value,
+                min,
+                max,
+                step,
+                format(value),
+                p,
+                move |this, value, cx| this.animate(&slider_key, prop, value / scale, cx),
+                cx,
+            ),
+            p,
+        )
+        .into_any_element()
     }
 
     /// 播放头在片段里的时间
@@ -457,31 +862,67 @@ impl EditingStage {
         let local = self.local_time(key, cx);
 
         self.edit_item(key, &format!("keyframe:{key}"), cx, move |item| {
-            if keyframe_at(item, prop, local).is_some() { remove_keyframe(item, prop, local) } else { set_keyframe(item, prop, local, value_at(item, prop, local)) }
+            if keyframe_at(item, prop, local).is_some() {
+                remove_keyframe(item, prop, local)
+            } else {
+                set_keyframe(item, prop, local, value_at(item, prop, local))
+            }
         });
     }
 
     /// 一处转场：类型下拉与时长（0.1 到 2 秒）
     #[allow(clippy::too_many_arguments)]
-    fn transition_field(&self, which: &'static str, label: String, kinds: Vec<TransitionKind>, value: Option<Transition>, target: TransitionTarget, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn transition_field(
+        &self,
+        which: &'static str,
+        label: String,
+        kinds: Vec<TransitionKind>,
+        value: Option<Transition>,
+        target: TransitionTarget,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let mut options = vec![(t("agent.editing.transitions.none"), String::new())];
         options.extend(kinds.iter().map(|kind| (transition_label(*kind), transition_value(*kind).to_owned())));
 
         let pick_target = target.clone();
-        let select = self.select_field(&format!("transition-{which}"), options, value.map(|value| transition_value(value.kind).to_owned()).unwrap_or_default(), p, move |this, picked, cx| {
-            let transition = transition_kind_of(picked).map(|kind| Transition { kind, duration: value.map_or(0.5, |value| value.duration) });
+        let select = self.select_field(
+            &format!("transition-{which}"),
+            options,
+            value.map(|value| transition_value(value.kind).to_owned()).unwrap_or_default(),
+            p,
+            move |this, picked, cx| {
+                let transition =
+                    transition_kind_of(picked).map(|kind| Transition { kind, duration: value.map_or(0.5, |value| value.duration) });
 
-            this.set_transition(&pick_target, transition, &format!("transitionKind-{which}"), cx);
-        }, cx);
+                this.set_transition(&pick_target, transition, &format!("transitionKind-{which}"), cx);
+            },
+            cx,
+        );
 
         let mut content = div().v_flex().gap(px(8.)).child(select);
 
         if let Some(current) = value {
             let slider_target = target.clone();
 
-            content = content.child(self.slider(&format!("transition-duration-{which}"), current.duration, 0.1, MAX_TRANSITION, 0.1, seconds(current.duration), p, move |this, duration, cx| {
-                this.set_transition(&slider_target, Some(Transition { duration, ..current }), &format!("transitionDuration-{which}"), cx);
-            }, cx));
+            content = content.child(self.slider(
+                &format!("transition-duration-{which}"),
+                current.duration,
+                0.1,
+                MAX_TRANSITION,
+                0.1,
+                seconds(current.duration),
+                p,
+                move |this, duration, cx| {
+                    this.set_transition(
+                        &slider_target,
+                        Some(Transition { duration, ..current }),
+                        &format!("transitionDuration-{which}"),
+                        cx,
+                    );
+                },
+                cx,
+            ));
         }
 
         field(label, None, content, p).into_any_element()
@@ -517,12 +958,19 @@ impl EditingStage {
 
     // —— 文字片段 ——
 
-    fn render_text_inspector(&mut self, frame: Stateful<Div>, p: Palette, item: &Item, length: f64, timeline: &Timeline, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_text_inspector(
+        &mut self,
+        frame: Stateful<Div>,
+        p: Palette,
+        item: &Item,
+        length: f64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let style: TextStyle = shotpoet_editor::style_of(item);
         let transform = item.transform.unwrap_or(Transform::IDENTITY);
         let animation = item.animation.clone().unwrap_or(TextAnimation { enter: "none".into(), out: "none".into(), duration: 0.4 });
         let key = item.key.clone();
-        let _ = timeline;
 
         // 文字输入框显示选中的文字片段的内容
         if self.text_for.as_deref() != Some(key.as_str()) {
@@ -538,7 +986,6 @@ impl EditingStage {
             }
         }
 
-        
         let set_style = |key: &str, id: &'static str, change: Box<dyn Fn(&mut TextStyle)>, this: &mut Self, cx: &mut Context<Self>| {
             this.edit_item(key, &format!("{id}:{key}"), cx, move |item| {
                 let mut next = shotpoet_editor::style_of(item);
@@ -592,13 +1039,31 @@ impl EditingStage {
         // 字号
         let size_key = key.clone();
         let size_value = (style.size * 1000.0).round() / 10.0;
-        text_children.push(field(t("agent.editing.fontSize"), None, self.slider("font-size", size_value, 1.5, 15.0, 0.1, format!("{size_value:.1}%"), p, move |this, value, cx| {
-            this.edit_item(&size_key, &format!("size:{size_key}"), cx, move |item| {
-                let mut next = shotpoet_editor::style_of(item);
-                next.size = value / 100.0;
-                Item { style: Some(next), ..item.clone() }
-            });
-        }, cx), p).into_any_element());
+        text_children.push(
+            field(
+                t("agent.editing.fontSize"),
+                None,
+                self.slider(
+                    "font-size",
+                    size_value,
+                    1.5,
+                    15.0,
+                    0.1,
+                    format!("{size_value:.1}%"),
+                    p,
+                    move |this, value, cx| {
+                        this.edit_item(&size_key, &format!("size:{size_key}"), cx, move |item| {
+                            let mut next = shotpoet_editor::style_of(item);
+                            next.size = value / 100.0;
+                            Item { style: Some(next), ..item.clone() }
+                        });
+                    },
+                    cx,
+                ),
+                p,
+            )
+            .into_any_element(),
+        );
 
         // 粗体与斜体
         let bold_key = key.clone();
@@ -628,58 +1093,91 @@ impl EditingStage {
         let aligns = ["left", "center", "right"];
         let align_key = key.clone();
         text_children.push(
-            segmented("align", aligns.iter().map(|align| (t(&format!("agent.editing.aligns.{align}")), style.align == *align)).collect(), p, move |index, this, _, cx| {
-                let align = aligns[index].to_owned();
-                this.edit_item(&align_key, &format!("align:{align_key}"), cx, move |item| {
-                    let mut next = shotpoet_editor::style_of(item);
-                    next.align = align.clone();
-                    Item { style: Some(next), ..item.clone() }
-                });
-            }, cx)
+            segmented(
+                "align",
+                aligns.iter().map(|align| (t(&format!("agent.editing.aligns.{align}")), style.align == *align)).collect(),
+                p,
+                move |index, this, _, cx| {
+                    let align = aligns[index].to_owned();
+                    this.edit_item(&align_key, &format!("align:{align_key}"), cx, move |item| {
+                        let mut next = shotpoet_editor::style_of(item);
+                        next.align = align.clone();
+                        Item { style: Some(next), ..item.clone() }
+                    });
+                },
+                cx,
+            )
             .into_any_element(),
         );
 
         // 颜色、描边、背景
         let color_key = key.clone();
-        text_children.push(field(t("agent.editing.textColor"), None, self.swatches("text-color", Some(style.color.clone()), false, p, cx, move |this, color, cx| {
-            this.edit_item(&color_key, &format!("color:{color_key}"), cx, move |item| {
-                let mut next = shotpoet_editor::style_of(item);
-                next.color = color.clone().unwrap_or_else(|| "#ffffff".to_owned());
-                Item { style: Some(next), ..item.clone() }
-            });
-        }), p).into_any_element());
+        text_children.push(
+            field(
+                t("agent.editing.textColor"),
+                None,
+                self.swatches("text-color", Some(style.color.clone()), false, p, cx, move |this, color, cx| {
+                    this.edit_item(&color_key, &format!("color:{color_key}"), cx, move |item| {
+                        let mut next = shotpoet_editor::style_of(item);
+                        next.color = color.clone().unwrap_or_else(|| "#ffffff".to_owned());
+                        Item { style: Some(next), ..item.clone() }
+                    });
+                }),
+                p,
+            )
+            .into_any_element(),
+        );
 
         let stroke_key = key.clone();
         let stroke_color_key = key.clone();
         let stroke_value = ((style.stroke.unwrap_or(0.0)) * 100.0).round();
-        let mut stroke_content = div().v_flex().gap(px(8.)).child(self.slider("stroke", stroke_value, 0.0, 30.0, 1.0, percent(stroke_value), p, move |this, value, cx| {
-            this.edit_item(&stroke_key, &format!("stroke:{stroke_key}"), cx, move |item| {
-                let mut next = shotpoet_editor::style_of(item);
-                next.stroke = Some(value / 100.0);
-                Item { style: Some(next), ..item.clone() }
-            });
-        }, cx));
-
-        if style.stroke.unwrap_or(0.0) > 0.0 {
-            stroke_content = stroke_content.child(self.swatches("stroke-color", style.stroke_color.clone(), false, p, cx, move |this, color, cx| {
-                this.edit_item(&stroke_color_key, &format!("strokeColor:{stroke_color_key}"), cx, move |item| {
+        let mut stroke_content = div().v_flex().gap(px(8.)).child(self.slider(
+            "stroke",
+            stroke_value,
+            0.0,
+            30.0,
+            1.0,
+            percent(stroke_value),
+            p,
+            move |this, value, cx| {
+                this.edit_item(&stroke_key, &format!("stroke:{stroke_key}"), cx, move |item| {
                     let mut next = shotpoet_editor::style_of(item);
-                    next.stroke_color = Some(color.clone().unwrap_or_else(|| "#000000".to_owned()));
+                    next.stroke = Some(value / 100.0);
                     Item { style: Some(next), ..item.clone() }
                 });
-            }));
+            },
+            cx,
+        ));
+
+        if style.stroke.unwrap_or(0.0) > 0.0 {
+            stroke_content =
+                stroke_content.child(self.swatches("stroke-color", style.stroke_color.clone(), false, p, cx, move |this, color, cx| {
+                    this.edit_item(&stroke_color_key, &format!("strokeColor:{stroke_color_key}"), cx, move |item| {
+                        let mut next = shotpoet_editor::style_of(item);
+                        next.stroke_color = Some(color.clone().unwrap_or_else(|| "#000000".to_owned()));
+                        Item { style: Some(next), ..item.clone() }
+                    });
+                }));
         }
 
         text_children.push(field(t("agent.editing.stroke"), None, stroke_content, p).into_any_element());
 
         let background_key = key.clone();
-        text_children.push(field(t("agent.editing.background"), None, self.swatches("background", style.background.clone(), true, p, cx, move |this, color, cx| {
-            this.edit_item(&background_key, &format!("background:{background_key}"), cx, move |item| {
-                let mut next = shotpoet_editor::style_of(item);
-                next.background = color.clone();
-                Item { style: Some(next), ..item.clone() }
-            });
-        }), p).into_any_element());
+        text_children.push(
+            field(
+                t("agent.editing.background"),
+                None,
+                self.swatches("background", style.background.clone(), true, p, cx, move |this, color, cx| {
+                    this.edit_item(&background_key, &format!("background:{background_key}"), cx, move |item| {
+                        let mut next = shotpoet_editor::style_of(item);
+                        next.background = color.clone();
+                        Item { style: Some(next), ..item.clone() }
+                    });
+                }),
+                p,
+            )
+            .into_any_element(),
+        );
 
         // 阴影
         let shadow_key = key.clone();
@@ -708,23 +1206,59 @@ impl EditingStage {
 
         // 行距与文字框宽度
         let line_key = key.clone();
-        text_children.push(field(t("agent.editing.lineHeight"), None, self.slider("line-height", style.line_height, 0.8, 2.4, 0.05, format!("{:.2}", style.line_height), p, move |this, value, cx| {
-            this.edit_item(&line_key, &format!("lineHeight:{line_key}"), cx, move |item| {
-                let mut next = shotpoet_editor::style_of(item);
-                next.line_height = value;
-                Item { style: Some(next), ..item.clone() }
-            });
-        }, cx), p).into_any_element());
+        text_children.push(
+            field(
+                t("agent.editing.lineHeight"),
+                None,
+                self.slider(
+                    "line-height",
+                    style.line_height,
+                    0.8,
+                    2.4,
+                    0.05,
+                    format!("{:.2}", style.line_height),
+                    p,
+                    move |this, value, cx| {
+                        this.edit_item(&line_key, &format!("lineHeight:{line_key}"), cx, move |item| {
+                            let mut next = shotpoet_editor::style_of(item);
+                            next.line_height = value;
+                            Item { style: Some(next), ..item.clone() }
+                        });
+                    },
+                    cx,
+                ),
+                p,
+            )
+            .into_any_element(),
+        );
 
         let width_key = key.clone();
         let width_value = (style.width * 100.0).round();
-        text_children.push(field(t("agent.editing.boxWidth"), None, self.slider("box-width", width_value, 10.0, 100.0, 1.0, percent(width_value), p, move |this, value, cx| {
-            this.edit_item(&width_key, &format!("width:{width_key}"), cx, move |item| {
-                let mut next = shotpoet_editor::style_of(item);
-                next.width = value / 100.0;
-                Item { style: Some(next), ..item.clone() }
-            });
-        }, cx), p).into_any_element());
+        text_children.push(
+            field(
+                t("agent.editing.boxWidth"),
+                None,
+                self.slider(
+                    "box-width",
+                    width_value,
+                    10.0,
+                    100.0,
+                    1.0,
+                    percent(width_value),
+                    p,
+                    move |this, value, cx| {
+                        this.edit_item(&width_key, &format!("width:{width_key}"), cx, move |item| {
+                            let mut next = shotpoet_editor::style_of(item);
+                            next.width = value / 100.0;
+                            Item { style: Some(next), ..item.clone() }
+                        });
+                    },
+                    cx,
+                ),
+                p,
+            )
+            .into_any_element(),
+        );
 
         if item.subtitle.unwrap_or(false) {
             let source = item.clone();
@@ -759,39 +1293,71 @@ impl EditingStage {
 
         // 位置
         let reset_key = key.clone();
-        let reset = reset_button("reset-placement", t("agent.editing.reset"), p).on_click(cx.listener(move |this, _, _, cx| this.edit_item(&reset_key, &format!("reset:{reset_key}"), cx, |item| Item { transform: None, ..item.clone() })));
+        let reset = reset_button("reset-placement", t("agent.editing.reset"), p).on_click(cx.listener(move |this, _, _, cx| {
+            this.edit_item(&reset_key, &format!("reset:{reset_key}"), cx, |item| Item { transform: None, ..item.clone() })
+        }));
         let mut placement: Vec<AnyElement> = Vec::new();
 
         for (id, label, value, min, max, format, apply) in [
             ("text-x", t("agent.editing.positionX"), (transform.x * 100.0).round(), -50.0, 50.0, percent as fn(f64) -> String, 0usize),
             ("text-y", t("agent.editing.positionY"), (transform.y * 100.0).round(), -50.0, 50.0, percent, 1),
             ("text-scale", t("agent.editing.scale"), (transform.scale * 100.0).round(), 20.0, 400.0, percent, 2),
-            ("text-rotation", t("agent.editing.rotation"), transform.rotation.round(), -180.0, 180.0, |value| format!("{}°", value.round() as i64), 3),
+            (
+                "text-rotation",
+                t("agent.editing.rotation"),
+                transform.rotation.round(),
+                -180.0,
+                180.0,
+                |value| format!("{}°", value.round() as i64),
+                3,
+            ),
         ] {
             let slider_key = key.clone();
 
-            placement.push(field(label, None, self.slider(id, value, min, max, 1.0, format(value), p, move |this, value, cx| {
-                this.edit_item(&slider_key, &format!("{id}:{slider_key}"), cx, move |item| {
-                    let mut next = item.transform.unwrap_or(Transform::IDENTITY);
+            placement.push(
+                field(
+                    label,
+                    None,
+                    self.slider(
+                        id,
+                        value,
+                        min,
+                        max,
+                        1.0,
+                        format(value),
+                        p,
+                        move |this, value, cx| {
+                            this.edit_item(&slider_key, &format!("{id}:{slider_key}"), cx, move |item| {
+                                let mut next = item.transform.unwrap_or(Transform::IDENTITY);
 
-                    match apply {
-                        0 => next.x = value / 100.0,
-                        1 => next.y = value / 100.0,
-                        2 => next.scale = value / 100.0,
-                        _ => next.rotation = value,
-                    }
+                                match apply {
+                                    0 => next.x = value / 100.0,
+                                    1 => next.y = value / 100.0,
+                                    2 => next.scale = value / 100.0,
+                                    _ => next.rotation = value,
+                                }
 
-                    Item { transform: Some(next), ..item.clone() }
-                });
-            }, cx), p).into_any_element());
+                                Item { transform: Some(next), ..item.clone() }
+                            });
+                        },
+                        cx,
+                    ),
+                    p,
+                )
+                .into_any_element(),
+            );
         }
 
         sections.push(section(t("agent.editing.placement"), Some(reset.into_any_element()), placement, p).into_any_element());
 
         // 动画
         let reset_key = key.clone();
-        let reset = reset_button("reset-animation", t("agent.editing.reset"), p).on_click(cx.listener(move |this, _, _, cx| this.edit_item(&reset_key, &format!("animationReset:{reset_key}"), cx, |item| Item { animation: None, ..item.clone() })));
-        let motion_options = |list: &[&str]| -> Vec<(String, String)> { list.iter().map(|value| (t(&format!("agent.editing.motion.{value}")), (*value).to_owned())).collect() };
+        let reset = reset_button("reset-animation", t("agent.editing.reset"), p).on_click(cx.listener(move |this, _, _, cx| {
+            this.edit_item(&reset_key, &format!("animationReset:{reset_key}"), cx, |item| Item { animation: None, ..item.clone() })
+        }));
+        let motion_options = |list: &[&str]| -> Vec<(String, String)> {
+            list.iter().map(|value| (t(&format!("agent.editing.motion.{value}")), (*value).to_owned())).collect()
+        };
         let in_key = key.clone();
         let out_key = key.clone();
         let duration_key = key.clone();
@@ -800,20 +1366,68 @@ impl EditingStage {
         let duration_animation = animation.clone();
 
         let animation_children = vec![
-            field(t("agent.editing.animationIn"), None, self.select_field("motion-in", motion_options(&TEXT_MOTIONS), animation.enter.clone(), p, move |this, value, cx| {
-                let animation = TextAnimation { enter: value.to_owned(), ..animation_in.clone() };
-                this.edit_item(&in_key, &format!("in:{in_key}"), cx, move |item| Item { animation: Some(animation.clone()), ..item.clone() });
-            }, cx), p)
+            field(
+                t("agent.editing.animationIn"),
+                None,
+                self.select_field(
+                    "motion-in",
+                    motion_options(&TEXT_MOTIONS),
+                    animation.enter.clone(),
+                    p,
+                    move |this, value, cx| {
+                        let animation = TextAnimation { enter: value.to_owned(), ..animation_in.clone() };
+                        this.edit_item(&in_key, &format!("in:{in_key}"), cx, move |item| Item {
+                            animation: Some(animation.clone()),
+                            ..item.clone()
+                        });
+                    },
+                    cx,
+                ),
+                p,
+            )
             .into_any_element(),
-            field(t("agent.editing.animationOut"), None, self.select_field("motion-out", motion_options(&TEXT_OUT_MOTIONS), animation.out.clone(), p, move |this, value, cx| {
-                let animation = TextAnimation { out: value.to_owned(), ..animation_out.clone() };
-                this.edit_item(&out_key, &format!("out:{out_key}"), cx, move |item| Item { animation: Some(animation.clone()), ..item.clone() });
-            }, cx), p)
+            field(
+                t("agent.editing.animationOut"),
+                None,
+                self.select_field(
+                    "motion-out",
+                    motion_options(&TEXT_OUT_MOTIONS),
+                    animation.out.clone(),
+                    p,
+                    move |this, value, cx| {
+                        let animation = TextAnimation { out: value.to_owned(), ..animation_out.clone() };
+                        this.edit_item(&out_key, &format!("out:{out_key}"), cx, move |item| Item {
+                            animation: Some(animation.clone()),
+                            ..item.clone()
+                        });
+                    },
+                    cx,
+                ),
+                p,
+            )
             .into_any_element(),
-            field(t("agent.editing.animationDuration"), None, self.slider("animation-duration", animation.duration, 0.1, 2.0, 0.1, seconds(animation.duration), p, move |this, value, cx| {
-                let animation = TextAnimation { duration: value, ..duration_animation.clone() };
-                this.edit_item(&duration_key, &format!("animationDuration:{duration_key}"), cx, move |item| Item { animation: Some(animation.clone()), ..item.clone() });
-            }, cx), p)
+            field(
+                t("agent.editing.animationDuration"),
+                None,
+                self.slider(
+                    "animation-duration",
+                    animation.duration,
+                    0.1,
+                    2.0,
+                    0.1,
+                    seconds(animation.duration),
+                    p,
+                    move |this, value, cx| {
+                        let animation = TextAnimation { duration: value, ..duration_animation.clone() };
+                        this.edit_item(&duration_key, &format!("animationDuration:{duration_key}"), cx, move |item| Item {
+                            animation: Some(animation.clone()),
+                            ..item.clone()
+                        });
+                    },
+                    cx,
+                ),
+                p,
+            )
             .into_any_element(),
         ];
 
@@ -824,20 +1438,60 @@ impl EditingStage {
         let value = (length * 10.0).round() / 10.0;
 
         sections.push(
-            section(t("agent.editing.durationTitle"), None, vec![self
-                .slider("text-duration", value, MIN_LENGTH, 30f64.max(length.ceil()), 0.1, seconds(value), p, move |this, value, cx| {
-                    this.edit_item(&slider_key, &format!("duration:{slider_key}"), cx, move |item| Item { duration: Some(value), ..item.clone() });
-                }, cx)
-                .into_any_element()], p)
+            section(
+                t("agent.editing.durationTitle"),
+                None,
+                vec![
+                    self.slider(
+                        "text-duration",
+                        value,
+                        MIN_LENGTH,
+                        30f64.max(length.ceil()),
+                        0.1,
+                        seconds(value),
+                        p,
+                        move |this, value, cx| {
+                            this.edit_item(&slider_key, &format!("duration:{slider_key}"), cx, move |item| Item {
+                                duration: Some(value),
+                                ..item.clone()
+                            });
+                        },
+                        cx,
+                    )
+                    .into_any_element(),
+                ],
+                p,
+            )
             .into_any_element(),
         );
 
         sections.push(div().h(px(16.)).into_any_element());
 
-        frame.child(div().id("inspector-scroll").track_scroll(&self.inspector_scroll).v_flex().gap_6().size_full().overflow_y_scroll().px_4().py(px(1.)).children(sections)).into_any_element()
+        frame
+            .child(
+                div()
+                    .id("inspector-scroll")
+                    .track_scroll(&self.inspector_scroll)
+                    .v_flex()
+                    .gap_6()
+                    .size_full()
+                    .overflow_y_scroll()
+                    .px_4()
+                    .py(px(1.))
+                    .children(sections),
+            )
+            .into_any_element()
     }
 
-    fn toggle(&self, id: &'static str, label: String, active: bool, p: Palette, cx: &mut Context<Self>, on_click: impl Fn(&mut EditingStage, &mut Context<EditingStage>) + 'static) -> AnyElement {
+    fn toggle(
+        &self,
+        id: &'static str,
+        label: String,
+        active: bool,
+        p: Palette,
+        cx: &mut Context<Self>,
+        on_click: impl Fn(&mut EditingStage, &mut Context<EditingStage>) + 'static,
+    ) -> AnyElement {
         div()
             .id(id)
             .h(px(32.))
@@ -856,7 +1510,15 @@ impl EditingStage {
     }
 
     /// 色板：七个预设色，`none` 时多一个「无」
-    fn swatches(&self, id: &str, value: Option<String>, none: bool, p: Palette, cx: &mut Context<Self>, on_pick: impl Fn(&mut EditingStage, Option<String>, &mut Context<EditingStage>) + 'static) -> AnyElement {
+    fn swatches(
+        &self,
+        id: &str,
+        value: Option<String>,
+        none: bool,
+        p: Palette,
+        cx: &mut Context<Self>,
+        on_pick: impl Fn(&mut EditingStage, Option<String>, &mut Context<EditingStage>) + 'static,
+    ) -> AnyElement {
         let on_pick = std::rc::Rc::new(on_pick);
         let mut row = div().h_flex().flex_wrap().gap(px(6.)).items_center();
 
@@ -936,12 +1598,5 @@ fn color_value(color: &shotpoet_editor::ColorAdjust, field: ColorField) -> f64 {
 fn diamond_outline(color: Rgba, background: Rgba, filled: bool) -> impl IntoElement {
     let _ = background;
 
-    if filled {
-        diamond(color, color, 7.).into_any_element()
-    } else {
-        diamond(background, color, 6.).into_any_element()
-    }
+    if filled { diamond(color, color, 7.).into_any_element() } else { diamond(background, color, 6.).into_any_element() }
 }
-
-#[allow(dead_code)]
-fn unused(_: &Track) {}

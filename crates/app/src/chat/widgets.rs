@@ -17,22 +17,25 @@ pub fn alpha(color: Rgba, value: f32) -> Hsla {
 
 /// 生成中的不定型进度环：`accent` 弧线持续旋转
 pub fn spinner(id: impl Into<ElementId>, size: f32, color: Rgba) -> impl IntoElement {
-    svg()
-        .path("icons/progress-ring.svg")
-        .size(px(size))
-        .flex_none()
-        .text_color(color)
-        .with_animation(id, Animation::new(Duration::from_millis(900)).repeat(), |svg, delta| svg.with_transformation(Transformation::rotate(percentage(delta))))
+    svg().path("icons/progress-ring.svg").size(px(size)).flex_none().text_color(color).with_animation(
+        id,
+        Animation::new(Duration::from_millis(900)).repeat(),
+        |svg, delta| svg.with_transformation(Transformation::rotate(percentage(delta))),
+    )
 }
 
 /// 淡入：150ms，元素以同一个 `id` 再次渲染时不重播；`id` 变化（如展开状态变化）时重新播放
 pub fn fade_in<E: IntoElement + Styled + 'static>(element: E, id: impl Into<ElementId>) -> impl IntoElement {
-    element.with_animation(id, Animation::new(Duration::from_millis(150)).with_easing(ease_out_quint()), |element, delta| element.opacity(delta))
+    element.with_animation(id, Animation::new(Duration::from_millis(150)).with_easing(ease_out_quint()), |element, delta| {
+        element.opacity(delta)
+    })
 }
 
 /// 持续的明暗起伏：用在「正在……」这类工作中的文字上，近似旧界面的扫光
 pub fn pulse<E: IntoElement + Styled + 'static>(element: E, id: impl Into<ElementId>) -> impl IntoElement {
-    element.with_animation(id, Animation::new(Duration::from_millis(1600)).repeat(), |element, delta| element.opacity(0.55 + 0.45 * (delta * std::f32::consts::TAU).cos().abs()))
+    element.with_animation(id, Animation::new(Duration::from_millis(1600)).repeat(), |element, delta| {
+        element.opacity(0.55 + 0.45 * (delta * std::f32::consts::TAU).cos().abs())
+    })
 }
 
 /// 悬停提示
@@ -50,28 +53,69 @@ impl Tip for Stateful<Div> {
 
 /// 卡片里的主按钮：`accent` 底、高 36；不可用时底色为 `disabled`
 pub fn primary_button(id: impl Into<ElementId>, label: impl Into<SharedString>, enabled: bool, p: Palette) -> Stateful<Div> {
-    let base = div().id(id).h(px(36.)).px(px(16.)).flex().items_center().justify_center().rounded_full().t_body_strong().text_color(p.inverse);
+    let base =
+        div().id(id).h(px(36.)).px(px(16.)).flex().items_center().justify_center().rounded_full().t_body_strong().text_color(p.inverse);
 
-    if enabled { base.bg(p.accent).cursor_pointer().hover(|s| s.opacity(0.92)).child(label.into()) } else { base.bg(p.disabled).child(label.into()) }
+    if enabled {
+        base.bg(p.accent).cursor_pointer().hover(|s| s.opacity(0.92)).child(label.into())
+    } else {
+        base.bg(p.disabled).child(label.into())
+    }
 }
 
 /// 卡片底部的黑色实心按钮：`primary` 底、`surface` 字
 pub fn solid_button(id: impl Into<ElementId>, enabled: bool, p: Palette) -> Stateful<Div> {
-    let base = div().id(id).h(px(36.)).min_w_0().px(px(16.)).flex().items_center().justify_center().gap(px(4.)).rounded_full().t_body_strong().text_color(p.surface).bg(p.primary);
+    let base = div()
+        .id(id)
+        .h(px(36.))
+        .min_w_0()
+        .px(px(16.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(4.))
+        .rounded_full()
+        .t_body_strong()
+        .text_color(p.surface)
+        .bg(p.primary);
 
     if enabled { base.cursor_pointer().hover(|s| s.opacity(0.9)) } else { base.opacity(0.4) }
 }
 
 /// 卡片底部的描边按钮：`surface` 底加 1px 描边、`secondary` 字
 pub fn outline_button(id: impl Into<ElementId>, enabled: bool, p: Palette) -> Stateful<Div> {
-    let base = div().id(id).h(px(36.)).min_w_0().px(px(16.)).flex().items_center().justify_center().gap(px(4.)).rounded_full().t_body_strong().text_color(p.secondary).bg(p.surface).border_1().border_color(p.alpha2);
+    let base = div()
+        .id(id)
+        .h(px(36.))
+        .min_w_0()
+        .px(px(16.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(4.))
+        .rounded_full()
+        .t_body_strong()
+        .text_color(p.secondary)
+        .bg(p.surface)
+        .border_1()
+        .border_color(p.alpha2);
 
     if enabled { base.cursor_pointer().hover(|s| s.bg(p.surface_hover).text_color(p.primary)) } else { base.opacity(0.5) }
 }
 
 /// 卡片里无底色的次按钮：悬停为 `alpha1` 底
 pub fn quiet_button(id: impl Into<ElementId>, enabled: bool, p: Palette) -> Stateful<Div> {
-    let base = div().id(id).h(px(36.)).px(px(16.)).flex().items_center().justify_center().gap(px(4.)).rounded_full().t_body_strong().text_color(p.secondary);
+    let base = div()
+        .id(id)
+        .h(px(36.))
+        .px(px(16.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(4.))
+        .rounded_full()
+        .t_body_strong()
+        .text_color(p.secondary);
 
     if enabled { base.cursor_pointer().hover(|s| s.bg(p.alpha1).text_color(p.primary)) } else { base.opacity(0.5) }
 }
@@ -85,7 +129,15 @@ pub fn model_icon(store: &crate::store::AppStore, model: &str, kind: &str, size:
 }
 
 /// 模型菜单的一行：模型图标、名称、标注与右侧的对勾；`enabled` 为假时置灰、不可选
-pub fn model_row(id: impl Into<ElementId>, leading: AnyElement, label: String, trail: Option<String>, selected: bool, enabled: bool, p: Palette) -> Stateful<Div> {
+pub fn model_row(
+    id: impl Into<ElementId>,
+    leading: AnyElement,
+    label: String,
+    trail: Option<String>,
+    selected: bool,
+    enabled: bool,
+    p: Palette,
+) -> Stateful<Div> {
     div()
         .id(id)
         .h(px(36.))
@@ -135,12 +187,31 @@ pub fn menu_separator(p: Palette) -> Div {
 
 /// 点击弹层之外关闭：铺满父元素的透明遮挡层
 pub fn backdrop(id: &'static str, on_close: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
-    deferred(div().id(id).absolute().top_0().left_0().size_full().on_mouse_down(MouseButton::Left, move |_, window, cx| on_close(window, cx)).on_mouse_down(MouseButton::Right, |_, _, _| {})).with_priority(1)
+    deferred(
+        div()
+            .id(id)
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| on_close(window, cx))
+            .on_mouse_down(MouseButton::Right, |_, _, _| {}),
+    )
+    .with_priority(1)
 }
 
 /// 缩略图：读到前与没有图时为底色加图标
 pub fn thumb(image: Option<Arc<Image>>, width: Pixels, height: Pixels, radius: f32, fallback: &str, p: Palette) -> Div {
-    let frame = div().w(width).h(height).flex_none().rounded(px(radius)).overflow_hidden().bg(p.surface_hover).flex().items_center().justify_center();
+    let frame = div()
+        .w(width)
+        .h(height)
+        .flex_none()
+        .rounded(px(radius))
+        .overflow_hidden()
+        .bg(p.surface_hover)
+        .flex()
+        .items_center()
+        .justify_center();
 
     match image {
         Some(image) => frame.child(img(ImageSource::Image(image)).w(width).h(height).object_fit(ObjectFit::Cover)),

@@ -30,7 +30,10 @@ mod linux {
     const ICON: &[u8] = include_bytes!("../../../../packaging/icons/png/256x256.png");
 
     fn data_home() -> Option<PathBuf> {
-        std::env::var_os("XDG_DATA_HOME").filter(|value| !value.is_empty()).map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
+        std::env::var_os("XDG_DATA_HOME")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
     }
 
     pub fn register_appimage(appimage: &str) {

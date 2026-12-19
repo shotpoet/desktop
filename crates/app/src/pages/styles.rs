@@ -7,10 +7,10 @@ use gpui_kit::*;
 use shotpoet_core::agent::AgentStyle;
 
 use super::widgets::cover;
-use crate::ui::dialog::modal;
 use crate::i18n::t;
 use crate::store::AppStore;
 use crate::theme::{ThemeExt, Typography};
+use crate::ui::dialog::modal;
 use crate::ui::icon;
 
 /// 点选了一个风格
@@ -19,7 +19,12 @@ pub struct StylePicked(pub AgentStyle);
 impl EventEmitter<StylePicked> for StyleDialog {}
 impl EventEmitter<DismissEvent> for StyleDialog {}
 
-const CATEGORIES: [(&str, &str); 4] = [("all", "agent.styles.all"), ("live_action", "agent.styles.liveAction"), ("anime", "agent.styles.anime"), ("3d", "agent.styles.threeD")];
+const CATEGORIES: [(&str, &str); 4] = [
+    ("all", "agent.styles.all"),
+    ("live_action", "agent.styles.liveAction"),
+    ("anime", "agent.styles.anime"),
+    ("3d", "agent.styles.threeD"),
+];
 
 pub struct StyleDialog {
     store: Entity<AppStore>,
@@ -57,7 +62,15 @@ impl Render for StyleDialog {
             (store.start.styles.clone(), store.start.styles_failed, store.images.clone())
         };
         let keyword = self.query.read(cx).value().trim().to_lowercase();
-        let shown: Vec<AgentStyle> = styles.iter().flatten().filter(|style| (self.category == "all" || style.category == self.category) && (keyword.is_empty() || style.name.to_lowercase().contains(&keyword))).cloned().collect();
+        let shown: Vec<AgentStyle> = styles
+            .iter()
+            .flatten()
+            .filter(|style| {
+                (self.category == "all" || style.category == self.category)
+                    && (keyword.is_empty() || style.name.to_lowercase().contains(&keyword))
+            })
+            .cloned()
+            .collect();
         let width = (f32::from(window.viewport_size().width) - 32.).min(800.);
         let item_width = (width - 48. - 36.) / 4.;
         let current = self.value.clone();
@@ -85,7 +98,19 @@ impl Render for StyleDialog {
                 }))
         }));
 
-        let search = div().h(px(38.)).w(px(180.)).flex_none().h_flex().items_center().gap(px(8.)).px(px(8.)).rounded(px(12.)).bg(p.background).text_color(p.disabled).child(icon("search", 20, p.disabled)).child(Input::new(&self.query).appearance(false).bordered(false).aria_label(t("agent.styles.search")));
+        let search = div()
+            .h(px(38.))
+            .w(px(180.))
+            .flex_none()
+            .h_flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(8.))
+            .rounded(px(12.))
+            .bg(p.background)
+            .text_color(p.disabled)
+            .child(icon("search", 20, p.disabled))
+            .child(Input::new(&self.query).appearance(false).bordered(false).aria_label(t("agent.styles.search")));
 
         let body = if styles.is_none() {
             if failed {
@@ -95,7 +120,21 @@ impl Render for StyleDialog {
                     .gap(px(16.))
                     .pt(px(64.))
                     .child(div().t_body().text_color(p.tertiary).child(t("agent.styles.loadFailed")))
-                    .child(div().id("styles-retry").h(px(36.)).px(px(16.)).flex().items_center().rounded_full().bg(p.surface_hover).t_body_strong().cursor_pointer().hover(|b| b.bg(p.surface_pressed)).child(t("common.retry")).on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |store, cx| store.load_styles(true, cx)))))
+                    .child(
+                        div()
+                            .id("styles-retry")
+                            .h(px(36.))
+                            .px(px(16.))
+                            .flex()
+                            .items_center()
+                            .rounded_full()
+                            .bg(p.surface_hover)
+                            .t_body_strong()
+                            .cursor_pointer()
+                            .hover(|b| b.bg(p.surface_pressed))
+                            .child(t("common.retry"))
+                            .on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |store, cx| store.load_styles(true, cx)))),
+                    )
                     .into_any_element()
             } else {
                 div()
@@ -103,11 +142,25 @@ impl Render for StyleDialog {
                     .flex_wrap()
                     .gap_x(px(12.))
                     .gap_y(px(24.))
-                    .children((0..8).map(|_| div().v_flex().gap(px(8.)).w(px(item_width)).child(div().w(px(item_width)).h(px(item_width / 3. * 4.)).rounded(px(10.)).bg(p.surface_hover)).child(div().mx_auto().h(px(20.)).w(px(item_width * 0.6)).rounded_full().bg(p.surface_hover))))
+                    .children((0..8).map(|_| {
+                        div()
+                            .v_flex()
+                            .gap(px(8.))
+                            .w(px(item_width))
+                            .child(div().w(px(item_width)).h(px(item_width / 3. * 4.)).rounded(px(10.)).bg(p.surface_hover))
+                            .child(div().mx_auto().h(px(20.)).w(px(item_width * 0.6)).rounded_full().bg(p.surface_hover))
+                    }))
                     .into_any_element()
             }
         } else if shown.is_empty() {
-            div().pt(px(64.)).flex().justify_center().t_body().text_color(p.tertiary).child(t(if styles.as_ref().is_some_and(Vec::is_empty) { "agent.styles.empty" } else { "agent.styles.noMatch" })).into_any_element()
+            div()
+                .pt(px(64.))
+                .flex()
+                .justify_center()
+                .t_body()
+                .text_color(p.tertiary)
+                .child(t(if styles.as_ref().is_some_and(Vec::is_empty) { "agent.styles.empty" } else { "agent.styles.noMatch" }))
+                .into_any_element()
         } else {
             div()
                 .h_flex()
@@ -117,7 +170,13 @@ impl Render for StyleDialog {
                 .children(shown.into_iter().map(|style| {
                     let selected = current.as_deref() == Some(style.key.as_str());
                     let picked = style.clone();
-                    let ring = BoxShadow { color: p.accent.into(), offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(2.), inset: false };
+                    let ring = BoxShadow {
+                        color: p.accent.into(),
+                        offset: point(px(0.), px(0.)),
+                        blur_radius: px(0.),
+                        spread_radius: px(2.),
+                        inset: false,
+                    };
                     let image = cover(&images, (!style.cover.is_empty()).then_some(style.cover.as_str()));
 
                     div()
@@ -127,7 +186,17 @@ impl Render for StyleDialog {
                         .gap(px(8.))
                         .w(px(item_width))
                         .cursor_pointer()
-                        .child(div().w(px(item_width)).h(px(item_width / 3. * 4.)).rounded(px(10.)).overflow_hidden().bg(p.background).when(selected, |cover| cover.shadow(vec![ring])).when(!selected, |cover| cover.group_hover("style-card", |cover| cover.shadow(p.popover()))).child(image))
+                        .child(
+                            div()
+                                .w(px(item_width))
+                                .h(px(item_width / 3. * 4.))
+                                .rounded(px(10.))
+                                .overflow_hidden()
+                                .bg(p.background)
+                                .when(selected, |cover| cover.shadow(vec![ring]))
+                                .when(!selected, |cover| cover.group_hover("style-card", |cover| cover.shadow(p.popover())))
+                                .child(image),
+                        )
                         .child(div().w_full().px(px(4.)).truncate().text_center().t_body().child(style.name.clone()))
                         .on_click(cx.listener(move |_, _, _, cx| {
                             cx.emit(StylePicked(picked.clone()));
@@ -155,7 +224,11 @@ impl Render for StyleDialog {
             .bg(p.surface)
             .text_color(p.primary)
             .shadow(p.dialog())
-            .child(div().absolute().top_0().left_0().right_0().h(px(60.)).bg(linear_gradient(180., linear_color_stop(p.background, 0.), linear_color_stop(p.background.opacity(0.), 1.))))
+            .child(div().absolute().top_0().left_0().right_0().h(px(60.)).bg(linear_gradient(
+                180.,
+                linear_color_stop(p.background, 0.),
+                linear_color_stop(p.background.opacity(0.), 1.),
+            )))
             .child(
                 div()
                     .relative()
@@ -183,7 +256,19 @@ impl Render for StyleDialog {
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
                     ),
             )
-            .child(div().relative().mt(px(8.)).flex_none().h_flex().items_center().justify_between().gap(px(8.)).px(px(24.)).child(tabs).child(search))
+            .child(
+                div()
+                    .relative()
+                    .mt(px(8.))
+                    .flex_none()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.))
+                    .px(px(24.))
+                    .child(tabs)
+                    .child(search),
+            )
             .child(div().id("style-list").mt(px(24.)).flex_1().min_h_0().px(px(24.)).pb(px(24.)).overflow_y_scroll().child(body));
 
         let entity = cx.entity();

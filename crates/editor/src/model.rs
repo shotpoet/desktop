@@ -261,7 +261,18 @@ impl Timeline {
     /// 缺少主轨时补上一条空主轨，与保存的旧数据兼容
     pub fn normalized(mut self) -> Self {
         if self.main_track().is_none() {
-            self.tracks.push(Track { key: "main".into(), kind: TrackKind::Video, main: Some(true), muted: None, hidden: None, locked: None, subtitles: None, intro: None, outro: None, items: Vec::new() });
+            self.tracks.push(Track {
+                key: "main".into(),
+                kind: TrackKind::Video,
+                main: Some(true),
+                muted: None,
+                hidden: None,
+                locked: None,
+                subtitles: None,
+                intro: None,
+                outro: None,
+                items: Vec::new(),
+            });
         }
 
         self

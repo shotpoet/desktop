@@ -18,11 +18,9 @@ env:
   CARGO_INCREMENTAL: '0'
 
 jobs:
-  # 主干的格式还没有统一到默认的 rustfmt，先只报告不阻断；统一后删掉 continue-on-error
   fmt:
     name: Format
     runs-on: ubuntu-24.04
-    continue-on-error: true
     steps:
       - name: Checkout code
         uses: actions/checkout@v7.0.1

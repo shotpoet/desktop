@@ -11,13 +11,15 @@ pub mod motion;
 pub mod number;
 pub mod popup;
 pub mod segmented;
-pub mod slider;
 pub mod spinner;
 pub mod switch;
 pub mod toast;
 pub mod tooltip;
 
 use gpui_kit::*;
+
+/// 带窗口与应用上下文的回调
+pub type WindowCallback = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// 图标：`assets/icons/<name>.svg`，尺寸为 12、14、16、20、36、48；GPUI 的 SVG 不继承父元素的文字颜色，须显式给色
 pub fn icon(name: &str, size: u32, color: impl Into<Hsla>) -> Svg {

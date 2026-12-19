@@ -116,10 +116,7 @@ impl<T> Future for Pending<T> {
 pub fn spawn<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Pending<T> {
     let (completer, pending) = channel();
 
-    std::thread::Builder::new()
-        .name("shotpoet-player-task".into())
-        .spawn(move || completer.complete(work()))
-        .expect("spawn thread");
+    std::thread::Builder::new().name("shotpoet-player-task".into()).spawn(move || completer.complete(work())).expect("spawn thread");
 
     pending
 }

@@ -108,10 +108,20 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::upstream::{ImageRequest, testing::{Reply, fast_waits, serve}};
+    use crate::upstream::{
+        ImageRequest,
+        testing::{Reply, fast_waits, serve},
+    };
 
     fn channel(base: &str) -> Channel {
-        Channel { provider: "openai".into(), kind: "video".into(), base_url: base.into(), api_key: "key".into(), model: "sora-2".into(), ..Default::default() }
+        Channel {
+            provider: "openai".into(),
+            kind: "video".into(),
+            base_url: base.into(),
+            api_key: "key".into(),
+            model: "sora-2".into(),
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -132,7 +142,10 @@ mod tests {
         assert_eq!(task.address, "/videos/v%2F1/content");
 
         let task = decode_openai_video(br#"{"id":"v","status":"failed","error":{"code":"moderation_blocked","message":"no"}}"#).unwrap();
-        assert_eq!((task.status.as_str(), task.code.as_str(), task.reason.as_str(), task.address.as_str()), ("failed", "moderation_blocked", "no", ""));
+        assert_eq!(
+            (task.status.as_str(), task.code.as_str(), task.reason.as_str(), task.address.as_str()),
+            ("failed", "moderation_blocked", "no", "")
+        );
 
         assert_eq!(decode_openai_video(br#"{"status":"completed"}"#).unwrap_err().to_string(), "上游未返回任务 ID");
         assert!(decode_openai_video(b"x").is_err());
@@ -149,7 +162,11 @@ mod tests {
             ("GET", "/videos/video_1") => {
                 let count = polls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
 
-                if count < 2 { Reply::json(200, json!({"id": "video_1", "status": "in_progress"})) } else { Reply::json(200, json!({"id": "video_1", "status": "completed"})) }
+                if count < 2 {
+                    Reply::json(200, json!({"id": "video_1", "status": "in_progress"}))
+                } else {
+                    Reply::json(200, json!({"id": "video_1", "status": "completed"}))
+                }
             }
             ("GET", "/videos/video_1/content") => Reply::bytes(200, b"mp4data".to_vec()),
             _ => Reply::bytes(404, ""),
@@ -157,7 +174,13 @@ mod tests {
         .await;
 
         let request = VideoRequest {
-            image: ImageRequest { prompt: "p".into(), ratio: "9:16".into(), resolution: "720p".into(), references: vec![b"\x89PNG\r\n\x1a\n".to_vec()], ..Default::default() },
+            image: ImageRequest {
+                prompt: "p".into(),
+                ratio: "9:16".into(),
+                resolution: "720p".into(),
+                references: vec![b"\x89PNG\r\n\x1a\n".to_vec()],
+                ..Default::default()
+            },
             duration: 8,
             ..Default::default()
         };

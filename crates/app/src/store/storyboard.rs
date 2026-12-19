@@ -5,9 +5,9 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::PathBuf;
 
+use shotpoet_core::agent::MediaSource;
 use shotpoet_core::agent::{CanvasSend, Mention, MessageInput, ProjectPatch, SegmentQuote, ShotContentPatch, ShotSettings};
 use shotpoet_core::api::models::Model;
-use shotpoet_core::agent::MediaSource;
 
 use super::*;
 use crate::i18n::{t, translate_server};
@@ -60,7 +60,12 @@ impl AppStore {
     }
 
     /// 在后台执行云端请求，完成后回到界面线程处理结果
-    fn run<T: Send + 'static>(&mut self, cx: &mut Context<Self>, request: impl Future<Output = Result<T, Error>> + Send + 'static, done: impl FnOnce(&mut AppStore, Result<T, Error>, &mut Context<AppStore>) + 'static) {
+    fn run<T: Send + 'static>(
+        &mut self,
+        cx: &mut Context<Self>,
+        request: impl Future<Output = Result<T, Error>> + Send + 'static,
+        done: impl FnOnce(&mut AppStore, Result<T, Error>, &mut Context<AppStore>) + 'static,
+    ) {
         let epoch = self.epoch;
 
         cx.spawn(async move |this, cx| {
@@ -120,7 +125,6 @@ impl AppStore {
         .detach();
     }
 
-
     /// 重新给全部段落报价：只采用最近一次请求的结果，失败时为空
     pub fn requote(&mut self, cx: &mut Context<Self>) {
         let Some(project) = self.project.clone() else { return };
@@ -140,8 +144,17 @@ impl AppStore {
     }
 
     /// 修改段落：先改本地再请求，失败时恢复改过的字段并提示；`done` 收到是否保存成功
-    pub fn save_shot(&mut self, key: &str, patch: ShotContentPatch, failure: String, done: impl FnOnce(bool, &mut AppStore, &mut Context<AppStore>) + 'static, cx: &mut Context<Self>) {
-        let Some(previous) = self.board.as_ref().and_then(|board| board.shots.iter().find(|shot| shot.key == key)).cloned() else { return done(false, self, cx) };
+    pub fn save_shot(
+        &mut self,
+        key: &str,
+        patch: ShotContentPatch,
+        failure: String,
+        done: impl FnOnce(bool, &mut AppStore, &mut Context<AppStore>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(previous) = self.board.as_ref().and_then(|board| board.shots.iter().find(|shot| shot.key == key)).cloned() else {
+            return done(false, self, cx);
+        };
         if let Some(shot) = self.shot_mut(key) {
             logic::apply_patch(shot, &patch);
         }
@@ -243,7 +256,13 @@ impl AppStore {
     }
 
     /// 在一集的第 `index` 个位置插入空段落，成功后重新读取工作台并交回新段落的标识
-    pub fn add_segment(&mut self, episode: &str, index: usize, done: impl FnOnce(Option<String>, &mut AppStore, &mut Context<AppStore>) + 'static, cx: &mut Context<Self>) {
+    pub fn add_segment(
+        &mut self,
+        episode: &str,
+        index: usize,
+        done: impl FnOnce(Option<String>, &mut AppStore, &mut Context<AppStore>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let client = self.client.clone();
         let episode = episode.to_owned();
 
@@ -298,7 +317,12 @@ impl AppStore {
     }
 
     /// 删除段落：服务端删除成功后同集其后的段落依次前移，`done` 收到是否删除成功
-    pub fn delete_shot(&mut self, key: &str, done: impl FnOnce(bool, &mut AppStore, &mut Context<AppStore>) + 'static, cx: &mut Context<Self>) {
+    pub fn delete_shot(
+        &mut self,
+        key: &str,
+        done: impl FnOnce(bool, &mut AppStore, &mut Context<AppStore>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let client = self.client.clone();
         let target = key.to_owned();
         let key = key.to_owned();
@@ -319,7 +343,12 @@ impl AppStore {
     }
 
     /// 在第 `index` 个位置插入新的一集，成功后交回它的标识
-    pub fn sb_insert_episode(&mut self, index: usize, done: impl FnOnce(Option<String>, &mut AppStore, &mut Context<AppStore>) + 'static, cx: &mut Context<Self>) {
+    pub fn sb_insert_episode(
+        &mut self,
+        index: usize,
+        done: impl FnOnce(Option<String>, &mut AppStore, &mut Context<AppStore>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let Some(project) = self.project.clone() else { return };
         let client = self.client.clone();
 
@@ -365,7 +394,12 @@ impl AppStore {
     }
 
     /// 删除一集：成功后移除它的段落并重新读取工作台，`done` 收到是否删除成功
-    pub fn sb_delete_episode(&mut self, key: &str, done: impl FnOnce(bool, &mut AppStore, &mut Context<AppStore>) + 'static, cx: &mut Context<Self>) {
+    pub fn sb_delete_episode(
+        &mut self,
+        key: &str,
+        done: impl FnOnce(bool, &mut AppStore, &mut Context<AppStore>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let client = self.client.clone();
         let target = key.to_owned();
         let key = key.to_owned();
@@ -392,7 +426,11 @@ impl AppStore {
 
     /// 采用视频版本：先改本地再请求，失败时恢复
     pub fn adopt_media(&mut self, shot: &str, media: &str, cx: &mut Context<Self>) {
-        let Some(previous) = self.board.as_ref().and_then(|board| board.shots.iter().find(|item| item.key == shot)).map(|item| item.media.clone()) else { return };
+        let Some(previous) =
+            self.board.as_ref().and_then(|board| board.shots.iter().find(|item| item.key == shot)).map(|item| item.media.clone())
+        else {
+            return;
+        };
         let key = media.to_owned();
 
         if let Some(item) = self.shot_mut(shot) {
@@ -456,7 +494,9 @@ impl AppStore {
         let shot = shot.to_owned();
         let file = file.to_owned();
 
-        self.run(cx, async move { client.add_shot_media(&target, "video", &MediaSource::Library(file)).await }, move |this, result, cx| this.finish_attach(&shot, result.map(|_| ()), cx));
+        self.run(cx, async move { client.add_shot_media(&target, "video", &MediaSource::Library(file)).await }, move |this, result, cx| {
+            this.finish_attach(&shot, result.map(|_| ()), cx)
+        });
     }
 
     fn finish_attach(&mut self, shot: &str, result: Result<(), Error>, cx: &mut Context<Self>) {
@@ -487,36 +527,45 @@ impl AppStore {
         let session = self.session.as_ref().map(|session| session.key.clone());
         let launched = keys.clone();
 
-        self.run(cx, async move { client.generate_segments(&project, session.as_deref(), &keys, expected).await }, move |this, result, cx| {
-            for key in &launched {
-                this.storyboard.launching.remove(key);
-            }
-
-            match result {
-                Ok(session) => {
-                    this.reload_board(cx);
-
-                    if !session.is_empty() && this.session.as_ref().map(|current| current.key.as_str()) != Some(session.as_str()) {
-                        if this.sessions.iter().any(|item| item.key == session) {
-                            this.select_session(&session, cx);
-                        }
-                    } else {
-                        let epoch = this.epoch;
-                        let after = this.messages.last().map_or(0, |message| message.seq);
-                        this.fetch(epoch, after, cx);
-                    }
+        self.run(
+            cx,
+            async move { client.generate_segments(&project, session.as_deref(), &keys, expected).await },
+            move |this, result, cx| {
+                for key in &launched {
+                    this.storyboard.launching.remove(key);
                 }
-                Err(error) => this.toast(failure_text(&error, &t("agent.storyboard.generateFailed")), cx),
-            }
 
-            this.requote(cx);
-            cx.notify();
-        });
+                match result {
+                    Ok(session) => {
+                        this.reload_board(cx);
+
+                        if !session.is_empty() && this.session.as_ref().map(|current| current.key.as_str()) != Some(session.as_str()) {
+                            if this.sessions.iter().any(|item| item.key == session) {
+                                this.select_session(&session, cx);
+                            }
+                        } else {
+                            let epoch = this.epoch;
+                            let after = this.messages.last().map_or(0, |message| message.seq);
+                            this.fetch(epoch, after, cx);
+                        }
+                    }
+                    Err(error) => this.toast(failure_text(&error, &t("agent.storyboard.generateFailed")), cx),
+                }
+
+                this.requote(cx);
+                cx.notify();
+            },
+        );
     }
 
+    /// 把段落发送到项目关联的画布项目，没有关联时由站点新建；界面尚未接入
     #[allow(dead_code)]
-    /// 把段落发送到项目关联的画布项目，没有关联时由站点新建
-    pub fn send_to_canvas(&mut self, shots: Vec<String>, done: impl FnOnce(Option<CanvasSend>, &mut AppStore, &mut Context<AppStore>) + 'static, cx: &mut Context<Self>) {
+    pub fn send_to_canvas(
+        &mut self,
+        shots: Vec<String>,
+        done: impl FnOnce(Option<CanvasSend>, &mut AppStore, &mut Context<AppStore>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let Some(project) = self.project.clone() else { return };
         let client = self.client.clone();
 
@@ -567,7 +616,8 @@ impl AppStore {
         }
 
         let client = self.client.clone();
-        let input = MessageInput { text, mentions: vec![Mention { shot: Some(shot.to_owned()), ..Default::default() }], ..Default::default() };
+        let input =
+            MessageInput { text, mentions: vec![Mention { shot: Some(shot.to_owned()), ..Default::default() }], ..Default::default() };
 
         self.run(cx, async move { client.post_message(&session, &input, Vec::new()).await }, |this, result, cx| match result {
             Ok(message) => {
@@ -586,13 +636,14 @@ impl AppStore {
     pub fn file_source(&self, path: &str) -> (String, Vec<(String, String)>) {
         self.client.file_source(path)
     }
-
 }
 
 impl AppStore {
     /// 把站内文件另存到用户选的位置
     pub fn download_file(&mut self, path: String, name: String, cx: &mut Context<Self>) {
-        let dir = directories::UserDirs::new().and_then(|dirs| dirs.download_dir().map(|dir| dir.to_path_buf())).unwrap_or_else(std::env::temp_dir);
+        let dir = directories::UserDirs::new()
+            .and_then(|dirs| dirs.download_dir().map(|dir| dir.to_path_buf()))
+            .unwrap_or_else(std::env::temp_dir);
         let chosen = cx.prompt_for_new_path(&dir, Some(&name));
         let client = self.client.clone();
 
@@ -667,12 +718,56 @@ impl AppStore {
 }
 
 impl AppStore {
-    #[allow(dead_code)]
     /// 请求把故事板定位到某个段落：切到它所在的集、选中它并滚到可见位置，详情块短暂高亮
     pub fn focus_shot(&mut self, key: &str, cx: &mut Context<Self>) {
         self.storyboard.focus_id += 1;
         self.storyboard.focus = Some((key.to_owned(), self.storyboard.focus_id));
         cx.notify();
+    }
+}
+
+impl AppStore {
+    /// 读取视频模型的厂商图标：单色图标按当前深浅色着色后各存一份
+    pub fn ensure_model_icons(&mut self, dark: bool, color: Rgba, cx: &mut Context<Self>) {
+        let wanted: Vec<(String, String, bool)> = self
+            .storyboard
+            .models
+            .iter()
+            .filter_map(|model| model.icon.as_ref())
+            .filter(|icon| !icon.url.is_empty())
+            .map(|icon| (icon.url.clone(), crate::ui::model_icon::cache_key(&icon.url, icon.mono, dark), icon.mono))
+            .collect();
+
+        for (url, key, mono) in wanted {
+            if !self.images.claim(&key) {
+                continue;
+            }
+
+            let client = self.client.clone();
+            let fetch = url.clone();
+
+            cx.spawn(async move |this, cx| {
+                let result = shotpoet_core::spawn(async move { client.bytes(&fetch).await }).await;
+                let image = match result {
+                    Ok(Ok((bytes, content_type))) => {
+                        let bytes = if mono { crate::ui::model_icon::tint(&bytes, color) } else { bytes };
+
+                        if bytes.windows(4).take(256).any(|window| window == b"<svg") {
+                            Some(std::sync::Arc::new(Image::from_bytes(ImageFormat::Svg, bytes)))
+                        } else {
+                            images::decode(bytes, content_type.as_deref())
+                        }
+                    }
+                    _ => None,
+                };
+
+                let _ = this.update(cx, |this, cx| {
+                    this.images.finish(&key, image);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
     }
 }
 
@@ -690,39 +785,5 @@ mod tests {
         assert_eq!(failure_text(&status, "fallback"), translate_server("The segment has an adopted video"));
         assert_eq!(failure_text(&empty, "fallback"), "fallback");
         assert_eq!(failure_text(&Error::Server("boom".into()), "fallback"), translate_server("boom"));
-    }
-}
-
-impl AppStore {
-    /// 读取视频模型的厂商图标：单色图标按当前深浅色着色后各存一份
-    pub fn ensure_model_icons(&mut self, dark: bool, color: Rgba, cx: &mut Context<Self>) {
-        let wanted: Vec<(String, String, bool)> = self.storyboard.models.iter().filter_map(|model| model.icon.as_ref()).filter(|icon| !icon.url.is_empty()).map(|icon| (icon.url.clone(), crate::ui::model_icon::cache_key(&icon.url, icon.mono, dark), icon.mono)).collect();
-
-        for (url, key, mono) in wanted {
-            if !self.images.claim(&key) {
-                continue;
-            }
-
-            let client = self.client.clone();
-            let fetch = url.clone();
-
-            cx.spawn(async move |this, cx| {
-                let result = shotpoet_core::spawn(async move { client.bytes(&fetch).await }).await;
-                let image = match result {
-                    Ok(Ok((bytes, content_type))) => {
-                        let bytes = if mono { crate::ui::model_icon::tint(&bytes, color) } else { bytes };
-
-                        if bytes.windows(4).take(256).any(|window| window == b"<svg") { Some(std::sync::Arc::new(Image::from_bytes(ImageFormat::Svg, bytes))) } else { images::decode(bytes, content_type.as_deref()) }
-                    }
-                    _ => None,
-                };
-
-                let _ = this.update(cx, |this, cx| {
-                    this.images.finish(&key, image);
-                    cx.notify();
-                });
-            })
-            .detach();
-        }
     }
 }

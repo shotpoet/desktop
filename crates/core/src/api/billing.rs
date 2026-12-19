@@ -78,7 +78,16 @@ impl LogFilter {
     fn apply(&self, path: &str, page: Option<u32>) -> String {
         let text = |value: &Option<String>| value.clone().filter(|value| !value.is_empty());
 
-        with_query(path, &[("page", page.map(|page| page.to_string())), ("kind", text(&self.kind)), ("from", text(&self.from)), ("to", text(&self.to)), ("member", text(&self.member))])
+        with_query(
+            path,
+            &[
+                ("page", page.map(|page| page.to_string())),
+                ("kind", text(&self.kind)),
+                ("from", text(&self.from)),
+                ("to", text(&self.to)),
+                ("member", text(&self.member)),
+            ],
+        )
     }
 }
 

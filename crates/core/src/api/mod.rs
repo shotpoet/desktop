@@ -172,7 +172,10 @@ impl Client {
 
     /// 指定站点与会话令牌的客户端，不读写本机的 `session` 文件；用于测试与不经本机会话的场景
     pub fn with_site(site: Url, token: Option<String>) -> Self {
-        let http = reqwest::Client::builder().user_agent(concat!("ShotPoet-Desktop/", env!("CARGO_PKG_VERSION"))).build().expect("valid http client");
+        let http = reqwest::Client::builder()
+            .user_agent(concat!("ShotPoet-Desktop/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .expect("valid http client");
 
         Self { http, site, token: Mutex::new(token), persist: false }
     }
@@ -340,7 +343,11 @@ impl Client {
             return Err(Error::Status { status: status.as_u16(), message: status.canonical_reason().unwrap_or_default().to_owned() });
         }
 
-        let content_type = response.headers().get(header::CONTENT_TYPE).and_then(|value| value.to_str().ok()).map(|value| value.split(';').next().unwrap_or_default().trim().to_owned());
+        let content_type = response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .map(|value| value.split(';').next().unwrap_or_default().trim().to_owned());
 
         Ok((response.bytes().await?.to_vec(), content_type))
     }

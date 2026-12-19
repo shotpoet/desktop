@@ -190,7 +190,10 @@ impl Client {
 
     /// 确认并执行计划：`selected` 为勾选的项，`expected` 是界面上显示的总积分，服务端重算不一致时为 `PlanError::Changed`
     pub async fn run_plan(&self, plan: &str, selected: &[String], expected: i64) -> Result<PlanContent, PlanError> {
-        Ok(self.plan_call::<PlanBody>(format!("/api/agent/plans/{plan}/run"), json!({ "selected": selected, "expected": expected })).await?.plan)
+        Ok(self
+            .plan_call::<PlanBody>(format!("/api/agent/plans/{plan}/run"), json!({ "selected": selected, "expected": expected }))
+            .await?
+            .plan)
     }
 
     /// 暂不执行计划，可附一句原因
@@ -210,7 +213,13 @@ impl Client {
 
     /// 重试计划里失败、跳过或取消的一项：`model` 为换用的模型，`expected` 是界面上显示的这次重试的积分，不给时服务端不比对；
     /// 不一致时为 `PlanError::Changed`（换模型时新模型已写入该项）
-    pub async fn retry_plan_item(&self, plan: &str, item: &str, model: Option<&str>, expected: Option<i64>) -> Result<PlanRetried, PlanError> {
+    pub async fn retry_plan_item(
+        &self,
+        plan: &str,
+        item: &str,
+        model: Option<&str>,
+        expected: Option<i64>,
+    ) -> Result<PlanRetried, PlanError> {
         let mut body = json!({});
         if let Some(model) = model {
             body["model"] = json!(model);

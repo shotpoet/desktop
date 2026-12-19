@@ -159,25 +159,9 @@ pub fn set_language(language: Language) {
     }
 }
 
-/// 用后台发布的译文覆盖语言包，键为完整的点分隔键，值为文案或复数形式的对象
-pub fn apply_published(language: Language, entries: &serde_json::Map<String, Value>) {
-    let mut state = STATE.write().unwrap();
-    let messages = state.messages.entry(language).or_insert_with(|| load(language));
-
-    for (key, value) in entries {
-        flatten(key, value, messages);
-    }
-}
-
 fn plural_form(language: Language, count: i64) -> &'static str {
     match language {
-        Language::En | Language::Es => {
-            if count == 1 {
-                "one"
-            } else {
-                "other"
-            }
-        }
+        Language::En | Language::Es if count == 1 => "one",
         _ => "other",
     }
 }
@@ -244,9 +228,12 @@ pub fn t(key: &str) -> String {
     t_with(key, &[])
 }
 
+/// 服务端提示的匹配模式：键、固定片段、参数名
+type ServerPattern = (String, Vec<String>, Vec<String>);
+
 /// 服务端返回的英文提示按 `errors` 分区的英文原文匹配，`{name}` 处为可变部分，匹配后换成当前语言；对不上时原样返回
 pub fn translate_server(message: &str) -> String {
-    static PATTERNS: LazyLock<Vec<(String, Vec<String>, Vec<String>)>> = LazyLock::new(|| {
+    static PATTERNS: LazyLock<Vec<ServerPattern>> = LazyLock::new(|| {
         let state = STATE.read().unwrap();
         let Some(english) = state.messages.get(&Language::En) else { return Vec::new() };
 

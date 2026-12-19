@@ -9,8 +9,13 @@ use std::{
     thread,
 };
 
+use ffmpeg::{
+    codec,
+    format::{Pixel, context::Input},
+    frame,
+    software::scaling,
+};
 use ffmpeg_next as ffmpeg;
-use ffmpeg::{codec, format::{Pixel, context::Input}, frame, software::scaling};
 
 use crate::{
     error::{Error, Result},
@@ -250,7 +255,24 @@ impl Reader {
         let (input, decoder, index, time_base, offset, rotation) = Reader::start(input)?;
         let is_image = is_image_format(&input);
 
-        Ok(Reader { source, info, input, decoder, index, time_base, offset, rotation, is_image, base: 0.0, cur: None, next: None, at_end: false, eof_sent: false, scaler: None, last_out: None })
+        Ok(Reader {
+            source,
+            info,
+            input,
+            decoder,
+            index,
+            time_base,
+            offset,
+            rotation,
+            is_image,
+            base: 0.0,
+            cur: None,
+            next: None,
+            at_end: false,
+            eof_sent: false,
+            scaler: None,
+            last_out: None,
+        })
     }
 
     #[allow(clippy::type_complexity)]
@@ -267,8 +289,6 @@ impl Reader {
         let decoder = context.decoder().video()?;
         let start = unsafe { (*input.as_ptr()).start_time };
         let offset = if start == ffmpeg::ffi::AV_NOPTS_VALUE { 0.0 } else { start as f64 / f64::from(ffmpeg::ffi::AV_TIME_BASE) };
-
-        drop(stream);
 
         Ok((input, decoder, index, time_base, offset, rotation))
     }
@@ -317,7 +337,10 @@ impl Reader {
             match self.decoder.receive_frame(&mut decoded) {
                 Ok(()) => {
                     let stamp = decoded.timestamp().or(decoded.pts());
-                    let time = stamp.map_or_else(|| self.cur.as_ref().or(self.next.as_ref()).map_or(0.0, |held| held.time + 1.0 / self.info.fps.max(1.0)), |stamp| stamp as f64 * self.time_base - self.offset);
+                    let time = stamp.map_or_else(
+                        || self.cur.as_ref().or(self.next.as_ref()).map_or(0.0, |held| held.time + 1.0 / self.info.fps.max(1.0)),
+                        |stamp| stamp as f64 * self.time_base - self.offset,
+                    );
 
                     return Ok(Some(Held { time, frame: decoded }));
                 }
@@ -434,16 +457,41 @@ impl Reader {
         let (scaled_width, scaled_height) = if sideways { (height, width) } else { (width, height) };
 
         let space = colorspace_of(source);
-        let key = ScalerKey { format: source.format(), width: source.width(), height: source.height(), space, full_range: source.color_range() == ffmpeg::color::Range::JPEG, out_width: scaled_width, out_height: scaled_height };
+        let key = ScalerKey {
+            format: source.format(),
+            width: source.width(),
+            height: source.height(),
+            space,
+            full_range: source.color_range() == ffmpeg::color::Range::JPEG,
+            out_width: scaled_width,
+            out_height: scaled_height,
+        };
 
         if self.scaler.as_ref().is_none_or(|(existing, _)| *existing != key) {
-            let mut context = scaling::Context::get(key.format, key.width, key.height, Pixel::RGBA, scaled_width, scaled_height, scaling::Flags::BILINEAR)?;
+            let mut context = scaling::Context::get(
+                key.format,
+                key.width,
+                key.height,
+                Pixel::RGBA,
+                scaled_width,
+                scaled_height,
+                scaling::Flags::BILINEAR,
+            )?;
 
             unsafe {
                 let coefficients = ffmpeg::ffi::sws_getCoefficients(space);
-                let default = ffmpeg::ffi::sws_getCoefficients(ffmpeg::ffi::SWS_CS_DEFAULT as i32);
+                let default = ffmpeg::ffi::sws_getCoefficients(ffmpeg::ffi::SWS_CS_DEFAULT);
 
-                ffmpeg::ffi::sws_setColorspaceDetails(context.as_mut_ptr(), coefficients, i32::from(key.full_range), default, 1, 0, 1 << 16, 1 << 16);
+                ffmpeg::ffi::sws_setColorspaceDetails(
+                    context.as_mut_ptr(),
+                    coefficients,
+                    i32::from(key.full_range),
+                    default,
+                    1,
+                    0,
+                    1 << 16,
+                    1 << 16,
+                );
             }
 
             self.scaler = Some((key, context));

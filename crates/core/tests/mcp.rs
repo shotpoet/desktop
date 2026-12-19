@@ -46,6 +46,8 @@ async fn tokens_apps_and_limits() {
 async fn limit_errors() {
     let mock = Mock::start(|_| Canned::json(400, json!({ "message": "limit out of range" }))).await;
 
-    assert!(matches!(mock.client().set_mcp_limits("a", Limits::default()).await, Err(Error::Status { status: 400, message }) if message == "limit out of range"));
+    assert!(
+        matches!(mock.client().set_mcp_limits("a", Limits::default()).await, Err(Error::Status { status: 400, message }) if message == "limit out of range")
+    );
     assert!(matches!(mock.anonymous().mcp_tokens().await, Err(Error::Unauthorized)));
 }

@@ -7,7 +7,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use shotpoet_core::agent::{Asset, AssetCancel, AssetPatch, AssetQuote, LibraryImage, MediaSource, Mention, MessageInput, Output, Version, Workspace as Board};
+use shotpoet_core::agent::{
+    Asset, AssetCancel, AssetPatch, AssetQuote, LibraryImage, MediaSource, Mention, MessageInput, Output, Version, Workspace as Board,
+};
 use shotpoet_local::FileKind;
 
 use super::*;
@@ -102,19 +104,9 @@ pub struct AssetsState {
     pub saving_prompt: HashSet<String>,
 }
 
-/// 缩略图的长边档位，与站点一致
-pub const EDGES: [u32; 4] = [320, 640, 1024, 2048];
-
 /// 站内文件地址的缩略图地址：长边为 `edge` 的 WebP；本机键与带查询串的地址原样返回
 pub fn thumb(url: &str, edge: u32) -> String {
     if url.starts_with("/api/files/") && !url.contains('?') { format!("{url}?w={edge}&format=webp") } else { url.to_owned() }
-}
-
-/// 显示宽度（逻辑像素）对应的缩略图档位：按 2 倍屏取不小于所需的最小档位
-pub fn edge_for(width: f32) -> u32 {
-    let need = width * 2.0;
-
-    EDGES.into_iter().find(|edge| *edge as f32 >= need).unwrap_or(2048)
 }
 
 /// 版本对应的文件：产物与是否缺失；`local_copy` 为真表示原文件在云端、本机有保存的副本
@@ -162,7 +154,13 @@ pub fn media_of(board: &Board, state: &AssetsState, version: &Version) -> Versio
         None
     };
 
-    let Some(output) = output else { return VersionMedia { output: None, missing: version.status == "missing" || version.generation.is_some() || version.upload.is_some(), local_copy: false } };
+    let Some(output) = output else {
+        return VersionMedia {
+            output: None,
+            missing: version.status == "missing" || version.generation.is_some() || version.upload.is_some(),
+            local_copy: false,
+        };
+    };
     let missing = version.status == "missing" || output.deleted_at.is_some() || state.missing.contains(&output.id);
 
     VersionMedia { output: Some(output.clone()), missing, local_copy: state.copies.contains(&output.id) }
@@ -218,7 +216,14 @@ pub fn spendable(board: &Board) -> i64 {
 /// 服务端给出原因时用原因，否则用调用方的提示
 pub fn failure_text(error: &Error, fallback: &str) -> String {
     match error {
-        Error::Status { message, .. } | Error::PaymentRequired { message } | Error::RateLimited { message, .. } | Error::Server(message) if !message.is_empty() => translate_server(message),
+        Error::Status { message, .. }
+        | Error::PaymentRequired { message }
+        | Error::RateLimited { message, .. }
+        | Error::Server(message)
+            if !message.is_empty() =>
+        {
+            translate_server(message)
+        }
         _ => fallback.to_owned(),
     }
 }
@@ -355,7 +360,11 @@ impl AppStore {
 
     /// 生成中版本所用模型的平均耗时（毫秒），没有记录时按 60 秒估算
     pub fn expected_ms(&self, version: &Version) -> f64 {
-        let model = self.board.as_ref().and_then(|board| board.generations.iter().find(|item| Some(item.key.as_str()) == version.generation.as_deref())).map(|generation| generation.model.clone());
+        let model = self
+            .board
+            .as_ref()
+            .and_then(|board| board.generations.iter().find(|item| Some(item.key.as_str()) == version.generation.as_deref()))
+            .map(|generation| generation.model.clone());
         let known = model.and_then(|model| self.assets.durations.get(&model).copied()).unwrap_or(0);
 
         if known > 0 { known as f64 } else { FALLBACK_MS }
@@ -379,9 +388,19 @@ impl AppStore {
     /// 检查本机产物的文件还在不在：工作台或工作目录变化时检查一次
     pub fn check_local_files(&mut self, cx: &mut Context<Self>) {
         let (Some(local), Some(board)) = (self.local.clone(), self.board.as_ref()) else { return };
-        let outputs: Vec<&Output> = board.generations.iter().flat_map(|generation| generation.outputs.iter()).chain(board.uploads.iter().map(|upload| &upload.output)).collect();
-        let mut ids: Vec<String> = outputs.iter().filter(|output| output.location.as_deref() == Some("local")).map(|output| output.id.clone()).collect();
-        let mut clouds: Vec<String> = outputs.iter().filter(|output| output.location.as_deref() != Some("local") && output.cloud_file.is_some()).map(|output| output.id.clone()).collect();
+        let outputs: Vec<&Output> = board
+            .generations
+            .iter()
+            .flat_map(|generation| generation.outputs.iter())
+            .chain(board.uploads.iter().map(|upload| &upload.output))
+            .collect();
+        let mut ids: Vec<String> =
+            outputs.iter().filter(|output| output.location.as_deref() == Some("local")).map(|output| output.id.clone()).collect();
+        let mut clouds: Vec<String> = outputs
+            .iter()
+            .filter(|output| output.location.as_deref() != Some("local") && output.cloud_file.is_some())
+            .map(|output| output.id.clone())
+            .collect();
 
         ids.sort();
         ids.dedup();
@@ -560,7 +579,10 @@ impl AppStore {
             match result {
                 Ok(Ok(next)) => {
                     let _ = this.update(cx, |this, cx| {
-                        if this.epoch == epoch && this.session.as_ref().map(|session| session.key.as_str()) != Some(next.as_str()) && !next.is_empty() {
+                        if this.epoch == epoch
+                            && this.session.as_ref().map(|session| session.key.as_str()) != Some(next.as_str())
+                            && !next.is_empty()
+                        {
                             this.select_session(&next, cx);
                         }
                     });
@@ -575,14 +597,17 @@ impl AppStore {
 
                         cx.background_executor().timer(Duration::from_millis(400)).await;
 
-                        let ready = this.update(cx, |this, _| this.asset(&asset).is_some_and(|item| pending_version(item).is_some())).unwrap_or(true);
+                        let ready = this
+                            .update(cx, |this, _| this.asset(&asset).is_some_and(|item| pending_version(item).is_some()))
+                            .unwrap_or(true);
                         if ready || Instant::now() >= deadline {
                             break;
                         }
                     }
                 }
                 Ok(Err(error)) => {
-                    let _ = this.update(cx, |this, cx| this.assets_toast(failure_text(&error, &t("agent.assets.generateFailed")), false, cx));
+                    let _ =
+                        this.update(cx, |this, cx| this.assets_toast(failure_text(&error, &t("agent.assets.generateFailed")), false, cx));
                 }
                 Err(_) => {}
             }
@@ -698,14 +723,19 @@ impl AppStore {
                 Err(error) => {
                     let key = previous.key.clone();
 
-                    this.patch_asset(&key, |asset| apply(asset, &AssetPatch {
-                        name: patch.name.as_ref().map(|_| previous.name.clone()),
-                        description: patch.description.as_ref().map(|_| previous.description.clone()),
-                        tags: patch.tags.as_ref().map(|_| previous.tags.clone()),
-                        style: patch.style.as_ref().map(|_| previous.style.clone()),
-                        medium: patch.medium.as_ref().map(|_| previous.medium.clone()),
-                        layout: patch.layout.as_ref().map(|_| previous.layout.clone()),
-                    }));
+                    this.patch_asset(&key, |asset| {
+                        apply(
+                            asset,
+                            &AssetPatch {
+                                name: patch.name.as_ref().map(|_| previous.name.clone()),
+                                description: patch.description.as_ref().map(|_| previous.description.clone()),
+                                tags: patch.tags.as_ref().map(|_| previous.tags.clone()),
+                                style: patch.style.as_ref().map(|_| previous.style.clone()),
+                                medium: patch.medium.as_ref().map(|_| previous.medium.clone()),
+                                layout: patch.layout.as_ref().map(|_| previous.layout.clone()),
+                            },
+                        )
+                    });
                     let fallback = t(if renaming { "agent.assets.renameFailed" } else { "agent.assets.updateFailed" });
                     this.assets_toast(failure_text(&error, &fallback), false, cx);
                 }
@@ -875,7 +905,8 @@ impl AppStore {
             let Some(path) = paths.into_iter().next() else { return };
 
             let target = id.clone();
-            let result = shotpoet_core::spawn(async move { local.workspace.relocate(&target, FileKind::Image, &project, &path).await }).await;
+            let result =
+                shotpoet_core::spawn(async move { local.workspace.relocate(&target, FileKind::Image, &project, &path).await }).await;
             let _ = this.update(cx, |this, cx| {
                 this.assets.relocating.remove(&id);
 
@@ -894,7 +925,13 @@ impl AppStore {
     }
 
     /// 带着对一个资产的引用向当前对话发一条消息，成功后回调；没有对话时先新建
-    pub fn asset_ask(&mut self, key: &str, text: String, cx: &mut Context<Self>, done: impl FnOnce(&mut AppStore, bool, &mut Context<Self>) + 'static) {
+    pub fn asset_ask(
+        &mut self,
+        key: &str,
+        text: String,
+        cx: &mut Context<Self>,
+        done: impl FnOnce(&mut AppStore, bool, &mut Context<Self>) + 'static,
+    ) {
         let text = text.trim().to_owned();
 
         if text.is_empty() {
@@ -903,7 +940,8 @@ impl AppStore {
 
         let Some(session) = self.session.as_ref().map(|session| session.key.clone()) else { return done(self, false, cx) };
         let client = self.client.clone();
-        let input = MessageInput { text, mentions: vec![Mention { asset: Some(key.to_owned()), ..Default::default() }], ..Default::default() };
+        let input =
+            MessageInput { text, mentions: vec![Mention { asset: Some(key.to_owned()), ..Default::default() }], ..Default::default() };
         let epoch = self.epoch;
 
         run(cx, async move { client.post_message(&session, &input, Vec::new()).await }, move |this, result, cx| {

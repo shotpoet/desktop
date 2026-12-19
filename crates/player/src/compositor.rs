@@ -104,7 +104,17 @@ pub struct Compositor {
 impl Compositor {
     /// 画布 `width` x `height`；背景默认不透明黑色
     pub fn new(sequence: impl Into<Arc<Sequence>>, width: u32, height: u32) -> Compositor {
-        Compositor { sequence: sequence.into(), width: width.max(1), height: height.max(1), background: [0, 0, 0, 255], overlays: Vec::new(), decoders: HashMap::new(), opening: HashMap::new(), tick: 0, last: None }
+        Compositor {
+            sequence: sequence.into(),
+            width: width.max(1),
+            height: height.max(1),
+            background: [0, 0, 0, 255],
+            overlays: Vec::new(),
+            decoders: HashMap::new(),
+            opening: HashMap::new(),
+            tick: 0,
+            last: None,
+        }
     }
 
     pub fn from_clips(clips: Vec<Clip>, width: u32, height: u32) -> Result<Compositor> {
@@ -185,7 +195,12 @@ impl Compositor {
                 .map(|(layer, frame)| {
                     let p = &layer.placement;
 
-                    (layer.entry, Arc::as_ptr(&frame.data) as usize, [p.cx.to_bits(), p.cy.to_bits(), p.width.to_bits(), p.height.to_bits(), p.rotation.to_bits(), p.opacity.to_bits()], u8::from(p.flip_x) | u8::from(p.flip_y) << 1)
+                    (
+                        layer.entry,
+                        Arc::as_ptr(&frame.data) as usize,
+                        [p.cx.to_bits(), p.cy.to_bits(), p.width.to_bits(), p.height.to_bits(), p.rotation.to_bits(), p.opacity.to_bits()],
+                        u8::from(p.flip_x) | u8::from(p.flip_y) << 1,
+                    )
                 })
                 .collect(),
         );
@@ -223,7 +238,16 @@ impl Compositor {
         };
         let (width, height) = (source_width * fit * scale, source_height * fit * scale);
 
-        (opacity > 0.0 && width >= 0.5 && height >= 0.5).then_some(Placement { cx: canvas_width / 2.0 + x * canvas_width, cy: canvas_height / 2.0 + y * canvas_height, width, height, rotation, flip_x: transform.flip_x == Some(true), flip_y: transform.flip_y == Some(true), opacity })
+        (opacity > 0.0 && width >= 0.5 && height >= 0.5).then_some(Placement {
+            cx: canvas_width / 2.0 + x * canvas_width,
+            cy: canvas_height / 2.0 + y * canvas_height,
+            width,
+            height,
+            rotation,
+            flip_x: transform.flip_x == Some(true),
+            flip_y: transform.flip_y == Some(true),
+            opacity,
+        })
     }
 
     fn compose(&mut self, layers: &[Layer], frames: &[Frame], time: f64) -> Frame {
@@ -234,7 +258,7 @@ impl Compositor {
             && frame.height == self.height
             && axis_aligned(&layer.placement)
             && layer.placement.opacity >= 1.0
-            && frame.rgba().chunks_exact(4).all(|pixel| pixel[3] == 255)
+            && frame.rgba().as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255)
         {
             return Frame { time, ..frame.clone() };
         }
@@ -245,7 +269,13 @@ impl Compositor {
             let p = &layer.placement;
 
             if axis_aligned(p) && (frame.width, frame.height) == (p.width.round().max(1.0) as u32, p.height.round().max(1.0) as u32) {
-                blit(&mut canvas, frame, (p.cx - f64::from(frame.width) / 2.0).round() as i32, (p.cy - f64::from(frame.height) / 2.0).round() as i32, p.opacity as f32);
+                blit(
+                    &mut canvas,
+                    frame,
+                    (p.cx - f64::from(frame.width) / 2.0).round() as i32,
+                    (p.cy - f64::from(frame.height) / 2.0).round() as i32,
+                    p.opacity as f32,
+                );
             } else {
                 draw_transformed(&mut canvas, frame, p);
             }
@@ -281,7 +311,15 @@ impl Compositor {
     /// 超过上限时关掉最久没用的解码器（本帧用到的除外）
     fn evict(&mut self, keep: &[String]) {
         while self.decoders.len() > MAX_DECODERS {
-            let Some(oldest) = self.decoders.iter().filter(|(key, _)| !keep.contains(key)).min_by_key(|(_, pooled)| pooled.used).map(|(key, _)| key.clone()) else { break };
+            let Some(oldest) = self
+                .decoders
+                .iter()
+                .filter(|(key, _)| !keep.contains(key))
+                .min_by_key(|(_, pooled)| pooled.used)
+                .map(|(key, _)| key.clone())
+            else {
+                break;
+            };
 
             self.decoders.remove(&oldest);
         }
@@ -289,7 +327,13 @@ impl Compositor {
 
     /// 在后台提前打开即将出现的片段的素材，并解出入点处的画面，避免到点时卡一下
     fn prefetch(&mut self, time: f64) {
-        for entry in self.sequence.clone().entries.iter().filter(|entry| entry.visual && entry.start > time && entry.start <= time + PREFETCH_SECONDS) {
+        for entry in self
+            .sequence
+            .clone()
+            .entries
+            .iter()
+            .filter(|entry| entry.visual && entry.start > time && entry.start <= time + PREFETCH_SECONDS)
+        {
             let key = entry.clip.source.key();
 
             if self.decoders.contains_key(&key) || self.opening.contains_key(&key) {
@@ -350,7 +394,8 @@ fn over(target: &mut [u8], color: [u8; 4], opacity: f32) {
     let out_alpha = source_alpha + target_alpha * (1.0 - source_alpha);
 
     for channel in 0..3 {
-        let value = (f32::from(color[channel]) * source_alpha + f32::from(target[channel]) * target_alpha * (1.0 - source_alpha)) / out_alpha;
+        let value =
+            (f32::from(color[channel]) * source_alpha + f32::from(target[channel]) * target_alpha * (1.0 - source_alpha)) / out_alpha;
 
         target[channel] = value.round().clamp(0.0, 255.0) as u8;
     }
@@ -376,11 +421,11 @@ fn blit(canvas: &mut Canvas, frame: &Frame, x: i32, y: i32, opacity: f32) {
         let source = &frame.rgba()[from..from + length];
         let target = &mut canvas.data[to..to + length];
 
-        if opaque && source.chunks_exact(4).all(|pixel| pixel[3] == 255) {
+        if opaque && source.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255) {
             target.copy_from_slice(source);
         } else {
-            for (target, source) in target.chunks_exact_mut(4).zip(source.chunks_exact(4)) {
-                over(target, [source[0], source[1], source[2], source[3]], opacity);
+            for (target, source) in target.as_chunks_mut::<4>().0.iter_mut().zip(source.as_chunks::<4>().0.iter()) {
+                over(target, *source, opacity);
             }
         }
     }

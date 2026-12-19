@@ -40,7 +40,13 @@ impl Sources {
     fn current(explicit: Option<&Path>) -> Self {
         let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
 
-        Self { explicit: explicit.map(Path::to_path_buf), ffmpeg_env: var("SHOTPOET_FFMPEG"), ffprobe_env: var("SHOTPOET_FFPROBE"), app_dir: app_dir(), path: std::env::var_os("PATH") }
+        Self {
+            explicit: explicit.map(Path::to_path_buf),
+            ffmpeg_env: var("SHOTPOET_FFMPEG"),
+            ffprobe_env: var("SHOTPOET_FFPROBE"),
+            app_dir: app_dir(),
+            path: std::env::var_os("PATH"),
+        }
     }
 
     fn path_dirs(&self) -> Vec<PathBuf> {
@@ -59,17 +65,28 @@ impl Toolchain {
         let ffmpeg = match sources.explicit.clone().or_else(|| sources.ffmpeg_env.clone()) {
             Some(path) if path.is_file() => path,
             Some(path) => return Err(ExportError::Unsupported(format!("ffmpeg not found at {}", path.display()))),
-            None => find_in(sources.app_dir.clone().into_iter(), "ffmpeg").or_else(|| find_in(sources.path_dirs().into_iter(), "ffmpeg")).ok_or_else(|| ExportError::Unsupported("ffmpeg not found".into()))?,
+            None => find_in(sources.app_dir.clone().into_iter(), "ffmpeg")
+                .or_else(|| find_in(sources.path_dirs().into_iter(), "ffmpeg"))
+                .ok_or_else(|| ExportError::Unsupported("ffmpeg not found".into()))?,
         };
 
         let sibling = ffmpeg.parent().map(|dir| dir.join(exe_name("ffprobe"))).filter(|path| path.is_file());
-        let ffprobe = sources.ffprobe_env.clone().filter(|path| path.is_file()).or(sibling).or_else(|| find_in(sources.path_dirs().into_iter(), "ffprobe"));
+        let ffprobe = sources
+            .ffprobe_env
+            .clone()
+            .filter(|path| path.is_file())
+            .or(sibling)
+            .or_else(|| find_in(sources.path_dirs().into_iter(), "ffprobe"));
 
         Ok(Self { ffmpeg, ffprobe })
     }
 
     fn list(&self, flag: &str) -> Result<String, ExportError> {
-        let output = Command::new(&self.ffmpeg).args(["-hide_banner", flag]).stdin(Stdio::null()).output().map_err(|error| ExportError::Unsupported(format!("cannot run ffmpeg: {error}")))?;
+        let output = Command::new(&self.ffmpeg)
+            .args(["-hide_banner", flag])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|error| ExportError::Unsupported(format!("cannot run ffmpeg: {error}")))?;
 
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     }
@@ -96,7 +113,10 @@ impl Toolchain {
             return Err(ExportError::Unsupported("ffmpeg lacks the aac encoder".into()));
         }
 
-        ["libx264", "h264_videotoolbox", "h264_mf", "libopenh264"].into_iter().find(|name| Self::has(&listing, name)).ok_or_else(|| ExportError::Unsupported("ffmpeg lacks an H.264 encoder".into()))
+        ["libx264", "h264_videotoolbox", "h264_mf", "libopenh264"]
+            .into_iter()
+            .find(|name| Self::has(&listing, name))
+            .ok_or_else(|| ExportError::Unsupported("ffmpeg lacks an H.264 encoder".into()))
     }
 }
 
@@ -111,7 +131,6 @@ mod tests {
 
         path
     }
-
 
     #[test]
     fn app_directory_comes_before_path_and_after_the_environment() {
@@ -130,16 +149,28 @@ mod tests {
         assert_eq!(found.ffmpeg, bundled);
         assert_eq!(found.ffprobe, Some(bundled_probe));
 
-        let found = Toolchain::locate_from(Sources { app_dir: Some(app.clone()), path: Some(path.clone()), ffmpeg_env: Some(override_path.clone()), ..Sources::default() }).unwrap();
+        let found = Toolchain::locate_from(Sources {
+            app_dir: Some(app.clone()),
+            path: Some(path.clone()),
+            ffmpeg_env: Some(override_path.clone()),
+            ..Sources::default()
+        })
+        .unwrap();
         assert_eq!(found.ffmpeg, override_path);
 
-        let found = Toolchain::locate_from(Sources { app_dir: Some(app.clone()), path: Some(path.clone()), explicit: Some(on_path.clone()), ffmpeg_env: Some(override_path), ..Sources::default() }).unwrap();
+        let found = Toolchain::locate_from(Sources {
+            app_dir: Some(app.clone()),
+            path: Some(path.clone()),
+            explicit: Some(on_path.clone()),
+            ffmpeg_env: Some(override_path),
+            ..Sources::default()
+        })
+        .unwrap();
         assert_eq!(found.ffmpeg, on_path);
 
         // 应用旁没有 ffmpeg 时回退 PATH
         let found = Toolchain::locate_from(Sources { app_dir: Some(root.join("empty")), path: Some(path), ..Sources::default() }).unwrap();
         assert_eq!(found.ffmpeg, on_path);
-
     }
 
     #[test]
@@ -147,8 +178,14 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().to_path_buf();
 
-        assert!(Toolchain::locate_from(Sources { app_dir: Some(root.clone()), path: Some(std::env::join_paths([&root]).unwrap()), ..Sources::default() }).is_err());
+        assert!(
+            Toolchain::locate_from(Sources {
+                app_dir: Some(root.clone()),
+                path: Some(std::env::join_paths([&root]).unwrap()),
+                ..Sources::default()
+            })
+            .is_err()
+        );
         assert!(Toolchain::locate_from(Sources { ffmpeg_env: Some(root.join("nope")), ..Sources::default() }).is_err());
-
     }
 }

@@ -379,7 +379,13 @@ impl Workspace {
         };
         let duration = if output.duration > 0.0 { output.duration } else { generation.map_or(0.0, |generation| generation.duration) };
 
-        Some(SourceInfo { kind, src: output.image.clone().or_else(|| output.file.clone()).unwrap_or_default(), duration, width: output.width.max(0) as u32, height: output.height.max(0) as u32 })
+        Some(SourceInfo {
+            kind,
+            src: output.image.clone().or_else(|| output.file.clone()).unwrap_or_default(),
+            duration,
+            width: output.width.max(0) as u32,
+            height: output.height.max(0) as u32,
+        })
     }
 
     /// 剪辑片段素材的原文件地址（视频、图片或音频），找不到时为 `None`

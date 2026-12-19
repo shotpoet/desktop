@@ -129,7 +129,10 @@ fn json_object(body: &[u8]) -> Result<Map<String, Value>> {
 
     match serde_json::from_slice::<Option<Map<String, Value>>>(body) {
         Ok(object) => Ok(object.unwrap_or_default()),
-        Err(error) => Err(Error::Message(format!("deserializeUnaryResponse: error unmarshalling response: {error}\n{}", String::from_utf8_lossy(body)))),
+        Err(error) => Err(Error::Message(format!(
+            "deserializeUnaryResponse: error unmarshalling response: {error}\n{}",
+            String::from_utf8_lossy(body)
+        ))),
     }
 }
 
@@ -403,7 +406,11 @@ fn operation_from(raw: &Map<String, Value>) -> Operation {
         response: None,
     };
 
-    let Some(response) = raw.get("response").and_then(|response| response.get("generateVideoResponse")).filter(|response| response.is_object()) else { return operation };
+    let Some(response) =
+        raw.get("response").and_then(|response| response.get("generateVideoResponse")).filter(|response| response.is_object())
+    else {
+        return operation;
+    };
     let mut videos = VideosResponse::default();
 
     for sample in response.get("generatedSamples").and_then(Value::as_array).into_iter().flatten() {
@@ -416,8 +423,18 @@ fn operation_from(raw: &Map<String, Value>) -> Operation {
         videos.generated_videos.push(GeneratedVideo { video });
     }
 
-    videos.rai_filtered_count = response.get("raiMediaFilteredCount").and_then(|count| count.as_i64().or_else(|| count.as_f64().map(|count| count as i64))).unwrap_or_default();
-    videos.rai_filtered_reasons = response.get("raiMediaFilteredReasons").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
+    videos.rai_filtered_count = response
+        .get("raiMediaFilteredCount")
+        .and_then(|count| count.as_i64().or_else(|| count.as_f64().map(|count| count as i64)))
+        .unwrap_or_default();
+    videos.rai_filtered_reasons = response
+        .get("raiMediaFilteredReasons")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
     operation.response = Some(videos);
 
     operation
@@ -428,7 +445,8 @@ fn continuation_token(response: &Map<String, Value>) -> Option<String> {
     let candidate = response.get("candidates")?.as_array()?.first()?;
     let token = text(candidate, "continuationToken");
 
-    (!token.is_empty() && matches!(text(candidate, "finishReason"), "" | "FINISH_REASON_UNSPECIFIED" | "CONTINUATION")).then(|| token.to_owned())
+    (!token.is_empty() && matches!(text(candidate, "finishReason"), "" | "FINISH_REASON_UNSPECIFIED" | "CONTINUATION"))
+        .then(|| token.to_owned())
 }
 
 /// 合并续传的响应：候选的内容分片按顺序拼接，用量中的计数相加，结束原因与续传令牌取最后一次的，其余字段以后一次为准
@@ -475,7 +493,12 @@ fn merge_candidates(before: Option<&Vec<Value>>, after: Option<&Vec<Value>>) -> 
 
                 for (key, value) in next {
                     if key == "content" {
-                        let mut parts = candidate.get("content").and_then(|content| content.get("parts")).and_then(Value::as_array).cloned().unwrap_or_default();
+                        let mut parts = candidate
+                            .get("content")
+                            .and_then(|content| content.get("parts"))
+                            .and_then(Value::as_array)
+                            .cloned()
+                            .unwrap_or_default();
 
                         parts.extend(value.get("parts").and_then(Value::as_array).cloned().unwrap_or_default());
 
@@ -509,7 +532,13 @@ mod tests {
     use crate::upstream::testing::{Reply, fast_waits, serve};
 
     fn channel(base: &str) -> Channel {
-        Channel { provider: "gemini".into(), base_url: base.into(), api_key: "sk-abcdefghijkl1234".into(), model: "gemini-2.5-flash-image".into(), ..Default::default() }
+        Channel {
+            provider: "gemini".into(),
+            base_url: base.into(),
+            api_key: "sk-abcdefghijkl1234".into(),
+            model: "gemini-2.5-flash-image".into(),
+            ..Default::default()
+        }
     }
 
     fn inline(data: &str) -> Value {
@@ -555,7 +584,13 @@ mod tests {
     #[tokio::test]
     async fn image_request_matches_the_sdk() {
         let mock = serve(|_| Reply::json(200, inline("aGVsbG8="))).await;
-        let request = ImageRequest { prompt: "a cat".into(), ratio: "16:9".into(), resolution: "1K".into(), references: vec![b"\x89PNG\r\n\x1a\n".to_vec()], ..Default::default() };
+        let request = ImageRequest {
+            prompt: "a cat".into(),
+            ratio: "16:9".into(),
+            resolution: "1K".into(),
+            references: vec![b"\x89PNG\r\n\x1a\n".to_vec()],
+            ..Default::default()
+        };
         let result = channel(&format!("{}/v1beta", mock.base)).gemini_image(&Ctx::default(), &request).await.unwrap();
 
         assert_eq!(result.data, b"hello");
@@ -582,7 +617,10 @@ mod tests {
 
         let sent = &mock.requests()[0];
         assert_eq!(sent.path, "/v1beta/models/gemini-2.5-flash-image:generateContent");
-        assert_eq!(sent.json(), json!({"contents": [{"parts": [{}], "role": "user"}], "generationConfig": {"imageConfig": {}, "responseModalities": ["TEXT", "IMAGE"]}}));
+        assert_eq!(
+            sent.json(),
+            json!({"contents": [{"parts": [{}], "role": "user"}], "generationConfig": {"imageConfig": {}, "responseModalities": ["TEXT", "IMAGE"]}})
+        );
     }
 
     #[tokio::test]
@@ -599,7 +637,8 @@ mod tests {
         assert_eq!(error.api().unwrap().reason, "blocked");
         assert_eq!(error.api().unwrap().status_code, 400);
 
-        let mock = serve(|_| Reply::json(200, json!({"promptFeedback": {"blockReason": "PROHIBITED_CONTENT", "blockReasonMessage": "no"}}))).await;
+        let mock =
+            serve(|_| Reply::json(200, json!({"promptFeedback": {"blockReason": "PROHIBITED_CONTENT", "blockReasonMessage": "no"}}))).await;
         let error = channel(&mock.base).gemini_image(&Ctx::default(), &ImageRequest::default()).await.unwrap_err();
         assert_eq!(error.api().unwrap().reason, "no");
 
@@ -610,7 +649,10 @@ mod tests {
 
     #[tokio::test]
     async fn api_errors_follow_the_sdk() {
-        let mock = serve(|_| Reply::json(400, json!({"error": {"code": 400, "message": "bad key sk-abcdefghijkl1234", "status": "INVALID_ARGUMENT"}}))).await;
+        let mock = serve(|_| {
+            Reply::json(400, json!({"error": {"code": 400, "message": "bad key sk-abcdefghijkl1234", "status": "INVALID_ARGUMENT"}}))
+        })
+        .await;
         let error = channel(&mock.base).gemini_image(&Ctx::default(), &ImageRequest::default()).await.unwrap_err();
         let failure = error.api().unwrap();
         assert_eq!((failure.status_code, failure.reason.as_str(), failure.code.as_str()), (400, "bad key sk-****1234", "INVALID_ARGUMENT"));
@@ -626,7 +668,8 @@ mod tests {
         let failure = error.api().unwrap();
         assert_eq!((failure.status_code, failure.reason.as_str(), failure.code.as_str()), (500, "oops plain", "500 Internal Server Error"));
 
-        let mock = serve(|_| Reply::json(401, json!({"error": {"code": 401, "message": "API key not valid", "status": "UNAUTHENTICATED"}}))).await;
+        let mock =
+            serve(|_| Reply::json(401, json!({"error": {"code": 401, "message": "API key not valid", "status": "UNAUTHENTICATED"}}))).await;
         let error = channel(&mock.base).gemini_image(&Ctx::default(), &ImageRequest::default()).await.unwrap_err();
         assert!(error.api().unwrap().unauthorized);
     }
@@ -642,7 +685,8 @@ mod tests {
         })
         .await;
 
-        let result = channel(&mock.base).gemini_image(&Ctx::default(), &ImageRequest { prompt: "p".into(), ..Default::default() }).await.unwrap();
+        let result =
+            channel(&mock.base).gemini_image(&Ctx::default(), &ImageRequest { prompt: "p".into(), ..Default::default() }).await.unwrap();
         let sent = mock.requests();
 
         assert_eq!(result.data, b"hello");
@@ -685,7 +729,13 @@ mod tests {
         let mut channel = channel(&mock.base);
         channel.model = "veo-3.0-generate-001".into();
 
-        let image = ImageRequest { prompt: "a cat".into(), ratio: "16:9".into(), resolution: "720p".into(), references: vec![b"\x89PNG\r\n\x1a\n".to_vec()], ..Default::default() };
+        let image = ImageRequest {
+            prompt: "a cat".into(),
+            ratio: "16:9".into(),
+            resolution: "720p".into(),
+            references: vec![b"\x89PNG\r\n\x1a\n".to_vec()],
+            ..Default::default()
+        };
         let result = channel.gemini_video(&Ctx::default(), &VideoRequest { image, duration: 8, ..Default::default() }).await.unwrap();
 
         assert_eq!(result.data, b"VIDEO");
@@ -727,7 +777,8 @@ mod tests {
         let error = channel(&mock.base).gemini_collect("models/m/operations/1").await.unwrap_err();
         assert_eq!(error.api().unwrap().reason, "a; b");
 
-        let mock = serve(operation(json!({"name": "n", "done": true, "response": {"generateVideoResponse": {"generatedSamples": []}}}))).await;
+        let mock =
+            serve(operation(json!({"name": "n", "done": true, "response": {"generateVideoResponse": {"generatedSamples": []}}}))).await;
         let error = channel(&mock.base).gemini_collect("models/m/operations/1").await.unwrap_err();
         assert_eq!(error.to_string(), NO_VIDEO);
 

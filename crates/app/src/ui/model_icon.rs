@@ -17,7 +17,11 @@ pub fn tint(bytes: &[u8], color: Rgba) -> Vec<u8> {
     let hex = format!("#{:02x}{:02x}{:02x}", (color.r * 255.) as u8, (color.g * 255.) as u8, (color.b * 255.) as u8);
     let text = String::from_utf8_lossy(bytes);
 
-    text.replace("currentColor", &hex).replace("\"#000000\"", &format!("\"{hex}\"")).replace("\"#000\"", &format!("\"{hex}\"")).replace("\"black\"", &format!("\"{hex}\"")).into_bytes()
+    text.replace("currentColor", &hex)
+        .replace("\"#000000\"", &format!("\"{hex}\""))
+        .replace("\"#000\"", &format!("\"{hex}\""))
+        .replace("\"black\"", &format!("\"{hex}\""))
+        .into_bytes()
 }
 
 pub fn model_icon(model: &Model, images: &Images, p: Palette) -> AnyElement {
@@ -25,7 +29,12 @@ pub fn model_icon(model: &Model, images: &Images, p: Palette) -> AnyElement {
     let Some(info) = model.icon.as_ref().filter(|info| !info.url.is_empty()) else { return generic() };
 
     match images.get(&cache_key(&info.url, info.mono, p.dark)) {
-        Some(Thumb::Ready(image)) => div().w(px(20.)).h(px(20.)).flex_none().child(img(ImageSource::Image(image)).size_full().object_fit(ObjectFit::Contain)).into_any_element(),
+        Some(Thumb::Ready(image)) => div()
+            .w(px(20.))
+            .h(px(20.))
+            .flex_none()
+            .child(img(ImageSource::Image(image)).size_full().object_fit(ObjectFit::Contain))
+            .into_any_element(),
         Some(Thumb::Failed) => generic(),
         _ => div().w(px(20.)).h(px(20.)).flex_none().into_any_element(),
     }

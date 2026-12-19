@@ -8,9 +8,8 @@ use std::sync::{
 
 use shotpoet_core::agent::{Episode, EpisodeSettings, ScriptPatch, ScriptSaved, ScriptVersionDetail, ScriptVersionSummary};
 
-#[allow(unused_imports)]
 use super::*;
-use crate::i18n::{t, translate_server};
+use crate::i18n::t;
 
 /// 编辑器所在页面的标识：同一页面较早发出、较晚到达的保存由服务端按序号忽略
 static CLIENT: LazyLock<String> = LazyLock::new(|| {
@@ -24,13 +23,19 @@ static SEQ: AtomicI64 = AtomicI64::new(0);
 /// 接口失败时给用户看的文字：站点给出了原因就用它（英文提示按语言包翻译），否则用 `fallback` 键对应的文案
 pub fn failure_text(error: &Error, fallback: &str) -> String {
     match error {
-        Error::Server(message) | Error::Status { message, .. } | Error::RateLimited { message, .. } | Error::PaymentRequired { message } if !message.trim().is_empty() => translate_server(message),
+        Error::Server(message)
+        | Error::Status { message, .. }
+        | Error::RateLimited { message, .. }
+        | Error::PaymentRequired { message }
+            if !message.trim().is_empty() =>
+        {
+            translate_server(message)
+        }
         _ => t(fallback),
     }
 }
 
-/// 确认剧本与分集管理的动作：确认剧本在对话的确认卡上触发，分集的增删改与排序供故事板阶段使用
-#[allow(dead_code)]
+/// 剧本的保存、版本与状态
 impl AppStore {
     /// 保存用户对剧本的改动并写回本地的工作台；`patch` 里的 `client` 与 `clientSeq` 由这里填
     pub fn save_script(&mut self, mut patch: ScriptPatch, cx: &mut Context<Self>) -> Task<Result<ScriptSaved, Error>> {
@@ -75,45 +80,27 @@ impl AppStore {
         })
     }
 
-    /// 确认当前剧本版本
-    pub fn confirm_script(&mut self, cx: &mut Context<Self>) -> Task<Result<i64, Error>> {
-        let Some(project) = self.project.clone() else { return Task::ready(Err(Error::Server(String::new()))) };
-        let client = self.client.clone();
-        let epoch = self.epoch;
-
-        cx.spawn(async move |this, cx| {
-            let result = shotpoet_core::spawn(async move { client.confirm_script(&project).await }).await;
-            let result = result.unwrap_or_else(|_| Err(Error::Server(String::new())));
-
-            if let Ok(version) = &result {
-                let version = *version;
-                let _ = this.update(cx, |this, cx| {
-                    if this.epoch == epoch {
-                        if let Some(board) = this.board.as_mut() {
-                            board.project.script_confirmed_version = version;
-                        }
-                        cx.notify();
-                    }
-                });
-            }
-
-            result
-        })
-    }
-
     /// 剧本的历史版本，新的在前
     pub fn script_versions(&mut self, cx: &mut Context<Self>) -> Task<Result<Vec<ScriptVersionSummary>, Error>> {
         let Some(project) = self.project.clone() else { return Task::ready(Ok(Vec::new())) };
         let client = self.client.clone();
 
-        cx.background_spawn(async move { shotpoet_core::spawn(async move { client.script_versions(&project).await }).await.unwrap_or_else(|_| Err(Error::Server(String::new()))) })
+        cx.background_spawn(async move {
+            shotpoet_core::spawn(async move { client.script_versions(&project).await })
+                .await
+                .unwrap_or_else(|_| Err(Error::Server(String::new())))
+        })
     }
 
     pub fn script_version(&mut self, number: i64, cx: &mut Context<Self>) -> Task<Result<ScriptVersionDetail, Error>> {
         let Some(project) = self.project.clone() else { return Task::ready(Err(Error::Server(String::new()))) };
         let client = self.client.clone();
 
-        cx.background_spawn(async move { shotpoet_core::spawn(async move { client.script_version(&project, number).await }).await.unwrap_or_else(|_| Err(Error::Server(String::new()))) })
+        cx.background_spawn(async move {
+            shotpoet_core::spawn(async move { client.script_version(&project, number).await })
+                .await
+                .unwrap_or_else(|_| Err(Error::Server(String::new())))
+        })
     }
 
     /// 把历史版本恢复为新版本，成功后重新读取工作台
@@ -158,6 +145,15 @@ impl AppStore {
         .detach();
     }
 
+    /// Agent 是否正在写剧本
+    pub fn writing_script(&self) -> bool {
+        self.session.as_ref().is_some_and(|session| session.step == "writing_script")
+    }
+}
+
+/// 分集管理的动作，供故事板阶段的分集增删改与排序使用，界面尚未接入
+#[allow(dead_code)]
+impl AppStore {
     /// 分集的增删改与排序：成功后重新读取工作台
     fn episode_action<T: Send + 'static>(
         &mut self,
@@ -200,10 +196,5 @@ impl AppStore {
 
     pub fn delete_episode(&mut self, key: String, cx: &mut Context<Self>) -> Task<Result<(), Error>> {
         self.episode_action(cx, move |client, _| Box::pin(async move { client.delete_episode(&key).await }))
-    }
-
-    /// Agent 是否正在写剧本
-    pub fn writing_script(&self) -> bool {
-        self.session.as_ref().is_some_and(|session| session.step == "writing_script")
     }
 }

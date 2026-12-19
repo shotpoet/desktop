@@ -15,7 +15,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use interprocess::local_socket::{GenericFilePath, GenericNamespaced, ListenerOptions, Name, Stream, ToFsName as _, ToNsName as _, prelude::*};
+use interprocess::local_socket::{
+    GenericFilePath, GenericNamespaced, ListenerOptions, Name, Stream, ToFsName as _, ToNsName as _, prelude::*,
+};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use shotpoet_core::auth;
@@ -153,7 +155,14 @@ fn parse(line: &str) -> Vec<Message> {
         return Vec::new();
     }
 
-    let links = request.get("args").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).filter(|argument| auth::is_link(argument)).map(|link| Message::Link(link.to_owned()));
+    let links = request
+        .get("args")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|argument| auth::is_link(argument))
+        .map(|link| Message::Link(link.to_owned()));
 
     std::iter::once(Message::Raise).chain(links).collect()
 }
@@ -230,7 +239,9 @@ mod tests {
         let first = acquire_with_key(&key, &[], callback);
         assert!(matches!(first, Startup::Primary(_)));
 
-        let second = acquire_with_key(&key, &["shotpoet".into(), "shotpoet://auth?code=abc&state=xyz".into()], |_| panic!("the second instance must not receive"));
+        let second = acquire_with_key(&key, &["shotpoet".into(), "shotpoet://auth?code=abc&state=xyz".into()], |_| {
+            panic!("the second instance must not receive")
+        });
         assert!(matches!(second, Startup::Forwarded));
 
         assert_eq!(wait_for(&received, 2), [Message::Raise, Message::Link("shotpoet://auth?code=abc&state=xyz".into())]);

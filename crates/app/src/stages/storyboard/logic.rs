@@ -1,6 +1,8 @@
 //! 故事板的纯数据逻辑：提示词引用、标签、视频状态、媒体显示信息与模型参数
 
-use shotpoet_core::agent::{Asset, Episode, Media, Message, MessageContent, Output, PlanContent, PlanItem, SegmentQuote, Shot, ShotContentPatch, Workspace};
+use shotpoet_core::agent::{
+    Asset, Episode, Media, Message, MessageContent, Output, PlanContent, PlanItem, SegmentQuote, Shot, ShotContentPatch, Workspace,
+};
 use shotpoet_core::api::models::{InputMode, Kind, Model};
 
 /// 段落提示词里的一段：文字，或对资产的引用（提示词里写成 `@[资产标识]`）
@@ -57,10 +59,10 @@ pub fn mentioned_assets(text: &str) -> Vec<String> {
     let mut keys: Vec<String> = Vec::new();
 
     for part in parse_prompt(text) {
-        if let Part::Asset(key) = part {
-            if !keys.contains(&key) {
-                keys.push(key);
-            }
+        if let Part::Asset(key) = part
+            && !keys.contains(&key)
+        {
+            keys.push(key);
         }
     }
 
@@ -121,11 +123,23 @@ pub fn is_auto_model(id: &str) -> bool {
 }
 
 pub fn episode_ratio(board: &Workspace, episode: &str) -> String {
-    board.episodes.iter().find(|item| item.key == episode).and_then(|item| item.ratio.clone()).filter(|value| !value.is_empty()).unwrap_or_else(|| board.project.ratio.clone())
+    board
+        .episodes
+        .iter()
+        .find(|item| item.key == episode)
+        .and_then(|item| item.ratio.clone())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| board.project.ratio.clone())
 }
 
 pub fn episode_resolution(board: &Workspace, episode: &str) -> String {
-    board.episodes.iter().find(|item| item.key == episode).and_then(|item| item.resolution.clone()).filter(|value| !value.is_empty()).unwrap_or_else(|| board.project.resolution.clone())
+    board
+        .episodes
+        .iter()
+        .find(|item| item.key == episode)
+        .and_then(|item| item.resolution.clone())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| board.project.resolution.clone())
 }
 
 /// 段落这次生成用的视频模型：项目解除段落统一设置且段落自选了模型时取段落的，否则取项目的
@@ -169,7 +183,8 @@ pub fn segment_models(models: &[Model]) -> Vec<&Model> {
 pub fn segment_options(models: &[Model], model_id: &str) -> (Vec<String>, Vec<String>) {
     let mut ratios: Vec<String> = Vec::new();
     let mut resolutions: Vec<String> = Vec::new();
-    let list: Vec<&Model> = if is_auto_model(model_id) { segment_models(models) } else { models.iter().filter(|model| model.id == model_id).collect() };
+    let list: Vec<&Model> =
+        if is_auto_model(model_id) { segment_models(models) } else { models.iter().filter(|model| model.id == model_id).collect() };
 
     for model in list {
         let Some(capabilities) = model.capabilities_by_input.get(&InputMode::Reference) else { continue };
@@ -202,7 +217,12 @@ pub fn nearest_resolution(options: &[String], value: &str) -> String {
 
 /// 当前比例不可用时依次改用 16:9、1:1 与第一个可选比例
 pub fn pick_ratio(options: &[String], value: &str) -> String {
-    [value, "16:9", "1:1"].iter().find(|ratio| options.iter().any(|item| item == *ratio)).map(|ratio| (*ratio).to_owned()).or_else(|| options.first().cloned()).unwrap_or_else(|| "16:9".to_owned())
+    [value, "16:9", "1:1"]
+        .iter()
+        .find(|ratio| options.iter().any(|item| item == *ratio))
+        .map(|ratio| (*ratio).to_owned())
+        .or_else(|| options.first().cloned())
+        .unwrap_or_else(|| "16:9".to_owned())
 }
 
 /// 镜头的视频候选与分镜图版本，按版本号排列
@@ -276,7 +296,12 @@ pub fn video_state(shot: &Shot, index: &VideoIndex) -> VideoState {
     }
 
     if let Some(media) = latest.filter(|media| media.status == "failed") {
-        let error = media.error.clone().filter(|text| !text.is_empty()).or_else(|| found.filter(|(_, item)| item.status == "failed").and_then(|(_, item)| item.error.clone())).unwrap_or_default();
+        let error = media
+            .error
+            .clone()
+            .filter(|text| !text.is_empty())
+            .or_else(|| found.filter(|(_, item)| item.status == "failed").and_then(|(_, item)| item.error.clone()))
+            .unwrap_or_default();
 
         return VideoState::Failed(error);
     }
@@ -298,15 +323,39 @@ pub fn video_state(shot: &Shot, index: &VideoIndex) -> VideoState {
 
 /// 只带这个段落用到的数据的工作台副本：项目、集与它的媒体指向的生成和上传文件，渲染时代替整份工作台的克隆
 pub fn slim(board: &Workspace, shot: &Shot) -> Workspace {
-    let generations = board.generations.iter().filter(|item| shot.media.iter().any(|media| media.generation.as_deref() == Some(item.key.as_str()))).cloned().collect();
-    let uploads = board.uploads.iter().filter(|item| shot.media.iter().any(|media| media.upload.as_deref() == Some(item.output.id.as_str()))).cloned().collect();
+    let generations = board
+        .generations
+        .iter()
+        .filter(|item| shot.media.iter().any(|media| media.generation.as_deref() == Some(item.key.as_str())))
+        .cloned()
+        .collect();
+    let uploads = board
+        .uploads
+        .iter()
+        .filter(|item| shot.media.iter().any(|media| media.upload.as_deref() == Some(item.output.id.as_str())))
+        .cloned()
+        .collect();
 
-    Workspace { project: board.project.clone(), episodes: board.episodes.clone(), credits: board.credits, member_left: board.member_left, generations, uploads, ..Default::default() }
+    Workspace {
+        project: board.project.clone(),
+        episodes: board.episodes.clone(),
+        credits: board.credits,
+        member_left: board.member_left,
+        generations,
+        uploads,
+        ..Default::default()
+    }
 }
 
 /// 只带资产与它们的版本指向的生成和上传文件的工作台副本，取资产缩略图用
 pub fn slim_assets(board: &Workspace) -> Workspace {
-    let used = |key: &str, upload: bool| board.assets.iter().flat_map(|asset| asset.versions.iter()).any(|version| if upload { version.upload.as_deref() == Some(key) } else { version.generation.as_deref() == Some(key) });
+    let used = |key: &str, upload: bool| {
+        board
+            .assets
+            .iter()
+            .flat_map(|asset| asset.versions.iter())
+            .any(|version| if upload { version.upload.as_deref() == Some(key) } else { version.generation.as_deref() == Some(key) })
+    };
     let generations = board.generations.iter().filter(|item| used(&item.key, false)).cloned().collect();
     let uploads = board.uploads.iter().filter(|item| used(&item.output.id, true)).cloned().collect();
 
@@ -315,7 +364,11 @@ pub fn slim_assets(board: &Workspace) -> Workspace {
 
 /// 段落选模型用到的模型：能以多张参考图生成的视频模型，加上给出标识的那一个
 pub fn slim_models(models: &[Model], extra: &str) -> Vec<Model> {
-    models.iter().filter(|model| (model.kind == Kind::Video && model.capabilities_by_input.contains_key(&InputMode::Reference)) || model.id == extra).cloned().collect()
+    models
+        .iter()
+        .filter(|model| (model.kind == Kind::Video && model.capabilities_by_input.contains_key(&InputMode::Reference)) || model.id == extra)
+        .cloned()
+        .collect()
 }
 
 /// 镜头媒体的显示信息：`src` 是视频或图片的地址（站内路径或本机路径），`poster` 是视频的封面，`local` 为原文件在本机
@@ -360,7 +413,14 @@ pub fn media_view(board: &Workspace, media: &Media) -> Option<MediaView> {
         let generation = media.generation.as_deref().and_then(|key| board.generations.iter().find(|item| item.key == key));
         let name = file_name(&src);
 
-        return Some(MediaView { video: true, src, poster: output.image.clone(), name, local, duration: generation.map(|item| item.duration).filter(|value| *value > 0.0) });
+        return Some(MediaView {
+            video: true,
+            src,
+            poster: output.image.clone(),
+            name,
+            local,
+            duration: generation.map(|item| item.duration).filter(|value| *value > 0.0),
+        });
     }
 
     let src = output.image.clone().or_else(|| output.file.clone())?;
@@ -473,7 +533,11 @@ pub fn insert_episode_at(episodes: &mut Vec<Episode>, episode: Episode, index: u
 }
 
 /// 全部生成：范围内还没有视频版本（或最近一次失败）且能报价的段落标识，与它们的积分合计；不知道报价时照常发起，由服务端校验
-pub fn pending_generation(shots: &[&Shot], index: &VideoIndex, quotes: Option<&std::collections::HashMap<String, SegmentQuote>>) -> (Vec<String>, i64) {
+pub fn pending_generation(
+    shots: &[&Shot],
+    index: &VideoIndex,
+    quotes: Option<&std::collections::HashMap<String, SegmentQuote>>,
+) -> (Vec<String>, i64) {
     let mut keys = Vec::new();
     let mut total = 0;
 
@@ -481,7 +545,9 @@ pub fn pending_generation(shots: &[&Shot], index: &VideoIndex, quotes: Option<&s
         let quote = quotes.and_then(|list| list.get(&shot.key));
         let state = video_state(shot, index);
 
-        if matches!(state, VideoState::Empty | VideoState::Failed(_)) && (quotes.is_none() || quote.is_some_and(|quote| quote.error.as_deref().is_none_or(str::is_empty))) {
+        if matches!(state, VideoState::Empty | VideoState::Failed(_))
+            && (quotes.is_none() || quote.is_some_and(|quote| quote.error.as_deref().is_none_or(str::is_empty)))
+        {
             keys.push(shot.key.clone());
             total += quote.map_or(0, |quote| quote.credits);
         }
@@ -551,10 +617,16 @@ mod tests {
         remove_shot(&mut shots, "a");
         assert_eq!(shots.iter().map(|shot| (shot.key.as_str(), shot.number)).collect::<Vec<_>>(), vec![("b", 2), ("c", 1)]);
 
-        let mut episodes = vec![Episode { key: "e1".into(), number: 1, ..Default::default() }, Episode { key: "e2".into(), number: 2, ..Default::default() }];
+        let mut episodes = vec![
+            Episode { key: "e1".into(), number: 1, ..Default::default() },
+            Episode { key: "e2".into(), number: 2, ..Default::default() },
+        ];
 
         insert_episode_at(&mut episodes, Episode { key: "e3".into(), ..Default::default() }, 1);
-        assert_eq!(episodes.iter().map(|episode| (episode.key.as_str(), episode.number)).collect::<Vec<_>>(), vec![("e1", 1), ("e3", 2), ("e2", 3)]);
+        assert_eq!(
+            episodes.iter().map(|episode| (episode.key.as_str(), episode.number)).collect::<Vec<_>>(),
+            vec![("e1", 1), ("e3", 2), ("e2", 3)]
+        );
     }
 
     #[test]
@@ -569,8 +641,11 @@ mod tests {
 
         let list = [&empty, &failed, &done, &blocked];
         let index = VideoIndex::default();
-        let quote = |key: &str, credits: i64, error: Option<&str>| (key.to_owned(), SegmentQuote { shot: key.into(), credits, error: error.map(str::to_owned), ..Default::default() });
-        let quotes: std::collections::HashMap<String, SegmentQuote> = [quote("s1", 8, None), quote("s2", 10, None), quote("s3", 6, None), quote("s4", 0, Some("no model"))].into_iter().collect();
+        let quote = |key: &str, credits: i64, error: Option<&str>| {
+            (key.to_owned(), SegmentQuote { shot: key.into(), credits, error: error.map(str::to_owned), ..Default::default() })
+        };
+        let quotes: std::collections::HashMap<String, SegmentQuote> =
+            [quote("s1", 8, None), quote("s2", 10, None), quote("s3", 6, None), quote("s4", 0, Some("no model"))].into_iter().collect();
 
         assert_eq!(pending_generation(&list, &index, Some(&quotes)), (vec!["s1".to_owned(), "s2".to_owned()], 18));
         // 不知道报价时全部照常发起

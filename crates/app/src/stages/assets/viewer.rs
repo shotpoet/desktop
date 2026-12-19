@@ -4,7 +4,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::AssetsStage;
-use super::kit::{ring, shadow_dialog};
+use super::kit::shadow_dialog;
 use crate::images::Thumb;
 use crate::theme::{Palette, Typography};
 use crate::ui::icon;
@@ -74,8 +74,12 @@ impl AssetsStage {
                     .bg(p.surface)
                     .shadow(shadow_dialog(p))
                     .occlude()
-                    .when_some(soft, |frame, data| frame.child(img(ImageSource::Image(data)).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover)))
-                    .when_some(sharp, |frame, data| frame.child(img(ImageSource::Image(data)).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover)))
+                    .when_some(soft, |frame, data| {
+                        frame.child(img(ImageSource::Image(data)).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover))
+                    })
+                    .when_some(sharp, |frame, data| {
+                        frame.child(img(ImageSource::Image(data)).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover))
+                    })
                     .child(
                         div()
                             .absolute()
@@ -114,9 +118,4 @@ impl AssetsStage {
             )
             .into_any_element()
     }
-}
-
-#[allow(dead_code)]
-fn unused(p: Palette) -> Vec<BoxShadow> {
-    ring(p)
 }

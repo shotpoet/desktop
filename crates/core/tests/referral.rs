@@ -36,5 +36,7 @@ async fn referral_pages_and_codes() {
 
     assert_eq!(client.set_invite_code("newcode").await.unwrap(), "NEWCODE");
     assert_eq!(mock.last().json(), json!({ "code": "newcode" }));
-    assert!(matches!(client.set_invite_code("taken").await, Err(Error::Status { status: 400, message }) if message == "This code is taken"));
+    assert!(
+        matches!(client.set_invite_code("taken").await, Err(Error::Status { status: 400, message }) if message == "This code is taken")
+    );
 }

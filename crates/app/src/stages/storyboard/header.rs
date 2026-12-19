@@ -6,23 +6,36 @@ use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use shotpoet_core::agent::{Episode, ProjectPatch, SegmentQuote, Shot};
-use shotpoet_core::api::models::Model;
 
-use crate::ui::model_icon::model_icon;
 use super::kit::{MenuRow, Tip, credit_button, dropdown, menu_group, menu_separator, popup_box};
 use super::logic::*;
 use super::{MenuId, StoryboardStage};
 use crate::i18n::{t, t_with};
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
+use crate::ui::model_icon::model_icon;
 
 /// 卡头与面板上的下拉胶囊：无底色，悬停与展开时 `alpha1` 底
 pub fn pill(id: impl Into<ElementId>, open: bool, p: Palette) -> Stateful<Div> {
-    div().id(id).h_flex().flex_none().items_center().rounded_full().t_body().cursor_pointer().text_color(p.primary).when(open, |el| el.bg(p.alpha1)).hover(|el| el.bg(p.alpha1))
+    div()
+        .id(id)
+        .h_flex()
+        .flex_none()
+        .items_center()
+        .rounded_full()
+        .t_body()
+        .cursor_pointer()
+        .text_color(p.primary)
+        .when(open, |el| el.bg(p.alpha1))
+        .hover(|el| el.bg(p.alpha1))
 }
 
 impl StoryboardStage {
-    pub(super) fn action(&self, cx: &Context<Self>, f: impl Fn(&mut Self, &mut Context<Self>) + 'static) -> impl Fn(&mut Window, &mut App) + 'static {
+    pub(super) fn action(
+        &self,
+        cx: &Context<Self>,
+        f: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> impl Fn(&mut Window, &mut App) + 'static {
         let this = cx.entity().downgrade();
 
         move |_, cx| {
@@ -31,7 +44,12 @@ impl StoryboardStage {
     }
 
     /// 卡头的内容：标题右侧紧挨的同步按钮与右侧的操作
-    pub(super) fn render_header(&mut self, episodes: &[Episode], _window: &mut Window, cx: &mut Context<Self>) -> (Option<AnyElement>, AnyElement) {
+    pub(super) fn render_header(
+        &mut self,
+        episodes: &[Episode],
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Option<AnyElement>, AnyElement) {
         let p = cx.theme();
         let handle = self.store.clone();
         let store = handle.read(cx);
@@ -53,7 +71,13 @@ impl StoryboardStage {
         let (ratios, resolutions) = segment_options(models, &project.video_model);
 
         // 全部生成：范围内还没有视频版本（或最近一次失败）且能报价的段落；不知道报价时照常发起，由服务端校验
-        let in_scope: Vec<&Shot> = shots.iter().filter(|shot| shot.status != "skipped" && if scope == "all" { episodes.iter().any(|episode| episode.key == shot.episode) } else { shot.episode == scope }).collect();
+        let in_scope: Vec<&Shot> = shots
+            .iter()
+            .filter(|shot| {
+                shot.status != "skipped"
+                    && if scope == "all" { episodes.iter().any(|episode| episode.key == shot.episode) } else { shot.episode == scope }
+            })
+            .collect();
         let busy = in_scope.iter().any(|shot| matches!(video_state(shot, &index), VideoState::Generating) || launching.contains(&shot.key));
         let (keys, total) = pending_generation(&in_scope, &index, quotes);
         let pending_count = keys.len();
@@ -80,10 +104,16 @@ impl StoryboardStage {
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(MenuId::Scope, cx))),
             )
             .when(self.menu == Some(MenuId::Scope), |el| {
-                let mut rows: Vec<AnyElement> = vec![MenuRow::new("scope-all", t("agent.storyboard.allEpisodes")).checked(scope == "all").on_select(self.action(cx, |this, cx| {
-                    this.scope = "all".to_owned();
-                    this.close_menu(cx);
-                })).render(p).into_any_element()];
+                let mut rows: Vec<AnyElement> = vec![
+                    MenuRow::new("scope-all", t("agent.storyboard.allEpisodes"))
+                        .checked(scope == "all")
+                        .on_select(self.action(cx, |this, cx| {
+                            this.scope = "all".to_owned();
+                            this.close_menu(cx);
+                        }))
+                        .render(p)
+                        .into_any_element(),
+                ];
 
                 if !episodes.is_empty() {
                     rows.push(menu_separator(p).into_any_element());
@@ -91,7 +121,11 @@ impl StoryboardStage {
 
                 for episode in episodes {
                     let key = episode.key.clone();
-                    let label = if episode.title.is_empty() { episode_tag(episode.number) } else { format!("{} · {}", episode_tag(episode.number), episode.title) };
+                    let label = if episode.title.is_empty() {
+                        episode_tag(episode.number)
+                    } else {
+                        format!("{} · {}", episode_tag(episode.number), episode.title)
+                    };
 
                     rows.push(
                         MenuRow::new(SharedString::from(format!("scope-{}", episode.key)), label)
@@ -125,7 +159,9 @@ impl StoryboardStage {
             .tip(t(if locked { "agent.storyboard.locked" } else { "agent.storyboard.unlocked" }), p)
             .child(icon(if locked { "lock" } else { "unlock" }, 20, p.secondary))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.store.update(cx, |store, cx| store.save_video_settings(ProjectPatch { segment_locked: Some(!locked), ..Default::default() }, cx));
+                this.store.update(cx, |store, cx| {
+                    store.save_video_settings(ProjectPatch { segment_locked: Some(!locked), ..Default::default() }, cx)
+                });
             }));
 
         let model_pill = div()
@@ -142,13 +178,23 @@ impl StoryboardStage {
                         Some(model) => model_icon(model, &images, p).into_any_element(),
                         None => icon("sliders", 20, p.primary).into_any_element(),
                     })
-                    .child(div().max_w(px(160.)).truncate().child(model.map_or_else(|| t("agent.storyboard.auto"), |model| model.name.clone())))
+                    .child(
+                        div()
+                            .max_w(px(160.))
+                            .truncate()
+                            .child(model.map_or_else(|| t("agent.storyboard.auto"), |model| model.name.clone())),
+                    )
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(MenuId::Model, cx))),
             )
             .when(self.menu == Some(MenuId::Model), |el| {
                 let current = if auto { AUTO_MODEL.to_owned() } else { project.video_model.clone() };
                 let mut rows: Vec<AnyElement> = vec![
-                    MenuRow::new("model-auto", t("agent.storyboard.auto")).leading(icon("sliders", 20, p.primary)).checked(current == AUTO_MODEL).on_select(self.model_choice(AUTO_MODEL.to_owned(), cx)).render(p).into_any_element(),
+                    MenuRow::new("model-auto", t("agent.storyboard.auto"))
+                        .leading(icon("sliders", 20, p.primary))
+                        .checked(current == AUTO_MODEL)
+                        .on_select(self.model_choice(AUTO_MODEL.to_owned(), cx))
+                        .render(p)
+                        .into_any_element(),
                     menu_separator(p).into_any_element(),
                 ];
 
@@ -194,7 +240,9 @@ impl StoryboardStage {
                         MenuRow::new(SharedString::from(format!("ratio-{ratio}")), ratio.clone())
                             .checked(&project.ratio == ratio)
                             .on_select(self.action(cx, move |this, cx| {
-                                this.store.update(cx, |store, cx| store.save_video_settings(ProjectPatch { ratio: Some(value.clone()), ..Default::default() }, cx));
+                                this.store.update(cx, |store, cx| {
+                                    store.save_video_settings(ProjectPatch { ratio: Some(value.clone()), ..Default::default() }, cx)
+                                });
                             }))
                             .render(p)
                             .into_any_element(),
@@ -211,7 +259,9 @@ impl StoryboardStage {
                         MenuRow::new(SharedString::from(format!("resolution-{resolution}")), resolution.clone())
                             .checked(&project.resolution == resolution)
                             .on_select(self.action(cx, move |this, cx| {
-                                this.store.update(cx, |store, cx| store.save_video_settings(ProjectPatch { resolution: Some(value.clone()), ..Default::default() }, cx));
+                                this.store.update(cx, |store, cx| {
+                                    store.save_video_settings(ProjectPatch { resolution: Some(value.clone()), ..Default::default() }, cx)
+                                });
                             }))
                             .render(p)
                             .into_any_element(),
@@ -236,7 +286,11 @@ impl StoryboardStage {
                 }))
             };
 
-            if short && !busy { div().id("generate-all-tip").flex_none().tip(t("agent.storyboard.notEnoughCredits"), p).child(button).into_any_element() } else { button.into_any_element() }
+            if short && !busy {
+                div().id("generate-all-tip").flex_none().tip(t("agent.storyboard.notEnoughCredits"), p).child(button).into_any_element()
+            } else {
+                button.into_any_element()
+            }
         };
 
         let sync = project.storyboard_stale.then(|| {

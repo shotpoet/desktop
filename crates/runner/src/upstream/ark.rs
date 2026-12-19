@@ -74,7 +74,12 @@ impl Channel {
 
         let response = builder.send().await.map_err(|error| Error::Network(request_error(500, error.without_url(), &id)))?;
         let status = response.status().as_u16();
-        let server_id = response.headers().get("X-Request-Id").and_then(|value| value.to_str().ok()).filter(|value| !value.is_empty()).map(str::to_owned);
+        let server_id = response
+            .headers()
+            .get("X-Request-Id")
+            .and_then(|value| value.to_str().ok())
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned);
         let body = read_limited(response, MAX_IMAGE_RESPONSE).await.map_err(|error| match error {
             Error::Network(cause) => Error::Network(request_error(status, cause, &id)),
             other => other,
@@ -96,9 +101,11 @@ impl Channel {
 
         let failure = match serde_json::from_slice::<Wrapper>(body) {
             Ok(Wrapper { error: Some(error) }) => Some(error),
-            _ => serde_json::from_slice::<ArkApiError>(body)
-                .ok()
-                .filter(|error| error.message.as_deref().is_some_and(|text| !text.is_empty()) || error.code.as_deref().is_some_and(|text| !text.is_empty()) || error.kind.as_deref().is_some_and(|text| !text.is_empty())),
+            _ => serde_json::from_slice::<ArkApiError>(body).ok().filter(|error| {
+                error.message.as_deref().is_some_and(|text| !text.is_empty())
+                    || error.code.as_deref().is_some_and(|text| !text.is_empty())
+                    || error.kind.as_deref().is_some_and(|text| !text.is_empty())
+            }),
         };
 
         if let Some(failure) = failure {
@@ -116,7 +123,11 @@ impl Channel {
 
         let text = String::from_utf8_lossy(body);
         let text = text.trim();
-        let cause = if text.is_empty() { "unexpected error response: empty body".to_owned() } else { format!("unexpected error response body: {text}") };
+        let cause = if text.is_empty() {
+            "unexpected error response: empty body".to_owned()
+        } else {
+            format!("unexpected error response body: {text}")
+        };
 
         Error::Message(request_error(status, cause, id))
     }
@@ -282,7 +293,14 @@ mod tests {
     const KEY: &str = "ark-secret-0123456789";
 
     fn channel(base: &str) -> Channel {
-        Channel { provider: "ark".into(), kind: "image".into(), base_url: format!("{base}/api/v3/"), api_key: KEY.into(), model: "doubao-seedream".into(), ..Default::default() }
+        Channel {
+            provider: "ark".into(),
+            kind: "image".into(),
+            base_url: format!("{base}/api/v3/"),
+            api_key: KEY.into(),
+            model: "doubao-seedream".into(),
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -356,7 +374,10 @@ mod tests {
         let error = channel(&mock.base).ark_image(&Ctx::default(), &ImageRequest::default()).await.unwrap_err();
         let failure = error.api().unwrap();
 
-        assert_eq!((failure.status_code, failure.code.as_str(), failure.reason.as_str(), failure.unauthorized), (400, "moderation_blocked", "sensitive", false));
+        assert_eq!(
+            (failure.status_code, failure.code.as_str(), failure.reason.as_str(), failure.unauthorized),
+            (400, "moderation_blocked", "sensitive", false)
+        );
     }
 
     #[tokio::test]
@@ -397,7 +418,13 @@ mod tests {
         channel.kind = "video".into();
 
         let request = VideoRequest {
-            image: ImageRequest { prompt: "p".into(), ratio: "16:9".into(), resolution: "720p".into(), references: vec![PNG.to_vec(), PNG.to_vec()], ..Default::default() },
+            image: ImageRequest {
+                prompt: "p".into(),
+                ratio: "16:9".into(),
+                resolution: "720p".into(),
+                references: vec![PNG.to_vec(), PNG.to_vec()],
+                ..Default::default()
+            },
             duration: 5,
             sound: true,
             ..Default::default()

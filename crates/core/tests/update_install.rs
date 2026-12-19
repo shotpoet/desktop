@@ -33,7 +33,11 @@ async fn serve(body: Vec<u8>, honor_range: bool) -> Server {
                 let mut buffer = vec![0u8; 8192];
                 let read = stream.read(&mut buffer).await.unwrap_or(0);
                 let head = String::from_utf8_lossy(&buffer[..read]).to_ascii_lowercase();
-                let range = head.lines().find_map(|line| line.strip_prefix("range: bytes=")).and_then(|value| value.trim().strip_suffix('-')).and_then(|value| value.parse::<usize>().ok());
+                let range = head
+                    .lines()
+                    .find_map(|line| line.strip_prefix("range: bytes="))
+                    .and_then(|value| value.trim().strip_suffix('-'))
+                    .and_then(|value| value.parse::<usize>().ok());
 
                 seen.lock().unwrap().push(range.map(|start| format!("bytes={start}-")));
 
@@ -81,7 +85,12 @@ async fn downloads_with_progress_and_checksum() {
     let events = Arc::new(Mutex::new(Vec::<Progress>::new()));
     let sink = events.clone();
 
-    let path = Downloader::new().download(&asset(&server, body.len()), Some(&sha(&body)), &dir, &CancelFlag::new(), move |progress| sink.lock().unwrap().push(progress)).await.unwrap();
+    let path = Downloader::new()
+        .download(&asset(&server, body.len()), Some(&sha(&body)), &dir, &CancelFlag::new(), move |progress| {
+            sink.lock().unwrap().push(progress)
+        })
+        .await
+        .unwrap();
 
     assert_eq!(std::fs::read(&path).unwrap(), body);
     assert!(!dir.join("ShotPoet-Setup-9.9.9.exe.part").exists());
@@ -135,7 +144,8 @@ async fn rejects_a_wrong_checksum_and_drops_the_partial_file() {
     let temp = scratch();
     let dir = temp.path().to_path_buf();
 
-    let error = Downloader::new().download(&asset(&server, body.len()), Some(&"0".repeat(64)), &dir, &CancelFlag::new(), |_| {}).await.unwrap_err();
+    let error =
+        Downloader::new().download(&asset(&server, body.len()), Some(&"0".repeat(64)), &dir, &CancelFlag::new(), |_| {}).await.unwrap_err();
 
     assert!(matches!(error, Error::ChecksumMismatch));
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
@@ -162,11 +172,14 @@ async fn cancelling_keeps_the_partial_file() {
     let cancel = CancelFlag::new();
     let flag = cancel.clone();
 
-    let error = Downloader::new().download(&asset(&server, body.len()), None, &dir, &cancel, move |progress| {
-        if progress.downloaded == 0 {
-            flag.cancel();
-        }
-    }).await.unwrap_err();
+    let error = Downloader::new()
+        .download(&asset(&server, body.len()), None, &dir, &cancel, move |progress| {
+            if progress.downloaded == 0 {
+                flag.cancel();
+            }
+        })
+        .await
+        .unwrap_err();
 
     assert!(matches!(error, Error::Cancelled));
     assert!(dir.join("ShotPoet-Setup-9.9.9.exe.part").exists());

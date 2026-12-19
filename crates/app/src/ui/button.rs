@@ -52,7 +52,18 @@ pub fn danger(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Btn {
 
 impl Btn {
     fn new(id: impl Into<ElementId>, kind: Kind, label: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), kind, label: label.into(), small: false, disabled: false, dim: false, icon: None, min_width: None, fill: false, on_click: None }
+        Self {
+            id: id.into(),
+            kind,
+            label: label.into(),
+            small: false,
+            disabled: false,
+            dim: false,
+            icon: None,
+            min_width: None,
+            fill: false,
+            on_click: None,
+        }
     }
 
     pub fn small(mut self) -> Self {
@@ -127,10 +138,14 @@ impl RenderOnce for Btn {
             .when(self.dim, |button| button.opacity(0.6))
             .when(disabled, |button| button.cursor_default())
             .when(!disabled, |button| {
-                button.cursor_pointer().hover(move |style| if kind == Kind::Outline { style.border_color(p.border_strong) } else { style.opacity(0.88) })
+                button
+                    .cursor_pointer()
+                    .hover(move |style| if kind == Kind::Outline { style.border_color(p.border_strong) } else { style.opacity(0.88) })
             })
             .when_some(self.icon, |button, name| button.child(icon(name, 16, color)))
             .child(self.label)
-            .when_some(self.on_click.filter(|_| !disabled), |button, handler| button.on_click(move |event, window, cx| handler(event, window, cx)))
+            .when_some(self.on_click.filter(|_| !disabled), |button, handler| {
+                button.on_click(move |event, window, cx| handler(event, window, cx))
+            })
     }
 }

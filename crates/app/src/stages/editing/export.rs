@@ -23,7 +23,15 @@ pub enum ExportDialogEvent {
 impl EventEmitter<ExportDialogEvent> for ExportDialog {}
 
 /// 居中弹窗：外壳（遮罩与居中）用 `ui::dialog::modal`，这里给出弹窗面板；`width` 为面板宽度，`on_backdrop` 为点击遮罩的动作
-pub fn modal(window: &Window, p: Palette, width: f32, radius: f32, padding: f32, content: impl IntoElement, on_backdrop: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
+pub fn modal(
+    window: &Window,
+    p: Palette,
+    width: f32,
+    radius: f32,
+    padding: f32,
+    content: impl IntoElement,
+    on_backdrop: impl Fn(&mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     let size = window.viewport_size();
     let panel = div()
         .id("modal-popup")
@@ -41,26 +49,33 @@ pub fn modal(window: &Window, p: Palette, width: f32, radius: f32, padding: f32,
 }
 
 /// 分段控件：轨道 `surface_hover`，选中块 `surface` 加浅投影
-pub fn segmented(id: &'static str, p: Palette, options: Vec<(String, bool, bool)>, on_select: impl Fn(usize, &mut Window, &mut App) + 'static + Clone) -> impl IntoElement {
-    div().id(id).flex().p(px(2.)).rounded(px(12.)).bg(p.surface_hover).children(options.into_iter().enumerate().map(|(index, (label, selected, disabled))| {
-        let on_select = on_select.clone();
+pub fn segmented(
+    id: &'static str,
+    p: Palette,
+    options: Vec<(String, bool, bool)>,
+    on_select: impl Fn(usize, &mut Window, &mut App) + 'static + Clone,
+) -> impl IntoElement {
+    div().id(id).flex().p(px(2.)).rounded(px(12.)).bg(p.surface_hover).children(options.into_iter().enumerate().map(
+        |(index, (label, selected, disabled))| {
+            let on_select = on_select.clone();
 
-        div()
-            .id(SharedString::from(format!("{id}-{index}")))
-            .flex_1()
-            .min_w_0()
-            .h(px(36.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(10.))
-            .t_body()
-            .whitespace_nowrap()
-            .text_color(if disabled { p.disabled } else { p.primary })
-            .when(selected, |item| item.bg(p.surface).shadow(p.thumb()))
-            .when(!disabled, |item| item.cursor_pointer().on_click(move |_, window, cx| on_select(index, window, cx)))
-            .child(label)
-    }))
+            div()
+                .id(SharedString::from(format!("{id}-{index}")))
+                .flex_1()
+                .min_w_0()
+                .h(px(36.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(10.))
+                .t_body()
+                .whitespace_nowrap()
+                .text_color(if disabled { p.disabled } else { p.primary })
+                .when(selected, |item| item.bg(p.surface).shadow(p.thumb()))
+                .when(!disabled, |item| item.cursor_pointer().on_click(move |_, window, cx| on_select(index, window, cx)))
+                .child(label)
+        },
+    ))
 }
 
 /// 开关 32 x 20：关闭为 `border`，开启为 `accent`
@@ -196,7 +211,15 @@ impl ExportDialog {
     fn run(&mut self, cx: &mut Context<Self>) {
         self.started = true;
 
-        let request = ExportRequest { edit: self.edit.clone(), project: self.project.clone(), timeline: self.timeline.clone(), ratio: self.ratio, resolution: self.resolution.to_owned(), fps: self.fps, normalize: self.normalize };
+        let request = ExportRequest {
+            edit: self.edit.clone(),
+            project: self.project.clone(),
+            timeline: self.timeline.clone(),
+            ratio: self.ratio,
+            resolution: self.resolution.to_owned(),
+            fps: self.fps,
+            normalize: self.normalize,
+        };
 
         self.store.update(cx, |store, cx| {
             store.dismiss_export(cx);
@@ -211,7 +234,11 @@ impl Render for ExportDialog {
         let (phase, images, fits) = {
             let source = self.store.read(cx);
 
-            (source.export.job.as_ref().map(|job| job.phase.clone()), source.images.clone(), source.export_fits(self.resolution, self.duration))
+            (
+                source.export.job.as_ref().map(|job| job.phase.clone()),
+                source.images.clone(),
+                source.export_fits(self.resolution, self.duration),
+            )
         };
         let busy = matches!(phase, Some(ref phase) if !matches!(phase, ExportPhase::Failed(_)));
         let rendering = matches!(phase, Some(ExportPhase::Rendering(_)));
@@ -259,7 +286,12 @@ impl Render for ExportDialog {
             .justify_between()
             .gap(px(16.))
             .t_body()
-            .child(div().v_flex().child(t("agent.editing.normalize")).child(div().t_caption().text_color(p.tertiary).child(t("agent.editing.normalizeHint"))))
+            .child(
+                div()
+                    .v_flex()
+                    .child(t("agent.editing.normalize"))
+                    .child(div().t_caption().text_color(p.tertiary).child(t("agent.editing.normalizeHint"))),
+            )
             .child(switch("export-normalize", p, self.normalize, {
                 let entity = entity.clone();
 
@@ -284,26 +316,29 @@ impl Render for ExportDialog {
             .bg(p.background)
             .t_body_strong()
             .child(div().text_color(p.tertiary).child(t("agent.editing.output")))
-            .child(div().min_w_0().truncate().text_color(p.secondary).child(t_with("agent.editing.outputSpec", &[("ratio", self.ratio_label.clone()), ("resolution", self.resolution.to_owned()), ("seconds", format!("{seconds:.1}"))])));
+            .child(div().min_w_0().truncate().text_color(p.secondary).child(t_with(
+                "agent.editing.outputSpec",
+                &[("ratio", self.ratio_label.clone()), ("resolution", self.resolution.to_owned()), ("seconds", format!("{seconds:.1}"))],
+            )));
 
         let missing = (!self.missing.is_empty()).then(|| {
-            div()
-                .v_flex()
-                .gap(px(8.))
-                .child(div().t_body_strong().text_color(p.tertiary).child(t("agent.editing.missingShots")))
-                .child(div().v_flex().rounded(px(8.)).bg(p.background).px(px(16.)).children(self.missing.iter().enumerate().map(|(index, shot)| {
-                    let last = index + 1 == self.missing.len();
+            div().v_flex().gap(px(8.)).child(div().t_body_strong().text_color(p.tertiary).child(t("agent.editing.missingShots"))).child(
+                div().v_flex().rounded(px(8.)).bg(p.background).px(px(16.)).children(self.missing.iter().enumerate().map(
+                    |(index, shot)| {
+                        let last = index + 1 == self.missing.len();
 
-                    div()
-                        .h(px(48.))
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .when(!last, |row| row.border_b_1().border_color(p.alpha1))
-                        .child(thumb(&images, shot.cover.as_deref(), px(18.), px(32.)))
-                        .child(div().flex_1().min_w_0().truncate().t_body().child(shot.label.clone()))
-                        .child(div().flex_none().t_caption().text_color(p.tertiary).child(duration_label(shot.seconds)))
-                })))
+                        div()
+                            .h(px(48.))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .when(!last, |row| row.border_b_1().border_color(p.alpha1))
+                            .child(thumb(&images, shot.cover.as_deref(), px(18.), px(32.)))
+                            .child(div().flex_1().min_w_0().truncate().t_body().child(shot.label.clone()))
+                            .child(div().flex_none().t_caption().text_color(p.tertiary).child(duration_label(shot.seconds)))
+                    },
+                )),
+            )
         });
 
         let progress = busy.then(|| {
@@ -321,12 +356,34 @@ impl Render for ExportDialog {
             div()
                 .v_flex()
                 .gap(px(8.))
-                .child(div().flex().items_center().justify_between().t_caption().text_color(p.secondary).child(label).child(t("agent.editing.keepOpen")))
-                .child(div().relative().h(px(6.)).w_full().rounded_full().overflow_hidden().bg(p.surface_hover).child(div().absolute().top_0().bottom_0().left_0().w(relative(fraction as f32)).rounded_full().bg(p.accent)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .t_caption()
+                        .text_color(p.secondary)
+                        .child(label)
+                        .child(t("agent.editing.keepOpen")),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .h(px(6.))
+                        .w_full()
+                        .rounded_full()
+                        .overflow_hidden()
+                        .bg(p.surface_hover)
+                        .child(div().absolute().top_0().bottom_0().left_0().w(relative(fraction as f32)).rounded_full().bg(p.accent)),
+                )
         });
 
         let can_run = !busy && self.invalid == 0 && self.supported && fits && self.duration > 0.0;
-        let left = if rendering { outline_button("export-stop", p, t("agent.editing.stopExport"), false) } else { outline_button("export-cancel", p, t("agent.editing.cancel"), busy) };
+        let left = if rendering {
+            outline_button("export-stop", p, t("agent.editing.stopExport"), false)
+        } else {
+            outline_button("export-cancel", p, t("agent.editing.cancel"), busy)
+        };
         let left = left.on_click(cx.listener(move |this, _, _, cx| {
             if rendering {
                 this.store.update(cx, |store, cx| store.cancel_export(cx));
@@ -334,7 +391,13 @@ impl Render for ExportDialog {
                 this.close(cx);
             }
         }));
-        let right = solid_button("export-run", p, t(if failed.is_some() { "agent.editing.retry" } else { "agent.editing.confirmExport" }), !can_run).when(can_run, |button| button.on_click(cx.listener(|this, _, _, cx| this.run(cx))));
+        let right = solid_button(
+            "export-run",
+            p,
+            t(if failed.is_some() { "agent.editing.retry" } else { "agent.editing.confirmExport" }),
+            !can_run,
+        )
+        .when(can_run, |button| button.on_click(cx.listener(|this, _, _, cx| this.run(cx))));
 
         let body = div()
             .track_focus(&self.focus)
@@ -356,9 +419,25 @@ impl Render for ExportDialog {
                     .child(normalize)
                     .child(output)
                     .children(missing)
-                    .when(self.invalid > 0, |column| column.child(div().t_body().text_color(p.warning).child(t_with("agent.editing.invalidClips", &[("count", self.invalid.to_string())]))))
-                    .when(!self.supported, |column| column.child(div().t_body().text_color(p.warning).child(t("agent.editing.exportUnsupported"))))
-                    .when(self.supported && !fits, |column| column.child(div().t_body().text_color(p.warning).child(t_with("agent.editing.exportTooLong", &[("resolution", self.resolution.to_owned())]))))
+                    .when(self.invalid > 0, |column| {
+                        column.child(
+                            div()
+                                .t_body()
+                                .text_color(p.warning)
+                                .child(t_with("agent.editing.invalidClips", &[("count", self.invalid.to_string())])),
+                        )
+                    })
+                    .when(!self.supported, |column| {
+                        column.child(div().t_body().text_color(p.warning).child(t("agent.editing.exportUnsupported")))
+                    })
+                    .when(self.supported && !fits, |column| {
+                        column.child(
+                            div()
+                                .t_body()
+                                .text_color(p.warning)
+                                .child(t_with("agent.editing.exportTooLong", &[("resolution", self.resolution.to_owned())])),
+                        )
+                    })
                     .children(failed.map(|message| div().t_body().text_color(p.warning).child(message)))
                     .children(progress),
             )

@@ -60,7 +60,8 @@ pub fn probe(tools: &Toolchain, path: &Path, id: &str) -> Result<Source, ExportE
     let number = |value: &serde_json::Value| value.as_str().and_then(|text| text.parse::<f64>().ok()).or_else(|| value.as_f64());
     let format_name = json["format"]["format_name"].as_str().unwrap_or("");
     let still = format_name.contains("image2") || format_name.ends_with("_pipe") || format_name == "webp_pipe";
-    let duration = number(&json["format"]["duration"]).or_else(|| streams.iter().find_map(|stream| number(&stream["duration"]))).unwrap_or(0.0);
+    let duration =
+        number(&json["format"]["duration"]).or_else(|| streams.iter().find_map(|stream| number(&stream["duration"]))).unwrap_or(0.0);
 
     let (kind, duration) = match video {
         Some(_) if still => (SourceKind::Image, 0.0),
@@ -70,5 +71,9 @@ pub fn probe(tools: &Toolchain, path: &Path, id: &str) -> Result<Source, ExportE
     };
     let dimension = |key: &str| video.and_then(|stream| stream[key].as_u64()).unwrap_or(0) as u32;
 
-    Ok(Source { path: path.to_path_buf(), info: SourceInfo { kind, src: id.to_owned(), duration, width: dimension("width"), height: dimension("height") }, has_audio: has_audio && kind != SourceKind::Image })
+    Ok(Source {
+        path: path.to_path_buf(),
+        info: SourceInfo { kind, src: id.to_owned(), duration, width: dimension("width"), height: dimension("height") },
+        has_audio: has_audio && kind != SourceKind::Image,
+    })
 }

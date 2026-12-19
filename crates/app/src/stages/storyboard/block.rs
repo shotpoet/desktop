@@ -8,11 +8,11 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use shotpoet_core::agent::ShotContentPatch;
 
+use super::StoryboardStage;
 use super::kit::{Tip, dropdown, popup_box};
 use super::logic::*;
 use super::player::ShotPlayer;
 use super::prompt::PromptState;
-use super::StoryboardStage;
 use crate::i18n::t;
 use crate::store::AppStore;
 use crate::theme::{Palette, ThemeExt, Typography};
@@ -55,13 +55,39 @@ pub struct SegmentBlock {
 }
 
 impl SegmentBlock {
-    pub fn new(key: String, store: Entity<AppStore>, host: WeakEntity<StoryboardStage>, heights: Heights, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        key: String,
+        store: Entity<AppStore>,
+        host: WeakEntity<StoryboardStage>,
+        heights: Heights,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
 
         let ask_input = cx.new(|cx| TextareaState::new(window, cx).placeholder(t("agent.workspace.askPlaceholder")));
         let prompt = PromptState::new(&key, &store, window, cx);
 
-        Self { key, store, host, wide: false, menu: None, closed: None, name_input: None, name_cancelled: false, ask_input, prompt, player: None, picking: false, flash: None, focus_handle: cx.focus_handle(), audio: Default::default(), probing: Default::default(), video_measure: Default::default(), heights }
+        Self {
+            key,
+            store,
+            host,
+            wide: false,
+            menu: None,
+            closed: None,
+            name_input: None,
+            name_cancelled: false,
+            ask_input,
+            prompt,
+            player: None,
+            picking: false,
+            flash: None,
+            focus_handle: cx.focus_handle(),
+            audio: Default::default(),
+            probing: Default::default(),
+            video_measure: Default::default(),
+            heights,
+        }
     }
 
     /// 宿主给出的布局：块宽不足 760 时两个面板上下排列；新加的段落挂上后聚焦它的提示词
@@ -106,7 +132,11 @@ impl SegmentBlock {
         }
     }
 
-    pub(super) fn action(&self, cx: &Context<Self>, f: impl Fn(&mut Self, &mut Context<Self>) + 'static) -> impl Fn(&mut Window, &mut App) + 'static {
+    pub(super) fn action(
+        &self,
+        cx: &Context<Self>,
+        f: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> impl Fn(&mut Window, &mut App) + 'static {
         let this = cx.entity().downgrade();
 
         move |_, cx| {
@@ -154,7 +184,9 @@ impl SegmentBlock {
             let key = self.key.clone();
             let failure = t("agent.storyboard.saveFailed");
 
-            self.store.update(cx, |store, cx| store.save_shot(&key, ShotContentPatch { name: Some(name), ..Default::default() }, failure, |_, _, _| {}, cx));
+            self.store.update(cx, |store, cx| {
+                store.save_shot(&key, ShotContentPatch { name: Some(name), ..Default::default() }, failure, |_, _, _| {}, cx)
+            });
         }
     }
 
@@ -171,7 +203,8 @@ impl SegmentBlock {
                     .flex()
                     .items_center()
                     .rounded(px(6.))
-                    .t_body_strong().font_weight(FontWeight::SEMIBOLD)
+                    .t_body_strong()
+                    .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.primary)
                     .cursor_pointer()
                     .hover(|el| el.bg(p.alpha1))
@@ -188,7 +221,8 @@ impl SegmentBlock {
                 .gap(px(4.))
                 .rounded(px(6.))
                 .bg(p.surface_hover)
-                .t_body_strong().font_weight(FontWeight::SEMIBOLD)
+                .t_body_strong()
+                .font_weight(FontWeight::SEMIBOLD)
                 .child(div().flex_none().child(shot_number(shot.number)))
                 .child(div().w(px(160.)).child(Input::new(&input).appearance(false).bordered(false).focus_bordered(false)))
                 .on_key_down(cx.listener({
@@ -272,7 +306,6 @@ impl SegmentBlock {
 
         let _ = self.host.update(cx, |host, cx| host.ask_delete_segment(&key, cx));
     }
-
 }
 
 impl Render for SegmentBlock {
@@ -359,18 +392,15 @@ impl Render for SegmentBlock {
                     .when(self.wide, |el| el.flex_row())
                     .when(!self.wide, |el| el.flex_col())
                     .child(prompt_panel)
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .left_0()
-                            .right_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(div().w(px(32.)).h(px(32.)).flex().items_center().justify_center().rounded_full().bg(p.background).child(if self.wide { icon("arrow-right", 20, p.tertiary) } else { icon("arrow-right", 20, p.tertiary).with_transformation(Transformation::rotate(percentage(0.25))) })),
-                    )
+                    .child(div().absolute().top_0().bottom_0().left_0().right_0().flex().items_center().justify_center().child(
+                        div().w(px(32.)).h(px(32.)).flex().items_center().justify_center().rounded_full().bg(p.background).child(
+                            if self.wide {
+                                icon("arrow-right", 20, p.tertiary)
+                            } else {
+                                icon("arrow-right", 20, p.tertiary).with_transformation(Transformation::rotate(percentage(0.25)))
+                            },
+                        ),
+                    ))
                     .child(video_panel),
             )
             .children(enlarged)
@@ -378,12 +408,25 @@ impl Render for SegmentBlock {
                 let heights = self.heights.clone();
                 let key = self.key.clone();
 
-                canvas(move |bounds, _, _| { heights.borrow_mut().insert(key.clone(), f32::from(bounds.size.height)); }, |_, _, _, _| {}).absolute().size_full()
+                canvas(
+                    move |bounds, _, _| {
+                        heights.borrow_mut().insert(key.clone(), f32::from(bounds.size.height));
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full()
             })
             .when_some(self.flash, |el, at| {
                 let fade = 1.0 - (at.elapsed().as_secs_f32() / 0.6).min(1.0);
 
-                el.child(div().absolute().inset_0().rounded(px(18.)).shadow(vec![BoxShadow { color: Rgba { a: fade, ..p.accent }.into(), offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(2.), inset: true }]))
+                el.child(div().absolute().inset_0().rounded(px(18.)).shadow(vec![BoxShadow {
+                    color: Rgba { a: fade, ..p.accent }.into(),
+                    offset: point(px(0.), px(0.)),
+                    blur_radius: px(0.),
+                    spread_radius: px(2.),
+                    inset: true,
+                }]))
             })
             .into_any_element()
     }

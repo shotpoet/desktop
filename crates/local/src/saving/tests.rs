@@ -70,7 +70,9 @@ async fn downloads_new_agent_outputs_two_at_a_time_and_registers_them() {
     // 已删除、未完成、原文件不在云端、不属于 Agent 项目与起点之前的产物都不下载，下载过的不再下载
     tokio::time::sleep(Duration::from_millis(250)).await;
     assert_eq!(mock.requests("/api/files").len(), 3);
-    assert!(std::fs::read_dir(folder.join("images")).unwrap().all(|entry| !entry.unwrap().file_name().to_string_lossy().ends_with(".part")));
+    assert!(
+        std::fs::read_dir(folder.join("images")).unwrap().all(|entry| !entry.unwrap().file_name().to_string_lossy().ends_with(".part"))
+    );
     assert_eq!(saver.status(), SaverStatus::default());
     assert!(mock.requests(LIST)[0].path.contains("limit=100"));
 

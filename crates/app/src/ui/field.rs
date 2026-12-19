@@ -29,5 +29,14 @@ pub fn input(state: &Entity<InputState>, window: &Window, cx: &App) -> Div {
 pub fn inline(state: &Entity<InputState>, width: f32, cx: &App) -> Div {
     let p = cx.theme();
 
-    div().h(px(20.)).w(px(width)).flex().items_center().border_b_1().border_color(p.border).t_body().text_color(p.primary).child(Input::new(state).appearance(false).bordered(false).focus_bordered(false))
+    div()
+        .h(px(20.))
+        .w(px(width))
+        .flex()
+        .items_center()
+        .border_b_1()
+        .border_color(p.border)
+        .t_body()
+        .text_color(p.primary)
+        .child(Input::new(state).appearance(false).bordered(false).focus_bordered(false))
 }

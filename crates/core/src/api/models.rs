@@ -232,7 +232,8 @@ impl Model {
 
     /// 视频的积分：条数乘时长乘单价；上游按参考视频时长计费时，参考视频的秒数 `video_seconds` 同样计入
     pub fn video_cost(&self, resolution: &str, quality: &str, duration: i64, outputs: i64, mode: InputMode, video_seconds: i64) -> i64 {
-        let extra = if self.capabilities_by_input.get(&mode).is_some_and(|capabilities| capabilities.video_seconds) { video_seconds } else { 0 };
+        let extra =
+            if self.capabilities_by_input.get(&mode).is_some_and(|capabilities| capabilities.video_seconds) { video_seconds } else { 0 };
 
         outputs * (duration + extra) * self.unit_price(&pricing_key(resolution, quality), mode).unwrap_or(0)
     }

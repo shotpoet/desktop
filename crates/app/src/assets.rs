@@ -28,7 +28,8 @@ impl AssetSource for Assets {
     }
 
     fn list(&self, path: &str) -> anyhow::Result<Vec<SharedString>> {
-        let mut names: Vec<SharedString> = Embedded::iter().filter(|name| name.starts_with(path)).map(|name| name.to_string().into()).collect();
+        let mut names: Vec<SharedString> =
+            Embedded::iter().filter(|name| name.starts_with(path)).map(|name| name.to_string().into()).collect();
         names.extend(self.kit.list(path)?);
 
         Ok(names)

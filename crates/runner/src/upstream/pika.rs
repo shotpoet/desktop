@@ -2,7 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use reqwest::{Method, header::{CONTENT_TYPE, HeaderName, HeaderValue}};
+use reqwest::{
+    Method,
+    header::{CONTENT_TYPE, HeaderName, HeaderValue},
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -67,7 +70,11 @@ impl Channel {
             return Err(Error::msg("上游没有返回上传地址"));
         }
 
-        let method = if upload.method.is_empty() { Method::PUT } else { Method::from_bytes(upload.method.as_bytes()).map_err(|error| Error::msg(error.to_string()))? };
+        let method = if upload.method.is_empty() {
+            Method::PUT
+        } else {
+            Method::from_bytes(upload.method.as_bytes()).map_err(|error| Error::msg(error.to_string()))?
+        };
         let mut builder = client().request(method, &upload.upload_url).body(data.to_vec());
         let mut has_content_type = false;
 
@@ -164,7 +171,13 @@ mod tests {
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
 
     fn channel(base: &str) -> Channel {
-        Channel { provider: "pika".into(), kind: "video".into(), base_url: base.into(), model: "pika/pika-2.5/image-to-video".into(), ..Default::default() }
+        Channel {
+            provider: "pika".into(),
+            kind: "video".into(),
+            base_url: base.into(),
+            model: "pika/pika-2.5/image-to-video".into(),
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -172,7 +185,8 @@ mod tests {
         let done = decode_pika_task(br#"{"status":"completed","output":{"video":{"url":"https://x/v.mp4"}}}"#).unwrap();
         assert_eq!((done.status.as_str(), done.address.as_str()), ("completed", "https://x/v.mp4"));
 
-        let failed = decode_pika_task(br#"{"status":"failed","output":null,"error":{"code":"content_policy","message":"blocked"}}"#).unwrap();
+        let failed =
+            decode_pika_task(br#"{"status":"failed","output":null,"error":{"code":"content_policy","message":"blocked"}}"#).unwrap();
         assert_eq!((failed.code.as_str(), failed.reason.as_str()), ("content_policy", "blocked"));
 
         assert!(decode_pika_task(b"nope").is_err());

@@ -4,7 +4,10 @@
 use std::collections::HashMap;
 
 use image::RgbaImage;
-use shotpoet_editor::{ColorAdjust, Item, Keyframe, Layout, SourceInfo, SourceKind, TextAnimation, Timeline, TrackKind, Transition, TransitionKind, edge_length, layout_timeline, transform_at};
+use shotpoet_editor::{
+    ColorAdjust, Item, Keyframe, Layout, SourceInfo, SourceKind, TextAnimation, Timeline, TrackKind, Transition, TransitionKind,
+    edge_length, layout_timeline, transform_at,
+};
 use shotpoet_exporter::text::{FontBook, render};
 use shotpoet_player::{Canvas, Overlay};
 
@@ -53,7 +56,9 @@ pub fn prepare_timeline(timeline: &Timeline, infos: &HashMap<String, SourceInfo>
             }
 
             if main {
-                let incoming = index.checked_sub(1).and_then(|before| previous[before].map(|transition| (transition, layout.placements.get(&keys[before]).map_or(0.0, |place| place.overlap))));
+                let incoming = index.checked_sub(1).and_then(|before| {
+                    previous[before].map(|transition| (transition, layout.placements.get(&keys[before]).map_or(0.0, |place| place.overlap)))
+                });
 
                 if let Some((transition, overlap)) = incoming.filter(|(_, overlap)| *overlap > 0.0) {
                     match transition.kind {
@@ -61,7 +66,9 @@ pub fn prepare_timeline(timeline: &Timeline, infos: &HashMap<String, SourceInfo>
                         TransitionKind::SlideRight => ramp(item, "x", &[(0.0, base.x - 1.0), (overlap, base.x)]),
                         TransitionKind::SlideUp => ramp(item, "y", &[(0.0, base.y + 1.0), (overlap, base.y)]),
                         TransitionKind::SlideDown => ramp(item, "y", &[(0.0, base.y - 1.0), (overlap, base.y)]),
-                        TransitionKind::Black | TransitionKind::White => ramp(item, "opacity", &[(0.0, 0.0), (overlap / 2.0, 0.0), (overlap / 2.0 + 1e-3, opacity)]),
+                        TransitionKind::Black | TransitionKind::White => {
+                            ramp(item, "opacity", &[(0.0, 0.0), (overlap / 2.0, 0.0), (overlap / 2.0 + 1e-3, opacity)])
+                        }
                         _ => ramp(item, "opacity", &[(0.0, 0.0), (overlap, opacity)]),
                     }
                 }
@@ -200,10 +207,15 @@ fn preset(name: &str, [r, g, b]: [f64; 3]) -> Option<[f64; 3]> {
 
             [l, l, l]
         }
-        "vintage" => [clip(0.32226 * r + 0.63058 * g + 0.15498 * b + 0.08), clip(0.28618 * r + 0.56252 * g + 0.13776 * b + 0.08), clip(0.22304 * r + 0.43788 * g + 0.10742 * b + 0.08)],
+        "vintage" => [
+            clip(0.32226 * r + 0.63058 * g + 0.15498 * b + 0.08),
+            clip(0.28618 * r + 0.56252 * g + 0.13776 * b + 0.08),
+            clip(0.22304 * r + 0.43788 * g + 0.10742 * b + 0.08),
+        ],
         "film" => {
             let l = luma([r, g, b]);
-            let (r, g, b) = (clip(r - 0.06 * (1.0 - l) + 0.1 * l), clip(g + 0.02 * (1.0 - l) + 0.03 * l), clip(b + 0.08 * (1.0 - l) - 0.08 * l));
+            let (r, g, b) =
+                (clip(r - 0.06 * (1.0 - l) + 0.1 * l), clip(g + 0.02 * (1.0 - l) + 0.03 * l), clip(b + 0.08 * (1.0 - l) - 0.08 * l));
             let l = luma([r, g, b]);
 
             [clip(l + (r - l) * 1.05), clip(l + (g - l) * 1.05), clip(l + (b - l) * 1.05)]
@@ -221,10 +233,17 @@ fn preset(name: &str, [r, g, b]: [f64; 3]) -> Option<[f64; 3]> {
 fn grade(canvas: &mut Canvas, color: &ColorAdjust) {
     let value = |option: Option<f64>| option.filter(|value| value.abs() > 1e-9).unwrap_or(0.0);
     let (brightness, contrast, saturation) = (value(color.brightness), value(color.contrast), value(color.saturation));
-    let (temperature, tint, highlights, shadows) = (value(color.temperature), value(color.tint), value(color.highlights), value(color.shadows));
+    let (temperature, tint, highlights, shadows) =
+        (value(color.temperature), value(color.tint), value(color.highlights), value(color.shadows));
     let filter = color.filter.as_deref().filter(|name| !name.is_empty() && preset(name, [0.0; 3]).is_some());
     let strength = color.strength.unwrap_or(1.0).clamp(0.0, 1.0);
-    let basic = brightness != 0.0 || contrast != 0.0 || saturation != 0.0 || temperature != 0.0 || tint != 0.0 || highlights != 0.0 || shadows != 0.0;
+    let basic = brightness != 0.0
+        || contrast != 0.0
+        || saturation != 0.0
+        || temperature != 0.0
+        || tint != 0.0
+        || highlights != 0.0
+        || shadows != 0.0;
 
     if !basic && (filter.is_none() || strength <= 0.001) {
         return;
@@ -234,9 +253,8 @@ fn grade(canvas: &mut Canvas, color: &ColorAdjust) {
     let curve: Vec<f64> = (0..256)
         .map(|index| {
             let x = f64::from(index) / 255.0;
-            let y = ((x - 0.5) * (1.0 + contrast).max(0.0) + 0.5 + (brightness * 0.3).clamp(-1.0, 1.0)).clamp(0.0, 1.0);
 
-            y
+            ((x - 0.5) * (1.0 + contrast).max(0.0) + 0.5 + (brightness * 0.3).clamp(-1.0, 1.0)).clamp(0.0, 1.0)
         })
         .collect();
     let tone: Vec<f64> = (0..256)
@@ -248,7 +266,7 @@ fn grade(canvas: &mut Canvas, color: &ColorAdjust) {
         .collect();
     let at = |table: &[f64], value: f64| table[(value.clamp(0.0, 1.0) * 255.0).round() as usize];
 
-    for pixel in canvas.data.chunks_exact_mut(4) {
+    for pixel in canvas.data.as_chunks_mut::<4>().0 {
         let mut rgb = [f64::from(pixel[0]) / 255.0, f64::from(pixel[1]) / 255.0, f64::from(pixel[2]) / 255.0];
 
         if basic {
@@ -311,7 +329,9 @@ fn motion(animation: &TextAnimation, local: f64, length: f64) -> (f64, f64, f64)
     let ease = |value: f64| 1.0 - (1.0 - value).powi(3);
     let (mut opacity, mut dy, mut scale) = (1.0, 0.0, 1.0);
 
-    for (kind, progress, entering) in [(animation.enter.as_str(), local / duration, true), (animation.out.as_str(), (length - local) / duration, false)] {
+    for (kind, progress, entering) in
+        [(animation.enter.as_str(), local / duration, true), (animation.out.as_str(), (length - local) / duration, false)]
+    {
         let p = progress.clamp(0.0, 1.0);
 
         if p >= 1.0 {
@@ -386,14 +406,23 @@ impl Overlay for Text {
 
             let local = time - entry.start;
             let (transform, opacity) = transform_at(&entry.item, local);
-            let (fade, dy, grow) = entry.item.animation.as_ref().map_or((1.0, 0.0, 1.0), |animation| motion(animation, local, entry.length));
+            let (fade, dy, grow) =
+                entry.item.animation.as_ref().map_or((1.0, 0.0, 1.0), |animation| motion(animation, local, entry.length));
             let scale = transform.scale * grow;
             let (width, height) = (f64::from(canvas.width), f64::from(canvas.height));
 
             draw_image(
                 canvas,
                 &entry.image,
-                Pose { cx: width / 2.0 + transform.x * width, cy: height / 2.0 + (transform.y + dy) * height, scale, rotation: transform.rotation, flip_x: transform.flip_x == Some(true), flip_y: transform.flip_y == Some(true), opacity: (opacity * fade).clamp(0.0, 1.0) },
+                Pose {
+                    cx: width / 2.0 + transform.x * width,
+                    cy: height / 2.0 + (transform.y + dy) * height,
+                    scale,
+                    rotation: transform.rotation,
+                    flip_x: transform.flip_x == Some(true),
+                    flip_y: transform.flip_y == Some(true),
+                    opacity: (opacity * fade).clamp(0.0, 1.0),
+                },
             );
         }
     }
@@ -474,8 +503,11 @@ fn draw_image(canvas: &mut Canvas, image: &RgbaImage, pose: Pose) {
 
 // ---------- 组装 ----------
 
+/// 叠加层列表与各片段的画面尺寸
+pub type OverlaySet = (Vec<Box<dyn Overlay>>, HashMap<String, (u32, u32)>);
+
 /// 预览用的全部叠加层，按绘制顺序：调色、转场黑白场与片头片尾、文字
-pub fn overlays(timeline: &Timeline, layout: &Layout, canvas: (u32, u32), placeholder: &str) -> (Vec<Box<dyn Overlay>>, HashMap<String, (u32, u32)>) {
+pub fn overlays(timeline: &Timeline, layout: &Layout, canvas: (u32, u32), placeholder: &str) -> OverlaySet {
     let mut list: Vec<Box<dyn Overlay>> = Vec::new();
 
     if let Some(track) = timeline.main_track().filter(|track| track.hidden != Some(true)) {
@@ -496,10 +528,19 @@ pub fn overlays(timeline: &Timeline, layout: &Layout, canvas: (u32, u32), placeh
         for (index, item) in track.items.iter().enumerate() {
             let Some(place) = layout.placements.get(&item.key) else { continue };
 
-            if let Some(transition) = item.transition.filter(|transition| matches!(transition.kind, TransitionKind::Black | TransitionKind::White)).filter(|_| place.overlap > 0.0 && index + 1 < track.items.len()) {
+            if let Some(transition) = item
+                .transition
+                .filter(|transition| matches!(transition.kind, TransitionKind::Black | TransitionKind::White))
+                .filter(|_| place.overlap > 0.0 && index + 1 < track.items.len())
+            {
                 let start = place.start + place.length - place.overlap;
 
-                list.push(Box::new(Dip { start, end: start + place.overlap, color: if transition.kind == TransitionKind::White { [255; 3] } else { [0; 3] }, shape: Shape::Both }));
+                list.push(Box::new(Dip {
+                    start,
+                    end: start + place.overlap,
+                    color: if transition.kind == TransitionKind::White { [255; 3] } else { [0; 3] },
+                    shape: Shape::Both,
+                }));
             }
         }
 
@@ -508,7 +549,12 @@ pub fn overlays(timeline: &Timeline, layout: &Layout, canvas: (u32, u32), placeh
             let transition = transition?;
             let span = edge_length(Some(transition), place.length);
 
-            (span > 0.0).then_some((place.start, place.length, span, if transition.kind == TransitionKind::White { [255u8; 3] } else { [0; 3] }))
+            (span > 0.0).then_some((
+                place.start,
+                place.length,
+                span,
+                if transition.kind == TransitionKind::White { [255u8; 3] } else { [0; 3] },
+            ))
         };
 
         if let Some((start, _, span, color)) = track.items.first().and_then(|item| edge(track.intro, item)) {
@@ -534,7 +580,10 @@ pub fn overlays(timeline: &Timeline, layout: &Layout, canvas: (u32, u32), placeh
 mod tests {
     use std::collections::HashMap;
 
-    use shotpoet_editor::{ColorAdjust, Item, Keyframe, Keyframes, SourceInfo, SourceKind, TextAnimation, Timeline, Track, TrackKind, Transition, TransitionKind};
+    use shotpoet_editor::{
+        ColorAdjust, Item, Keyframe, Keyframes, SourceInfo, SourceKind, TextAnimation, Timeline, Track, TrackKind, Transition,
+        TransitionKind,
+    };
     use shotpoet_player::Canvas;
 
     use super::{Dip, Shape, grade, motion, prepare_timeline};
@@ -549,12 +598,29 @@ mod tests {
     }
 
     fn main(items: Vec<Item>) -> Timeline {
-        Timeline { tracks: vec![Track { key: "main".into(), kind: TrackKind::Video, main: Some(true), muted: None, hidden: None, locked: None, subtitles: None, intro: None, outro: None, items }] }
+        Timeline {
+            tracks: vec![Track {
+                key: "main".into(),
+                kind: TrackKind::Video,
+                main: Some(true),
+                muted: None,
+                hidden: None,
+                locked: None,
+                subtitles: None,
+                intro: None,
+                outro: None,
+                items,
+            }],
+        }
     }
 
     #[test]
     fn slide_and_fade_become_keyframes() {
-        let timeline = main(vec![clip("a", Some(Transition { kind: TransitionKind::SlideLeft, duration: 1.0 })), clip("b", Some(Transition { kind: TransitionKind::Fade, duration: 1.0 })), clip("c", None)]);
+        let timeline = main(vec![
+            clip("a", Some(Transition { kind: TransitionKind::SlideLeft, duration: 1.0 })),
+            clip("b", Some(Transition { kind: TransitionKind::Fade, duration: 1.0 })),
+            clip("c", None),
+        ]);
         let infos: HashMap<String, SourceInfo> = ["a", "b", "c"].into_iter().map(|key| (key.to_owned(), info(4.0))).collect();
         let out = prepare_timeline(&timeline, &infos);
         let items = &out.tracks[0].items;

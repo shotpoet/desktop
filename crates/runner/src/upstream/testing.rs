@@ -98,7 +98,11 @@ pub async fn serve(handler: impl Fn(&Recorded) -> Reply + Send + Sync + 'static)
                     let head = String::from_utf8_lossy(&buffer[..header_end]).into_owned();
                     let mut lines = head.split("\r\n");
                     let mut request_line = lines.next().unwrap_or_default().split(' ');
-                    let mut recorded = Recorded { method: request_line.next().unwrap_or_default().to_owned(), path: request_line.next().unwrap_or_default().to_owned(), ..Default::default() };
+                    let mut recorded = Recorded {
+                        method: request_line.next().unwrap_or_default().to_owned(),
+                        path: request_line.next().unwrap_or_default().to_owned(),
+                        ..Default::default()
+                    };
 
                     for line in lines {
                         if let Some((name, value)) = line.split_once(':') {

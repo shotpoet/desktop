@@ -28,7 +28,20 @@ fn assert_video(env: &Env, path: &std::path::Path, duration: f64, size: (u32, u3
 }
 
 fn style() -> TextStyle {
-    TextStyle { font: "sans".into(), size: 0.08, weight: 700, italic: None, color: "#ff0000".into(), stroke: Some(0.08), stroke_color: Some("#000000".into()), shadow: Some(true), background: None, align: "center".into(), line_height: 1.25, width: 0.8 }
+    TextStyle {
+        font: "sans".into(),
+        size: 0.08,
+        weight: 700,
+        italic: None,
+        color: "#ff0000".into(),
+        stroke: Some(0.08),
+        stroke_color: Some("#000000".into()),
+        shadow: Some(true),
+        background: None,
+        align: "center".into(),
+        line_height: 1.25,
+        width: 0.8,
+    }
 }
 
 #[test]
@@ -39,11 +52,18 @@ fn plain_concat() {
     let output = env.path("concat.mp4");
     let ticks = AtomicUsize::new(0);
     let last = std::cell::Cell::new(0.0);
-    let report = export(&plan, &library, &options(), &output, |progress: Progress| {
-        ticks.fetch_add(1, Ordering::Relaxed);
-        assert!(progress.fraction() >= last.get() - 1e-9, "进度回退");
-        last.set(progress.fraction());
-    }, CancellationToken::new())
+    let report = export(
+        &plan,
+        &library,
+        &options(),
+        &output,
+        |progress: Progress| {
+            ticks.fetch_add(1, Ordering::Relaxed);
+            assert!(progress.fraction() >= last.get() - 1e-9, "进度回退");
+            last.set(progress.fraction());
+        },
+        CancellationToken::new(),
+    )
     .unwrap();
 
     assert_video(&env, &output, 5.0, (1280, 720), 30.0);
@@ -83,7 +103,12 @@ fn two_clips_with_transition_speed_and_intro() {
 #[test]
 fn overlay_and_text() {
     let Some(env) = env() else { return };
-    let library = sources(vec![("a", env.video("a.mp4", 4.0, "640x360", true)), ("pip", env.video("pip.mp4", 2.0, "320x180", true)), ("pic", env.image("pic.png", "320x180")), ("bgm", env.sound("bgm.m4a", 4.0))]);
+    let library = sources(vec![
+        ("a", env.video("a.mp4", 4.0, "640x360", true)),
+        ("pip", env.video("pip.mp4", 2.0, "320x180", true)),
+        ("pic", env.image("pic.png", "320x180")),
+        ("bgm", env.sound("bgm.m4a", 4.0)),
+    ]);
 
     let mut pip = clip("pip", "pip");
 
@@ -92,7 +117,12 @@ fn overlay_and_text() {
     pip.crop = Some(Crop { left: 0.1, top: 0.1, right: 0.1, bottom: 0.1 });
     pip.enter = Some(Transition { kind: TransitionKind::Fade, duration: 0.3 });
     pip.exit = Some(Transition { kind: TransitionKind::SlideLeft, duration: 0.3 });
-    pip.keyframes = Some(Keyframes::from([("opacity".into(), vec![Keyframe { t: 0.0, v: 0.4, ease: None }, Keyframe { t: 1.0, v: 1.0, ease: None }]), ("x".into(), vec![Keyframe { t: 0.0, v: -0.3, ease: None }, Keyframe { t: 1.5, v: 0.3, ease: Some(shotpoet_editor::Ease::InOut) }]), ("rotation".into(), vec![Keyframe { t: 0.0, v: 0.0, ease: None }, Keyframe { t: 2.0, v: 40.0, ease: None }]), ("scale".into(), vec![Keyframe { t: 0.0, v: 0.2, ease: None }, Keyframe { t: 2.0, v: 0.4, ease: None }])]));
+    pip.keyframes = Some(Keyframes::from([
+        ("opacity".into(), vec![Keyframe { t: 0.0, v: 0.4, ease: None }, Keyframe { t: 1.0, v: 1.0, ease: None }]),
+        ("x".into(), vec![Keyframe { t: 0.0, v: -0.3, ease: None }, Keyframe { t: 1.5, v: 0.3, ease: Some(shotpoet_editor::Ease::InOut) }]),
+        ("rotation".into(), vec![Keyframe { t: 0.0, v: 0.0, ease: None }, Keyframe { t: 2.0, v: 40.0, ease: None }]),
+        ("scale".into(), vec![Keyframe { t: 0.0, v: 0.2, ease: None }, Keyframe { t: 2.0, v: 0.4, ease: None }]),
+    ]));
 
     let mut pic = clip("pic", "pic");
 
@@ -102,7 +132,15 @@ fn overlay_and_text() {
     pic.transform = Some(Transform { x: -0.3, y: 0.2, scale: 0.25, rotation: 0.0, flip_x: None, flip_y: None });
     pic.opacity = Some(0.8);
 
-    let mut text = Item { key: "t".into(), start: Some(0.5), duration: Some(2.5), text: Some("你好 ShotPoet\n第二行字幕".into()), style: Some(style()), animation: Some(TextAnimation { enter: "rise".into(), out: "fade".into(), duration: 0.4 }), ..Default::default() };
+    let mut text = Item {
+        key: "t".into(),
+        start: Some(0.5),
+        duration: Some(2.5),
+        text: Some("你好 ShotPoet\n第二行字幕".into()),
+        style: Some(style()),
+        animation: Some(TextAnimation { enter: "rise".into(), out: "fade".into(), duration: 0.4 }),
+        ..Default::default()
+    };
 
     text.transform = Some(Transform { x: 0.0, y: 0.3, scale: 1.0, rotation: 0.0, flip_x: None, flip_y: None });
 
@@ -114,9 +152,21 @@ fn overlay_and_text() {
 
     let mut a = clip("a", "a");
 
-    a.color = Some(shotpoet_editor::ColorAdjust { brightness: Some(0.2), saturation: Some(0.3), temperature: Some(0.4), filter: Some("warm".into()), strength: Some(0.5), ..Default::default() });
+    a.color = Some(shotpoet_editor::ColorAdjust {
+        brightness: Some(0.2),
+        saturation: Some(0.3),
+        temperature: Some(0.4),
+        filter: Some("warm".into()),
+        strength: Some(0.5),
+        ..Default::default()
+    });
 
-    let plan = timeline(vec![track("t1", TrackKind::Text, false, vec![text]), track("v2", TrackKind::Video, false, vec![pip, pic]), track("main", TrackKind::Video, true, vec![a]), track("a1", TrackKind::Audio, false, vec![bgm])]);
+    let plan = timeline(vec![
+        track("t1", TrackKind::Text, false, vec![text]),
+        track("v2", TrackKind::Video, false, vec![pip, pic]),
+        track("main", TrackKind::Video, true, vec![a]),
+        track("a1", TrackKind::Audio, false, vec![bgm]),
+    ]);
     let output = env.path("overlay.mp4");
     let report = export(&plan, &library, &options(), &output, |_| {}, CancellationToken::new()).unwrap();
 
@@ -202,8 +252,13 @@ fn too_long_and_errors() {
     assert!(matches!(export(&plan, &library, &options, &env.path("x.mp4"), |_| {}, CancellationToken::new()), Err(ExportError::TooLong)));
 
     options.local = true;
-    assert!(matches!(export(&timeline(vec![]), &library, &options, &env.path("x.mp4"), |_| {}, CancellationToken::new()), Err(ExportError::Empty)));
-    assert!(matches!(export(&timeline(vec![track("main", TrackKind::Video, true, vec![clip("a", "missing")])]), &library, &options, &env.path("x.mp4"), |_| {}, CancellationToken::new()), Err(ExportError::Missing(id)) if id == "missing"));
+    assert!(matches!(
+        export(&timeline(vec![]), &library, &options, &env.path("x.mp4"), |_| {}, CancellationToken::new()),
+        Err(ExportError::Empty)
+    ));
+    assert!(
+        matches!(export(&timeline(vec![track("main", TrackKind::Video, true, vec![clip("a", "missing")])]), &library, &options, &env.path("x.mp4"), |_| {}, CancellationToken::new()), Err(ExportError::Missing(id)) if id == "missing")
+    );
 }
 
 #[test]
@@ -236,13 +291,18 @@ fn normalize_and_muted() {
 fn hidden_and_muted_tracks_are_skipped() {
     let Some(env) = env() else { return };
     let library = sources(vec![("a", env.video("a.mp4", 2.0, "640x360", false)), ("pic", env.image("pic.png", "320x180"))]);
-    let mut overlay: Track = track("v2", TrackKind::Video, false, vec![{
-        let mut pic = clip("pic", "pic");
+    let mut overlay: Track = track(
+        "v2",
+        TrackKind::Video,
+        false,
+        vec![{
+            let mut pic = clip("pic", "pic");
 
-        pic.duration = Some(2.0);
-        pic.transform = Some(Transform { x: 0.0, y: 0.0, scale: 1.0, rotation: 0.0, flip_x: None, flip_y: None });
-        pic
-    }]);
+            pic.duration = Some(2.0);
+            pic.transform = Some(Transform { x: 0.0, y: 0.0, scale: 1.0, rotation: 0.0, flip_x: None, flip_y: None });
+            pic
+        }],
+    );
 
     overlay.hidden = Some(true);
 
@@ -268,8 +328,24 @@ fn main_track_transform_and_text_animations() {
     moved.crop = Some(Crop { left: 0.2, top: 0.0, right: 0.0, bottom: 0.2 });
 
     let tall = clip("t", "tall");
-    let words = |key: &str, enter: &str, out: &str, start: f64| Item { key: key.into(), start: Some(start), duration: Some(1.5), text: Some(key.into()), style: Some(style()), animation: Some(TextAnimation { enter: enter.into(), out: out.into(), duration: 0.4 }), ..Default::default() };
-    let plan = timeline(vec![track("t1", TrackKind::Text, false, vec![words("zoom", "zoom", "pop", 0.0), words("pop", "pop", "zoom", 1.5), words("typewriter", "typewriter", "none", 3.0)]), track("main", TrackKind::Video, true, vec![moved, tall])]);
+    let words = |key: &str, enter: &str, out: &str, start: f64| Item {
+        key: key.into(),
+        start: Some(start),
+        duration: Some(1.5),
+        text: Some(key.into()),
+        style: Some(style()),
+        animation: Some(TextAnimation { enter: enter.into(), out: out.into(), duration: 0.4 }),
+        ..Default::default()
+    };
+    let plan = timeline(vec![
+        track(
+            "t1",
+            TrackKind::Text,
+            false,
+            vec![words("zoom", "zoom", "pop", 0.0), words("pop", "pop", "zoom", 1.5), words("typewriter", "typewriter", "none", 3.0)],
+        ),
+        track("main", TrackKind::Video, true, vec![moved, tall]),
+    ]);
     let output = env.path("transform.mp4");
     let report = export(&plan, &library, &options(), &output, |_| {}, CancellationToken::new()).unwrap();
 

@@ -11,7 +11,6 @@ use shotpoet_player::{Frame, Player, PlayerState, Source};
 use super::fit::Measure;
 use super::kit::{alpha, over};
 use super::logic::clock;
-use crate::i18n::t;
 use crate::theme::{ThemeExt, Typography};
 use crate::ui::icon;
 
@@ -19,7 +18,7 @@ use crate::ui::icon;
 fn render_image(frame: &Frame) -> Arc<RenderImage> {
     let mut data = frame.rgba().to_vec();
 
-    for pixel in data.chunks_exact_mut(4) {
+    for pixel in data.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
 
@@ -79,7 +78,10 @@ impl ShotPlayer {
         // 没有封面的视频（上传的文件）显示第一帧
         if poster.is_none() {
             cx.spawn(async move |this, cx| {
-                let frame = cx.background_executor().spawn(async move { shotpoet_player::frame_at(&source, 0.1, 960).ok().map(|frame| render_image(&frame)) }).await;
+                let frame = cx
+                    .background_executor()
+                    .spawn(async move { shotpoet_player::frame_at(&source, 0.1, 960).ok().map(|frame| render_image(&frame)) })
+                    .await;
                 let _ = this.update(cx, |this, cx| {
                     this.first = frame;
                     cx.notify();
@@ -199,7 +201,8 @@ impl ShotPlayer {
                             this.last_time = time;
                             if let Some(old) = this.frame.replace(image) {
                                 cx.defer(move |cx| {
-                                    let _ = cx.windows().first().map(|window| window.update(cx, |_, window, _| window.drop_image(old).ok()));
+                                    let _ =
+                                        cx.windows().first().map(|window| window.update(cx, |_, window, _| window.drop_image(old).ok()));
                                 });
                             }
                         }
@@ -267,7 +270,7 @@ impl ShotPlayer {
     /// 播放条里的进度条：点击跳转，按住拖动
     fn seek_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.theme();
-        let current = self.seeking.map_or(self.position, |time| time);
+        let current = self.seeking.unwrap_or(self.position);
         let fraction = if self.duration > 0.0 { (current / self.duration).min(1.0) as f32 } else { 0.0 };
         let dragging = self.seeking.is_some();
         let measure = self.bar.clone();
@@ -295,7 +298,14 @@ impl ShotPlayer {
             .child(self.bar.element(entity))
             .child(canvas(move |bounds, _, _| track_origin.set(bounds.origin.x), |_, _, _, _| {}).absolute().size_full())
             .child(
-                div().relative().w_full().h(px(if dragging { 6. } else { 4. })).rounded_full().overflow_hidden().bg(alpha(p.on_image, 0.25)).child(div().absolute().top_0().left_0().h_full().rounded_full().bg(p.on_image).w(relative(fraction))),
+                div()
+                    .relative()
+                    .w_full()
+                    .h(px(if dragging { 6. } else { 4. }))
+                    .rounded_full()
+                    .overflow_hidden()
+                    .bg(alpha(p.on_image, 0.25))
+                    .child(div().absolute().top_0().left_0().h_full().rounded_full().bg(p.on_image).w(relative(fraction))),
             )
             .on_mouse_down(MouseButton::Left, {
                 let at = at.clone();
@@ -315,14 +325,20 @@ impl ShotPlayer {
                     }
                 })
             })
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                this.seeking = None;
-                cx.notify();
-            }))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                this.seeking = None;
-                cx.notify();
-            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.seeking = None;
+                    cx.notify();
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.seeking = None;
+                    cx.notify();
+                }),
+            )
     }
 }
 
@@ -337,9 +353,26 @@ impl Render for ShotPlayer {
         let dragging = self.seeking.is_some();
         let controls = self.hovered || dragging || self.volume_open || !self.playing;
         let current = self.seeking.unwrap_or(self.position);
-        let image = self.frame.clone().map(ImageSource::Render).or_else(|| self.first.clone().map(ImageSource::Render)).or_else(|| self.poster.clone());
+        let image = self
+            .frame
+            .clone()
+            .map(ImageSource::Render)
+            .or_else(|| self.first.clone().map(ImageSource::Render))
+            .or_else(|| self.poster.clone());
         let icon_color = p.on_image;
-        let button = |id: &'static str| div().id(id).w(px(32.)).h(px(32.)).flex_none().flex().items_center().justify_center().rounded_full().cursor_pointer().hover(|el| el.bg(Rgba { r: 1., g: 1., b: 1., a: 0.12 }));
+        let button = |id: &'static str| {
+            div()
+                .id(id)
+                .w(px(32.))
+                .h(px(32.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .cursor_pointer()
+                .hover(|el| el.bg(Rgba { r: 1., g: 1., b: 1., a: 0.12 }))
+        };
         let volume_value = if self.muted { 0.0 } else { self.volume };
 
         let video = div()
@@ -389,10 +422,24 @@ impl Render for ShotPlayer {
                     .items_center()
                     .gap(px(8.))
                     .px(px(8.))
-                    .bg(linear_gradient(180., linear_color_stop(Rgba { r: 0., g: 0., b: 0., a: 0. }, 0.), linear_color_stop(Rgba { r: 0., g: 0., b: 0., a: 0.5 }, 1.)))
-                    .child(button("shot-toggle").child(icon(if self.playing { "pause" } else { "play" }, 20, icon_color)).on_click(cx.listener(|this, _, _, cx| this.toggle(cx))))
+                    .bg(linear_gradient(
+                        180.,
+                        linear_color_stop(Rgba { r: 0., g: 0., b: 0., a: 0. }, 0.),
+                        linear_color_stop(Rgba { r: 0., g: 0., b: 0., a: 0.5 }, 1.),
+                    ))
+                    .child(
+                        button("shot-toggle")
+                            .child(icon(if self.playing { "pause" } else { "play" }, 20, icon_color))
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle(cx))),
+                    )
                     .child(self.seek_bar(cx))
-                    .when(box_width >= 280., |row| row.child(div().flex_none().t_caption().text_color(p.on_image).child(format!("{} / {}", clock(current), clock(self.duration)))))
+                    .when(box_width >= 280., |row| {
+                        row.child(div().flex_none().t_caption().text_color(p.on_image).child(format!(
+                            "{} / {}",
+                            clock(current),
+                            clock(self.duration)
+                        )))
+                    })
                     .child(
                         div()
                             .id("shot-volume")
@@ -402,19 +449,33 @@ impl Render for ShotPlayer {
                                 this.volume_open = *hovered;
                                 cx.notify();
                             }))
-                            .child(button("shot-mute").opacity(if self.muted { 0.48 } else { 1. }).child(icon("sound", 20, icon_color)).on_click(cx.listener(|this, _, _, cx| {
-                                this.toggle_mute();
-                                cx.notify();
-                            })))
+                            .child(
+                                button("shot-mute")
+                                    .opacity(if self.muted { 0.48 } else { 1. })
+                                    .child(icon("sound", 20, icon_color))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.toggle_mute();
+                                        cx.notify();
+                                    })),
+                            )
                             .when(self.volume_open, |el| {
                                 el.child(
                                     div().absolute().right_0().bottom(px(32.)).w(px(144.)).pb(px(8.)).child(
-                                        div().p(px(4.)).rounded(px(12.)).bg(p.surface).shadow(p.popover()).child(self.volume_slider(volume_value, cx)),
+                                        div()
+                                            .p(px(4.))
+                                            .rounded(px(12.))
+                                            .bg(p.surface)
+                                            .shadow(p.popover())
+                                            .child(self.volume_slider(volume_value, cx)),
                                     ),
                                 )
                             }),
                     )
-                    .with_animation(SharedString::from(format!("controls-{controls}")), Animation::new(std::time::Duration::from_millis(150)), move |el, delta| el.opacity(if controls { delta } else { 1. - delta })),
+                    .with_animation(
+                        SharedString::from(format!("controls-{controls}")),
+                        Animation::new(std::time::Duration::from_millis(150)),
+                        move |el, delta| el.opacity(if controls { delta } else { 1. - delta }),
+                    ),
             );
 
         div()
@@ -425,7 +486,9 @@ impl Render for ShotPlayer {
             .justify_center()
             .child(self.measure.element(entity))
             .child(video)
-            .when(self.opening, |el| el.child(div().absolute().top(px(8.)).right(px(8.)).t_caption().text_color(over(p.on_image, 1., p.on_image)).child("")))
+            .when(self.opening, |el| {
+                el.child(div().absolute().top(px(8.)).right(px(8.)).t_caption().text_color(over(p.on_image, 1., p.on_image)).child(""))
+            })
     }
 }
 
@@ -462,8 +525,29 @@ impl ShotPlayer {
             .cursor(CursorStyle::ResizeLeftRight)
             .child(canvas(move |bounds, _, _| capture.set(bounds), |_, _, _, _| {}).absolute().size_full())
             .child(div().h(px(36.)).w(px(width - 4. - (width - 4. - 28.) * (1. - value))).rounded(px(10.)).bg(p.surface))
-            .child(div().absolute().top(px(2.)).left(px(thumb_left)).w(px(12.)).h(px(36.)).rounded_full().bg(p.surface).border_1().border_color(p.border).shadow(p.thumb()))
-            .child(div().absolute().top(px(10.)).left(px(if outside { thumb_left + 20. } else { 8. })).t_body().text_color(p.primary).whitespace_nowrap().child(text))
+            .child(
+                div()
+                    .absolute()
+                    .top(px(2.))
+                    .left(px(thumb_left))
+                    .w(px(12.))
+                    .h(px(36.))
+                    .rounded_full()
+                    .bg(p.surface)
+                    .border_1()
+                    .border_color(p.border)
+                    .shadow(p.thumb()),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(10.))
+                    .left(px(if outside { thumb_left + 20. } else { 8. }))
+                    .t_body()
+                    .text_color(p.primary)
+                    .whitespace_nowrap()
+                    .child(text),
+            )
             .on_mouse_down(MouseButton::Left, {
                 let track = track.clone();
 

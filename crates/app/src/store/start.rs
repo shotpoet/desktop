@@ -110,7 +110,13 @@ impl AppStore {
     }
 
     /// 起始输入框发送：新建项目（名称取第一行文字），按所选模型与风格写入设置，新建对话并发出这条消息，随后打开项目
-    pub fn start_project(&mut self, input: StartInput, skill_name: String, done: impl FnOnce(&str, &mut App) + 'static, cx: &mut Context<Self>) {
+    pub fn start_project(
+        &mut self,
+        input: StartInput,
+        skill_name: String,
+        done: impl FnOnce(&str, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let done = later(move |key: String, cx: &mut App| done(&key, cx));
         if self.start.sending {
             return;
@@ -126,18 +132,22 @@ impl AppStore {
                 let project = client.create_project(if name.is_empty() { &skill_name } else { &name }).await?;
 
                 let patch = ProjectPatch {
-                    image_model: (!input.image_model.is_empty() && input.image_model != "auto" || !input.video_model.is_empty() && input.video_model != "auto").then(|| if input.image_model.is_empty() { "auto".to_owned() } else { input.image_model.clone() }),
-                    video_model: (!input.image_model.is_empty() && input.image_model != "auto" || !input.video_model.is_empty() && input.video_model != "auto").then(|| if input.video_model.is_empty() { "auto".to_owned() } else { input.video_model.clone() }),
+                    image_model: (!input.image_model.is_empty() && input.image_model != "auto"
+                        || !input.video_model.is_empty() && input.video_model != "auto")
+                        .then(|| if input.image_model.is_empty() { "auto".to_owned() } else { input.image_model.clone() }),
+                    video_model: (!input.image_model.is_empty() && input.image_model != "auto"
+                        || !input.video_model.is_empty() && input.video_model != "auto")
+                        .then(|| if input.video_model.is_empty() { "auto".to_owned() } else { input.video_model.clone() }),
                     style: (!input.style.is_empty()).then(|| input.style.clone()),
                     ..Default::default()
                 };
 
                 // 设置写不进去（如所选风格已停用）时删掉刚建的空项目，重试不会留下多个空项目
-                if patch.image_model.is_some() || patch.style.is_some() {
-                    if let Err(error) = client.update_project(&project.key, &patch).await {
-                        let _ = client.delete_project(&project.key).await;
-                        return Err(error);
-                    }
+                if (patch.image_model.is_some() || patch.style.is_some())
+                    && let Err(error) = client.update_project(&project.key, &patch).await
+                {
+                    let _ = client.delete_project(&project.key).await;
+                    return Err(error);
                 }
 
                 let session = client.create_session(&project.key, "").await?;
@@ -184,7 +194,10 @@ impl AppStore {
 
         cx.spawn(async move |this, cx| {
             let target = key.clone();
-            let result = shotpoet_core::spawn(async move { client.update_project(&target, &ProjectPatch { name: Some(name), ..Default::default() }).await }).await;
+            let result = shotpoet_core::spawn(async move {
+                client.update_project(&target, &ProjectPatch { name: Some(name), ..Default::default() }).await
+            })
+            .await;
             let _ = this.update(cx, |this, cx| match result {
                 Ok(Ok(project)) => {
                     if this.project.as_deref() == Some(key.as_str()) {
@@ -393,7 +406,14 @@ impl AppStore {
     }
 
     /// 保存项目默认的画幅、分辨率与自带渠道，写回当前工作台；`episode` 给出时只改这一集（与项目相同时保存为沿用项目）
-    pub fn save_project_settings(&mut self, ratio: String, resolution: String, own_channel: Option<bool>, done: impl FnOnce(bool, &mut App) + 'static, cx: &mut Context<Self>) {
+    pub fn save_project_settings(
+        &mut self,
+        ratio: String,
+        resolution: String,
+        own_channel: Option<bool>,
+        done: impl FnOnce(bool, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let done = later(done);
         let Some(key) = self.project.clone() else { return };
         let client = self.client.clone();
@@ -424,18 +444,38 @@ impl AppStore {
     }
 
     /// 保存一集的画幅与分辨率：与项目相同时保存为沿用项目
-    pub fn save_episode_settings(&mut self, episode: &str, ratio: String, resolution: String, done: impl FnOnce(bool, &mut App) + 'static, cx: &mut Context<Self>) {
+    pub fn save_episode_settings(
+        &mut self,
+        episode: &str,
+        ratio: String,
+        resolution: String,
+        done: impl FnOnce(bool, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let done = later(done);
         let client = self.client.clone();
         let key = episode.to_owned();
-        let (project_ratio, project_resolution) = self.board.as_ref().map(|board| (board.project.ratio.clone(), board.project.resolution.clone())).unwrap_or_default();
+        let (project_ratio, project_resolution) =
+            self.board.as_ref().map(|board| (board.project.ratio.clone(), board.project.resolution.clone())).unwrap_or_default();
         let ratio = if ratio == project_ratio { String::new() } else { ratio };
         let resolution = if resolution == project_resolution { String::new() } else { resolution };
 
         cx.spawn(async move |this, cx| {
             let target = key.clone();
             let (patch_ratio, patch_resolution) = (ratio.clone(), resolution.clone());
-            let result = shotpoet_core::spawn(async move { client.update_episode(&target, &shotpoet_core::agent::EpisodeSettings { ratio: Some(patch_ratio), resolution: Some(patch_resolution), ..Default::default() }).await }).await;
+            let result = shotpoet_core::spawn(async move {
+                client
+                    .update_episode(
+                        &target,
+                        &shotpoet_core::agent::EpisodeSettings {
+                            ratio: Some(patch_ratio),
+                            resolution: Some(patch_resolution),
+                            ..Default::default()
+                        },
+                    )
+                    .await
+            })
+            .await;
             let _ = this.update(cx, |this, cx| match result {
                 Ok(Ok(())) => {
                     if let Some(episode) = this.board.as_mut().and_then(|board| board.episodes.iter_mut().find(|item| item.key == key)) {
@@ -487,7 +527,9 @@ pub fn error_text(error: &Error, fallback: &str) -> String {
     let message = error.to_string();
 
     match error {
-        Error::Server(_) | Error::Status { .. } | Error::RateLimited { .. } | Error::PaymentRequired { .. } if !message.is_empty() => translate_server(&message),
+        Error::Server(_) | Error::Status { .. } | Error::RateLimited { .. } | Error::PaymentRequired { .. } if !message.is_empty() => {
+            translate_server(&message)
+        }
         _ => t(fallback),
     }
 }

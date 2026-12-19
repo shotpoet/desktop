@@ -18,8 +18,8 @@ use super::{AppStore, StoreEvent};
 use crate::{
     chat::time::now_millis,
     i18n::{t, translate_server},
-    theme::ThemeExt,
     images::{self, Thumb},
+    theme::ThemeExt,
 };
 
 /// 最近一页的消息数
@@ -40,7 +40,9 @@ impl FileKind {
     pub fn of(name: &str, mime: &str) -> Option<Self> {
         let lower = name.to_lowercase();
 
-        if ["image/png", "image/jpeg", "image/webp"].contains(&mime) || [".png", ".jpg", ".jpeg", ".webp"].iter().any(|ext| lower.ends_with(ext)) {
+        if ["image/png", "image/jpeg", "image/webp"].contains(&mime)
+            || [".png", ".jpg", ".jpeg", ".webp"].iter().any(|ext| lower.ends_with(ext))
+        {
             Some(Self::Image)
         } else if ["video/mp4", "video/webm"].contains(&mime) || [".mp4", ".webm"].iter().any(|ext| lower.ends_with(ext)) {
             Some(Self::Video)
@@ -63,7 +65,19 @@ impl FileKind {
 
     pub fn mime(name: &str) -> String {
         let lower = name.to_lowercase();
-        let found = [(".png", "image/png"), (".jpg", "image/jpeg"), (".jpeg", "image/jpeg"), (".webp", "image/webp"), (".mp4", "video/mp4"), (".webm", "video/webm"), (".mp3", "audio/mpeg"), (".wav", "audio/wav"), (".ogg", "audio/ogg"), (".txt", "text/plain"), (".md", "text/markdown")];
+        let found = [
+            (".png", "image/png"),
+            (".jpg", "image/jpeg"),
+            (".jpeg", "image/jpeg"),
+            (".webp", "image/webp"),
+            (".mp4", "video/mp4"),
+            (".webm", "video/webm"),
+            (".mp3", "audio/mpeg"),
+            (".wav", "audio/wav"),
+            (".ogg", "audio/ogg"),
+            (".txt", "text/plain"),
+            (".md", "text/markdown"),
+        ];
 
         found.iter().find(|(ext, _)| lower.ends_with(ext)).map_or("application/octet-stream", |(_, mime)| mime).to_owned()
     }
@@ -163,16 +177,6 @@ impl ChatState {
 }
 
 impl ChatState {
-    /// 乐观插入一条消息
-    pub fn push_local(&mut self, id: u64, message: Message) {
-        self.local.push(LocalMessage { id, message });
-    }
-
-    /// 请求成功或失败后移除乐观消息
-    pub fn remove_local(&mut self, id: u64) {
-        self.local.retain(|local| local.id != id);
-    }
-
     /// 排进队列：重新排队后允许再次自动发出
     pub fn queue_push(&mut self, session: &str, item: Queued) {
         self.stalled.remove(session);
@@ -201,7 +205,12 @@ impl ChatState {
         let mut ready: Vec<String> = self
             .queues
             .iter()
-            .filter(|(key, items)| !items.is_empty() && !self.dispatching.contains(*key) && !self.stalled.contains(*key) && sessions.iter().any(|session| &session.key == *key && session.status == "idle" && !session.pending))
+            .filter(|(key, items)| {
+                !items.is_empty()
+                    && !self.dispatching.contains(*key)
+                    && !self.stalled.contains(*key)
+                    && sessions.iter().any(|session| &session.key == *key && session.status == "idle" && !session.pending)
+            })
             .map(|(key, _)| key.clone())
             .collect();
 
@@ -253,7 +262,9 @@ pub fn merge_messages(messages: &mut Vec<Message>, incoming: Vec<Message>) -> bo
 pub enum AttachError {
     Unsupported,
     /// 超出上限，`mb` 为提示里的上限（MB）
-    TooLarge { mb: usize },
+    TooLarge {
+        mb: usize,
+    },
 }
 
 /// 校验一个要添加的本机文件：格式、单个上限、合计不超过 40 MB，文本文件合计同样不超过单个的上限
@@ -270,7 +281,14 @@ pub fn check_attachment(name: &str, size: usize, total: usize, texts: usize) -> 
 /// 失败的原因：站点给出了原因时为译文，否则为 `fallback`
 pub fn failure_text(error: &Error, fallback: &str) -> String {
     match error {
-        Error::Server(message) | Error::Status { message, .. } | Error::RateLimited { message, .. } | Error::PaymentRequired { message } if !message.is_empty() => translate_server(message),
+        Error::Server(message)
+        | Error::Status { message, .. }
+        | Error::RateLimited { message, .. }
+        | Error::PaymentRequired { message }
+            if !message.is_empty() =>
+        {
+            translate_server(message)
+        }
         _ => fallback.to_owned(),
     }
 }
@@ -533,7 +551,11 @@ impl AppStore {
             return;
         }
 
-        let (Some(session), Some(first)) = (self.session.as_ref().map(|session| session.key.clone()), self.messages.first().map(|message| message.seq)) else { return };
+        let (Some(session), Some(first)) =
+            (self.session.as_ref().map(|session| session.key.clone()), self.messages.first().map(|message| message.seq))
+        else {
+            return;
+        };
         let client = self.client.clone();
         let epoch = self.epoch;
 
@@ -565,17 +587,19 @@ impl AppStore {
 
     /// 定时刷新当前对话：工作中每 1.5 秒一次，空闲时每 5 秒一次；顺带发出排队的消息
     pub fn poll(&mut self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| loop {
-            let busy = this.update(cx, |this, _| this.session.as_ref().is_some_and(Session::busy)).unwrap_or(false);
-            cx.background_executor().timer(Duration::from_millis(if busy { 1500 } else { 5000 })).await;
+        cx.spawn(async move |this, cx| {
+            loop {
+                let busy = this.update(cx, |this, _| this.session.as_ref().is_some_and(Session::busy)).unwrap_or(false);
+                cx.background_executor().timer(Duration::from_millis(if busy { 1500 } else { 5000 })).await;
 
-            let alive = this.update(cx, |this, cx| {
-                this.poke(cx);
-                this.check_board(cx);
-                this.watch_queues(cx);
-            });
-            if alive.is_err() {
-                break;
+                let alive = this.update(cx, |this, cx| {
+                    this.poke(cx);
+                    this.check_board(cx);
+                    this.watch_queues(cx);
+                });
+                if alive.is_err() {
+                    break;
+                }
             }
         })
         .detach();
@@ -584,7 +608,13 @@ impl AppStore {
     /// 当前对话之外有排队消息的对话同样读取状态，空闲后发出排队的第一条
     fn watch_queues(&mut self, cx: &mut Context<Self>) {
         let current = self.session.as_ref().map(|session| session.key.clone());
-        let others: Vec<String> = self.chat.queues.iter().filter(|(key, items)| !items.is_empty() && Some(key.as_str()) != current.as_deref()).map(|(key, _)| key.clone()).collect();
+        let others: Vec<String> = self
+            .chat
+            .queues
+            .iter()
+            .filter(|(key, items)| !items.is_empty() && Some(key.as_str()) != current.as_deref())
+            .map(|(key, _)| key.clone())
+            .collect();
 
         for key in others {
             let client = self.client.clone();
@@ -663,7 +693,15 @@ impl AppStore {
         self.deliver_to(target, input, files, token, None, cx);
     }
 
-    fn deliver_to(&mut self, target: Option<String>, input: MessageInput, files: Vec<Attached>, token: u64, requeue: Option<Queued>, cx: &mut Context<Self>) {
+    fn deliver_to(
+        &mut self,
+        target: Option<String>,
+        input: MessageInput,
+        files: Vec<Attached>,
+        token: u64,
+        requeue: Option<Queued>,
+        cx: &mut Context<Self>,
+    ) {
         let client = self.client.clone();
         let project = self.project.clone();
         let epoch = self.epoch;
@@ -687,7 +725,13 @@ impl AppStore {
                 content["files"] = serde_json::json!(placeholders);
             }
             if !input.skill.is_empty() {
-                let name = self.chat.skills.as_ref().and_then(|skills| skills.iter().find(|skill| skill.key == input.skill)).map(|skill| skill.name.clone()).unwrap_or_default();
+                let name = self
+                    .chat
+                    .skills
+                    .as_ref()
+                    .and_then(|skills| skills.iter().find(|skill| skill.key == input.skill))
+                    .map(|skill| skill.name.clone())
+                    .unwrap_or_default();
                 content["skill"] = serde_json::json!({ "key": input.skill, "name": name });
             }
             if !input.results.is_empty() {
@@ -704,7 +748,10 @@ impl AppStore {
         }
 
         let failed_session = target.clone();
-        let status = target.as_ref().and_then(|key| self.sessions.iter().find(|session| &session.key == key)).map(|session| (session.status.clone(), session.step.clone()));
+        let status = target
+            .as_ref()
+            .and_then(|key| self.sessions.iter().find(|session| &session.key == key))
+            .map(|session| (session.status.clone(), session.step.clone()));
 
         cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move {
@@ -715,7 +762,10 @@ impl AppStore {
                         client.create_session(&project, "").await?.key
                     }
                 };
-                let attachments = files.iter().map(|file| Attachment { name: file.name.clone(), mime: FileKind::mime(&file.name), data: file.data.as_ref().clone() }).collect();
+                let attachments = files
+                    .iter()
+                    .map(|file| Attachment { name: file.name.clone(), mime: FileKind::mime(&file.name), data: file.data.as_ref().clone() })
+                    .collect();
                 let message = client.post_message(&session, &input, attachments).await?;
 
                 Ok::<_, Error>((session, message))
@@ -732,7 +782,15 @@ impl AppStore {
 
                     // 新建的对话先出现在列表里
                     if !this.sessions.iter().any(|item| item.key == session) {
-                        let created = Session { key: session.clone(), title: String::new(), status: "running".into(), step: String::new(), pending: false, updated_at: String::new(), rewinds: 0 };
+                        let created = Session {
+                            key: session.clone(),
+                            title: String::new(),
+                            status: "running".into(),
+                            step: String::new(),
+                            pending: false,
+                            updated_at: String::new(),
+                            rewinds: 0,
+                        };
                         this.sessions.insert(0, created);
                     }
 
@@ -752,7 +810,11 @@ impl AppStore {
 
                     if running {
                         if let Some((status, step)) = status {
-                            let entry = this.chat.read_next.entry(session.clone()).or_insert_with(|| ReadNext { seqs: Vec::new(), status: status.clone(), step: step.clone() });
+                            let entry = this.chat.read_next.entry(session.clone()).or_insert_with(|| ReadNext {
+                                seqs: Vec::new(),
+                                status: status.clone(),
+                                step: step.clone(),
+                            });
                             if entry.status != status || entry.step != step {
                                 *entry = ReadNext { seqs: Vec::new(), status, step };
                             }
@@ -884,13 +946,25 @@ impl AppStore {
 
     /// 用接口返回的计划卡替换计划消息，按计划标识找
     pub fn put_plan(&mut self, content: &PlanContent) {
-        if let (Some(message), Ok(value)) = (self.messages.iter_mut().find(|message| message.kind == "plan" && message.content.get("key").and_then(|key| key.as_str()) == Some(content.key.as_str())), serde_json::to_value(content)) {
+        if let (Some(message), Ok(value)) = (
+            self.messages.iter_mut().find(|message| {
+                message.kind == "plan" && message.content.get("key").and_then(|key| key.as_str()) == Some(content.key.as_str())
+            }),
+            serde_json::to_value(content),
+        ) {
             message.content = value;
         }
     }
 
     /// 回答问答卡：`answers` 以题目的标识为键，`defaulted` 为按没有改动的预选项作答的题目
-    pub fn answer_question(&mut self, seq: i64, card: String, answers: std::collections::BTreeMap<String, Vec<String>>, defaulted: Vec<String>, cx: &mut Context<Self>) {
+    pub fn answer_question(
+        &mut self,
+        seq: i64,
+        card: String,
+        answers: std::collections::BTreeMap<String, Vec<String>>,
+        defaulted: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
         let client = self.client.clone();
         self.chat.busy = true;
         cx.notify();
@@ -975,7 +1049,9 @@ impl AppStore {
                     PlanOp::Decline { reason } => client.decline_plan(&plan, &reason).await,
                     PlanOp::Model { item, model } => client.change_plan_item_model(&plan, &item, &model).await,
                     PlanOp::Sound { item, sound } => client.change_plan_item_sound(&plan, &item, sound).await,
-                    PlanOp::Retry { item, model, expected } => client.retry_plan_item(&plan, &item, model.as_deref(), expected).await.map(|retried| retried.plan),
+                    PlanOp::Retry { item, model, expected } => {
+                        client.retry_plan_item(&plan, &item, model.as_deref(), expected).await.map(|retried| retried.plan)
+                    }
                     PlanOp::Skip { item } => client.skip_plan_item(&plan, &item).await,
                 }
             })
@@ -1058,7 +1134,12 @@ impl AppStore {
     }
 
     pub fn skill_name(&self, key: &str) -> String {
-        self.chat.skills.as_ref().and_then(|skills| skills.iter().find(|skill| skill.key == key)).map(|skill| skill.name.clone()).unwrap_or_default()
+        self.chat
+            .skills
+            .as_ref()
+            .and_then(|skills| skills.iter().find(|skill| skill.key == key))
+            .map(|skill| skill.name.clone())
+            .unwrap_or_default()
     }
 
     /// 模型目录
@@ -1076,7 +1157,12 @@ impl AppStore {
                 let channels = owner.channels().await.unwrap_or_default();
                 let own = owner.own_models().await.unwrap_or_default();
 
-                channels.into_iter().filter(|channel| channel.enabled).map(|channel| channel.model).chain(own.into_iter().filter(|model| model.enabled).map(|model| model.id)).collect::<HashSet<String>>()
+                channels
+                    .into_iter()
+                    .filter(|channel| channel.enabled)
+                    .map(|channel| channel.model)
+                    .chain(own.into_iter().filter(|model| model.enabled).map(|model| model.id))
+                    .collect::<HashSet<String>>()
             });
             let result = shotpoet_core::spawn(async move { client.models().await }).await;
             let own = own.await.unwrap_or_default();
@@ -1096,7 +1182,12 @@ impl AppStore {
     /// 读取各模型的厂商图标：单色图标按当前主题的文字颜色着色后缓存，彩色图标按原色
     fn load_model_icons(&mut self, cx: &mut Context<Self>) {
         let dark = cx.theme().dark;
-        let color = format!("#{:02X}{:02X}{:02X}", (cx.theme().primary.r * 255.) as u8, (cx.theme().primary.g * 255.) as u8, (cx.theme().primary.b * 255.) as u8);
+        let color = format!(
+            "#{:02X}{:02X}{:02X}",
+            (cx.theme().primary.r * 255.) as u8,
+            (cx.theme().primary.g * 255.) as u8,
+            (cx.theme().primary.b * 255.) as u8
+        );
 
         for model in self.chat.models.clone() {
             let Some(icon) = model.icon.clone() else { continue };
@@ -1213,7 +1304,12 @@ impl AppStore {
             return Some(now);
         }
 
-        let at = self.messages.iter().rev().find(|message| message.role == "user" || message.role == "event").and_then(|message| crate::chat::time::parse_millis(&message.created_at));
+        let at = self
+            .messages
+            .iter()
+            .rev()
+            .find(|message| message.role == "user" || message.role == "event")
+            .and_then(|message| crate::chat::time::parse_millis(&message.created_at));
         let start = at.map_or(now, |at| at.max(now - 5 * 60_000).min(now));
 
         starts.insert(session.key.clone(), start);
@@ -1225,7 +1321,12 @@ impl AppStore {
     pub fn read_next(&self) -> Vec<i64> {
         let Some(session) = self.session.as_ref() else { return Vec::new() };
 
-        self.chat.read_next.get(&session.key).filter(|entry| entry.status == session.status && entry.step == session.step).map(|entry| entry.seqs.clone()).unwrap_or_default()
+        self.chat
+            .read_next
+            .get(&session.key)
+            .filter(|entry| entry.status == session.status && entry.step == session.step)
+            .map(|entry| entry.seqs.clone())
+            .unwrap_or_default()
     }
 }
 
@@ -1244,7 +1345,15 @@ mod tests {
     }
 
     fn session(key: &str, status: &str) -> Session {
-        Session { key: key.into(), title: String::new(), status: status.into(), step: String::new(), pending: false, updated_at: String::new(), rewinds: 0 }
+        Session {
+            key: key.into(),
+            title: String::new(),
+            status: status.into(),
+            step: String::new(),
+            pending: false,
+            updated_at: String::new(),
+            rewinds: 0,
+        }
     }
 
     fn queued(id: u64) -> Queued {
@@ -1266,18 +1375,6 @@ mod tests {
         // 重复读到同一页不会重复
         assert!(!merge_messages(&mut messages, vec![message(1, "a"), message(2, "b")]));
         assert_eq!(messages.len(), 5);
-    }
-
-    #[test]
-    fn optimistic_messages_roll_back() {
-        let mut chat = ChatState::default();
-
-        chat.push_local(1, message(9, "x"));
-        chat.push_local(2, message(10, "y"));
-        chat.remove_local(1);
-
-        assert_eq!(chat.local.len(), 1);
-        assert_eq!(chat.local[0].id, 2);
     }
 
     #[test]
@@ -1345,7 +1442,10 @@ mod tests {
         stored.content = serde_json::to_value(&plan).unwrap();
 
         match stored.card().unwrap() {
-            MessageContent::Plan(read) => assert_eq!((read.key.as_str(), read.total, read.items[0].depends_on.clone(), read.items[0].muted), ("p1", 24, vec!["i0".to_owned()], true)),
+            MessageContent::Plan(read) => assert_eq!(
+                (read.key.as_str(), read.total, read.items[0].depends_on.clone(), read.items[0].muted),
+                ("p1", 24, vec!["i0".to_owned()], true)
+            ),
             other => panic!("{other:?}"),
         }
     }

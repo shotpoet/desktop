@@ -13,7 +13,7 @@ pub fn view(store: &Entity<AppStore>, p: Palette, cx: &App) -> AnyElement {
     let count = |key: &str, count: i64, credits: i64| t_with(key, &[("count", count.to_string()), ("credits", group(credits))]);
 
     let body = match &state {
-        Load::Failed(_) => div().mt(px(12.)).t_caption().text_color(p.tertiary).child(t("agent.credits.loadFailed")).into_any_element(),
+        Load::Failed => div().mt(px(12.)).t_caption().text_color(p.tertiary).child(t("agent.credits.loadFailed")).into_any_element(),
         Load::Ready(summary) => {
             let mut rows: Vec<(String, String)> = vec![
                 (t("agent.credits.available"), group(summary.balance)),
@@ -21,13 +21,22 @@ pub fn view(store: &Entity<AppStore>, p: Palette, cx: &App) -> AnyElement {
                 (t("agent.credits.assetImages"), count("agent.credits.images", summary.asset_images.count, summary.asset_images.credits)),
             ];
             if summary.storyboards.count > 0 {
-                rows.push((t("agent.credits.storyboards"), count("agent.credits.images", summary.storyboards.count, summary.storyboards.credits)));
+                rows.push((
+                    t("agent.credits.storyboards"),
+                    count("agent.credits.images", summary.storyboards.count, summary.storyboards.credits),
+                ));
             }
             rows.push((t("agent.credits.videos"), count("agent.credits.segments", summary.videos.count, summary.videos.credits)));
-            rows.push((t("agent.credits.regenerations"), count("agent.credits.times", summary.regenerations.count, summary.regenerations.credits)));
+            rows.push((
+                t("agent.credits.regenerations"),
+                count("agent.credits.times", summary.regenerations.count, summary.regenerations.credits),
+            ));
             if summary.local.count > 0 {
                 let key = if summary.local.partial { "agent.credits.localCostPartial" } else { "agent.credits.localCost" };
-                rows.push((t("agent.credits.local"), t_with(key, &[("count", summary.local.count.to_string()), ("cost", crate::ui::number::usd(summary.local.cost))])));
+                rows.push((
+                    t("agent.credits.local"),
+                    t_with(key, &[("count", summary.local.count.to_string()), ("cost", crate::ui::number::usd(summary.local.cost))]),
+                ));
             }
 
             div()
@@ -63,7 +72,16 @@ pub fn view(store: &Entity<AppStore>, p: Palette, cx: &App) -> AnyElement {
             .into_any_element(),
     };
 
-    div().w(px(300.)).p(px(16.)).rounded(px(16.)).bg(p.surface).shadow(p.popover()).text_color(p.primary).child(div().t_body_strong().child(t("agent.credits.title"))).child(body).into_any_element()
+    div()
+        .w(px(300.))
+        .p(px(16.))
+        .rounded(px(16.))
+        .bg(p.surface)
+        .shadow(p.popover())
+        .text_color(p.primary)
+        .child(div().t_body_strong().child(t("agent.credits.title")))
+        .child(body)
+        .into_any_element()
 }
 
 trait RowLine: Styled + Sized {

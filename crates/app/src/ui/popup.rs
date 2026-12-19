@@ -70,7 +70,14 @@ impl Place {
 /// 在触发元素的 `target` 旁显示 `child`，位置规则同 Base UI 的弹层：优先放在 `place.side`，放不下时换到对侧，
 /// 再放不下依次试右侧与左侧，都放不下取溢出最少的一侧；沿对齐方向的位置内缩到窗口边缘 16 以内。
 /// 窗口内其他位置按下时调用 `on_dismiss`
-pub fn popup(window: &mut Window, cx: &mut App, target: Bounds<Pixels>, place: Place, child: impl IntoElement, on_dismiss: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
+pub fn popup(
+    window: &mut Window,
+    cx: &mut App,
+    target: Bounds<Pixels>,
+    place: Place,
+    child: impl IntoElement,
+    on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
+) -> AnyElement {
     let size = window.viewport_size();
     // 弹层持有焦点：Esc 与键盘操作落在弹层上，不会传到下面的对话框
     let focus = window.use_keyed_state("popup-focus", cx, |window, cx| {
@@ -90,14 +97,29 @@ pub fn popup(window: &mut Window, cx: &mut App, target: Bounds<Pixels>, place: P
                 .w(size.width)
                 .h(size.height)
                 .occlude()
-                .on_mouse_down(MouseButton::Left, { let on_dismiss = on_dismiss.clone(); move |_, window, cx| on_dismiss(window, cx) })
+                .on_mouse_down(MouseButton::Left, {
+                    let on_dismiss = on_dismiss.clone();
+                    move |_, window, cx| on_dismiss(window, cx)
+                })
                 .on_key_down(move |event, window, cx| {
                     if event.keystroke.key == "escape" {
                         cx.stop_propagation();
                         esc(window, cx);
                     }
                 })
-                .child(Placed { child: Some(div().occlude().child(child).with_animation("popup-fade", Animation::new(Duration::from_millis(150)).with_easing(ease_out), |element, t| element.opacity(t)).into_any_element()), target, place }),
+                .child(Placed {
+                    child: Some(
+                        div()
+                            .occlude()
+                            .child(child)
+                            .with_animation("popup-fade", Animation::new(Duration::from_millis(150)).with_easing(ease_out), |element, t| {
+                                element.opacity(t)
+                            })
+                            .into_any_element(),
+                    ),
+                    target,
+                    place,
+                }),
         ),
     )
     .with_priority(20)
@@ -154,7 +176,8 @@ impl Placed {
         let gap = px(self.place.gap);
         let (t, margin) = (self.target, px(MARGIN));
         // 换到左右两侧后沿上沿对齐
-        let end = self.place.align == Align::End && !(side == Side::Right && !matches!(self.place.side, Side::Right) && self.place.cross_axis);
+        let end =
+            self.place.align == Align::End && !(side == Side::Right && !matches!(self.place.side, Side::Right) && self.place.cross_axis);
 
         match (side, left) {
             (Side::Below, _) | (Side::Above, _) => {
@@ -198,14 +221,28 @@ impl Element for Placed {
         None
     }
 
-    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, LayoutId) {
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, LayoutId) {
         let child = self.child.as_mut().expect("child").request_layout(window, cx);
         let style = Style { position: Position::Absolute, display: Display::Flex, ..Style::default() };
 
         (window.request_layout(style, [child], cx), child)
     }
 
-    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, child: &mut LayoutId, window: &mut Window, cx: &mut App) {
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        child: &mut LayoutId,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let content = window.layout_bounds(*child).size;
         let view = window.viewport_size();
 
@@ -220,7 +257,16 @@ impl Element for Placed {
         });
     }
 
-    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut LayoutId, _: &mut (), window: &mut Window, cx: &mut App) {
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut LayoutId,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         if let Some(child) = &mut self.child {
             child.paint(window, cx);
         }
@@ -235,18 +281,6 @@ impl CellMap {
     pub fn get(&self, key: &str) -> BoundsCell {
         self.0.borrow_mut().entry(key.to_owned()).or_default().clone()
     }
-}
-
-/// 弹层在触发元素旁的位置：右侧弹出时按窗口边缘内缩 16，其他方向放不下时换到对侧
-fn placed(anchor: Anchor, corner: Anchor, target: Bounds<Pixels>, offset: Point<Pixels>, place: Place, window_height: Pixels, child: impl IntoElement) -> Anchored {
-    if place.side == Side::Right {
-        let x = target.right() + offset.x;
-        let y = if place.align == Align::End { target.bottom().min(window_height - px(16.)) } else { target.top() };
-
-        return anchored().anchor(anchor).position(point(x, y)).snap_to_window_with_margin(px(16.)).child(child);
-    }
-
-    anchored().anchor(anchor).attach(target, corner).offset(offset).child(child)
 }
 
 #[cfg(test)]

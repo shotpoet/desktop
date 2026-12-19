@@ -79,9 +79,24 @@ impl Kind {
     /// 生成中按进度 0-25、25-50、50-75、75-100 依次显示的阶段文案
     pub fn phases(self) -> [&'static str; 4] {
         match self {
-            Kind::Character => ["agent.assets.phase.character.silhouette", "agent.assets.phase.character.face", "agent.assets.phase.character.costume", "agent.assets.phase.character.soul"],
-            Kind::Scene => ["agent.assets.phase.scene.horizon", "agent.assets.phase.scene.walls", "agent.assets.phase.scene.light", "agent.assets.phase.scene.dust"],
-            Kind::Prop => ["agent.assets.phase.prop.dark", "agent.assets.phase.prop.shape", "agent.assets.phase.prop.wear", "agent.assets.phase.prop.polish"],
+            Kind::Character => [
+                "agent.assets.phase.character.silhouette",
+                "agent.assets.phase.character.face",
+                "agent.assets.phase.character.costume",
+                "agent.assets.phase.character.soul",
+            ],
+            Kind::Scene => [
+                "agent.assets.phase.scene.horizon",
+                "agent.assets.phase.scene.walls",
+                "agent.assets.phase.scene.light",
+                "agent.assets.phase.scene.dust",
+            ],
+            Kind::Prop => [
+                "agent.assets.phase.prop.dark",
+                "agent.assets.phase.prop.shape",
+                "agent.assets.phase.prop.wear",
+                "agent.assets.phase.prop.polish",
+            ],
         }
     }
 }
@@ -119,7 +134,13 @@ pub fn alpha(color: Rgba, value: f32) -> Hsla {
 pub fn layer(window: &Window, priority: usize, child: impl IntoElement) -> impl IntoElement {
     let size = window.viewport_size();
 
-    deferred(anchored().position(point(px(0.), px(0.))).anchor(Anchor::TopLeft).child(div().w(size.width).h(size.height).relative().child(child))).with_priority(priority)
+    deferred(
+        anchored()
+            .position(point(px(0.), px(0.)))
+            .anchor(Anchor::TopLeft)
+            .child(div().w(size.width).h(size.height).relative().child(child)),
+    )
+    .with_priority(priority)
 }
 
 /// 36 的圆形图标按钮：图标 20，悬停与展开时 `alpha1` 底
@@ -145,7 +166,20 @@ pub fn popup(p: Palette) -> Div {
 
 /// 菜单项：高 36、圆角 12、左右内边距 8
 pub fn menu_item(id: impl Into<ElementId>, p: Palette) -> Stateful<Div> {
-    div().id(id).h(px(36.)).w_full().flex_none().h_flex().items_center().gap(px(8.)).px(px(8.)).rounded(px(12.)).t_body().text_color(p.primary).cursor_pointer().hover(|item| item.bg(p.surface_hover))
+    div()
+        .id(id)
+        .h(px(36.))
+        .w_full()
+        .flex_none()
+        .h_flex()
+        .items_center()
+        .gap(px(8.))
+        .px(px(8.))
+        .rounded(px(12.))
+        .t_body()
+        .text_color(p.primary)
+        .cursor_pointer()
+        .hover(|item| item.bg(p.surface_hover))
 }
 
 /// 菜单分隔线
@@ -154,7 +188,11 @@ pub fn separator(p: Palette) -> Div {
 }
 
 /// 输入框与发送按钮：圆角 20、`surface` 底、弹层阴影
-pub fn composer(p: Palette, input: &Entity<gpui_kit::component::input::InputState>, on_send: impl Fn(&mut Window, &mut App) + 'static) -> Div {
+pub fn composer(
+    p: Palette,
+    input: &Entity<gpui_kit::component::input::InputState>,
+    on_send: impl Fn(&mut Window, &mut App) + 'static,
+) -> Div {
     div()
         .v_flex()
         .gap(px(8.))
@@ -164,18 +202,66 @@ pub fn composer(p: Palette, input: &Entity<gpui_kit::component::input::InputStat
         .shadow(p.popover())
         .occlude()
         .child(gpui_kit::component::input::Input::new(input).appearance(false).bordered(false).focus_bordered(false))
-        .child(div().h_flex().justify_end().child(div().id("composer-send").size(px(36.)).flex().items_center().justify_center().rounded_full().bg(p.primary).cursor_pointer().child(icon("arrow-up", 20, p.inverse)).on_click(move |_, window, cx| on_send(window, cx))))
+        .child(
+            div().h_flex().justify_end().child(
+                div()
+                    .id("composer-send")
+                    .size(px(36.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(p.primary)
+                    .cursor_pointer()
+                    .child(icon("arrow-up", 20, p.inverse))
+                    .on_click(move |_, window, cx| on_send(window, cx)),
+            ),
+        )
 }
 
 /// 确认框：宽 420，居中，遮罩 `overlay-image`；点击遮罩关闭
-pub fn confirm(p: Palette, title: String, text: String, ok: String, danger: bool, on_ok: impl Fn(&mut App) + 'static, on_close: impl Fn(&mut App) + Clone + 'static) -> AnyElement {
+pub fn confirm(
+    p: Palette,
+    title: String,
+    text: String,
+    ok: String,
+    danger: bool,
+    on_ok: impl Fn(&mut App) + 'static,
+    on_close: impl Fn(&mut App) + Clone + 'static,
+) -> AnyElement {
     let close = on_close.clone();
-    let outline = div().id("confirm-cancel").h(px(36.)).px_4().flex().items_center().rounded_full().border_1().border_color(p.border).t_body_strong().text_color(p.primary).cursor_pointer().hover(|hover| hover.border_color(p.border_strong)).child(crate::i18n::t("common.cancel")).on_click({
-        let close = on_close.clone();
+    let outline = div()
+        .id("confirm-cancel")
+        .h(px(36.))
+        .px_4()
+        .flex()
+        .items_center()
+        .rounded_full()
+        .border_1()
+        .border_color(p.border)
+        .t_body_strong()
+        .text_color(p.primary)
+        .cursor_pointer()
+        .hover(|hover| hover.border_color(p.border_strong))
+        .child(crate::i18n::t("common.cancel"))
+        .on_click({
+            let close = on_close.clone();
 
-        move |_, _, cx| close(cx)
-    });
-    let accept = div().id("confirm-ok").h(px(36.)).px_4().flex().items_center().rounded_full().bg(if danger { p.warning } else { p.primary }).t_body_strong().text_color(if danger { p.on_image } else { p.inverse }).cursor_pointer().child(ok).on_click(move |_, _, cx| on_ok(cx));
+            move |_, _, cx| close(cx)
+        });
+    let accept = div()
+        .id("confirm-ok")
+        .h(px(36.))
+        .px_4()
+        .flex()
+        .items_center()
+        .rounded_full()
+        .bg(if danger { p.warning } else { p.primary })
+        .t_body_strong()
+        .text_color(if danger { p.on_image } else { p.inverse })
+        .cursor_pointer()
+        .child(ok)
+        .on_click(move |_, _, cx| on_ok(cx));
 
     div()
         .absolute()
@@ -185,8 +271,31 @@ pub fn confirm(p: Palette, title: String, text: String, ok: String, danger: bool
         .flex()
         .items_center()
         .justify_center()
-        .child(div().id("confirm-backdrop").absolute().top_0().left_0().size_full().bg(p.overlay_image).occlude().on_click(move |_, _, cx| close(cx)))
-        .child(div().relative().w(px(420.)).v_flex().p(px(32.)).rounded(px(20.)).bg(p.surface).shadow(p.dialog()).occlude().child(div().t_title().text_color(p.primary).child(title)).child(div().mt(px(12.)).t_body().text_color(p.secondary).child(text)).child(div().mt(px(32.)).h_flex().justify_end().gap(px(8.)).child(outline).child(accept)))
+        .child(
+            div()
+                .id("confirm-backdrop")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .bg(p.overlay_image)
+                .occlude()
+                .on_click(move |_, _, cx| close(cx)),
+        )
+        .child(
+            div()
+                .relative()
+                .w(px(420.))
+                .v_flex()
+                .p(px(32.))
+                .rounded(px(20.))
+                .bg(p.surface)
+                .shadow(p.dialog())
+                .occlude()
+                .child(div().t_title().text_color(p.primary).child(title))
+                .child(div().mt(px(12.)).t_body().text_color(p.secondary).child(text))
+                .child(div().mt(px(32.)).h_flex().justify_end().gap(px(8.)).child(outline).child(accept)),
+        )
         .into_any_element()
 }
 

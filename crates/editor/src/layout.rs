@@ -88,12 +88,14 @@ pub fn layout_timeline<'a>(timeline: &Timeline, resolve: impl Fn(&Item) -> Optio
     let mut layout = Layout::default();
 
     for (track_index, track) in timeline.tracks.iter().enumerate() {
-        let lengths: Vec<f64> = track.items.iter().map(|item| item_length(item, if item.has_source() { resolve(item) } else { None })).collect();
+        let lengths: Vec<f64> =
+            track.items.iter().map(|item| item_length(item, if item.has_source() { resolve(item) } else { None })).collect();
         let mut cursor = 0.0;
 
         for (index, item) in track.items.iter().enumerate() {
             let length = lengths[index];
-            let overlap = if track.is_main() && index + 1 < track.items.len() { transition_length(item, length, lengths[index + 1]) } else { 0.0 };
+            let overlap =
+                if track.is_main() && index + 1 < track.items.len() { transition_length(item, length, lengths[index + 1]) } else { 0.0 };
             let start = if track.is_main() { cursor } else { item.start.unwrap_or(0.0) };
 
             layout.placements.insert(item.key.clone(), Placement { start, length, track: track_index, index, overlap });
@@ -170,7 +172,13 @@ mod tests {
     use crate::model::{Keyframes, TransitionKind};
 
     fn clip(key: &str, out: f64, transition: Option<f64>) -> Item {
-        Item { key: key.into(), upload: Some(format!("{key}.mp4")), source_out: Some(out), transition: transition.map(|duration| Transition { kind: TransitionKind::Fade, duration }), ..Default::default() }
+        Item {
+            key: key.into(),
+            upload: Some(format!("{key}.mp4")),
+            source_out: Some(out),
+            transition: transition.map(|duration| Transition { kind: TransitionKind::Fade, duration }),
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -187,7 +195,10 @@ mod tests {
         assert_eq!(timeline, again);
         assert!(timeline.tracks[2].items.is_empty());
 
-        let sources = HashMap::from([("a".to_owned(), SourceInfo { kind: SourceKind::Video, src: "a".into(), duration: 10.0, width: 1920, height: 1080 }), ("b".to_owned(), SourceInfo { kind: SourceKind::Video, src: "b".into(), duration: 8.0, width: 1920, height: 1080 })]);
+        let sources = HashMap::from([
+            ("a".to_owned(), SourceInfo { kind: SourceKind::Video, src: "a".into(), duration: 10.0, width: 1920, height: 1080 }),
+            ("b".to_owned(), SourceInfo { kind: SourceKind::Video, src: "b".into(), duration: 8.0, width: 1920, height: 1080 }),
+        ]);
         let layout = layout_timeline(&timeline, |item| sources.get(&item.key));
 
         // a：区间 1–5，长 4；b：区间 0–4、2 倍速，长 2；转场取 min(1, 4/2, 2/2) = 1
@@ -201,7 +212,16 @@ mod tests {
 
     #[test]
     fn keyframes_and_volume() {
-        let item = Item { key: "k".into(), keyframes: Some(Keyframes::from([("opacity".into(), vec![Keyframe { t: 0.0, v: 0.0, ease: None }, Keyframe { t: 2.0, v: 1.0, ease: None }])])), fade_in: Some(1.0), fade_out: Some(1.0), ..clip("k", 4.0, None) };
+        let item = Item {
+            key: "k".into(),
+            keyframes: Some(Keyframes::from([(
+                "opacity".into(),
+                vec![Keyframe { t: 0.0, v: 0.0, ease: None }, Keyframe { t: 2.0, v: 1.0, ease: None }],
+            )])),
+            fade_in: Some(1.0),
+            fade_out: Some(1.0),
+            ..clip("k", 4.0, None)
+        };
 
         assert_eq!(transform_at(&item, 1.0).1, 0.5);
         assert_eq!(transform_at(&item, 5.0).1, 1.0);

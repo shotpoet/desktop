@@ -58,7 +58,20 @@ pub const TEXT_MAX_CHARS: usize = 500;
 pub const TEXT_COLORS: [&str; 7] = ["#ffffff", "#000000", "#ffd60a", "#ff453a", "#30d158", "#0a84ff", "#bf5af2"];
 
 pub fn default_text_style() -> TextStyle {
-    TextStyle { font: "sans".into(), size: 0.045, weight: 700, italic: None, color: "#ffffff".into(), stroke: Some(0.1), stroke_color: Some("#000000".into()), shadow: Some(true), background: None, align: "center".into(), line_height: 1.25, width: 0.86 }
+    TextStyle {
+        font: "sans".into(),
+        size: 0.045,
+        weight: 700,
+        italic: None,
+        color: "#ffffff".into(),
+        stroke: Some(0.1),
+        stroke_color: Some("#000000".into()),
+        shadow: Some(true),
+        background: None,
+        align: "center".into(),
+        line_height: 1.25,
+        width: 0.86,
+    }
 }
 
 /// 字幕的样式：白字黑边
@@ -110,11 +123,39 @@ pub fn text_presets() -> Vec<TextPreset> {
     let at = |y: f64| Transform { y, ..Transform::IDENTITY };
 
     vec![
-        TextPreset { key: TextPresetKey::Title, style: TextStyle { size: 0.075, stroke: Some(0.06), ..base.clone() }, transform: at(-0.26), animation: animation("rise", "fade", 0.5) },
-        TextPreset { key: TextPresetKey::Subtitle, style: TextStyle { size: 0.05, weight: 400, stroke: Some(0.06), ..base.clone() }, transform: at(-0.16), animation: animation("fade", "fade", 0.4) },
-        TextPreset { key: TextPresetKey::Body, style: TextStyle { size: 0.038, weight: 400, stroke: Some(0.0), align: "left".into(), width: 0.8, ..base.clone() }, transform: at(0.0), animation: None },
+        TextPreset {
+            key: TextPresetKey::Title,
+            style: TextStyle { size: 0.075, stroke: Some(0.06), ..base.clone() },
+            transform: at(-0.26),
+            animation: animation("rise", "fade", 0.5),
+        },
+        TextPreset {
+            key: TextPresetKey::Subtitle,
+            style: TextStyle { size: 0.05, weight: 400, stroke: Some(0.06), ..base.clone() },
+            transform: at(-0.16),
+            animation: animation("fade", "fade", 0.4),
+        },
+        TextPreset {
+            key: TextPresetKey::Body,
+            style: TextStyle { size: 0.038, weight: 400, stroke: Some(0.0), align: "left".into(), width: 0.8, ..base.clone() },
+            transform: at(0.0),
+            animation: None,
+        },
         TextPreset { key: TextPresetKey::Caption, style: subtitle_style(), transform: subtitle_transform(), animation: None },
-        TextPreset { key: TextPresetKey::Label, style: TextStyle { size: 0.036, color: "#111111".into(), stroke: Some(0.0), shadow: Some(false), background: Some("#ffffff".into()), width: 0.7, ..base }, transform: at(0.22), animation: animation("pop", "fade", 0.35) },
+        TextPreset {
+            key: TextPresetKey::Label,
+            style: TextStyle {
+                size: 0.036,
+                color: "#111111".into(),
+                stroke: Some(0.0),
+                shadow: Some(false),
+                background: Some("#ffffff".into()),
+                width: 0.7,
+                ..base
+            },
+            transform: at(0.22),
+            animation: animation("pop", "fade", 0.35),
+        },
     ]
 }
 
@@ -126,7 +167,17 @@ pub fn text_preset(key: TextPresetKey) -> TextPreset {
 pub fn text_item(preset: TextPresetKey, start: f64) -> Item {
     let found = text_preset(preset);
 
-    Item { key: new_key(), text: Some(String::new()), style: Some(found.style), transform: Some(found.transform), animation: found.animation, duration: Some(3.0), start: Some(start), subtitle: (preset == TextPresetKey::Caption).then_some(true), ..Default::default() }
+    Item {
+        key: new_key(),
+        text: Some(String::new()),
+        style: Some(found.style),
+        transform: Some(found.transform),
+        animation: found.animation,
+        duration: Some(3.0),
+        start: Some(start),
+        subtitle: (preset == TextPresetKey::Caption).then_some(true),
+        ..Default::default()
+    }
 }
 
 /// 片段的文字样式
@@ -232,14 +283,16 @@ mod tests {
 
     #[test]
     fn motion_at_edges() {
-        let item = Item { animation: Some(TextAnimation { enter: "fade".into(), out: "typewriter".into(), duration: 1.0 }), ..Default::default() };
+        let item =
+            Item { animation: Some(TextAnimation { enter: "fade".into(), out: "typewriter".into(), duration: 1.0 }), ..Default::default() };
 
         // 入场进行到一半，出场的 typewriter 按渐隐处理
         assert_eq!(text_motion(&item, 0.5, 10.0).opacity, 0.5);
         assert_eq!(text_motion(&item, 5.0, 10.0).opacity, 1.0);
         assert_eq!(text_motion(&item, 9.5, 10.0).opacity, 0.5);
 
-        let typed = Item { animation: Some(TextAnimation { enter: "typewriter".into(), out: "none".into(), duration: 1.0 }), ..Default::default() };
+        let typed =
+            Item { animation: Some(TextAnimation { enter: "typewriter".into(), out: "none".into(), duration: 1.0 }), ..Default::default() };
 
         assert_eq!(text_motion(&typed, 0.25, 10.0).reveal, 0.25);
         assert_eq!(text_motion(&Item::default(), 1.0, 5.0), TextMotion { opacity: 1.0, dy: 0.0, scale: 1.0, reveal: 1.0 });

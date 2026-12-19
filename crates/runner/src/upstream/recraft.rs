@@ -8,7 +8,8 @@ impl Channel {
     /// 按 Recraft 的接口生成一张图片：有参考图时第一张以图生图提交，与云端的适配一致
     pub(crate) async fn recraft_image(&self, _ctx: &Ctx, request: &ImageRequest) -> Result<ImageResult> {
         let mut path = "/images/generations";
-        let mut payload = json!({"model": self.model, "prompt": request.prompt, "n": 1, "size": request.ratio, "response_format": "b64_json"});
+        let mut payload =
+            json!({"model": self.model, "prompt": request.prompt, "n": 1, "size": request.ratio, "response_format": "b64_json"});
 
         if let Some(reference) = request.references.first() {
             path = "/images/imageToImage";
@@ -28,7 +29,14 @@ mod tests {
     use crate::upstream::testing::{Reply, serve};
 
     fn channel(base: &str) -> Channel {
-        Channel { provider: "recraft".into(), kind: "image".into(), base_url: base.into(), api_key: "key".into(), model: "recraftv3".into(), ..Default::default() }
+        Channel {
+            provider: "recraft".into(),
+            kind: "image".into(),
+            base_url: base.into(),
+            api_key: "key".into(),
+            model: "recraftv3".into(),
+            ..Default::default()
+        }
     }
 
     #[tokio::test]
@@ -48,7 +56,12 @@ mod tests {
     #[tokio::test]
     async fn image_to_image_uses_the_first_reference() {
         let mock = serve(|_| Reply::json(200, json!({"data": [{"b64_json": "aGVsbG8="}]}))).await;
-        let request = ImageRequest { prompt: "p".into(), ratio: "1:1".into(), references: vec![b"\x89PNG\r\n\x1a\n".to_vec(), b"x".to_vec()], ..Default::default() };
+        let request = ImageRequest {
+            prompt: "p".into(),
+            ratio: "1:1".into(),
+            references: vec![b"\x89PNG\r\n\x1a\n".to_vec(), b"x".to_vec()],
+            ..Default::default()
+        };
 
         channel(&mock.base).recraft_image(&Ctx::default(), &request).await.unwrap();
         let recorded = &mock.requests()[0];

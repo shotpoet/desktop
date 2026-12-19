@@ -178,7 +178,11 @@ fn comfy_size(request: &VideoRequest) -> (i64, i64) {
 
     let mut ratio = ratio_value(&request.image.ratio);
 
-    if ratio <= 0.0 && let Some(first) = request.image.references.first() && let Some((width, height)) = image_size(first) && height > 0 {
+    if ratio <= 0.0
+        && let Some(first) = request.image.references.first()
+        && let Some((width, height)) = image_size(first)
+        && height > 0
+    {
         ratio = f64::from(width) / f64::from(height);
     }
 
@@ -209,7 +213,10 @@ fn comfy_fps(workflow: &Map<String, Value>) -> i64 {
         let Some(inputs) = node.get("inputs") else { continue };
 
         for name in ["fps", "frame_rate"] {
-            if let Some(Value::Number(number)) = inputs.get(name) && let Some(value) = number.as_f64() && value >= 1.0 {
+            if let Some(Value::Number(number)) = inputs.get(name)
+                && let Some(value) = number.as_f64()
+                && value >= 1.0
+            {
                 return value.round() as i64;
             }
         }
@@ -224,7 +231,9 @@ fn fill_comfy(value: &mut Value, values: &Map<String, Value>) {
         Value::Object(map) => map.values_mut().for_each(|item| fill_comfy(item, values)),
         Value::Array(items) => items.iter_mut().for_each(|item| fill_comfy(item, values)),
         Value::String(text) => {
-            if let Some(found) = PLACEHOLDER.captures(text) && found[0] == **text {
+            if let Some(found) = PLACEHOLDER.captures(text)
+                && found[0] == **text
+            {
                 *value = values.get(&found[1]).cloned().unwrap_or(Value::Null);
                 return;
             }
@@ -336,11 +345,18 @@ fn comfy_output(entry: &History) -> Result<String> {
 
     for outputs in entry.outputs.values() {
         for field in ["images", "gifs", "videos"] {
-            let Some(files) = outputs.get(field).and_then(|value| serde_json::from_value::<Vec<File>>(value.clone()).ok()) else { continue };
+            let Some(files) = outputs.get(field).and_then(|value| serde_json::from_value::<Vec<File>>(value.clone()).ok()) else {
+                continue;
+            };
 
             for file in files {
                 if file.filename.to_lowercase().ends_with(".mp4") {
-                    return Ok(format!("/view?filename={}&subfolder={}&type={}", escape(&file.filename), escape(&file.subfolder), escape(&file.kind)));
+                    return Ok(format!(
+                        "/view?filename={}&subfolder={}&type={}",
+                        escape(&file.filename),
+                        escape(&file.subfolder),
+                        escape(&file.kind)
+                    ));
                 }
             }
         }
@@ -352,10 +368,17 @@ fn comfy_output(entry: &History) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::upstream::{ApiError, ImageRequest, testing::{Reply, fast_waits, serve}};
+    use crate::upstream::{
+        ApiError, ImageRequest,
+        testing::{Reply, fast_waits, serve},
+    };
 
     fn video(resolution: &str, ratio: &str) -> VideoRequest {
-        VideoRequest { image: ImageRequest { prompt: "a cat".into(), resolution: resolution.into(), ratio: ratio.into(), ..Default::default() }, duration: 5, ..Default::default() }
+        VideoRequest {
+            image: ImageRequest { prompt: "a cat".into(), resolution: resolution.into(), ratio: ratio.into(), ..Default::default() },
+            duration: 5,
+            ..Default::default()
+        }
     }
 
     fn channel(base: &str, workflow: &str) -> Channel {
@@ -405,7 +428,10 @@ mod tests {
 
         fill_comfy(&mut workflow, values);
 
-        assert_eq!(workflow, json!({"1": {"inputs": {"text": "a cat", "frames": 81, "label": "s=7 a cat", "list": [1280, "x.png"], "keep": 3, "other": "{{unknown}}"}}}));
+        assert_eq!(
+            workflow,
+            json!({"1": {"inputs": {"text": "a cat", "frames": 81, "label": "s=7 a cat", "list": [1280, "x.png"], "keep": 3, "other": "{{unknown}}"}}})
+        );
     }
 
     #[test]
@@ -417,7 +443,8 @@ mod tests {
                 "10": {"images": [{"filename": "a.png"}]},
                 "3": {"images": [{"filename": "a b.png"}], "videos": [{"filename": "My Clip.MP4", "subfolder": "v/1", "type": "output"}]}
             }
-        })).unwrap();
+        }))
+        .unwrap();
 
         // 节点标识按字符串排序：`10` 在 `3` 与 `9` 之前，但没有 MP4
         assert_eq!(comfy_output(&entry).unwrap(), "/view?filename=My+Clip.MP4&subfolder=v%2F1&type=output");
@@ -431,7 +458,8 @@ mod tests {
         let entry: History = serde_json::from_value(json!({"status": {"status_str": "error", "messages": [
             ["execution_start", {}],
             ["execution_error", {"node_type": "KSampler", "exception_message": " out of memory \n"}]
-        ]}})).unwrap();
+        ]}}))
+        .unwrap();
         assert_eq!(comfy_failure(&entry), "KSampler: out of memory");
 
         let entry: History = serde_json::from_value(json!({"status": {"messages": [["execution_interrupted", {}]]}})).unwrap();
@@ -442,7 +470,12 @@ mod tests {
     #[test]
     fn node_errors_extend_the_reason() {
         let body = br#"{"error":{"message":"Prompt outputs failed validation"},"node_errors":{"4":{"class_type":"LoadImage","errors":[{"message":"Invalid image file","details":"x.png"}]}}}"#;
-        let error = Error::Api(ApiError { status_code: 400, reason: "Prompt outputs failed validation".into(), body: body.to_vec(), ..Default::default() });
+        let error = Error::Api(ApiError {
+            status_code: 400,
+            reason: "Prompt outputs failed validation".into(),
+            body: body.to_vec(),
+            ..Default::default()
+        });
 
         assert_eq!(comfy_node_errors(error).api().unwrap().reason, "Prompt outputs failed validation; LoadImage: Invalid image file x.png");
         assert_eq!(comfy_node_errors(Error::msg("x")).to_string(), "x");

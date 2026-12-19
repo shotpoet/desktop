@@ -1,16 +1,19 @@
 //! 对话框：`modal` 是居中的弹窗外壳（遮罩淡出内容、点击遮罩关闭），`confirm` 是确认框（宽 420）
 
-use std::rc::Rc;
-
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::*;
 
 use crate::i18n::t;
 use crate::theme::{ThemeExt, Typography};
-use crate::ui::button;
+use crate::ui::{WindowCallback, button};
 
 /// 在窗口中居中显示 `panel`，窗口较小时四周各留 16；点击遮罩时调用 `on_dismiss`
-pub fn modal(window: &Window, p: crate::theme::Palette, panel: impl IntoElement, on_dismiss: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
+pub fn modal(
+    window: &Window,
+    p: crate::theme::Palette,
+    panel: impl IntoElement,
+    on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
+) -> AnyElement {
     let size = window.viewport_size();
 
     deferred(
@@ -26,7 +29,11 @@ pub fn modal(window: &Window, p: crate::theme::Palette, panel: impl IntoElement,
                 .occlude()
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| on_dismiss(window, cx))
                 .child(div().id("modal-panel").occlude().child(panel))
-                .with_animation("modal-fade", Animation::new(std::time::Duration::from_millis(150)).with_easing(crate::ui::motion::ease_out), |element, t| element.opacity(t)),
+                .with_animation(
+                    "modal-fade",
+                    Animation::new(std::time::Duration::from_millis(150)).with_easing(crate::ui::motion::ease_out),
+                    |element, t| element.opacity(t),
+                ),
         ),
     )
     .with_priority(10)
@@ -38,7 +45,7 @@ pub struct Confirm {
     pub text: SharedString,
     pub ok: SharedString,
     pub danger: bool,
-    pub on_ok: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub on_ok: WindowCallback,
 }
 
 pub struct Confirms {
@@ -85,7 +92,8 @@ impl Render for Confirms {
             on_ok(window, cx);
             cx.notify();
         });
-        let ok_button = if request.danger { button::danger("confirm-ok", request.ok.clone()) } else { button::dark("confirm-ok", request.ok.clone()) };
+        let ok_button =
+            if request.danger { button::danger("confirm-ok", request.ok.clone()) } else { button::dark("confirm-ok", request.ok.clone()) };
         let panel = div()
             .w(px(420f32.min(width - 32.)))
             .p(px(32.))
@@ -95,7 +103,15 @@ impl Render for Confirms {
             .text_color(p.primary)
             .child(div().t_title().child(request.title.clone()))
             .child(div().mt(px(12.)).t_body().text_color(p.secondary).child(request.text.clone()))
-            .child(div().mt(px(32.)).h_flex().justify_end().gap(px(8.)).child(button::outline("confirm-cancel", t("common.cancel")).on_click(close)).child(ok_button.on_click(ok)));
+            .child(
+                div()
+                    .mt(px(32.))
+                    .h_flex()
+                    .justify_end()
+                    .gap(px(8.))
+                    .child(button::outline("confirm-cancel", t("common.cancel")).on_click(close))
+                    .child(ok_button.on_click(ok)),
+            );
         let view = cx.entity().downgrade();
 
         modal(window, p, panel, move |_, cx| {
@@ -109,7 +125,15 @@ impl Render for Confirms {
 }
 
 /// 触发按钮下方的确认弹层内容：宽 288，标题、说明与取消、确认两个按钮；确认按钮为危险色，进行中时淡化
-pub fn popover_confirm(p: crate::theme::Palette, title: impl Into<SharedString>, text: impl Into<SharedString>, ok: impl Into<SharedString>, pending: bool, on_cancel: impl Fn(&mut Window, &mut App) + 'static, on_ok: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
+pub fn popover_confirm(
+    p: crate::theme::Palette,
+    title: impl Into<SharedString>,
+    text: impl Into<SharedString>,
+    ok: impl Into<SharedString>,
+    pending: bool,
+    on_cancel: impl Fn(&mut Window, &mut App) + 'static,
+    on_ok: impl Fn(&mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     div()
         .w(px(288.))
         .p(px(16.))

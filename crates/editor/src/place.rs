@@ -16,7 +16,18 @@ pub const DEFAULT_SECONDS: f64 = 3.0;
 pub const DEFAULT_TRANSITION: f64 = 0.5;
 
 fn new_track(kind: TrackKind, subtitles: bool, items: Vec<Item>) -> Track {
-    Track { key: new_key(), kind, main: None, muted: None, hidden: None, locked: None, subtitles: subtitles.then_some(true), intro: None, outro: None, items }
+    Track {
+        key: new_key(),
+        kind,
+        main: None,
+        muted: None,
+        hidden: None,
+        locked: None,
+        subtitles: subtitles.then_some(true),
+        intro: None,
+        outro: None,
+        items,
+    }
 }
 
 /// 同类非主轨里在 `[start, end)` 没有片段的一条，没有时为 `None`；`subtitles` 区分字幕轨与普通文字轨
@@ -26,7 +37,9 @@ pub fn free_track(tracks: &[Track], kind: TrackKind, start: f64, end: f64, layou
             && !track.locked.unwrap_or(false)
             && track.kind == kind
             && track.subtitles.unwrap_or(false) == subtitles
-            && track.items.iter().all(|item| layout.placements.get(&item.key).is_none_or(|place| place.start + place.length <= start + 1e-3 || place.start >= end - 1e-3))
+            && track.items.iter().all(|item| {
+                layout.placements.get(&item.key).is_none_or(|place| place.start + place.length <= start + 1e-3 || place.start >= end - 1e-3)
+            })
     })
 }
 
@@ -89,8 +102,13 @@ pub fn insert_material(timeline: &Timeline, layout: &Layout, material: &Material
             }
             DropTrack::Existing(index) => {
                 let track = tracks.get_mut(index)?;
-                let item = if track.is_main() { Item { key: key.clone(), ..material.item.clone() } } else { Item { key: key.clone(), start: Some(target.start.unwrap_or(0.0)), transform: overlay, ..material.item.clone() } };
-                let position = if track.is_main() { target.index.unwrap_or(track.items.len()).min(track.items.len()) } else { track.items.len() };
+                let item = if track.is_main() {
+                    Item { key: key.clone(), ..material.item.clone() }
+                } else {
+                    Item { key: key.clone(), start: Some(target.start.unwrap_or(0.0)), transform: overlay, ..material.item.clone() }
+                };
+                let position =
+                    if track.is_main() { target.index.unwrap_or(track.items.len()).min(track.items.len()) } else { track.items.len() };
 
                 track.items.insert(position, item);
             }
@@ -121,7 +139,11 @@ pub fn add_text(timeline: &Timeline, layout: &Layout, preset: TextPresetKey, now
 pub fn detach_audio(timeline: &Timeline, layout: &Layout, key: &str) -> Option<Edited> {
     let (_, item) = find_item(timeline, key)?;
     let place = layout.placements.get(key)?;
-    let keyframes = item.keyframes.as_ref().and_then(|keyframes| keyframes.get("volume")).map(|frames| [("volume".to_owned(), frames.clone())].into_iter().collect());
+    let keyframes = item
+        .keyframes
+        .as_ref()
+        .and_then(|keyframes| keyframes.get("volume"))
+        .map(|frames| [("volume".to_owned(), frames.clone())].into_iter().collect());
     let audio = Item {
         key: new_key(),
         shot: item.shot.clone(),
@@ -204,7 +226,13 @@ pub fn join_at(timeline: &Timeline, layout: &Layout, selected: &[String], time: 
 }
 
 /// 设置主轨转场：片头与片尾记在主轨上、跟随第一段与最后一段；接缝处记在前一个片段上，`all` 时设到全部接缝，否则只设 `target`；`kind` 为空时取消；没有可设的位置时返回 `None`
-pub fn apply_transition(timeline: &Timeline, kind: Option<TransitionKind>, place: TransitionPlace, target: Option<&str>, all: bool) -> Option<Timeline> {
+pub fn apply_transition(
+    timeline: &Timeline,
+    kind: Option<TransitionKind>,
+    place: TransitionPlace,
+    target: Option<&str>,
+    all: bool,
+) -> Option<Timeline> {
     let mut next = timeline.clone();
     let main = next.tracks.iter_mut().find(|track| track.is_main())?;
 
@@ -274,7 +302,10 @@ mod tests {
     use crate::ops::empty_timeline;
 
     fn sources() -> HashMap<String, SourceInfo> {
-        ["a", "b", "o"].iter().map(|key| (key.to_string(), SourceInfo { kind: SourceKind::Video, src: String::new(), duration: 10.0, width: 0, height: 0 })).collect()
+        ["a", "b", "o"]
+            .iter()
+            .map(|key| (key.to_string(), SourceInfo { kind: SourceKind::Video, src: String::new(), duration: 10.0, width: 0, height: 0 }))
+            .collect()
     }
 
     fn clip(key: &str, out: f64) -> Item {
@@ -329,12 +360,22 @@ mod tests {
         let target = DropTarget { track: DropTrack::New, kind: TrackKind::Video, index: None, start: Some(2.0) };
         let dropped = insert_material(&timeline, &layout, &material, Some(&target), 0.0).unwrap();
 
-        assert_eq!((dropped.timeline.tracks[0].items[0].start, dropped.timeline.tracks[0].items[0].transform), (Some(2.0), Some(OVERLAY_TRANSFORM)));
+        assert_eq!(
+            (dropped.timeline.tracks[0].items[0].start, dropped.timeline.tracks[0].items[0].transform),
+            (Some(2.0), Some(OVERLAY_TRANSFORM))
+        );
 
         // 分离原声：原片段静音，音频轨上的片段起点相同，只带音量关键帧
         let mut with_keys = timeline.clone();
 
-        with_keys.tracks[0].items[0].keyframes = Some([("volume".to_owned(), vec![Keyframe { t: 0.0, v: 0.5, ease: None }]), ("x".to_owned(), vec![Keyframe { t: 0.0, v: 0.1, ease: None }])].into_iter().collect());
+        with_keys.tracks[0].items[0].keyframes = Some(
+            [
+                ("volume".to_owned(), vec![Keyframe { t: 0.0, v: 0.5, ease: None }]),
+                ("x".to_owned(), vec![Keyframe { t: 0.0, v: 0.1, ease: None }]),
+            ]
+            .into_iter()
+            .collect(),
+        );
 
         let detached = detach_audio(&with_keys, &layout, "a").unwrap();
 

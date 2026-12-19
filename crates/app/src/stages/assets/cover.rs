@@ -10,12 +10,9 @@ use shotpoet_core::agent::Asset;
 use super::kit::{Kind, alpha, cycle};
 use crate::i18n::{t, t_with};
 use crate::images::Thumb;
-use crate::store::{
-    AppStore,
-    assets::current_version,
-};
+use crate::store::{AppStore, assets::current_version};
 use crate::theme::{Palette, Typography};
-use crate::ui::icon;
+use crate::ui::{WindowCallback, icon};
 
 fn ease_in_out(x: f32) -> f32 {
     if x < 0.5 { 2.0 * x * x } else { 1.0 - (-2.0 * x + 2.0).powi(2) / 2.0 }
@@ -152,18 +149,25 @@ pub fn generating_cover(p: Palette, kind: Kind, progress: f32, opacity: f32, fad
                         .text_color(p.tertiary)
                         .text_center()
                         .child(div().opacity(fade.map_or(1.0, |(_, mix)| mix)).child(t(kind.phases()[phase])))
-                        .when_some(fade, |text, (from, mix)| text.child(div().absolute().top_0().left_0().w_full().opacity(1.0 - mix).child(t(kind.phases()[from])))),
+                        .when_some(fade, |text, (from, mix)| {
+                            text.child(div().absolute().top_0().left_0().w_full().opacity(1.0 - mix).child(t(kind.phases()[from])))
+                        }),
                 ),
         )
         .into_any_element()
 }
 
 /// 生成进度条：高 32 的胶囊，1px `accent` 描边；内缩 3 为 `accent` 渐变的填充，左端 20 的圆形取消按钮；百分比居中，被填充盖住的部分为白色
-pub fn progress_bar(p: Palette, width: f32, progress: f32, cancelling: bool, on_cancel: Option<Rc<dyn Fn(&mut Window, &mut App)>>) -> AnyElement {
+pub fn progress_bar(p: Palette, width: f32, progress: f32, cancelling: bool, on_cancel: Option<WindowCallback>) -> AnyElement {
     let value = progress.clamp(0.0, 100.0);
     let fill = (26.0f32).max((width - 6.0) * value / 100.0);
     let label = format!("{}%", value.floor() as i32);
-    let light = Rgba { r: p.accent.r + (1.0 - p.accent.r) * 0.4, g: p.accent.g + (1.0 - p.accent.g) * 0.4, b: p.accent.b + (1.0 - p.accent.b) * 0.4, a: 1.0 };
+    let light = Rgba {
+        r: p.accent.r + (1.0 - p.accent.r) * 0.4,
+        g: p.accent.g + (1.0 - p.accent.g) * 0.4,
+        b: p.accent.b + (1.0 - p.accent.b) * 0.4,
+        a: 1.0,
+    };
     let enabled = on_cancel.is_some() && !cancelling;
 
     div()
@@ -174,26 +178,37 @@ pub fn progress_bar(p: Palette, width: f32, progress: f32, cancelling: bool, on_
         .rounded_full()
         .border_1()
         .border_color(p.accent)
-        .child(div().absolute().top_0().left_0().size_full().flex().items_center().justify_center().t_body().text_color(p.accent).child(label.clone()))
-        .child(
-            div()
-                .absolute()
-                .top(px(2.))
-                .left(px(2.))
-                .h(px(26.))
-                .w(px(fill))
-                .rounded_full()
-                .bg(linear_gradient(90., linear_color_stop(light, 0.), linear_color_stop(p.accent, 1.))),
-        )
         .child(
             div()
                 .absolute()
                 .top_0()
-                .left(px(-1.))
-                .h(px(30.))
-                .w(px(fill + 3.0 + 1.0))
-                .overflow_hidden()
-                .child(div().w(px(width - 2.0)).ml(px(1.)).h_full().flex().items_center().justify_center().t_body().text_color(p.on_image).child(label)),
+                .left_0()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .t_body()
+                .text_color(p.accent)
+                .child(label.clone()),
+        )
+        .child(div().absolute().top(px(2.)).left(px(2.)).h(px(26.)).w(px(fill)).rounded_full().bg(linear_gradient(
+            90.,
+            linear_color_stop(light, 0.),
+            linear_color_stop(p.accent, 1.),
+        )))
+        .child(
+            div().absolute().top_0().left(px(-1.)).h(px(30.)).w(px(fill + 3.0 + 1.0)).overflow_hidden().child(
+                div()
+                    .w(px(width - 2.0))
+                    .ml(px(1.))
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .t_body()
+                    .text_color(p.on_image)
+                    .child(label),
+            ),
         )
         .child(
             div()
@@ -222,7 +237,19 @@ fn tag_width(text: &str) -> f32 {
 /// 资产出现的集：`background` 底、圆角 6、高 20 的小标签，间距 4；`wrap` 时换行排完，否则排成一行、放不下时末尾为 `…`
 pub fn episode_tags(p: Palette, numbers: &[i64], wrap: bool, width: f32) -> AnyElement {
     let labels: Vec<String> = numbers.iter().map(|number| t_with("agent.assets.episodeTag", &[("number", number.to_string())])).collect();
-    let tag = |text: String| div().h(px(20.)).flex_none().flex().items_center().px(px(4.)).rounded(px(6.)).bg(p.background).t_caption().text_color(p.tertiary).child(text);
+    let tag = |text: String| {
+        div()
+            .h(px(20.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .px(px(4.))
+            .rounded(px(6.))
+            .bg(p.background)
+            .t_caption()
+            .text_color(p.tertiary)
+            .child(text)
+    };
 
     if wrap {
         return div().h_flex().flex_wrap().gap_x(px(4.)).gap_y(px(6.)).children(labels.into_iter().map(tag)).into_any_element();
@@ -244,8 +271,20 @@ pub fn episode_tags(p: Palette, numbers: &[i64], wrap: bool, width: f32) -> AnyE
 
     let hidden = count < labels.len();
 
-    div().h(px(20.)).w_full().min_w_0().overflow_hidden().h_flex().gap(px(4.)).children(labels.into_iter().take(count).map(tag)).when(hidden, |row| row.child(tag("…".to_owned()))).into_any_element()
+    div()
+        .h(px(20.))
+        .w_full()
+        .min_w_0()
+        .overflow_hidden()
+        .h_flex()
+        .gap(px(4.))
+        .children(labels.into_iter().take(count).map(tag))
+        .when(hidden, |row| row.child(tag("…".to_owned())))
+        .into_any_element()
 }
+
+/// 带图片缓存键的回调
+pub type KeyCallback = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
 /// 版本图片所在框里要显示的内容
 pub struct ImageOptions {
@@ -253,11 +292,11 @@ pub struct ImageOptions {
     pub number: Option<i64>,
     pub contain: bool,
     /// 点击图片（查看原图）：参数为原图缓存键
-    pub on_open: Option<Rc<dyn Fn(&str, &mut Window, &mut App)>>,
+    pub on_open: Option<KeyCallback>,
     /// 本机文件缺失时可以重新指定位置
     pub relocatable: bool,
     /// 重新指定位置
-    pub on_relocate: Option<Rc<dyn Fn(&str, &mut Window, &mut App)>>,
+    pub on_relocate: Option<KeyCallback>,
     /// 生成中的版本是否在图片框里直接画占位
     pub cover_pending: bool,
     /// 缩略图的长边档位
@@ -271,7 +310,23 @@ impl Default for ImageOptions {
 }
 
 fn centered(p: Palette, name: &'static str, color: Rgba, text: String) -> Div {
-    div().absolute().top_0().left_0().size_full().v_flex().items_center().justify_center().gap(px(4.)).px(px(8.)).text_center().t_caption().text_color(color).child(icon(name, 20, color)).child(text).bg(p.surface_hover).opacity(1.0)
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .v_flex()
+        .items_center()
+        .justify_center()
+        .gap(px(4.))
+        .px(px(8.))
+        .text_center()
+        .t_caption()
+        .text_color(color)
+        .child(icon(name, 20, color))
+        .child(text)
+        .bg(p.surface_hover)
+        .opacity(1.0)
 }
 
 /// 资产某个版本的图片，铺满所在的框：没有版本时为类别图标，生成中为占位，失败为提示，文件已删除时为占位与 `文件已移除`
@@ -281,15 +336,43 @@ pub fn asset_image(store: &AppStore, p: Palette, asset: &Asset, options: &ImageO
         None => current_version(asset),
     };
     let Some(version) = version else {
-        return div().absolute().top_0().left_0().size_full().flex().items_center().justify_center().child(icon("image-sparkle", 20, p.tertiary)).into_any_element();
+        return div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(icon("image-sparkle", 20, p.tertiary))
+            .into_any_element();
     };
 
     if version.status == "pending" {
-        return if options.cover_pending { generating_cover(p, Kind::of(&asset.kind), store.version_progress(version), 1.0, None) } else { div().into_any_element() };
+        return if options.cover_pending {
+            generating_cover(p, Kind::of(&asset.kind), store.version_progress(version), 1.0, None)
+        } else {
+            div().into_any_element()
+        };
     }
 
     if version.status == "failed" {
-        return div().absolute().top_0().left_0().size_full().v_flex().items_center().justify_center().gap(px(4.)).px(px(8.)).text_center().t_caption().text_color(p.warning).child(icon("info", 20, p.warning)).child(t("agent.assets.failed")).into_any_element();
+        return div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .v_flex()
+            .items_center()
+            .justify_center()
+            .gap(px(4.))
+            .px(px(8.))
+            .text_center()
+            .t_caption()
+            .text_color(p.warning)
+            .child(icon("info", 20, p.warning))
+            .child(t("agent.assets.failed"))
+            .into_any_element();
     }
 
     let media = store.media(version);
@@ -332,7 +415,9 @@ pub fn asset_image(store: &AppStore, p: Palette, asset: &Asset, options: &ImageO
                         .opacity(if busy { 0.6 } else { 1.0 })
                         .when(!busy, |button| button.cursor_pointer().hover(|hover| hover.border_color(p.border_strong)))
                         .child(t("agent.local.relocate"))
-                        .when_some(options.on_relocate.clone(), |button, handler| button.on_click(move |_, window, cx| handler(&output, window, cx))),
+                        .when_some(options.on_relocate.clone(), |button, handler| {
+                            button.on_click(move |_, window, cx| handler(&output, window, cx))
+                        }),
                 )
             })
             .into_any_element();
@@ -350,7 +435,12 @@ pub fn asset_image(store: &AppStore, p: Palette, asset: &Asset, options: &ImageO
     let fit = if options.contain { ObjectFit::Contain } else { ObjectFit::Cover };
     let file = media.file_key().unwrap_or_default();
 
-    let base = div().absolute().top_0().left_0().size_full().when_some(image, |frame, image| frame.child(img(ImageSource::Image(image)).size_full().object_fit(fit)));
+    let base = div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .when_some(image, |frame, image| frame.child(img(ImageSource::Image(image)).size_full().object_fit(fit)));
 
     match options.on_open.clone() {
         Some(open) => base.id("asset-image").on_click(move |_, window, cx| open(&file, window, cx)).into_any_element(),

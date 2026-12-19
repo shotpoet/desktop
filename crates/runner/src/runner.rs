@@ -16,7 +16,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    localrun::{self, Files, Payload, PREVIEW_EDGE},
+    localrun::{self, Files, PREVIEW_EDGE, Payload},
     thumbnail,
     upstream::{self, Channel, Ctx, ImageRequest, MAX_VIDEO_SIZE, VideoRequest, credential_rejected},
 };
@@ -42,7 +42,8 @@ const MAX_REFERENCE: u64 = 50 << 20;
 const MAX_AUDIO: u64 = 15 << 20;
 
 /// 任务的渠道地址与保存凭证时不一致时回报的原因
-pub const CHANNEL_MOVED: &str = "This channel's provider or base URL differs from the one its API key was saved with; save the API key again";
+pub const CHANNEL_MOVED: &str =
+    "This channel's provider or base URL differs from the one its API key was saved with; save the API key again";
 
 /// 上游拒绝渠道凭证时回报的原因，后接上游给出的错误
 pub const CREDENTIAL_REJECTED: &str = "The upstream rejected this channel's API key; save the API key again: ";
@@ -227,7 +228,9 @@ impl Runner {
 
     /// 检查自带渠道的凭证：Atlas Cloud 查询一次账户余额；方舟与 OpenAI 兼容接口没有不产生费用的查询接口，由第一次生成时上游返回的错误提示凭证或模型问题
     pub async fn check(&self, params: ChannelParams) -> Result<CheckResult, String> {
-        let channel = Channel { provider: params.provider.clone(), base_url: params.base_url, api_key: params.api_key, ..Default::default() }.resolved();
+        let channel =
+            Channel { provider: params.provider.clone(), base_url: params.base_url, api_key: params.api_key, ..Default::default() }
+                .resolved();
 
         if channel.api_key.is_empty() {
             return Err("API key is required".to_owned());
@@ -235,7 +238,10 @@ impl Runner {
 
         match channel.provider.as_str() {
             "atlascloud" => {
-                let balance = tokio::time::timeout(CHECK_TIMEOUT, channel.balance()).await.map_err(|_| "context deadline exceeded".to_owned())?.map_err(|error| error.to_string())?;
+                let balance = tokio::time::timeout(CHECK_TIMEOUT, channel.balance())
+                    .await
+                    .map_err(|_| "context deadline exceeded".to_owned())?
+                    .map_err(|error| error.to_string())?;
 
                 Ok(CheckResult { balance: balance.available })
             }
@@ -254,7 +260,10 @@ impl Runner {
         roots: Vec<PathBuf>,
         events: Option<UnboundedSender<Event>>,
     ) -> Result<ExecuteResult, ExecuteError> {
-        let failed = |error: &str| ExecuteResult { result: localrun::Result { error: error.to_owned(), ..Default::default() }, ..Default::default() };
+        let failed = |error: &str| ExecuteResult {
+            result: localrun::Result { error: error.to_owned(), ..Default::default() },
+            ..Default::default()
+        };
 
         let saved = match store.read(&task.payload.channel.key) {
             Ok(Some(saved)) => saved,
@@ -302,7 +311,9 @@ impl Runner {
             if elsewhere {
                 let (source, directory, asset) = (file.clone(), params.directory.clone(), asset.clone());
 
-                file = blocking(move || import_output(&source, &directory, &asset)).await.map_err(|error| ExecuteError::WriteFailed(error.to_string()))?;
+                file = blocking(move || import_output(&source, &directory, &asset))
+                    .await
+                    .map_err(|error| ExecuteError::WriteFailed(error.to_string()))?;
             }
 
             let reused = blocking({
@@ -360,7 +371,8 @@ impl Runner {
 
         // 写盘失败（磁盘已满、外接盘或网络盘断开、没有权限）作为调用的错误返回
         let write = blocking({
-            let (directory, kind, data, record) = (params.directory.clone(), payload.kind.clone(), data.clone(), OutputRecord { draft_id, elapsed });
+            let (directory, kind, data, record) =
+                (params.directory.clone(), payload.kind.clone(), data.clone(), OutputRecord { draft_id, elapsed });
             let asset = asset.clone();
             move || write_output(&directory, &asset, &kind, &data, &record)
         })
@@ -451,7 +463,9 @@ async fn generate(params: &ExecuteParams, events: Option<UnboundedSender<Event>>
     let request = build_request(payload, &task.files).await?;
 
     if payload.kind == "video" {
-        let video = channel.generate_video(&ctx, &VideoRequest { image: request, duration: payload.duration, sound: payload.sound, draft: payload.draft }).await?;
+        let video = channel
+            .generate_video(&ctx, &VideoRequest { image: request, duration: payload.duration, sound: payload.sound, draft: payload.draft })
+            .await?;
 
         return Ok((video.data, video.draft_id));
     }
@@ -534,7 +548,10 @@ fn read_local(address: &str, limit: u64) -> Result<Vec<u8>, String> {
     let mut name = parsed.to_file_path().ok();
 
     // Windows 共享盘的 `file://server/share/…` 对应 `\\server\share\…`，主机名在 host 中
-    if name.is_none() && let Some(host) = parsed.host_str() && host != "localhost" {
+    if name.is_none()
+        && let Some(host) = parsed.host_str()
+        && host != "localhost"
+    {
         name = Some(PathBuf::from(format!("//{host}{}", percent_decode(parsed.path()))));
     }
 
@@ -615,9 +632,11 @@ fn write_output(directory: &Path, name: &str, kind: &str, data: &[u8], saved: &O
     let mut extension = ".mp4";
 
     if kind != "video" {
-        let (format, _, _) = thumbnail::image_config(data).map_err(|error| WriteOutputError::Upstream(format!("upstream returned an unreadable image: {error}")))?;
+        let (format, _, _) = thumbnail::image_config(data)
+            .map_err(|error| WriteOutputError::Upstream(format!("upstream returned an unreadable image: {error}")))?;
 
-        extension = image_extension(format).ok_or_else(|| WriteOutputError::Upstream(format!("upstream returned an unsupported image format {format}")))?;
+        extension = image_extension(format)
+            .ok_or_else(|| WriteOutputError::Upstream(format!("upstream returned an unsupported image format {format}")))?;
     }
 
     fs::create_dir_all(directory).map_err(|error| WriteOutputError::Write(io_failure("mkdir", directory, &error)))?;
@@ -730,7 +749,8 @@ fn reuse_output(file: &Path, kind: &str) -> ExecuteResult {
     let mut outcome = info.as_ref().map(|_| ()).map_err(Clone::clone);
 
     if outcome.is_ok() && kind != "video" {
-        outcome = fs::read(file).map_err(|error| io_failure("open", file, &error)).and_then(|data| describe_image(&mut result, kind, &data));
+        outcome =
+            fs::read(file).map_err(|error| io_failure("open", file, &error)).and_then(|data| describe_image(&mut result, kind, &data));
     }
 
     match (outcome, info) {
@@ -764,7 +784,9 @@ fn import_output(source: &Path, directory: &Path, name: &str) -> Result<PathBuf,
     let temporary = directory.join(format!("{name}{extension}.part"));
     let record = record_path(directory, name);
 
-    let copied = write_record(&record, &read_record(source)).and_then(|()| fs::copy(source, &temporary).map(|_| ())).and_then(|()| fs::rename(&temporary, &file));
+    let copied = write_record(&record, &read_record(source))
+        .and_then(|()| fs::copy(source, &temporary).map(|_| ()))
+        .and_then(|()| fs::rename(&temporary, &file));
 
     if let Err(error) = copied {
         let _ = fs::remove_file(&temporary);
@@ -839,12 +861,14 @@ mod tests {
     use tokio::sync::mpsc::unbounded_channel;
 
     use super::*;
-    use crate::upstream::testing::{Mock, Reply, Recorded, fast_waits, serve};
+    use crate::upstream::testing::{Mock, Recorded, Reply, fast_waits, serve};
 
     fn png(width: u32, height: u32) -> Vec<u8> {
         let mut buffer = Cursor::new(Vec::new());
 
-        image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(width, height, image::Rgb([10, 120, 200]))).write_to(&mut buffer, image::ImageFormat::Png).unwrap();
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(width, height, image::Rgb([10, 120, 200])))
+            .write_to(&mut buffer, image::ImageFormat::Png)
+            .unwrap();
 
         buffer.into_inner()
     }
@@ -876,7 +900,10 @@ mod tests {
                 ("POST", "/api/v1/model/generateImage") => {
                     counter.fetch_add(1, Ordering::SeqCst);
 
-                    Reply::json(200, json!({"data": {"id": "p1", "status": "completed", "outputs": [format!("{}/out.png", address.lock().unwrap())]}}))
+                    Reply::json(
+                        200,
+                        json!({"data": {"id": "p1", "status": "completed", "outputs": [format!("{}/out.png", address.lock().unwrap())]}}),
+                    )
                 }
                 ("GET", "/out.png") => Reply::bytes(200, image.clone()),
                 _ => Reply::bytes(404, ""),
@@ -1016,7 +1043,11 @@ mod tests {
 
     #[tokio::test]
     async fn marks_a_rejected_credential_and_masks_the_key() {
-        let (mock, _) = atlas(|request| (request.path == "/api/v1/model/generateImage").then(|| Reply::json(401, json!({"error": {"message": "bad key sk-test-key-12345678"}})))).await;
+        let (mock, _) = atlas(|request| {
+            (request.path == "/api/v1/model/generateImage")
+                .then(|| Reply::json(401, json!({"error": {"message": "bad key sk-test-key-12345678"}})))
+        })
+        .await;
         let directory = scratch("rejected").join("images");
 
         let result = Runner::new("test").execute(params(&mock.base, &directory), None).await.unwrap();
@@ -1096,7 +1127,10 @@ mod tests {
 
         let submitted = event.task.unwrap();
 
-        assert_eq!((submitted.id.as_str(), submitted.path.as_str(), submitted.kind.as_str(), submitted.model.as_str()), ("p9", "/api/v1/model/prediction/p9", "image", "m"));
+        assert_eq!(
+            (submitted.id.as_str(), submitted.path.as_str(), submitted.kind.as_str(), submitted.model.as_str()),
+            ("p9", "/api/v1/model/prediction/p9", "image", "m")
+        );
 
         runner.cancel("k1");
 
@@ -1116,7 +1150,10 @@ mod tests {
             if request.path == "/api/v1/model/prediction/p7" {
                 let status = if counter.fetch_add(1, Ordering::SeqCst) == 0 { "processing" } else { "succeeded" };
 
-                return Some(Reply::json(200, json!({"data": {"status": status, "outputs": [format!("{}/out.png", url.lock().unwrap())]}})));
+                return Some(Reply::json(
+                    200,
+                    json!({"data": {"status": status, "outputs": [format!("{}/out.png", url.lock().unwrap())]}}),
+                ));
             }
 
             None
@@ -1128,7 +1165,13 @@ mod tests {
         let directory = scratch("resume").join("images");
         let mut call = params(&mock.base, &directory);
 
-        call.task.upstream = Some(upstream::Task { id: "p7".into(), path: "/api/v1/model/prediction/p7".into(), kind: "image".into(), model: "m".into(), ..Default::default() });
+        call.task.upstream = Some(upstream::Task {
+            id: "p7".into(),
+            path: "/api/v1/model/prediction/p7".into(),
+            kind: "image".into(),
+            model: "m".into(),
+            ..Default::default()
+        });
 
         let result = Runner::new("test").execute(call, None).await.unwrap();
 
@@ -1148,7 +1191,10 @@ mod tests {
 
         assert_eq!(download(&address, 1 << 20).await.unwrap(), png(4, 4));
         assert_eq!(download(&address, 10).await.unwrap_err().to_string(), "reference file is too large");
-        assert_eq!(download("file:///definitely/missing/file.png", 10).await.unwrap_err().to_string(), "open file.png: no such file or directory");
+        assert_eq!(
+            download("file:///definitely/missing/file.png", 10).await.unwrap_err().to_string(),
+            "open file.png: no such file or directory"
+        );
     }
 
     #[tokio::test]
@@ -1163,7 +1209,8 @@ mod tests {
     #[tokio::test]
     async fn check_validates_the_channel() {
         let runner = Runner::new("test");
-        let params = |provider: &str, base: &str, key: &str| ChannelParams { provider: provider.into(), base_url: base.into(), api_key: key.into() };
+        let params =
+            |provider: &str, base: &str, key: &str| ChannelParams { provider: provider.into(), base_url: base.into(), api_key: key.into() };
 
         assert_eq!(runner.check(params("atlascloud", "", "")).await.unwrap_err(), "API key is required");
         assert_eq!(runner.check(params("ark", "", "k")).await.unwrap(), CheckResult::default());

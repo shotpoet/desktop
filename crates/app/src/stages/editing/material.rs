@@ -59,7 +59,13 @@ impl EditingStage {
         let store = self.store.read(cx);
         let Some(board) = store.board.as_ref() else { return 16.0 / 9.0 };
         let scope = store.editing_scope();
-        let label = board.episodes.iter().find(|episode| episode.key == scope).and_then(|episode| episode.ratio.clone()).filter(|ratio| !ratio.is_empty()).unwrap_or_else(|| board.project.ratio.clone());
+        let label = board
+            .episodes
+            .iter()
+            .find(|episode| episode.key == scope)
+            .and_then(|episode| episode.ratio.clone())
+            .filter(|ratio| !ratio.is_empty())
+            .unwrap_or_else(|| board.project.ratio.clone());
 
         parse_ratio(&label)
     }
@@ -81,10 +87,16 @@ impl EditingStage {
             shots.sort_by_key(|shot| shot.number);
 
             for shot in shots {
-                let Some(media) = shot.media.iter().find(|media| media.kind == "video" && media.adopted && media.status == "ready") else { continue };
+                let Some(media) = shot.media.iter().find(|media| media.kind == "video" && media.adopted && media.status == "ready") else {
+                    continue;
+                };
                 let item = Item { media: Some(media.key.clone()), ..Item::default() };
                 let Some(source) = board.source_of(&item).filter(|source| source.kind == SourceKind::Video) else { continue };
-                let label = if shot.name.trim().is_empty() { format!("{:02}", shot.number) } else { format!("{:02} {}", shot.number, shot.name.trim()) };
+                let label = if shot.name.trim().is_empty() {
+                    format!("{:02}", shot.number)
+                } else {
+                    format!("{:02} {}", shot.number, shot.name.trim())
+                };
 
                 out.push(MaterialView {
                     key: media.key.clone(),
@@ -126,7 +138,14 @@ impl EditingStage {
     // —— 拖动 ——
 
     fn material_down(&mut self, material: MaterialView, position: Point<Pixels>, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
-        self.gesture = Some(Gesture::Material(MaterialDrag { material, origin: position, grab: point(position.x - bounds.origin.x, position.y - bounds.origin.y), size: bounds.size, pointer: position, started: false }));
+        self.gesture = Some(Gesture::Material(Box::new(MaterialDrag {
+            material,
+            origin: position,
+            grab: point(position.x - bounds.origin.x, position.y - bounds.origin.y),
+            size: bounds.size,
+            pointer: position,
+            started: false,
+        })));
         cx.notify();
     }
 
@@ -174,7 +193,12 @@ impl EditingStage {
     pub(super) fn render_material_panel(&mut self, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let _ = window;
 
-        let tabs = [(MaterialTab::Media, "type-video", "agent.editing.tabMedia"), (MaterialTab::Audio, "music", "agent.editing.tabAudio"), (MaterialTab::Effects, "transition", "agent.editing.tabEffects"), (MaterialTab::Text, "text", "agent.editing.tabText")];
+        let tabs = [
+            (MaterialTab::Media, "type-video", "agent.editing.tabMedia"),
+            (MaterialTab::Audio, "music", "agent.editing.tabAudio"),
+            (MaterialTab::Effects, "transition", "agent.editing.tabEffects"),
+            (MaterialTab::Text, "text", "agent.editing.tabText"),
+        ];
 
         let tab_row = div().h_flex().flex_none().gap_1().px_4().pb_3().children(tabs.into_iter().map(|(tab, name, label)| {
             let active = self.tab == tab;
@@ -216,9 +240,21 @@ impl EditingStage {
             .w(px(232.))
             .h_full()
             .flex_none()
-            .border_r_1().border_color(p.alpha2)
+            .border_r_1()
+            .border_color(p.alpha2)
             .child(tab_row)
-            .child(div().id("material-scroll").track_scroll(&self.material_scroll).v_flex().flex_1().min_h_0().overflow_y_scroll().px_4().pb_4().child(body))
+            .child(
+                div()
+                    .id("material-scroll")
+                    .track_scroll(&self.material_scroll)
+                    .v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px_4()
+                    .pb_4()
+                    .child(body),
+            )
             .into_any_element()
     }
 
@@ -251,7 +287,18 @@ impl EditingStage {
         }
 
         for index in 0..uploading {
-            cards.push(div().id(SharedString::from(format!("uploading-{index}"))).h(px(height)).flex().items_center().justify_center().rounded(px(8.)).bg(p.surface_hover).child(icon("sync", 20, p.tertiary)).into_any_element());
+            cards.push(
+                div()
+                    .id(SharedString::from(format!("uploading-{index}")))
+                    .h(px(height))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(8.))
+                    .bg(p.surface_hover)
+                    .child(icon("sync", 20, p.tertiary))
+                    .into_any_element(),
+            );
         }
 
         cards.push(
@@ -274,7 +321,8 @@ impl EditingStage {
                 .tip(t("agent.editing.add"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.store.update(cx, |store, cx| store.load_library_media(cx));
-                    let options = vec![(t("agent.editing.fromLibrary"), "library".to_owned()), (t("agent.editing.upload"), "upload".to_owned())];
+                    let options =
+                        vec![(t("agent.editing.fromLibrary"), "library".to_owned()), (t("agent.editing.upload"), "upload".to_owned())];
                     let choice = Choice {
                         anchor: "material-add".to_owned(),
                         options,
@@ -297,7 +345,10 @@ impl EditingStage {
     /// 资源库里的视频与图片：列成菜单，选中后加入时间线
     fn show_library(&mut self, cx: &mut Context<Self>) {
         let items = self.store.read(cx).editing.library_media.clone();
-        let options: Vec<(String, String)> = items.iter().map(|upload| (if upload.title.is_empty() { upload.output.id.clone() } else { upload.title.clone() }, upload.output.id.clone())).collect();
+        let options: Vec<(String, String)> = items
+            .iter()
+            .map(|upload| (if upload.title.is_empty() { upload.output.id.clone() } else { upload.title.clone() }, upload.output.id.clone()))
+            .collect();
 
         if options.is_empty() {
             return;
@@ -312,7 +363,11 @@ impl EditingStage {
                 let video = upload.output.kind == shotpoet_core::api::library::MediaKind::Video;
                 let material = Material {
                     kind: if video { MaterialKind::Video } else { MaterialKind::Image },
-                    item: if video { Item { upload: Some(value.to_owned()), source_in: Some(0.0), ..Item::default() } } else { Item { upload: Some(value.to_owned()), duration: Some(3.0), ..Item::default() } },
+                    item: if video {
+                        Item { upload: Some(value.to_owned()), source_in: Some(0.0), ..Item::default() }
+                    } else {
+                        Item { upload: Some(value.to_owned()), duration: Some(3.0), ..Item::default() }
+                    },
                     seconds: upload.output.duration as f64,
                 };
 
@@ -360,7 +415,11 @@ impl EditingStage {
                 },
                 |card, image| card.child(img(ImageSource::Image(image)).absolute().size_full().object_fit(ObjectFit::Cover)),
             )
-            .child(div().absolute().left_0().right_0().bottom_0().h(relative(0.7)).bg(linear_gradient(180., linear_color_stop(Rgba { r: 0., g: 0., b: 0., a: 0. }, 0.), linear_color_stop(Rgba { r: 0., g: 0., b: 0., a: 0.56 }, 1.))))
+            .child(div().absolute().left_0().right_0().bottom_0().h(relative(0.7)).bg(linear_gradient(
+                180.,
+                linear_color_stop(Rgba { r: 0., g: 0., b: 0., a: 0. }, 0.),
+                linear_color_stop(Rgba { r: 0., g: 0., b: 0., a: 0.56 }, 1.),
+            )))
             .when(!tags.is_empty() || silent, |card| {
                 card.child(
                     div()
@@ -369,8 +428,24 @@ impl EditingStage {
                         .left(px(6.))
                         .h_flex()
                         .gap_1()
-                        .children(tags.into_iter().map(|tag| div().px(px(6.)).rounded_full().bg(p.overlay_image).t_label().text_color(p.on_image).child(tag)))
-                        .when(silent, |row| row.child(div().h_flex().gap(px(2.)).px(px(6.)).rounded_full().bg(p.overlay_image).t_label().text_color(p.on_image).child(sound_icon(true, p.on_image)).child(t("agent.editing.silent")))),
+                        .children(
+                            tags.into_iter()
+                                .map(|tag| div().px(px(6.)).rounded_full().bg(p.overlay_image).t_label().text_color(p.on_image).child(tag)),
+                        )
+                        .when(silent, |row| {
+                            row.child(
+                                div()
+                                    .h_flex()
+                                    .gap(px(2.))
+                                    .px(px(6.))
+                                    .rounded_full()
+                                    .bg(p.overlay_image)
+                                    .t_label()
+                                    .text_color(p.on_image)
+                                    .child(sound_icon(true, p.on_image))
+                                    .child(t("agent.editing.silent")),
+                            )
+                        }),
                 )
             })
             .child(
@@ -387,7 +462,28 @@ impl EditingStage {
                     .child(div().min_w_0().t_caption_strong().max_h(px(32.)).overflow_hidden().child(material.label.clone()))
                     .when(material.seconds > 0.0, |row| row.child(div().flex_none().t_caption().child(duration_label(material.seconds)))),
             )
-            .child(div().absolute().top_0().left_0().size_full().flex().items_center().justify_center().opacity(0.).group_hover(group.clone(), |style| style.opacity(1.)).child(div().size(px(32.)).flex().items_center().justify_center().rounded_full().bg(p.overlay_image).child(icon("plus", 16, p.on_image))))
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .opacity(0.)
+                    .group_hover(group.clone(), |style| style.opacity(1.))
+                    .child(
+                        div()
+                            .size(px(32.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .bg(p.overlay_image)
+                            .child(icon("plus", 16, p.on_image)),
+                    ),
+            )
             .child(
                 div()
                     .id(SharedString::from(format!("overlay-{key}")))
@@ -454,9 +550,21 @@ impl EditingStage {
                     .hover(move |style| style.bg(p.surface_hover))
                     .when(hold, |row| row.opacity(0.4))
                     .child(self.measure(&bounds_key))
-                    .child(div().size(px(28.)).flex_none().flex().items_center().justify_center().rounded(px(8.)).bg(p.surface_hover).child(icon("music", 16, p.secondary)))
+                    .child(
+                        div()
+                            .size(px(28.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(8.))
+                            .bg(p.surface_hover)
+                            .child(icon("music", 16, p.secondary)),
+                    )
                     .child(div().flex_1().min_w_0().truncate().t_caption().text_color(p.primary).child(material.label.clone()))
-                    .when(material.seconds > 0.0, |row| row.child(div().flex_none().t_caption().text_color(p.tertiary).child(duration_label(material.seconds))))
+                    .when(material.seconds > 0.0, |row| {
+                        row.child(div().flex_none().t_caption().text_color(p.tertiary).child(duration_label(material.seconds)))
+                    })
                     .tip(t_with("agent.editing.addMaterial", &[("name", material.label.clone())]))
                     .on_mouse_down(
                         MouseButton::Left,
@@ -467,7 +575,17 @@ impl EditingStage {
                         }),
                     )
             }))
-            .children((0..uploading).map(|index| div().id(SharedString::from(format!("audio-uploading-{index}"))).h(px(40.)).flex().items_center().justify_center().rounded(px(12.)).bg(p.surface_hover).child(icon("sync", 16, p.tertiary))))
+            .children((0..uploading).map(|index| {
+                div()
+                    .id(SharedString::from(format!("audio-uploading-{index}")))
+                    .h(px(40.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(12.))
+                    .bg(p.surface_hover)
+                    .child(icon("sync", 16, p.tertiary))
+            }))
             .when(empty, |column| column.child(div().px_2().py_3().t_caption().text_color(p.tertiary).child(t("agent.editing.noAudio"))))
             .child(
                 div()
@@ -496,7 +614,11 @@ impl EditingStage {
 
     /// 拖动中的素材浮层：按卡片的大小跟随指针
     pub(super) fn material_ghost(&self, p: Palette, cx: &App) -> Option<AnyElement> {
-        let Some(Gesture::Material(drag)) = self.gesture.as_ref().filter(|gesture| matches!(gesture, Gesture::Material(drag) if drag.started)) else { return None };
+        let Some(Gesture::Material(drag)) =
+            self.gesture.as_ref().filter(|gesture| matches!(gesture, Gesture::Material(drag) if drag.started))
+        else {
+            return None;
+        };
         let root = self.bounds_of("editing-root").map_or(point(px(0.), px(0.)), |bounds| bounds.origin);
         let left = drag.pointer.x - drag.grab.x - root.x;
         let top = drag.pointer.y - drag.grab.y - root.y;

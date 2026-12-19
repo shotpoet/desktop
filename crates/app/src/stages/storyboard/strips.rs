@@ -24,7 +24,15 @@ impl StoryboardStage {
         (px(16. + 64.) - scrolled).max(px(0.))
     }
 
-    pub(super) fn render_strips(&mut self, episodes: &[Episode], shots: &[Shot], current: &str, picked: &str, _window: &mut Window, cx: &mut Context<Self>) -> Strips {
+    pub(super) fn render_strips(
+        &mut self,
+        episodes: &[Episode],
+        shots: &[Shot],
+        current: &str,
+        picked: &str,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Strips {
         let p = cx.theme();
 
         Strips { episodes: self.episode_strip(episodes, current, p, cx), segments: self.segment_strip(shots, current, picked, p, cx) }
@@ -33,7 +41,9 @@ impl StoryboardStage {
     fn episode_strip(&mut self, episodes: &[Episode], current: &str, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let keys: Vec<String> = episodes.iter().map(|episode| episode.key.clone()).collect();
         let order: Vec<&Episode> = match &self.drag {
-            Some((DragKind::Episode, key, index)) => move_key(&keys, key, *index).iter().filter_map(|key| episodes.iter().find(|episode| &episode.key == key)).collect(),
+            Some((DragKind::Episode, key, index)) => {
+                move_key(&keys, key, *index).iter().filter_map(|key| episodes.iter().find(|episode| &episode.key == key)).collect()
+            }
             _ => episodes.iter().collect(),
         };
         let dragging = self.drag.as_ref().filter(|(kind, _, _)| *kind == DragKind::Episode).map(|(_, key, _)| key.clone());
@@ -46,7 +56,17 @@ impl StoryboardStage {
             let tag = episode_tag(episode.number);
 
             if position > 0 {
-                row.push(self.gap_slot(SharedString::from(format!("ep-gap-{position}")), 24., 16., t_key("agent.storyboard.insertEpisode"), p, cx.listener(move |this, _, _, cx| this.insert_episode(position, cx))).into_any_element());
+                row.push(
+                    self.gap_slot(
+                        SharedString::from(format!("ep-gap-{position}")),
+                        24.,
+                        16.,
+                        t_key("agent.storyboard.insertEpisode"),
+                        p,
+                        cx.listener(move |this, _, _, cx| this.insert_episode(position, cx)),
+                    )
+                    .into_any_element(),
+                );
             }
 
             let item = DragItem { kind: DragKind::Episode, key: key.clone(), label: tag.clone(), image: None, size: (EP_W, 64.) };
@@ -80,7 +100,16 @@ impl StoryboardStage {
                             .when(selected, |el| el.bg(p.primary).text_color(p.inverse))
                             .when(!selected, |el| el.bg(p.background).text_color(p.primary).hover(|el| el.bg(p.surface_hover)))
                             .child(div().t_body_strong().font_weight(FontWeight::SEMIBOLD).child(tag))
-                            .when(!episode.title.is_empty(), |el| el.child(div().max_w_full().truncate().t_caption().text_color(if selected { p.inverse } else { p.secondary }).child(episode.title.clone())))
+                            .when(!episode.title.is_empty(), |el| {
+                                el.child(
+                                    div()
+                                        .max_w_full()
+                                        .truncate()
+                                        .t_caption()
+                                        .text_color(if selected { p.inverse } else { p.secondary })
+                                        .child(episode.title.clone()),
+                                )
+                            })
                             .on_drag(item, move |_, _, _, cx| {
                                 let ghost = ghost.clone();
 
@@ -95,7 +124,19 @@ impl StoryboardStage {
                         let key = delete_key.clone();
                         let tag = delete_tag.clone();
 
-                        el.child(div().absolute().top_0().bottom_0().left(px(4.)).flex().items_center().opacity(0.).group_hover(group.clone(), |el| el.opacity(1.)).child(icon("grip", 16, p.tertiary))).child(
+                        el.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .left(px(4.))
+                                .flex()
+                                .items_center()
+                                .opacity(0.)
+                                .group_hover(group.clone(), |el| el.opacity(1.))
+                                .child(icon("grip", 16, p.tertiary)),
+                        )
+                        .child(
                             div()
                                 .id(SharedString::from(format!("ep-delete-{}", delete_key)))
                                 .absolute()
@@ -114,7 +155,12 @@ impl StoryboardStage {
                                 .tip(t_key("agent.storyboard.deleteEpisode"), p)
                                 .child(icon("close", 12, p.on_image))
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    let count = this.store.read(cx).board.as_ref().map_or(0, |board| board.shots.iter().filter(|shot| shot.episode == key).count());
+                                    let count = this
+                                        .store
+                                        .read(cx)
+                                        .board
+                                        .as_ref()
+                                        .map_or(0, |board| board.shots.iter().filter(|shot| shot.episode == key).count());
 
                                     this.confirm = Some(super::Confirm::Episode { key: key.clone(), tag: tag.clone(), shots: count });
                                     cx.notify();
@@ -164,7 +210,9 @@ impl StoryboardStage {
                     .h_flex()
                     .overflow_x_scroll()
                     .track_scroll(&self.ep_scroll)
-                    .on_drag_move::<DragItem>(cx.listener(move |this, event: &DragMoveEvent<DragItem>, _, cx| this.drag_over(event, DragKind::Episode, pitch, EP_W, total, cx)))
+                    .on_drag_move::<DragItem>(cx.listener(move |this, event: &DragMoveEvent<DragItem>, _, cx| {
+                        this.drag_over(event, DragKind::Episode, pitch, EP_W, total, cx)
+                    }))
                     .on_drop::<DragItem>(cx.listener(|this, item: &DragItem, _, cx| this.drop_item(item, cx)))
                     .children(row),
             )
@@ -176,7 +224,9 @@ impl StoryboardStage {
     fn segment_strip(&mut self, shots: &[Shot], current: &str, picked: &str, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let keys: Vec<String> = shots.iter().map(|shot| shot.key.clone()).collect();
         let order: Vec<&Shot> = match &self.drag {
-            Some((DragKind::Segment, key, index)) => move_key(&keys, key, *index).iter().filter_map(|key| shots.iter().find(|shot| &shot.key == key)).collect(),
+            Some((DragKind::Segment, key, index)) => {
+                move_key(&keys, key, *index).iter().filter_map(|key| shots.iter().find(|shot| &shot.key == key)).collect()
+            }
             _ => shots.iter().collect(),
         };
         let dragging = self.drag.as_ref().filter(|(kind, _, _)| *kind == DragKind::Segment).map(|(_, key, _)| key.clone());
@@ -222,16 +272,38 @@ impl StoryboardStage {
             let empty = !covered && !generating && !failed;
             let label = shot_label(shot);
             let group = SharedString::from(format!("seg-{}", shot.key));
-            let text = if empty { p.tertiary } else if covered { p.on_image } else { p.primary };
-            let item = DragItem { kind: DragKind::Segment, key: key.clone(), label: shot.number.to_string(), image: image.clone(), size: (SEG_W, 112.) };
+            let text = if empty {
+                p.tertiary
+            } else if covered {
+                p.on_image
+            } else {
+                p.primary
+            };
+            let item = DragItem {
+                kind: DragKind::Segment,
+                key: key.clone(),
+                label: shot.number.to_string(),
+                image: image.clone(),
+                size: (SEG_W, 112.),
+            };
             let ghost = item.clone();
 
             if position > 0 {
-                row.push(self.gap_slot(SharedString::from(format!("seg-gap-{position}")), 24., 24., t_key("agent.storyboard.insertSegment"), p, cx.listener({
-                    let episode = episode.clone();
+                row.push(
+                    self.gap_slot(
+                        SharedString::from(format!("seg-gap-{position}")),
+                        24.,
+                        24.,
+                        t_key("agent.storyboard.insertSegment"),
+                        p,
+                        cx.listener({
+                            let episode = episode.clone();
 
-                    move |this, _, _, cx| this.add_segment(&episode, position, cx)
-                })).into_any_element());
+                            move |this, _, _, cx| this.add_segment(&episode, position, cx)
+                        }),
+                    )
+                    .into_any_element(),
+                );
             }
 
             let delete_key = shot.key.clone();
@@ -242,7 +314,13 @@ impl StoryboardStage {
                 .w(px(SEG_W))
                 .h(px(112.))
                 .flex_none()
-                .opacity(if is_dragging { 0.35 } else if shot.status == "skipped" { 0.6 } else { 1. })
+                .opacity(if is_dragging {
+                    0.35
+                } else if shot.status == "skipped" {
+                    0.6
+                } else {
+                    1.
+                })
                 .child(
                     div()
                         .id(SharedString::from(format!("seg-button-{}", shot.key)))
@@ -257,13 +335,55 @@ impl StoryboardStage {
                         .when_some(image.filter(|_| covered), |el, source| el.child(img(source).size_full().object_fit(ObjectFit::Cover)))
                         .when(covered, |el| el.child(div().absolute().inset_0().bg(p.overlay_image)))
                         .when(generating, |el| {
-                            el.child(blob(SharedString::from(format!("blob-a-{}", shot.key)), p.accent, px(45.), Some(px(5.)), Some(px(18.)), 0.).into_any_element())
-                                .child(blob(SharedString::from(format!("blob-b-{}", shot.key)), p.warning, px(45.), Some(px(14.)), Some(px(49.)), 0.5).into_any_element())
-                                .child(div().absolute().top(px(8.)).right(px(8.)).child(progress_ring(SharedString::from(format!("ring-{}", shot.key)), 16., p.accent)))
+                            el.child(
+                                blob(
+                                    SharedString::from(format!("blob-a-{}", shot.key)),
+                                    p.accent,
+                                    px(45.),
+                                    Some(px(5.)),
+                                    Some(px(18.)),
+                                    0.,
+                                )
+                                .into_any_element(),
+                            )
+                            .child(
+                                blob(
+                                    SharedString::from(format!("blob-b-{}", shot.key)),
+                                    p.warning,
+                                    px(45.),
+                                    Some(px(14.)),
+                                    Some(px(49.)),
+                                    0.5,
+                                )
+                                .into_any_element(),
+                            )
+                            .child(div().absolute().top(px(8.)).right(px(8.)).child(progress_ring(
+                                SharedString::from(format!("ring-{}", shot.key)),
+                                16.,
+                                p.accent,
+                            )))
                         })
                         .when(failed, |el| el.child(div().absolute().top(px(8.)).right(px(8.)).child(icon("info", 16, p.warning))))
-                        .child(div().absolute().top(px(6.)).left(px(6.)).t_body_strong().font_weight(FontWeight::SEMIBOLD).opacity(1.).group_hover(group.clone(), |el| el.opacity(0.)).child(shot.number.to_string()))
-                        .child(div().absolute().bottom(px(6.)).left(px(6.)).t_caption().text_color(if !covered && !empty { p.secondary } else { text }).child(duration_label(shot.seconds)))
+                        .child(
+                            div()
+                                .absolute()
+                                .top(px(6.))
+                                .left(px(6.))
+                                .t_body_strong()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .opacity(1.)
+                                .group_hover(group.clone(), |el| el.opacity(0.))
+                                .child(shot.number.to_string()),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .bottom(px(6.))
+                                .left(px(6.))
+                                .t_caption()
+                                .text_color(if !covered && !empty { p.secondary } else { text })
+                                .child(duration_label(shot.seconds)),
+                        )
                         .on_drag(item, move |_, _, _, cx| {
                             let ghost = ghost.clone();
 
@@ -275,10 +395,35 @@ impl StoryboardStage {
                         })),
                 )
                 .child(div().absolute().inset_0().rounded(px(6.)).opacity(if selected { 1. } else { 0. }).shadow(vec![
-                    BoxShadow { color: p.surface.into(), offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(2.), inset: true },
-                    BoxShadow { color: p.accent.into(), offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(1.), inset: true },
+                    BoxShadow {
+                        color: p.surface.into(),
+                        offset: point(px(0.), px(0.)),
+                        blur_radius: px(0.),
+                        spread_radius: px(2.),
+                        inset: true,
+                    },
+                    BoxShadow {
+                        color: p.accent.into(),
+                        offset: point(px(0.), px(0.)),
+                        blur_radius: px(0.),
+                        spread_radius: px(1.),
+                        inset: true,
+                    },
                 ]))
-                .child(div().absolute().top_0().left_0().w(px(32.)).h(px(32.)).flex().items_center().pl(px(0.)).opacity(0.).group_hover(group.clone(), |el| el.opacity(1.)).child(icon("grip", 16, if covered { p.on_image } else { p.tertiary })))
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .w(px(32.))
+                        .h(px(32.))
+                        .flex()
+                        .items_center()
+                        .pl(px(0.))
+                        .opacity(0.)
+                        .group_hover(group.clone(), |el| el.opacity(1.))
+                        .child(icon("grip", 16, if covered { p.on_image } else { p.tertiary })),
+                )
                 .child(
                     div()
                         .id(SharedString::from(format!("seg-delete-{}", shot.key)))
@@ -292,7 +437,13 @@ impl StoryboardStage {
                         .justify_center()
                         .rounded_full()
                         .bg(p.tertiary)
-                        .shadow(vec![BoxShadow { color: p.surface.into(), offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(2.), inset: false }])
+                        .shadow(vec![BoxShadow {
+                            color: p.surface.into(),
+                            offset: point(px(0.), px(0.)),
+                            blur_radius: px(0.),
+                            spread_radius: px(2.),
+                            inset: false,
+                        }])
                         .cursor_pointer()
                         .opacity(0.)
                         .group_hover(group.clone(), |el| el.opacity(1.))
@@ -358,7 +509,9 @@ impl StoryboardStage {
                             .h_flex()
                             .overflow_x_scroll()
                             .track_scroll(&self.seg_scroll)
-                            .on_drag_move::<DragItem>(cx.listener(move |this, event: &DragMoveEvent<DragItem>, _, cx| this.drag_over(event, DragKind::Segment, pitch, SEG_W, total, cx)))
+                            .on_drag_move::<DragItem>(cx.listener(move |this, event: &DragMoveEvent<DragItem>, _, cx| {
+                                this.drag_over(event, DragKind::Segment, pitch, SEG_W, total, cx)
+                            }))
                             .on_drop::<DragItem>(cx.listener(|this, item: &DragItem, _, cx| this.drop_item(item, cx)))
                             .children(row),
                     )
@@ -369,7 +522,15 @@ impl StoryboardStage {
     }
 
     /// 两项之间的插入位：悬停显示 `+`
-    fn gap_slot(&self, id: SharedString, height: f32, width: f32, tip: String, p: Palette, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> impl IntoElement {
+    fn gap_slot(
+        &self,
+        id: SharedString,
+        height: f32,
+        width: f32,
+        tip: String,
+        p: Palette,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> impl IntoElement {
         let group = id.clone();
         let group_id = id.clone();
 
@@ -386,7 +547,21 @@ impl StoryboardStage {
                 .justify_center()
                 .opacity(0.)
                 .group_hover(group, |el| el.opacity(1.))
-                .child(div().id(SharedString::from(format!("{}-btn", group_id))).w(px(width)).h(px(height)).flex().items_center().justify_center().rounded_full().bg(p.tertiary).cursor_pointer().tip(tip, p).child(icon("plus", 12, p.on_image)).on_click(on_click)),
+                .child(
+                    div()
+                        .id(SharedString::from(format!("{}-btn", group_id)))
+                        .w(px(width))
+                        .h(px(height))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .bg(p.tertiary)
+                        .cursor_pointer()
+                        .tip(tip, p)
+                        .child(icon("plus", 12, p.on_image))
+                        .on_click(on_click),
+                ),
         )
     }
 
@@ -401,7 +576,13 @@ impl StoryboardStage {
         let handle = if kind == DragKind::Episode { &self.ep_scroll } else { &self.seg_scroll };
         let bounds = event.bounds;
         let position = event.event.position.x;
-        let delta = if position < bounds.left() + px(32.) { 8. } else if position > bounds.right() - px(32.) { -8. } else { 0. };
+        let delta = if position < bounds.left() + px(32.) {
+            8.
+        } else if position > bounds.right() - px(32.) {
+            -8.
+        } else {
+            0.
+        };
 
         if delta != 0. {
             let offset = handle.offset();
@@ -486,7 +667,14 @@ fn t_key(key: &str) -> String {
 }
 
 /// 一端的渐隐（宽 40）与 24 x 32 的翻页按钮，滚到这一端时淡出
-fn scroll_edge(prefix: &str, handle: &ScrollHandle, start: bool, color: Rgba, p: Palette, cx: &mut Context<StoryboardStage>) -> impl IntoElement {
+fn scroll_edge(
+    prefix: &str,
+    handle: &ScrollHandle,
+    start: bool,
+    color: Rgba,
+    p: Palette,
+    cx: &mut Context<StoryboardStage>,
+) -> impl IntoElement {
     let offset = handle.offset().x;
     let max = handle.max_offset().x;
     let shown = if start { offset < px(-1.) } else { -offset < max - px(1.) && max > px(1.) };

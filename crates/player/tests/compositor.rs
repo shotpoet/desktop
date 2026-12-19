@@ -6,7 +6,21 @@ use shotpoet_player::{Canvas, Clip, Compositor, Fit, Overlay, Source};
 
 /// 纯色视频（H.264，yuv420p 解码后与标称色有少量偏差）
 fn solid(tmp: &Tmp, name: &str, color: &str, size: &str) -> std::path::PathBuf {
-    tmp.make(name, &["-f", "lavfi", "-i", &format!("color=c={color}:s={size}:r=25:d=2"), "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"])
+    tmp.make(
+        name,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            &format!("color=c={color}:s={size}:r=25:d=2"),
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+        ],
+    )
 }
 
 fn near(pixel: [u8; 4], expected: [u8; 3], tolerance: u8) -> bool {

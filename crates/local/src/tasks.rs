@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use shotpoet_runner::{
     localrun::{self, LOCAL_PREFIX, PROTOCOL},
-    runner::{CANCELED, ExecuteError, ExecuteParams, ExecuteResult, Event, KEY_NOT_SAVED, KEY_UNREADABLE, BoundChannel, Runner},
+    runner::{BoundChannel, CANCELED, Event, ExecuteError, ExecuteParams, ExecuteResult, KEY_NOT_SAVED, KEY_UNREADABLE, Runner},
 };
 use tokio::sync::{Notify, OnceCell, watch};
 use tokio_util::sync::CancellationToken;
@@ -149,7 +149,13 @@ pub struct TaskLoop {
 
 impl TaskLoop {
     /// 开始认领任务，执行器的受理通知转给云端；`version` 为客户端版本，认领时报给云端
-    pub fn start<C: Cloud, S: Credentials>(cloud: Arc<C>, store: Arc<S>, runner: Arc<Runner>, workspace: Arc<Workspace>, version: impl Into<String>) -> Self {
+    pub fn start<C: Cloud, S: Credentials>(
+        cloud: Arc<C>,
+        store: Arc<S>,
+        runner: Arc<Runner>,
+        workspace: Arc<Workspace>,
+        version: impl Into<String>,
+    ) -> Self {
         Self::start_with(cloud, store, runner, workspace, version, TaskTiming::default())
     }
 
@@ -161,7 +167,12 @@ impl TaskLoop {
         version: impl Into<String>,
         timing: TaskTiming,
     ) -> Self {
-        let control = Arc::new(Control { notify: Notify::new(), cancel: CancellationToken::new(), running: Mutex::new(HashMap::new()), status: watch::channel(TaskStatus::default()).0 });
+        let control = Arc::new(Control {
+            notify: Notify::new(),
+            cancel: CancellationToken::new(),
+            running: Mutex::new(HashMap::new()),
+            status: watch::channel(TaskStatus::default()).0,
+        });
         let engine = Arc::new(Engine {
             cloud,
             store,
@@ -318,8 +329,10 @@ impl<C: Cloud, S: Credentials> Engine<C, S> {
             Ok(saved) => saved,
             Err(error) => return failed(error.to_string()),
         };
-        let channels: Vec<&String> = saved.iter().filter(|(_, entry)| !entry.rejected).map(|(channel, _)| channel).take(MAX_CHANNELS).collect();
-        let rejected: Vec<&String> = saved.iter().filter(|(_, entry)| entry.rejected).map(|(channel, _)| channel).take(MAX_CHANNELS).collect();
+        let channels: Vec<&String> =
+            saved.iter().filter(|(_, entry)| !entry.rejected).map(|(channel, _)| channel).take(MAX_CHANNELS).collect();
+        let rejected: Vec<&String> =
+            saved.iter().filter(|(_, entry)| entry.rejected).map(|(channel, _)| channel).take(MAX_CHANNELS).collect();
 
         // 根目录的工作区标识：共用同一根目录的设备报同一个，云端据此把引用本机文件的任务交给能读到这些文件的设备；读写不了工作区标识时不带
         let workspace_id = self.workspace.id(&root).await.ok();
@@ -391,7 +404,11 @@ impl<C: Cloud, S: Credentials> Engine<C, S> {
     /// 执行器超时、写盘失败时，上游任务已登记到云端的不回报失败，停止续租，租约到期后云端重新派发，按上游任务接着取结果。
     /// `root` 为认领时的根目录，产物写入与登记都用它；参考文件先在它里面找，再依次找之前用过的根目录
     async fn execute(self: Arc<Self>, task: localrun::Task, root: PathBuf, entry: Arc<Running>) {
-        let _finish = Finish { control: self.control.clone(), key: task.key.clone(), renewal: crate::spawn(self.clone().renew_loop(task.key.clone())) };
+        let _finish = Finish {
+            control: self.control.clone(),
+            key: task.key.clone(),
+            renewal: crate::spawn(self.clone().renew_loop(task.key.clone())),
+        };
 
         let channel = task.payload.channel.key.clone();
         let saved = {

@@ -50,10 +50,11 @@ fn file() -> Option<PathBuf> {
 }
 
 fn read() -> Saved {
-    file()
-        .and_then(|path| std::fs::read(path).ok())
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or(Saved { sidebar_collapsed: false, chat_width: CHAT_DEFAULT_WIDTH, window: None })
+    file().and_then(|path| std::fs::read(path).ok()).and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or(Saved {
+        sidebar_collapsed: false,
+        chat_width: CHAT_DEFAULT_WIDTH,
+        window: None,
+    })
 }
 
 /// 版面状态
@@ -73,7 +74,12 @@ impl Layout {
         let saved = read();
         let width = saved.chat_width;
 
-        Self { sidebar_collapsed: saved.sidebar_collapsed, toggles: 0, chat_width: if (CHAT_MIN_WIDTH..=CHAT_MAX_WIDTH).contains(&width) { width.round() } else { CHAT_DEFAULT_WIDTH }, window: saved.window }
+        Self {
+            sidebar_collapsed: saved.sidebar_collapsed,
+            toggles: 0,
+            chat_width: if (CHAT_MIN_WIDTH..=CHAT_MAX_WIDTH).contains(&width) { width.round() } else { CHAT_DEFAULT_WIDTH },
+            window: saved.window,
+        }
     }
 
     fn save(&self) {
@@ -131,7 +137,8 @@ pub fn clamp_chat(width: f32) -> f32 {
 /// 弹簧曲线：`--ease-spring`，33 个采样点的分段线性插值
 pub fn spring(t: f32) -> f32 {
     const POINTS: [f32; 33] = [
-        0.0, 0.0275, 0.0969, 0.1913, 0.2981, 0.4079, 0.5141, 0.6123, 0.6998, 0.7756, 0.8392, 0.8914, 0.9328, 0.9648, 0.9886, 1.0055, 1.0169, 1.0238, 1.0274, 1.0284, 1.0276, 1.0256, 1.023, 1.0199, 1.0168, 1.0138, 1.011, 1.0085, 1.0064, 1.0046, 1.0031, 1.0019, 1.0,
+        0.0, 0.0275, 0.0969, 0.1913, 0.2981, 0.4079, 0.5141, 0.6123, 0.6998, 0.7756, 0.8392, 0.8914, 0.9328, 0.9648, 0.9886, 1.0055,
+        1.0169, 1.0238, 1.0274, 1.0284, 1.0276, 1.0256, 1.023, 1.0199, 1.0168, 1.0138, 1.011, 1.0085, 1.0064, 1.0046, 1.0031, 1.0019, 1.0,
     ];
 
     let t = t.clamp(0., 1.);

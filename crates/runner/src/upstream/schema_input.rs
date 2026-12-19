@@ -8,7 +8,17 @@ use serde_json::{Map, Value};
 use super::{Error, RATIO_AUTO, Result, VideoRequest, http::go_sprint};
 
 /// 下面是各项依次尝试的字段名，Schema 中有哪个用哪个
-const START_IMAGE_FIELDS: &[&str] = &["image_url", "start_image_url", "first_frame_url", "first_frame_image", "start_image", "image", "input_image", "first_frame", "init_image"];
+const START_IMAGE_FIELDS: &[&str] = &[
+    "image_url",
+    "start_image_url",
+    "first_frame_url",
+    "first_frame_image",
+    "start_image",
+    "image",
+    "input_image",
+    "first_frame",
+    "init_image",
+];
 const DURATION_FIELDS: &[&str] = &["duration", "duration_s", "seconds", "duration_seconds"];
 const RATIO_FIELDS: &[&str] = &["aspect_ratio", "ratio"];
 const RESOLUTION_FIELDS: &[&str] = &["resolution"];
@@ -85,7 +95,10 @@ impl ModelInputSchema {
 
         let Ok(input) = serde_json::from_value::<Input>(raw.clone()) else { return Self::default() };
 
-        let definitions = schemas.iter().filter_map(|(key, raw)| serde_json::from_value::<SchemaField>(raw.clone()).ok().map(|definition| (key.clone(), definition))).collect();
+        let definitions = schemas
+            .iter()
+            .filter_map(|(key, raw)| serde_json::from_value::<SchemaField>(raw.clone()).ok().map(|definition| (key.clone(), definition)))
+            .collect();
 
         Self::new(input.properties, definitions)
     }
@@ -168,17 +181,26 @@ fn go_number(value: &Value) -> Value {
 
 /// 按 Schema 拼出视频请求的输入：提示词必填；有参考图时第一张作为首帧，按 `image` 转为上游接受的值；时长、比例、分辨率与声音在 Schema 中有对应字段时填写，
 /// 枚举中没有对应项时比例与分辨率不填（由模型取默认值），时长报错；`fallback_image` 为拿不到 Schema 时首帧的字段名
-pub(crate) async fn schema_input(schema: &ModelInputSchema, request: &VideoRequest, fallback_image: &str, image: impl AsyncFnOnce(&[u8]) -> Result<String>) -> Result<Map<String, Value>> {
+pub(crate) async fn schema_input(
+    schema: &ModelInputSchema,
+    request: &VideoRequest,
+    fallback_image: &str,
+    image: impl AsyncFnOnce(&[u8]) -> Result<String>,
+) -> Result<Map<String, Value>> {
     let mut input = Map::new();
     input.insert("prompt".to_owned(), Value::String(request.image.prompt.clone()));
 
     if let Some(first) = request.image.references.first() {
-        let Some((name, _)) = schema.field(START_IMAGE_FIELDS, fallback_image) else { return Err(Error::msg("这个模型不接受首帧")) };
+        let Some((name, _)) = schema.field(START_IMAGE_FIELDS, fallback_image) else {
+            return Err(Error::msg("这个模型不接受首帧"));
+        };
 
         input.insert(name, Value::String(image(first).await?));
     }
 
-    if request.duration > 0 && let Some((name, field)) = schema.field(DURATION_FIELDS, "duration") {
+    if request.duration > 0
+        && let Some((name, field)) = schema.field(DURATION_FIELDS, "duration")
+    {
         let seconds = request.duration.to_string();
         let fallback = if field.type_name() == "string" { Value::String(seconds.clone()) } else { Value::from(request.duration) };
 
@@ -191,17 +213,26 @@ pub(crate) async fn schema_input(schema: &ModelInputSchema, request: &VideoReque
 
     let ratio = &request.image.ratio;
 
-    if !ratio.is_empty() && ratio != RATIO_AUTO && let Some((name, field)) = schema.field(RATIO_FIELDS, "aspect_ratio") && let Some(value) = field.pick(|item| item == ratio, Value::String(ratio.clone())) {
+    if !ratio.is_empty()
+        && ratio != RATIO_AUTO
+        && let Some((name, field)) = schema.field(RATIO_FIELDS, "aspect_ratio")
+        && let Some(value) = field.pick(|item| item == ratio, Value::String(ratio.clone()))
+    {
         input.insert(name, value);
     }
 
     let resolution = &request.image.resolution;
 
-    if !resolution.is_empty() && let Some((name, field)) = schema.field(RESOLUTION_FIELDS, "") && let Some(value) = field.pick(|item| item.to_lowercase() == resolution.to_lowercase(), Value::String(resolution.to_lowercase())) {
+    if !resolution.is_empty()
+        && let Some((name, field)) = schema.field(RESOLUTION_FIELDS, "")
+        && let Some(value) = field.pick(|item| item.to_lowercase() == resolution.to_lowercase(), Value::String(resolution.to_lowercase()))
+    {
         input.insert(name, value);
     }
 
-    if let Some((name, field)) = schema.field(SOUND_FIELDS, "") && matches!(field.type_name(), "" | "boolean") {
+    if let Some((name, field)) = schema.field(SOUND_FIELDS, "")
+        && matches!(field.type_name(), "" | "boolean")
+    {
         input.insert(name, Value::Bool(request.sound));
     }
 
@@ -267,7 +298,10 @@ mod tests {
         let input = build(&schema, &request, "image").await.unwrap();
 
         // 比例不在枚举中不填，分辨率按不区分大小写匹配并取枚举原值
-        assert_eq!(Value::Object(input), json!({"prompt": "a cat", "start_image": "img:1", "seconds": 5, "resolution": "720p", "audio": true}));
+        assert_eq!(
+            Value::Object(input),
+            json!({"prompt": "a cat", "start_image": "img:1", "seconds": 5, "resolution": "720p", "audio": true})
+        );
 
         request.duration = 10;
         assert_eq!(build(&schema, &request, "image").await.unwrap()["seconds"], json!(10));
@@ -278,7 +312,12 @@ mod tests {
 
     #[tokio::test]
     async fn string_duration_and_s_suffix() {
-        let schema = ModelInputSchema::from_openapi(&schemas(json!({"Input": {"properties": {"duration": {"type": "string"}, "ratio": {"type": "string"}, "sound": {"type": "string"}}}})), "Input");
+        let schema = ModelInputSchema::from_openapi(
+            &schemas(
+                json!({"Input": {"properties": {"duration": {"type": "string"}, "ratio": {"type": "string"}, "sound": {"type": "string"}}}}),
+            ),
+            "Input",
+        );
 
         let mut request = request();
         request.image.ratio = RATIO_AUTO.into();
@@ -286,7 +325,8 @@ mod tests {
         // 声音字段不是布尔时不填，比例为自动时不填
         assert_eq!(Value::Object(build(&schema, &request, "").await.unwrap()), json!({"prompt": "a cat", "duration": "5"}));
 
-        let schema = ModelInputSchema::from_openapi(&schemas(json!({"Input": {"properties": {"duration": {"enum": ["5s", "10s"]}}}})), "Input");
+        let schema =
+            ModelInputSchema::from_openapi(&schemas(json!({"Input": {"properties": {"duration": {"enum": ["5s", "10s"]}}}})), "Input");
 
         assert_eq!(build(&schema, &request, "").await.unwrap()["duration"], json!("5s"));
     }
@@ -295,7 +335,9 @@ mod tests {
     fn empty_or_broken_documents_give_an_empty_schema() {
         assert!(ModelInputSchema::from_openapi(&schemas(json!({})), "Input").properties.is_empty());
         assert!(ModelInputSchema::from_openapi(&schemas(json!({"Input": {"properties": {}}})), "Input").properties.is_empty());
-        assert!(ModelInputSchema::from_openapi(&schemas(json!({"Input": {"properties": {"a": {"enum": "x"}}}})), "Input").properties.is_empty());
+        assert!(
+            ModelInputSchema::from_openapi(&schemas(json!({"Input": {"properties": {"a": {"enum": "x"}}}})), "Input").properties.is_empty()
+        );
         assert!(ModelInputSchema::from_openapi(&schemas(json!({"Input": null})), "Input").properties.is_empty());
         assert_eq!(ModelInputSchema::from_openapi(&schemas(json!({"Input": {"properties": {"a": null}}})), "Input").properties.len(), 1);
     }

@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, sync::LazyLock};
 
 use regex::Regex;
-use serde_json::{Map, Number, Value};
+use serde_json::{Map, Value};
 
 use super::{
     AtlasBilling, Capabilities, Error, ImageRequest, InputField, ModelSpec, Result, VideoRequest,
@@ -34,7 +34,8 @@ fn resolution_aliases(resolution: &str) -> &'static [&'static str] {
 const ATLAS_RATIO_FIELDS: &[&str] = &["aspect_ratio", "ratio"];
 
 /// 参考图字段，首帧字段与普通参考图一样计数，按此顺序填写
-const ATLAS_REFERENCE_FIELDS: &[&str] = &["images", "image_urls", "reference_images", "image", "image_url", "start_image_url", "first_frame_image"];
+const ATLAS_REFERENCE_FIELDS: &[&str] =
+    &["images", "image_urls", "reference_images", "image", "image_url", "start_image_url", "first_frame_image"];
 
 /// 尾帧字段，尾帧只写入这些字段
 const ATLAS_END_FRAME_FIELDS: &[&str] = &["last_image", "end_image", "end_image_url", "last_frame_image"];
@@ -78,13 +79,15 @@ const ATLAS_TRANSPARENT_FORMATS: &[&str] = &["png", "webp"];
 const ATLAS_PRESET_FIELD: &str = "image_size";
 
 /// 从样片参数的说明中取出补全样片的型号，如 `bytedance/seedance-2.5/draft-complete`
-static DRAFT_COMPLETE_PATTERN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*/draft-complete\b").unwrap());
+static DRAFT_COMPLETE_PATTERN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*/draft-complete\b").unwrap());
 
 /// 匹配尺寸预设名中的朝向与两个比例数字
 static PRESET_PATTERN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(landscape|portrait)_(\d{1,2})_(\d{1,2})$").unwrap());
 
 /// 匹配尺寸说明中的取值范围，如 `Valid range: 512*512–2048*2048`
-static SIZE_RANGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d{3,5})\s*[*x×]\s*(\d{3,5})\s*[–—~-]\s*(\d{3,5})\s*[*x×]\s*(\d{3,5})").unwrap());
+static SIZE_RANGE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(\d{3,5})\s*[*x×]\s*(\d{3,5})\s*[–—~-]\s*(\d{3,5})\s*[*x×]\s*(\d{3,5})").unwrap());
 
 /// 匹配尺寸说明中的总像素上限，如 `The product of width × height must not exceed 2,359,296`
 static PIXEL_LIMIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)not exceed\s+(\d[\d,]{5,})").unwrap());
@@ -268,7 +271,7 @@ fn atlas_tier_range(kind: &str, resolution: &str) -> (f64, f64) {
 fn atlas_dimensions(resolution: &str, ratio: &str) -> (i64, i64) {
     let pixels = atlas_pixels(resolution);
     let aspect = match ratio_value(ratio) {
-        value if value == 0.0 => 1.0,
+        0.0 => 1.0,
         value => value,
     };
 
@@ -277,10 +280,12 @@ fn atlas_dimensions(resolution: &str, ratio: &str) -> (i64, i64) {
 
 fn atlas_pixel_resolution(kind: &str, pixels: i64) -> &'static str {
     if kind == "image" {
-        return match pixels {
-            ..=1_782_579 => "1K",
-            ..=7_130_316 => "2K",
-            _ => "4K",
+        return if pixels <= 1_782_579 {
+            "1K"
+        } else if pixels <= 7_130_316 {
+            "2K"
+        } else {
+            "4K"
         };
     }
 
@@ -314,20 +319,26 @@ impl ModelSpec {
     fn resolution_option(&self, resolution: &str) -> Option<String> {
         let Some(field) = self.field("resolution") else { return Some(resolution.to_owned()) };
 
-        std::iter::once(resolution).chain(resolution_aliases(resolution).iter().copied()).find(|candidate| field.accepts_string(candidate)).map(|candidate| match field.string_value(candidate) {
-            Val::Str(text) => text,
-            Val::Bool(flag) => flag.to_string(),
-            Val::Raw(value) => go_sprint(&value),
-            Val::Int(number) => number.to_string(),
-            Val::List(_) => String::new(),
-        })
+        std::iter::once(resolution)
+            .chain(resolution_aliases(resolution).iter().copied())
+            .find(|candidate| field.accepts_string(candidate))
+            .map(|candidate| match field.string_value(candidate) {
+                Val::Str(text) => text,
+                Val::Bool(flag) => flag.to_string(),
+                Val::Raw(value) => go_sprint(&value),
+                Val::Int(number) => number.to_string(),
+                Val::List(_) => String::new(),
+            })
     }
 
     /// 规格能否输出透明背景：背景字段的枚举含 `transparent`，且没有输出格式字段或输出格式支持带透明通道的格式
     fn supports_transparent(&self) -> bool {
         let Some(background) = self.field(ATLAS_BACKGROUND_FIELD) else { return false };
 
-        if !background.kind.is_empty() && background.kind != "string" || background.enumeration.is_empty() || !background.accepts_string("transparent") {
+        if !background.kind.is_empty() && background.kind != "string"
+            || background.enumeration.is_empty()
+            || !background.accepts_string("transparent")
+        {
             return false;
         }
 
@@ -385,7 +396,12 @@ impl ModelSpec {
                 continue;
             }
 
-            if !has_size && self.field_type("resolution").is_empty() && self.field_type("width").is_empty() && *resolution != "1K" && *resolution != "720p" {
+            if !has_size
+                && self.field_type("resolution").is_empty()
+                && self.field_type("width").is_empty()
+                && *resolution != "1K"
+                && *resolution != "720p"
+            {
                 continue;
             }
 
@@ -398,7 +414,9 @@ impl ModelSpec {
                 capabilities.ratios.push(ratio.clone());
             }
 
-            if let Some(ratios) = capabilities.ratios_by_resolution.get_mut(*resolution) && !ratios.is_empty() {
+            if let Some(ratios) = capabilities.ratios_by_resolution.get_mut(*resolution)
+                && !ratios.is_empty()
+            {
                 *ratios = sort_ratios(ratios);
                 capabilities.resolutions.push((*resolution).to_owned());
             }
@@ -434,7 +452,9 @@ impl ModelSpec {
         }
 
         if self.kind == "video" {
-            let Some(field) = self.field("duration") else { return Err(Error::msg("上游 Atlas Cloud 视频模型须支持秒数参数")) };
+            let Some(field) = self.field("duration") else {
+                return Err(Error::msg("上游 Atlas Cloud 视频模型须支持秒数参数"));
+            };
 
             // 字段以上限或枚举写明取值范围时按范围开放
             let longest = if field.maximum.is_none() && field.enumeration.is_empty() { ATLAS_OPEN_DURATION } else { MAX_DURATION };
@@ -449,7 +469,9 @@ impl ModelSpec {
                 if self.field_type(name) == "boolean" {
                     capabilities.sound = "optional".to_owned();
 
-                    if let Some(field) = self.field(name) && field.enumeration.len() == 1 {
+                    if let Some(field) = self.field(name)
+                        && field.enumeration.len() == 1
+                    {
                         match field.enumeration[0] {
                             Value::Bool(true) => capabilities.sound = "on".to_owned(),
                             Value::Bool(false) => capabilities.sound = "off".to_owned(),
@@ -464,7 +486,10 @@ impl ModelSpec {
             // 样片按样片分辨率出片、补全为正式分辨率，两档都在规格内且说明中写明了补全型号时开放
             self.draft_complete = String::new();
 
-            if self.field_type(ATLAS_DRAFT_FIELD) == "boolean" && capabilities.resolutions.iter().any(|item| item == DRAFT_RESOLUTION) && capabilities.resolutions.iter().any(|item| item == FINAL_RESOLUTION) {
+            if self.field_type(ATLAS_DRAFT_FIELD) == "boolean"
+                && capabilities.resolutions.iter().any(|item| item == DRAFT_RESOLUTION)
+                && capabilities.resolutions.iter().any(|item| item == FINAL_RESOLUTION)
+            {
                 let description = self.field(ATLAS_DRAFT_FIELD).map(|field| field.description.as_str()).unwrap_or("");
 
                 self.draft_complete = DRAFT_COMPLETE_PATTERN.find(description).map(|found| found.as_str().to_owned()).unwrap_or_default();
@@ -491,7 +516,12 @@ impl ModelSpec {
             ..Default::default()
         };
 
-        let request = VideoRequest { image: sample, duration: capabilities.durations.first().copied().unwrap_or(0), sound: capabilities.sound == "on", draft: false };
+        let request = VideoRequest {
+            image: sample,
+            duration: capabilities.durations.first().copied().unwrap_or(0),
+            sound: capabilities.sound == "on",
+            draft: false,
+        };
 
         self.sample_payload(&request)?;
 
@@ -662,7 +692,9 @@ impl ModelSpec {
             if !format.is_empty() {
                 values.insert(ATLAS_OUTPUT_FORMAT_FIELD.to_owned(), Val::Str(format.to_owned()));
             }
-        } else if self.kind == "image" && self.field(ATLAS_OUTPUT_FORMAT_FIELD).is_some_and(|field| field.accepts_string(ATLAS_IMAGE_FORMAT)) {
+        } else if self.kind == "image"
+            && self.field(ATLAS_OUTPUT_FORMAT_FIELD).is_some_and(|field| field.accepts_string(ATLAS_IMAGE_FORMAT))
+        {
             values.insert(ATLAS_OUTPUT_FORMAT_FIELD.to_owned(), Val::Str(ATLAS_IMAGE_FORMAT.to_owned()));
         }
 
@@ -712,7 +744,11 @@ impl ModelSpec {
             }
         }
 
-        if let Some(field) = self.field(ATLAS_THINKING_FIELD) && image.enhanced && field.accepts_string("disabled") && !field.enumeration.is_empty() {
+        if let Some(field) = self.field(ATLAS_THINKING_FIELD)
+            && image.enhanced
+            && field.accepts_string("disabled")
+            && !field.enumeration.is_empty()
+        {
             payload.insert(ATLAS_THINKING_FIELD.to_owned(), field.string_value("disabled"));
         }
 
@@ -755,12 +791,17 @@ impl ModelSpec {
                 Val::Str(text) => {
                     let length = text.chars().count();
 
-                    if !field.kind.is_empty() && field.kind != "string" || !field.accepts_string(text) || length < field.min_length || field.max_length > 0 && length > field.max_length {
+                    if !field.kind.is_empty() && field.kind != "string"
+                        || !field.accepts_string(text)
+                        || length < field.min_length
+                        || field.max_length > 0 && length > field.max_length
+                    {
                         return Err(mismatch());
                     }
                 }
                 Val::Int(number) => {
-                    if !field.kind.is_empty() && field.kind != "integer" && field.kind != "number" || !field.accepts_number(*number as f64) {
+                    if !field.kind.is_empty() && field.kind != "integer" && field.kind != "number" || !field.accepts_number(*number as f64)
+                    {
                         return Err(mismatch());
                     }
                 }
@@ -886,7 +927,8 @@ impl ModelSpec {
             return None;
         }
 
-        let limits = self.field("size").map(InputField::size_limits).unwrap_or(SizeLimits { min_edge: 0.0, max_edge: 0.0, max_pixels: 0.0 });
+        let limits =
+            self.field("size").map(InputField::size_limits).unwrap_or(SizeLimits { min_edge: 0.0, max_edge: 0.0, max_pixels: 0.0 });
         let pixels = atlas_pixels(resolution).min(if limits.max_pixels == 0.0 { f64::INFINITY } else { limits.max_pixels });
         let (mut across, mut down) = ((pixels * aspect).sqrt(), (pixels / aspect).sqrt());
 
@@ -922,18 +964,43 @@ impl ModelSpec {
     }
 }
 
-/// 把整数写成 JSON 数字的便捷函数
-#[allow(dead_code)]
-fn number(value: i64) -> Value {
-    Value::Number(Number::from(value))
-}
+#[cfg(test)]
+const SPEC1: &str = r#"{"model": "bytedance/seedance", "name": "Seedance", "kind": "video", "capabilities": {"draft": true, "endFrame": true, "ratiosByResolution": {"1080p": ["16:9", "1:1", "9:16", "auto"], "480p": ["16:9", "1:1", "9:16", "auto"], "720p": ["16:9", "1:1", "9:16", "auto"]}, "ratios": ["16:9", "1:1", "9:16", "auto"], "resolutions": ["480p", "720p", "1080p"], "durations": [5, 10], "maxReferences": 1, "sound": "optional"}, "input": {"properties": {"aspect_ratio": {"type": "string", "enum": ["16:9", "9:16", "1:1", "adaptive"]}, "draft": {"type": "boolean", "description": "Use bytedance/seedance-2.5/draft-complete to finish"}, "duration": {"type": "integer", "enum": [5, 10]}, "generate_audio": {"type": "boolean"}, "image": {"type": "string"}, "last_image": {"type": "string"}, "prompt": {"type": "string", "maxLength": 2000}, "prompt_extend": {"type": "boolean"}, "resolution": {"type": "string", "enum": ["480p", "720p", "1080p"]}, "seed": {"type": "integer", "default": -1}}, "required": ["prompt", "seed"]}, "draftComplete": "bytedance/seedance-2.5/draft-complete"}"#;
+
+#[cfg(test)]
+const PAY1: &str = r#"{"aspect_ratio": "adaptive", "duration": 5, "generate_audio": true, "image": "https://x/a.png", "last_image": "https://x/e.png", "model": "bytedance/seedance", "prompt": "a cat", "prompt_extend": false, "resolution": "720p", "seed": -1}"#;
+
+#[cfg(test)]
+const PAY3: &str = r#"{"aspect_ratio": "9:16", "draft": true, "duration": 10, "generate_audio": false, "model": "bytedance/seedance", "prompt": "a cat", "prompt_extend": false, "resolution": "480p", "seed": -1}"#;
+
+#[cfg(test)]
+const SPEC2: &str = r#"{"model": "openai/gpt-image", "name": "GPT", "kind": "image", "capabilities": {"transparent": true, "ratiosByResolution": {"1K": ["21:9", "16:9", "3:2", "4:3", "5:4", "1:1", "4:5", "3:4", "2:3", "9:16", "9:21"], "2K": ["21:9", "16:9", "3:2", "4:3", "5:4", "1:1", "4:5", "3:4", "2:3", "9:16", "9:21"]}, "ratios": ["21:9", "16:9", "3:2", "4:3", "5:4", "1:1", "4:5", "3:4", "2:3", "9:16", "9:21"], "resolutions": ["1K", "2K"], "maxReferences": 3}, "input": {"properties": {"background": {"type": "string", "enum": ["auto", "transparent", "opaque"]}, "images": {"type": "array", "maxItems": 3}, "num_images": {"type": "integer", "minimum": 1, "maximum": 4}, "output_format": {"type": "string", "enum": ["png", "jpeg", "webp"]}, "prompt": {"type": "string"}, "quality": {"type": "string", "enum": ["low", "medium", "high", "auto"]}, "size": {"type": "string", "description": "Valid range: 512*512–2048*2048. The product of width × height must not exceed 2,359,296", "default": "1024*1024", "minimum": 512, "maximum": 2048}, "thinking": {"type": "string", "enum": ["enabled", "disabled"]}}, "required": ["prompt"]}}"#;
+
+#[cfg(test)]
+const SPEC3: &str = r#"{"model": "fal/x", "name": "X", "kind": "image", "capabilities": {"ratiosByResolution": {"1K": ["16:9", "4:3", "1:1", "3:4", "9:16"]}, "ratios": ["16:9", "4:3", "1:1", "3:4", "9:16"], "resolutions": ["1K"], "maxReferences": 0}, "input": {"properties": {"image_size": {"type": "string", "enum": ["square_hd", "square", "landscape_16_9", "portrait_9_16", "landscape_4_3", "portrait_3_4", "portrait_4_3"]}, "prompt": {"type": "string"}}, "required": ["prompt"]}}"#;
+
+#[cfg(test)]
+const PAYP: &str = r#"{"image_size": "portrait_3_4", "model": "fal/x", "prompt": "x"}"#;
+
+#[cfg(test)]
+const PAYI_1K_11: &str = r#"{"images": ["u1", "u2"], "model": "openai/gpt-image", "num_images": 1, "output_format": "png", "prompt": "x", "quality": "high", "size": "1024*1024"}"#;
+
+#[cfg(test)]
+const PAYI_2K_169: &str = r#"{"background": "transparent", "images": ["u1", "u2"], "model": "openai/gpt-image", "num_images": 1, "output_format": "png", "prompt": "x", "size": "2048*1152", "thinking": "disabled"}"#;
+
+#[cfg(test)]
+const PAYI_4K_169: &str =
+    r#"{"images": ["u1", "u2"], "model": "openai/gpt-image", "num_images": 1, "output_format": "png", "prompt": "x", "size": ""}"#;
+
+#[cfg(test)]
+const PAYI_1K_34: &str = r#"{"images": ["u1", "u2"], "model": "openai/gpt-image", "num_images": 1, "output_format": "png", "prompt": "x", "quality": "auto", "size": "880*1168", "thinking": "disabled"}"#;
 
 #[cfg(test)]
 mod tests {
     //! 期望值由旧执行器的 Go 实现（`internal/upstream`）在同样的规格与请求下生成
 
-    use serde_json::{Value, json};
     use crate::upstream::new_model_spec;
+    use serde_json::{Value, json};
 
     use super::*;
 
@@ -968,11 +1035,26 @@ mod tests {
     const PRESET: &str = r#"{"properties":{"prompt":{"type":"string"},"image_size":{"type":"string","enum":["square_hd","square","landscape_16_9","portrait_9_16","landscape_4_3","portrait_3_4","portrait_4_3"]}},"required":["prompt"]}"#;
 
     fn video_request(ratio: &str, resolution: &str, duration: i32) -> VideoRequest {
-        VideoRequest { image: ImageRequest { prompt: "a cat".into(), ratio: ratio.into(), resolution: resolution.into(), ..Default::default() }, duration, ..Default::default() }
+        VideoRequest {
+            image: ImageRequest { prompt: "a cat".into(), ratio: ratio.into(), resolution: resolution.into(), ..Default::default() },
+            duration,
+            ..Default::default()
+        }
     }
 
     fn image_request(ratio: &str, resolution: &str, transparent: bool, enhanced: bool, quality: &str) -> VideoRequest {
-        VideoRequest { image: ImageRequest { prompt: "x".into(), ratio: ratio.into(), resolution: resolution.into(), transparent, enhanced, quality: quality.into(), ..Default::default() }, ..Default::default() }
+        VideoRequest {
+            image: ImageRequest {
+                prompt: "x".into(),
+                ratio: ratio.into(),
+                resolution: resolution.into(),
+                transparent,
+                enhanced,
+                quality: quality.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
     }
 
     fn json_of(source: &str) -> Value {
@@ -1048,33 +1130,3 @@ mod tests {
         let _ = json!(null);
     }
 }
-
-#[cfg(test)]
-const SPEC1: &str = r#"{"model": "bytedance/seedance", "name": "Seedance", "kind": "video", "capabilities": {"draft": true, "endFrame": true, "ratiosByResolution": {"1080p": ["16:9", "1:1", "9:16", "auto"], "480p": ["16:9", "1:1", "9:16", "auto"], "720p": ["16:9", "1:1", "9:16", "auto"]}, "ratios": ["16:9", "1:1", "9:16", "auto"], "resolutions": ["480p", "720p", "1080p"], "durations": [5, 10], "maxReferences": 1, "sound": "optional"}, "input": {"properties": {"aspect_ratio": {"type": "string", "enum": ["16:9", "9:16", "1:1", "adaptive"]}, "draft": {"type": "boolean", "description": "Use bytedance/seedance-2.5/draft-complete to finish"}, "duration": {"type": "integer", "enum": [5, 10]}, "generate_audio": {"type": "boolean"}, "image": {"type": "string"}, "last_image": {"type": "string"}, "prompt": {"type": "string", "maxLength": 2000}, "prompt_extend": {"type": "boolean"}, "resolution": {"type": "string", "enum": ["480p", "720p", "1080p"]}, "seed": {"type": "integer", "default": -1}}, "required": ["prompt", "seed"]}, "draftComplete": "bytedance/seedance-2.5/draft-complete"}"#;
-
-#[cfg(test)]
-const PAY1: &str = r#"{"aspect_ratio": "adaptive", "duration": 5, "generate_audio": true, "image": "https://x/a.png", "last_image": "https://x/e.png", "model": "bytedance/seedance", "prompt": "a cat", "prompt_extend": false, "resolution": "720p", "seed": -1}"#;
-
-#[cfg(test)]
-const PAY3: &str = r#"{"aspect_ratio": "9:16", "draft": true, "duration": 10, "generate_audio": false, "model": "bytedance/seedance", "prompt": "a cat", "prompt_extend": false, "resolution": "480p", "seed": -1}"#;
-
-#[cfg(test)]
-const SPEC2: &str = r#"{"model": "openai/gpt-image", "name": "GPT", "kind": "image", "capabilities": {"transparent": true, "ratiosByResolution": {"1K": ["21:9", "16:9", "3:2", "4:3", "5:4", "1:1", "4:5", "3:4", "2:3", "9:16", "9:21"], "2K": ["21:9", "16:9", "3:2", "4:3", "5:4", "1:1", "4:5", "3:4", "2:3", "9:16", "9:21"]}, "ratios": ["21:9", "16:9", "3:2", "4:3", "5:4", "1:1", "4:5", "3:4", "2:3", "9:16", "9:21"], "resolutions": ["1K", "2K"], "maxReferences": 3}, "input": {"properties": {"background": {"type": "string", "enum": ["auto", "transparent", "opaque"]}, "images": {"type": "array", "maxItems": 3}, "num_images": {"type": "integer", "minimum": 1, "maximum": 4}, "output_format": {"type": "string", "enum": ["png", "jpeg", "webp"]}, "prompt": {"type": "string"}, "quality": {"type": "string", "enum": ["low", "medium", "high", "auto"]}, "size": {"type": "string", "description": "Valid range: 512*512–2048*2048. The product of width × height must not exceed 2,359,296", "default": "1024*1024", "minimum": 512, "maximum": 2048}, "thinking": {"type": "string", "enum": ["enabled", "disabled"]}}, "required": ["prompt"]}}"#;
-
-#[cfg(test)]
-const SPEC3: &str = r#"{"model": "fal/x", "name": "X", "kind": "image", "capabilities": {"ratiosByResolution": {"1K": ["16:9", "4:3", "1:1", "3:4", "9:16"]}, "ratios": ["16:9", "4:3", "1:1", "3:4", "9:16"], "resolutions": ["1K"], "maxReferences": 0}, "input": {"properties": {"image_size": {"type": "string", "enum": ["square_hd", "square", "landscape_16_9", "portrait_9_16", "landscape_4_3", "portrait_3_4", "portrait_4_3"]}, "prompt": {"type": "string"}}, "required": ["prompt"]}}"#;
-
-#[cfg(test)]
-const PAYP: &str = r#"{"image_size": "portrait_3_4", "model": "fal/x", "prompt": "x"}"#;
-
-#[cfg(test)]
-const PAYI_1K_11: &str = r#"{"images": ["u1", "u2"], "model": "openai/gpt-image", "num_images": 1, "output_format": "png", "prompt": "x", "quality": "high", "size": "1024*1024"}"#;
-
-#[cfg(test)]
-const PAYI_2K_169: &str = r#"{"background": "transparent", "images": ["u1", "u2"], "model": "openai/gpt-image", "num_images": 1, "output_format": "png", "prompt": "x", "size": "2048*1152", "thinking": "disabled"}"#;
-
-#[cfg(test)]
-const PAYI_4K_169: &str = r#"{"images": ["u1", "u2"], "model": "openai/gpt-image", "num_images": 1, "output_format": "png", "prompt": "x", "size": ""}"#;
-
-#[cfg(test)]
-const PAYI_1K_34: &str = r#"{"images": ["u1", "u2"], "model": "openai/gpt-image", "num_images": 1, "output_format": "png", "prompt": "x", "quality": "auto", "size": "880*1168", "thinking": "disabled"}"#;

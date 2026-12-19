@@ -11,7 +11,7 @@ use shotpoet_core::api::account::Device;
 use super::parts::*;
 use crate::i18n::{t, t_with};
 use crate::store::{AppStore, Load};
-use crate::theme::{Palette, ThemeExt, Typography};
+use crate::theme::{ThemeExt, Typography};
 use crate::ui::avatar::{Tone, avatar};
 use crate::ui::popup::{Align, BoundsCell, CellMap, Place, Side, popup};
 use crate::ui::{account_name, button, dialog, field, icon, switch};
@@ -49,7 +49,17 @@ impl ProfilePanel {
         })
         .detach();
 
-        Self { store, sign_out, name, editing: false, confirm: None, pending: false, cells: CellMap::default(), remove_all: BoundsCell::default(), removing: Vec::new() }
+        Self {
+            store,
+            sign_out,
+            name,
+            editing: false,
+            confirm: None,
+            pending: false,
+            cells: CellMap::default(),
+            remove_all: BoundsCell::default(),
+            removing: Vec::new(),
+        }
     }
 
     fn display_name(&self, cx: &App) -> String {
@@ -95,11 +105,17 @@ impl ProfilePanel {
 }
 
 fn describe(device: &Device) -> String {
-    [t(if device.mobile { "account.profile.mobile" } else { "account.profile.desktop" }), device.system.clone(), device.browser.clone(), (if device.mobile { "MOBILE-WEB" } else { "PC-WEB" }).to_owned(), device.ip.clone()]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" | ")
+    [
+        t(if device.mobile { "account.profile.mobile" } else { "account.profile.desktop" }),
+        device.system.clone(),
+        device.browser.clone(),
+        (if device.mobile { "MOBILE-WEB" } else { "PC-WEB" }).to_owned(),
+        device.ip.clone(),
+    ]
+    .into_iter()
+    .filter(|part| !part.is_empty())
+    .collect::<Vec<_>>()
+    .join(" | ")
 }
 
 impl Render for ProfilePanel {
@@ -149,44 +165,100 @@ impl Render for ProfilePanel {
                     .items_center()
                     .gap(px(12.))
                     .child(avatar(52., &name, image, Tone::Tertiary, p))
-                    .child(div().flex_1().min_w_0().v_flex().gap(px(4.)).child(div().truncate().t_body_strong().child(name.clone())).child(div().truncate().t_caption().text_color(p.disabled).child(email.clone())))
-                    .child(button::outline("change-avatar", t("account.profile.changeAvatar")).on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |store, cx| store.change_avatar(cx))))),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .v_flex()
+                            .gap(px(4.))
+                            .child(div().truncate().t_body_strong().child(name.clone()))
+                            .child(div().truncate().t_caption().text_color(p.disabled).child(email.clone())),
+                    )
+                    .child(
+                        button::outline("change-avatar", t("account.profile.changeAvatar"))
+                            .on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |store, cx| store.change_avatar(cx)))),
+                    ),
             )
-            .child(div().mt(px(16.)).h(px(20.)).h_flex().items_center().justify_between().gap(px(16.)).t_body().child(t("account.profile.userName")).child(name_field))
-            .child(div().mt(px(16.)).h(px(20.)).h_flex().items_center().justify_between().gap(px(16.)).t_body().child(t("account.profile.email")).child(div().min_w_0().truncate().text_color(p.disabled).child(email)));
+            .child(
+                div()
+                    .mt(px(16.))
+                    .h(px(20.))
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(16.))
+                    .t_body()
+                    .child(t("account.profile.userName"))
+                    .child(name_field),
+            )
+            .child(
+                div()
+                    .mt(px(16.))
+                    .h(px(20.))
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(16.))
+                    .t_body()
+                    .child(t("account.profile.email"))
+                    .child(div().min_w_0().truncate().text_color(p.disabled).child(email)),
+            );
 
-        let connections = div().mt(px(48.)).child(section_title(t("account.profile.connections"), true, p)).child(div().mt(px(16.)).v_flex().gap(px(16.)).children(METHODS.iter().enumerate().map(|(index, (method, label, icon_name))| {
-            let linked = profile.as_ref().and_then(|profile| profile.connections.get(*method).cloned());
-            let status = match &linked {
-                Some(name) if !name.is_empty() => name.clone(),
-                Some(_) => t("account.profile.connected"),
-                None => t("account.profile.notConnected"),
-            };
-            let cell = self.cells.get(method);
-            let site = site.clone();
+        let connections = div().mt(px(48.)).child(section_title(t("account.profile.connections"), true, p)).child(
+            div().mt(px(16.)).v_flex().gap(px(16.)).children(METHODS.iter().enumerate().map(|(index, (method, label, icon_name))| {
+                let linked = profile.as_ref().and_then(|profile| profile.connections.get(*method).cloned());
+                let status = match &linked {
+                    Some(name) if !name.is_empty() => name.clone(),
+                    Some(_) => t("account.profile.connected"),
+                    None => t("account.profile.notConnected"),
+                };
+                let cell = self.cells.get(method);
+                let site = site.clone();
 
-            div()
-                .h_flex()
-                .items_center()
-                .gap(px(12.))
-                .child(div().size(px(40.)).flex_none().flex().items_center().justify_center().rounded_full().bg(p.surface).border_1().border_color(p.border).child(icon(icon_name, 20, p.primary)))
-                .child(div().flex_1().min_w_0().child(div().t_body_strong().child(*label)).child(div().mt(px(4.)).truncate().t_caption().text_color(if linked.is_some() { p.secondary } else { p.tertiary }).child(status)))
-                .child(
-                    div().relative().child(cell.track()).child(if linked.is_some() {
-                        button::outline(("disconnect", index), t("account.profile.disconnect")).min_w(112.).on_click(cx.listener(move |this, _, _, cx| {
-                            this.confirm = Some(Confirm::Disconnect(index));
-                            this.pending = false;
-                            cx.notify();
-                        }))
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .size(px(40.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .bg(p.surface)
+                            .border_1()
+                            .border_color(p.border)
+                            .child(icon(icon_name, 20, p.primary)),
+                    )
+                    .child(
+                        div().flex_1().min_w_0().child(div().t_body_strong().child(*label)).child(
+                            div()
+                                .mt(px(4.))
+                                .truncate()
+                                .t_caption()
+                                .text_color(if linked.is_some() { p.secondary } else { p.tertiary })
+                                .child(status),
+                        ),
+                    )
+                    .child(div().relative().child(cell.track()).child(if linked.is_some() {
+                        button::outline(("disconnect", index), t("account.profile.disconnect")).min_w(112.).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                this.confirm = Some(Confirm::Disconnect(index));
+                                this.pending = false;
+                                cx.notify();
+                            },
+                        ))
                     } else {
                         button::outline(("connect", index), t("account.profile.connect")).min_w(112.).on_click(move |_, _, cx| {
                             if let Ok(url) = site.join("/?account=profile") {
                                 cx.open_url(url.as_str());
                             }
                         })
-                    }),
-                )
-        })));
+                    }))
+            })),
+        );
 
         let emails = {
             let store = self.store.clone();
@@ -197,8 +269,16 @@ impl Render for ProfilePanel {
                     .h_flex()
                     .items_center()
                     .gap(px(16.))
-                    .child(div().flex_1().min_w_0().child(div().t_body_strong().child(t("account.profile.newsletter"))).child(div().mt(px(8.)).t_caption().text_color(p.tertiary).child(t("account.profile.newsletterHint"))))
-                    .child(switch::switch("newsletter", newsletter, window, cx, move |next, _, cx| store.update(cx, |store, cx| store.set_newsletter(next, cx)))),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().t_body_strong().child(t("account.profile.newsletter")))
+                            .child(div().mt(px(8.)).t_caption().text_color(p.tertiary).child(t("account.profile.newsletterHint"))),
+                    )
+                    .child(switch::switch("newsletter", newsletter, window, cx, move |next, _, cx| {
+                        store.update(cx, |store, cx| store.set_newsletter(next, cx))
+                    })),
             )
         };
 
@@ -211,9 +291,25 @@ impl Render for ProfilePanel {
                     let removed = self.removing.contains(&device.key);
                     let device_clone = device.clone();
                     let action = if device.current {
-                        div().h(px(28.)).px(px(12.)).flex().items_center().rounded_full().bg(p.surface).border_1().border_color(p.alpha2).t_caption().whitespace_nowrap().text_color(p.disabled).child(t("account.profile.currentDevice")).into_any_element()
+                        div()
+                            .h(px(28.))
+                            .px(px(12.))
+                            .flex()
+                            .items_center()
+                            .rounded_full()
+                            .bg(p.surface)
+                            .border_1()
+                            .border_color(p.alpha2)
+                            .t_caption()
+                            .whitespace_nowrap()
+                            .text_color(p.disabled)
+                            .child(t("account.profile.currentDevice"))
+                            .into_any_element()
                     } else {
-                        button::outline(SharedString::from(format!("remove-{}", device.key)), t("account.profile.removeDevice")).small().on_click(cx.listener(move |this, _, _, cx| this.remove_device(device_clone.clone(), cx))).into_any_element()
+                        button::outline(SharedString::from(format!("remove-{}", device.key)), t("account.profile.removeDevice"))
+                            .small()
+                            .on_click(cx.listener(move |this, _, _, cx| this.remove_device(device_clone.clone(), cx)))
+                            .into_any_element()
                     };
 
                     table_row(
@@ -241,17 +337,30 @@ impl Render for ProfilePanel {
                     .h_flex()
                     .items_center()
                     .gap(px(16.))
-                    .child(div().flex_1().min_w_0().child(div().t_body_strong().child(t("account.profile.removeAll"))).child(div().mt(px(8.)).min_h(px(48.)).t_caption().text_color(p.tertiary).child(t("account.profile.removeAllHint"))))
-                    .child(div().relative().child(remove_all.track()).child(button::danger("remove-all", t("account.profile.removeAll")).min_w(162.).on_click(cx.listener(|this, _, _, cx| {
-                        this.confirm = Some(Confirm::RemoveAll);
-                        this.pending = false;
-                        cx.notify();
-                    })))),
+                    .child(div().flex_1().min_w_0().child(div().t_body_strong().child(t("account.profile.removeAll"))).child(
+                        div().mt(px(8.)).min_h(px(48.)).t_caption().text_color(p.tertiary).child(t("account.profile.removeAllHint")),
+                    ))
+                    .child(div().relative().child(remove_all.track()).child(
+                        button::danger("remove-all", t("account.profile.removeAll")).min_w(162.).on_click(cx.listener(|this, _, _, cx| {
+                            this.confirm = Some(Confirm::RemoveAll);
+                            this.pending = false;
+                            cx.notify();
+                        })),
+                    )),
             )
             .child(
                 div()
                     .mt(px(16.))
-                    .child(table_header(&device_cols, vec![div().child(t("account.profile.onlineStatus")).into_any_element(), div().child(t("account.profile.deviceInfo")).into_any_element(), div().into_any_element()], false, p))
+                    .child(table_header(
+                        &device_cols,
+                        vec![
+                            div().child(t("account.profile.onlineStatus")).into_any_element(),
+                            div().child(t("account.profile.deviceInfo")).into_any_element(),
+                            div().into_any_element(),
+                        ],
+                        false,
+                        p,
+                    ))
                     .children(device_rows)
                     .when(devices.failed(), |table| table.child(table_empty(t("account.loadFailed"), p))),
             );
@@ -262,9 +371,19 @@ impl Render for ProfilePanel {
                     let (method, label, _) = METHODS[*index];
                     let provider = vec![("provider", label.to_owned())];
 
-                    (self.cells.get(method).get(), t_with("account.profile.disconnectTitle", &provider), t_with("account.profile.disconnectDescription", &provider), t("account.profile.disconnect"))
+                    (
+                        self.cells.get(method).get(),
+                        t_with("account.profile.disconnectTitle", &provider),
+                        t_with("account.profile.disconnectDescription", &provider),
+                        t("account.profile.disconnect"),
+                    )
                 }
-                Confirm::RemoveAll => (self.remove_all.get(), t("account.profile.removeAllTitle"), t("account.profile.removeAllDescription"), t("account.profile.remove")),
+                Confirm::RemoveAll => (
+                    self.remove_all.get(),
+                    t("account.profile.removeAllTitle"),
+                    t("account.profile.removeAllDescription"),
+                    t("account.profile.remove"),
+                ),
             };
             let cancel = weak.clone();
             let dismiss = weak.clone();
@@ -311,6 +430,3 @@ impl Render for ProfilePanel {
         panel("profile-panel").child(info).child(connections).child(emails).child(devices_section).children(overlay)
     }
 }
-
-#[allow(dead_code)]
-fn unused(_: Palette) {}

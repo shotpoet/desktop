@@ -44,7 +44,12 @@ impl Root {
         cx.observe_window_bounds(window, |_, window, cx| {
             let bounds = window.bounds();
             crate::workspace::layout::Layout::set_window(
-                crate::workspace::layout::WindowRect { x: f32::from(bounds.origin.x), y: f32::from(bounds.origin.y), width: f32::from(bounds.size.width), height: f32::from(bounds.size.height) },
+                crate::workspace::layout::WindowRect {
+                    x: f32::from(bounds.origin.x),
+                    y: f32::from(bounds.origin.y),
+                    width: f32::from(bounds.size.width),
+                    height: f32::from(bounds.size.height),
+                },
                 cx,
             );
         })

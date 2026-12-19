@@ -3,13 +3,12 @@
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use shotpoet_core::agent::{Media, ProjectDetail, SegmentQuote, Shot, ShotSettings};
+use shotpoet_core::agent::{Media, ProjectDetail, Shot, ShotSettings};
 use shotpoet_core::api::models::Model;
 use shotpoet_player::Source;
 
 use super::block::{BlockMenu, SegmentBlock};
 use super::header::pill;
-use crate::ui::model_icon::model_icon;
 use super::kit::{MenuRow, Tip, blob, credit_button, dropdown, menu_group, menu_separator, popup_box, progress_ring};
 use super::logic::*;
 use super::player::ShotPlayer;
@@ -17,6 +16,7 @@ use crate::i18n::{t, t_with, translate_server};
 use crate::images::Thumb;
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
+use crate::ui::model_icon::model_icon;
 
 impl SegmentBlock {
     fn version_status(&self, board: &shotpoet_core::agent::Workspace, media: &Media) -> Option<String> {
@@ -85,25 +85,28 @@ impl SegmentBlock {
         let silent_model = quote.as_ref().is_some_and(|quote| quote.error.as_deref().is_none_or(str::is_empty) && !quote.sound);
         let generating = matches!(state, VideoState::Generating) || launching;
         let sound = state_media.as_ref().and_then(|media| media_sound(&board, media));
-        let silent = view.is_some() && (sound == Some(false) || (sound.is_none() && view.as_ref().is_some_and(|view| view.video && self.audio.get(&view.src) == Some(&false))));
+        let silent = view.is_some()
+            && (sound == Some(false)
+                || (sound.is_none() && view.as_ref().is_some_and(|view| view.video && self.audio.get(&view.src) == Some(&false))));
 
         // 上传与资源库里的视频不知道有没有声音：读文件头看有没有音轨，按地址缓存
-        if let Some(view) = view.as_ref().filter(|view| view.video && sound.is_none()) {
-            if !self.audio.contains_key(&view.src) && self.probing.insert(view.src.clone()) {
-                let source = self.player_source(view, cx);
-                let src = view.src.clone();
-                let task = shotpoet_player::probe_async(source);
+        if let Some(view) = view.as_ref().filter(|view| view.video && sound.is_none())
+            && !self.audio.contains_key(&view.src)
+            && self.probing.insert(view.src.clone())
+        {
+            let source = self.player_source(view, cx);
+            let src = view.src.clone();
+            let task = shotpoet_player::probe_async(source);
 
-                cx.spawn(async move |this, cx| {
-                    let audio = task.await.map(|info| info.has_audio).unwrap_or(true);
+            cx.spawn(async move |this, cx| {
+                let audio = task.await.map(|info| info.has_audio).unwrap_or(true);
 
-                    let _ = this.update(cx, |this, cx| {
-                        this.audio.insert(src, audio);
-                        cx.notify();
-                    });
-                })
-                .detach();
-            }
+                let _ = this.update(cx, |this, cx| {
+                    this.audio.insert(src, audio);
+                    cx.notify();
+                });
+            })
+            .detach();
         }
         let reason = if let Some(error) = quote.as_ref().and_then(|quote| quote.error.clone()).filter(|error| !error.is_empty()) {
             Some(translate_server(&error))
@@ -112,7 +115,11 @@ impl SegmentBlock {
         } else {
             None
         };
-        let model: Option<&Model> = if !is_auto_model(&model_id) { models.iter().find(|item| item.id == model_id) } else { quote.as_ref().and_then(|quote| quote.model.as_deref()).and_then(|id| models.iter().find(|item| item.id == id)) };
+        let model: Option<&Model> = if !is_auto_model(&model_id) {
+            models.iter().find(|item| item.id == model_id)
+        } else {
+            quote.as_ref().and_then(|quote| quote.model.as_deref()).and_then(|id| models.iter().find(|item| item.id == id))
+        };
         let model_name = model.map(|model| model.name.clone()).unwrap_or_else(|| t("agent.storyboard.auto"));
         let locked = project.segment_locked;
         let box_size = self.video_measure.fit(ratio_value(&ratio));
@@ -198,11 +205,49 @@ impl SegmentBlock {
                                 _ => t("agent.storyboard.failed"),
                             };
 
-                            el.child(div().absolute().inset_0().v_flex().items_center().justify_center().gap(px(8.)).px(px(24.)).child(icon("info", 20, p.warning)).child(div().max_h(px(48.)).overflow_hidden().text_center().t_caption().text_color(p.secondary).child(error)))
+                            el.child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .v_flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .gap(px(8.))
+                                    .px(px(24.))
+                                    .child(icon("info", 20, p.warning))
+                                    .child(
+                                        div()
+                                            .max_h(px(48.))
+                                            .overflow_hidden()
+                                            .text_center()
+                                            .t_caption()
+                                            .text_color(p.secondary)
+                                            .child(error),
+                                    ),
+                            )
                         })
-                        .when(!uploading && matches!(state, VideoState::Video(_) | VideoState::Candidate(_)) && view.is_none() && shown.is_some(), |el| {
-                            el.child(div().absolute().inset_0().v_flex().items_center().justify_center().gap(px(4.)).px(px(24.)).t_caption().text_color(p.tertiary).child(icon("type-video", 20, p.tertiary)).child(t("agent.storyboard.fileRemoved")))
-                        }),
+                        .when(
+                            !uploading
+                                && matches!(state, VideoState::Video(_) | VideoState::Candidate(_))
+                                && view.is_none()
+                                && shown.is_some(),
+                            |el| {
+                                el.child(
+                                    div()
+                                        .absolute()
+                                        .inset_0()
+                                        .v_flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .gap(px(4.))
+                                        .px(px(24.))
+                                        .t_caption()
+                                        .text_color(p.tertiary)
+                                        .child(icon("type-video", 20, p.tertiary))
+                                        .child(t("agent.storyboard.fileRemoved")),
+                                )
+                            },
+                        ),
                 )
                 .into_any_element(),
         };
@@ -213,7 +258,17 @@ impl SegmentBlock {
             _ => None,
         };
         let button_class = |id: &'static str, name: &'static str, enabled: bool| {
-            div().id(id).w(px(32.)).h(px(32.)).flex_none().flex().items_center().justify_center().rounded_full().when(enabled, |el| el.cursor_pointer().hover(|el| el.bg(p.alpha1))).child(icon(name, 16, if enabled { p.secondary } else { p.disabled }))
+            div()
+                .id(id)
+                .w(px(32.))
+                .h(px(32.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .when(enabled, |el| el.cursor_pointer().hover(|el| el.bg(p.alpha1)))
+                .child(icon(name, 16, if enabled { p.secondary } else { p.disabled }))
         };
         let close = self.action(cx, |this, cx| this.close_menu(cx));
         let shot_key = shot.key.clone();
@@ -227,7 +282,10 @@ impl SegmentBlock {
                     let key = media.key.clone();
                     let shot_key = shot_key.clone();
                     let disabled = status.is_some();
-                    let trail = status.or_else(|| (media_sound(&board, media) == Some(false) && media_view(&board, media).is_some()).then(|| t("agent.storyboard.silent")));
+                    let trail = status.or_else(|| {
+                        (media_sound(&board, media) == Some(false) && media_view(&board, media).is_some())
+                            .then(|| t("agent.storyboard.silent"))
+                    });
 
                     MenuRow::new(SharedString::from(format!("version-{}", media.key)), format!("v{}", media.number))
                         .checked(adopted.is_some_and(|item| item.key == media.key))
@@ -261,7 +319,9 @@ impl SegmentBlock {
                         .child(icon("chevron-down", 16, p.secondary))
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(BlockMenu::Versions, cx))),
                 )
-                .when(self.menu == Some(BlockMenu::Versions), |el| el.child(dropdown(false, false, 32., close, popup_box(p).w(px(224.)).max_h(px(360.)).overflow_hidden().children(rows))))
+                .when(self.menu == Some(BlockMenu::Versions), |el| {
+                    el.child(dropdown(false, false, 32., close, popup_box(p).w(px(224.)).max_h(px(360.)).overflow_hidden().children(rows)))
+                })
         });
 
         let adopt_button = candidate.map(|key| {
@@ -277,7 +337,8 @@ impl SegmentBlock {
                 .rounded_full()
                 .bg(p.accent)
                 .text_color(p.inverse)
-                .t_body_strong().font_weight(FontWeight::SEMIBOLD)
+                .t_body_strong()
+                .font_weight(FontWeight::SEMIBOLD)
                 .whitespace_nowrap()
                 .cursor_pointer()
                 .hover(|el| el.opacity(0.92))
@@ -292,11 +353,13 @@ impl SegmentBlock {
         });
 
         let download_view = adopted_view.clone();
-        let download = button_class("download", "download", adopted_view.is_some()).tip(t("agent.storyboard.download"), p).on_click(cx.listener(move |this, _, _, cx| {
-            if let Some(view) = download_view.clone() {
-                this.store.update(cx, |store, cx| store.download_file(view.src, view.name, cx));
-            }
-        }));
+        let download = button_class("download", "download", adopted_view.is_some()).tip(t("agent.storyboard.download"), p).on_click(
+            cx.listener(move |this, _, _, cx| {
+                if let Some(view) = download_view.clone() {
+                    this.store.update(cx, |store, cx| store.download_file(view.src, view.name, cx));
+                }
+            }),
+        );
 
         // 更多菜单：上传视频、从资源库选择、在文件夹中显示、删除段落
         let reveal_path = view.as_ref().filter(|view| view.local && std::path::Path::new(&view.src).exists()).map(|view| view.src.clone());
@@ -311,14 +374,15 @@ impl SegmentBlock {
                     .on_select(self.action(cx, move |this, cx| {
                         this.close_menu(cx);
                         let key = upload_key.clone();
-                        let paths = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
+                        let paths =
+                            cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
                         let store = this.store.clone();
 
                         cx.spawn(async move |_, cx| {
-                            if let Ok(Ok(Some(paths))) = paths.await {
-                                if let Some(path) = paths.into_iter().next() {
-                                    let _ = store.update(cx, |store, cx| store.upload_video(&key, path, cx));
-                                }
+                            if let Ok(Ok(Some(paths))) = paths.await
+                                && let Some(path) = paths.into_iter().next()
+                            {
+                                store.update(cx, |store, cx| store.upload_video(&key, path, cx));
                             }
                         })
                         .detach();
@@ -371,12 +435,18 @@ impl SegmentBlock {
             rows
         };
         let library_picker_slot = if self.picking { Some(self.library_picker(p, cx)) } else { None };
-        let library_picker_slot = library_picker_slot.map(|element| element);
         let more = div()
             .relative()
             .flex_none()
-            .child(button_class("video-more", "menu", true).when(self.menu == Some(BlockMenu::More), |el| el.bg(p.alpha1)).when(self.menu != Some(BlockMenu::More), |el| el.tip(t("agent.storyboard.more"), p)).on_click(cx.listener(|this, _, _, cx| this.toggle_menu(BlockMenu::More, cx))))
-            .when(self.menu == Some(BlockMenu::More), |el| el.child(dropdown(false, true, 32., close, popup_box(p).w(px(224.)).children(more_rows))))
+            .child(
+                button_class("video-more", "menu", true)
+                    .when(self.menu == Some(BlockMenu::More), |el| el.bg(p.alpha1))
+                    .when(self.menu != Some(BlockMenu::More), |el| el.tip(t("agent.storyboard.more"), p))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(BlockMenu::More, cx))),
+            )
+            .when(self.menu == Some(BlockMenu::More), |el| {
+                el.child(dropdown(false, true, 32., close, popup_box(p).w(px(224.)).children(more_rows)))
+            })
             .children(library_picker_slot);
 
         // 底部：模型与参数
@@ -389,16 +459,43 @@ impl SegmentBlock {
                 .items_center()
                 .gap(px(12.))
                 .min_w_0()
-                .child(div().h_flex().min_w_0().items_center().gap(px(6.)).t_body().text_color(p.primary).opacity(0.45).child(match model {
-                    Some(model) => model_icon(model, &images, p).into_any_element(),
-                    None => icon("sliders", 20, p.primary).into_any_element(),
-                }).child(div().truncate().child(model_name.clone())))
-                .child(div().h_flex().flex_none().items_center().gap(px(6.)).t_body().text_color(p.primary).opacity(0.45).child(icon("sliders", 20, p.primary)).child(format!("{} · {}", ratio, resolution)))
+                .child(
+                    div()
+                        .h_flex()
+                        .min_w_0()
+                        .items_center()
+                        .gap(px(6.))
+                        .t_body()
+                        .text_color(p.primary)
+                        .opacity(0.45)
+                        .child(match model {
+                            Some(model) => model_icon(model, &images, p).into_any_element(),
+                            None => icon("sliders", 20, p.primary).into_any_element(),
+                        })
+                        .child(div().truncate().child(model_name.clone())),
+                )
+                .child(
+                    div()
+                        .h_flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(6.))
+                        .t_body()
+                        .text_color(p.primary)
+                        .opacity(0.45)
+                        .child(icon("sliders", 20, p.primary))
+                        .child(format!("{} · {}", ratio, resolution)),
+                )
                 .into_any_element()
         } else {
             let model_rows: Vec<AnyElement> = {
                 let mut rows = vec![
-                    MenuRow::new("seg-model-auto", t("agent.storyboard.auto")).leading(icon("sliders", 20, p.primary)).checked(is_auto_model(&model_id)).on_select(self.shot_model_choice(AUTO_MODEL.to_owned(), resolution.clone(), cx)).render(p).into_any_element(),
+                    MenuRow::new("seg-model-auto", t("agent.storyboard.auto"))
+                        .leading(icon("sliders", 20, p.primary))
+                        .checked(is_auto_model(&model_id))
+                        .on_select(self.shot_model_choice(AUTO_MODEL.to_owned(), resolution.clone(), cx))
+                        .render(p)
+                        .into_any_element(),
                     menu_separator(p).into_any_element(),
                 ];
 
@@ -429,7 +526,9 @@ impl SegmentBlock {
                             let value = value.clone();
                             let key = key.clone();
 
-                            this.store.update(cx, |store, cx| store.save_shot_settings(&key, ShotSettings { resolution: Some(value), ..Default::default() }, cx));
+                            this.store.update(cx, |store, cx| {
+                                store.save_shot_settings(&key, ShotSettings { resolution: Some(value), ..Default::default() }, cx)
+                            });
                         }))
                         .render(p)
                         .into_any_element()
@@ -464,7 +563,15 @@ impl SegmentBlock {
                                 .child(div().truncate().child(model_name.clone()))
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(BlockMenu::Model, cx))),
                         )
-                        .when(model_menu_open, |el| el.child(dropdown(true, false, 32., model_close, popup_box(p).w(px(288.)).max_h(px(440.)).overflow_hidden().children(model_rows)))),
+                        .when(model_menu_open, |el| {
+                            el.child(dropdown(
+                                true,
+                                false,
+                                32.,
+                                model_close,
+                                popup_box(p).w(px(288.)).max_h(px(440.)).overflow_hidden().children(model_rows),
+                            ))
+                        }),
                 )
                 .child(
                     div()
@@ -483,7 +590,15 @@ impl SegmentBlock {
                                 .child(resolution.clone())
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(BlockMenu::Params, cx))),
                         )
-                        .when(params_menu_open, |el| el.child(dropdown(true, false, 32., params_close, popup_box(p).w(px(224.)).max_h(px(400.)).overflow_hidden().children(resolution_rows)))),
+                        .when(params_menu_open, |el| {
+                            el.child(dropdown(
+                                true,
+                                false,
+                                32.,
+                                params_close,
+                                popup_box(p).w(px(224.)).max_h(px(400.)).overflow_hidden().children(resolution_rows),
+                            ))
+                        }),
                 )
                 .into_any_element()
         };
@@ -501,14 +616,19 @@ impl SegmentBlock {
             let button = credit_button("segment-generate", label, credits_shown, false, disabled, p);
             let expected = quote.as_ref().map_or(0, |quote| quote.credits);
             let key = shot.key.clone();
-            let button = if disabled { button.on_click(|_, _, _| {}) } else { button.on_click(cx.listener(move |this, _, _, cx| this.store.update(cx, |store, cx| store.generate_segments(vec![key.clone()], expected, cx)))) };
+            let button = if disabled {
+                button.on_click(|_, _, _| {})
+            } else {
+                button.on_click(cx.listener(move |this, _, _, cx| {
+                    this.store.update(cx, |store, cx| store.generate_segments(vec![key.clone()], expected, cx))
+                }))
+            };
 
             match reason.clone().filter(|_| !generating) {
                 Some(reason) => div().id("segment-generate-tip").flex_none().tip(reason, p).child(button).into_any_element(),
                 None => button.into_any_element(),
             }
         };
-
 
         div()
             .v_flex()
@@ -525,13 +645,52 @@ impl SegmentBlock {
                     .gap(px(4.))
                     .pr(px(8.))
                     .pl(px(16.))
-                    .child(div().flex_none().t_body_strong().font_weight(FontWeight::SEMIBOLD).text_color(p.primary).child(t("agent.storyboard.video")))
-                    .child(div().flex_1().min_w_0().h_flex().items_center().justify_center().gap(px(4.)).children(version_menu).children(adopt_button))
+                    .child(
+                        div()
+                            .flex_none()
+                            .t_body_strong()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.primary)
+                            .child(t("agent.storyboard.video")),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_flex()
+                            .items_center()
+                            .justify_center()
+                            .gap(px(4.))
+                            .children(version_menu)
+                            .children(adopt_button),
+                    )
                     .child(download)
                     .child(more),
             )
-            .child(div().relative().mx(px(16.)).mt(px(10.)).h(px(276.)).flex_none().child(self.video_measure.element(entity)).child(frame_content))
-            .child(div().h(px(48.)).flex_none().mt_auto().h_flex().items_center().gap(px(12.)).pr(px(8.)).pl(px(16.)).child(footer_left).children(silent_model.then(|| silent_badge(p))).child(div().ml_auto().flex_none().child(generate_button)))
+            .child(
+                div()
+                    .relative()
+                    .mx(px(16.))
+                    .mt(px(10.))
+                    .h(px(276.))
+                    .flex_none()
+                    .child(self.video_measure.element(entity))
+                    .child(frame_content),
+            )
+            .child(
+                div()
+                    .h(px(48.))
+                    .flex_none()
+                    .mt_auto()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .pr(px(8.))
+                    .pl(px(16.))
+                    .child(footer_left)
+                    .children(silent_model.then(|| silent_badge(p)))
+                    .child(div().ml_auto().flex_none().child(generate_button)),
+            )
             .into_any_element()
     }
 
@@ -610,9 +769,22 @@ impl SegmentBlock {
             true,
             32.,
             close,
-            popup_box(p).w(px(320.)).child(div().px(px(8.)).pb(px(8.)).pt(px(4.)).t_caption().text_color(p.tertiary).child(t("composer.mention.library"))).child(
-                div().id("library-grid").h_flex().flex_wrap().gap(px(4.)).max_h(px(344.)).overflow_y_scroll().children(cells).when(empty, |el| el.child(div().px(px(8.)).pb(px(4.)).t_caption().text_color(p.tertiary).child(t("composer.library.empty")))),
-            ),
+            popup_box(p)
+                .w(px(320.))
+                .child(div().px(px(8.)).pb(px(8.)).pt(px(4.)).t_caption().text_color(p.tertiary).child(t("composer.mention.library")))
+                .child(
+                    div()
+                        .id("library-grid")
+                        .h_flex()
+                        .flex_wrap()
+                        .gap(px(4.))
+                        .max_h(px(344.))
+                        .overflow_y_scroll()
+                        .children(cells)
+                        .when(empty, |el| {
+                            el.child(div().px(px(8.)).pb(px(4.)).t_caption().text_color(p.tertiary).child(t("composer.library.empty")))
+                        }),
+                ),
         )
         .into_any_element()
     }
@@ -624,5 +796,16 @@ pub fn silent_icon(size: u32, color: Rgba, _p: Palette) -> impl IntoElement {
 }
 
 fn silent_badge(p: Palette) -> impl IntoElement {
-    div().id("silent-model").ml(px(-8.)).w(px(32.)).h(px(32.)).flex_none().flex().items_center().justify_center().rounded_full().tip(t("agent.storyboard.silentModel"), p).child(silent_icon(16, p.warning, p))
+    div()
+        .id("silent-model")
+        .ml(px(-8.))
+        .w(px(32.))
+        .h(px(32.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .tip(t("agent.storyboard.silentModel"), p)
+        .child(silent_icon(16, p.warning, p))
 }

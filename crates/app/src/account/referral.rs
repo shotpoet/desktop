@@ -133,9 +133,20 @@ impl Render for ReferralPanel {
         let link = format!("{}/invite/{}", site.as_str().trim_end_matches('/'), data.code);
         let rules = if data.enabled {
             [
-                t_with("account.referral.rules.payment", &[("count", data.delay_days.to_string()), ("amount", format!("US${}", crate::ui::number::decimal(data.minimum_payment as f64 / 100., 2))), ("credits", group(data.reward))]),
+                t_with(
+                    "account.referral.rules.payment",
+                    &[
+                        ("count", data.delay_days.to_string()),
+                        ("amount", format!("US${}", crate::ui::number::decimal(data.minimum_payment as f64 / 100., 2))),
+                        ("credits", group(data.reward)),
+                    ],
+                ),
                 t("account.referral.rules.models"),
-                if data.valid_days > 0 { t_with("account.referral.rules.expiry", &[("count", data.valid_days.to_string())]) } else { String::new() },
+                if data.valid_days > 0 {
+                    t_with("account.referral.rules.expiry", &[("count", data.valid_days.to_string())])
+                } else {
+                    String::new()
+                },
                 t_with("account.referral.rules.limit", &[("count", data.monthly_limit.to_string())]),
                 if data.gift_eligible { String::new() } else { t("account.referral.rules.gift") },
             ]
@@ -176,7 +187,12 @@ impl Render for ReferralPanel {
         if data.total == 0 {
             history = history.child(div().mt(px(16.)).child(table_empty(t("account.referral.empty"), p)));
         } else {
-            let mut table = div().mt(px(16.)).child(table_header(&cols, header_labels(&["account.referral.friend", "account.referral.joined", "common.status", "account.referral.reward"]), true, p));
+            let mut table = div().mt(px(16.)).child(table_header(
+                &cols,
+                header_labels(&["account.referral.friend", "account.referral.joined", "common.status", "account.referral.reward"]),
+                true,
+                p,
+            ));
 
             for invitee in &data.items {
                 let status = match invitee.status.as_str() {
@@ -195,18 +211,37 @@ impl Render for ReferralPanel {
                         div().tabular().child(format_datetime(&invitee.joined_at)).into_any_element(),
                         div()
                             .child(div().flex().child(status_pill(t(&format!("account.referral.status.{status}")), p)))
-                            .children((invitee.status == "pending").then(|| invitee.due_at.as_deref().map(|due| div().mt(px(4.)).text_color(p.tertiary).child(format_date(due)))).flatten())
+                            .children(
+                                (invitee.status == "pending")
+                                    .then(|| {
+                                        invitee.due_at.as_deref().map(|due| div().mt(px(4.)).text_color(p.tertiary).child(format_date(due)))
+                                    })
+                                    .flatten(),
+                            )
                             .into_any_element(),
-                        div().tabular().child(if invitee.reward > 0 && invitee.status != "revoked" { format!("+{}", group(invitee.reward)) } else { "-".to_owned() }).into_any_element(),
+                        div()
+                            .tabular()
+                            .child(if invitee.reward > 0 && invitee.status != "revoked" {
+                                format!("+{}", group(invitee.reward))
+                            } else {
+                                "-".to_owned()
+                            })
+                            .into_any_element(),
                     ],
                     p,
                 ));
             }
 
             let me = cx.entity().downgrade();
-            history = history.child(table).children(pagination(self.page, data.total, 8, std::rc::Rc::new(move |page, _, cx| {
-                let _ = me.update(cx, |this, cx| this.set_page(page, cx));
-            }), p));
+            history = history.child(table).children(pagination(
+                self.page,
+                data.total,
+                8,
+                std::rc::Rc::new(move |page, _, cx| {
+                    let _ = me.update(cx, |this, cx| this.set_page(page, cx));
+                }),
+                p,
+            ));
         }
 
         let link_text = link.clone();
@@ -235,7 +270,13 @@ impl Render for ReferralPanel {
                             .h_flex()
                             .items_center()
                             .gap(px(16.))
-                            .child(div().flex_1().min_w_0().child(div().t_body_strong().child(t("account.referral.code"))).child(div().mt(px(8.)).t_caption().text_color(p.tertiary).child(t("account.referral.codeHint"))))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(div().t_body_strong().child(t("account.referral.code")))
+                                    .child(div().mt(px(8.)).t_caption().text_color(p.tertiary).child(t("account.referral.codeHint"))),
+                            )
                             .child(code_field),
                     ),
             )

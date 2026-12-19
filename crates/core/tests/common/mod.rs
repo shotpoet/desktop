@@ -134,7 +134,8 @@ impl Mock {
                         429 => "Too Many Requests",
                         _ => "Status",
                     };
-                    let mut head = format!("HTTP/1.1 {} {reason}\r\nContent-Length: {}\r\nConnection: close\r\n", reply.status, reply.body.len());
+                    let mut head =
+                        format!("HTTP/1.1 {} {reason}\r\nContent-Length: {}\r\nConnection: close\r\n", reply.status, reply.body.len());
                     for (name, value) in &reply.headers {
                         head.push_str(&format!("{name}: {value}\r\n"));
                     }
@@ -195,7 +196,10 @@ async fn read_request(stream: &mut tokio::net::TcpStream) -> Option<Recorded> {
     let mut first = lines.next()?.split(' ');
     let method = first.next()?.to_owned();
     let path = first.next()?.to_owned();
-    let headers: HashMap<String, String> = lines.filter_map(|line| line.split_once(':')).map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim().to_owned())).collect();
+    let headers: HashMap<String, String> = lines
+        .filter_map(|line| line.split_once(':'))
+        .map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim().to_owned()))
+        .collect();
 
     let mut body = buffer[head_end + 4..].to_vec();
 

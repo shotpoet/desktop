@@ -87,7 +87,14 @@ impl Client {
         }
 
         let (client, client_seq) = order();
-        let body = Body { episode: &input.episode, name: &input.name, timeline: input.timeline.as_ref(), client_key: &input.client_key, client, client_seq };
+        let body = Body {
+            episode: &input.episode,
+            name: &input.name,
+            timeline: input.timeline.as_ref(),
+            client_key: &input.client_key,
+            client,
+            client_seq,
+        };
 
         Ok(self.post::<_, EditPlan>(&format!("/api/agent/projects/{project}/edits"), &body).await?.normalized())
     }

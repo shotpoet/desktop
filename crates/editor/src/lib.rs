@@ -11,11 +11,14 @@ pub mod subtitles;
 pub mod text;
 pub mod transcribe;
 
-pub use layout::{Layout, Placement, SourceInfo, SourceKind, edge_length, item_length, key_value, layout_timeline, source_span, source_time_at, speed_of, transform_at, transition_length, volume_at};
-pub use model::*;
 pub use inspector::*;
 pub use interaction::*;
 pub use keyframes::*;
+pub use layout::{
+    Layout, Placement, SourceInfo, SourceKind, edge_length, item_length, key_value, layout_timeline, source_span, source_time_at, speed_of,
+    transform_at, transition_length, volume_at,
+};
+pub use model::*;
 pub use ops::*;
 pub use place::*;
 pub use subtitles::*;

@@ -152,7 +152,11 @@ impl Channel {
             return Err(with_body(no_task_id(), &body));
         }
 
-        let task = Task { id: response.task_id.clone(), path: format!("/query/video_generation?task_id={}", query_escape(&response.task_id)), ..Default::default() };
+        let task = Task {
+            id: response.task_id.clone(),
+            path: format!("/query/video_generation?task_id={}", query_escape(&response.task_id)),
+            ..Default::default()
+        };
 
         self.collect_video(ctx, &self.submitted(ctx, task)).await
     }
@@ -275,7 +279,14 @@ mod tests {
     use crate::upstream::testing::{Reply, fast_waits, serve};
 
     fn channel(base: &str, model: &str) -> Channel {
-        Channel { provider: "minimax".into(), kind: "video".into(), base_url: base.into(), api_key: "key".into(), model: model.into(), ..Default::default() }
+        Channel {
+            provider: "minimax".into(),
+            kind: "video".into(),
+            base_url: base.into(),
+            api_key: "key".into(),
+            model: model.into(),
+            ..Default::default()
+        }
     }
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
@@ -300,7 +311,13 @@ mod tests {
     #[tokio::test]
     async fn image_from_base64_with_a_subject_reference() {
         let mock = serve(|_| Reply::json(200, json!({"base_resp": {"status_code": 0}, "data": {"image_base64": ["aGVsbG8="]}}))).await;
-        let request = ImageRequest { prompt: "p".into(), width: 1024, height: 768, references: vec![PNG.to_vec(), b"x".to_vec()], ..Default::default() };
+        let request = ImageRequest {
+            prompt: "p".into(),
+            width: 1024,
+            height: 768,
+            references: vec![PNG.to_vec(), b"x".to_vec()],
+            ..Default::default()
+        };
 
         let result = channel(&mock.base, "image-01").minimax_image(&Ctx::default(), &request).await.unwrap();
         let recorded = &mock.requests()[0];
@@ -353,7 +370,9 @@ mod tests {
                     Reply::json(200, json!({"status": "Success", "file_id": "f/1", "base_resp": {"status_code": 0}}))
                 }
             }
-            ("GET", "/files/retrieve?file_id=f%2F1") => Reply::json(200, json!({"file": {"download_url": "/dl"}, "base_resp": {"status_code": 0}})),
+            ("GET", "/files/retrieve?file_id=f%2F1") => {
+                Reply::json(200, json!({"file": {"download_url": "/dl"}, "base_resp": {"status_code": 0}}))
+            }
             ("GET", "/dl") => Reply::bytes(200, b"video".to_vec()),
             _ => Reply::bytes(404, ""),
         })
@@ -409,14 +428,22 @@ mod tests {
 
         let mock = serve(|request| match (request.method.as_str(), request.path.as_str()) {
             ("POST", "/v2/video_generation") => Reply::json(200, json!({"task_id": "h3/1"})),
-            ("GET", "/v2/query/video_generation/h3%2F1") => Reply::json(200, json!({"task": {"status": "succeeded", "content": {"url": "/dl"}}})),
+            ("GET", "/v2/query/video_generation/h3%2F1") => {
+                Reply::json(200, json!({"task": {"status": "succeeded", "content": {"url": "/dl"}}}))
+            }
             ("GET", "/v2/dl") => Reply::bytes(200, b"video".to_vec()),
             _ => Reply::bytes(404, ""),
         })
         .await;
 
         let request = VideoRequest {
-            image: ImageRequest { prompt: "p".into(), resolution: "1080p".into(), ratio: "16:9".into(), references: vec![PNG.to_vec(), PNG.to_vec()], ..Default::default() },
+            image: ImageRequest {
+                prompt: "p".into(),
+                resolution: "1080p".into(),
+                ratio: "16:9".into(),
+                references: vec![PNG.to_vec(), PNG.to_vec()],
+                ..Default::default()
+            },
             duration: 5,
             ..Default::default()
         };

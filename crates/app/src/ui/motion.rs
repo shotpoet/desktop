@@ -6,7 +6,8 @@ use gpui_kit::*;
 
 /// `--ease-spring` 的采样点：带轻微回弹
 const SPRING: [f32; 33] = [
-    0., 0.0275, 0.0969, 0.1913, 0.2981, 0.4079, 0.5141, 0.6123, 0.6998, 0.7756, 0.8392, 0.8914, 0.9328, 0.9648, 0.9886, 1.0055, 1.0169, 1.0238, 1.0274, 1.0284, 1.0276, 1.0256, 1.023, 1.0199, 1.0168, 1.0138, 1.011, 1.0085, 1.0064, 1.0046, 1.0031, 1.0019, 1.,
+    0., 0.0275, 0.0969, 0.1913, 0.2981, 0.4079, 0.5141, 0.6123, 0.6998, 0.7756, 0.8392, 0.8914, 0.9328, 0.9648, 0.9886, 1.0055, 1.0169,
+    1.0238, 1.0274, 1.0284, 1.0276, 1.0256, 1.023, 1.0199, 1.0168, 1.0138, 1.011, 1.0085, 1.0064, 1.0046, 1.0031, 1.0019, 1.,
 ];
 
 /// 弹簧缓动，`t` 为 0 到 1 的进度
@@ -56,7 +57,8 @@ pub fn tween(window: &mut Window, key: &str, target: f32, milliseconds: u64, eas
     TRACKS.with(|tracks| {
         let mut tracks = tracks.borrow_mut();
         let now = Instant::now();
-        let track = tracks.entry(key.to_owned()).or_insert(Track { from: target, to: target, start: now - std::time::Duration::from_secs(60) });
+        let track =
+            tracks.entry(key.to_owned()).or_insert(Track { from: target, to: target, start: now - std::time::Duration::from_secs(60) });
         let progress = |track: &Track| (now.duration_since(track.start).as_secs_f32() * 1000. / milliseconds as f32).min(1.);
         let value = |track: &Track| track.from + (track.to - track.from) * ease(progress(track));
 

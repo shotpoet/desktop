@@ -73,13 +73,23 @@ pub fn plan_for(release: &Release, platform: Platform, arch: Arch, appimage: boo
     match platform {
         Platform::Mac => Ok(Plan { method: Method::OpenPage, asset: None }),
         Platform::Windows => {
-            let asset = release.assets.iter().find(|asset| asset.platform == Platform::Windows && asset.package == Package::Exe).ok_or(Error::NoPackage)?;
+            let asset = release
+                .assets
+                .iter()
+                .find(|asset| asset.platform == Platform::Windows && asset.package == Package::Exe)
+                .ok_or(Error::NoPackage)?;
 
             Ok(Plan { method: Method::Silent, asset: Some(asset.clone()) })
         }
         Platform::Linux => {
             let wanted = if appimage { Package::AppImage } else { Package::Deb };
-            let asset = release.assets.iter().find(|asset| asset.platform == Platform::Linux && asset.package == wanted && (asset.arch == arch || asset.arch == Arch::Universal)).ok_or(Error::NoPackage)?;
+            let asset = release
+                .assets
+                .iter()
+                .find(|asset| {
+                    asset.platform == Platform::Linux && asset.package == wanted && (asset.arch == arch || asset.arch == Arch::Universal)
+                })
+                .ok_or(Error::NoPackage)?;
 
             Ok(Plan { method: Method::Silent, asset: Some(asset.clone()) })
         }
@@ -89,7 +99,11 @@ pub fn plan_for(release: &Release, platform: Platform, arch: Arch, appimage: boo
 
 /// 打开发布页（macOS 的更新方式）
 pub fn open_release_page(release: &Release) -> Result<(), Error> {
-    let page = if release.page.is_empty() { format!("https://github.com/{}/releases/latest", crate::update::REPOSITORY) } else { release.page.clone() };
+    let page = if release.page.is_empty() {
+        format!("https://github.com/{}/releases/latest", crate::update::REPOSITORY)
+    } else {
+        release.page.clone()
+    };
 
     let mut command = if cfg!(target_os = "macos") {
         let mut command = Command::new("open");
@@ -154,7 +168,12 @@ impl Default for Downloader {
 
 impl Downloader {
     pub fn new() -> Self {
-        let http = reqwest::Client::builder().user_agent(concat!("ShotPoet-Desktop/", env!("CARGO_PKG_VERSION"))).connect_timeout(Duration::from_secs(20)).read_timeout(Duration::from_secs(60)).build().expect("valid http client");
+        let http = reqwest::Client::builder()
+            .user_agent(concat!("ShotPoet-Desktop/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(Duration::from_secs(20))
+            .read_timeout(Duration::from_secs(60))
+            .build()
+            .expect("valid http client");
 
         Self { http }
     }
@@ -178,7 +197,14 @@ impl Downloader {
     /// 下载安装包到 `dir`，返回完成后的文件路径。
     /// 已有校验通过的完整文件时直接返回；`<文件名>.part` 存在时从断点续传；取消时保留 `.part`；
     /// 大小或 SHA-256 不符时删除 `.part` 并返回错误。`progress` 在下载中约每 100 毫秒与结束时各调用一次
-    pub async fn download(&self, asset: &Asset, sha256: Option<&str>, dir: &Path, cancel: &CancelFlag, mut progress: impl FnMut(Progress) + Send) -> Result<PathBuf, Error> {
+    pub async fn download(
+        &self,
+        asset: &Asset,
+        sha256: Option<&str>,
+        dir: &Path,
+        cancel: &CancelFlag,
+        mut progress: impl FnMut(Progress) + Send,
+    ) -> Result<PathBuf, Error> {
         let name = Path::new(&asset.name).file_name().ok_or_else(|| Error::Unsupported("invalid asset name".into()))?;
         tokio::fs::create_dir_all(dir).await?;
 
@@ -322,7 +348,10 @@ pub fn install(plan: &Plan, downloaded: &Path) -> Result<(), Error> {
     let mut command = match (Platform::current(), plan.asset.as_ref().map(|asset| asset.package)) {
         (Platform::Windows, Some(Package::Exe)) => windows_command(downloaded, std::process::id()),
         (Platform::Linux, Some(Package::AppImage)) => {
-            let target = std::env::var_os("APPIMAGE").filter(|value| !value.is_empty()).map(PathBuf::from).ok_or_else(|| Error::Unsupported("APPIMAGE is not set".into()))?;
+            let target = std::env::var_os("APPIMAGE")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+                .ok_or_else(|| Error::Unsupported("APPIMAGE is not set".into()))?;
 
             appimage_command(downloaded, &target, std::process::id())
         }
@@ -414,7 +443,15 @@ mod tests {
 
     #[test]
     fn plans_follow_the_platform() {
-        let release = release(&["ShotPoet-1.0.0.dmg", "ShotPoet-1.0.0-arm64.dmg", "ShotPoet-Setup-1.0.0.exe", "ShotPoet-1.0.0.AppImage", "ShotPoet-1.0.0-arm64.AppImage", "shotpoet_1.0.0_amd64.deb", "shotpoet_1.0.0_arm64.deb"]);
+        let release = release(&[
+            "ShotPoet-1.0.0.dmg",
+            "ShotPoet-1.0.0-arm64.dmg",
+            "ShotPoet-Setup-1.0.0.exe",
+            "ShotPoet-1.0.0.AppImage",
+            "ShotPoet-1.0.0-arm64.AppImage",
+            "shotpoet_1.0.0_amd64.deb",
+            "shotpoet_1.0.0_arm64.deb",
+        ]);
 
         let mac = plan_for(&release, Platform::Mac, Arch::Arm64, false).unwrap();
         assert_eq!((mac.method, mac.asset.is_none()), (Method::OpenPage, true));
@@ -461,7 +498,8 @@ mod tests {
 
         clean(&dir, &["new.exe"]);
 
-        let mut left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).collect();
+        let mut left: Vec<_> =
+            std::fs::read_dir(&dir).unwrap().flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).collect();
         left.sort();
         assert_eq!(left, ["new.exe", "new.exe.part"]);
     }
@@ -495,5 +533,4 @@ mod tests {
 
         assert_eq!(&arguments[2..], ["sh", "7", "/tmp/a b.deb", "/opt/ShotPoet/shotpoet"]);
     }
-
 }

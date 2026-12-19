@@ -6,7 +6,7 @@ use shotpoet_core::{
     api::{Account, Client, Error},
     credentials::Store,
 };
-use shotpoet_local::{Chosen, Saver, TaskLoop, TaskStatus, Waiting, Workspace};
+use shotpoet_local::{Chosen, Saver, TaskLoop, TaskStatus, Workspace};
 use shotpoet_runner::runner::Runner;
 
 use crate::i18n::{t, translate_server};
@@ -15,7 +15,7 @@ use crate::images::{self, Images};
 pub use export::*;
 
 mod account;
-pub use account::{AccountState, Load, message};
+pub use account::{AccountState, Load};
 pub mod assets;
 pub mod chat;
 pub mod editing;
@@ -152,11 +152,12 @@ impl AppStore {
 
             while status.changed().await.is_ok() {
                 let current = status.borrow().clone();
-                if this.update(cx, |this, cx| {
-                    this.tasks = current;
-                    cx.notify();
-                })
-                .is_err()
+                if this
+                    .update(cx, |this, cx| {
+                        this.tasks = current;
+                        cx.notify();
+                    })
+                    .is_err()
                 {
                     break;
                 }
@@ -168,7 +169,8 @@ impl AppStore {
     /// 选择工作目录：有本地任务在执行时不更换
     pub fn choose_root(&mut self, cx: &mut Context<Self>) {
         let Some(local) = self.local.clone() else { return };
-        let picked = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("选择".into()) });
+        let picked =
+            cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("选择".into()) });
 
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else { return };
@@ -220,24 +222,6 @@ impl AppStore {
                     }
                     Err(_) => {}
                 }
-            });
-        })
-        .detach();
-    }
-
-    pub fn create_project(&mut self, cx: &mut Context<Self>) {
-        let client = self.client.clone();
-
-        cx.spawn(async move |this, cx| {
-            let result = shotpoet_core::spawn(async move { client.create_project("").await }).await;
-            let _ = this.update(cx, |this, cx| match result {
-                Ok(Ok(project)) => {
-                    let key = project.key.clone();
-                    this.projects.insert(0, project);
-                    this.select_project(&key, cx);
-                }
-                Ok(Err(error)) => this.fail(&error, cx),
-                Err(_) => {}
             });
         })
         .detach();

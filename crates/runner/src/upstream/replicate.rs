@@ -65,7 +65,10 @@ impl Channel {
         }
 
         let (content_type, extension) = media_type(data);
-        let part = multipart::Part::bytes(data.to_vec()).file_name(format!("reference{extension}")).mime_str(&content_type).map_err(|error| Error::msg(error.to_string()))?;
+        let part = multipart::Part::bytes(data.to_vec())
+            .file_name(format!("reference{extension}"))
+            .mime_str(&content_type)
+            .map_err(|error| Error::msg(error.to_string()))?;
         let form = multipart::Form::new().part("content", part);
 
         let body = self.send(client().post(self.endpoint("/files")).multipart(form), MAX_MODELS_RESPONSE).await?;
@@ -244,10 +247,15 @@ mod tests {
             let host = request.headers["host"].clone();
 
             match (request.method.as_str(), request.path.as_str()) {
-                ("GET", "/models/acme/clip/versions/abc") => Reply::json(200, json!({"openapi_schema": {"components": {"schemas": {"Input": {"properties": {"start_image": {"type": "string"}}}}}}})),
+                ("GET", "/models/acme/clip/versions/abc") => Reply::json(
+                    200,
+                    json!({"openapi_schema": {"components": {"schemas": {"Input": {"properties": {"start_image": {"type": "string"}}}}}}}),
+                ),
                 ("POST", "/files") => Reply::json(201, json!({"urls": {"get": "https://api.example/files/f1"}})),
                 ("POST", "/predictions") => Reply::json(201, json!({"id": "p2"})),
-                ("GET", "/predictions/p2") => Reply::json(200, json!({"status": "succeeded", "output": [format!("http://{host}/file/v.mp4")]})),
+                ("GET", "/predictions/p2") => {
+                    Reply::json(200, json!({"status": "succeeded", "output": [format!("http://{host}/file/v.mp4")]}))
+                }
                 ("GET", "/file/v.mp4") => Reply::bytes(200, "VIDEO"),
                 _ => Reply::bytes(404, "{}"),
             }

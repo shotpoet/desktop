@@ -85,9 +85,15 @@ pub fn view(episodes: &[Episode], shots: &[Shot], assets: &[Asset], p: Palette) 
     }
 
     for (episode, segments) in list {
-        let title = if episode.title.is_empty() { episode_tag(episode.number) } else { format!("{} · {}", episode_tag(episode.number), episode.title) };
+        let title = if episode.title.is_empty() {
+            episode_tag(episode.number)
+        } else {
+            format!("{} · {}", episode_tag(episode.number), episode.title)
+        };
 
-        column = column.child(div().mt(px(if first { 0. } else { 24. })).text_size(px(16.)).line_height(px(24.)).font_weight(super::MEDIUM).child(title));
+        column = column.child(
+            div().mt(px(if first { 0. } else { 24. })).text_size(px(16.)).line_height(px(24.)).font_weight(super::MEDIUM).child(title),
+        );
         first = false;
 
         for shot in segments {
@@ -102,7 +108,14 @@ pub fn view(episodes: &[Episode], shots: &[Shot], assets: &[Asset], p: Palette) 
                     .gap_2()
                     .font_weight(super::MEDIUM)
                     .child(div().min_w_0().child(shot_label(shot)))
-                    .child(div().flex_none().t_caption().text_color(p.tertiary).font_weight(FontWeight::NORMAL).child(duration_label(shot.seconds))),
+                    .child(
+                        div()
+                            .flex_none()
+                            .t_caption()
+                            .text_color(p.tertiary)
+                            .font_weight(FontWeight::NORMAL)
+                            .child(duration_label(shot.seconds)),
+                    ),
             );
 
             if !prompt.is_empty() {
@@ -118,7 +131,18 @@ pub fn view(episodes: &[Episode], shots: &[Shot], assets: &[Asset], p: Palette) 
                         .items_center()
                         .gap(px(6.))
                         .child(div().mr(px(2.)).t_caption().text_color(p.tertiary).child(t("agent.storyboard.referenceSubject")))
-                        .children(references.into_iter().map(|name| div().h(px(24.)).px(px(10.)).flex().items_center().rounded_full().bg(p.surface_hover).t_caption().text_color(p.secondary).child(name))),
+                        .children(references.into_iter().map(|name| {
+                            div()
+                                .h(px(24.))
+                                .px(px(10.))
+                                .flex()
+                                .items_center()
+                                .rounded_full()
+                                .bg(p.surface_hover)
+                                .t_caption()
+                                .text_color(p.secondary)
+                                .child(name)
+                        })),
                 );
             }
         }

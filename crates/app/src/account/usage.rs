@@ -5,7 +5,7 @@ use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use shotpoet_core::api::billing::{CreditLot, CreditLots, LogFilter, LOG_KINDS, MAX_EXPORT};
+use shotpoet_core::api::billing::{CreditLot, CreditLots, LOG_KINDS, LogFilter, MAX_EXPORT};
 
 use super::parts::*;
 use crate::i18n::{self, t, t_with, translate_server};
@@ -137,7 +137,12 @@ impl UsagePanel {
     fn filter(&self) -> LogFilter {
         let range = self.period.range();
 
-        LogFilter { kind: (!self.kind.is_empty()).then(|| self.kind.clone()), from: range.as_ref().map(|range| range.0.clone()), to: range.map(|range| range.1), member: None }
+        LogFilter {
+            kind: (!self.kind.is_empty()).then(|| self.kind.clone()),
+            from: range.as_ref().map(|range| range.0.clone()),
+            to: range.map(|range| range.1),
+            member: None,
+        }
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
@@ -302,16 +307,32 @@ impl UsagePanel {
 
                     match result {
                         Ok(items) => {
-                            let headers = [t_with("account.usage.exportDate", &[("zone", utc_offset())]), t("common.type"), t("account.usage.detail"), t("common.model"), t("account.usage.change"), t("account.usage.refunded"), t("account.usage.spent"), t("account.usage.balanceAfter")];
+                            let headers = [
+                                t_with("account.usage.exportDate", &[("zone", utc_offset())]),
+                                t("common.type"),
+                                t("account.usage.detail"),
+                                t("common.model"),
+                                t("account.usage.change"),
+                                t("account.usage.refunded"),
+                                t("account.usage.spent"),
+                                t("account.usage.balanceAfter"),
+                            ];
                             let mut text = String::from('\u{feff}');
                             text.push_str(&headers.iter().map(|header| csv_cell(header)).collect::<Vec<_>>().join(","));
 
                             for item in items {
                                 let charge = item.kind == "charge";
-                                let model = models.iter().find(|model| model.id == item.model).map_or_else(|| item.model.clone(), |model| model.name.clone());
+                                let model = models
+                                    .iter()
+                                    .find(|model| model.id == item.model)
+                                    .map_or_else(|| item.model.clone(), |model| model.name.clone());
                                 let row = [
                                     csv_cell(&format_seconds(&item.created_at)),
-                                    csv_cell(&if LOG_KINDS.contains(&item.kind.as_str()) { t(&format!("account.usage.kinds.{}", item.kind)) } else { item.kind.clone() }),
+                                    csv_cell(&if LOG_KINDS.contains(&item.kind.as_str()) {
+                                        t(&format!("account.usage.kinds.{}", item.kind))
+                                    } else {
+                                        item.kind.clone()
+                                    }),
                                     csv_cell(&log_detail(&item.kind, &item.title, item.transcription)),
                                     csv_cell(&model),
                                     item.amount.to_string(),
@@ -360,34 +381,54 @@ impl Render for UsagePanel {
         let (credits, lots, logs, models, site) = {
             let store = self.store.read(cx);
 
-            (store.account.credits, store.acct.lots.clone(), store.acct.logs.clone(), store.acct.models.clone(), store.client.site().clone())
+            (
+                store.account.credits,
+                store.acct.lots.clone(),
+                store.acct.logs.clone(),
+                store.acct.models.clone(),
+                store.client.site().clone(),
+            )
         };
         let weak = cx.entity().downgrade();
         let model_name = |id: &str| models.iter().find(|model| model.id == id).map(|model| model.name.clone()).unwrap_or_default();
         let filtered = !self.kind.is_empty() || self.period != Period::All;
 
-        let top = div()
-            .child(div().mb(px(8.)).t_caption().text_color(p.secondary).child(t("account.usage.balance")))
-            .child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(16.))
-                    .child(div().h_flex().items_center().gap(px(8.)).text_size(px(28.)).line_height(px(36.)).font_weight(FontWeight::MEDIUM).tabular().child(icon("credit-solid", 16, p.primary)).child(group(crate::ui::motion::tween_int(window, "usage-credits", credits))))
-                    .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(div().relative().child(self.redeem_cell.track()).child(button::outline("redeem", t("account.usage.redeemCode")).on_click(cx.listener(|this, _, window, cx| this.open_redeem(window, cx)))))
-                            .child(button::dark("buy-credit", t("nav.buyCredit")).on_click(move |_, _, cx| {
-                                if let Ok(url) = site.join("/pricing") {
-                                    cx.open_url(url.as_str());
-                                }
-                            })),
-                    ),
-            );
+        let top = div().child(div().mb(px(8.)).t_caption().text_color(p.secondary).child(t("account.usage.balance"))).child(
+            div()
+                .h_flex()
+                .items_center()
+                .justify_between()
+                .gap(px(16.))
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .text_size(px(28.))
+                        .line_height(px(36.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .tabular()
+                        .child(icon("credit-solid", 16, p.primary))
+                        .child(group(crate::ui::motion::tween_int(window, "usage-credits", credits))),
+                )
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            div().relative().child(self.redeem_cell.track()).child(
+                                button::outline("redeem", t("account.usage.redeemCode"))
+                                    .on_click(cx.listener(|this, _, window, cx| this.open_redeem(window, cx))),
+                            ),
+                        )
+                        .child(button::dark("buy-credit", t("nav.buyCredit")).on_click(move |_, _, cx| {
+                            if let Ok(url) = site.join("/pricing") {
+                                cx.open_url(url.as_str());
+                            }
+                        })),
+                ),
+        );
 
         let lots_block = lots.ready().map(|lots| {
             let summary = div()
@@ -395,10 +436,25 @@ impl Render for UsagePanel {
                 .t_body()
                 .tabular()
                 .text_color(p.secondary)
-                .when(lots.frozen > 0, |block| block.child(div().mb(px(16.)).t_caption().child(t_with("account.usage.onHold", &[("available", group(lots.available)), ("frozen", group(lots.frozen))]))))
-                .child(div().h_flex().flex_wrap().gap_x(px(16.)).gap_y(px(8.)).t_caption().text_color(p.secondary).children([("account.usage.general", lots.general), ("account.usage.free", lots.restricted)].map(|(label, value)| {
-                    div().h_flex().items_center().gap(px(4.)).child(t(label)).child(icon("credit-solid", 12, p.secondary)).child(div().t_caption_strong().text_color(p.primary).child(group(value)))
-                })));
+                .when(lots.frozen > 0, |block| {
+                    block.child(
+                        div()
+                            .mb(px(16.))
+                            .t_caption()
+                            .child(t_with("account.usage.onHold", &[("available", group(lots.available)), ("frozen", group(lots.frozen))])),
+                    )
+                })
+                .child(div().h_flex().flex_wrap().gap_x(px(16.)).gap_y(px(8.)).t_caption().text_color(p.secondary).children(
+                    [("account.usage.general", lots.general), ("account.usage.free", lots.restricted)].map(|(label, value)| {
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .child(t(label))
+                            .child(icon("credit-solid", 12, p.secondary))
+                            .child(div().t_caption_strong().text_color(p.primary).child(group(value)))
+                    }),
+                ));
 
             div().child(summary).child(self.lot_table(lots, &models, p, cx))
         });
@@ -456,7 +512,12 @@ impl Render for UsagePanel {
             &cols,
             vec![
                 div().child(t("account.usage.detail")).into_any_element(),
-                div().child(filter_trigger("kind-filter", kind_label, self.open == Some(Open::Kind), &self.kind_cell, p).on_click(cx.listener(|this, _, _, cx| this.open_kind_menu(cx)))).into_any_element(),
+                div()
+                    .child(
+                        filter_trigger("kind-filter", kind_label, self.open == Some(Open::Kind), &self.kind_cell, p)
+                            .on_click(cx.listener(|this, _, _, cx| this.open_kind_menu(cx))),
+                    )
+                    .into_any_element(),
                 div().child(t("common.date")).into_any_element(),
                 div().child(t("account.usage.change")).into_any_element(),
             ],
@@ -477,13 +538,31 @@ impl Render for UsagePanel {
                     table = table.child(table_row(
                         &cols,
                         vec![
-                            div().w_full().pr(px(16.)).child(div().truncate().child(log_detail(&item.kind, &item.title, item.transcription))).children((!model.is_empty()).then(|| div().truncate().text_color(p.tertiary).child(model))).into_any_element(),
-                            div().truncate().pr(px(16.)).child(if known { t(&format!("account.usage.kinds.{}", item.kind)) } else { String::new() }).into_any_element(),
+                            div()
+                                .w_full()
+                                .pr(px(16.))
+                                .child(div().truncate().child(log_detail(&item.kind, &item.title, item.transcription)))
+                                .children((!model.is_empty()).then(|| div().truncate().text_color(p.tertiary).child(model)))
+                                .into_any_element(),
+                            div()
+                                .truncate()
+                                .pr(px(16.))
+                                .child(if known { t(&format!("account.usage.kinds.{}", item.kind)) } else { String::new() })
+                                .into_any_element(),
                             div().tabular().child(format_datetime(&item.created_at)).into_any_element(),
                             div()
                                 .tabular()
-                                .child(div().text_color(if positive { p.accent } else { p.primary }).child(if positive { format!("+{}", group(item.amount)) } else { group(item.amount) }))
-                                .children((item.kind == "charge" && item.refunded > 0).then(|| div().whitespace_nowrap().text_color(p.tertiary).child(t_with("account.usage.net", &[("amount", group(item.amount + item.refunded))]))))
+                                .child(div().text_color(if positive { p.accent } else { p.primary }).child(if positive {
+                                    format!("+{}", group(item.amount))
+                                } else {
+                                    group(item.amount)
+                                }))
+                                .children((item.kind == "charge" && item.refunded > 0).then(|| {
+                                    div()
+                                        .whitespace_nowrap()
+                                        .text_color(p.tertiary)
+                                        .child(t_with("account.usage.net", &[("amount", group(item.amount + item.refunded))]))
+                                }))
                                 .into_any_element(),
                         ],
                         p,
@@ -502,18 +581,28 @@ impl Render for UsagePanel {
                 }
 
                 let me = weak.clone();
-                pager = pagination(self.page, page.total, page.page_size, std::rc::Rc::new(move |page, _, cx| {
-                    let _ = me.update(cx, |this, cx| this.set_page(page, cx));
-                }), p);
+                pager = pagination(
+                    self.page,
+                    page.total,
+                    page.page_size,
+                    std::rc::Rc::new(move |page, _, cx| {
+                        let _ = me.update(cx, |this, cx| this.set_page(page, cx));
+                    }),
+                    p,
+                );
             }
-            Load::Failed(_) => table = table.child(table_empty(t("account.loadFailed"), p)),
+            Load::Failed => table = table.child(table_empty(t("account.loadFailed"), p)),
             _ => {}
         }
 
         // 弹层：筛选菜单、兑换与免费积分的适用模型
         let overlay = match self.open {
             Some(Open::Kind) | Some(Open::Period) => self.menu.as_ref().map(|(view, _)| {
-                let (target, place) = if self.open == Some(Open::Kind) { (self.kind_cell.get(), Place::new(Side::Below, Align::Start, 4.).menu()) } else { (self.period_cell.get(), Place::new(Side::Below, Align::End, 4.).menu()) };
+                let (target, place) = if self.open == Some(Open::Kind) {
+                    (self.kind_cell.get(), Place::new(Side::Below, Align::Start, 4.).menu())
+                } else {
+                    (self.period_cell.get(), Place::new(Side::Below, Align::End, 4.).menu())
+                };
                 let me = weak.clone();
 
                 popup(window, cx, target, place, view.clone(), move |_, cx| {
@@ -536,19 +625,27 @@ impl Render for UsagePanel {
                     .child(div().t_body_strong().child(t("account.usage.redeemCode")))
                     .child(div().mt(px(12.)).child(field::input(&self.code, window, cx)))
                     .child(div().mt(px(8.)).t_caption().text_color(p.tertiary).child(t("gifts.redeemHint")))
-                    .when(!self.redeem_error.is_empty(), |card| card.child(div().mt(px(8.)).t_caption().text_color(p.warning).child(translate_server(&self.redeem_error))))
+                    .when(!self.redeem_error.is_empty(), |card| {
+                        card.child(div().mt(px(8.)).t_caption().text_color(p.warning).child(translate_server(&self.redeem_error)))
+                    })
                     .child(
                         div()
                             .mt(px(16.))
                             .h_flex()
                             .justify_end()
                             .gap(px(8.))
-                            .child(button::outline("redeem-cancel", t("common.cancel")).disabled(self.redeem_busy).on_click(move |_, _, cx| {
-                                let _ = cancel.update(cx, |this, cx| this.close(cx));
-                            }))
-                            .child(button::primary("redeem-submit", t(if self.redeem_busy { "gifts.redeeming" } else { "gifts.redeem" })).disabled(empty || self.redeem_busy).on_click(move |_, _, cx| {
-                                let _ = me.update(cx, |this, cx| this.redeem(cx));
-                            })),
+                            .child(button::outline("redeem-cancel", t("common.cancel")).disabled(self.redeem_busy).on_click(
+                                move |_, _, cx| {
+                                    let _ = cancel.update(cx, |this, cx| this.close(cx));
+                                },
+                            ))
+                            .child(
+                                button::primary("redeem-submit", t(if self.redeem_busy { "gifts.redeeming" } else { "gifts.redeem" }))
+                                    .disabled(empty || self.redeem_busy)
+                                    .on_click(move |_, _, cx| {
+                                        let _ = me.update(cx, |this, cx| this.redeem(cx));
+                                    }),
+                            ),
                     );
 
                 Some(
@@ -568,9 +665,16 @@ impl Render for UsagePanel {
                 let card = scope_card(lot, &models, p);
 
                 Some(
-                    popup(window, cx, self.scope_cells.get(&index.to_string()).get(), Place::new(Side::Below, Align::Start, 4.), card, move |_, cx| {
-                        let _ = me.update(cx, |this, cx| this.close(cx));
-                    })
+                    popup(
+                        window,
+                        cx,
+                        self.scope_cells.get(&index.to_string()).get(),
+                        Place::new(Side::Below, Align::Start, 4.),
+                        card,
+                        move |_, cx| {
+                            let _ = me.update(cx, |this, cx| this.close(cx));
+                        },
+                    )
                     .into_any_element(),
                 )
             }),
@@ -587,7 +691,13 @@ impl Render for UsagePanel {
 
 impl UsagePanel {
     /// Credit Details：每行一个批次，不在任何批次中的余额作为「其他」列在最后；超过 5 行时先列 5 行，下方的 View all 展开其余各行
-    fn lot_table(&self, lots: &CreditLots, models: &[shotpoet_core::api::models::Model], p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    fn lot_table(
+        &self,
+        lots: &CreditLots,
+        models: &[shotpoet_core::api::models::Model],
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         enum Row<'a> {
             Lot(usize, &'a CreditLot),
             Other(i64),
@@ -602,7 +712,15 @@ impl UsagePanel {
         let shown = if self.expanded { total } else { total.min(LOT_ROWS) };
         let never = t("account.usage.lots.never");
 
-        let header = table_header(&cols, ["source", "scope", "amount", "grantedAt", "expiresAt"].into_iter().map(|key| div().child(t(&format!("account.usage.lots.{key}"))).into_any_element()).collect(), true, p);
+        let header = table_header(
+            &cols,
+            ["source", "scope", "amount", "grantedAt", "expiresAt"]
+                .into_iter()
+                .map(|key| div().child(t(&format!("account.usage.lots.{key}"))).into_any_element())
+                .collect(),
+            true,
+            p,
+        );
         let mut table = div().mt(px(16.)).child(header);
 
         for row in rows.into_iter().take(shown) {
@@ -619,17 +737,41 @@ impl UsagePanel {
                     p,
                 ),
                 Row::Lot(index, lot) => {
-                    let source = if lot.source == "purchase" && lot.bonus { t("account.usage.lots.purchaseBonus") } else { t(&format!("account.usage.kinds.{}", if lot.source.is_empty() { "adjust" } else { &lot.source })) };
-                    let scope = if lot.restricted { self.free_scope(index, lot, lots, models, p, cx).into_any_element() } else { div().truncate().child(t("account.usage.lots.allModels")).into_any_element() };
+                    let source = if lot.source == "purchase" && lot.bonus {
+                        t("account.usage.lots.purchaseBonus")
+                    } else {
+                        t(&format!("account.usage.kinds.{}", if lot.source.is_empty() { "adjust" } else { &lot.source }))
+                    };
+                    let scope = if lot.restricted {
+                        self.free_scope(index, lot, lots, models, p, cx).into_any_element()
+                    } else {
+                        div().truncate().child(t("account.usage.lots.allModels")).into_any_element()
+                    };
 
                     table_row(
                         &cols,
                         vec![
-                            div().h_flex().items_center().gap(px(8.)).pr(px(16.)).child(div().truncate().child(source)).children(lot.frozen.then(|| status_pill(t("account.usage.lots.frozen"), p))).into_any_element(),
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .pr(px(16.))
+                                .child(div().truncate().child(source))
+                                .children(lot.frozen.then(|| status_pill(t("account.usage.lots.frozen"), p)))
+                                .into_any_element(),
                             div().w_full().pr(px(16.)).child(scope).into_any_element(),
-                            div().truncate().pr(px(16.)).tabular().child(format!("{} / {}", group(lot.credits), group(lot.granted))).into_any_element(),
+                            div()
+                                .truncate()
+                                .pr(px(16.))
+                                .tabular()
+                                .child(format!("{} / {}", group(lot.credits), group(lot.granted)))
+                                .into_any_element(),
                             div().truncate().tabular().child(format_date(&lot.created_at)).into_any_element(),
-                            div().truncate().tabular().child(lot.expires_at.as_deref().map_or_else(|| never.clone(), format_date)).into_any_element(),
+                            div()
+                                .truncate()
+                                .tabular()
+                                .child(lot.expires_at.as_deref().map_or_else(|| never.clone(), format_date))
+                                .into_any_element(),
                         ],
                         p,
                     )
@@ -641,48 +783,74 @@ impl UsagePanel {
             table = table.child(table_empty(t("account.usage.lots.empty"), p));
         }
 
-        div().mt(px(16.)).pt(px(16.)).border_t_1().border_color(p.alpha2).child(section_title(t("account.usage.lots.title"), false, p)).child(table).when(total > 0, |block| {
-            block.child(
-                div()
-                    .mt(px(16.))
-                    .h_flex()
-                    .items_start()
-                    .justify_between()
-                    .gap(px(16.))
-                    .child(div().t_caption().text_color(p.tertiary).child(t("account.usage.lots.order")))
-                    .when(total > LOT_ROWS && !self.expanded, |row| {
-                        row.child(
-                            div()
-                                .id("lots-expand")
-                                .flex_none()
-                                .h_flex()
-                                .items_center()
-                                .t_caption()
-                                .text_color(p.secondary)
-                                .cursor_pointer()
-                                .hover(|item| item.text_color(p.primary))
-                                .child(t_with("account.usage.lots.showAll", &[("count", total.to_string())]))
-                                .child(icon("chevron-down", 16, p.tertiary))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.expanded = true;
-                                    cx.notify();
-                                })),
-                        )
-                    }),
-            )
-        })
+        div()
+            .mt(px(16.))
+            .pt(px(16.))
+            .border_t_1()
+            .border_color(p.alpha2)
+            .child(section_title(t("account.usage.lots.title"), false, p))
+            .child(table)
+            .when(total > 0, |block| {
+                block.child(
+                    div()
+                        .mt(px(16.))
+                        .h_flex()
+                        .items_start()
+                        .justify_between()
+                        .gap(px(16.))
+                        .child(div().t_caption().text_color(p.tertiary).child(t("account.usage.lots.order")))
+                        .when(total > LOT_ROWS && !self.expanded, |row| {
+                            row.child(
+                                div()
+                                    .id("lots-expand")
+                                    .flex_none()
+                                    .h_flex()
+                                    .items_center()
+                                    .t_caption()
+                                    .text_color(p.secondary)
+                                    .cursor_pointer()
+                                    .hover(|item| item.text_color(p.primary))
+                                    .child(t_with("account.usage.lots.showAll", &[("count", total.to_string())]))
+                                    .child(icon("chevron-down", 16, p.tertiary))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.expanded = true;
+                                        cx.notify();
+                                    })),
+                            )
+                        }),
+                )
+            })
     }
 
     /// 免费积分的适用范围：分类的展示名称，没有时为勾选的可用模型；点击打开适用模型的弹层
-    fn free_scope(&self, index: usize, lot: &CreditLot, lots: &CreditLots, models: &[shotpoet_core::api::models::Model], p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let scoped: Vec<&shotpoet_core::api::models::Model> = if lot.category.is_empty() { Vec::new() } else { models.iter().filter(|model| model.free_categories.contains(&lot.category)).collect() };
+    fn free_scope(
+        &self,
+        index: usize,
+        lot: &CreditLot,
+        lots: &CreditLots,
+        models: &[shotpoet_core::api::models::Model],
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let scoped: Vec<&shotpoet_core::api::models::Model> = if lot.category.is_empty() {
+            Vec::new()
+        } else {
+            models.iter().filter(|model| model.free_categories.contains(&lot.category)).collect()
+        };
         if scoped.is_empty() {
             return div().truncate().child(t("account.usage.lots.noModels")).into_any_element();
         }
 
         let names: Vec<String> = scoped.iter().map(|model| model.name.clone()).collect();
         let label = lots.categories.get(&lot.category);
-        let title = label.and_then(|label| label.translations.get(i18n::language().code()).filter(|text| !text.is_empty()).cloned().or_else(|| (!label.title.is_empty()).then(|| label.title.clone())));
+        let title = label.and_then(|label| {
+            label
+                .translations
+                .get(i18n::language().code())
+                .filter(|text| !text.is_empty())
+                .cloned()
+                .or_else(|| (!label.title.is_empty()).then(|| label.title.clone()))
+        });
         let summary = title.unwrap_or_else(|| match names.len() {
             1 => names[0].clone(),
             2 => t_with("pricing.packs.twoModels", &[("first", names[0].clone()), ("second", names[1].clone())]),
@@ -694,11 +862,13 @@ impl UsagePanel {
         div()
             .flex()
             .min_w_0()
-            .child(filter_trigger(("scope", index), summary, open, &cell, p).text_color(p.primary).on_click(cx.listener(move |this, _, _, cx| {
-                this.menu = None;
-                this.open = if this.open == Some(Open::Scope(index)) { None } else { Some(Open::Scope(index)) };
-                cx.notify();
-            })))
+            .child(filter_trigger(("scope", index), summary, open, &cell, p).text_color(p.primary).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.menu = None;
+                    this.open = if this.open == Some(Open::Scope(index)) { None } else { Some(Open::Scope(index)) };
+                    cx.notify();
+                },
+            )))
             .into_any_element()
     }
 }
@@ -707,9 +877,19 @@ impl UsagePanel {
 fn scope_card(lot: &CreditLot, models: &[shotpoet_core::api::models::Model], p: Palette) -> impl IntoElement {
     use shotpoet_core::api::models::Kind;
 
-    let scoped: Vec<&shotpoet_core::api::models::Model> = models.iter().filter(|model| model.free_categories.contains(&lot.category)).collect();
+    let scoped: Vec<&shotpoet_core::api::models::Model> =
+        models.iter().filter(|model| model.free_categories.contains(&lot.category)).collect();
     let groups = [(Kind::Image, "common.image"), (Kind::Video, "common.video")];
-    let mut card = div().id("scope-card").w(px(288.)).max_h(px(320.)).p(px(8.)).rounded(px(20.)).bg(p.surface).shadow(p.popover()).overflow_y_scroll().text_color(p.primary);
+    let mut card = div()
+        .id("scope-card")
+        .w(px(288.))
+        .max_h(px(320.))
+        .p(px(8.))
+        .rounded(px(20.))
+        .bg(p.surface)
+        .shadow(p.popover())
+        .overflow_y_scroll()
+        .text_color(p.primary);
     let mut first = true;
 
     for (kind, key) in groups {
@@ -725,9 +905,12 @@ fn scope_card(lot: &CreditLot, models: &[shotpoet_core::api::models::Model], p: 
         card = card.child(div().p(px(8.)).t_caption().text_color(p.tertiary).child(t(key)));
 
         for model in items {
-            let tiers = model.free_tiers.get(&lot.category).map(|tiers| tiers.iter().map(|tier| tier_label(tier)).collect::<Vec<_>>().join(", "));
+            let tiers =
+                model.free_tiers.get(&lot.category).map(|tiers| tiers.iter().map(|tier| tier_label(tier)).collect::<Vec<_>>().join(", "));
 
-            card = card.child(div().p(px(8.)).child(div().t_body().child(model.name.clone())).children(tiers.map(|tiers| div().mt(px(2.)).t_caption().text_color(p.tertiary).child(t_with("account.usage.lots.tiers", &[("tiers", tiers)])))));
+            card = card.child(div().p(px(8.)).child(div().t_body().child(model.name.clone())).children(tiers.map(|tiers| {
+                div().mt(px(2.)).t_caption().text_color(p.tertiary).child(t_with("account.usage.lots.tiers", &[("tiers", tiers)]))
+            })));
         }
     }
 

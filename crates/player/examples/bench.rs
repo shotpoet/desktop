@@ -65,5 +65,10 @@ fn scrub(path: &str) {
     }
 
     times.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    println!("随机定位取帧 40 次：平均 {:.1} ms，中位 {:.1} ms，最慢 {:.1} ms", times.iter().sum::<f64>() / times.len() as f64, times[times.len() / 2], times[times.len() - 1]);
+    println!(
+        "随机定位取帧 40 次：平均 {:.1} ms，中位 {:.1} ms，最慢 {:.1} ms",
+        times.iter().sum::<f64>() / times.len() as f64,
+        times[times.len() / 2],
+        times[times.len() - 1]
+    );
 }

@@ -5,7 +5,10 @@ mod common;
 use common::{Canned, Mock};
 use serde_json::json;
 use shotpoet_core::{
-    agent::{AssetCancel, AssetPatch, EpisodeSettings, MediaSource, ProjectPatch, ScriptEpisodePatch, ScriptPatch, ScriptSpec, ShotContentPatch, ShotSettings},
+    agent::{
+        AssetCancel, AssetPatch, EpisodeSettings, MediaSource, ProjectPatch, ScriptEpisodePatch, ScriptPatch, ScriptSpec, ShotContentPatch,
+        ShotSettings,
+    },
     api::Error,
 };
 
@@ -102,7 +105,10 @@ async fn script_requests() {
     assert_eq!((saved.version, saved.merged), (4, true));
     let request = mock.last();
     assert_eq!(request.method, "PUT");
-    assert_eq!(request.json(), json!({ "body": "b", "spec": { "ratio": "16:9", "resolution": "720p" }, "episodes": [{ "key": "e1", "title": "T" }], "shots": { "s1": { "seconds": 6.0 } } }));
+    assert_eq!(
+        request.json(),
+        json!({ "body": "b", "spec": { "ratio": "16:9", "resolution": "720p" }, "episodes": [{ "key": "e1", "title": "T" }], "shots": { "s1": { "seconds": 6.0 } } })
+    );
 
     assert_eq!(client.confirm_script("p1").await.unwrap(), 4);
     assert_eq!(client.script_versions("p1").await.unwrap()[0].edited.len(), 0);
@@ -120,7 +126,10 @@ async fn script_requests() {
     assert_eq!(client.add_episode("p1", "").await.unwrap().key, "e2");
     assert_eq!(mock.last().json(), json!({ "title": "" }));
 
-    client.update_episode("e1", &EpisodeSettings { resolution: Some(String::new()), target_seconds: Some(0), ..Default::default() }).await.unwrap();
+    client
+        .update_episode("e1", &EpisodeSettings { resolution: Some(String::new()), target_seconds: Some(0), ..Default::default() })
+        .await
+        .unwrap();
     assert_eq!(mock.last().json(), json!({ "resolution": "", "targetSeconds": 0 }));
 
     client.reorder_episodes("p1", &["e2".into(), "e1".into()]).await.unwrap();
@@ -246,7 +255,10 @@ async fn library_images_merge_generations_and_uploads() {
     let images = mock.client().library_images().await.unwrap();
 
     assert_eq!(images.iter().map(|image| image.id.as_str()).collect::<Vec<_>>(), ["u1", "o1"]);
-    assert_eq!((images[1].name.as_str(), images[1].url.as_str(), images[1].preview.as_deref()), ("Cat", "/api/files/f1", Some("/api/files/p1")));
+    assert_eq!(
+        (images[1].name.as_str(), images[1].url.as_str(), images[1].preview.as_deref()),
+        ("Cat", "/api/files/f1", Some("/api/files/p1"))
+    );
 }
 
 #[tokio::test]
@@ -288,7 +300,10 @@ async fn batch_generation_conflicts_and_partial_shot_updates() {
     assert_eq!(mock.last().json(), json!({ "session": "c1", "shots": ["s1", "s2"], "expected": 20 }));
 
     // 只提交给出的字段
-    client.update_shot("s1", &ShotContentPatch { prompt: Some("p".into()), assets: Some(vec!["a1".into()]), ..Default::default() }).await.unwrap();
+    client
+        .update_shot("s1", &ShotContentPatch { prompt: Some("p".into()), assets: Some(vec!["a1".into()]), ..Default::default() })
+        .await
+        .unwrap();
     assert_eq!(mock.last().json(), json!({ "prompt": "p", "assets": ["a1"] }));
     client.update_shot("s1", &ShotContentPatch { name: Some(String::new()), ..Default::default() }).await.unwrap();
     assert_eq!(mock.last().json(), json!({ "name": "" }));

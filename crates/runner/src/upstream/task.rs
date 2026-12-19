@@ -1,10 +1,7 @@
 //! 先受理再查询结果的异步任务：受理后的记录、按查询路径轮询、退避重试与继续等待其他实例受理的任务
 
 use std::{
-    sync::{
-
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
@@ -20,6 +17,9 @@ use super::{
     image::MAX_IMAGE_RESPONSE,
     video::MAX_VIDEO_SIZE,
 };
+
+/// 解析任务查询响应的函数
+type TaskDecoder = fn(&[u8]) -> Result<TaskResult>;
 
 /// 先受理再查询结果的供应商受理后的异步任务，受理后记在产物上，处理实例停止后其他实例可按它继续等待结果
 /// `id` 是上游的任务标识；`path` 是查询结果的接口路径，经官方 SDK 查询的供应商为空；`kind` 是生成类型；`model` 是受理时的上游模型；`draft` 表示样片；`submitted_at` 是受理时间
@@ -94,7 +94,17 @@ pub(crate) async fn wait_poll() {
 }
 
 /// 任务标识中需要转义的字符：与 Go 的 `url.PathEscape` 一致，保留 `$&+=:@` 与非保留字符
-const PATH_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'~').remove(b'$').remove(b'&').remove(b'+').remove(b'=').remove(b':').remove(b'@');
+const PATH_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'~')
+    .remove(b'$')
+    .remove(b'&')
+    .remove(b'+')
+    .remove(b'=')
+    .remove(b':')
+    .remove(b'@');
 
 /// 上游受理了任务却没有返回任务标识
 pub(crate) fn no_task_id() -> Error {
@@ -184,7 +194,9 @@ impl Channel {
 
             let mut wait = (scaled(POLL_RETRY_DELAY) * (1u32 << attempt.min(4))).min(scaled(MAX_POLL_RETRY_DELAY));
 
-            if let Some(failure) = error.api() && failure.retry_after > wait {
+            if let Some(failure) = error.api()
+                && failure.retry_after > wait
+            {
                 wait = failure.retry_after;
             }
 
@@ -237,7 +249,9 @@ impl Channel {
                 result.response = body;
 
                 // 结果文件在 API 主机上，带凭证读取
-                if let Some(rest) = address.strip_prefix(&self.base_url) && rest.starts_with('/') {
+                if let Some(rest) = address.strip_prefix(&self.base_url)
+                    && rest.starts_with('/')
+                {
                     address = rest.to_owned();
                 }
 
@@ -261,7 +275,7 @@ impl Channel {
     }
 
     /// 按 HTTP 轮询的供应商解析任务查询响应的函数
-    fn task_decoder(&self) -> Result<fn(&[u8]) -> Result<TaskResult>> {
+    fn task_decoder(&self) -> Result<TaskDecoder> {
         Ok(match self.provider.as_str() {
             "atlascloud" => super::atlascloud::decode_atlas_task,
             "dashscope" => super::dashscope::decode_dashscope_task,
@@ -314,7 +328,8 @@ impl Channel {
                 "failed" | "fail" | "expired" | "cancelled" | "canceled" | "aborted" | "timeout" | "error" => {
                     return Err(self.task_error(&result.code, &result.reason));
                 }
-                "queued" | "queueing" | "pending" | "preparing" | "submitted" | "processing" | "running" | "in_progress" | "created" | "starting" | "throttled" => {}
+                "queued" | "queueing" | "pending" | "preparing" | "submitted" | "processing" | "running" | "in_progress" | "created"
+                | "starting" | "throttled" => {}
                 _ => return Err(Error::Message(format!("上游返回了未知的任务状态 {}", result.status))),
             }
 
@@ -341,11 +356,17 @@ mod tests {
 
     #[test]
     fn task_json_matches_go() {
-        let task: Task = serde_json::from_str(r#"{"id":"t1","path":"/v1/x/t1","kind":"video","model":"m","submittedAt":"2026-05-01T08:30:00.123456789Z"}"#).unwrap();
+        let task: Task = serde_json::from_str(
+            r#"{"id":"t1","path":"/v1/x/t1","kind":"video","model":"m","submittedAt":"2026-05-01T08:30:00.123456789Z"}"#,
+        )
+        .unwrap();
 
         assert_eq!(task.id, "t1");
         assert_eq!(task.submitted_at.nanosecond(), 123_456_789);
-        assert_eq!(serde_json::to_string(&task).unwrap(), r#"{"id":"t1","path":"/v1/x/t1","kind":"video","model":"m","submittedAt":"2026-05-01T08:30:00.123456789Z"}"#);
+        assert_eq!(
+            serde_json::to_string(&task).unwrap(),
+            r#"{"id":"t1","path":"/v1/x/t1","kind":"video","model":"m","submittedAt":"2026-05-01T08:30:00.123456789Z"}"#
+        );
 
         let bare: Task = serde_json::from_str(r#"{"id":"t","kind":"image","model":""}"#).unwrap();
         assert_eq!(bare.submitted_at, zero_time());

@@ -9,6 +9,7 @@ use gpui_kit::*;
 use shotpoet_core::agent::Project;
 
 use super::composer::StartComposer;
+use super::nav::OpenProject;
 use super::widgets::{cover, date_medium};
 use crate::i18n::{language, t, t_with};
 use crate::store::AppStore;
@@ -25,6 +26,10 @@ const CARD_MIN: f32 = 280.;
 const GRID_GAP: f32 = 16.;
 const GUTTER: f32 = 32.;
 
+/// 页面登记后才有的打开项目回调，登记前为空
+type Opener = Box<dyn Fn(&str, &mut App)>;
+type SharedOpener = Rc<std::cell::RefCell<Option<Opener>>>;
+
 pub struct StartPage {
     store: Entity<AppStore>,
     composer: Entity<StartComposer>,
@@ -38,14 +43,14 @@ pub struct StartPage {
     cells: CellMap,
     removing: Vec<String>,
     saving: bool,
-    opener: Rc<std::cell::RefCell<Option<Box<dyn Fn(&str, &mut App)>>>>,
+    opener: SharedOpener,
 }
 
 impl StartPage {
     pub fn new(store: Entity<AppStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let opener: Rc<std::cell::RefCell<Option<Box<dyn Fn(&str, &mut App)>>>> = Rc::default();
+        let opener: SharedOpener = Rc::default();
         let shared = opener.clone();
-        let open: Rc<dyn Fn(&str, &mut App)> = Rc::new(move |key, cx| {
+        let open: OpenProject = Rc::new(move |key, cx| {
             if let Some(open) = shared.borrow().as_ref() {
                 open(key, cx);
             }
@@ -55,10 +60,20 @@ impl StartPage {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
         store.update(cx, |store, cx| store.reload_projects(cx));
 
-        Self { store, composer, strip: ScrollHandle::new(), editing: None, menu: None, cells: CellMap::default(), removing: Vec::new(), saving: false, opener }
+        Self {
+            store,
+            composer,
+            strip: ScrollHandle::new(),
+            editing: None,
+            menu: None,
+            cells: CellMap::default(),
+            removing: Vec::new(),
+            saving: false,
+            opener,
+        }
     }
 
-    pub fn set_opener(&mut self, opener: Box<dyn Fn(&str, &mut App)>) {
+    pub fn set_opener(&mut self, opener: Opener) {
         *self.opener.borrow_mut() = Some(opener);
     }
 
@@ -109,7 +124,8 @@ impl StartPage {
         }
 
         let name = state.read(cx).value().trim().to_owned();
-        let current = self.store.read(cx).projects.iter().find(|project| project.key == key).map(|project| project.name.clone()).unwrap_or_default();
+        let current =
+            self.store.read(cx).projects.iter().find(|project| project.key == key).map(|project| project.name.clone()).unwrap_or_default();
 
         if name.is_empty() || name == current {
             self.editing = None;
@@ -122,15 +138,20 @@ impl StartPage {
         let _ = window;
 
         self.store.update(cx, |store, cx| {
-            store.rename_project(key, name, move |ok, cx| {
-                let _ = entity.update(cx, |this, cx| {
-                    this.saving = false;
-                    if ok || !keep {
-                        this.editing = None;
-                    }
-                    cx.notify();
-                });
-            }, cx)
+            store.rename_project(
+                key,
+                name,
+                move |ok, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.saving = false;
+                        if ok || !keep {
+                            this.editing = None;
+                        }
+                        cx.notify();
+                    });
+                },
+                cx,
+            )
         });
         cx.notify();
     }
@@ -190,12 +211,16 @@ impl StartPage {
 
         self.removing.push(key.to_owned());
         self.store.update(cx, |store, cx| {
-            store.delete_project(key, move |_, cx| {
-                let _ = entity.update(cx, |this, cx| {
-                    this.removing.retain(|key| *key != target);
-                    cx.notify();
-                });
-            }, cx)
+            store.delete_project(
+                key,
+                move |_, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.removing.retain(|key| *key != target);
+                        cx.notify();
+                    });
+                },
+                cx,
+            )
         });
     }
 
@@ -211,17 +236,36 @@ impl StartPage {
         let gap = 2.;
         let half_w = (width - gap) / 2.;
         let half_h = (height - gap) / 2.;
-        let tile = |index: usize, w: f32, h: f32| div().w(px(w)).h(px(h)).flex_none().overflow_hidden().child(cover(&images, Some(items[index])));
+        let tile =
+            |index: usize, w: f32, h: f32| div().w(px(w)).h(px(h)).flex_none().overflow_hidden().child(cover(&images, Some(items[index])));
 
         match items.len() {
             1 => tile(0, width, height).into_any_element(),
             2 => div().h_flex().gap(px(gap)).child(tile(0, half_w, height)).child(tile(1, half_w, height)).into_any_element(),
-            3 => div().h_flex().gap(px(gap)).child(tile(0, half_w, height)).child(div().v_flex().gap(px(gap)).child(tile(1, half_w, half_h)).child(tile(2, half_w, half_h))).into_any_element(),
-            _ => div().h_flex().gap(px(gap)).child(div().v_flex().gap(px(gap)).child(tile(0, half_w, half_h)).child(tile(2, half_w, half_h))).child(div().v_flex().gap(px(gap)).child(tile(1, half_w, half_h)).child(tile(3, half_w, half_h))).into_any_element(),
+            3 => div()
+                .h_flex()
+                .gap(px(gap))
+                .child(tile(0, half_w, height))
+                .child(div().v_flex().gap(px(gap)).child(tile(1, half_w, half_h)).child(tile(2, half_w, half_h)))
+                .into_any_element(),
+            _ => div()
+                .h_flex()
+                .gap(px(gap))
+                .child(div().v_flex().gap(px(gap)).child(tile(0, half_w, half_h)).child(tile(2, half_w, half_h)))
+                .child(div().v_flex().gap(px(gap)).child(tile(1, half_w, half_h)).child(tile(3, half_w, half_h)))
+                .into_any_element(),
         }
     }
 
-    fn card(&self, p: Palette, project: &Project, width: f32, window_height: f32, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn card(
+        &self,
+        p: Palette,
+        project: &Project,
+        width: f32,
+        window_height: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let _ = window_height;
         let height = (width * 9. / 16.).round();
         let key = project.key.clone();
@@ -251,7 +295,15 @@ impl StartPage {
                         }
                     }
                 }))
-                .child(div().mx(px(-10.)).h(px(20.)).flex().items_center().child(div().h(px(32.)).flex_none().w_full().child(Input::new(&state).appearance(false).bordered(false).aria_label(t("agent.projects.name")))))
+                .child(
+                    div().mx(px(-10.)).h(px(20.)).flex().items_center().child(
+                        div()
+                            .h(px(32.))
+                            .flex_none()
+                            .w_full()
+                            .child(Input::new(&state).appearance(false).bordered(false).aria_label(t("agent.projects.name"))),
+                    ),
+                )
                 .into_any_element(),
             None => div()
                 .id(SharedString::from(format!("rename-{}", project.key)))
@@ -343,7 +395,14 @@ impl StartPage {
                     .items_start()
                     .justify_between()
                     .gap(px(8.))
-                    .child(div().v_flex().flex_1().min_w_0().child(title).child(div().mt(px(2.)).truncate().t_caption().text_color(p.tertiary).child(date)))
+                    .child(
+                        div()
+                            .v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(title)
+                            .child(div().mt(px(2.)).truncate().t_caption().text_color(p.tertiary).child(date)),
+                    )
                     .child(menu_button),
             )
     }
@@ -362,7 +421,19 @@ impl StartPage {
             .flex_none()
             .t_body()
             .cursor_pointer()
-            .child(div().w(px(width)).h(px(height)).flex().items_center().justify_center().rounded(px(16.)).bg(p.surface_hover).group_hover("project-new", |tile| tile.bg(p.surface_pressed)).when(creating, |tile| tile.opacity(0.6)).child(icon("plus", 20, p.secondary).size(px(24.))))
+            .child(
+                div()
+                    .w(px(width))
+                    .h(px(height))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(16.))
+                    .bg(p.surface_hover)
+                    .group_hover("project-new", |tile| tile.bg(p.surface_pressed))
+                    .when(creating, |tile| tile.opacity(0.6))
+                    .child(icon("plus", 20, p.secondary).size(px(24.))),
+            )
             .child(t("agent.projects.new"))
             .on_click(cx.listener(|this, _, _, cx| this.create(cx)))
     }
@@ -392,7 +463,11 @@ impl StartPage {
                 .flex()
                 .items_center()
                 .when(!shown, |e| e.invisible())
-                .bg(linear_gradient(if side_end { 270. } else { 90. }, linear_color_stop(p.background, 0.37), linear_color_stop(p.background.opacity(0.), 1.)))
+                .bg(linear_gradient(
+                    if side_end { 270. } else { 90. },
+                    linear_color_stop(p.background, 0.37),
+                    linear_color_stop(p.background.opacity(0.), 1.),
+                ))
                 .child(
                     div()
                         .id(id)
@@ -453,7 +528,11 @@ impl StartPage {
                                     this.composer.update(cx, |composer, cx| composer.pick_skill(&key, window, cx));
                                 }));
 
-                            if skill.description.is_empty() { chip.into_any_element() } else { chip.tooltip(tooltip::text(skill.description.clone())).into_any_element() }
+                            if skill.description.is_empty() {
+                                chip.into_any_element()
+                            } else {
+                                chip.tooltip(tooltip::text(skill.description.clone())).into_any_element()
+                            }
                         })),
                 )
                 .child(edge(false, start, "skills-back", cx))
@@ -466,7 +545,13 @@ impl StartPage {
         let marker = "\u{0}";
         let text = t_with("agent.start.title", &[("accent", marker.to_owned())]);
         let accent = t("agent.start.titleAccent");
-        let upper = |text: &str| if language() == crate::i18n::Language::En || language() == crate::i18n::Language::Es { text.to_uppercase() } else { text.to_owned() };
+        let upper = |text: &str| {
+            if language() == crate::i18n::Language::En || language() == crate::i18n::Language::Es {
+                text.to_uppercase()
+            } else {
+                text.to_owned()
+            }
+        };
         let mut pieces = text.split(marker);
         let before = pieces.next().unwrap_or_default().to_owned();
         let after = pieces.next().unwrap_or_default().to_owned();
@@ -496,7 +581,7 @@ impl Render for StartPage {
             (store.projects.clone(), store.start.loaded, store.start.failed)
         };
         let rail = if layout.sidebar_collapsed { 0. } else { SIDEBAR_WIDTH };
-        let area = (f32::from(window.viewport_size().width) - rail - GUTTER * 2.).max(280.).min(1296.);
+        let area = (f32::from(window.viewport_size().width) - rail - GUTTER * 2.).clamp(280., 1296.);
         let columns = (((area + GRID_GAP) / (CARD_MIN + GRID_GAP)).floor() as usize).max(1);
         let card_width = ((area - GRID_GAP * (columns as f32 - 1.)) / columns as f32).floor();
         let height = f32::from(window.viewport_size().height);
@@ -510,7 +595,21 @@ impl Render for StartPage {
                     .gap(px(16.))
                     .text_center()
                     .child(div().t_lead().text_color(p.secondary).child(t("agent.projects.loadFailed")))
-                    .child(div().id("projects-retry").h(px(36.)).px(px(16.)).flex().items_center().rounded_full().bg(p.surface_hover).t_body_strong().cursor_pointer().hover(|b| b.bg(p.surface_pressed)).child(t("common.retry")).on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |store, cx| store.reload_projects(cx)))))
+                    .child(
+                        div()
+                            .id("projects-retry")
+                            .h(px(36.))
+                            .px(px(16.))
+                            .flex()
+                            .items_center()
+                            .rounded_full()
+                            .bg(p.surface_hover)
+                            .t_body_strong()
+                            .cursor_pointer()
+                            .hover(|b| b.bg(p.surface_pressed))
+                            .child(t("common.retry"))
+                            .on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |store, cx| store.reload_projects(cx)))),
+                    )
                     .into_any_element()
             } else {
                 div()
@@ -518,7 +617,13 @@ impl Render for StartPage {
                     .flex_wrap()
                     .gap_x(px(GRID_GAP))
                     .gap_y(px(32.))
-                    .children((0..4).map(|_| div().v_flex().w(px(card_width)).child(div().w(px(card_width)).h(px((card_width * 9. / 16.).round())).rounded(px(16.)).bg(p.surface_hover)).child(div().mt(px(12.)).h(px(20.)).w(px(card_width * 0.4)).rounded_full().bg(p.surface_hover))))
+                    .children((0..4).map(|_| {
+                        div()
+                            .v_flex()
+                            .w(px(card_width))
+                            .child(div().w(px(card_width)).h(px((card_width * 9. / 16.).round())).rounded(px(16.)).bg(p.surface_hover))
+                            .child(div().mt(px(12.)).h(px(20.)).w(px(card_width * 0.4)).rounded_full().bg(p.surface_hover))
+                    }))
                     .into_any_element()
             }
         } else {
@@ -533,7 +638,20 @@ impl Render for StartPage {
             .v_flex()
             .size_full()
             .bg(p.background)
-            .child(div().h(px(TITLE_BAR)).flex_none().h_flex().items_center().gap(px(4.)).px(px(12.)).bg(p.background).window_control_area(WindowControlArea::Drag).children(window_start(cx)).child(div().flex_1()).when(crate::workspace::chrome::WINDOW_CONTROLS > 0., |header| header.child(window_controls())))
+            .child(
+                div()
+                    .h(px(TITLE_BAR))
+                    .flex_none()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .px(px(12.))
+                    .bg(p.background)
+                    .window_control_area(WindowControlArea::Drag)
+                    .children(window_start(cx))
+                    .child(div().flex_1())
+                    .when(crate::workspace::chrome::WINDOW_CONTROLS > 0., |header| header.child(window_controls())),
+            )
             .child(
                 div().id("start-scroll").flex_1().min_h_0().overflow_y_scroll().child(
                     div()
@@ -541,8 +659,26 @@ impl Render for StartPage {
                         .px(px(GUTTER))
                         .pt(px(120.))
                         .pb(px(48.))
-                        .child(div().v_flex().items_center().mx_auto().w_full().max_w(px(768.)).child(self.title(p)).child(div().mt(px(32.)).w_full().child(self.composer.clone())).children(self.skills(p, 768., cx)))
-                        .child(div().mx_auto().mt(px(60.)).w_full().max_w(px(1296.)).child(div().t_heading().child(t("agent.start.myProjects"))).child(div().mt(px(16.)).child(grid))),
+                        .child(
+                            div()
+                                .v_flex()
+                                .items_center()
+                                .mx_auto()
+                                .w_full()
+                                .max_w(px(768.))
+                                .child(self.title(p))
+                                .child(div().mt(px(32.)).w_full().child(self.composer.clone()))
+                                .children(self.skills(p, 768., cx)),
+                        )
+                        .child(
+                            div()
+                                .mx_auto()
+                                .mt(px(60.))
+                                .w_full()
+                                .max_w(px(1296.))
+                                .child(div().t_heading().child(t("agent.start.myProjects")))
+                                .child(div().mt(px(16.)).child(grid)),
+                        ),
                 ),
             )
     }

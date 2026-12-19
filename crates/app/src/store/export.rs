@@ -1,7 +1,7 @@
 //! 存储的「导出」部分：预览的播放头状态、片段素材的本机路径与缓存、成片的导出与登记、版本改名
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
@@ -12,8 +12,10 @@ use shotpoet_core::{
     agent::{ExportRecord, ExportUpload, LocalExportRecord, Workspace as Board},
     api::Error as ApiError,
 };
-use shotpoet_editor::{Export, Item, SourceKind, Timeline, layout_timeline};
-use shotpoet_exporter::{CancellationToken, ExportError, ExportOptions, Resolution, Source as FileSource, Toolchain, export, export_bitrate, probe, source_id};
+use shotpoet_editor::{Export, Item, Timeline, layout_timeline};
+use shotpoet_exporter::{
+    CancellationToken, ExportError, ExportOptions, Resolution, Source as FileSource, Toolchain, export, export_bitrate, probe, source_id,
+};
 
 use super::*;
 use crate::i18n::{t, t_with, translate_server};
@@ -34,8 +36,6 @@ pub enum PreviewEvent {
     Play,
     Pause,
     Toggle,
-    /// 前进或后退若干帧
-    Step(i32),
 }
 
 impl EventEmitter<PreviewEvent> for AppStore {}
@@ -44,7 +44,10 @@ impl EventEmitter<PreviewEvent> for AppStore {}
 #[derive(Clone, Debug, PartialEq)]
 pub enum ExportPhase {
     /// 准备素材：已就绪与总数
-    Preparing { done: usize, total: usize },
+    Preparing {
+        done: usize,
+        total: usize,
+    },
     Rendering(f64),
     Uploading,
     Saving,
@@ -54,7 +57,6 @@ pub enum ExportPhase {
 /// 进行中或失败的导出
 #[derive(Clone)]
 pub struct ExportJob {
-    pub edit: String,
     pub phase: ExportPhase,
     cancel: CancellationToken,
 }
@@ -113,8 +115,12 @@ pub struct EditFormat {
 
 pub fn edit_format(board: &Board, episode: &str) -> EditFormat {
     let found = board.episodes.iter().find(|item| item.key == episode);
-    let ratio_label = found.and_then(|item| item.ratio.clone()).filter(|value| !value.is_empty()).unwrap_or_else(|| board.project.ratio.clone());
-    let resolution = found.and_then(|item| item.resolution.clone()).filter(|value| !value.is_empty()).unwrap_or_else(|| board.project.resolution.clone());
+    let ratio_label =
+        found.and_then(|item| item.ratio.clone()).filter(|value| !value.is_empty()).unwrap_or_else(|| board.project.ratio.clone());
+    let resolution = found
+        .and_then(|item| item.resolution.clone())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| board.project.resolution.clone());
     let mut parts = ratio_label.split(':').map(|part| part.trim().parse::<f64>().unwrap_or(0.0));
     let ratio = match (parts.next(), parts.next()) {
         (Some(width), Some(height)) if width > 0.0 && height > 0.0 => width / height,
@@ -132,7 +138,6 @@ pub fn default_resolution(value: &str) -> &'static str {
 /// 没有采用视频、不会出现在成片里的段落
 #[derive(Clone, Debug)]
 pub struct MissingShot {
-    pub key: String,
     pub label: String,
     pub seconds: f64,
     /// 最近一条可用的视频封面或分镜图（站内路径）
@@ -144,7 +149,15 @@ pub fn export_check(board: &Board, scope: &str, timeline: &Timeline) -> (Vec<Mis
     let mut missing: Vec<MissingShot> = Vec::new();
 
     if !scope.is_empty() {
-        let mut shots: Vec<_> = board.shots.iter().filter(|shot| shot.episode == scope && shot.status == "planned" && !shot.media.iter().any(|media| media.kind == "video" && media.adopted && media.status == "ready")).collect();
+        let mut shots: Vec<_> = board
+            .shots
+            .iter()
+            .filter(|shot| {
+                shot.episode == scope
+                    && shot.status == "planned"
+                    && !shot.media.iter().any(|media| media.kind == "video" && media.adopted && media.status == "ready")
+            })
+            .collect();
 
         shots.sort_by_key(|shot| shot.number);
 
@@ -166,11 +179,20 @@ pub fn export_check(board: &Board, scope: &str, timeline: &Timeline) -> (Vec<Mis
             let name = shot.name.trim();
             let number = format!("{:02}", shot.number);
 
-            missing.push(MissingShot { key: shot.key.clone(), label: if name.is_empty() { number } else { format!("{number} {name}") }, seconds: shot.seconds, cover });
+            missing.push(MissingShot {
+                label: if name.is_empty() { number } else { format!("{number} {name}") },
+                seconds: shot.seconds,
+                cover,
+            });
         }
     }
 
-    let invalid = timeline.tracks.iter().flat_map(|track| &track.items).filter(|item| item.has_source() && material_of(board, item).is_none()).count();
+    let invalid = timeline
+        .tracks
+        .iter()
+        .flat_map(|track| &track.items)
+        .filter(|item| item.has_source() && material_of(board, item).is_none())
+        .count();
 
     (missing, invalid)
 }
@@ -180,7 +202,12 @@ fn media_output<'a>(board: &'a Board, media: &shotpoet_core::agent::Media) -> Op
 }
 
 /// 版本或镜头媒体指向的产物：来自生成时按序号取，来自上传时按产物标识取；已删除的为 `None`
-pub fn output_of<'a>(board: &'a Board, generation: Option<&str>, index: Option<i64>, upload: Option<&str>) -> Option<&'a shotpoet_core::agent::Output> {
+pub fn output_of<'a>(
+    board: &'a Board,
+    generation: Option<&str>,
+    index: Option<i64>,
+    upload: Option<&str>,
+) -> Option<&'a shotpoet_core::agent::Output> {
     let output = match generation {
         Some(generation) => board.generations.iter().find(|item| item.key == generation)?.outputs.get(index.unwrap_or(0).max(0) as usize)?,
         None => &board.uploads.iter().find(|item| Some(item.output.id.as_str()) == upload)?.output,
@@ -194,7 +221,6 @@ pub fn output_of<'a>(board: &'a Board, generation: Option<&str>, index: Option<i
 pub struct Material {
     pub id: String,
     pub file: String,
-    pub kind: SourceKind,
 }
 
 /// 片段对应的文件；文字片段、没有文件或已删除的素材为 `None`
@@ -213,7 +239,11 @@ pub fn material_of(board: &Board, item: &Item) -> Option<Material> {
         match board.uploads.iter().find(|upload| upload.output.id == name) {
             Some(upload) if upload.output.deleted_at.is_none() => &upload.output,
             Some(_) => return None,
-            None => board.generations.iter().flat_map(|generation| generation.outputs.iter()).find(|output| output.id == name && output.deleted_at.is_none())?,
+            None => board
+                .generations
+                .iter()
+                .flat_map(|generation| generation.outputs.iter())
+                .find(|output| output.id == name && output.deleted_at.is_none())?,
         }
     };
 
@@ -222,19 +252,19 @@ pub fn material_of(board: &Board, item: &Item) -> Option<Material> {
 
 /// 产物的原文件：视频取 `video`，其次 `file`，图片再其次取预览图
 pub fn material_of_output(output: &shotpoet_core::agent::Output) -> Option<Material> {
-    let kind = match output.kind.as_str() {
-        "image" => SourceKind::Image,
-        "audio" => SourceKind::Audio,
-        _ => SourceKind::Video,
-    };
-    let file = if kind == SourceKind::Image { output.file.clone().or_else(|| output.image.clone()) } else { output.video.clone().or_else(|| output.file.clone()) }?;
+    let file = if output.kind == "image" {
+        output.file.clone().or_else(|| output.image.clone())
+    } else {
+        output.video.clone().or_else(|| output.file.clone())
+    }?;
 
-    Some(Material { id: output.id.clone(), file, kind })
+    Some(Material { id: output.id.clone(), file })
 }
 
 /// 应用缓存目录里的云端素材
 fn cache_dir() -> PathBuf {
-    directories::ProjectDirs::from("ai", "shotpoet", "ShotPoet").map_or_else(|| std::env::temp_dir().join("shotpoet"), |dirs| dirs.cache_dir().to_path_buf())
+    directories::ProjectDirs::from("ai", "shotpoet", "ShotPoet")
+        .map_or_else(|| std::env::temp_dir().join("shotpoet"), |dirs| dirs.cache_dir().to_path_buf())
 }
 
 /// 解析素材文件所需的一切：云端客户端、本机工作目录与工作台快照，可在任意线程使用
@@ -249,7 +279,12 @@ impl Materials {
     /// 时间线里各片段的本机文件（键为片段标识）：本机产物取工作目录里的文件，云端文件下载到缓存；`progress` 回报已就绪与总数；
     /// 解析不到的片段不在结果里
     pub async fn resolve(&self, timeline: &Timeline, progress: impl Fn(usize, usize)) -> HashMap<String, PathBuf> {
-        let items: Vec<(&Item, Material)> = timeline.tracks.iter().flat_map(|track| &track.items).filter_map(|item| Some((item, material_of(&self.board, item)?))).collect();
+        let items: Vec<(&Item, Material)> = timeline
+            .tracks
+            .iter()
+            .flat_map(|track| &track.items)
+            .filter_map(|item| Some((item, material_of(&self.board, item)?)))
+            .collect();
         let mut unique: Vec<&Material> = Vec::new();
 
         for (_, material) in &items {
@@ -283,8 +318,13 @@ impl Materials {
             return Some(path);
         }
 
-        let extension = Path::new(material.file.split('?').next().unwrap_or_default()).extension().and_then(|value| value.to_str()).unwrap_or("bin").to_owned();
-        let safe: String = material.id.chars().map(|char| if char.is_ascii_alphanumeric() || char == '-' || char == '_' { char } else { '_' }).collect();
+        let extension = Path::new(material.file.split('?').next().unwrap_or_default())
+            .extension()
+            .and_then(|value| value.to_str())
+            .unwrap_or("bin")
+            .to_owned();
+        let safe: String =
+            material.id.chars().map(|char| if char.is_ascii_alphanumeric() || char == '-' || char == '_' { char } else { '_' }).collect();
         let target = cache_dir().join("media").join(format!("{safe}.{extension}"));
 
         if target.metadata().is_ok_and(|meta| meta.len() > 0) {
@@ -299,11 +339,15 @@ impl Materials {
         let path = if path.starts_with('/') && !path.starts_with("//") {
             path.to_owned()
         } else {
-            let url = url_path(self.client.site().as_str(), path).ok_or_else(|| "unsupported file address".to_owned())?;
-
-            url
+            url_path(self.client.site().as_str(), path).ok_or_else(|| "unsupported file address".to_owned())?
         };
-        let mut response = self.client.request(reqwest_get(), &path).map_err(|error| error.to_string())?.send().await.map_err(|error| error.to_string())?;
+        let mut response = self
+            .client
+            .request(reqwest_get(), &path)
+            .map_err(|error| error.to_string())?
+            .send()
+            .await
+            .map_err(|error| error.to_string())?;
 
         if !response.status().is_success() {
             return Err(format!("status {}", response.status()));
@@ -363,14 +407,22 @@ impl From<ExportError> for Failure {
 
 fn api_failure(error: &ApiError) -> Failure {
     match error {
-        ApiError::Status { message, .. } | ApiError::Server(message) | ApiError::PaymentRequired { message } | ApiError::RateLimited { message, .. } if !message.is_empty() => Failure::Message(translate_server(message)),
+        ApiError::Status { message, .. }
+        | ApiError::Server(message)
+        | ApiError::PaymentRequired { message }
+        | ApiError::RateLimited { message, .. }
+            if !message.is_empty() =>
+        {
+            Failure::Message(translate_server(message))
+        }
         _ => Failure::Message(t("agent.editing.exportFailed")),
     }
 }
 
 /// 登记结果未知：网络错误或 5xx，云端可能已经登记
 fn result_unknown(error: &ApiError) -> bool {
-    !matches!(error, ApiError::Status { status, .. } if *status < 500) && !matches!(error, ApiError::PaymentRequired { .. } | ApiError::RateLimited { .. } | ApiError::Unauthorized | ApiError::Expired)
+    !matches!(error, ApiError::Status { status, .. } if *status < 500)
+        && !matches!(error, ApiError::PaymentRequired { .. } | ApiError::RateLimited { .. } | ApiError::Unauthorized | ApiError::Expired)
 }
 
 /// 本机成片登记遇到未知结果时的重试间隔
@@ -416,7 +468,14 @@ fn poster_of(tools: &Toolchain, video: &Path, target: &Path) -> Option<Vec<u8>> 
 
     if !status.success() {
         // 视频短于 0.1 秒时取第一帧
-        let again = std::process::Command::new(&tools.ffmpeg).args(["-v", "error", "-y", "-i"]).arg(video).args(["-frames:v", "1", "-vf", "scale='min(2048,iw)':-2", "-q:v", "3"]).arg(target).stdin(std::process::Stdio::null()).status().ok()?;
+        let again = std::process::Command::new(&tools.ffmpeg)
+            .args(["-v", "error", "-y", "-i"])
+            .arg(video)
+            .args(["-frames:v", "1", "-vf", "scale='min(2048,iw)':-2", "-q:v", "3"])
+            .arg(target)
+            .stdin(std::process::Stdio::null())
+            .status()
+            .ok()?;
 
         if !again.success() {
             return None;
@@ -444,7 +503,8 @@ async fn run(context: Pipeline, request: ExportRequest, shared: Shared, cancel: 
 
     // 素材：本机产物与缓存的云端文件
     let progress = shared.clone();
-    let files = context.materials.resolve(&request.timeline, move |done, total| set(&progress, ExportPhase::Preparing { done, total })).await;
+    let files =
+        context.materials.resolve(&request.timeline, move |done, total| set(&progress, ExportPhase::Preparing { done, total })).await;
 
     if cancel.is_cancelled() {
         return Err(Failure::Cancelled);
@@ -460,7 +520,10 @@ async fn run(context: Pipeline, request: ExportRequest, shared: Shared, cancel: 
         if !sources.contains_key(id) {
             let tools = tools.clone();
             let (path, name) = (path.clone(), id.to_owned());
-            let source = tokio::task::spawn_blocking(move || probe(&tools, &path, &name)).await.map_err(|_| Failure::Message(t("agent.editing.exportFailed")))?.map_err(Failure::from)?;
+            let source = tokio::task::spawn_blocking(move || probe(&tools, &path, &name))
+                .await
+                .map_err(|_| Failure::Message(t("agent.editing.exportFailed")))?
+                .map_err(Failure::from)?;
 
             sources.insert(id.to_owned(), source);
         }
@@ -472,7 +535,8 @@ async fn run(context: Pipeline, request: ExportRequest, shared: Shared, cancel: 
     std::fs::create_dir_all(&directory).map_err(|_| Failure::Message(t("agent.editing.exportFailed")))?;
 
     let output = directory.join(format!("{}.mp4", client_key()));
-    let options = ExportOptions { local: context.local, normalize: request.normalize, ..ExportOptions::new(resolution, request.fps, request.ratio) };
+    let options =
+        ExportOptions { local: context.local, normalize: request.normalize, ..ExportOptions::new(resolution, request.fps, request.ratio) };
     let timeline = request.timeline.clone();
     let render_progress = shared.clone();
     let render_cancel = cancel.clone();
@@ -480,9 +544,18 @@ async fn run(context: Pipeline, request: ExportRequest, shared: Shared, cancel: 
 
     set(&shared, ExportPhase::Rendering(0.0));
 
-    let report = tokio::task::spawn_blocking(move || export(&timeline, &sources, &options, &render_output, move |progress| set(&render_progress, ExportPhase::Rendering(progress.fraction())), render_cancel))
-        .await
-        .map_err(|_| Failure::Message(t("agent.editing.exportFailed")))?;
+    let report = tokio::task::spawn_blocking(move || {
+        export(
+            &timeline,
+            &sources,
+            &options,
+            &render_output,
+            move |progress| set(&render_progress, ExportPhase::Rendering(progress.fraction())),
+            render_cancel,
+        )
+    })
+    .await
+    .map_err(|_| Failure::Message(t("agent.editing.exportFailed")))?;
     let report = match report {
         Ok(report) => report,
         Err(error) => {
@@ -502,7 +575,15 @@ async fn run(context: Pipeline, request: ExportRequest, shared: Shared, cancel: 
     result
 }
 
-async fn publish(context: &Pipeline, request: &ExportRequest, shared: &Shared, tools: &Toolchain, output: &Path, width: &u32, height: &u32) -> Result<Done, Failure> {
+async fn publish(
+    context: &Pipeline,
+    request: &ExportRequest,
+    shared: &Shared,
+    tools: &Toolchain,
+    output: &Path,
+    width: &u32,
+    height: &u32,
+) -> Result<Done, Failure> {
     let video = std::fs::read(output).map_err(|_| Failure::Message(t("agent.editing.exportWriteFailed")))?;
 
     if context.local {
@@ -516,8 +597,17 @@ async fn publish(context: &Pipeline, request: &ExportRequest, shared: &Shared, t
         let poster = poster.ok_or_else(|| Failure::Message(t("agent.editing.exportFailed")))?;
 
         // 先把成片写入项目目录，再向云端登记；云端拒绝登记时删掉刚写的文件，结果仍未知时留着
-        let token = workspace.stage_export(&request.project, &video).await.map_err(|_| Failure::Message(t("agent.editing.exportWriteFailed")))?;
-        let input = LocalExportRecord { timeline: request.timeline.clone(), resolution: request.resolution.clone(), fps: f64::from(request.fps), width: *width, height: *height, poster, client_key: client_key() };
+        let token =
+            workspace.stage_export(&request.project, &video).await.map_err(|_| Failure::Message(t("agent.editing.exportWriteFailed")))?;
+        let input = LocalExportRecord {
+            timeline: request.timeline.clone(),
+            resolution: request.resolution.clone(),
+            fps: f64::from(request.fps),
+            width: *width,
+            height: *height,
+            poster,
+            client_key: client_key(),
+        };
         let mut attempt = 0;
 
         let record = loop {
@@ -547,7 +637,15 @@ async fn publish(context: &Pipeline, request: &ExportRequest, shared: &Shared, t
 
     set(shared, ExportPhase::Uploading);
 
-    let record = context.client.upload_export(&request.edit, video.clone(), &ExportUpload { timeline: request.timeline.clone(), resolution: request.resolution.clone(), fps: request.fps }).await.map_err(|error| api_failure(&error))?;
+    let record = context
+        .client
+        .upload_export(
+            &request.edit,
+            video.clone(),
+            &ExportUpload { timeline: request.timeline.clone(), resolution: request.resolution.clone(), fps: request.fps },
+        )
+        .await
+        .map_err(|error| api_failure(&error))?;
 
     // 云端成片同时存一份到本机下载目录，文件名为资源库里的文件名
     if let Some(directory) = downloads() {
@@ -565,10 +663,6 @@ async fn publish(context: &Pipeline, request: &ExportRequest, shared: &Shared, t
 
 impl AppStore {
     // ---------- 预览 ----------
-
-    pub fn preview_state(&self) -> PreviewState {
-        self.export.preview
-    }
 
     /// 预览汇报状态：不触发存储的 `notify`，订阅 `PreviewEvent::Changed` 的视图自行读取
     pub fn report_preview(&mut self, state: PreviewState, cx: &mut Context<Self>) {
@@ -598,22 +692,15 @@ impl AppStore {
         cx.emit(PreviewEvent::Pause);
     }
 
-    /// 逐帧：前进或后退 `frames` 帧
-    pub fn step_preview(&mut self, frames: i32, cx: &mut Context<Self>) {
-        cx.emit(PreviewEvent::Step(frames));
-    }
-
-    pub fn set_preview_volume(&mut self, volume: f32, muted: bool, cx: &mut Context<Self>) {
-        self.export.volume = volume.clamp(0.0, 1.0);
-        self.export.muted = muted;
-        cx.emit(PreviewEvent::Changed);
-    }
-
     // ---------- 素材 ----------
 
     /// 解析素材文件用的快照
     pub fn materials(&self) -> Option<Materials> {
-        Some(Materials { client: self.client.clone(), workspace: self.local.as_ref().map(|local| local.workspace.clone()), board: Arc::new(self.board.clone()?) })
+        Some(Materials {
+            client: self.client.clone(),
+            workspace: self.local.as_ref().map(|local| local.workspace.clone()),
+            board: Arc::new(self.board.clone()?),
+        })
     }
 
     // ---------- 提示 ----------
@@ -640,10 +727,11 @@ impl AppStore {
         let cancel = CancellationToken::new();
         let shared: Shared = Arc::new(Mutex::new(ExportPhase::Preparing { done: 0, total: 0 }));
         let local = self.export_local();
-        let context = Pipeline { materials, client: self.client.clone(), workspace: self.local.as_ref().map(|local| local.workspace.clone()), local };
+        let context =
+            Pipeline { materials, client: self.client.clone(), workspace: self.local.as_ref().map(|local| local.workspace.clone()), local };
         let epoch = self.epoch;
 
-        self.export.job = Some(ExportJob { edit: request.edit.clone(), phase: ExportPhase::Preparing { done: 0, total: 0 }, cancel: cancel.clone() });
+        self.export.job = Some(ExportJob { phase: ExportPhase::Preparing { done: 0, total: 0 }, cancel: cancel.clone() });
         cx.notify();
 
         let resolution = request.resolution.clone();
@@ -802,7 +890,9 @@ impl AppStore {
     pub fn export_output(&self, upload: &str) -> Option<shotpoet_core::agent::Output> {
         let board = self.board.as_ref()?;
 
-        board.uploads.iter().find(|item| item.output.id == upload).map(|item| item.output.clone()).or_else(|| board.generations.iter().flat_map(|generation| generation.outputs.iter()).find(|output| output.id == upload).cloned())
+        board.uploads.iter().find(|item| item.output.id == upload).map(|item| item.output.clone()).or_else(|| {
+            board.generations.iter().flat_map(|generation| generation.outputs.iter()).find(|output| output.id == upload).cloned()
+        })
     }
 
     /// 成片版本的本机文件：本机产物或下载到缓存的云端文件
@@ -814,10 +904,15 @@ impl AppStore {
 
     /// 下载一个成片版本到本机下载目录，完成后在文件管理器中显示
     pub fn download_export(&mut self, key: &str, cx: &mut Context<Self>) {
-        let Some(export) = self.board.as_ref().and_then(|board| board.exports.iter().find(|export| export.key == key)).cloned() else { return };
+        let Some(export) = self.board.as_ref().and_then(|board| board.exports.iter().find(|export| export.key == key)).cloned() else {
+            return;
+        };
         let Some(material) = export.upload.as_deref().and_then(|upload| self.export_file(upload)) else { return };
         let Some(materials) = self.materials() else { return };
-        let name = shotpoet_local::workspace::export_name(export.title.as_deref().filter(|title| !title.is_empty()).unwrap_or(&format!("{}.mp4", export.name)), 1);
+        let name = shotpoet_local::workspace::export_name(
+            export.title.as_deref().filter(|title| !title.is_empty()).unwrap_or(&format!("{}.mp4", export.name)),
+            1,
+        );
 
         cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move {
@@ -846,13 +941,6 @@ impl AppStore {
             });
         })
         .detach();
-    }
-
-    /// 剪辑方案里用到的素材文件的集合，供检查器之类使用
-    pub fn timeline_sources(&self, timeline: &Timeline) -> HashSet<String> {
-        let Some(board) = self.board.as_ref() else { return HashSet::new() };
-
-        timeline.tracks.iter().flat_map(|track| &track.items).filter_map(|item| material_of(board, item)).map(|material| material.id).collect()
     }
 
     /// 时间线的总时长（秒），按工作台里的素材信息推算
@@ -910,7 +998,10 @@ fn dos_now() -> (u16, u16) {
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = if month <= 2 { year + 1 } else { year };
 
-    (((hour << 11) | (minute << 5) | (second / 2)) as u16, ((((year - 1980).max(0) as u64) << 9) | ((month as u64) << 5) | day as u64) as u16)
+    (
+        ((hour << 11) | (minute << 5) | (second / 2)) as u16,
+        ((((year - 1980).max(0) as u64) << 9) | ((month as u64) << 5) | day as u64) as u16,
+    )
 }
 
 /// 不压缩的 ZIP：逐个文件写入，文件名用 UTF-8
@@ -1078,13 +1169,14 @@ impl AppStore {
                     Either::Right(_) => {
                         let done = *shared.lock().unwrap();
 
-                        if this.update(cx, |this, cx| {
-                            if this.export.zip.is_some() {
-                                this.export.zip = Some((done, total));
-                                cx.notify();
-                            }
-                        })
-                        .is_err()
+                        if this
+                            .update(cx, |this, cx| {
+                                if this.export.zip.is_some() {
+                                    this.export.zip = Some((done, total));
+                                    cx.notify();
+                                }
+                            })
+                            .is_err()
                         {
                             return;
                         }

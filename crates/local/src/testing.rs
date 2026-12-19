@@ -53,6 +53,9 @@ impl Request {
     }
 }
 
+/// 并发探测记录：路径、开始时间、结束时间
+type ActiveLog = Arc<Mutex<Vec<(String, Instant, Option<Instant>)>>>;
+
 pub enum Reply {
     /// 状态码与 JSON 正文
     Json(u16, &'static str),
@@ -67,7 +70,7 @@ pub enum Reply {
 pub struct Mock {
     pub base: String,
     requests: Arc<Mutex<Vec<Request>>>,
-    active: Arc<Mutex<Vec<(String, Instant, Option<Instant>)>>>,
+    active: ActiveLog,
 }
 
 impl Mock {
@@ -76,7 +79,7 @@ impl Mock {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let requests: Arc<Mutex<Vec<Request>>> = Arc::default();
-        let active: Arc<Mutex<Vec<(String, Instant, Option<Instant>)>>> = Arc::default();
+        let active: ActiveLog = Arc::default();
         let handler = Arc::new(handler);
 
         tokio::spawn({
@@ -103,7 +106,11 @@ impl Mock {
     pub fn max_concurrent(&self, prefix: &str) -> usize {
         let spans: Vec<_> = self.active.lock().unwrap().iter().filter(|(path, ..)| path.starts_with(prefix)).cloned().collect();
 
-        spans.iter().map(|(_, start, _)| spans.iter().filter(|(_, other, end)| other <= start && end.is_none_or(|end| end > *start)).count()).max().unwrap_or(0)
+        spans
+            .iter()
+            .map(|(_, start, _)| spans.iter().filter(|(_, other, end)| other <= start && end.is_none_or(|end| end > *start)).count())
+            .max()
+            .unwrap_or(0)
     }
 
     /// 等到路径以 `prefix` 开头的请求至少有 `count` 个
@@ -128,7 +135,7 @@ async fn serve(
     mut stream: tokio::net::TcpStream,
     handler: Arc<impl Fn(&Request, usize) -> Reply + Send + Sync + 'static>,
     requests: Arc<Mutex<Vec<Request>>>,
-    active: Arc<Mutex<Vec<(String, Instant, Option<Instant>)>>>,
+    active: ActiveLog,
 ) {
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 8192];
@@ -148,7 +155,8 @@ async fn serve(
     let mut lines = head.lines();
     let mut first = lines.next().unwrap_or_default().split(' ');
     let (method, path) = (first.next().unwrap_or_default().to_owned(), first.next().unwrap_or_default().to_owned());
-    let headers: HashMap<String, String> = lines.filter_map(|line| line.split_once(':')).map(|(name, value)| (name.trim().to_lowercase(), value.trim().to_owned())).collect();
+    let headers: HashMap<String, String> =
+        lines.filter_map(|line| line.split_once(':')).map(|(name, value)| (name.trim().to_lowercase(), value.trim().to_owned())).collect();
     let length: usize = headers.get("content-length").and_then(|value| value.parse().ok()).unwrap_or(0);
     let mut body = buffer[header_end + 4..].to_vec();
 
@@ -192,7 +200,8 @@ async fn serve(
         Reply::Drop | Reply::Slow(..) => return,
     };
 
-    let head = format!("HTTP/1.1 {status} X\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", payload.len());
+    let head =
+        format!("HTTP/1.1 {status} X\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", payload.len());
 
     let _ = stream.write_all(head.as_bytes()).await;
     let _ = stream.write_all(&payload).await;
@@ -246,8 +255,18 @@ impl MemoryCredentials {
         let store = Self { available: true, ..Default::default() };
 
         for (channel, rejected) in channels {
-            let entry = Entry { provider: "ark".to_owned(), base_url: "https://upstream.invalid".to_owned(), rejected: *rejected, has_workflow: false };
-            let saved = Saved { api_key: "sk-test".to_owned(), workflow: None, provider: "ark".to_owned(), base_url: "https://upstream.invalid".to_owned() };
+            let entry = Entry {
+                provider: "ark".to_owned(),
+                base_url: "https://upstream.invalid".to_owned(),
+                rejected: *rejected,
+                has_workflow: false,
+            };
+            let saved = Saved {
+                api_key: "sk-test".to_owned(),
+                workflow: None,
+                provider: "ark".to_owned(),
+                base_url: "https://upstream.invalid".to_owned(),
+            };
 
             store.entries.lock().unwrap().insert((*channel).to_owned(), (entry, Some(saved)));
         }

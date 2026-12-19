@@ -25,7 +25,8 @@ impl Channel {
         if !request.references.is_empty() {
             path = "/images/edits";
 
-            let mut images: Vec<Value> = request.references.iter().map(|reference| json!({"url": data_url(reference), "type": "image_url"})).collect();
+            let mut images: Vec<Value> =
+                request.references.iter().map(|reference| json!({"url": data_url(reference), "type": "image_url"})).collect();
 
             if images.len() == 1 {
                 payload["image"] = images.remove(0);
@@ -98,7 +99,14 @@ mod tests {
     use crate::upstream::testing::{Reply, fast_waits, serve};
 
     fn channel(base: &str, kind: &str) -> Channel {
-        Channel { provider: "xai".into(), kind: kind.into(), base_url: base.into(), api_key: "key".into(), model: "grok".into(), ..Default::default() }
+        Channel {
+            provider: "xai".into(),
+            kind: kind.into(),
+            base_url: base.into(),
+            api_key: "key".into(),
+            model: "grok".into(),
+            ..Default::default()
+        }
     }
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
@@ -113,7 +121,10 @@ mod tests {
 
         assert_eq!(result.data, b"hello");
         assert_eq!(recorded.path, "/images/generations");
-        assert_eq!(recorded.json(), json!({"model": "grok", "prompt": "p", "n": 1, "aspect_ratio": "1:1", "resolution": "2k", "response_format": "b64_json"}));
+        assert_eq!(
+            recorded.json(),
+            json!({"model": "grok", "prompt": "p", "n": 1, "aspect_ratio": "1:1", "resolution": "2k", "response_format": "b64_json"})
+        );
     }
 
     #[tokio::test]
@@ -149,7 +160,13 @@ mod tests {
         .await;
 
         let request = VideoRequest {
-            image: ImageRequest { prompt: "p".into(), ratio: "16:9".into(), resolution: "720p".into(), references: vec![PNG.to_vec()], ..Default::default() },
+            image: ImageRequest {
+                prompt: "p".into(),
+                ratio: "16:9".into(),
+                resolution: "720p".into(),
+                references: vec![PNG.to_vec()],
+                ..Default::default()
+            },
             duration: 5,
             ..Default::default()
         };

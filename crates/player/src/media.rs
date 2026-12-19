@@ -1,7 +1,7 @@
 //! 素材探测
 
-use ffmpeg_next as ffmpeg;
 use ffmpeg::{format::context::Input, media::Type};
+use ffmpeg_next as ffmpeg;
 
 use crate::{
     error::Result,
@@ -44,7 +44,14 @@ pub(crate) fn video_stream_index(input: &Input) -> Option<usize> {
     let best = input.streams().best(Type::Video)?;
 
     if best.disposition().contains(ffmpeg::format::stream::Disposition::ATTACHED_PIC) {
-        return input.streams().filter(|stream| stream.parameters().medium() == Type::Video && !stream.disposition().contains(ffmpeg::format::stream::Disposition::ATTACHED_PIC)).map(|stream| stream.index()).next();
+        return input
+            .streams()
+            .filter(|stream| {
+                stream.parameters().medium() == Type::Video
+                    && !stream.disposition().contains(ffmpeg::format::stream::Disposition::ATTACHED_PIC)
+            })
+            .map(|stream| stream.index())
+            .next();
     }
 
     Some(best.index())
@@ -65,7 +72,9 @@ pub(crate) fn rotation_of(stream: &ffmpeg::format::stream::Stream) -> i32 {
             continue;
         }
 
-        let fixed = |index: usize| f64::from(i32::from_ne_bytes([data[index * 4], data[index * 4 + 1], data[index * 4 + 2], data[index * 4 + 3]])) / 65536.0;
+        let fixed = |index: usize| {
+            f64::from(i32::from_ne_bytes([data[index * 4], data[index * 4 + 1], data[index * 4 + 2], data[index * 4 + 3]])) / 65536.0
+        };
         // 与 `av_display_rotation_get` 一致：矩阵给出逆时针旋转角
         let counter_clockwise = -fixed(1).atan2(fixed(0)).to_degrees();
         let clockwise = (360.0 - counter_clockwise).rem_euclid(360.0);
@@ -127,11 +136,14 @@ pub(crate) fn info_of(input: &Input) -> MediaInfo {
             seconds
         } else {
             // 容器没有时长时取各流时长的最大值
-            input.streams().filter_map(|stream| {
-                let duration = stream.duration();
+            input
+                .streams()
+                .filter_map(|stream| {
+                    let duration = stream.duration();
 
-                (duration > 0).then(|| duration as f64 * f64::from(stream.time_base()))
-            }).fold(0.0, f64::max)
+                    (duration > 0).then(|| duration as f64 * f64::from(stream.time_base()))
+                })
+                .fold(0.0, f64::max)
         };
     }
 

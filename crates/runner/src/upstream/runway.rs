@@ -103,7 +103,9 @@ impl Channel {
         let body = self.json_post("/uploads", &json!({"filename": format!("reference{extension}"), "type": "ephemeral"})).await?;
         let upload: Upload = serde_json::from_slice(&body)?;
 
-        let (Some(address), Some(uri)) = (upload.upload_url.filter(|address| !address.is_empty()), upload.runway_uri.filter(|uri| !uri.is_empty())) else {
+        let (Some(address), Some(uri)) =
+            (upload.upload_url.filter(|address| !address.is_empty()), upload.runway_uri.filter(|uri| !uri.is_empty()))
+        else {
             return Err(Error::msg("上游没有返回上传地址"));
         };
 
@@ -141,7 +143,10 @@ pub(crate) fn decode_runway_task(body: &[u8]) -> Result<TaskResult> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::upstream::{ImageRequest, testing::{Reply, fast_waits, serve}};
+    use crate::upstream::{
+        ImageRequest,
+        testing::{Reply, fast_waits, serve},
+    };
 
     #[test]
     fn ratio_follows_resolution() {
@@ -175,10 +180,19 @@ mod tests {
             _ => Reply::json(200, json!({"status": "SUCCEEDED", "output": [address]})),
         })
         .await;
-        let channel = Channel { provider: "runway".into(), base_url: mock.base.clone(), api_key: "k".into(), model: "veo3.1".into(), ..Default::default() };
+        let channel = Channel {
+            provider: "runway".into(),
+            base_url: mock.base.clone(),
+            api_key: "k".into(),
+            model: "veo3.1".into(),
+            ..Default::default()
+        };
 
         let mut image = ImageRequest { prompt: "p".into(), ratio: "9:16".into(), resolution: "1080p".into(), ..Default::default() };
-        let result = channel.runway_video(&Ctx::default(), &VideoRequest { image: image.clone(), duration: 8, sound: true, ..Default::default() }).await.unwrap();
+        let result = channel
+            .runway_video(&Ctx::default(), &VideoRequest { image: image.clone(), duration: 8, sound: true, ..Default::default() })
+            .await
+            .unwrap();
 
         assert_eq!(result.data, b"MP4");
 
@@ -206,12 +220,20 @@ mod tests {
         let storage = serve(|_| Reply::bytes(204, "")).await;
         let upload_url = format!("{}/bucket", storage.base);
         let mock = serve(move |request| match request.path.as_str() {
-            "/uploads" => Reply::json(200, json!({"uploadUrl": upload_url, "fields": {"key": "k1", "policy": "p1"}, "runwayUri": "runway://abc"})),
+            "/uploads" => {
+                Reply::json(200, json!({"uploadUrl": upload_url, "fields": {"key": "k1", "policy": "p1"}, "runwayUri": "runway://abc"}))
+            }
             "/image_to_video" => Reply::json(200, json!({"id": "r2"})),
             _ => Reply::json(200, json!({"status": "SUCCEEDED", "output": ["PLACEHOLDER"]})),
         })
         .await;
-        let channel = Channel { provider: "runway".into(), base_url: mock.base.clone(), api_key: "k".into(), model: "gen4_turbo".into(), ..Default::default() };
+        let channel = Channel {
+            provider: "runway".into(),
+            base_url: mock.base.clone(),
+            api_key: "k".into(),
+            model: "gen4_turbo".into(),
+            ..Default::default()
+        };
 
         let mut reference = b"\x89PNG\r\n\x1a\n".to_vec();
         reference.resize(3_800_000, 7);
@@ -227,7 +249,11 @@ mod tests {
         assert!(form.headers["content-type"].starts_with("multipart/form-data"));
 
         let text = String::from_utf8_lossy(&form.body[..600]).to_lowercase();
-        let (key, policy, file) = (text.find("name=\"key\"").unwrap(), text.find("name=\"policy\"").unwrap(), text.find("name=\"file\"; filename=\"reference.png\"").unwrap());
+        let (key, policy, file) = (
+            text.find("name=\"key\"").unwrap(),
+            text.find("name=\"policy\"").unwrap(),
+            text.find("name=\"file\"; filename=\"reference.png\"").unwrap(),
+        );
         assert!(key < policy && policy < file);
         assert!(text.contains("content-type: image/png"));
     }

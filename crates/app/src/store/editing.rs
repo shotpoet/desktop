@@ -9,8 +9,8 @@ use std::time::Instant;
 
 use shotpoet_core::agent::{EditCreate, EditPlan, SaveEditError, TranscriptionQuote};
 use shotpoet_editor::{
-    DropTarget, Edit, Item, Layout, Material, MaterialKind, TextPresetKey, Timeline, Track, TrackKind, TransitionKind, TransitionPlace, apply_transition, empty_timeline, layout_timeline, main_track, new_key, place_in,
-    remove_items, split_item, duplicate_item,
+    DropTarget, Edit, Item, Layout, Material, MaterialKind, TextPresetKey, Timeline, Track, TrackKind, TransitionKind, TransitionPlace,
+    apply_transition, duplicate_item, empty_timeline, layout_timeline, main_track, new_key, place_in, remove_items, split_item,
 };
 
 use super::*;
@@ -165,7 +165,13 @@ impl AppStore {
             .edits
             .iter()
             .filter(|edit| edit.episode == scope)
-            .map(|edit| if edit.key.is_empty() { Edit { name: t_with("agent.editing.cutName", &[("number", "1".to_owned())]), ..edit.clone() } } else { edit.clone() })
+            .map(|edit| {
+                if edit.key.is_empty() {
+                    Edit { name: t_with("agent.editing.cutName", &[("number", "1".to_owned())]), ..edit.clone() }
+                } else {
+                    edit.clone()
+                }
+            })
             .collect()
     }
 
@@ -274,7 +280,8 @@ impl AppStore {
         self.prefetch_clip_images(cx);
 
         // 选中的片段被删掉后不再选中
-        let alive: HashSet<String> = self.current_timeline().tracks.iter().flat_map(|track| track.items.iter().map(|item| item.key.clone())).collect();
+        let alive: HashSet<String> =
+            self.current_timeline().tracks.iter().flat_map(|track| track.items.iter().map(|item| item.key.clone())).collect();
         self.editing.selected.retain(|key| alive.contains(key));
 
         self.schedule_save(id, cx);
@@ -496,11 +503,13 @@ impl AppStore {
         self.flush_all(cx);
 
         let scope = self.editing_scope();
-        let count = self.board.as_ref().map_or(0, |board| board.edits.iter().filter(|edit| edit.episode == scope && !edit.key.is_empty()).count());
+        let count =
+            self.board.as_ref().map_or(0, |board| board.edits.iter().filter(|edit| edit.episode == scope && !edit.key.is_empty()).count());
         let name = name.unwrap_or_else(|| t_with("agent.editing.cutName", &[("number", (count + 1).to_string())]));
         let client = self.client.clone();
         let epoch = self.epoch;
-        let default = self.board.as_ref().and_then(|board| board.edits.iter().find(|edit| edit.episode == scope && edit.key.is_empty()).cloned());
+        let default =
+            self.board.as_ref().and_then(|board| board.edits.iter().find(|edit| edit.episode == scope && edit.key.is_empty()).cloned());
 
         cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move {
@@ -508,7 +517,12 @@ impl AppStore {
                 if let Some(default) = default
                     && let Some(timeline) = Some(default.timeline.clone())
                 {
-                    let first = EditCreate { episode: default.episode.clone(), name: t("agent.editing.cutName").replace("{number}", "1"), timeline: Some(timeline), client_key: String::new() };
+                    let first = EditCreate {
+                        episode: default.episode.clone(),
+                        name: t("agent.editing.cutName").replace("{number}", "1"),
+                        timeline: Some(timeline),
+                        client_key: String::new(),
+                    };
                     client.create_edit(&project, &first).await?;
                 }
 
@@ -570,7 +584,12 @@ impl AppStore {
         cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move {
                 if edit.key.is_empty() {
-                    let input = EditCreate { episode: edit.episode.clone(), name, timeline: Some(edit.timeline.clone()), client_key: String::new() };
+                    let input = EditCreate {
+                        episode: edit.episode.clone(),
+                        name,
+                        timeline: Some(edit.timeline.clone()),
+                        client_key: String::new(),
+                    };
                     client.create_edit(&project.unwrap_or_default(), &input).await
                 } else {
                     client.rename_edit(&edit.key, &name).await
@@ -720,7 +739,15 @@ impl AppStore {
         let time = self.editing.playhead;
 
         main_track(timeline)
-            .map(|main| main.items.iter().filter(|item| layout.placements.get(&item.key).is_some_and(|place| time > place.start && time < place.start + place.length)).map(|item| item.key.clone()).collect())
+            .map(|main| {
+                main.items
+                    .iter()
+                    .filter(|item| {
+                        layout.placements.get(&item.key).is_some_and(|place| time > place.start && time < place.start + place.length)
+                    })
+                    .map(|item| item.key.clone())
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -784,7 +811,13 @@ impl AppStore {
             .flat_map(|track| {
                 let layout = &layout;
 
-                track.items.iter().filter(|item| selected.contains(&item.key)).map(move |item| Copied { item: item.clone(), kind: track.kind, track: track.key.clone(), main: track.is_main(), start: layout.placements.get(&item.key).map_or(0.0, |place| place.start) })
+                track.items.iter().filter(|item| selected.contains(&item.key)).map(move |item| Copied {
+                    item: item.clone(),
+                    kind: track.kind,
+                    track: track.key.clone(),
+                    main: track.is_main(),
+                    start: layout.placements.get(&item.key).map_or(0.0, |place| place.start),
+                })
             })
             .collect();
     }
@@ -804,10 +837,17 @@ impl AppStore {
         let first = clipboard.iter().map(|entry| entry.start).fold(f64::INFINITY, f64::min);
         let mut created = Vec::new();
 
-        let copies: Vec<Item> = clipboard.iter().filter(|entry| entry.main).map(|entry| Item { key: new_key(), transition: None, ..entry.item.clone() }).collect();
+        let copies: Vec<Item> = clipboard
+            .iter()
+            .filter(|entry| entry.main)
+            .map(|entry| Item { key: new_key(), transition: None, ..entry.item.clone() })
+            .collect();
 
-        if let Some(main) = tracks.iter_mut().find(|track| track.is_main()) && !copies.is_empty() {
-            let index = main.items.iter().position(|item| layout.placements.get(&item.key).is_some_and(|place| time < place.start + place.length));
+        if let Some(main) = tracks.iter_mut().find(|track| track.is_main())
+            && !copies.is_empty()
+        {
+            let index =
+                main.items.iter().position(|item| layout.placements.get(&item.key).is_some_and(|place| time < place.start + place.length));
             let at = index.map_or(main.items.len(), |index| index + 1);
 
             created.extend(copies.iter().map(|item| item.key.clone()));
@@ -826,7 +866,15 @@ impl AppStore {
             created.push(item.key.clone());
 
             if let Some(index) = original
-                && shotpoet_editor::free_track(&tracks[index..=index], entry.kind, start, start + length, &layout, item.subtitle.unwrap_or(false)).is_some()
+                && shotpoet_editor::free_track(
+                    &tracks[index..=index],
+                    entry.kind,
+                    start,
+                    start + length,
+                    &layout,
+                    item.subtitle.unwrap_or(false),
+                )
+                .is_some()
             {
                 tracks[index].items.push(item);
             } else {
@@ -887,7 +935,11 @@ impl AppStore {
         let timeline = self.current_timeline();
         let layout = self.current_layout(&timeline);
         let main = main_track(&timeline).cloned();
-        let target = if place == TransitionPlace::Join { shotpoet_editor::join_at(&timeline, &layout, &self.editing.selected, self.editing.playhead) } else { None };
+        let target = if place == TransitionPlace::Join {
+            shotpoet_editor::join_at(&timeline, &layout, &self.editing.selected, self.editing.playhead)
+        } else {
+            None
+        };
 
         if place == TransitionPlace::Join && !all && target.is_none() {
             return;
@@ -917,13 +969,22 @@ impl AppStore {
     pub fn apply_filter(&mut self, preset: Option<&str>, cx: &mut Context<Self>) {
         let timeline = self.current_timeline();
         let layout = self.current_layout(&timeline);
-        let visuals: HashSet<&str> = timeline.tracks.iter().filter(|track| track.kind == TrackKind::Video).flat_map(|track| track.items.iter().map(|item| item.key.as_str())).collect();
+        let visuals: HashSet<&str> = timeline
+            .tracks
+            .iter()
+            .filter(|track| track.kind == TrackKind::Video)
+            .flat_map(|track| track.items.iter().map(|item| item.key.as_str()))
+            .collect();
         let mut keys: Vec<String> = self.editing.selected.iter().filter(|key| visuals.contains(key.as_str())).cloned().collect();
 
         if keys.is_empty() {
             let time = self.editing.playhead;
 
-            if let Some(item) = main_track(&timeline).and_then(|main| main.items.iter().find(|item| layout.placements.get(&item.key).is_some_and(|place| time >= place.start && time < place.start + place.length))) {
+            if let Some(item) = main_track(&timeline).and_then(|main| {
+                main.items.iter().find(|item| {
+                    layout.placements.get(&item.key).is_some_and(|place| time >= place.start && time < place.start + place.length)
+                })
+            }) {
                 keys.push(item.key.clone());
             }
         }
@@ -935,7 +996,14 @@ impl AppStore {
         let tracks = timeline
             .tracks
             .iter()
-            .map(|track| Track { items: track.items.iter().map(|item| if keys.contains(&item.key) { shotpoet_editor::apply_filter(item, preset) } else { item.clone() }).collect(), ..track.clone() })
+            .map(|track| Track {
+                items: track
+                    .items
+                    .iter()
+                    .map(|item| if keys.contains(&item.key) { shotpoet_editor::apply_filter(item, preset) } else { item.clone() })
+                    .collect(),
+                ..track.clone()
+            })
             .collect();
 
         self.change(Timeline { tracks }, None, cx);
@@ -944,7 +1012,8 @@ impl AppStore {
     /// 读取工作台里片段素材的预览图（缩略图与封面）
     pub fn prefetch_clip_images(&mut self, cx: &mut Context<Self>) {
         let Some(board) = self.board.as_ref() else { return };
-        let paths: HashSet<String> = self.sources.values().map(|source| source.src.clone()).filter(|src| !src.is_empty()).collect::<HashSet<_>>();
+        let paths: HashSet<String> =
+            self.sources.values().map(|source| source.src.clone()).filter(|src| !src.is_empty()).collect::<HashSet<_>>();
         let _ = board;
 
         for path in paths {
@@ -1006,7 +1075,8 @@ impl AppStore {
                 Ok(Ok(uploads)) => {
                     use shotpoet_core::api::library::MediaKind;
 
-                    let usable: Vec<_> = uploads.into_iter().filter(|upload| upload.output.file.is_some() && upload.output.deleted_at.is_none()).collect();
+                    let usable: Vec<_> =
+                        uploads.into_iter().filter(|upload| upload.output.file.is_some() && upload.output.deleted_at.is_none()).collect();
 
                     this.editing.audios = usable.iter().filter(|upload| upload.output.kind == MediaKind::Audio).cloned().collect();
                     this.editing.library_media = usable.into_iter().filter(|upload| upload.output.kind != MediaKind::Audio).collect();
@@ -1052,7 +1122,11 @@ impl AppStore {
                                 MediaKind::Audio => MaterialKind::Audio,
                                 MediaKind::Video => MaterialKind::Video,
                             },
-                            item: if kind == MediaKind::Image { Item { upload: Some(id), duration: Some(3.0), ..Item::default() } } else { Item { upload: Some(id), source_in: Some(0.0), ..Item::default() } },
+                            item: if kind == MediaKind::Image {
+                                Item { upload: Some(id), duration: Some(3.0), ..Item::default() }
+                            } else {
+                                Item { upload: Some(id), source_in: Some(0.0), ..Item::default() }
+                            },
                             seconds: 0.0,
                         };
 
@@ -1095,7 +1169,9 @@ impl AppStore {
                         let place = layout.placements.get(&item.key);
 
                         match (shot, place) {
-                            (Some(shot), Some(place)) => shotpoet_editor::distribute(&shotpoet_editor::dialogue_lines(&shot.prompt), place.start, place.length),
+                            (Some(shot), Some(place)) => {
+                                shotpoet_editor::distribute(&shotpoet_editor::dialogue_lines(&shot.prompt), place.start, place.length)
+                            }
                             _ => Vec::new(),
                         }
                     })
@@ -1152,7 +1228,11 @@ impl AppStore {
         if let Some(board) = board.as_ref() {
             for track in timeline.tracks.iter().filter(|track| track.kind != TrackKind::Text && !track.muted.unwrap_or(false)) {
                 for item in track.items.iter().filter(|item| !item.muted.unwrap_or(false)) {
-                    let (Some(place), Some(source), Some(file)) = (layout.placements.get(&item.key), self.sources.get(&item.key), board.source_file(item)) else { continue };
+                    let (Some(place), Some(source), Some(file)) =
+                        (layout.placements.get(&item.key), self.sources.get(&item.key), board.source_file(item))
+                    else {
+                        continue;
+                    };
 
                     if source.kind == shotpoet_editor::SourceKind::Image {
                         continue;
@@ -1160,7 +1240,15 @@ impl AppStore {
 
                     let (url, headers) = client.file_source(&file);
 
-                    clips.push(SpeechClip { url, headers, start: place.start, length: place.length, source_in: item.source_in.unwrap_or(0.0), speed: shotpoet_editor::speed_of(item), item: item.clone() });
+                    clips.push(SpeechClip {
+                        url,
+                        headers,
+                        start: place.start,
+                        length: place.length,
+                        source_in: item.source_in.unwrap_or(0.0),
+                        speed: shotpoet_editor::speed_of(item),
+                        item: item.clone(),
+                    });
                 }
             }
         }
@@ -1175,11 +1263,18 @@ impl AppStore {
         cx.spawn(async move |this, cx| {
             // 方案还没保存过时先新建
             let saved: Result<EditPlan, shotpoet_core::api::Error> = if first_edit.key.is_empty() {
-                let input = EditCreate { episode: first_edit.episode.clone(), name: t_with("agent.editing.cutName", &[("number", "1".to_owned())]), timeline: Some(timeline.clone()), client_key: String::new() };
+                let input = EditCreate {
+                    episode: first_edit.episode.clone(),
+                    name: t_with("agent.editing.cutName", &[("number", "1".to_owned())]),
+                    timeline: Some(timeline.clone()),
+                    client_key: String::new(),
+                };
                 let client = client.clone();
                 let project = project.clone();
 
-                shotpoet_core::spawn(async move { client.create_edit(&project, &input).await }).await.unwrap_or(Err(shotpoet_core::api::Error::Unauthorized)).map(|plan| plan)
+                shotpoet_core::spawn(async move { client.create_edit(&project, &input).await })
+                    .await
+                    .unwrap_or(Err(shotpoet_core::api::Error::Unauthorized))
             } else {
                 Ok(EditPlan { edit: first_edit.clone(), transcription: None })
             };
@@ -1267,14 +1362,30 @@ impl AppStore {
                         mark_applied(applied_client, applied_key);
                     }
                     Some(found) => {
-                        let cues: Vec<shotpoet_editor::Cue> = found.segments.iter().map(|segment| shotpoet_editor::Cue { start: segment.start, end: segment.end.max(segment.start + 0.3), text: segment.text.clone() }).collect();
+                        let cues: Vec<shotpoet_editor::Cue> = found
+                            .segments
+                            .iter()
+                            .map(|segment| shotpoet_editor::Cue {
+                                start: segment.start,
+                                end: segment.end.max(segment.start + 0.3),
+                                text: segment.text.clone(),
+                            })
+                            .collect();
                         let count = cues.len();
-                        let target = this.board.as_ref().and_then(|board| board.edits.iter().find(|edit| edit.key == key || edit_id(edit) == id)).map(edit_id);
+                        let target = this
+                            .board
+                            .as_ref()
+                            .and_then(|board| board.edits.iter().find(|edit| edit.key == key || edit_id(edit) == id))
+                            .map(edit_id);
 
                         credits_out.set(found.credits);
 
                         if let Some(target) = target {
-                            let latest = this.board.as_ref().and_then(|board| board.edits.iter().find(|edit| edit_id(edit) == target)).map(|edit| edit.timeline.clone());
+                            let latest = this
+                                .board
+                                .as_ref()
+                                .and_then(|board| board.edits.iter().find(|edit| edit_id(edit) == target))
+                                .map(|edit| edit.timeline.clone());
 
                             if let Some(latest) = latest {
                                 let history = this.editing.histories.entry(target.clone()).or_insert_with(|| History::new(None));
@@ -1287,7 +1398,11 @@ impl AppStore {
                         }
 
                         mark_applied(applied_client, applied_key);
-                        this.notify_editing(t_with("agent.editing.transcribed", &[("count", count.to_string()), ("credits", found.credits.to_string())]), true, cx);
+                        this.notify_editing(
+                            t_with("agent.editing.transcribed", &[("count", count.to_string()), ("credits", found.credits.to_string())]),
+                            true,
+                            cx,
+                        );
                     }
                     None => {
                         this.notify_editing(t("agent.editing.transcribeFailed"), false, cx);

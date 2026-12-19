@@ -88,7 +88,8 @@ fn with_frames(item: &Item, prop: KeyframeProp, frames: Vec<Keyframe>) -> Item {
 /// 在 `local` 时刻加上或更新一个关键帧，按时间排列；缓动沿用这一帧原来的设置，新帧为缓入缓出
 pub fn set_keyframe(item: &Item, prop: KeyframeProp, local: f64, value: f64) -> Item {
     let existing = keyframe_at(item, prop, local);
-    let mut list: Vec<Keyframe> = frames(item, prop).unwrap_or_default().iter().filter(|frame| !same_time(frame.t, local)).copied().collect();
+    let mut list: Vec<Keyframe> =
+        frames(item, prop).unwrap_or_default().iter().filter(|frame| !same_time(frame.t, local)).copied().collect();
 
     list.push(Keyframe { t: round3(local), v: value, ease: Some(existing.and_then(|frame| frame.ease).unwrap_or(Ease::InOut)) });
     list.sort_by(|a, b| a.t.total_cmp(&b.t));
@@ -104,7 +105,11 @@ pub fn remove_keyframe(item: &Item, prop: KeyframeProp, local: f64) -> Item {
 
 /// 播放头处的关键帧开关：有关键帧时删掉，没有时以当前值加一帧（对应属性面板的菱形按钮）
 pub fn toggle_keyframe(item: &Item, prop: KeyframeProp, local: f64) -> Item {
-    if keyframe_at(item, prop, local).is_some() { remove_keyframe(item, prop, local) } else { set_keyframe(item, prop, local, value_at(item, prop, local)) }
+    if keyframe_at(item, prop, local).is_some() {
+        remove_keyframe(item, prop, local)
+    } else {
+        set_keyframe(item, prop, local, value_at(item, prop, local))
+    }
 }
 
 /// 改一项参数：有关键帧时在 `local` 时刻加上或更新关键帧，否则改基准值

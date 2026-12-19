@@ -2,7 +2,6 @@
 //! 发送时新建项目（名称取第一行文字），按所选模型与风格写入项目设置，新建对话并发出这条消息，随后进入工作台
 
 use std::path::PathBuf;
-use std::rc::Rc;
 
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
@@ -11,6 +10,7 @@ use gpui_kit::*;
 use shotpoet_core::agent::AgentStyle;
 
 use super::models::{Changed, ModelMenu, Picked};
+use super::nav::OpenProject;
 use super::styles::{StyleDialog, StylePicked};
 use crate::i18n::{t, t_with};
 use crate::store::AppStore;
@@ -31,11 +31,11 @@ pub struct StartComposer {
     models: Entity<ModelMenu>,
     picked: Picked,
     style_dialog: Option<Entity<StyleDialog>>,
-    opener: Rc<dyn Fn(&str, &mut App)>,
+    opener: OpenProject,
 }
 
 impl StartComposer {
-    pub fn new(store: Entity<AppStore>, opener: Rc<dyn Fn(&str, &mut App)>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(store: Entity<AppStore>, opener: OpenProject, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let editor = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 10).placeholder(t("agent.start.placeholder")));
         let models = cx.new(|cx| ModelMenu::new(store.clone(), window, cx));
 
@@ -74,7 +74,13 @@ impl StartComposer {
     /// 添加本机文件：格式与大小不合要求的提示原因
     fn add_files(&mut self, picked: Vec<PathBuf>, cx: &mut Context<Self>) {
         let mut total: u64 = self.files.iter().filter_map(|path| std::fs::metadata(path).ok()).map(|meta| meta.len()).sum();
-        let mut texts: u64 = self.files.iter().filter(|path| file_kind(path).is_some_and(|(kind, _, _)| kind == "text")).filter_map(|path| std::fs::metadata(path).ok()).map(|meta| meta.len()).sum();
+        let mut texts: u64 = self
+            .files
+            .iter()
+            .filter(|path| file_kind(path).is_some_and(|(kind, _, _)| kind == "text"))
+            .filter_map(|path| std::fs::metadata(path).ok())
+            .map(|meta| meta.len())
+            .sum();
 
         for path in picked {
             let Some((kind, _, limit)) = file_kind(&path) else {
@@ -116,7 +122,11 @@ impl StartComposer {
             return;
         }
 
-        let skill_name = self.skill.as_ref().and_then(|key| self.store.read(cx).start.skills.iter().find(|skill| &skill.key == key).map(|skill| skill.name.clone())).unwrap_or_default();
+        let skill_name = self
+            .skill
+            .as_ref()
+            .and_then(|key| self.store.read(cx).start.skills.iter().find(|skill| &skill.key == key).map(|skill| skill.name.clone()))
+            .unwrap_or_default();
         let input = StartInput {
             text: self.text(cx),
             skill: self.skill.clone().unwrap_or_default(),
@@ -131,16 +141,21 @@ impl StartComposer {
         let _ = window;
 
         self.store.update(cx, |store, cx| {
-            store.start_project(input, skill_name, move |key, cx| {
-                opener(key, cx);
-                // 发出后清空输入框，回到起始页时是空白的
-                let _ = entity.update(cx, |this, cx| {
-                    this.files.clear();
-                    this.skill = None;
-                    cx.notify();
-                });
-                let _ = editor;
-            }, cx)
+            store.start_project(
+                input,
+                skill_name,
+                move |key, cx| {
+                    opener(key, cx);
+                    // 发出后清空输入框，回到起始页时是空白的
+                    entity.update(cx, |this, cx| {
+                        this.files.clear();
+                        this.skill = None;
+                        cx.notify();
+                    });
+                    let _ = editor;
+                },
+                cx,
+            )
         });
     }
 
@@ -165,12 +180,28 @@ impl StartComposer {
 
     /// 文字工具按钮：高 36、左 8 右 12、20 的图标与文字
     fn text_tool(&self, id: &'static str, p: crate::theme::Palette, name: &str, label: String) -> Stateful<Div> {
-        div().id(id).h(px(36.)).min_w_0().flex_none().h_flex().items_center().gap(px(8.)).pl(px(8.)).pr(px(12.)).rounded_full().t_body().text_color(p.primary).cursor_pointer().hover(|b| b.bg(p.surface_hover)).child(icon(name, 20, p.primary)).child(label)
+        div()
+            .id(id)
+            .h(px(36.))
+            .min_w_0()
+            .flex_none()
+            .h_flex()
+            .items_center()
+            .gap(px(8.))
+            .pl(px(8.))
+            .pr(px(12.))
+            .rounded_full()
+            .t_body()
+            .text_color(p.primary)
+            .cursor_pointer()
+            .hover(|b| b.bg(p.surface_hover))
+            .child(icon(name, 20, p.primary))
+            .child(label)
     }
 }
 
 impl Render for StartComposer {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.theme();
         let (sending, skills) = {
             let store = self.store.read(cx);
@@ -195,10 +226,23 @@ impl Render for StartComposer {
                     .text_color(p.accent)
                     .child(icon("skill", 16, p.accent))
                     .child(div().min_w_0().truncate().child(skill.name.clone()))
-                    .child(div().id("skill-remove").size(px(20.)).flex_none().flex().items_center().justify_center().rounded_full().cursor_pointer().hover(|b| b.bg(p.accent.opacity(0.16))).child(icon("close", 12, p.accent)).on_click(cx.listener(|this, _, _, cx| {
-                        this.skill = None;
-                        cx.notify();
-                    }))),
+                    .child(
+                        div()
+                            .id("skill-remove")
+                            .size(px(20.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .cursor_pointer()
+                            .hover(|b| b.bg(p.accent.opacity(0.16)))
+                            .child(icon("close", 12, p.accent))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.skill = None;
+                                cx.notify();
+                            })),
+                    ),
             )
         });
 
@@ -251,7 +295,21 @@ impl Render for StartComposer {
                 .bg(p.surface_hover)
                 .pr(px(8.))
                 .t_body()
-                .child(div().id("style-change").h_full().min_w_0().h_flex().items_center().gap(px(8.)).pl(px(8.)).rounded_l_full().cursor_pointer().child(icon("palette", 20, p.primary)).child(div().min_w_0().truncate().child(style.name.clone())).on_click(cx.listener(|this, _, window, cx| this.open_styles(window, cx))))
+                .child(
+                    div()
+                        .id("style-change")
+                        .h_full()
+                        .min_w_0()
+                        .h_flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .pl(px(8.))
+                        .rounded_l_full()
+                        .cursor_pointer()
+                        .child(icon("palette", 20, p.primary))
+                        .child(div().min_w_0().truncate().child(style.name.clone()))
+                        .on_click(cx.listener(|this, _, window, cx| this.open_styles(window, cx))),
+                )
                 .child(
                     div()
                         .id("style-remove")
@@ -271,7 +329,10 @@ impl Render for StartComposer {
                         })),
                 )
                 .into_any_element(),
-            None => self.text_tool("style-button", p, "palette", t("agent.styles.title")).on_click(cx.listener(|this, _, window, cx| this.open_styles(window, cx))).into_any_element(),
+            None => self
+                .text_tool("style-button", p, "palette", t("agent.styles.title"))
+                .on_click(cx.listener(|this, _, window, cx| this.open_styles(window, cx)))
+                .into_any_element(),
         };
 
         let send = div()
@@ -301,7 +362,9 @@ impl Render for StartComposer {
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.add_files(paths.paths().to_vec(), cx)))
             .children(pill)
             .children(chips)
-            .child(div().pr(px(8.)).child(div().mx(px(-10.)).my(px(-8.)).child(Textarea::new(&self.editor).appearance(false).bordered(false))))
+            .child(
+                div().pr(px(8.)).child(div().mx(px(-10.)).my(px(-8.)).child(Textarea::new(&self.editor).appearance(false).bordered(false))),
+            )
             .child(
                 div()
                     .mt(px(24.))
@@ -310,7 +373,21 @@ impl Render for StartComposer {
                     .min_w_0()
                     .items_center()
                     .gap(px(4.))
-                    .child(div().id("start-attach").size(px(36.)).flex_none().flex().items_center().justify_center().rounded_full().cursor_pointer().hover(|b| b.bg(p.surface_hover)).tooltip(crate::ui::tooltip::text(t("agent.composer.attach"))).child(icon("plus", 20, p.primary)).on_click(cx.listener(|this, _, _, cx| this.browse(cx))))
+                    .child(
+                        div()
+                            .id("start-attach")
+                            .size(px(36.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .cursor_pointer()
+                            .hover(|b| b.bg(p.surface_hover))
+                            .tooltip(crate::ui::tooltip::text(t("agent.composer.attach")))
+                            .child(icon("plus", 20, p.primary))
+                            .on_click(cx.listener(|this, _, _, cx| this.browse(cx))),
+                    )
                     .child(self.models.clone())
                     .child(style_tool)
                     .child(div().flex_1())

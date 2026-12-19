@@ -9,10 +9,7 @@ use url::Url;
 use base64::Engine as _;
 
 use super::{
-    Channel, Ctx, Error, ImageRequest, ImageResult, Result, Task, VideoRequest, VideoResult,
-    http,
-    image::NO_IMAGE,
-    task::wait_poll,
+    Channel, Ctx, Error, ImageRequest, ImageResult, Result, Task, VideoRequest, VideoResult, http, image::NO_IMAGE, task::wait_poll,
     video::NO_VIDEO,
 };
 
@@ -209,7 +206,10 @@ impl Channel {
             .body(payload);
 
         let response = request.send().await.map_err(|error| {
-            Error::Network(format!("[TencentCloudSDKError] Code=ClientError.NetworkError, Message=Fail to get response: {}", error.without_url()))
+            Error::Network(format!(
+                "[TencentCloudSDKError] Code=ClientError.NetworkError, Message=Fail to get response: {}",
+                error.without_url()
+            ))
         })?;
 
         let status = response.status();
@@ -232,7 +232,10 @@ impl Channel {
     /// 读出响应中的错误：新版接口的 `Response.Error`，与旧版接口的 `code`、`codeDesc`
     fn tencent_check(&self, body: &[u8]) -> Result<()> {
         let parse_failed = |error: serde_json::Error| {
-            self.task_error("ClientError.ParseJsonError", &format!("Fail to parse json content: {}, because: {error}", String::from_utf8_lossy(body)))
+            self.task_error(
+                "ClientError.ParseJsonError",
+                &format!("Fail to parse json content: {}, because: {error}", String::from_utf8_lossy(body)),
+            )
         };
 
         let payload: serde_json::Value = serde_json::from_slice(body).map_err(parse_failed)?;
@@ -246,7 +249,9 @@ impl Channel {
             }
         }
 
-        if let Some(code) = payload.get("code").and_then(|value| value.as_i64()) && code != 0 {
+        if let Some(code) = payload.get("code").and_then(|value| value.as_i64())
+            && code != 0
+        {
             let description = payload.get("codeDesc").and_then(|value| value.as_str()).unwrap_or_default();
             let message = payload.get("message").and_then(|value| value.as_str()).unwrap_or_default();
 
@@ -259,7 +264,10 @@ impl Channel {
     /// 从创建任务的响应中读出任务标识
     fn tencent_task_id(&self, body: &[u8], missing: &str) -> Result<String> {
         let created: Created = serde_json::from_slice(body).map_err(|error| {
-            self.task_error("ClientError.ParseJsonError", &format!("Fail to parse json content: {}, because: {error}", String::from_utf8_lossy(body)))
+            self.task_error(
+                "ClientError.ParseJsonError",
+                &format!("Fail to parse json content: {}, because: {error}", String::from_utf8_lossy(body)),
+            )
         })?;
 
         match created.response.and_then(|response| response.task_id) {
@@ -355,7 +363,10 @@ impl Channel {
             let body = self.tencent_call(&secret, "DescribeTaskDetail", &payload).await?;
 
             let detail: Detail = serde_json::from_slice(&body).map_err(|error| {
-                self.task_error("ClientError.ParseJsonError", &format!("Fail to parse json content: {}, because: {error}", String::from_utf8_lossy(&body)))
+                self.task_error(
+                    "ClientError.ParseJsonError",
+                    &format!("Fail to parse json content: {}, because: {error}", String::from_utf8_lossy(&body)),
+                )
             })?;
 
             let Some(response) = detail.response else { return Err(Error::msg("腾讯云未返回任务状态")) };
@@ -367,7 +378,9 @@ impl Channel {
                     let Some(task) = task else { return Err(Error::msg(if video { NO_VIDEO } else { NO_IMAGE })) };
 
                     if task.err_code.is_some_and(|code| code != 0) {
-                        return Err(self.task_error(task.err_code_ext.as_deref().unwrap_or_default(), task.message.as_deref().unwrap_or_default()));
+                        return Err(
+                            self.task_error(task.err_code_ext.as_deref().unwrap_or_default(), task.message.as_deref().unwrap_or_default())
+                        );
                     }
 
                     let address = task
@@ -395,15 +408,11 @@ impl Channel {
 
 /// 官方 SDK 的 TC3-HMAC-SHA256 签名：只签 `content-type` 与 `host` 两个请求头，路径固定为 `/`
 fn tc3_authorization(id: &str, key: &str, timestamp: i64, host: &str, payload: &[u8]) -> String {
-    let date = OffsetDateTime::from_unix_timestamp(timestamp).map_or_else(
-        |_| "1970-01-01".to_owned(),
-        |time| format!("{:04}-{:02}-{:02}", time.year(), time.month() as u8, time.day()),
-    );
+    let date = OffsetDateTime::from_unix_timestamp(timestamp)
+        .map_or_else(|_| "1970-01-01".to_owned(), |time| format!("{:04}-{:02}-{:02}", time.year(), time.month() as u8, time.day()));
 
-    let canonical = format!(
-        "POST\n/\n\ncontent-type:application/json\nhost:{host}\n\ncontent-type;host\n{}",
-        hex::encode(Sha256::digest(payload))
-    );
+    let canonical =
+        format!("POST\n/\n\ncontent-type:application/json\nhost:{host}\n\ncontent-type;host\n{}", hex::encode(Sha256::digest(payload)));
 
     let scope = format!("{date}/{SERVICE}/tc3_request");
     let to_sign = format!("TC3-HMAC-SHA256\n{timestamp}\n{scope}\n{}", hex::encode(Sha256::digest(canonical.as_bytes())));
@@ -433,7 +442,14 @@ mod tests {
     const KEY: &str = "AKIDexample:secretkeyexample:1300000001";
 
     fn channel(base: &str, model: &str, kind: &str) -> Channel {
-        Channel { provider: "tencent-vod".into(), kind: kind.into(), base_url: base.into(), api_key: KEY.into(), model: model.into(), ..Default::default() }
+        Channel {
+            provider: "tencent-vod".into(),
+            kind: kind.into(),
+            base_url: base.into(),
+            api_key: KEY.into(),
+            model: model.into(),
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -475,8 +491,17 @@ mod tests {
             file_infos: vec![ImageFile { kind: "Base64", base64: "cmVm".into() }],
             prompt: "a cat",
             enhance_prompt: "Disabled",
-            output_config: ImageOutput { storage_mode: "Temporary", resolution: None, aspect_ratio: None, output_image_count: 1, logo_add: "Disabled" },
-            ext_info: Some(serde_json::to_string(&json!({"AdditionalParameters": serde_json::to_string(&json!({"size": "1024x768"})).unwrap()})).unwrap()),
+            output_config: ImageOutput {
+                storage_mode: "Temporary",
+                resolution: None,
+                aspect_ratio: None,
+                output_image_count: 1,
+                logo_add: "Disabled",
+            },
+            ext_info: Some(
+                serde_json::to_string(&json!({"AdditionalParameters": serde_json::to_string(&json!({"size": "1024x768"})).unwrap()}))
+                    .unwrap(),
+            ),
         };
 
         assert_eq!(
@@ -491,7 +516,14 @@ mod tests {
             file_infos: vec![VideoFile { kind: "Base64", category: "Image", base64: "ZmY=".into(), usage: "FirstFrame" }],
             prompt: "go",
             enhance_prompt: "Disabled",
-            output_config: VideoOutput { storage_mode: "Temporary", duration: 5, resolution: "720P".into(), aspect_ratio: "9:16", audio_generation: "Enabled", logo_add: "Disabled" },
+            output_config: VideoOutput {
+                storage_mode: "Temporary",
+                duration: 5,
+                resolution: "720P".into(),
+                aspect_ratio: "9:16",
+                audio_generation: "Enabled",
+                logo_add: "Disabled",
+            },
         };
 
         assert_eq!(
@@ -514,7 +546,15 @@ mod tests {
         })
         .await;
 
-        let request = ImageRequest { prompt: "a cat".into(), width: 1024, height: 768, ratio: "16:9".into(), resolution: "1K".into(), references: vec![b"ref".to_vec()], ..Default::default() };
+        let request = ImageRequest {
+            prompt: "a cat".into(),
+            width: 1024,
+            height: 768,
+            ratio: "16:9".into(),
+            resolution: "1K".into(),
+            references: vec![b"ref".to_vec()],
+            ..Default::default()
+        };
         let result = channel(&mock.base, "Hunyuan:3.0", "image").tencent_image(&Ctx::default(), &request).await.unwrap();
 
         assert_eq!(result.data, b"DATA");
@@ -544,7 +584,12 @@ mod tests {
         })
         .await;
 
-        let request = VideoRequest { image: ImageRequest { prompt: "go".into(), ratio: "9:16".into(), resolution: "720p".into(), ..Default::default() }, duration: 5, sound: true, draft: false };
+        let request = VideoRequest {
+            image: ImageRequest { prompt: "go".into(), ratio: "9:16".into(), resolution: "720p".into(), ..Default::default() },
+            duration: 5,
+            sound: true,
+            draft: false,
+        };
         let error = channel(&mock.base, "Kling:2.1", "video").tencent_video(&Ctx::default(), &request).await.unwrap_err();
 
         let failure = error.api().unwrap();
@@ -556,7 +601,10 @@ mod tests {
     #[tokio::test]
     async fn converts_sdk_errors() {
         let mock = serve(|request| match request.body.len() {
-            0..=40 => Reply::json(200, json!({"Response": {"Error": {"Code": "AuthFailure.SignatureFailure", "Message": "bad signature"}, "RequestId": "r"}})),
+            0..=40 => Reply::json(
+                200,
+                json!({"Response": {"Error": {"Code": "AuthFailure.SignatureFailure", "Message": "bad signature"}, "RequestId": "r"}}),
+            ),
             _ => Reply::bytes(500, "boom"),
         })
         .await;
@@ -571,7 +619,10 @@ mod tests {
         assert_eq!(failure.code, "AuthFailure.SignatureFailure");
         assert!(failure.unauthorized);
 
-        let error = channel.tencent_image(&Ctx::default(), &ImageRequest { prompt: "a cat prompt long enough to pass".into(), ..Default::default() }).await.unwrap_err();
+        let error = channel
+            .tencent_image(&Ctx::default(), &ImageRequest { prompt: "a cat prompt long enough to pass".into(), ..Default::default() })
+            .await
+            .unwrap_err();
         let failure = error.api().unwrap();
 
         assert!(failure.reason.starts_with("Request fail with http status code: 500 Internal Server Error, with body: boom"));
@@ -587,7 +638,10 @@ mod tests {
             (json!({"Response": {"Status": "ABORTED"}}), "Task aborted"),
         ] {
             let mock = serve(move |_| Reply::json(200, response.clone())).await;
-            let error = channel(&mock.base, "Hunyuan:3.0", "image").tencent_await(&Task { id: "t".into(), ..Default::default() }).await.unwrap_err();
+            let error = channel(&mock.base, "Hunyuan:3.0", "image")
+                .tencent_await(&Task { id: "t".into(), ..Default::default() })
+                .await
+                .unwrap_err();
 
             assert_eq!(error.api().map(|failure| failure.reason.clone()).unwrap_or_else(|| error.to_string()), expected);
         }

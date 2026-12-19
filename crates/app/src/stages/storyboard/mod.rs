@@ -19,7 +19,7 @@ use gpui_kit::*;
 
 use self::block::SegmentBlock;
 use self::fit::Measure;
-use self::kit::{body_bg, modal_layer};
+use self::kit::modal_layer;
 use self::logic::*;
 use crate::i18n::{t, t_with};
 use crate::store::AppStore;
@@ -76,7 +76,8 @@ impl Render for DragGhost {
             .shadow(p.dialog())
             .bg(if episode { p.background } else { p.surface_hover })
             .text_color(p.primary)
-            .t_body_strong().font_weight(FontWeight::SEMIBOLD)
+            .t_body_strong()
+            .font_weight(FontWeight::SEMIBOLD)
             .when_some(self.item.image.clone(), |el, source| el.child(img(source).size_full().object_fit(ObjectFit::Cover)))
             .child(div().absolute().top(px(6.)).left(px(6.)).child(self.item.label.clone()))
     }
@@ -176,7 +177,11 @@ impl StoryboardStage {
 
     /// 当前集：选中的集不存在时为第一集
     fn current_episode(&self, episodes: &[shotpoet_core::agent::Episode]) -> String {
-        self.selected.clone().filter(|key| episodes.iter().any(|episode| &episode.key == key)).or_else(|| episodes.first().map(|episode| episode.key.clone())).unwrap_or_default()
+        self.selected
+            .clone()
+            .filter(|key| episodes.iter().any(|episode| &episode.key == key))
+            .or_else(|| episodes.first().map(|episode| episode.key.clone()))
+            .unwrap_or_default()
     }
 
     fn pick(&mut self, episode: &str, key: &str) {
@@ -320,7 +325,8 @@ impl StoryboardStage {
             }
         }
 
-        let key = if at_end { shots.last().map(|shot| shot.key.clone()) } else { active.or_else(|| shots.first().map(|shot| shot.key.clone())) };
+        let key =
+            if at_end { shots.last().map(|shot| shot.key.clone()) } else { active.or_else(|| shots.first().map(|shot| shot.key.clone())) };
 
         if let Some(key) = key {
             self.picks.insert(episode.to_owned(), key);
@@ -354,7 +360,8 @@ impl StoryboardStage {
                             .rounded_full()
                             .bg(p.primary)
                             .text_color(p.inverse)
-                            .t_body_strong().font_weight(FontWeight::SEMIBOLD)
+                            .t_body_strong()
+                            .font_weight(FontWeight::SEMIBOLD)
                             .cursor_pointer()
                             .hover(|el| el.opacity(0.88))
                             .child(icon("plus", 16, p.inverse))
@@ -423,7 +430,10 @@ impl StoryboardStage {
             list.sort_by_key(|item| item.number);
             let index = list.iter().position(|item| item.key == key).unwrap_or(0);
 
-            (shot.episode.clone(), list.get(index + 1).or(index.checked_sub(1).and_then(|before| list.get(before))).map(|item| item.key.clone()))
+            (
+                shot.episode.clone(),
+                list.get(index + 1).or(index.checked_sub(1).and_then(|before| list.get(before))).map(|item| item.key.clone()),
+            )
         };
         let this = cx.entity().downgrade();
         let removed = key.to_owned();
@@ -480,8 +490,16 @@ impl StoryboardStage {
     fn confirm_dialog(&self, window: &Window, p: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let confirm = self.confirm.clone()?;
         let (title, text, key) = match &confirm {
-            Confirm::Episode { tag, shots, key } => (t_with("agent.storyboard.deleteEpisodeTitle", &[("episode", tag.clone())]), t_with("agent.storyboard.deleteEpisodeText", &[("count", shots.to_string())]), key.clone()),
-            Confirm::Segment { label, key } => (t_with("agent.storyboard.deleteSegmentTitle", &[("segment", label.clone())]), t("agent.storyboard.deleteSegmentText"), key.clone()),
+            Confirm::Episode { tag, shots, key } => (
+                t_with("agent.storyboard.deleteEpisodeTitle", &[("episode", tag.clone())]),
+                t_with("agent.storyboard.deleteEpisodeText", &[("count", shots.to_string())]),
+                key.clone(),
+            ),
+            Confirm::Segment { label, key } => (
+                t_with("agent.storyboard.deleteSegmentTitle", &[("segment", label.clone())]),
+                t("agent.storyboard.deleteSegmentText"),
+                key.clone(),
+            ),
         };
         let close = {
             let this = cx.entity().downgrade();
@@ -542,7 +560,8 @@ impl StoryboardStage {
                             .rounded_full()
                             .bg(p.warning)
                             .text_color(p.inverse)
-                            .t_body_strong().font_weight(FontWeight::SEMIBOLD)
+                            .t_body_strong()
+                            .font_weight(FontWeight::SEMIBOLD)
                             .cursor_pointer()
                             .hover(|el| el.opacity(0.92))
                             .child(t("agent.storyboard.delete"))
@@ -571,7 +590,19 @@ impl StoryboardStage {
             deferred(
                 anchored().position(point(px(0.), px(0.))).position_mode(AnchoredPositionMode::Window).child(
                     div().w(size.width).h(size.height).flex().items_end().justify_center().pb(px(16.)).child(
-                        div().min_h(px(40.)).max_w(px(f32::from(size.width) - 32.)).px(px(16.)).py(px(10.)).flex().items_center().rounded_full().bg(p.surface).shadow(p.popover()).t_body().text_color(p.primary).child(text),
+                        div()
+                            .min_h(px(40.))
+                            .max_w(px(f32::from(size.width) - 32.))
+                            .px(px(16.))
+                            .py(px(10.))
+                            .flex()
+                            .items_center()
+                            .rounded_full()
+                            .bg(p.surface)
+                            .shadow(p.popover())
+                            .t_body()
+                            .text_color(p.primary)
+                            .child(text),
                     ),
                 ),
             )
@@ -589,7 +620,13 @@ impl Render for StoryboardStage {
         let request = self.store.update(cx, |store, _| store.storyboard.focus.take());
 
         if let Some((key, _)) = request {
-            let episode = self.store.read(cx).board.as_ref().and_then(|board| board.shots.iter().find(|shot| shot.key == key)).map(|shot| shot.episode.clone());
+            let episode = self
+                .store
+                .read(cx)
+                .board
+                .as_ref()
+                .and_then(|board| board.shots.iter().find(|shot| shot.key == key))
+                .map(|shot| shot.episode.clone());
 
             if let Some(episode) = episode {
                 self.selected = Some(episode.clone());
@@ -612,7 +649,8 @@ impl Render for StoryboardStage {
                     episodes.sort_by_key(|episode| episode.number);
 
                     let current = self.current_episode(&episodes);
-                    let mut shots: Vec<shotpoet_core::agent::Shot> = board.shots.iter().filter(|shot| shot.episode == current).cloned().collect();
+                    let mut shots: Vec<shotpoet_core::agent::Shot> =
+                        board.shots.iter().filter(|shot| shot.episode == current).cloned().collect();
 
                     shots.sort_by_key(|shot| shot.number);
 
@@ -623,19 +661,24 @@ impl Render for StoryboardStage {
         };
 
         // 新插入的段落挂上之后直接滚到它
-        if let Some(key) = self.pending_jump.clone() {
-            if shots.iter().any(|shot| shot.key == key) {
-                self.pending_jump = None;
-                let smooth = self.flash.as_ref().is_some_and(|(flash, _)| *flash == key);
+        if let Some(key) = self.pending_jump.clone()
+            && shots.iter().any(|shot| shot.key == key)
+        {
+            self.pending_jump = None;
+            let smooth = self.flash.as_ref().is_some_and(|(flash, _)| *flash == key);
 
-                self.jump(&key, smooth, cx);
-            }
+            self.jump(&key, smooth, cx);
         }
 
         self.follow_scroll(&current, &shots);
 
-
-        let picked = self.picks.get(&current).filter(|key| shots.iter().any(|shot| &shot.key == *key)).cloned().or_else(|| shots.first().map(|shot| shot.key.clone())).unwrap_or_default();
+        let picked = self
+            .picks
+            .get(&current)
+            .filter(|key| shots.iter().any(|shot| &shot.key == *key))
+            .cloned()
+            .or_else(|| shots.first().map(|shot| shot.key.clone()))
+            .unwrap_or_default();
 
         // 各段落的详情块：已删除的段落的块随之丢弃
         {
@@ -691,7 +734,8 @@ impl Render for StoryboardStage {
                 cx.new(|cx| SegmentBlock::new(key, store, host, heights, window, cx))
             });
 
-            let flash = self.flash.as_ref().filter(|(key, at)| *key == shot.key && at.elapsed() < Duration::from_millis(600)).map(|(_, at)| *at);
+            let flash =
+                self.flash.as_ref().filter(|(key, at)| *key == shot.key && at.elapsed() < Duration::from_millis(600)).map(|(_, at)| *at);
 
             block.update(cx, |block, cx| block.set_layout(wide, focus, flash, window, cx));
         }
@@ -713,16 +757,30 @@ impl Render for StoryboardStage {
         let strip_top = self.strip_top(&episodes, !shots.is_empty() || !episodes.is_empty());
 
         let content = if !loaded {
-            div().size_full().flex().items_center().justify_center().t_body().text_color(p.tertiary).child(t("common.loading")).into_any_element()
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .t_body()
+                .text_color(p.tertiary)
+                .child(t("common.loading"))
+                .into_any_element()
         } else if episodes.is_empty() {
             self.render_empty(cx)
         } else {
             let blocks: Vec<AnyElement> = shots
                 .iter()
                 .enumerate()
-                .map(|(position, shot)| match self.blocks.get(&shot.key).filter(|_| (position >= first && position < last) || jump_to.as_deref() == Some(shot.key.as_str())) {
-                    Some(block) => block.clone().into_any_element(),
-                    None => div().h(px(height_of(&shot.key) - 16.)).into_any_element(),
+                .map(|(position, shot)| {
+                    match self
+                        .blocks
+                        .get(&shot.key)
+                        .filter(|_| (position >= first && position < last) || jump_to.as_deref() == Some(shot.key.as_str()))
+                    {
+                        Some(block) => block.clone().into_any_element(),
+                        None => div().h(px(height_of(&shot.key) - 16.)).into_any_element(),
+                    }
                 })
                 .collect();
 
@@ -743,18 +801,33 @@ impl Render for StoryboardStage {
                         .gap(px(0.))
                         .child(strips.episodes)
                         .child(div().h(px(Self::STRIP_HEIGHT)).flex_none())
-                        .when(shots.is_empty(), |el| el.child(div().py(px(24.)).flex().justify_center().t_body().text_color(p.tertiary).child(t("agent.storyboard.noSegments"))))
+                        .when(shots.is_empty(), |el| {
+                            el.child(
+                                div()
+                                    .py(px(24.))
+                                    .flex()
+                                    .justify_center()
+                                    .t_body()
+                                    .text_color(p.tertiary)
+                                    .child(t("agent.storyboard.noSegments")),
+                            )
+                        })
                         .children(blocks.into_iter().map(|block| div().pb(px(16.)).child(block))),
                 )
                 .child(div().absolute().left_0().right_0().top(strip_top).child(strips.segments))
                 .into_any_element()
         };
 
-        let mut shell = crate::workspace::card::CardShell::new(super::Stage::Storyboard, t("agent.storyboard.title")).actions([actions]).scroll(false);
+        let mut shell =
+            crate::workspace::card::CardShell::new(super::Stage::Storyboard, t("agent.storyboard.title")).actions([actions]).scroll(false);
         if let Some(extra) = title_extra {
             shell = shell.title_extra(extra);
         }
-        let card = div().id("storyboard-card").size_full().text_color(p.primary).child(shell.body(div().relative().size_full().child(self.body.element(entity)).child(content)));
+        let card = div()
+            .id("storyboard-card")
+            .size_full()
+            .text_color(p.primary)
+            .child(shell.body(div().relative().size_full().child(self.body.element(entity)).child(content)));
 
         div()
             .id("storyboard-root")

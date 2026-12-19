@@ -26,7 +26,12 @@ pub fn env() -> Option<Env> {
 
 impl Env {
     fn ffmpeg(&self, args: &[&str]) {
-        let status = Command::new(&self.tools.ffmpeg).args(["-hide_banner", "-loglevel", "error", "-y"]).args(args).stdin(Stdio::null()).status().unwrap();
+        let status = Command::new(&self.tools.ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-y"])
+            .args(args)
+            .stdin(Stdio::null())
+            .status()
+            .unwrap();
 
         assert!(status.success(), "ffmpeg {args:?}");
     }
@@ -81,7 +86,18 @@ impl Env {
     pub fn inspect(&self, path: &Path) -> Info {
         self.keep(path);
 
-        let output = Command::new(self.tools.ffprobe.as_ref().unwrap()).args(["-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name,width,height,avg_frame_rate", "-of", "json"]).arg(path).output().unwrap();
+        let output = Command::new(self.tools.ffprobe.as_ref().unwrap())
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration:stream=codec_type,codec_name,width,height,avg_frame_rate",
+                "-of",
+                "json",
+            ])
+            .arg(path)
+            .output()
+            .unwrap();
         let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         let streams = json["streams"].as_array().unwrap();
         let video = streams.iter().find(|stream| stream["codec_type"] == "video").expect("video stream");
@@ -129,7 +145,18 @@ pub fn clip(key: &str, id: &str) -> Item {
 }
 
 pub fn track(key: &str, kind: TrackKind, main: bool, items: Vec<Item>) -> Track {
-    Track { key: key.into(), kind, main: main.then_some(true), muted: None, hidden: None, locked: None, subtitles: None, intro: None, outro: None, items }
+    Track {
+        key: key.into(),
+        kind,
+        main: main.then_some(true),
+        muted: None,
+        hidden: None,
+        locked: None,
+        subtitles: None,
+        intro: None,
+        outro: None,
+        items,
+    }
 }
 
 pub fn timeline(tracks: Vec<Track>) -> Timeline {
