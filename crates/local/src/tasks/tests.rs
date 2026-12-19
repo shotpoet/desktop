@@ -270,6 +270,7 @@ async fn loop_claims_executes_and_reports() {
     wait_until(|| tasks.busy()).await;
     assert_eq!(tasks.status().running, vec!["t1".to_owned()]);
     status.changed().await.unwrap();
+    assert_eq!(mock.wait(CLAIM, 2).await[1].json()["limit"], 1);
 
     let reports = mock.wait(RESULT, 1).await;
     let result: Value = serde_json::from_str(&reports[0].field("result").unwrap()).unwrap();
@@ -289,7 +290,8 @@ async fn loop_claims_executes_and_reports() {
     assert_eq!(tasks.status(), TaskStatus::default());
 
     // 之后的认领不再带这项任务，limit 恢复
-    let claims = mock.wait(CLAIM, 3).await;
+    let seen = mock.requests(CLAIM).len();
+    let claims = mock.wait(CLAIM, seen + 1).await;
     assert_eq!(claims.last().unwrap().json()["limit"], 2);
     assert_eq!(mock.requests(RESULT).len(), 1);
     assert_eq!(store.rejects.load(Ordering::SeqCst), 0);
