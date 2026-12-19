@@ -205,6 +205,8 @@ pub struct Asset {
     pub platform: Platform,
     pub arch: Arch,
     pub package: Package,
+    /// GitHub 给出的 SHA-256 摘要（十六进制小写），没有时为 `None`
+    pub sha256: Option<String>,
 }
 
 impl Asset {
@@ -237,7 +239,7 @@ impl Asset {
             Arch::X64
         };
 
-        Self { name: name.to_owned(), url: url.to_owned(), size, platform, arch, package }
+        Self { name: name.to_owned(), url: url.to_owned(), size, platform, arch, package, sha256: None }
     }
 }
 
@@ -292,6 +294,9 @@ struct RawAsset {
     browser_download_url: String,
     #[serde(default)]
     size: u64,
+    /// 形如 `sha256:<十六进制>`
+    #[serde(default)]
+    digest: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -362,7 +367,7 @@ impl Updater {
 
         let raw: RawRelease = serde_json::from_slice(&body)?;
         let version = Version::parse(&raw.tag_name).ok_or_else(|| Error::InvalidVersion(raw.tag_name.clone()))?;
-        let assets = raw.assets.unwrap_or_default().iter().map(|asset| Asset::classify(&asset.name, &asset.browser_download_url, asset.size)).collect();
+        let assets = raw.assets.unwrap_or_default().iter().map(|asset| Asset { sha256: asset.digest.as_deref().and_then(|digest| digest.strip_prefix("sha256:")).map(str::to_ascii_lowercase), ..Asset::classify(&asset.name, &asset.browser_download_url, asset.size) }).collect();
 
         Ok(Release {
             version: version.to_string(),

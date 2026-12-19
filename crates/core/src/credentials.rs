@@ -9,7 +9,6 @@ use std::{
     sync::Mutex,
 };
 
-use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 
 use crate::vault;
@@ -78,9 +77,7 @@ pub struct Store {
 impl Store {
     /// 使用用户数据目录
     pub fn open() -> Self {
-        let dirs = ProjectDirs::from("ai", "shotpoet", "ShotPoet").expect("a home directory");
-
-        Self::at(dirs.data_dir().join("credentials.json"), "channel")
+        Self::at(crate::paths::data_dir().join("credentials.json"), "channel")
     }
 
     pub fn at(file: PathBuf, namespace: &str) -> Self {

@@ -8,7 +8,6 @@ publish.workspace = true
 shotpoet-core = { path = '../core' }
 shotpoet-runner = { path = '../runner' }
 base64 = '0.22'
-directories = '6'
 rand = '0.9'
 reqwest = { version = '0.12', default-features = false, features = ['json', 'rustls-tls', 'multipart'] }
 serde = { version = '1', features = ['derive'] }
@@ -21,4 +20,5 @@ url = '2'
 
 [dev-dependencies]
 tokio = { version = '1', features = ['rt-multi-thread', 'macros', 'time', 'sync', 'fs', 'io-util', 'net'] }
+tempfile = '3'
 image = { version = '0.25', default-features = false, features = ['png'] }

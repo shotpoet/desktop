@@ -1,0 +1,109 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  # 主干的格式还没有统一到默认的 rustfmt，先只报告不阻断；统一后删掉 continue-on-error
+  fmt:
+    name: Format
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7.0.1
+      - name: Install Rust toolchain
+        run: rustup show && rustup component add rustfmt
+      - name: Check formatting
+        run: cargo fmt --all --check
+
+  check:
+    name: Clippy and test (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            runner: ubuntu-22.04
+            ffmpeg: linux-x64
+          - name: macOS
+            runner: macos-15
+            ffmpeg: macos-arm64
+          - name: Windows
+            runner: windows-2022
+            ffmpeg: windows-x64
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7.0.1
+      - name: Install Rust toolchain
+        shell: bash
+        run: rustup show && rustup component add clippy
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ci-${{ matrix.ffmpeg }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            ci-${{ matrix.ffmpeg }}-
+
+      - name: Install build dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config clang libclang-dev xz-utils \
+            libasound2-dev libdbus-1-dev libfontconfig-dev libfreetype-dev libssl-dev libvulkan-dev \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libxcb-xkb-dev
+      - name: Install ffmpeg (macOS)
+        if: runner.os == 'macOS'
+        run: brew install pkg-config ffmpeg
+      - name: Install build dependencies (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: '"LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8'
+
+      # Linux 与 Windows 用与发行包相同的 LGPL ffmpeg（macOS 的源码构建太慢，检查时用 Homebrew 的）
+      - name: Cache ffmpeg
+        if: runner.os != 'macOS'
+        uses: actions/cache@v4
+        with:
+          path: packaging/ffmpeg/out
+          key: ffmpeg-${{ matrix.ffmpeg }}-${{ hashFiles('packaging/ffmpeg/versions.env', 'packaging/ffmpeg/*.sh') }}
+      - name: Prepare ffmpeg
+        if: runner.os != 'macOS'
+        shell: bash
+        run: |
+          dir="$(packaging/ffmpeg/fetch.sh ${{ matrix.ffmpeg }} | tail -n 1)"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            echo "FFMPEG_DIR=$(cygpath -w "$dir")" >> "$GITHUB_ENV"
+            echo "$(cygpath -w "$dir/bin")" >> "$GITHUB_PATH"
+          else
+            echo "PKG_CONFIG_PATH=$dir/lib/pkgconfig" >> "$GITHUB_ENV"
+            echo "LD_LIBRARY_PATH=$dir/lib" >> "$GITHUB_ENV"
+            echo "SHOTPOET_FFMPEG=$dir/bin/ffmpeg" >> "$GITHUB_ENV"
+            echo "SHOTPOET_FFPROBE=$dir/bin/ffprobe" >> "$GITHUB_ENV"
+          fi
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test
+        run: cargo test --workspace --locked

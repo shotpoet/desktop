@@ -92,7 +92,7 @@ static STATE: LazyLock<RwLock<State>> = LazyLock::new(|| {
 });
 
 fn preference_file() -> Option<std::path::PathBuf> {
-    Some(directories::ProjectDirs::from("ai", "shotpoet", "ShotPoet")?.data_dir().join("language"))
+    Some(shotpoet_core::paths::data_dir().join("language"))
 }
 
 fn saved() -> Option<Language> {

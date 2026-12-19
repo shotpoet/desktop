@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=ShotPoet
+Comment=ShotPoet
+Exec=shotpoet %U
+Icon=shotpoet
+Terminal=false
+Categories=AudioVideo;Video;
+MimeType=x-scheme-handler/shotpoet;
+StartupWMClass=ShotPoet
