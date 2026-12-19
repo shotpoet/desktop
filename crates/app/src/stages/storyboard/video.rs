@@ -305,6 +305,7 @@ impl SegmentBlock {
                     .on_select(self.action(cx, |this, cx| {
                         this.close_menu(cx);
                         this.picking = true;
+                        this.store.update(cx, |store, cx| store.load_library_videos(cx));
                         cx.notify();
                     }))
                     .render(p)
@@ -341,11 +342,14 @@ impl SegmentBlock {
 
             rows
         };
+        let library_picker_slot = if self.picking { Some(self.library_picker(p, cx)) } else { None };
+        let library_picker_slot = library_picker_slot.map(|element| element);
         let more = div()
             .relative()
             .flex_none()
             .child(button_class("video-more", "menu", true).when(self.menu == Some(BlockMenu::More), |el| el.bg(p.alpha1)).when(self.menu != Some(BlockMenu::More), |el| el.tip(t("agent.storyboard.more"), p)).on_click(cx.listener(|this, _, _, cx| this.toggle_menu(BlockMenu::More, cx))))
-            .when(self.menu == Some(BlockMenu::More), |el| el.child(dropdown(false, true, 32., close, popup_box(p).w(px(224.)).children(more_rows))));
+            .when(self.menu == Some(BlockMenu::More), |el| el.child(dropdown(false, true, 32., close, popup_box(p).w(px(224.)).children(more_rows))))
+            .children(library_picker_slot);
 
         // 底部：模型与参数
         let (ratios_options, resolutions_options) = segment_options(&models, &model_id);
@@ -477,7 +481,6 @@ impl SegmentBlock {
             }
         };
 
-        let picker = self.render_library_picker(shot, window, cx);
 
         div()
             .v_flex()
@@ -502,7 +505,6 @@ impl SegmentBlock {
             )
             .child(div().relative().mx(px(16.)).mt(px(10.)).h(px(276.)).flex_none().child(self.video_measure.element(entity)).child(frame_content))
             .child(div().h(px(48.)).flex_none().mt_auto().h_flex().items_center().gap(px(12.)).pr(px(8.)).pl(px(16.)).child(footer_left).children(silent_model.then(|| silent_badge(p))).child(div().ml_auto().flex_none().child(generate_button)))
-            .children(picker)
             .into_any_element()
     }
 
@@ -527,9 +529,65 @@ impl SegmentBlock {
         })
     }
 
-    /// 从资源库选择视频：列出资源库里的视频，点选后加入段落
-    fn render_library_picker(&mut self, _shot: &Shot, _window: &mut Window, _cx: &mut Context<Self>) -> Option<AnyElement> {
-        None
+    /// 从资源库选择视频：列出资源库里的视频，每行 4 个，点选后加入段落并直接采用
+    fn library_picker(&mut self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let (videos, images) = {
+            let store = self.store.read(cx);
+
+            (store.storyboard.library.clone(), store.images.clone())
+        };
+        let shot_key = self.key.clone();
+        let cells: Vec<AnyElement> = videos
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .map(|video| {
+                let id = video.id.clone();
+                let shot_key = shot_key.clone();
+                let image = video.poster.as_deref().and_then(|path| images.get(path)).and_then(|thumb| match thumb {
+                    Thumb::Ready(image) => Some(ImageSource::Image(image)),
+                    _ => None,
+                });
+
+                div()
+                    .id(SharedString::from(format!("library-{}", video.id)))
+                    .relative()
+                    .w(px(72.))
+                    .h(px(72.))
+                    .flex_none()
+                    .rounded(px(8.))
+                    .overflow_hidden()
+                    .bg(p.surface_hover)
+                    .cursor_pointer()
+                    .when_some(image, |el, source| el.child(img(source).size_full().object_fit(ObjectFit::Cover)))
+                    .child(div().absolute().top(px(4.)).left(px(4.)).child(icon("play", 12, p.on_image)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let id = id.clone();
+                        let shot_key = shot_key.clone();
+
+                        this.picking = false;
+                        this.store.update(cx, |store, cx| store.attach_library_video(&shot_key, &id, cx));
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        let empty = videos.as_ref().is_some_and(|list| list.is_empty());
+        let close = self.action(cx, |this, cx| {
+            this.picking = false;
+            cx.notify();
+        });
+
+        dropdown(
+            false,
+            true,
+            32.,
+            close,
+            popup_box(p).w(px(320.)).child(div().px(px(8.)).pb(px(8.)).pt(px(4.)).t_caption().text_color(p.tertiary).child(t("composer.mention.library"))).child(
+                div().id("library-grid").h_flex().flex_wrap().gap(px(4.)).max_h(px(344.)).overflow_y_scroll().children(cells).when(empty, |el| el.child(div().px(px(8.)).pb(px(4.)).t_caption().text_color(p.tertiary).child(t("composer.library.empty")))),
+            ),
+        )
+        .into_any_element()
     }
 }
 

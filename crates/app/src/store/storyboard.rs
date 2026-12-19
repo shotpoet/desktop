@@ -23,6 +23,8 @@ pub struct StoryboardState {
     quote_id: u64,
     /// 正在发起生成的段落
     pub launching: HashSet<String>,
+    /// 资源库里的视频（从资源库选择视频时用），没读到时为空
+    pub library: Option<Vec<LibraryVideo>>,
     /// 同步按钮正在发送
     pub syncing: bool,
     /// 视频上传或加入中的段落
@@ -30,6 +32,14 @@ pub struct StoryboardState {
     /// 提示条：序号与文字
     pub notice: Option<(u64, String)>,
     notice_id: u64,
+}
+
+/// 资源库里的一个视频：`id` 是资源库的文件名，`poster` 是封面的站内地址
+#[derive(Clone, Debug)]
+pub struct LibraryVideo {
+    pub id: String,
+    pub title: String,
+    pub poster: Option<String>,
 }
 
 /// 接口的失败原因：站点给出了原因时用它（英文提示按界面语言翻译），否则用 `fallback`
@@ -658,5 +668,52 @@ impl AppStore {
             }
         })
         .detach();
+    }
+}
+
+impl AppStore {
+    /// 读取资源库里的视频：每次打开选择面板时重新读取
+    pub fn load_library_videos(&mut self, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+
+        self.run(cx, async move { client.uploads().await }, |this, result, cx| {
+            let Ok(uploads) = result else { return };
+            let videos: Vec<LibraryVideo> = uploads
+                .into_iter()
+                .filter(|upload| upload.output.kind == shotpoet_core::api::library::MediaKind::Video && upload.output.deleted_at.is_none())
+                .map(|upload| LibraryVideo { id: upload.output.id.clone(), title: upload.title.clone(), poster: upload.output.image.clone() })
+                .collect();
+            let paths: Vec<String> = videos.iter().filter_map(|video| video.poster.clone()).collect();
+
+            this.storyboard.library = Some(videos);
+            this.ensure_images(paths, cx);
+            cx.notify();
+        });
+    }
+
+    /// 读取还没缓存的预览图
+    pub fn ensure_images(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
+        for path in paths {
+            if !self.images.claim(&path) {
+                continue;
+            }
+
+            let client = self.client.clone();
+            let key = path.clone();
+
+            cx.spawn(async move |this, cx| {
+                let result = shotpoet_core::spawn(async move { client.bytes(&key).await }).await;
+                let image = match result {
+                    Ok(Ok((bytes, content_type))) => images::decode(bytes, content_type.as_deref()),
+                    _ => None,
+                };
+
+                let _ = this.update(cx, |this, cx| {
+                    this.images.finish(&path, image);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
     }
 }

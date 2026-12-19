@@ -121,6 +121,13 @@ def quote(ws, shot_item):
 def handle(method, path, query, body, state):
     ws = None
 
+    if path == '/api/uploads' and method == 'GET':
+        def upload(name, poster, video, width, height):
+            output = {'id': name, 'kind': 'video', 'status': 'succeeded', 'image': '/api/files/' + poster, 'video': '/api/files/' + video, 'file': '/api/files/' + video, 'width': width, 'height': height,
+                      'favorite': False, 'refundedCredits': 0, 'credits': 0, 'storageBytes': 1}
+            return {'title': name, 'kind': 'video', 'createdAt': CREATED, 'output': output}
+        return 200, [upload('lib-b', 'sb-b.jpg', 'sb-b.mp4', 640, 360), upload('lib-c', 'sb-c.jpg', 'sb-c.mp4', 360, 640), upload('lib-a', 'sb-a.jpg', 'sb-a.mp4', 640, 360)]
+
     if path == '/api/models' and method == 'GET':
         return 200, MODELS
 
