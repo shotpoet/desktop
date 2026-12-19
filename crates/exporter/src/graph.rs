@@ -1,0 +1,899 @@
+//! 把时间线翻译成 ffmpeg 的 `filter_complex`：
+//! - 主轨每个片段先各自合成成片尺寸的画面，再按布局用 `xfade` 接转场、用 `concat` 接硬切；
+//! - 非主轨的视频、图片与文字（渲染成 PNG）按轨道自下而上用 `overlay` 叠在主轨上；
+//! - 声音每个片段各自变速、调音量与淡入淡出后用 `adelay` 摆到时间线上，与静音底一起 `amix`。
+//!
+//! 片段内的关键帧时间相对片段起点：片段的画面先在片段自己的时间里（从 0 开始）处理，最后才平移到时间线上叠加，
+//! 缩放与旋转用片段内的时间 `t`，叠加位置用时间线上的时间 `t - 起点`
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use shotpoet_editor::{Item, Layout, Placement, SourceKind, TextAnimation, TextStyle, Timeline, Track, TrackKind, TransitionKind, edge_length, source_span, speed_of};
+
+use crate::color::{adjust_filters, preset_filters};
+use crate::error::ExportError;
+use crate::expr::{Ex, keyframes, num};
+use crate::source::Source;
+use crate::text::{self, FontBook};
+
+pub struct Params {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+}
+
+/// 滤镜图与它的输入
+#[derive(Debug)]
+pub struct Plan {
+    /// 每个输入的命令行参数（含 `-i 路径`），顺序即输入序号
+    pub inputs: Vec<Vec<String>>,
+    /// 视频部分的各句滤镜，输出标签 `[vout]`
+    pub video: Vec<String>,
+    /// 音频部分的各句滤镜，输出标签 `[mix]`
+    pub audio: Vec<String>,
+    /// 有片段真的发声（响度统一才有意义）
+    pub audible: bool,
+    pub duration: f64,
+    /// 降级处理与不支持的特性
+    pub warnings: Vec<String>,
+}
+
+impl Plan {
+    /// 完整的 `filter_complex`：`tail` 为接在 `[mix]` 后面的音频滤镜（响度统一），输出标签 `[vout]` 与 `[aout]`
+    pub fn filter_complex(&self, tail: Option<&str>) -> String {
+        let mut parts = self.video.clone();
+
+        parts.extend(self.audio.iter().cloned());
+        parts.push(format!("[mix]{}[aout]", tail.unwrap_or("anull")));
+
+        parts.join(";\n")
+    }
+
+    /// 只有声音的滤镜图，响度测量用
+    pub fn audio_complex(&self, tail: &str) -> String {
+        let mut parts = self.audio.clone();
+
+        parts.push(format!("[mix]{tail}[aout]"));
+
+        parts.join(";\n")
+    }
+}
+
+/// 转场在 `xfade` 里的名字
+pub fn xfade_name(kind: TransitionKind) -> &'static str {
+    match kind {
+        TransitionKind::Fade => "fade",
+        TransitionKind::Black => "fadeblack",
+        TransitionKind::White => "fadewhite",
+        TransitionKind::SlideLeft => "slideleft",
+        TransitionKind::SlideRight => "slideright",
+        TransitionKind::SlideUp => "slideup",
+        TransitionKind::SlideDown => "slidedown",
+        TransitionKind::WipeLeft => "wipeleft",
+        TransitionKind::WipeRight => "wiperight",
+        TransitionKind::Circle => "circleopen",
+        TransitionKind::Zoom => "zoomin",
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Fit {
+    Contain,
+    Cover,
+    /// 按素材的像素尺寸（文字）
+    None,
+}
+
+/// 片段的画面参数：位置、缩放、旋转与不透明度（含关键帧）
+struct Geo {
+    x: Ex,
+    y: Ex,
+    scale: Ex,
+    rotation: Ex,
+    opacity: Ex,
+    flip_x: bool,
+    flip_y: bool,
+}
+
+impl Geo {
+    fn of(item: &Item) -> Self {
+        let base = item.transform.unwrap_or(shotpoet_editor::Transform::IDENTITY);
+        let frames = |name: &str| item.keyframes.as_ref().and_then(|map| map.get(name)).map(Vec::as_slice);
+
+        Geo {
+            x: keyframes(frames("x"), base.x),
+            y: keyframes(frames("y"), base.y),
+            scale: keyframes(frames("scale"), base.scale),
+            rotation: keyframes(frames("rotation"), base.rotation),
+            opacity: keyframes(frames("opacity"), item.opacity.unwrap_or(1.0)),
+            flip_x: base.flip_x == Some(true),
+            flip_y: base.flip_y == Some(true),
+        }
+    }
+
+    /// 画面不动、不缩放、不透明
+    fn is_identity(&self) -> bool {
+        self.x == Ex::Const(0.0) && self.y == Ex::Const(0.0) && self.scale == Ex::Const(1.0) && self.rotation == Ex::Const(0.0) && self.opacity == Ex::Const(1.0) && !self.flip_x && !self.flip_y
+    }
+}
+
+/// 文字入场与出场动画折算出的缩放、纵向位移（画面高度的比例）与淡入淡出时长
+#[derive(Default)]
+struct Motion {
+    scale: Option<Ex>,
+    dy: Option<Ex>,
+    fade_in: f64,
+    fade_out: f64,
+}
+
+pub struct Builder<'a> {
+    timeline: &'a Timeline,
+    layout: &'a Layout,
+    sources: &'a HashMap<String, Source>,
+    params: &'a Params,
+    workdir: &'a Path,
+    inputs: Vec<Vec<String>>,
+    input_of: HashMap<String, usize>,
+    video: Vec<String>,
+    audio: Vec<String>,
+    counter: usize,
+    warnings: Vec<String>,
+    fonts: Option<FontBook>,
+    audible: bool,
+}
+
+pub fn build(timeline: &Timeline, layout: &Layout, sources: &HashMap<String, Source>, params: &Params, workdir: &Path) -> Result<Plan, ExportError> {
+    let mut builder = Builder { timeline, layout, sources, params, workdir, inputs: Vec::new(), input_of: HashMap::new(), video: Vec::new(), audio: Vec::new(), counter: 0, warnings: Vec::new(), fonts: None, audible: false };
+
+    builder.compose_video()?;
+    builder.compose_audio();
+    builder.warnings.sort();
+    builder.warnings.dedup();
+
+    Ok(Plan { inputs: builder.inputs, video: builder.video, audio: builder.audio, audible: builder.audible, duration: layout.duration, warnings: builder.warnings })
+}
+
+impl Builder<'_> {
+    fn label(&mut self, prefix: &str) -> String {
+        self.counter += 1;
+
+        format!("{prefix}{}", self.counter)
+    }
+
+    fn size(&self) -> String {
+        format!("{}x{}", self.params.width, self.params.height)
+    }
+
+    /// 一句滤镜：多个输入标签进、一个输出标签出
+    fn join(&mut self, inputs: &[&str], filters: &str) -> String {
+        let out = self.label("v");
+        let heads: String = inputs.iter().map(|label| format!("[{label}]")).collect();
+
+        self.video.push(format!("{heads}{filters}[{out}]"));
+
+        out
+    }
+
+    fn step(&mut self, input: &str, filters: &str) -> String {
+        self.join(&[input], filters)
+    }
+
+    /// 纯色源：黑场或白场
+    fn blank(&mut self, color: &str, length: f64) -> String {
+        let out = self.label("v");
+        let line = format!("color=c={color}:s={}:r={}:d={}[{out}]", self.size(), self.params.fps, num(length));
+
+        self.video.push(line);
+
+        out
+    }
+
+    fn warn(&mut self, message: String) {
+        self.warnings.push(message);
+    }
+
+    /// 片段的输入序号：同一个片段的画面与声音共用一个输入
+    fn input(&mut self, item: &Item, source: &Source, length: f64) -> usize {
+        if let Some(index) = self.input_of.get(&item.key) {
+            return *index;
+        }
+
+        let path = source.path.to_string_lossy().into_owned();
+        let args: Vec<String> = if source.info.kind == SourceKind::Image {
+            ["-loop", "1", "-framerate", &self.params.fps.to_string(), "-t", &num(length), "-i", &path].map(str::to_owned).into()
+        } else {
+            let (start, end) = source_span(item, Some(&source.info));
+            let mut args: Vec<String> = Vec::new();
+
+            if start > 0.0 {
+                args.extend(["-ss".to_owned(), num(start)]);
+            }
+
+            args.extend(["-t".to_owned(), num((end - start).max(0.0)), "-i".to_owned(), path]);
+
+            args
+        };
+
+        self.inputs.push(args);
+        self.input_of.insert(item.key.clone(), self.inputs.len() - 1);
+
+        self.inputs.len() - 1
+    }
+
+    // ---------- 视频 ----------
+
+    fn compose_video(&mut self) -> Result<(), ExportError> {
+        let fps = f64::from(self.params.fps);
+        let duration = self.layout.duration;
+        let mut base = self.compose_main()?;
+
+        // 主轨比总时长短时后面补黑场
+        let main_end = self.timeline.main_track().map_or(0.0, |track| track.items.iter().filter_map(|item| self.layout.placements.get(&item.key)).map(|place| place.start + place.length).fold(0.0, f64::max));
+
+        if base.is_none() {
+            base = Some(self.blank("black", duration));
+        } else if duration - main_end > 0.5 / fps {
+            let label = base.take().unwrap();
+
+            base = Some(self.step(&label, &format!("tpad=stop_mode=add:stop_duration={}:color=black", num(duration - main_end))));
+        }
+
+        let mut base = base.unwrap();
+
+        // 其余轨道自下而上叠在主轨上：轨道序号大的在下
+        for track in self.timeline.tracks.iter().rev() {
+            if track.is_main() || track.hidden == Some(true) || !matches!(track.kind, TrackKind::Video | TrackKind::Text) {
+                continue;
+            }
+
+            for item in &track.items {
+                if let Some(place) = self.layout.placements.get(&item.key).copied() {
+                    base = self.overlay_item(base, track, item, &place)?;
+                }
+            }
+        }
+
+        self.video.push(format!("[{base}]format=yuv420p[vout]"));
+
+        Ok(())
+    }
+
+    /// 主轨：每个片段合成成画面，转场处 `xfade`，硬切处 `concat`；主轨隐藏或没有片段时为 `None`
+    fn compose_main(&mut self) -> Result<Option<String>, ExportError> {
+        let Some(track) = self.timeline.main_track().filter(|track| track.hidden != Some(true)) else { return Ok(None) };
+        let fps = f64::from(self.params.fps);
+        let mut groups: Vec<String> = Vec::new();
+        let mut current: Option<(String, f64)> = None;
+        let mut previous: Option<(&Item, Placement)> = None;
+
+        for (index, item) in track.items.iter().enumerate() {
+            let Some(place) = self.layout.placements.get(&item.key).copied().filter(|place| place.length > 0.0) else { continue };
+            let segment = self.main_segment(track, index, item, &place)?;
+
+            current = match (current.take(), previous) {
+                (Some((label, group_start)), Some((before, before_place))) if before_place.overlap >= 1.0 / fps && before.transition.is_some() => {
+                    let transition = before.transition.unwrap();
+                    let out = self.join(&[&label, &segment], &format!("xfade=transition={}:duration={}:offset={}", xfade_name(transition.kind), num(before_place.overlap), num(place.start - group_start)));
+
+                    Some((out, group_start))
+                }
+                (Some((label, _)), _) => {
+                    groups.push(label);
+
+                    Some((segment, place.start))
+                }
+                (None, _) => Some((segment, place.start)),
+            };
+            previous = Some((item, place));
+        }
+
+        if let Some((label, _)) = current {
+            groups.push(label);
+        }
+
+        Ok(match groups.len() {
+            0 => None,
+            1 => groups.pop(),
+            count => {
+                let refs: Vec<&str> = groups.iter().map(String::as_str).collect();
+
+                Some(self.join(&refs, &format!("concat=n={count}:v=1:a=0")))
+            }
+        })
+    }
+
+    /// 主轨的一个片段：合成成片尺寸的画面，补足或截齐到时间线上的长度，再加上片头与片尾
+    fn main_segment(&mut self, track: &Track, index: usize, item: &Item, place: &Placement) -> Result<String, ExportError> {
+        let length = place.length;
+        let source = self.sources.get(&item.key).filter(|source| matches!(source.info.kind, SourceKind::Video | SourceKind::Image)).cloned();
+        let picture = match &source {
+            Some(source) => self.main_picture(item, source, length),
+            // 没有画面的片段（音频文件、缺素材）以黑场占位，保持时间线不错位
+            None => self.blank("black", length),
+        };
+        let fps = self.params.fps;
+        let mut label = self.step(&picture, &format!("format=yuv420p,fps={fps},tpad=stop_mode=clone:stop_duration=0.5,trim=duration={},setpts=PTS-STARTPTS", num(length)));
+
+        if index == 0 {
+            label = self.main_edge(label, track.intro, length, true);
+        }
+
+        if index + 1 == track.items.len() {
+            label = self.main_edge(label, track.outro, length, false);
+        }
+
+        Ok(label)
+    }
+
+    /// 片头与片尾：叠化、黑场与白场用 `fade` 从纯色进出，其余转场用 `xfade` 与黑场衔接
+    fn main_edge(&mut self, label: String, transition: Option<shotpoet_editor::Transition>, length: f64, entering: bool) -> String {
+        let Some(transition) = transition else { return label };
+        let span = edge_length(Some(transition), length);
+
+        if span <= 0.0 {
+            return label;
+        }
+
+        match transition.kind {
+            TransitionKind::Fade | TransitionKind::Black | TransitionKind::White => {
+                let color = if transition.kind == TransitionKind::White { "white" } else { "black" };
+                let line = if entering { format!("fade=t=in:st=0:d={}:color={color}", num(span)) } else { format!("fade=t=out:st={}:d={}:color={color}", num(length - span), num(span)) };
+
+                self.step(&label, &line)
+            }
+            kind => {
+                let blank = self.blank("black", span);
+                let name = xfade_name(kind);
+
+                if entering {
+                    self.join(&[&blank, &label], &format!("xfade=transition={name}:duration={}:offset=0", num(span)))
+                } else {
+                    self.join(&[&label, &blank], &format!("xfade=transition={name}:duration={}:offset={}", num(span), num(length - span)))
+                }
+            }
+        }
+    }
+
+    /// 视频与图片的预处理：入点、速度、统一帧率；返回处理后的标签
+    fn prepare(&mut self, item: &Item, source: &Source, length: f64) -> String {
+        let input = self.input(item, source, length);
+        let fps = self.params.fps;
+        let filters = if source.info.kind == SourceKind::Image {
+            format!("setpts=PTS-STARTPTS,fps={fps},setsar=1,trim=duration={}", num(length))
+        } else {
+            let (start, end) = source_span(item, Some(&source.info));
+
+            format!("trim=duration={},setpts=(PTS-STARTPTS)/{},fps={fps},setsar=1", num(end - start), num(speed_of(item)))
+        };
+
+        self.step(&format!("{input}:v"), &filters)
+    }
+
+    /// 调色：基础调节加滤镜预设（`strength` 小于 1 时与原画面按比例混合）
+    fn color(&mut self, label: String, color: &shotpoet_editor::ColorAdjust) -> String {
+        let mut cur = label;
+
+        if let Some(filters) = adjust_filters(color) {
+            cur = self.step(&cur, &filters);
+        }
+
+        let Some(name) = color.filter.as_deref().filter(|name| !name.is_empty()) else { return cur };
+        let Some(filters) = preset_filters(name) else {
+            self.warn(format!("filter preset {name} is not supported and was skipped"));
+
+            return cur;
+        };
+
+        if name == "film" {
+            self.warn("filter preset film is approximated with a color balance".into());
+        }
+
+        let strength = color.strength.unwrap_or(1.0).clamp(0.0, 1.0);
+
+        if strength >= 0.999 {
+            return self.step(&cur, &filters);
+        }
+
+        if strength <= 0.001 {
+            return cur;
+        }
+
+        let (a, b) = (self.label("v"), self.label("v"));
+
+        self.video.push(format!("[{cur}]split=2[{a}][{b}]"));
+
+        let graded = self.step(&b, &filters);
+
+        self.join(&[&a, &graded], &format!("blend=all_expr='A*{}+B*{}'", num(1.0 - strength), num(strength)))
+    }
+
+    /// 主轨片段的画面：不动不缩放的直接铺满（完整显示时背景为同一画面放大模糊），其余按画面参数叠在背景上
+    fn main_picture(&mut self, item: &Item, source: &Source, length: f64) -> String {
+        let (w, h) = (self.params.width, self.params.height);
+        let mut cur = self.prepare(item, source, length);
+
+        if let Some(color) = &item.color {
+            cur = self.color(cur, color);
+        }
+
+        let fit = if item.fit.as_deref() == Some("cover") { Fit::Cover } else { Fit::Contain };
+        let mut geo = Geo::of(item);
+
+        if let (Some(zoom), SourceKind::Image) = (item.zoom.filter(|zoom| *zoom != 1.0), source.info.kind) {
+            geo.scale = geo.scale.mul(&Ex::Dyn(format!("(1+({})*@/{})", num(zoom - 1.0), num(length.max(1e-6)))));
+        }
+
+        let crop = item.crop.filter(|crop| crop.left != 0.0 || crop.top != 0.0 || crop.right != 0.0 || crop.bottom != 0.0);
+
+        if geo.is_identity() && crop.is_none() {
+            if fit == Fit::Cover {
+                return self.step(&cur, &format!("scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"));
+            }
+
+            // 画幅与成片一致时不需要背景
+            let (sw, sh) = (f64::from(source.info.width), f64::from(source.info.height));
+
+            if sw > 0.0 && sh > 0.0 && (sw / sh - f64::from(w) / f64::from(h)).abs() < 0.002 {
+                return self.step(&cur, &format!("scale={w}:{h}"));
+            }
+
+            let (bg_src, fg_src) = (self.label("v"), self.label("v"));
+
+            self.video.push(format!("[{cur}]split=2[{bg_src}][{fg_src}]"));
+
+            let bg = self.blurred(&bg_src);
+            let fg = self.step(&fg_src, &format!("scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2"));
+
+            return self.join(&[&bg, &fg], "overlay=x='(main_w-overlay_w)/2':y='(main_h-overlay_h)/2':shortest=1");
+        }
+
+        let opaque = geo.opacity == Ex::Const(1.0);
+        let (background, picture) = if fit == Fit::Contain {
+            let (bg_src, fg_src) = (self.label("v"), self.label("v"));
+
+            self.video.push(format!("[{cur}]split=2[{bg_src}][{fg_src}]"));
+
+            (Some(self.blurred(&bg_src)), fg_src)
+        } else {
+            (None, cur)
+        };
+        let filters = self.picture_filters(&geo, crop, fit);
+        let fg = self.step(&picture, &filters.join(","));
+        let pos = overlay_position(&geo, w, h, "t");
+
+        // 背景要随不透明度一起变淡，所以不透明度不为 1 时背景与画面分别叠在黑场上
+        match (background, opaque) {
+            (Some(bg), true) => self.join(&[&bg, &fg], &format!("overlay={pos}:shortest=1")),
+            (bg, _) => {
+                let mut base = self.blank("black", length);
+
+                if let Some(bg) = bg {
+                    let faded = self.step(&bg, &format!("format=rgba,{}", opacity_filter(&geo.opacity)));
+
+                    base = self.join(&[&base, &faded], "overlay=shortest=1");
+                }
+
+                self.join(&[&base, &fg], &format!("overlay={pos}:shortest=1"))
+            }
+        }
+    }
+
+    /// 完整显示时的背景：画面铺满后缩到约 1/12 大小，模糊，再放大铺满成片
+    fn blurred(&mut self, label: &str) -> String {
+        let (w, h) = (self.params.width, self.params.height);
+        let even = |value: u32| (value / 24).max(1) * 2;
+        let (sw, sh) = (even(w), even(h));
+
+        self.step(label, &format!("scale={sw}:{sh}:force_original_aspect_ratio=increase,crop={sw}:{sh},gblur=sigma=1.8,scale={w}:{h}:flags=bilinear,setsar=1"))
+    }
+
+    /// 前景的滤镜链：裁切、翻转、按适配方式缩放（含画面缩放）、旋转与不透明度
+    fn picture_filters(&self, geo: &Geo, crop: Option<shotpoet_editor::Crop>, fit: Fit) -> Vec<String> {
+        let (w, h) = (self.params.width, self.params.height);
+        let mut filters = vec!["format=rgba".to_owned()];
+
+        if let Some(crop) = crop {
+            let (kw, kh) = (1.0 - crop.left - crop.right, 1.0 - crop.top - crop.bottom);
+
+            filters.push(format!("crop=w='iw*{}':h='ih*{}':x='iw*{}':y='ih*{}'", num(kw), num(kh), num(crop.left), num(crop.top)));
+        }
+
+        if geo.flip_x {
+            filters.push("hflip".into());
+        }
+
+        if geo.flip_y {
+            filters.push("vflip".into());
+        }
+
+        let base = match fit {
+            Fit::Contain => Some(format!("min({w}/iw,{h}/ih)")),
+            Fit::Cover => Some(format!("max({w}/iw,{h}/ih)")),
+            Fit::None => None,
+        };
+
+        if base.is_some() || geo.scale != Ex::Const(1.0) {
+            let factor = match &base {
+                Some(base) => format!("{base}*{}", geo.scale.text("t")),
+                None => geo.scale.text("t"),
+            };
+            let eval = if geo.scale.is_const() { "" } else { ":eval=frame" };
+
+            filters.push(format!("scale=w='max(2,round(iw*{factor}))':h='max(2,round(ih*{factor}))'{eval}"));
+        }
+
+        match geo.rotation.as_const() {
+            Some(0.0) => {}
+            Some(degrees) => {
+                let radians = num(degrees * std::f64::consts::PI / 180.0);
+
+                filters.push(format!("rotate=a={radians}:ow='rotw({radians})':oh='roth({radians})':c=black@0"));
+            }
+            None => filters.push(format!("rotate=a='({})*PI/180':ow='ceil(hypot(iw,ih))':oh='ceil(hypot(iw,ih))':c=black@0", geo.rotation.text("t"))),
+        }
+
+        if geo.opacity != Ex::Const(1.0) {
+            filters.push(opacity_filter(&geo.opacity));
+        }
+
+        filters
+    }
+
+    /// 叠加轨的一个片段：视频、图片或文字
+    fn overlay_item(&mut self, base: String, track: &Track, item: &Item, place: &Placement) -> Result<String, ExportError> {
+        let length = place.length;
+
+        if length <= 0.0 {
+            return Ok(base);
+        }
+
+        let (w, h) = (self.params.width, self.params.height);
+        let mut geo = Geo::of(item);
+        let mut motion = Motion::default();
+        let (mut cur, fit) = if item.text.is_some() && !item.has_source() {
+            let Some(image) = self.text_picture(item)? else { return Ok(base) };
+
+            if let Some(animation) = &item.animation {
+                motion = self.text_motion(animation, length);
+            }
+
+            let path = self.workdir.join(format!("text-{}.png", self.inputs.len()));
+
+            image.save(&path).map_err(|error| ExportError::Io(std::io::Error::other(error)))?;
+            self.inputs.push(["-loop", "1", "-framerate", &self.params.fps.to_string(), "-t", &num(length), "-i", &path.to_string_lossy()].map(str::to_owned).into());
+
+            let input = self.inputs.len() - 1;
+
+            (self.step(&format!("{input}:v"), &format!("fps={},setsar=1,trim=duration={}", self.params.fps, num(length))), Fit::None)
+        } else {
+            let Some(source) = self.sources.get(&item.key).filter(|source| matches!(source.info.kind, SourceKind::Video | SourceKind::Image)).cloned() else { return Ok(base) };
+
+            if track.kind != TrackKind::Video {
+                return Ok(base);
+            }
+
+            let mut cur = self.prepare(item, &source, length);
+
+            if let Some(color) = &item.color {
+                cur = self.color(cur, color);
+            }
+
+            if let (Some(zoom), SourceKind::Image) = (item.zoom.filter(|zoom| *zoom != 1.0), source.info.kind) {
+                geo.scale = geo.scale.mul(&Ex::Dyn(format!("(1+({})*@/{})", num(zoom - 1.0), num(length.max(1e-6)))));
+            }
+
+            (cur, if item.fit.as_deref() == Some("cover") { Fit::Cover } else { Fit::Contain })
+        };
+
+        if let Some(scale) = &motion.scale {
+            geo.scale = geo.scale.mul(scale);
+        }
+
+        if let Some(dy) = &motion.dy {
+            geo.y = geo.y.add(dy);
+        }
+
+        if geo.opacity.as_const().is_some_and(|opacity| opacity <= 0.0) {
+            return Ok(base);
+        }
+
+        let crop = item.crop.filter(|crop| crop.left != 0.0 || crop.top != 0.0 || crop.right != 0.0 || crop.bottom != 0.0);
+        let mut filters = self.picture_filters(&geo, crop, fit);
+
+        // 入场与出场：叠加画面从透明进出；淡入淡出以外的转场降级为淡入淡出
+        let edges = [(item.enter, true), (item.exit, false)];
+
+        for (transition, entering) in edges {
+            let Some(transition) = transition else { continue };
+            let span = edge_length(Some(transition), length);
+
+            if span <= 0.0 {
+                continue;
+            }
+
+            if !matches!(transition.kind, TransitionKind::Fade | TransitionKind::Black | TransitionKind::White) {
+                self.warn(format!("overlay {} transition {} is approximated with a fade", if entering { "enter" } else { "exit" }, xfade_name(transition.kind)));
+            }
+
+            filters.push(alpha_fade(entering, span, length));
+        }
+
+        if motion.fade_in > 0.0 {
+            filters.push(alpha_fade(true, motion.fade_in, length));
+        }
+
+        if motion.fade_out > 0.0 {
+            filters.push(alpha_fade(false, motion.fade_out, length));
+        }
+
+        filters.push(format!("setpts=PTS+{}/TB", num(place.start)));
+        cur = self.step(&cur, &filters.join(","));
+
+        let var = format!("(t-{})", num(place.start));
+        let position = overlay_position(&geo, w, h, &var);
+
+        Ok(self.join(&[&base, &cur], &format!("overlay={position}:eof_action=pass:repeatlast=0:format=auto")))
+    }
+
+    fn text_picture(&mut self, item: &Item) -> Result<Option<image::RgbaImage>, ExportError> {
+        let style = item.style.clone().unwrap_or_else(default_text_style);
+        let text = item.text.clone().unwrap_or_default();
+
+        if text.trim().is_empty() {
+            return Ok(None);
+        }
+
+        let fonts = self.fonts.get_or_insert_with(FontBook::load);
+
+        text::render(fonts, &text, &style, self.params.width, self.params.height)
+    }
+
+    /// 文字的入场与出场动画：`fade`、`rise`、`zoom`、`pop` 按旧版的曲线折算成表达式与淡入淡出；`typewriter` 降级为淡入淡出
+    fn text_motion(&mut self, animation: &TextAnimation, length: f64) -> Motion {
+        let duration = if animation.duration > 0.0 { animation.duration } else { 0.4 }.min(length / 2.0).max(0.05);
+        let mut motion = Motion::default();
+        let mut warnings: Vec<String> = Vec::new();
+
+        for (kind, entering) in [(animation.enter.as_str(), true), (animation.out.as_str(), false)] {
+            // 进度 p 为 0 到 1，只在入场的头 `duration` 秒或出场的末 `duration` 秒里生效
+            let (progress, within) = if entering { (format!("(@/{})", num(duration)), format!("lt(@,{})", num(duration))) } else { (format!("(({}-@)/{})", num(length), num(duration)), format!("gt(@,{})", num(length - duration))) };
+            let mut fade = duration;
+            let mut multiply = |ex: Ex| motion.scale = Some(motion.scale.take().map_or(ex.clone(), |scale| scale.mul(&ex)));
+
+            match kind {
+                "" | "none" => continue,
+                "fade" => {}
+                "rise" => {
+                    let sign = if entering { "" } else { "-" };
+                    let shift = Ex::Dyn(format!("{sign}if({within},0.04*pow(1-{progress},3),0)"));
+
+                    motion.dy = Some(motion.dy.take().map_or(shift.clone(), |dy| dy.add(&shift)));
+                }
+                "zoom" => multiply(Ex::Dyn(format!("if({within},0.6+0.4*(1-pow(1-{progress},3)),1)"))),
+                "pop" => {
+                    multiply(Ex::Dyn(format!("if({within},if(lt({progress},0.7),0.5+0.62*{progress}/0.7,1.12-0.12*({progress}-0.7)/0.3),1)")));
+                    fade = duration / 3.0;
+                }
+                "typewriter" => warnings.push("text animation typewriter is approximated with a fade".into()),
+                other => {
+                    warnings.push(format!("text animation {other} is not supported"));
+
+                    continue;
+                }
+            }
+
+            if entering {
+                motion.fade_in = fade;
+            } else {
+                motion.fade_out = fade;
+            }
+        }
+
+        self.warnings.extend(warnings);
+
+        motion
+    }
+
+    // ---------- 声音 ----------
+
+    fn compose_audio(&mut self) {
+        let duration = self.layout.duration;
+        let mut labels: Vec<String> = vec!["a0".into()];
+
+        self.audio.push(format!("anullsrc=r=48000:cl=stereo:d={}[a0]", num(duration)));
+
+        for track in &self.timeline.tracks {
+            if track.muted == Some(true) || track.kind == TrackKind::Text {
+                continue;
+            }
+
+            for (index, item) in track.items.iter().enumerate() {
+                let Some(place) = self.layout.placements.get(&item.key).copied().filter(|place| place.length > 0.0) else { continue };
+                let Some(source) = self.sources.get(&item.key).filter(|source| source.has_audio && matches!(source.info.kind, SourceKind::Video | SourceKind::Audio)).cloned() else { continue };
+
+                if item.muted == Some(true) {
+                    continue;
+                }
+
+                let input = self.input(item, &source, place.length);
+                let length = place.length;
+                let (start, end) = source_span(item, Some(&source.info));
+                let mut filters = vec!["aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo".to_owned(), format!("atrim=duration={}", num(end - start)), "asetpts=PTS-STARTPTS".to_owned()];
+
+                filters.extend(tempo_filters(speed_of(item)));
+                filters.push(format!("atrim=duration={}", num(length)));
+                filters.push("asetpts=PTS-STARTPTS".into());
+
+                let frames = item.keyframes.as_ref().and_then(|map| map.get("volume")).map(Vec::as_slice);
+
+                match keyframes(frames, item.volume.unwrap_or(1.0)) {
+                    Ex::Const(volume) if (volume - 1.0).abs() > 1e-9 => filters.push(format!("volume={}", num(volume.max(0.0)))),
+                    Ex::Const(_) => {}
+                    expr => filters.push(format!("volume='max(0,{})':eval=frame", expr.text("t"))),
+                }
+
+                // 片段自己的淡入淡出，加上主轨转场、片头与片尾处的渐强渐弱（线性）
+                let (mut cross_in, mut cross_out) = (0.0_f64, 0.0_f64);
+
+                if track.is_main() {
+                    if index > 0 {
+                        cross_in = self.layout.placements.get(&track.items[index - 1].key).map_or(0.0, |before| before.overlap);
+                    }
+
+                    if index == 0 {
+                        cross_in = cross_in.max(edge_length(track.intro, length));
+                    }
+
+                    cross_out = place.overlap;
+
+                    if index + 1 == track.items.len() {
+                        cross_out = cross_out.max(edge_length(track.outro, length));
+                    }
+                }
+
+                for (fade, entering) in [(item.fade_in.unwrap_or(0.0), true), (item.fade_out.unwrap_or(0.0), false), (cross_in, true), (cross_out, false)] {
+                    let fade = fade.min(length);
+
+                    if fade > 0.0 {
+                        filters.push(if entering { format!("afade=t=in:st=0:d={}", num(fade)) } else { format!("afade=t=out:st={}:d={}", num(length - fade), num(fade)) });
+                    }
+                }
+
+                if place.start > 0.0 {
+                    filters.push(format!("adelay={}:all=1", num(place.start * 1000.0)));
+                }
+
+                let out = self.label("a");
+
+                self.audio.push(format!("[{input}:a]{}[{out}]", filters.join(",")));
+                labels.push(out);
+                self.audible = true;
+            }
+        }
+
+        let heads: String = labels.iter().map(|label| format!("[{label}]")).collect();
+
+        self.audio.push(if labels.len() == 1 { format!("{heads}anull[mix]") } else { format!("{heads}amix=inputs={}:duration=longest:normalize=0:dropout_transition=0[mix]", labels.len()) });
+    }
+}
+
+/// 叠加位置：画面中心在 `(x, y)`（以成片宽高为 1，中心为原点），`var` 为时间线上的时间变量
+fn overlay_position(geo: &Geo, w: u32, h: u32, var: &str) -> String {
+    format!("x='{w}/2+({})*{w}-overlay_w/2':y='{h}/2+({})*{h}-overlay_h/2'", geo.x.text(var), geo.y.text(var))
+}
+
+/// 不透明度：常量用 `colorchannelmixer`，随时间变化的用 `geq` 逐帧改 alpha
+fn opacity_filter(opacity: &Ex) -> String {
+    match opacity {
+        Ex::Const(value) => format!("colorchannelmixer=aa={}", num(value.clamp(0.0, 1.0))),
+        expr => format!("format=gbrap,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*clip({},0,1)',format=rgba", expr.text("T")),
+    }
+}
+
+fn alpha_fade(entering: bool, span: f64, length: f64) -> String {
+    if entering { format!("fade=t=in:st=0:d={}:alpha=1", num(span)) } else { format!("fade=t=out:st={}:d={}:alpha=1", num((length - span).max(0.0)), num(span)) }
+}
+
+/// 变速：`atempo` 每级 0.5 到 2，超出的拆成几级
+fn tempo_filters(speed: f64) -> Vec<String> {
+    let mut remaining = if speed > 0.0 { speed } else { 1.0 };
+    let mut filters = Vec::new();
+
+    while remaining > 2.0 + 1e-9 {
+        filters.push("atempo=2".to_owned());
+        remaining /= 2.0;
+    }
+
+    while remaining < 0.5 - 1e-9 {
+        filters.push("atempo=0.5".to_owned());
+        remaining /= 0.5;
+    }
+
+    if (remaining - 1.0).abs() > 1e-9 {
+        filters.push(format!("atempo={}", num(remaining)));
+    }
+
+    filters
+}
+
+/// 旧客户端的默认文字样式
+pub fn default_text_style() -> TextStyle {
+    TextStyle { font: "sans".into(), size: 0.045, weight: 700, italic: None, color: "#ffffff".into(), stroke: Some(0.1), stroke_color: Some("#000000".into()), shadow: Some(true), background: None, align: "center".into(), line_height: 1.25, width: 0.86 }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use shotpoet_editor::{Item, SourceInfo, TextStyle, Transform, Transition, layout_timeline};
+
+    use super::*;
+
+    fn video(id: &str, duration: f64) -> Source {
+        Source { path: PathBuf::from(format!("/media/{id}.mp4")), info: SourceInfo { kind: SourceKind::Video, src: id.into(), duration, width: 640, height: 360 }, has_audio: true }
+    }
+
+    fn track(key: &str, kind: TrackKind, main: bool, items: Vec<Item>) -> Track {
+        Track { key: key.into(), kind, main: main.then_some(true), muted: None, hidden: None, locked: None, subtitles: None, intro: None, outro: None, items }
+    }
+
+    /// 含转场、变速、画中画与文字的时间线：滤镜图里的节点与参数齐全，转场的偏移与时长和布局一致
+    #[test]
+    fn filter_graph_matches_layout() {
+        let a = Item { key: "a".into(), upload: Some("a".into()), source_in: Some(1.0), source_out: Some(5.0), transition: Some(shotpoet_editor::Transition { kind: TransitionKind::SlideLeft, duration: 1.0 }), ..Default::default() };
+        let b = Item { key: "b".into(), media: Some("b".into()), source_out: Some(4.0), speed: Some(2.0), fade_out: Some(0.5), ..Default::default() };
+        let pip = Item { key: "pip".into(), upload: Some("a".into()), start: Some(1.0), source_out: Some(2.0), transform: Some(Transform { x: 0.25, y: -0.25, scale: 0.3, rotation: 10.0, flip_x: None, flip_y: None }), enter: Some(Transition { kind: TransitionKind::Fade, duration: 0.2 }), ..Default::default() };
+        let style = TextStyle { font: "sans".into(), size: 0.05, weight: 700, italic: None, color: "#ffffff".into(), stroke: None, stroke_color: None, shadow: None, background: None, align: "center".into(), line_height: 1.2, width: 0.8 };
+        let text = Item { key: "t".into(), start: Some(0.5), duration: Some(2.0), text: Some("Hello".into()), style: Some(style), ..Default::default() };
+        let mut main = track("main", TrackKind::Video, true, vec![a, b]);
+
+        main.intro = Some(Transition { kind: TransitionKind::Black, duration: 0.5 });
+
+        let timeline = Timeline { tracks: vec![track("t1", TrackKind::Text, false, vec![text]), track("v2", TrackKind::Video, false, vec![pip]), main] };
+        let sources = HashMap::from([("a".to_owned(), video("a", 10.0)), ("pip".to_owned(), video("a", 10.0)), ("b".to_owned(), video("b", 8.0))]);
+        let layout = layout_timeline(&timeline, |item| sources.get(&item.key).map(|source| &source.info));
+        let dir = tempfile::tempdir().unwrap();
+        let params = Params { width: 1280, height: 720, fps: 30 };
+        let plan = build(&timeline, &layout, &sources, &params, dir.path()).unwrap();
+        let graph = plan.filter_complex(None);
+
+        // a 长 4 秒，b 为 4 秒区间两倍速、长 2 秒；转场取 min(1, 4/2, 2/2) = 1，b 在 3 秒开始
+        let b = layout.placements["b"];
+
+        assert_eq!((layout.placements["a"].length, b.start, b.length, layout.placements["a"].overlap), (4.0, 3.0, 2.0, 1.0));
+        assert!(graph.contains(&format!("xfade=transition=slideleft:duration={}:offset={}", num(layout.placements["a"].overlap), num(b.start))), "{graph}");
+        assert_eq!(layout.duration, 5.0);
+
+        // 变速、片头淡入、叠加位置与时间线平移、音频摆位与混音
+        assert!(graph.contains("setpts=(PTS-STARTPTS)/2"), "{graph}");
+        assert!(graph.contains("fade=t=in:st=0:d=0.5:color=black"), "{graph}");
+        assert!(graph.contains("atempo=2"), "{graph}");
+        assert!(graph.contains("afade=t=out:st=1.5:d=0.5"), "{graph}");
+        assert!(graph.contains("adelay=3000:all=1"), "{graph}");
+        assert!(graph.contains("amix=inputs=4:duration=longest:normalize=0"), "{graph}");
+        assert!(graph.contains("setpts=PTS+1/TB"), "{graph}");
+        assert!(graph.contains("rotate=a=0.174533"), "{graph}");
+        assert!(graph.contains("fade=t=in:st=0:d=0.2:alpha=1"), "{graph}");
+        assert!(graph.contains("overlay=x='1280/2+(0.25)*1280-overlay_w/2':y='720/2+(-0.25)*720-overlay_h/2'"), "{graph}");
+        assert!(graph.contains("[vout]") && graph.contains("[aout]"));
+
+        // 文字是一张 PNG 输入，叠加到 0.5 秒起
+        let text_inputs: Vec<_> = plan.inputs.iter().filter(|args| args.last().is_some_and(|path| path.ends_with(".png"))).collect();
+
+        assert_eq!(text_inputs.len(), 1, "{:?}", plan.inputs);
+        assert!(graph.contains("setpts=PTS+0.5/TB"), "{graph}");
+
+        // 视频输入带入点与区间
+        assert!(plan.inputs.iter().any(|args| args.starts_with(&["-ss".to_owned(), "1".to_owned(), "-t".to_owned(), "4".to_owned()])), "{:?}", plan.inputs);
+    }
+
+    #[test]
+    fn tempo_chain() {
+        assert_eq!(tempo_filters(1.0), Vec::<String>::new());
+        assert_eq!(tempo_filters(2.0), vec!["atempo=2"]);
+        assert_eq!(tempo_filters(4.0), vec!["atempo=2", "atempo=2"]);
+        assert_eq!(tempo_filters(3.0), vec!["atempo=2", "atempo=1.5"]);
+        assert_eq!(tempo_filters(0.25), vec!["atempo=0.5", "atempo=0.5"]);
+    }
+}
