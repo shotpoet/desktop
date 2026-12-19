@@ -17,7 +17,7 @@ mod assets;
 mod chat;
 mod editing;
 mod script;
-mod start;
+pub mod start;
 mod storyboard;
 
 /// 最近一页的消息数

@@ -9,9 +9,56 @@ use crate::ui::icon;
 
 /// 铺满窗口的浮层：绘制在其余内容之上，坐标原点为窗口左上角
 pub fn overlay(window: &Window, child: impl IntoElement) -> AnyElement {
+    overlay_at(window, 10, child)
+}
+
+pub fn overlay_at(window: &Window, priority: usize, child: impl IntoElement) -> AnyElement {
     let size = window.viewport_size();
 
-    deferred(anchored().position(point(px(0.), px(0.))).anchor(Anchor::TopLeft).child(div().w(size.width).h(size.height).child(child))).with_priority(10).into_any_element()
+    deferred(anchored().position(point(px(0.), px(0.))).anchor(Anchor::TopLeft).child(div().w(size.width).h(size.height).child(child))).with_priority(priority).into_any_element()
+}
+
+/// 弹出层的透明底：盖住整个窗口，点击空白处关闭
+pub fn backdrop(window: &Window, id: &'static str, on_close: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
+    overlay_at(window, 4, div().id(id).size_full().occlude().on_mouse_down(MouseButton::Left, move |_, window, cx| on_close(window, cx)))
+}
+
+/// 弹出面板：放在触发元素外层的相对定位容器里，位于触发元素下方（`up` 为真时在上方）、左缘或右缘对齐，与触发元素相隔 `gap`；放不下时贴着窗口边缘
+pub fn dropdown(up: bool, right: bool, gap: f32, panel: impl IntoElement) -> AnyElement {
+    let holder = div().absolute().when(up, |holder| holder.bottom_full().mb(px(gap))).when(!up, |holder| holder.top_full().mt(px(gap))).when(right, |holder| holder.right_0()).when(!right, |holder| holder.left_0());
+
+    holder.child(deferred(anchored().anchor(match (up, right) {
+        (false, false) => Anchor::TopLeft,
+        (false, true) => Anchor::TopRight,
+        (true, false) => Anchor::BottomLeft,
+        (true, true) => Anchor::BottomRight,
+    }).snap_to_window_with_margin(px(16.)).child(panel)).with_priority(5)).into_any_element()
+}
+
+/// 日期的中等写法：`2026年12月18日`、`Dec 18, 2026`、`18 dic 2026`
+pub fn date_medium(iso: &str) -> String {
+    let mut parts = iso.get(..10).unwrap_or_default().split('-').filter_map(|part| part.parse::<u32>().ok());
+    let (Some(year), Some(month), Some(day)) = (parts.next(), parts.next(), parts.next()) else { return String::new() };
+
+    match crate::i18n::language() {
+        crate::i18n::Language::En => {
+            const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+            format!("{} {day}, {year}", MONTHS[(month as usize).clamp(1, 12) - 1])
+        }
+        crate::i18n::Language::Es => {
+            const MONTHS: [&str; 12] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"];
+            format!("{day} {} {year}", MONTHS[(month as usize).clamp(1, 12) - 1])
+        }
+        _ => format!("{year}年{month}月{day}日"),
+    }
+}
+
+/// 站内预览图：读到前与读取失败时为 `fallback` 底色；铺满并裁成 `radius` 圆角
+pub fn cover(images: &crate::images::Images, path: Option<&str>) -> AnyElement {
+    match path.and_then(|path| images.get(path)) {
+        Some(crate::images::Thumb::Ready(image)) => img(ImageSource::Image(image)).size_full().object_fit(ObjectFit::Cover).into_any_element(),
+        _ => div().size_full().into_any_element(),
+    }
 }
 
 /// 对话框：遮罩 48% 黑，点击遮罩关闭，面板居中；`radius` 为面板圆角，`pad` 为内边距

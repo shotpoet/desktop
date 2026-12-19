@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use shotpoet_core::agent::{AgentSkill, AgentStyle, Attachment, MessageInput, Preference, Project, ProjectPatch};
-use shotpoet_core::api::Error;
+use shotpoet_core::api::{Error, models::Model};
 
 use super::*;
 
@@ -14,6 +14,7 @@ pub struct StartState {
     pub loaded: bool,
     pub failed: bool,
     pub skills: Vec<AgentSkill>,
+    pub models: Vec<Model>,
     /// 风格库，没读到前为 `None`
     pub styles: Option<Vec<AgentStyle>>,
     pub styles_failed: bool,
@@ -75,7 +76,7 @@ impl AppStore {
         self.start.toast.take()
     }
 
-    fn toast(&mut self, text: String, cx: &mut Context<Self>) {
+    pub fn toast(&mut self, text: String, cx: &mut Context<Self>) {
         self.start.toast = Some(text);
         cx.notify();
     }
@@ -274,14 +275,16 @@ impl AppStore {
             let result = shotpoet_core::spawn(async move {
                 let skills = client.skills().await.unwrap_or_default();
                 let channels = client.channels().await.map(|items| !items.is_empty()).unwrap_or(false);
+                let models = client.models().await.unwrap_or_default();
 
-                (skills, channels)
+                (skills, channels, models)
             })
             .await;
 
             let _ = this.update(cx, |this, cx| {
-                if let Ok((skills, channels)) = result {
+                if let Ok((skills, channels, models)) = result {
                     this.start.skills = skills;
+                    this.start.models = models;
                     this.start.own_channels = channels;
                     cx.notify();
                 }
