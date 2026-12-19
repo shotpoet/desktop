@@ -342,3 +342,22 @@ async fn misc_lists() {
     client.delete_preference("p1").await.unwrap();
     assert_eq!((mock.last().method.as_str(), mock.last().route()), ("DELETE", "/api/agent/preferences/p1"));
 }
+
+#[tokio::test]
+async fn messages_before_pages_upwards() {
+    let mock = Mock::start(|_| {
+        Canned::ok(json!({
+            "session": { "key": "se1", "title": "t", "status": "idle", "step": "", "pending": false, "rewinds": 0, "updatedAt": "x" },
+            "hasMore": true,
+            "messages": [{ "seq": 3, "role": "user", "kind": "text", "createdAt": "x", "content": { "text": "a" } }]
+        }))
+    })
+    .await;
+
+    let page = mock.client().messages_before("se1", 4, 50).await.unwrap();
+    assert!(page.has_more);
+    assert_eq!(page.messages.len(), 1);
+    assert_eq!(mock.last().query("before").as_deref(), Some("4"));
+    assert_eq!(mock.last().query("limit").as_deref(), Some("50"));
+    assert_eq!(mock.last().query("after").as_deref(), Some("0"));
+}

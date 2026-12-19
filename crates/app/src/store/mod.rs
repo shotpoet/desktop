@@ -95,7 +95,6 @@ impl AppStore {
     }
 
     pub fn fail(&mut self, error: &Error, cx: &mut Context<Self>) {
-        eprintln!("STORE ERROR {error}");
         self.error = Some(error.to_string());
         cx.notify();
     }

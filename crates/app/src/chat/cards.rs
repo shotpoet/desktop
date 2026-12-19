@@ -10,7 +10,7 @@ use shotpoet_core::agent::{ConfirmationContent, Message, MessageContent, PlanCon
 use shotpoet_core::api::models::Kind;
 
 use super::{
-    ChatPanel, Popup, Snap, card_pending,
+    ChatPanel, Popup, Snap,
     text::{format_number, model_lines, plan_params, script_preview},
     typed,
     widgets::{Tip, alpha, menu_item, menu_separator, outline_button, popup, primary_button, quiet_button, solid_button, spinner, thumb},
@@ -1344,9 +1344,4 @@ fn credits(value: i64, color: Rgba) -> Div {
 /// 声音图标：关闭时加一道斜线
 fn sound_icon(off: bool, color: Rgba) -> impl IntoElement {
     div().relative().size(px(14.)).flex().items_center().justify_center().child(icon("sound", 14, color)).when(off, |s| s.child(div().absolute().top_0().left_0().child(icon("slash", 14, color))))
-}
-
-#[allow(dead_code)]
-fn unused(_: &Snap) {
-    let _ = card_pending;
 }

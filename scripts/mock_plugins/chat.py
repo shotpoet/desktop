@@ -196,6 +196,12 @@ def handle(method, path, query, body, state):
     chat = view(state)
     sessions = chat['sessions']
 
+    if method == 'GET' and path == '/api/models':
+        def model(id, kind, name, default=False):
+            return {'id': id, 'kind': kind, 'name': name, 'default': default, 'pricing': {'1K': 12}, 'capabilities': {'ratios': ['1:1', '16:9'], 'resolutions': ['1K']}}
+        return 200, [model('gpt-image', 'image', 'GPT Image', True), model('seedream', 'image', 'Seedream'), model('nano-banana', 'image', 'Nano Banana'),
+                     model('kling', 'video', 'Kling', True), model('veo', 'video', 'Veo'), model('seedance', 'video', 'Seedance')]
+
     if method == 'GET' and path == '/api/agent/skills':
         return 200, [{'key': 'night', 'name': '夜景改写', 'description': '把已有镜头改写成夜景风格，保持人物与构图不变。'}, {'key': 'trailer', 'name': '预告片', 'description': ''}]
 

@@ -1,16 +1,16 @@
 //! 对话流：按序号排列的用户消息、Agent 文字与时间线行，滚动跟随、回到底部、吸顶的用户消息、复制、编辑、回退与重试
 
 use gpui_kit::base::StyledExt as _;
+use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::component::text::TextView;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use shotpoet_core::agent::{Message, MessageContent, Session, TextContent};
+use shotpoet_core::agent::{Message, TextContent};
 
 use super::{
-    ChatPanel, Confirm, Editing, Snap, card_pending,
+    ChatPanel, Confirm, Editing, Snap,
     text::event_covered,
-    typed,
     visuals::{self, Visual},
     widgets::{Tip, alpha, copy_text, thumb},
 };
@@ -142,28 +142,13 @@ impl ChatPanel {
         let at_top = offset.y.as_f32() >= -2.0;
 
         if self.following {
-            let scroll = self.scroll.clone();
-
-            window.on_next_frame(move |window, _| {
-                scroll.scroll_to_bottom();
-                window.refresh();
-            });
+            self.scroll.scroll_to_bottom();
+            self.behind = false;
         } else {
             self.behind = !at_bottom;
         }
-        if self.following && !at_bottom && max.y.as_f32() > 0. {
-            self.behind = false;
-        }
-
         if at_top && max.y.as_f32() > 0. && snap.has_more && !snap.loading_older && !self.following {
-            let before = max.y;
-            let scroll = self.scroll.clone();
-
             self.store.update(cx, |store, cx| store.load_older(cx));
-            // 更早的消息读到后保持在原处：滚动位置加上新增的高度
-            window.on_next_frame(move |_, _| {
-                let _ = (&scroll, before);
-            });
         }
 
         // 吸顶的用户消息：完全翻过顶部的最后一条，下一条进入顶部 `PIN_GAP` 以内时不吸顶
@@ -262,7 +247,7 @@ impl ChatPanel {
                     .px(px(24.))
                     .pt(px(8.))
                     .pb(px(16.))
-                    .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
+                    .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                         // 向上滚离开底部后不再跟随，滚回底部后恢复
                         let delta = event.delta.pixel_delta(px(20.)).y.as_f32();
 
@@ -558,7 +543,7 @@ impl ChatPanel {
             .bg(p.background)
             .px(px(12.))
             .py(px(8.))
-            .child(div().max_h(px(200.)).t_body().text_color(p.primary).child(Textarea::new(&editing.editor).appearance(false).bordered(false)))
+            .child(div().max_h(px(200.)).mx(px(-8.)).t_body().text_color(p.primary).child(Textarea::new(&editing.editor).appearance(false).bordered(false).small()))
             .child(div().t_caption().text_color(p.tertiary).child(t("agent.chat.editHint")))
             .child(
                 div()
@@ -602,9 +587,4 @@ impl ChatPanel {
             )
             .into_any_element()
     }
-}
-
-#[allow(dead_code)]
-fn unused(_: Option<&Session>, _: Option<&MessageContent>) {
-    let _ = (card_pending, typed);
 }

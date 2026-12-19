@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use gpui_kit::base::StyledExt as _;
+use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{InlineToken, InputContent, InputEvent, Textarea, TextareaState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -12,7 +13,7 @@ use shotpoet_core::api::models::Kind;
 
 use super::{
     visuals::{self, ProjectMention, mention_key, to_mention},
-    widgets::{Tip, alpha, backdrop, menu_item, menu_separator, popup, spinner, thumb},
+    widgets::{Tip, alpha, backdrop, popup, thumb},
 };
 use crate::{
     i18n::{t, t_with},
@@ -560,7 +561,7 @@ impl Composer {
 
         popup(p)
             .w(px(400.))
-            .h(px(480.))
+            .h(px(528.))
             .p(px(0.))
             .child(
                 div()
@@ -807,7 +808,39 @@ impl Render for Composer {
         let session_key = self.store.read(cx).session.as_ref().map(|session| session.key.clone());
         let queueable = self.queueable && ready && self.results.is_none() && session_key.is_some();
         let stopping = !ready && self.stoppable;
-        let editor = Textarea::new(&self.editor).appearance(false).bordered(false).p_0().token(move |context, _, cx| {
+        let paste_target = cx.entity().downgrade();
+        let editor = Textarea::new(&self.editor).appearance(false).bordered(false).small().on_paste(move |item, _, cx| {
+            let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+
+            for entry in item.entries() {
+                match entry {
+                    ClipboardEntry::Image(image) => {
+                        let extension = match image.format {
+                            ImageFormat::Jpeg => "jpg",
+                            ImageFormat::Webp => "webp",
+                            _ => "png",
+                        };
+                        files.push((format!("image.{extension}"), image.bytes.clone()));
+                    }
+                    ClipboardEntry::ExternalPaths(paths) => {
+                        for path in paths.paths() {
+                            if let Ok(data) = std::fs::read(path) {
+                                files.push((path.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default(), data));
+                            }
+                        }
+                    }
+                    ClipboardEntry::String(_) => {}
+                }
+            }
+
+            if files.is_empty() {
+                return false;
+            }
+
+            let _ = paste_target.update(cx, |this, cx| this.add_files(files, cx));
+
+            true
+        }).token(move |context, _, cx| {
             let key = context.token().id().to_string();
             let p = cx.theme();
             let (visual, image) = {
@@ -838,6 +871,11 @@ impl Render for Composer {
             .child(
                 div()
                     .id("composer")
+                    .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                        let files = paths.paths().iter().filter_map(|path| Some((path.file_name()?.to_string_lossy().to_string(), std::fs::read(path).ok()?))).collect();
+
+                        this.add_files(files, cx);
+                    }))
                     .v_flex()
                     .rounded(px(24.))
                     .bg(p.surface)
@@ -847,7 +885,7 @@ impl Render for Composer {
                     .pb(px(8.))
                     .pl(px(16.))
                     .when(!pills.is_empty(), |s| s.child(div().h_flex().flex_wrap().gap(px(4.)).mb(px(8.)).pr(px(8.)).children(pills)))
-                    .child(div().pr(px(8.)).min_h(px(40.)).t_body().text_color(p.primary).child(editor))
+                    .child(div().pr(px(8.)).mx(px(-8.)).my(px(-2.)).min_h(px(40.)).t_body().text_color(p.primary).child(editor))
                     .child(
                         div()
                             .h_flex()

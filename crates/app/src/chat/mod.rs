@@ -26,7 +26,7 @@ mod widgets;
 
 use cards::CardUi;
 use composer::{Composer, ComposerEvent, ResultsRef};
-use widgets::{Tip, alpha, backdrop, popup};
+use widgets::{alpha, backdrop};
 
 /// 对话栏宽度：320 到 560，默认 400
 pub const MIN_WIDTH: f32 = 320.;
@@ -330,6 +330,7 @@ impl Render for ChatPanel {
             self.last_session = snap.session.as_ref().map(|session| session.key.clone());
             self.editing = None;
             self.following = true;
+            self.popup = None;
         }
 
         let dock = self.render_dock(&snap, &pending, replaced, &decision_key, p, cx);

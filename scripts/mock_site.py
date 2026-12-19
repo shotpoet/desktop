@@ -69,7 +69,7 @@ class H(BaseHTTPRequestHandler):
             auth['challenge'] = q['challenge'][0]
             sys.stderr.write(f"MOCK AUTHORIZE state={q['state'][0]}\n")
             self.send_response(200); self.send_header('Content-Type','text/html'); self.end_headers(); self.wfile.write(b'ok'); return
-        if not self.authed(): return
+        if u.path != '/api/models' and not self.authed(): return
         plugin = plugin_reply('GET', u.path, q, None)
         if plugin is not None: return self.js(plugin[0], plugin[1])
         if u.path.startswith('/api/files/'):

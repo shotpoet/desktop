@@ -13,7 +13,7 @@ use super::{
     text::{event_text, format_number, model_lines, operation_text, plan_params, script_preview},
     time::duration_text,
     typed,
-    widgets::{alpha, spinner},
+    widgets::spinner,
 };
 use crate::{
     i18n::{t, t_with},
@@ -469,9 +469,4 @@ impl ChatPanel {
             }
         }
     }
-}
-
-#[allow(dead_code)]
-fn unused(_: Rgba) {
-    let _ = alpha;
 }
