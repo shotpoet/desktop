@@ -13,6 +13,7 @@ shotpoet-core = { path = '../core' }
 gpui-kit = '1.0.0'
 futures = '0.3'
 serde_json = '1'
+regex = '1'
 directories = '6'
 url = '2'
 serde = { version = '1', features = ['derive'] }
@@ -39,3 +40,5 @@ sha2 = '0.10'
 winresource = '0.1'
 shotpoet-player = { path = '../player' }
 image = { version = '0.25', default-features = false }
+regex = '1'
+serde = { version = '1', features = ['derive'] }

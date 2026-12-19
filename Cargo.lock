@@ -7111,6 +7111,7 @@ dependencies = [
  "interprocess",
  "libc",
  "markdown",
+ "regex",
  "reqwest",
  "rust-embed",
  "serde",

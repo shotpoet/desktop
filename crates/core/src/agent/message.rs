@@ -172,6 +172,11 @@ impl Client {
         self.get(&path).await
     }
 
+    /// 读取序号小于 `before` 的最近 `limit` 条消息，用于向上翻页；`has_more` 表示更早还有消息
+    pub async fn messages_before(&self, session: &str, before: i64, limit: u32) -> Result<Page, Error> {
+        self.get(&format!("/api/agent/sessions/{session}/messages?after=0&limit={limit}&before={before}")).await
+    }
+
     /// 发送一条文字消息
     pub async fn send_message(&self, session: &str, text: &str) -> Result<Message, Error> {
         self.post(&format!("/api/agent/sessions/{session}/messages"), &Text { text }).await

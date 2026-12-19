@@ -1,13 +1,13 @@
 //! 计划卡与它的操作接口：执行、暂不执行、换模型、开关声音、重试与跳过
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{CardTarget, nullable};
 use crate::api::{Client, Error};
 
 /// 计划卡里的一项：`kind` 为 `image` 或 `video`，`status` 为 `pending`、`waiting`、`running`、`succeeded`、`failed`、`skipped`、`cancelled`
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct PlanItem {
     #[serde(default)]
     pub key: String,
@@ -84,7 +84,7 @@ pub struct PlanItem {
 }
 
 /// 计划结束后卡片上的统计
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct PlanSummary {
     #[serde(default)]
     pub succeeded: i64,
@@ -104,7 +104,7 @@ pub struct PlanSummary {
 
 /// 计划卡：`status` 为 `pending`、`running`、`done`、`cancelled`、`declined`，`stage` 为 `assets`、`storyboard`、`video`、`redo`；
 /// `usable` 是按勾选项逐项模拟扣费得出的可用积分，`limited` 是它小于 `balance` 的原因（`member` 为团队成员本月额度，`credits` 为免费积分等使用限制，没有限制时为空）
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct PlanContent {
     #[serde(default)]
     pub key: String,
@@ -135,7 +135,7 @@ pub struct PlanContent {
 }
 
 /// 重试前的核对结果：`credits` 是这次重试要花的积分，`usable` 与 `limited` 口径同计划卡
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct PlanRetryQuote {
     #[serde(default)]
     pub credits: i64,

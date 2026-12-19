@@ -93,7 +93,13 @@
     "retry": "Reintentar",
     "editHint": "Al enviar se elimina todo lo posterior a este mensaje y el lienzo vuelve a como estaba antes de él",
     "editTooLong": "Los mensajes pueden tener hasta {count} caracteres",
-    "rewindFailed": "No se pudo volver"
+    "rewindFailed": "No se pudo volver",
+    "ago": {
+      "now": "ahora",
+      "minutes": { "other": "hace {count} min" },
+      "hours": { "other": "hace {count} h" },
+      "days": { "other": "hace {count} d" }
+    }
   },
   "composer": {
     "placeholder": "Empieza con una idea, \"@\" para contexto, \"/\" para habilidades",

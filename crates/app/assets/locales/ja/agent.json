@@ -93,7 +93,13 @@
     "retry": "再試行",
     "editHint": "送信すると、このメッセージ以降の会話が削除され、キャンバスは送信前の状態に戻ります",
     "editTooLong": "メッセージは {count} 文字までです",
-    "rewindFailed": "戻れませんでした"
+    "rewindFailed": "戻れませんでした",
+    "ago": {
+      "now": "今",
+      "minutes": { "other": "{count}分前" },
+      "hours": { "other": "{count}時間前" },
+      "days": { "other": "{count}日前" }
+    }
   },
   "composer": {
     "placeholder": "アイデアから始めましょう。「@」で参照、「/」でスキル",

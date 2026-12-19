@@ -348,7 +348,7 @@ pub struct ProjectNote {
 
 impl Workspace {
     /// 版本或镜头媒体指向的产物：来自生成时按序号取，来自上传时按产物标识取
-    fn output(&self, generation: Option<&str>, index: Option<i64>, upload: Option<&str>) -> Option<&Output> {
+    pub fn output(&self, generation: Option<&str>, index: Option<i64>, upload: Option<&str>) -> Option<&Output> {
         let output = if let Some(key) = generation {
             self.generations.iter().find(|item| item.key == key)?.outputs.get(index.unwrap_or(0).max(0) as usize)?
         } else {

@@ -1,4 +1,1352 @@
-//! 存储的「chat」部分：本区域的状态与云端动作，写成 `impl AppStore` 的方法
+//! 对话栏的状态与云端动作：对话与消息的读取、发送、回退、重发、卡片回应与排队
 
-#[allow(unused_imports)]
-use super::*;
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
+
+use gpui_kit::*;
+use serde::Serialize;
+use shotpoet_core::{
+    agent::{AgentSkill, Attachment, Message, MessageInput, PlanContent, PlanError, Session, TextContent},
+    api::{Error, library::Upload, models::Model},
+};
+
+use super::{AppStore, StoreEvent};
+use crate::{
+    chat::time::now_millis,
+    i18n::{t, translate_server},
+    theme::ThemeExt,
+    images::{self, Thumb},
+};
+
+/// 最近一页的消息数
+pub const PAGE: u32 = 50;
+
+/// 本机文件的格式与单个上限，合计不超过 40 MB，与后端一致
+pub const MAX_TOTAL: usize = 40 << 20;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FileKind {
+    Image,
+    Video,
+    Audio,
+    Text,
+}
+
+impl FileKind {
+    pub fn of(name: &str, mime: &str) -> Option<Self> {
+        let lower = name.to_lowercase();
+
+        if ["image/png", "image/jpeg", "image/webp"].contains(&mime) || [".png", ".jpg", ".jpeg", ".webp"].iter().any(|ext| lower.ends_with(ext)) {
+            Some(Self::Image)
+        } else if ["video/mp4", "video/webm"].contains(&mime) || [".mp4", ".webm"].iter().any(|ext| lower.ends_with(ext)) {
+            Some(Self::Video)
+        } else if [".mp3", ".wav", ".ogg"].iter().any(|ext| lower.ends_with(ext)) {
+            Some(Self::Audio)
+        } else if [".txt", ".md"].iter().any(|ext| lower.ends_with(ext)) {
+            Some(Self::Text)
+        } else {
+            None
+        }
+    }
+
+    pub fn limit(self) -> usize {
+        match self {
+            Self::Image => 20 << 20,
+            Self::Video | Self::Audio => 30 << 20,
+            Self::Text => 1 << 20,
+        }
+    }
+
+    pub fn mime(name: &str) -> String {
+        let lower = name.to_lowercase();
+        let found = [(".png", "image/png"), (".jpg", "image/jpeg"), (".jpeg", "image/jpeg"), (".webp", "image/webp"), (".mp4", "video/mp4"), (".webm", "video/webm"), (".mp3", "audio/mpeg"), (".wav", "audio/wav"), (".ogg", "audio/ogg"), (".txt", "text/plain"), (".md", "text/markdown")];
+
+        found.iter().find(|(ext, _)| lower.ends_with(ext)).map_or("application/octet-stream", |(_, mime)| mime).to_owned()
+    }
+}
+
+/// 输入框上方的本机文件：图片带解码后的预览，其余只显示图标与文件名
+#[derive(Clone)]
+pub struct Attached {
+    pub id: u64,
+    pub name: String,
+    pub kind: FileKind,
+    pub data: Arc<Vec<u8>>,
+    pub image: Option<Arc<Image>>,
+}
+
+/// 输入框内容的快照：文字与其中的引用（字节范围、标识与名称）、本机文件与技能，发送失败或排队后编辑时放回输入框
+#[derive(Clone, Default)]
+pub struct Draft {
+    pub text: String,
+    pub tokens: Vec<(std::ops::Range<usize>, String, String)>,
+    pub files: Vec<Attached>,
+    pub skill: Option<String>,
+}
+
+/// 排队的消息：Agent 工作时选择排队的消息，会话空闲后依次发出
+#[derive(Clone)]
+pub struct Queued {
+    pub id: u64,
+    pub input: MessageInput,
+    pub draft: Draft,
+}
+
+/// 乐观插入的用户消息：请求成功后换成服务端的消息
+#[derive(Clone)]
+pub struct LocalMessage {
+    pub id: u64,
+    pub message: Message,
+}
+
+/// Agent 运行中发出的用户消息：记下它们的序号与发出时会话的状态和步骤，状态或步骤变化后不再标「下一步读取」
+#[derive(Clone)]
+pub struct ReadNext {
+    pub seqs: Vec<i64>,
+    pub status: String,
+    pub step: String,
+}
+
+#[derive(Clone)]
+pub struct Toast {
+    pub id: u64,
+    pub text: String,
+    pub ok: bool,
+}
+
+/// 对话栏的状态，放在 `AppStore::chat`
+#[derive(Default)]
+pub struct ChatState {
+    /// 当前对话更早还有消息
+    pub has_more: bool,
+    pub loading_older: bool,
+    pub local: Vec<LocalMessage>,
+    /// 服务端消息序号到乐观消息条目键的对应，替换后元素原位保留
+    pub aliases: HashMap<i64, String>,
+    pub skills: Option<Vec<AgentSkill>>,
+    skills_loading: bool,
+    pub models: Vec<Model>,
+    /// 账户启用了自带渠道的产品模型与启用的自定义模型
+    pub own_models: HashSet<String>,
+    models_loading: bool,
+    pub library: Vec<Upload>,
+    library_loading: bool,
+    pub read_next: HashMap<String, ReadNext>,
+    turn_starts: RefCell<HashMap<String, i64>>,
+    pub queues: HashMap<String, Vec<Queued>>,
+    dispatching: HashSet<String>,
+    stalled: HashSet<String>,
+    pub toasts: Vec<Toast>,
+    seq: u64,
+    /// 回退、编辑重发等请求进行中
+    pub busy: bool,
+    /// 本机文件随消息发出时的预览，键为乐观消息的文件占位名
+    pub previews: HashMap<String, Option<Arc<Image>>>,
+    /// 停止请求进行中
+    stopping: bool,
+}
+
+impl ChatState {
+    fn next_id(&mut self) -> u64 {
+        self.seq += 1;
+
+        self.seq
+    }
+
+    pub fn next_token(&mut self) -> u64 {
+        self.next_id()
+    }
+}
+
+impl ChatState {
+    /// 乐观插入一条消息
+    pub fn push_local(&mut self, id: u64, message: Message) {
+        self.local.push(LocalMessage { id, message });
+    }
+
+    /// 请求成功或失败后移除乐观消息
+    pub fn remove_local(&mut self, id: u64) {
+        self.local.retain(|local| local.id != id);
+    }
+
+    /// 排进队列：重新排队后允许再次自动发出
+    pub fn queue_push(&mut self, session: &str, item: Queued) {
+        self.stalled.remove(session);
+        self.queues.entry(session.to_owned()).or_default().push(item);
+    }
+
+    pub fn queue_remove(&mut self, session: &str, id: u64) -> Option<Queued> {
+        let items = self.queues.get_mut(session)?;
+        let index = items.iter().position(|item| item.id == id)?;
+
+        Some(items.remove(index))
+    }
+
+    pub fn queue_take_first(&mut self, session: &str) -> Option<Queued> {
+        self.queues.get_mut(session).filter(|items| !items.is_empty()).map(|items| items.remove(0))
+    }
+
+    /// 发送失败：放回队首，队列没有变化时不再自动发出
+    pub fn queue_requeue(&mut self, session: &str, item: Queued) {
+        self.stalled.insert(session.to_owned());
+        self.queues.entry(session.to_owned()).or_default().insert(0, item);
+    }
+
+    /// 可以发出排队消息的对话：有排队消息，不在发送中、没有停住，且对话空闲
+    pub fn queues_ready(&self, sessions: &[Session]) -> Vec<String> {
+        let mut ready: Vec<String> = self
+            .queues
+            .iter()
+            .filter(|(key, items)| !items.is_empty() && !self.dispatching.contains(*key) && !self.stalled.contains(*key) && sessions.iter().any(|session| &session.key == *key && session.status == "idle" && !session.pending))
+            .map(|(key, _)| key.clone())
+            .collect();
+
+        ready.sort();
+
+        ready
+    }
+}
+
+fn model_icon_key(model: &str, dark: bool) -> String {
+    format!("model-icon:{model}:{dark}")
+}
+
+/// 单色的 SVG 图标把根元素的填充换成文字颜色；其余格式按文件头识别
+pub fn decode_model_icon(bytes: Vec<u8>, content_type: Option<&str>, mono: bool, color: &str) -> Option<Arc<Image>> {
+    let is_svg = content_type.is_some_and(|value| value.contains("svg")) || bytes.starts_with(b"<svg") || bytes.starts_with(b"<?xml");
+
+    if !is_svg {
+        return images::decode(bytes, content_type);
+    }
+
+    let text = String::from_utf8(bytes).ok()?;
+    let text = if mono { text.replacen("<svg", &format!("<svg fill=\"{color}\""), 1).replace("currentColor", color) } else { text };
+
+    Some(Arc::new(Image::from_bytes(ImageFormat::Svg, text.into_bytes())))
+}
+
+/// 合并读到的消息：同一序号的换掉，没有的加入并按序号排列；返回是否有新消息
+pub fn merge_messages(messages: &mut Vec<Message>, incoming: Vec<Message>) -> bool {
+    let mut added = false;
+
+    for message in incoming {
+        match messages.iter_mut().find(|item| item.seq == message.seq) {
+            Some(item) => *item = message,
+            None => {
+                messages.push(message);
+                added = true;
+            }
+        }
+    }
+
+    messages.sort_by_key(|message| message.seq);
+
+    added
+}
+
+/// 本机文件的校验失败原因
+#[derive(Debug, PartialEq, Eq)]
+pub enum AttachError {
+    Unsupported,
+    /// 超出上限，`mb` 为提示里的上限（MB）
+    TooLarge { mb: usize },
+}
+
+/// 校验一个要添加的本机文件：格式、单个上限、合计不超过 40 MB，文本文件合计同样不超过单个的上限
+pub fn check_attachment(name: &str, size: usize, total: usize, texts: usize) -> Result<FileKind, AttachError> {
+    let kind = FileKind::of(name, &FileKind::mime(name)).ok_or(AttachError::Unsupported)?;
+
+    if size > kind.limit() || total + size > MAX_TOTAL || (kind == FileKind::Text && texts + size > FileKind::Text.limit()) {
+        return Err(AttachError::TooLarge { mb: (if total + size > MAX_TOTAL { MAX_TOTAL } else { kind.limit() }) >> 20 });
+    }
+
+    Ok(kind)
+}
+
+/// 失败的原因：站点给出了原因时为译文，否则为 `fallback`
+pub fn failure_text(error: &Error, fallback: &str) -> String {
+    match error {
+        Error::Server(message) | Error::Status { message, .. } | Error::RateLimited { message, .. } | Error::PaymentRequired { message } if !message.is_empty() => translate_server(message),
+        _ => fallback.to_owned(),
+    }
+}
+
+/// 计划卡上的操作
+pub enum PlanOp {
+    Run { selected: Vec<String>, expected: i64 },
+    Decline { reason: String },
+    Model { item: String, model: String },
+    Sound { item: String, sound: bool },
+    Retry { item: String, model: Option<String>, expected: Option<i64> },
+    Skip { item: String },
+}
+
+impl AppStore {
+    pub fn chat_toast(&mut self, text: impl Into<String>, ok: bool, cx: &mut Context<Self>) {
+        let id = self.chat.next_id();
+
+        self.chat.toasts.push(Toast { id, text: text.into(), ok });
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(3500)).await;
+            let _ = this.update(cx, |this, cx| {
+                this.chat.toasts.retain(|toast| toast.id != id);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    // ---------- 对话 ----------
+
+    pub fn create_session(&mut self, cx: &mut Context<Self>) {
+        let Some(project) = self.project.clone() else { return };
+        let client = self.client.clone();
+        let epoch = self.epoch;
+
+        cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move { client.create_session(&project, "").await }).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.epoch != epoch {
+                    return;
+                }
+
+                match result {
+                    Ok(Ok(session)) => {
+                        let key = session.key.clone();
+                        this.sessions.retain(|item| item.key != key);
+                        this.sessions.insert(0, session);
+                        this.select_session(&key, cx);
+                    }
+                    Ok(Err(error)) => this.chat_toast(failure_text(&error, &t("agent.chat.createFailed")), false, cx),
+                    Err(_) => {}
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn select_session(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.epoch += 1;
+        let epoch = self.epoch;
+        self.session = self.sessions.iter().find(|session| session.key == key).cloned();
+        self.messages.clear();
+        self.chat.local.clear();
+        self.chat.has_more = false;
+        self.chat.loading_older = false;
+        self.follow = true;
+        cx.notify();
+
+        self.fetch(epoch, 0, cx);
+    }
+
+    pub fn rename_session(&mut self, key: &str, title: &str, cx: &mut Context<Self>) {
+        let Some(old) = self.sessions.iter().find(|item| item.key == key).map(|item| item.title.clone()) else { return };
+        let title = title.trim().to_owned();
+
+        if title.is_empty() || title == old {
+            return;
+        }
+
+        self.set_title(key, &title);
+        cx.notify();
+
+        let client = self.client.clone();
+        let session = key.to_owned();
+        let sent = title.clone();
+
+        cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move { client.rename_session(&session, &sent).await }).await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(Ok(next)) => {
+                    this.set_title(&next.key, &next.title);
+                    cx.notify();
+                }
+                Ok(Err(error)) => {
+                    let key = title_key(&this.sessions, &old, &title);
+                    if let Some(key) = key {
+                        this.set_title(&key, &old);
+                    }
+                    this.chat_toast(failure_text(&error, &t("agent.chat.renameFailed")), false, cx);
+                }
+                Err(_) => {}
+            });
+        })
+        .detach();
+    }
+
+    fn set_title(&mut self, key: &str, title: &str) {
+        for item in self.sessions.iter_mut().filter(|item| item.key == key) {
+            item.title = title.to_owned();
+        }
+
+        if let Some(session) = self.session.as_mut().filter(|session| session.key == key) {
+            session.title = title.to_owned();
+        }
+    }
+
+    pub fn delete_session(&mut self, key: &str, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let session = key.to_owned();
+
+        cx.spawn(async move |this, cx| {
+            let target = session.clone();
+            let result = shotpoet_core::spawn(async move { client.delete_session(&target).await }).await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(Ok(())) => {
+                    this.sessions.retain(|item| item.key != session);
+                    this.chat.queues.remove(&session);
+
+                    if this.session.as_ref().is_some_and(|item| item.key == session) {
+                        match this.sessions.first().map(|item| item.key.clone()) {
+                            Some(next) => this.select_session(&next, cx),
+                            None => {
+                                this.epoch += 1;
+                                this.session = None;
+                                this.messages.clear();
+                                this.chat.local.clear();
+                            }
+                        }
+                    }
+                    cx.notify();
+                }
+                Ok(Err(error)) => this.chat_toast(failure_text(&error, &t("agent.chat.deleteFailed")), false, cx),
+                Err(_) => {}
+            });
+        })
+        .detach();
+    }
+
+    pub fn stop(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.session.as_ref().map(|session| session.key.clone()) else { return };
+
+        // 停止请求进行中时不再重复发送
+        if self.chat.stopping {
+            return;
+        }
+        self.chat.stopping = true;
+
+        let client = self.client.clone();
+
+        cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move { client.stop_session(&session).await }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.chat.stopping = false;
+
+                match result {
+                    Ok(Ok(next)) => {
+                        this.apply_session(next);
+                        this.poke(cx);
+                    }
+                    Ok(Err(error)) => this.chat_toast(failure_text(&error, &t("agent.chat.stopFailed")), false, cx),
+                    Err(_) => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// 用服务端给出的对话状态更新列表与当前对话
+    pub fn apply_session(&mut self, next: Session) {
+        if let Some(entry) = self.sessions.iter_mut().find(|item| item.key == next.key) {
+            *entry = next.clone();
+        }
+
+        if self.session.as_ref().is_some_and(|session| session.key == next.key) {
+            self.session = Some(next);
+        }
+    }
+
+    // ---------- 消息 ----------
+
+    /// 读取消息并合并：`after` 为 0 时取最近一页，否则读取新消息与状态变化的卡片
+    pub fn fetch(&mut self, epoch: u64, after: i64, cx: &mut Context<Self>) {
+        let Some(session) = self.session.as_ref().map(|session| session.key.clone()) else { return };
+        let client = self.client.clone();
+        let watched: Vec<i64> = self.messages.iter().filter(|message| message.card_open()).map(|message| message.seq).collect();
+        let limit = if after == 0 { PAGE } else { 0 };
+
+        cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move { client.messages(&session, after, limit, &watched).await }).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.epoch != epoch {
+                    return;
+                }
+
+                match result {
+                    Ok(Ok(page)) => {
+                        if after == 0 {
+                            this.chat.has_more = page.has_more;
+                        }
+
+                        let changed = merge_messages(&mut this.messages, page.messages);
+
+                        this.apply_session(page.session);
+                        this.error = None;
+
+                        if changed && this.follow {
+                            cx.emit(StoreEvent::ScrollToBottom);
+                        }
+                        cx.notify();
+                    }
+                    Ok(Err(error)) => this.fail(&error, cx),
+                    Err(_) => {}
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// 立即读取一次新消息与状态变化的卡片
+    pub fn poke(&mut self, cx: &mut Context<Self>) {
+        if self.session.is_none() {
+            return;
+        }
+
+        let after = self.messages.last().map_or(0, |message| message.seq);
+        let epoch = self.epoch;
+
+        self.fetch(epoch, after, cx);
+    }
+
+    /// 从头重新读取当前对话的消息
+    pub fn reload_messages(&mut self, cx: &mut Context<Self>) {
+        self.epoch += 1;
+        let epoch = self.epoch;
+
+        self.messages.clear();
+        self.chat.has_more = false;
+        cx.notify();
+
+        self.fetch(epoch, 0, cx);
+    }
+
+    /// 向上翻页：读取比最早一条更早的一页
+    pub fn load_older(&mut self, cx: &mut Context<Self>) {
+        if !self.chat.has_more || self.chat.loading_older {
+            return;
+        }
+
+        let (Some(session), Some(first)) = (self.session.as_ref().map(|session| session.key.clone()), self.messages.first().map(|message| message.seq)) else { return };
+        let client = self.client.clone();
+        let epoch = self.epoch;
+
+        self.chat.loading_older = true;
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move { client.messages_before(&session, first, PAGE).await }).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.epoch != epoch {
+                    return;
+                }
+                this.chat.loading_older = false;
+
+                match result {
+                    Ok(Ok(page)) => {
+                        this.chat.has_more = page.has_more;
+                        merge_messages(&mut this.messages, page.messages);
+                        cx.emit(StoreEvent::OlderLoaded);
+                        cx.notify();
+                    }
+                    Ok(Err(error)) => this.fail(&error, cx),
+                    Err(_) => {}
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// 定时刷新当前对话：工作中每 1.5 秒一次，空闲时每 5 秒一次；顺带发出排队的消息
+    pub fn poll(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| loop {
+            let busy = this.update(cx, |this, _| this.session.as_ref().is_some_and(Session::busy)).unwrap_or(false);
+            cx.background_executor().timer(Duration::from_millis(if busy { 1500 } else { 5000 })).await;
+
+            let alive = this.update(cx, |this, cx| {
+                this.poke(cx);
+                this.check_board(cx);
+                this.watch_queues(cx);
+            });
+            if alive.is_err() {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    /// 当前对话之外有排队消息的对话同样读取状态，空闲后发出排队的第一条
+    fn watch_queues(&mut self, cx: &mut Context<Self>) {
+        let current = self.session.as_ref().map(|session| session.key.clone());
+        let others: Vec<String> = self.chat.queues.iter().filter(|(key, items)| !items.is_empty() && Some(key.as_str()) != current.as_deref()).map(|(key, _)| key.clone()).collect();
+
+        for key in others {
+            let client = self.client.clone();
+
+            cx.spawn(async move |this, cx| {
+                let target = key.clone();
+                let result = shotpoet_core::spawn(async move { client.messages(&target, i64::MAX / 2, 0, &[]).await }).await;
+                let _ = this.update(cx, |this, cx| {
+                    if let Ok(Ok(page)) = result {
+                        this.apply_session(page.session);
+                        this.dispatch_queues(cx);
+                    }
+                });
+            })
+            .detach();
+        }
+
+        self.dispatch_queues(cx);
+    }
+
+    /// 各对话空闲且没有在发的排队消息时发出它排队的第一条；发送失败时放回队首并不再自动发出
+    pub fn dispatch_queues(&mut self, cx: &mut Context<Self>) {
+        let ready = self.chat.queues_ready(&self.sessions);
+
+        for key in ready {
+            let Some(item) = self.chat.queue_take_first(&key) else { continue };
+
+            self.chat.dispatching.insert(key.clone());
+            self.send_queued(key, item, cx);
+        }
+    }
+
+    fn send_queued(&mut self, session: String, item: Queued, cx: &mut Context<Self>) {
+        self.deliver_to(Some(session.clone()), item.input.clone(), item.draft.files.clone(), 0, Some(item), cx);
+        self.chat.dispatching.remove(&session);
+    }
+
+    /// 排进队列
+    pub fn enqueue(&mut self, session: &str, input: MessageInput, draft: Draft, cx: &mut Context<Self>) {
+        let id = self.chat.next_id();
+
+        self.chat.queue_push(session, Queued { id, input, draft });
+        cx.notify();
+    }
+
+    pub fn dequeue(&mut self, session: &str, id: u64, cx: &mut Context<Self>) -> Option<Queued> {
+        let item = self.chat.queue_remove(session, id)?;
+
+        cx.notify();
+
+        Some(item)
+    }
+
+    /// 立即发出排队的一条（插话）
+    pub fn send_queued_now(&mut self, session: &str, id: u64, cx: &mut Context<Self>) {
+        if let Some(item) = self.dequeue(session, id, cx) {
+            self.deliver_to(Some(session.to_owned()), item.input, item.draft.files, 0, None, cx);
+        }
+    }
+
+    /// 发送一条纯文字消息（其他区域的「问 Agent」等入口使用）
+    pub fn send(&mut self, text: String, cx: &mut Context<Self>) {
+        let text = text.trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+
+        self.deliver(MessageInput { text, ..Default::default() }, Vec::new(), 0, cx);
+    }
+
+    /// 发送一条用户消息：先在列表里乐观插入，请求成功后换成服务端的消息，失败时移除并提示；
+    /// 没有对话时先新建对话并切到它；`token` 非零时失败后发出 `SendFailed(token)`，输入框据此放回内容
+    pub fn deliver(&mut self, input: MessageInput, files: Vec<Attached>, token: u64, cx: &mut Context<Self>) {
+        let target = self.session.as_ref().map(|session| session.key.clone());
+
+        self.deliver_to(target, input, files, token, None, cx);
+    }
+
+    fn deliver_to(&mut self, target: Option<String>, input: MessageInput, files: Vec<Attached>, token: u64, requeue: Option<Queued>, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let project = self.project.clone();
+        let epoch = self.epoch;
+        let id = self.chat.next_id();
+
+        // 乐观消息只在目标是当前对话时显示
+        let current = self.session.as_ref().map(|session| session.key.clone());
+        let visible = target.is_none() || target == current;
+
+        if visible {
+            let placeholders: Vec<String> = files.iter().enumerate().map(|(index, _)| format!("local:{id}:{index}")).collect();
+            for (name, file) in placeholders.iter().zip(&files) {
+                self.chat.previews.insert(name.clone(), file.image.clone());
+            }
+
+            let mut content = serde_json::json!({ "text": input.text, "local": true });
+            if !input.mentions.is_empty() {
+                content["mentions"] = serde_json::to_value(&input.mentions).unwrap_or_default();
+            }
+            if !placeholders.is_empty() {
+                content["files"] = serde_json::json!(placeholders);
+            }
+            if !input.skill.is_empty() {
+                let name = self.chat.skills.as_ref().and_then(|skills| skills.iter().find(|skill| skill.key == input.skill)).map(|skill| skill.name.clone()).unwrap_or_default();
+                content["skill"] = serde_json::json!({ "key": input.skill, "name": name });
+            }
+            if !input.results.is_empty() {
+                content["results"] = serde_json::json!(input.results);
+            }
+
+            let last = self.messages.last().map_or(0, |message| message.seq);
+            let message = Message { seq: last + 1, role: "user".into(), kind: "text".into(), created_at: String::new(), content };
+
+            self.chat.local.push(LocalMessage { id, message });
+            self.follow = true;
+            cx.emit(StoreEvent::ScrollToBottom);
+            cx.notify();
+        }
+
+        let failed_session = target.clone();
+        let status = target.as_ref().and_then(|key| self.sessions.iter().find(|session| &session.key == key)).map(|session| (session.status.clone(), session.step.clone()));
+
+        cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move {
+                let session = match target {
+                    Some(key) => key,
+                    None => {
+                        let project = project.ok_or_else(|| Error::Server(String::new()))?;
+                        client.create_session(&project, "").await?.key
+                    }
+                };
+                let attachments = files.iter().map(|file| Attachment { name: file.name.clone(), mime: FileKind::mime(&file.name), data: file.data.as_ref().clone() }).collect();
+                let message = client.post_message(&session, &input, attachments).await?;
+
+                Ok::<_, Error>((session, message))
+            })
+            .await;
+
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(Ok((session, message))) => {
+                    let running = status.as_ref().is_some_and(|(status, _)| status == "running");
+
+                    if this.epoch == epoch || this.session.as_ref().is_some_and(|item| item.key == session) {
+                        this.chat.aliases.insert(message.seq, format!("local-{id}"));
+                    }
+
+                    // 新建的对话先出现在列表里
+                    if !this.sessions.iter().any(|item| item.key == session) {
+                        let created = Session { key: session.clone(), title: String::new(), status: "running".into(), step: String::new(), pending: false, updated_at: String::new(), rewinds: 0 };
+                        this.sessions.insert(0, created);
+                    }
+
+                    if this.session.as_ref().is_none_or(|item| item.key != session) && visible {
+                        this.chat.local.retain(|local| local.id != id);
+                        this.select_session(&session, cx);
+                        return;
+                    }
+
+                    if this.session.as_ref().is_some_and(|item| item.key == session) {
+                        if !this.messages.iter().any(|item| item.seq == message.seq) {
+                            this.messages.push(message.clone());
+                            this.messages.sort_by_key(|item| item.seq);
+                        }
+                        this.chat.local.retain(|local| local.id != id);
+                    }
+
+                    if running {
+                        if let Some((status, step)) = status {
+                            let entry = this.chat.read_next.entry(session.clone()).or_insert_with(|| ReadNext { seqs: Vec::new(), status: status.clone(), step: step.clone() });
+                            if entry.status != status || entry.step != step {
+                                *entry = ReadNext { seqs: Vec::new(), status, step };
+                            }
+                            entry.seqs.push(message.seq);
+                        }
+                    } else if let Some(entry) = this.sessions.iter_mut().find(|item| item.key == session) {
+                        entry.status = "running".into();
+                        if let Some(current) = this.session.as_mut().filter(|item| item.key == session) {
+                            current.status = "running".into();
+                        }
+                    }
+
+                    this.chat_load_library(cx);
+                    cx.emit(StoreEvent::ScrollToBottom);
+                    cx.notify();
+                    this.poke(cx);
+                }
+                Ok(Err(error)) => {
+                    this.chat.local.retain(|local| local.id != id);
+                    if token != 0 {
+                        cx.emit(StoreEvent::SendFailed(token));
+                    }
+                    if let (Some(item), Some(key)) = (requeue, failed_session) {
+                        this.chat.queue_requeue(&key, item);
+                    }
+                    this.chat_toast(failure_text(&error, &t("agent.composer.sendFailed")), false, cx);
+                }
+                Err(_) => {}
+            });
+        })
+        .detach();
+    }
+
+    /// 回退到一条用户消息之前，它的内容放回输入框（`Restore` 事件）
+    pub fn rewind(&mut self, seq: i64, cx: &mut Context<Self>) {
+        let Some(session) = self.session.as_ref().map(|session| session.key.clone()) else { return };
+        let client = self.client.clone();
+
+        self.chat.busy = true;
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let target = session.clone();
+            let result = shotpoet_core::spawn(async move { client.rewind_session(&target, seq).await }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.chat.busy = false;
+
+                match result {
+                    Ok(Ok(rewound)) => {
+                        this.messages.retain(|message| message.seq < seq);
+                        this.apply_session(rewound.session);
+                        let content: TextContent = serde_json::from_value(rewound.message.content).unwrap_or_default();
+                        cx.emit(StoreEvent::Restore(Box::new(content)));
+                        this.reload_messages(cx);
+                        this.force_board(cx);
+                    }
+                    Ok(Err(error)) => this.chat_toast(failure_text(&error, &t("agent.chat.rewindFailed")), false, cx),
+                    Err(_) => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// 替换一条用户消息重新发出：重试时原样，编辑后换成新的文字；一次请求完成回退与发送
+    pub fn replace_message(&mut self, seq: i64, text: Option<String>, cx: &mut Context<Self>) {
+        let Some(session) = self.session.as_ref().map(|session| session.key.clone()) else { return };
+        let Some(original) = self.messages.iter().find(|message| message.seq == seq) else { return };
+        let content: TextContent = serde_json::from_value(original.content.clone()).unwrap_or_default();
+        let input = MessageInput {
+            text: text.unwrap_or_else(|| content.text.clone()),
+            mentions: content.mentions.clone(),
+            files: content.files.clone(),
+            skill: content.skill.as_ref().map(|skill| skill.key.clone()).unwrap_or_default(),
+            mode: content.mode.clone().unwrap_or_default(),
+            results: content.results.clone().unwrap_or_default(),
+            replace: seq,
+            ..MessageInput::default()
+        };
+        let client = self.client.clone();
+
+        self.chat.busy = true;
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let target = session.clone();
+            let result = shotpoet_core::spawn(async move { client.post_message(&target, &input, Vec::new()).await }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.chat.busy = false;
+
+                match result {
+                    Ok(Ok(_)) => {
+                        this.messages.retain(|message| message.seq < seq);
+                        if let Some(entry) = this.sessions.iter_mut().find(|item| item.key == session) {
+                            entry.status = "running".into();
+                            entry.rewinds += 1;
+                        }
+                        if let Some(current) = this.session.as_mut().filter(|item| item.key == session) {
+                            current.status = "running".into();
+                        }
+                        this.follow = true;
+                        this.reload_messages(cx);
+                        this.force_board(cx);
+                        cx.emit(StoreEvent::ReplaceDone);
+                    }
+                    Ok(Err(error)) => this.chat_toast(failure_text(&error, &t("agent.composer.sendFailed")), false, cx),
+                    Err(_) => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// 画布被回退或改动后重新读取工作台
+    fn force_board(&mut self, cx: &mut Context<Self>) {
+        self.check_board(cx);
+    }
+
+    // ---------- 卡片 ----------
+
+    /// 用接口返回的新内容替换卡片消息：同一序号的消息整体换掉
+    pub fn put_card<T: Serialize>(&mut self, seq: i64, content: &T) {
+        if let (Some(message), Ok(value)) = (self.messages.iter_mut().find(|message| message.seq == seq), serde_json::to_value(content)) {
+            message.content = value;
+        }
+    }
+
+    /// 用接口返回的计划卡替换计划消息，按计划标识找
+    pub fn put_plan(&mut self, content: &PlanContent) {
+        if let (Some(message), Ok(value)) = (self.messages.iter_mut().find(|message| message.kind == "plan" && message.content.get("key").and_then(|key| key.as_str()) == Some(content.key.as_str())), serde_json::to_value(content)) {
+            message.content = value;
+        }
+    }
+
+    /// 回答问答卡：`answers` 以题目的标识为键，`defaulted` 为按没有改动的预选项作答的题目
+    pub fn answer_question(&mut self, seq: i64, card: String, answers: std::collections::BTreeMap<String, Vec<String>>, defaulted: Vec<String>, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        self.chat.busy = true;
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move { client.answer_question(&card, &answers, &defaulted).await }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.chat.busy = false;
+                match result {
+                    Ok(Ok(content)) => {
+                        this.put_card(seq, &content);
+                        this.poke(cx);
+                    }
+                    Ok(Err(error)) => this.chat_toast(failure_text(&error, &t("agent.cards.answerFailed")), false, cx),
+                    Err(_) => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// 回应确认卡：确认，或要求修改并附原因
+    pub fn respond_confirmation(&mut self, seq: i64, card: String, confirm: bool, reason: String, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        self.chat.busy = true;
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move { client.respond_confirmation(&card, confirm, &reason).await }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.chat.busy = false;
+                match result {
+                    Ok(Ok(content)) => {
+                        this.put_card(seq, &content);
+                        this.poke(cx);
+                    }
+                    Ok(Err(error)) => this.chat_toast(failure_text(&error, &t("agent.cards.respondFailed")), false, cx),
+                    Err(_) => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// 确认结果组卡里采用的媒体
+    pub fn confirm_results(&mut self, seq: i64, card: String, adopted: Vec<String>, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        self.chat.busy = true;
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move { client.confirm_results(&card, &adopted).await }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.chat.busy = false;
+                match result {
+                    Ok(Ok(content)) => {
+                        this.put_card(seq, &content);
+                        this.poke(cx);
+                        this.force_board(cx);
+                    }
+                    Ok(Err(error)) => this.chat_toast(failure_text(&error, &t("agent.cards.adoptFailed")), false, cx),
+                    Err(_) => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// 计划卡上的操作：返回的计划卡替换原计划卡；积分重算不一致时换上服务端带回的计划卡，用户按新价格再点一次
+    pub fn plan_action(&mut self, plan: String, op: PlanOp, fallback: &'static str, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        self.chat.busy = true;
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move {
+                match op {
+                    PlanOp::Run { selected, expected } => client.run_plan(&plan, &selected, expected).await,
+                    PlanOp::Decline { reason } => client.decline_plan(&plan, &reason).await,
+                    PlanOp::Model { item, model } => client.change_plan_item_model(&plan, &item, &model).await,
+                    PlanOp::Sound { item, sound } => client.change_plan_item_sound(&plan, &item, sound).await,
+                    PlanOp::Retry { item, model, expected } => client.retry_plan_item(&plan, &item, model.as_deref(), expected).await.map(|retried| retried.plan),
+                    PlanOp::Skip { item } => client.skip_plan_item(&plan, &item).await,
+                }
+            })
+            .await;
+
+            let _ = this.update(cx, |this, cx| {
+                this.chat.busy = false;
+                match result {
+                    Ok(Ok(content)) => {
+                        this.put_plan(&content);
+                        this.poke(cx);
+                    }
+                    Ok(Err(PlanError::Changed { message, plan })) => {
+                        this.put_plan(&plan);
+                        let text = if message.is_empty() { t("agent.cards.planChanged") } else { translate_server(&message) };
+                        this.chat_toast(text, false, cx);
+                        cx.emit(StoreEvent::PlanChanged);
+                    }
+                    Ok(Err(PlanError::Api(error))) => this.chat_toast(failure_text(&error, &t(fallback)), false, cx),
+                    Err(_) => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// 保存项目的图片与视频模型：先改本地，失败时还原并提示
+    pub fn save_models(&mut self, patch: shotpoet_core::agent::ProjectPatch, cx: &mut Context<Self>) {
+        let (Some(project), Some(board)) = (self.project.clone(), self.board.as_mut()) else { return };
+        let before = (board.project.image_model.clone(), board.project.video_model.clone());
+
+        if let Some(model) = &patch.image_model {
+            board.project.image_model = model.clone();
+        }
+        if let Some(model) = &patch.video_model {
+            board.project.video_model = model.clone();
+        }
+        cx.notify();
+
+        let client = self.client.clone();
+
+        cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move { client.update_project(&project, &patch).await }).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Ok(Err(error)) = result {
+                    if let Some(board) = this.board.as_mut() {
+                        board.project.image_model = before.0;
+                        board.project.video_model = before.1;
+                    }
+                    this.chat_toast(failure_text(&error, &t("agent.workspace.settingsFailed")), false, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    // ---------- 资料 ----------
+
+    /// 启用的技能：第一次用到时读取一次，读取失败时下次用到再读
+    pub fn load_skills(&mut self, cx: &mut Context<Self>) {
+        if self.chat.skills.is_some() || self.chat.skills_loading {
+            return;
+        }
+        self.chat.skills_loading = true;
+
+        let client = self.client.clone();
+
+        cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move { client.skills().await }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.chat.skills_loading = false;
+                if let Ok(Ok(skills)) = result {
+                    this.chat.skills = Some(skills);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn skill_name(&self, key: &str) -> String {
+        self.chat.skills.as_ref().and_then(|skills| skills.iter().find(|skill| skill.key == key)).map(|skill| skill.name.clone()).unwrap_or_default()
+    }
+
+    /// 模型目录
+    pub fn chat_load_models(&mut self, cx: &mut Context<Self>) {
+        if !self.chat.models.is_empty() || self.chat.models_loading {
+            return;
+        }
+        self.chat.models_loading = true;
+
+        let client = self.client.clone();
+        let owner = self.client.clone();
+
+        cx.spawn(async move |this, cx| {
+            let own = shotpoet_core::spawn(async move {
+                let channels = owner.channels().await.unwrap_or_default();
+                let own = owner.own_models().await.unwrap_or_default();
+
+                channels.into_iter().filter(|channel| channel.enabled).map(|channel| channel.model).chain(own.into_iter().filter(|model| model.enabled).map(|model| model.id)).collect::<HashSet<String>>()
+            });
+            let result = shotpoet_core::spawn(async move { client.models().await }).await;
+            let own = own.await.unwrap_or_default();
+            let _ = this.update(cx, |this, cx| {
+                this.chat.models_loading = false;
+                this.chat.own_models = own;
+                if let Ok(Ok(models)) = result {
+                    this.chat.models = models;
+                    this.load_model_icons(cx);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// 读取各模型的厂商图标：单色图标按当前主题的文字颜色着色后缓存，彩色图标按原色
+    fn load_model_icons(&mut self, cx: &mut Context<Self>) {
+        let dark = cx.theme().dark;
+        let color = format!("#{:02X}{:02X}{:02X}", (cx.theme().primary.r * 255.) as u8, (cx.theme().primary.g * 255.) as u8, (cx.theme().primary.b * 255.) as u8);
+
+        for model in self.chat.models.clone() {
+            let Some(icon) = model.icon.clone() else { continue };
+            let key = model_icon_key(&model.id, dark);
+
+            if !self.images.claim(&key) {
+                continue;
+            }
+
+            let client = self.client.clone();
+            let id = model.id.clone();
+            let url = icon.url.clone();
+            let mono = icon.mono;
+            let color = color.clone();
+
+            cx.spawn(async move |this, cx| {
+                let result = shotpoet_core::spawn(async move {
+                    let token = url.split_once("key=").map(|(_, key)| key.split('&').next().unwrap_or_default().to_owned());
+
+                    client.model_icon(&id, token.as_deref()).await
+                })
+                .await;
+                let image = match result {
+                    Ok(Ok((bytes, content_type))) => decode_model_icon(bytes, content_type.as_deref(), mono, &color),
+                    _ => None,
+                };
+
+                let _ = this.update(cx, |this, cx| {
+                    this.images.finish(&key, image);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
+
+    /// 模型的厂商图标，没读到时为空（显示按类型的通用图标）
+    pub fn model_icon(&self, model: &str, dark: bool) -> Option<Arc<Image>> {
+        self.image(&model_icon_key(model, dark))
+    }
+
+    /// 资源库的上传文件：消息里的附件与资源库引用在这里，发出文件后重新读取
+    pub fn chat_load_library(&mut self, cx: &mut Context<Self>) {
+        if self.chat.library_loading {
+            return;
+        }
+        self.chat.library_loading = true;
+
+        let client = self.client.clone();
+
+        cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move { client.uploads().await }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.chat.library_loading = false;
+                if let Ok(Ok(uploads)) = result {
+                    this.chat.library = uploads;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// 读取一张站内预览图（已在读取或已读到时不重复读取）
+    pub fn ensure_image(&mut self, path: &str, cx: &mut Context<Self>) {
+        if !self.images.claim(path) {
+            return;
+        }
+
+        let client = self.client.clone();
+        let key = path.to_owned();
+        let path = path.to_owned();
+
+        cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move { client.bytes(&key).await }).await;
+            let image = match result {
+                Ok(Ok((bytes, content_type))) => images::decode(bytes, content_type.as_deref()),
+                _ => None,
+            };
+
+            let _ = this.update(cx, |this, cx| {
+                this.images.finish(&path, image);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn image(&self, path: &str) -> Option<Arc<Image>> {
+        match self.images.get(path) {
+            Some(Thumb::Ready(image)) => Some(image),
+            _ => None,
+        }
+    }
+
+    // ---------- 本轮用时与「下一步读取」 ----------
+
+    /// 本轮开始的时间（毫秒时间戳）：第一次看到对话在工作时取最后一条用户消息或事件的时间（不早于 5 分钟前，也不晚于此刻），之后沿用到对话停下
+    pub fn turn_start(&self, session: &Session) -> Option<i64> {
+        let mut starts = self.chat.turn_starts.borrow_mut();
+
+        if session.status != "running" {
+            starts.remove(&session.key);
+            return None;
+        }
+
+        if let Some(start) = starts.get(&session.key) {
+            return Some(*start);
+        }
+
+        let now = now_millis();
+
+        if self.messages.is_empty() {
+            return Some(now);
+        }
+
+        let at = self.messages.iter().rev().find(|message| message.role == "user" || message.role == "event").and_then(|message| crate::chat::time::parse_millis(&message.created_at));
+        let start = at.map_or(now, |at| at.max(now - 5 * 60_000).min(now));
+
+        starts.insert(session.key.clone(), start);
+
+        Some(start)
+    }
+
+    /// 对话仍是发出时的状态与步骤时返回这些消息的序号，变化后为空
+    pub fn read_next(&self) -> Vec<i64> {
+        let Some(session) = self.session.as_ref() else { return Vec::new() };
+
+        self.chat.read_next.get(&session.key).filter(|entry| entry.status == session.status && entry.step == session.step).map(|entry| entry.seqs.clone()).unwrap_or_default()
+    }
+}
+
+fn title_key(sessions: &[Session], _old: &str, new: &str) -> Option<String> {
+    sessions.iter().find(|item| item.title == new).map(|item| item.key.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use core::prelude::v1::test;
+
+    use super::*;
+
+    fn message(seq: i64, text: &str) -> Message {
+        Message { seq, role: "agent".into(), kind: "text".into(), created_at: String::new(), content: serde_json::json!({ "text": text }) }
+    }
+
+    fn session(key: &str, status: &str) -> Session {
+        Session { key: key.into(), title: String::new(), status: status.into(), step: String::new(), pending: false, updated_at: String::new(), rewinds: 0 }
+    }
+
+    fn queued(id: u64) -> Queued {
+        Queued { id, input: MessageInput::default(), draft: Draft::default() }
+    }
+
+    #[test]
+    fn merging_replaces_cards_and_pages_older_messages() {
+        let mut messages = vec![message(3, "c"), message(4, "d")];
+
+        // 更新已有的卡片：不算新消息
+        assert!(!merge_messages(&mut messages, vec![message(4, "d2")]));
+        assert_eq!(messages[1].text(), Some("d2"));
+
+        // 新消息加在后面，向上翻页的消息按序号排在前面
+        assert!(merge_messages(&mut messages, vec![message(5, "e"), message(1, "a"), message(2, "b")]));
+        assert_eq!(messages.iter().map(|message| message.seq).collect::<Vec<_>>(), [1, 2, 3, 4, 5]);
+
+        // 重复读到同一页不会重复
+        assert!(!merge_messages(&mut messages, vec![message(1, "a"), message(2, "b")]));
+        assert_eq!(messages.len(), 5);
+    }
+
+    #[test]
+    fn optimistic_messages_roll_back() {
+        let mut chat = ChatState::default();
+
+        chat.push_local(1, message(9, "x"));
+        chat.push_local(2, message(10, "y"));
+        chat.remove_local(1);
+
+        assert_eq!(chat.local.len(), 1);
+        assert_eq!(chat.local[0].id, 2);
+    }
+
+    #[test]
+    fn queue_sends_only_when_idle_and_stalls_after_failure() {
+        let mut chat = ChatState::default();
+        let sessions = [session("a", "idle"), session("b", "running"), session("c", "idle")];
+
+        chat.queue_push("a", queued(1));
+        chat.queue_push("a", queued(2));
+        chat.queue_push("b", queued(3));
+
+        // 工作中的对话不发，空闲且有排队的发
+        assert_eq!(chat.queues_ready(&sessions), ["a"]);
+
+        // 发出第一条，其余留着
+        assert_eq!(chat.queue_take_first("a").map(|item| item.id), Some(1));
+        assert_eq!(chat.queues["a"].len(), 1);
+
+        // 发送失败：放回队首并停住，队列有新内容后才再发
+        let first = queued(1);
+        chat.queue_requeue("a", first);
+        assert_eq!(chat.queues["a"].iter().map(|item| item.id).collect::<Vec<_>>(), [1, 2]);
+        assert!(chat.queues_ready(&sessions).is_empty());
+        chat.queue_push("a", queued(4));
+        assert_eq!(chat.queues_ready(&sessions), ["a"]);
+
+        // 移除排队的一条
+        assert_eq!(chat.queue_remove("a", 2).map(|item| item.id), Some(2));
+        assert!(chat.queue_remove("a", 99).is_none());
+
+        // 发送中的对话不重复发
+        chat.dispatching.insert("a".into());
+        assert!(chat.queues_ready(&sessions).is_empty());
+    }
+
+    #[test]
+    fn attachments_follow_format_and_size_limits() {
+        assert_eq!(check_attachment("a.png", 1 << 20, 0, 0), Ok(FileKind::Image));
+        assert_eq!(check_attachment("a.MP4", 5 << 20, 0, 0), Ok(FileKind::Video));
+        assert_eq!(check_attachment("a.mp3", 1, 0, 0), Ok(FileKind::Audio));
+        assert_eq!(check_attachment("a.gif", 1, 0, 0), Err(AttachError::Unsupported));
+        assert_eq!(check_attachment("a.png", 21 << 20, 0, 0), Err(AttachError::TooLarge { mb: 20 }));
+        assert_eq!(check_attachment("a.mp4", 31 << 20, 0, 0), Err(AttachError::TooLarge { mb: 30 }));
+        // 合计不超过 40 MB
+        assert_eq!(check_attachment("a.png", 10 << 20, 35 << 20, 0), Err(AttachError::TooLarge { mb: 40 }));
+        // 文本文件合计不超过 1 MB
+        assert_eq!(check_attachment("a.md", 600 << 10, 0, 600 << 10), Err(AttachError::TooLarge { mb: 1 }));
+        assert_eq!(check_attachment("a.txt", 600 << 10, 0, 0), Ok(FileKind::Text));
+    }
+
+    #[test]
+    fn card_contents_round_trip_through_messages() {
+        use shotpoet_core::agent::{MessageContent, PlanContent, PlanItem};
+
+        let plan = PlanContent {
+            key: "p1".into(),
+            status: "pending".into(),
+            total: 24,
+            items: vec![PlanItem { key: "i1".into(), credits: 24, depends_on: vec!["i0".into()], muted: true, ..PlanItem::default() }],
+            ..PlanContent::default()
+        };
+        // 409 带回的计划卡写回消息后再按卡片读出，字段不丢
+        let mut stored = message(1, "");
+        stored.kind = "plan".into();
+        stored.content = serde_json::to_value(&plan).unwrap();
+
+        match stored.card().unwrap() {
+            MessageContent::Plan(read) => assert_eq!((read.key.as_str(), read.total, read.items[0].depends_on.clone(), read.items[0].muted), ("p1", 24, vec!["i0".to_owned()], true)),
+            other => panic!("{other:?}"),
+        }
+    }
+}
