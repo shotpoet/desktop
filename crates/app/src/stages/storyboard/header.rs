@@ -26,7 +26,7 @@ pub fn model_icon(_model: &Model, p: Palette) -> impl IntoElement {
 }
 
 impl StoryboardStage {
-    pub(super) fn action(&self, cx: &mut Context<Self>, f: impl Fn(&mut Self, &mut Context<Self>) + 'static) -> impl Fn(&mut Window, &mut App) + 'static {
+    pub(super) fn action(&self, cx: &Context<Self>, f: impl Fn(&mut Self, &mut Context<Self>) + 'static) -> impl Fn(&mut Window, &mut App) + 'static {
         let this = cx.entity().downgrade();
 
         move |_, cx| {
@@ -36,34 +36,38 @@ impl StoryboardStage {
 
     pub(super) fn render_header(&mut self, episodes: &[Episode], _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = cx.theme();
-        let (project, shots, models, quotes, launching, messages, credits, syncing) = {
-            let store = self.store.read(cx);
-            let Some(board) = store.board.as_ref() else {
-                return div().h(px(52.)).into_any_element();
-            };
-            let credits = board.member_left.map_or(board.credits, |left| left.min(board.credits));
-
-            (board.project.clone(), board.shots.clone(), store.storyboard.models.clone(), store.storyboard.quotes.clone(), store.storyboard.launching.clone(), store.messages.clone(), credits, store.storyboard.syncing)
+        let handle = self.store.clone();
+        let store = handle.read(cx);
+        let Some(board) = store.board.as_ref() else {
+            return div().h(px(52.)).into_any_element();
         };
+        let project = board.project.clone();
+        let shots = &board.shots;
+        let models = &store.storyboard.models;
+        let quotes = store.storyboard.quotes.as_ref();
+        let launching = &store.storyboard.launching;
+        let index = VideoIndex::build(&store.messages);
+        let credits = board.member_left.map_or(board.credits, |left| left.min(board.credits));
+        let syncing = store.storyboard.syncing;
         let scope = if episodes.iter().any(|episode| episode.key == self.scope) { self.scope.clone() } else { "all".to_owned() };
         let auto = is_auto_model(&project.video_model);
         let model = if auto { None } else { models.iter().find(|item| item.id == project.video_model) };
-        let (ratios, resolutions) = segment_options(&models, &project.video_model);
+        let (ratios, resolutions) = segment_options(models, &project.video_model);
 
         // 全部生成：范围内还没有视频版本（或最近一次失败）且能报价的段落；不知道报价时照常发起，由服务端校验
         let in_scope: Vec<&Shot> = shots.iter().filter(|shot| shot.status != "skipped" && if scope == "all" { episodes.iter().any(|episode| episode.key == shot.episode) } else { shot.episode == scope }).collect();
-        let states: Vec<(&Shot, VideoState)> = in_scope.iter().map(|shot| (*shot, video_state(shot, &messages))).collect();
+        let states: Vec<(&Shot, VideoState)> = in_scope.iter().map(|shot| (*shot, video_state(shot, &index))).collect();
         let busy = states.iter().any(|(shot, state)| matches!(state, VideoState::Generating) || launching.contains(&shot.key));
         let pending: Vec<&Shot> = states
             .iter()
             .filter(|(shot, state)| {
-                let quote = quotes.as_ref().and_then(|list| list.get(&shot.key));
+                let quote = quotes.and_then(|list| list.get(&shot.key));
 
                 matches!(state, VideoState::Empty | VideoState::Failed(_)) && (quotes.is_none() || quote.is_some_and(|quote| quote.error.as_deref().is_none_or(str::is_empty)))
             })
             .map(|(shot, _)| *shot)
             .collect();
-        let total: i64 = pending.iter().map(|shot| quotes.as_ref().and_then(|list| list.get(&shot.key)).map_or(0, |quote| quote.credits)).sum();
+        let total: i64 = pending.iter().map(|shot| quotes.and_then(|list| list.get(&shot.key)).map_or(0, |quote| quote.credits)).sum();
         let short = quotes.is_some() && total > credits;
         let disabled = pending.is_empty() || busy || short;
         let keys: Vec<String> = pending.iter().map(|shot| shot.key.clone()).collect();
@@ -160,7 +164,7 @@ impl StoryboardStage {
                     menu_separator(p).into_any_element(),
                 ];
 
-                for item in segment_models(&models) {
+                for item in segment_models(models) {
                     rows.push(
                         MenuRow::new(SharedString::from(format!("model-{}", item.id)), item.name.clone())
                             .leading(model_icon(item, p))
@@ -233,7 +237,7 @@ impl StoryboardStage {
 
         let generate = {
             let label = t_with("agent.storyboard.generateAll", &[("count", pending.len().to_string())]);
-            let button = credit_button("generate-all", label, quotes.as_ref().map(|_| total), true, disabled, p);
+            let button = credit_button("generate-all", label, quotes.map(|_| total), true, disabled, p);
             let button = if disabled {
                 button.on_click(|_, _, _| {})
             } else {
@@ -302,7 +306,7 @@ impl StoryboardStage {
     }
 
     /// 选定项目的视频模型：当前比例或分辨率新模型用不了的，一并换成最接近的可选值
-    fn model_choice(&self, value: String, cx: &mut Context<Self>) -> impl Fn(&mut Window, &mut App) + 'static {
+    fn model_choice(&self, value: String, cx: &Context<Self>) -> impl Fn(&mut Window, &mut App) + 'static {
         self.action(cx, move |this, cx| {
             this.close_menu(cx);
 

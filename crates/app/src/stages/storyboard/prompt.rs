@@ -274,7 +274,7 @@ impl SegmentBlock {
             let store = self.store.read(cx);
             let board = store.board.as_ref()?;
 
-            (board.assets.clone(), store.images.clone(), board.clone())
+            (board.assets.clone(), store.images.clone(), slim_assets(board))
         };
         let editor = if mention.dialog { self.prompt.dialog.clone() } else { self.prompt.editor.clone() };
 
@@ -522,7 +522,7 @@ impl SegmentBlock {
             let store = self.store.read(cx);
             let Some(board) = store.board.as_ref() else { return div().into_any_element() };
 
-            (board.assets.clone(), store.images.clone(), board.clone())
+            (board.assets.clone(), store.images.clone(), slim_assets(board))
         };
 
         self.sync_prompt(shot, &assets, window, cx);
@@ -600,7 +600,7 @@ impl SegmentBlock {
             let store = self.store.read(cx);
             let board = store.board.as_ref()?;
 
-            (board.assets.clone(), store.images.clone(), board.clone())
+            (board.assets.clone(), store.images.clone(), slim_assets(board))
         };
         let chip = Self::asset_chip(&assets, &images, &board, p);
         let size = window.viewport_size();

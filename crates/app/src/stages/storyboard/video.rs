@@ -47,18 +47,28 @@ impl SegmentBlock {
 
     pub(super) fn render_video(&mut self, shot: &Shot, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = cx.theme();
-        let (board, messages, models, quotes, launching, uploading, images) = {
+        let (board, index, models, quote, quotes_known, launching, uploading, images) = {
             let store = self.store.read(cx);
-            let Some(board) = store.board.as_ref() else { return div().into_any_element() };
+            let Some(full) = store.board.as_ref() else { return div().into_any_element() };
+            let model_id = shot_model(full, shot);
 
-            (board.clone(), store.messages.clone(), store.storyboard.models.clone(), store.storyboard.quotes.clone(), store.storyboard.launching.clone(), store.storyboard.uploading.contains(&shot.key), store.images.clone())
+            (
+                slim(full, shot),
+                VideoIndex::build(&store.messages),
+                slim_models(&store.storyboard.models, &model_id),
+                store.storyboard.quotes.as_ref().and_then(|list| list.get(&shot.key)).cloned(),
+                store.storyboard.quotes.is_some(),
+                store.storyboard.launching.contains(&shot.key),
+                store.storyboard.uploading.contains(&shot.key),
+                store.images.clone(),
+            )
         };
         let project: &ProjectDetail = &board.project;
         let credits = board.member_left.map_or(board.credits, |left| left.min(board.credits));
         let ratio = episode_ratio(&board, &shot.episode);
         let resolution = shot_resolution(&board, shot);
         let model_id = shot_model(&board, shot);
-        let state = video_state(shot, &messages);
+        let state = video_state(shot, &index);
         let videos = shot_videos(shot);
         let adopted = videos.iter().rev().find(|media| media.adopted && media.status == "ready").copied();
         let adopted_view = adopted.and_then(|media| media_view(&board, media));
@@ -71,9 +81,8 @@ impl SegmentBlock {
             _ => None,
         });
         let view = state_media.as_ref().and_then(|media| media_view(&board, media));
-        let quote: Option<SegmentQuote> = quotes.as_ref().and_then(|list| list.get(&shot.key)).cloned();
         let silent_model = quote.as_ref().is_some_and(|quote| quote.error.as_deref().is_none_or(str::is_empty) && !quote.sound);
-        let generating = matches!(state, VideoState::Generating) || launching.contains(&shot.key);
+        let generating = matches!(state, VideoState::Generating) || launching;
         let sound = state_media.as_ref().and_then(|media| media_sound(&board, media));
         let silent = view.is_some() && (sound == Some(false) || (sound.is_none() && view.as_ref().is_some_and(|view| view.video && self.audio.get(&view.src) == Some(&false))));
 
@@ -485,7 +494,7 @@ impl SegmentBlock {
         } else {
             t("agent.storyboard.regenerate")
         };
-        let disabled = generating || shot.status == "skipped" || reason.is_some() || (quotes.is_some() && quote.is_none());
+        let disabled = generating || shot.status == "skipped" || reason.is_some() || (quotes_known && quote.is_none());
         let credits_shown = quote.as_ref().filter(|quote| quote.error.as_deref().is_none_or(str::is_empty)).map(|quote| quote.credits);
         let generate_button = {
             let button = credit_button("segment-generate", label, credits_shown, false, disabled, p);
@@ -527,7 +536,7 @@ impl SegmentBlock {
     }
 
     /// 段落选的视频模型：Auto 或具体模型；新模型用不了当前分辨率时一并换成最接近的可选值
-    fn shot_model_choice(&self, value: String, resolution: String, cx: &mut Context<Self>) -> impl Fn(&mut Window, &mut App) + 'static {
+    fn shot_model_choice(&self, value: String, resolution: String, cx: &Context<Self>) -> impl Fn(&mut Window, &mut App) + 'static {
         let key = self.key.clone();
 
         self.action(cx, move |this, cx| {

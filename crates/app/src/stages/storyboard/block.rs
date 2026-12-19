@@ -101,7 +101,7 @@ impl SegmentBlock {
         }
     }
 
-    pub(super) fn action(&self, cx: &mut Context<Self>, f: impl Fn(&mut Self, &mut Context<Self>) + 'static) -> impl Fn(&mut Window, &mut App) + 'static {
+    pub(super) fn action(&self, cx: &Context<Self>, f: impl Fn(&mut Self, &mut Context<Self>) + 'static) -> impl Fn(&mut Window, &mut App) + 'static {
         let this = cx.entity().downgrade();
 
         move |_, cx| {

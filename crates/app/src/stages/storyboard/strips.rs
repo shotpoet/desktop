@@ -180,25 +180,38 @@ impl StoryboardStage {
             _ => shots.iter().collect(),
         };
         let dragging = self.drag.as_ref().filter(|(kind, _, _)| *kind == DragKind::Segment).map(|(_, key, _)| key.clone());
-        let (board, messages, launching, images) = {
-            let store = self.store.read(cx);
-
-            (store.board.clone(), store.messages.clone(), store.storyboard.launching.clone(), store.images.clone())
-        };
+        let handle = self.store.clone();
+        let store = handle.read(cx);
+        let board = store.board.as_ref();
+        let index = VideoIndex::build(&store.messages);
+        let launching = &store.storyboard.launching;
+        let images = store.images.clone();
         let mut row: Vec<AnyElement> = Vec::new();
         let episode = current.to_owned();
 
-        for (position, shot) in order.iter().enumerate() {
+        // 只渲染可见范围前后的格子，其余用等宽的占位撑开
+        let pitch_px = SEG_W + GAP;
+        let total_items = order.len();
+        let viewport = f32::from(self.seg_scroll.bounds().size.width).max(640.);
+        let scrolled = (-f32::from(self.seg_scroll.offset().x)).max(0.);
+        let first = ((scrolled / pitch_px).floor() as usize).saturating_sub(6);
+        let end = (((scrolled + viewport) / pitch_px).ceil() as usize + 6).min(total_items);
+
+        if first > 0 {
+            row.push(div().w(px(first as f32 * pitch_px - GAP)).h(px(112.)).flex_none().into_any_element());
+        }
+
+        for (position, shot) in order.iter().enumerate().skip(first).take(end.saturating_sub(first)) {
             let key = shot.key.clone();
             let selected = shot.key == picked;
             let is_dragging = dragging.as_deref() == Some(shot.key.as_str());
-            let state = video_state(shot, &messages);
+            let state = video_state(shot, &index);
             let generating = matches!(state, VideoState::Generating) || launching.contains(&shot.key);
             let media = match &state {
                 VideoState::Video(media) | VideoState::Candidate(media) if !generating => Some(media.clone()),
                 _ => None,
             };
-            let view = media.as_ref().and_then(|media| board.as_ref().and_then(|board| media_view(board, media)));
+            let view = media.as_ref().and_then(|media| board.and_then(|board| media_view(board, media)));
             let poster = view.as_ref().and_then(|view| view.poster.clone());
             let image = poster.as_deref().and_then(|path| images.get(path)).and_then(|thumb| match thumb {
                 Thumb::Ready(image) => Some(ImageSource::Image(image)),
@@ -287,6 +300,10 @@ impl StoryboardStage {
 
             let _ = label;
             row.push(cell.into_any_element());
+        }
+
+        if end < total_items {
+            row.push(div().w(px((total_items - end) as f32 * pitch_px)).h(px(112.)).flex_none().into_any_element());
         }
 
         let count = order.len();

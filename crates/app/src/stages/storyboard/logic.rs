@@ -233,41 +233,50 @@ fn parsed_plan(message: &Message) -> Option<PlanContent> {
     }
 }
 
-/// 最近一次执行过且含这个镜头视频项的计划里的那一项
-fn latest_video_item(messages: &[Message], shot: &str) -> Option<(PlanContent, PlanItem)> {
-    for message in messages.iter().rev() {
-        if message.kind != "plan" {
-            continue;
+/// 各镜头最近一次执行过（执行中、已结束或中途停止）的计划里的视频项：只遍历一遍消息，值为计划状态与那一项
+#[derive(Default)]
+pub struct VideoIndex(std::collections::HashMap<String, (String, PlanItem)>);
+
+impl VideoIndex {
+    pub fn build(messages: &[Message]) -> Self {
+        let mut map = std::collections::HashMap::new();
+
+        for message in messages.iter().rev().filter(|message| message.kind == "plan") {
+            let Some(plan) = parsed_plan(message) else { continue };
+
+            if plan.status == "pending" || plan.status == "declined" {
+                continue;
+            }
+
+            for item in plan.items.into_iter().filter(|item| item.kind == "video") {
+                if let Some(shot) = item.target.shot.clone() {
+                    map.entry(shot).or_insert_with(|| (plan.status.clone(), item));
+                }
+            }
         }
 
-        let Some(plan) = parsed_plan(message) else { continue };
-
-        if plan.status == "pending" || plan.status == "declined" {
-            continue;
-        }
-
-        if let Some(item) = plan.items.iter().find(|entry| entry.target.shot.as_deref() == Some(shot) && entry.kind == "video").cloned() {
-            return Some((plan, item));
-        }
+        Self(map)
     }
 
-    None
+    fn get(&self, shot: &str) -> Option<&(String, PlanItem)> {
+        self.0.get(shot)
+    }
 }
 
 /// 视频块的状态：执行中的计划里有这个镜头的视频项（等待或生成中）或最近一条视频媒体在生成时为生成中；其次最近一条视频失败为失败；
 /// 有采用的视频为 `Video`；没有采用的视频时最近一条完成但未采用的为 `Candidate`；没有视频媒体时最近一次计划里该项失败为失败；都没有为 `Empty`
-pub fn video_state(shot: &Shot, messages: &[Message]) -> VideoState {
+pub fn video_state(shot: &Shot, index: &VideoIndex) -> VideoState {
     let videos = shot_videos(shot);
     let latest = videos.last().copied();
-    let found = latest_video_item(messages, &shot.key);
-    let live = found.as_ref().is_some_and(|(plan, item)| plan.status == "running" && ["pending", "waiting", "running"].contains(&item.status.as_str()));
+    let found = index.get(&shot.key);
+    let live = found.is_some_and(|(plan, item)| plan == "running" && ["pending", "waiting", "running"].contains(&item.status.as_str()));
 
     if live || latest.is_some_and(|media| media.status == "pending") {
         return VideoState::Generating;
     }
 
     if let Some(media) = latest.filter(|media| media.status == "failed") {
-        let error = media.error.clone().filter(|text| !text.is_empty()).or_else(|| found.as_ref().filter(|(_, item)| item.status == "failed").and_then(|(_, item)| item.error.clone())).unwrap_or_default();
+        let error = media.error.clone().filter(|text| !text.is_empty()).or_else(|| found.filter(|(_, item)| item.status == "failed").and_then(|(_, item)| item.error.clone())).unwrap_or_default();
 
         return VideoState::Failed(error);
     }
@@ -281,10 +290,32 @@ pub fn video_state(shot: &Shot, messages: &[Message]) -> VideoState {
     }
 
     if let Some((_, item)) = found.filter(|(_, item)| item.status == "failed") {
-        return VideoState::Failed(item.error.unwrap_or_default());
+        return VideoState::Failed(item.error.clone().unwrap_or_default());
     }
 
     VideoState::Empty
+}
+
+/// 只带这个段落用到的数据的工作台副本：项目、集与它的媒体指向的生成和上传文件，渲染时代替整份工作台的克隆
+pub fn slim(board: &Workspace, shot: &Shot) -> Workspace {
+    let generations = board.generations.iter().filter(|item| shot.media.iter().any(|media| media.generation.as_deref() == Some(item.key.as_str()))).cloned().collect();
+    let uploads = board.uploads.iter().filter(|item| shot.media.iter().any(|media| media.upload.as_deref() == Some(item.output.id.as_str()))).cloned().collect();
+
+    Workspace { project: board.project.clone(), episodes: board.episodes.clone(), credits: board.credits, member_left: board.member_left, generations, uploads, ..Default::default() }
+}
+
+/// 只带资产与它们的版本指向的生成和上传文件的工作台副本，取资产缩略图用
+pub fn slim_assets(board: &Workspace) -> Workspace {
+    let used = |key: &str, upload: bool| board.assets.iter().flat_map(|asset| asset.versions.iter()).any(|version| if upload { version.upload.as_deref() == Some(key) } else { version.generation.as_deref() == Some(key) });
+    let generations = board.generations.iter().filter(|item| used(&item.key, false)).cloned().collect();
+    let uploads = board.uploads.iter().filter(|item| used(&item.output.id, true)).cloned().collect();
+
+    Workspace { assets: board.assets.clone(), generations, uploads, ..Default::default() }
+}
+
+/// 段落选模型用到的模型：能以多张参考图生成的视频模型，加上给出标识的那一个
+pub fn slim_models(models: &[Model], extra: &str) -> Vec<Model> {
+    models.iter().filter(|model| (model.kind == Kind::Video && model.capabilities_by_input.contains_key(&InputMode::Reference)) || model.id == extra).cloned().collect()
 }
 
 /// 镜头媒体的显示信息：`src` 是视频或图片的地址（站内路径或本机路径），`poster` 是视频的封面，`local` 为原文件在本机

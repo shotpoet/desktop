@@ -5,6 +5,7 @@ import copy
 import re
 
 PROJECT = 'sb1'
+BIG = 'sb200'
 SESSION = 'sbs'
 CREATED = '2026-12-18T00:00:00Z'
 
@@ -82,12 +83,25 @@ MODELS = [
 ]
 
 
-def workspace(state):
-    if 'sb' not in state:
-        state['sb'] = seed()
-        state['sb_counter'] = 100
+def big_seed():
+    ws = seed()
+    ws['project'].update({'key': BIG, 'name': '二百个段落', 'storyboardStale': False})
+    ws['episodes'] = [{'key': 'e1', 'number': 1, 'title': '长集', 'synopsis': ''}]
+    ws['shots'] = []
+    for index in range(200):
+        medias = [media('m%d' % index, 1, 'gv1', adopted=True)] if index % 3 == 0 else []
+        ws['shots'].append(shot('s%d' % (index + 1), 'e1', index + 1, '段落 %d' % (index + 1), 4, '第 %d 个段落的提示词，@[a1] 在 @[a2]。' % (index + 1), ['a1'], medias=medias))
+    return ws
 
-    return state['sb']
+
+def workspace(state, project=PROJECT):
+    key = 'sb' if project == PROJECT else 'sb_big'
+
+    if key not in state:
+        state[key] = seed() if project == PROJECT else big_seed()
+        state['sb_counter'] = 1000
+
+    return state[key]
 
 
 def bump(ws):
@@ -132,7 +146,7 @@ def handle(method, path, query, body, state):
         return 200, MODELS
 
     if path == '/api/agent/projects' and method == 'GET':
-        return 200, [{'key': 'p1', 'name': '夜景短片', 'ratio': '16:9', 'resolution': '1080p', 'assets': 4, 'updatedAt': ''}, {'key': PROJECT, 'name': '故事板验证', 'ratio': '16:9', 'resolution': '1080p', 'assets': 3, 'updatedAt': CREATED}]
+        return 200, [{'key': 'p1', 'name': '夜景短片', 'ratio': '16:9', 'resolution': '1080p', 'assets': 4, 'updatedAt': ''}, {'key': PROJECT, 'name': '故事板验证', 'ratio': '16:9', 'resolution': '1080p', 'assets': 3, 'updatedAt': CREATED}, {'key': BIG, 'name': '二百个段落', 'ratio': '16:9', 'resolution': '1080p', 'assets': 3, 'updatedAt': CREATED}]
 
     if path == f'/api/agent/sessions/{SESSION}/messages':
         if method == 'GET':
@@ -143,26 +157,28 @@ def handle(method, path, query, body, state):
         state.setdefault('sb_sent', []).append(body)
         return 201, message
 
-    if not (path.startswith(f'/api/agent/projects/{PROJECT}') or path.startswith('/api/agent/shots/') or path.startswith('/api/agent/episodes/')):
+    project = BIG if path.startswith(f'/api/agent/projects/{BIG}') else PROJECT
+
+    if not (path.startswith(f'/api/agent/projects/{project}') or path.startswith('/api/agent/shots/') or path.startswith('/api/agent/episodes/')):
         return None
 
-    ws = workspace(state)
+    ws = workspace(state, project)
 
-    if path == f'/api/agent/projects/{PROJECT}' and method == 'GET':
+    if path == f'/api/agent/projects/{project}' and method == 'GET':
         return 200, view(ws)
 
-    if path == f'/api/agent/projects/{PROJECT}/version':
+    if path == f'/api/agent/projects/{project}/version':
         return 200, {'version': ws['version'], 'credits': ws['credits']}
 
-    if path == f'/api/agent/projects/{PROJECT}' and method == 'PATCH':
+    if path == f'/api/agent/projects/{project}' and method == 'PATCH':
         ws['project'].update({k: v for k, v in body.items() if k in ('videoModel', 'ratio', 'resolution', 'segmentLocked', 'name')})
         bump(ws)
-        return 200, {'key': PROJECT, 'name': ws['project']['name']}
+        return 200, {'key': project, 'name': ws['project']['name']}
 
-    if path == f'/api/agent/projects/{PROJECT}/segments/quote':
+    if path == f'/api/agent/projects/{project}/segments/quote':
         return 200, [quote(ws, s) for s in ws['shots'] if s['status'] != 'skipped']
 
-    if path == f'/api/agent/projects/{PROJECT}/segments/generate' and method == 'POST':
+    if path == f'/api/agent/projects/{project}/segments/generate' and method == 'POST':
         state.setdefault('sb_generated', []).append(body)
         for key in body.get('shots', []):
             for s in ws['shots']:
@@ -172,10 +188,10 @@ def handle(method, path, query, body, state):
         bump(ws)
         return 200, {'session': SESSION}
 
-    if path == f'/api/agent/projects/{PROJECT}/canvas' and method == 'POST':
+    if path == f'/api/agent/projects/{project}/canvas' and method == 'POST':
         return 200, {'project': {'key': 'cv1', 'slug': 'cv1', 'name': '画布', 'board': 'b1'}, 'nodes': body.get('shots', []), 'created': len(body.get('shots', []))}
 
-    if path == f'/api/agent/projects/{PROJECT}/episodes/insert' and method == 'POST':
+    if path == f'/api/agent/projects/{project}/episodes/insert' and method == 'POST':
         state['sb_counter'] += 1
         episode = {'key': 'e%d' % state['sb_counter'], 'number': body['index'] + 1, 'title': body.get('title', ''), 'synopsis': ''}
         ws['episodes'].insert(body['index'], episode)
@@ -183,7 +199,7 @@ def handle(method, path, query, body, state):
         bump(ws)
         return 200, episode
 
-    if path == f'/api/agent/projects/{PROJECT}/episodes/order' and method == 'PUT':
+    if path == f'/api/agent/projects/{project}/episodes/order' and method == 'PUT':
         order = body['keys']
         ws['episodes'].sort(key=lambda e: order.index(e['key']))
         renumber(ws['episodes'])

@@ -547,7 +547,7 @@ impl Render for StoryboardStage {
             }
         }
 
-        let (episodes, all_shots, loaded) = {
+        let (episodes, current, shots, loaded) = {
             let store = self.store.read(cx);
 
             match store.board.as_ref() {
@@ -555,19 +555,20 @@ impl Render for StoryboardStage {
                     let mut episodes = board.episodes.clone();
                     episodes.sort_by_key(|episode| episode.number);
 
-                    (episodes, board.shots.clone(), true)
+                    let current = self.current_episode(&episodes);
+                    let mut shots: Vec<shotpoet_core::agent::Shot> = board.shots.iter().filter(|shot| shot.episode == current).cloned().collect();
+
+                    shots.sort_by_key(|shot| shot.number);
+
+                    (episodes, current, shots, true)
                 }
-                None => (Vec::new(), Vec::new(), false),
+                None => (Vec::new(), String::new(), Vec::new(), false),
             }
         };
-        let current = self.current_episode(&episodes);
-        let mut shots: Vec<shotpoet_core::agent::Shot> = all_shots.iter().filter(|shot| shot.episode == current).cloned().collect();
-
-        shots.sort_by_key(|shot| shot.number);
 
         // 新插入的段落挂上之后直接滚到它
         if let Some(key) = self.pending_jump.clone() {
-            if self.blocks.contains_key(&key) && shots.iter().any(|shot| shot.key == key) {
+            if shots.iter().any(|shot| shot.key == key) {
                 self.pending_jump = None;
                 let smooth = self.flash.as_ref().is_some_and(|(flash, _)| *flash == key);
 
@@ -581,12 +582,32 @@ impl Render for StoryboardStage {
         let picked = self.picks.get(&current).filter(|key| shots.iter().any(|shot| &shot.key == *key)).cloned().or_else(|| shots.first().map(|shot| shot.key.clone())).unwrap_or_default();
 
         // 各段落的详情块：已删除的段落的块随之丢弃
-        self.blocks.retain(|key, _| all_shots.iter().any(|shot| &shot.key == key));
+        {
+            let store = self.store.read(cx);
+            let board = store.board.as_ref();
+
+            self.blocks.retain(|key, _| board.is_some_and(|board| board.shots.iter().any(|shot| &shot.key == key)));
+        }
 
         let wide = f32::from(self.body.size().width) - 32. >= 760.;
         let host = cx.entity().downgrade();
+        // 段落块的高度固定（块头 36、面板 404、间距 4），只给可见范围及其前后各一屏的段落建块，其余用等高的占位
+        let block_height = if wide { 36. + 404. + 4. } else { 36. + 404. + 4. + 404. + 4. } + 16.;
+        let head = 16. + 64. + Self::STRIP_HEIGHT;
+        let scrolled = (-f32::from(self.scroll.offset().y)).max(0.);
+        let viewport = f32::from(self.scroll.bounds().size.height).max(700.);
+        let first = ((scrolled - head) / block_height).floor().max(0.) as usize;
+        let first = first.saturating_sub(1);
+        let last = (((scrolled + viewport - head) / block_height).ceil().max(0.) as usize + 1).min(shots.len());
+        let jump_to = self.pending_jump.clone();
 
-        for shot in &shots {
+        for (position, shot) in shots.iter().enumerate() {
+            let wanted = (position >= first && position < last) || jump_to.as_deref() == Some(shot.key.as_str());
+
+            if !wanted {
+                continue;
+            }
+
             let focus = self.focus.as_deref() == Some(shot.key.as_str());
             let block = self.blocks.entry(shot.key.clone()).or_insert_with(|| {
                 let key = shot.key.clone();
@@ -601,7 +622,7 @@ impl Render for StoryboardStage {
             block.update(cx, |block, cx| block.set_layout(wide, focus, flash, window, cx));
         }
 
-        if self.focus.is_some() {
+        if self.focus.as_ref().is_some_and(|key| self.blocks.contains_key(key)) {
             self.focus = None;
         }
 
@@ -631,7 +652,14 @@ impl Render for StoryboardStage {
         } else if episodes.is_empty() {
             self.render_empty(cx)
         } else {
-            let blocks: Vec<AnyElement> = shots.iter().map(|shot| self.blocks[&shot.key].clone().into_any_element()).collect();
+            let blocks: Vec<AnyElement> = shots
+                .iter()
+                .enumerate()
+                .map(|(position, shot)| match self.blocks.get(&shot.key).filter(|_| (position >= first && position < last) || jump_to.as_deref() == Some(shot.key.as_str())) {
+                    Some(block) => block.clone().into_any_element(),
+                    None => div().h(px(block_height - 16.)).into_any_element(),
+                })
+                .collect();
 
             div()
                 .relative()
