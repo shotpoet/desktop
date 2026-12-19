@@ -1,0 +1,267 @@
+//! 素材栏的效果页（转场与滤镜）与文字页（文字预设与字幕）
+
+use gpui_kit::base::StyledExt as _;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use shotpoet_editor::{TRANSITION_KINDS, TransitionPlace, edge_transition_kinds, text_presets};
+
+use super::timeline::{transition_label, transition_value};
+use super::widgets::{segmented, switch};
+use super::EditingStage;
+use crate::i18n::t;
+use crate::theme::{Palette, Typography};
+use crate::ui::icon;
+
+/// 滤镜预设
+pub const FILTER_PRESETS: [&str; 8] = ["vivid", "warm", "cool", "mono", "noir", "vintage", "film", "fade"];
+
+fn chip(id: impl Into<ElementId>, label: String, p: Palette) -> Stateful<Div> {
+    div().id(id).h(px(36.)).flex().items_center().justify_center().px_2().rounded(px(12.)).bg(p.surface_hover).t_caption().text_color(p.primary).cursor_pointer().hover(move |style| style.bg(p.surface_pressed)).child(label)
+}
+
+fn heading(label: String, p: Palette) -> Div {
+    div().px_1().t_caption_strong().text_color(p.secondary).child(label)
+}
+
+impl EditingStage {
+    /// 效果页：转场（先选位置：片头、接缝或片尾，再点无或各种转场；接缝可打开「应用到全部接缝」）与滤镜
+    pub(super) fn effects_tab(&mut self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let place = self.place;
+        let all = self.all_joins;
+        let kinds = if place == TransitionPlace::Join { TRANSITION_KINDS.to_vec() } else { edge_transition_kinds() };
+        let places = [TransitionPlace::Intro, TransitionPlace::Join, TransitionPlace::Outro];
+        let options: Vec<(String, bool)> = places
+            .iter()
+            .map(|value| {
+                let key = match value {
+                    TransitionPlace::Intro => "agent.editing.places.intro",
+                    TransitionPlace::Join => "agent.editing.places.join",
+                    TransitionPlace::Outro => "agent.editing.places.outro",
+                };
+
+                (t(key), *value == place)
+            })
+            .collect();
+
+        let mut chips: Vec<AnyElement> = vec![chip("transition-none", t("agent.editing.transitions.none"), p)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let all = this.all_joins;
+                let place = this.place;
+                this.store.update(cx, |store, cx| store.apply_transition(None, place, all, cx));
+            }))
+            .into_any_element()];
+
+        for kind in kinds {
+            chips.push(
+                chip(SharedString::from(format!("transition-{}", transition_value(kind))), transition_label(kind), p)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let all = this.all_joins;
+                        let place = this.place;
+                        this.store.update(cx, |store, cx| store.apply_transition(Some(kind), place, all, cx));
+                    }))
+                    .into_any_element(),
+            );
+        }
+
+        let mut filters: Vec<AnyElement> = vec![chip("filter-none", t("agent.editing.filters.none"), p).on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |store, cx| store.apply_filter(None, cx)))).into_any_element()];
+
+        for preset in FILTER_PRESETS {
+            filters.push(chip(SharedString::from(format!("filter-{preset}")), t(&format!("agent.editing.filters.{preset}")), p).on_click(cx.listener(move |this, _, _, cx| this.store.update(cx, |store, cx| store.apply_filter(Some(preset), cx)))).into_any_element());
+        }
+
+        div()
+            .v_flex()
+            .gap_4()
+            .child(
+                div()
+                    .v_flex()
+                    .gap_2()
+                    .child(heading(t("agent.editing.transition"), p))
+                    .child(segmented(
+                        "transition-place",
+                        options,
+                        p,
+                        move |index, this, _, cx| {
+                            this.place = places[index];
+                            cx.notify();
+                        },
+                        cx,
+                    ))
+                    .child(div().grid().grid_cols(2).gap(px(6.)).children(chips))
+                    .when(place == TransitionPlace::Join, |column| {
+                        column.child(
+                            div()
+                                .id("all-joins")
+                                .h_flex()
+                                .h(px(32.))
+                                .px_1()
+                                .items_center()
+                                .justify_between()
+                                .t_caption()
+                                .text_color(p.primary)
+                                .cursor_pointer()
+                                .child(t("agent.editing.applyAllJoins"))
+                                .child(switch("all-joins-switch", all, p))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.all_joins = !this.all_joins;
+                                    cx.notify();
+                                })),
+                        )
+                    }),
+            )
+            .child(div().v_flex().gap_2().child(heading(t("agent.editing.filter"), p)).child(div().grid().grid_cols(2).gap(px(6.)).children(filters)))
+            .into_any_element()
+    }
+
+    /// 文字页：上方为文字样式预设，点击放到播放头处；下方为字幕
+    pub(super) fn text_tab(&mut self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let store = self.store.read(cx);
+        let transcribing = store.editing.transcribing;
+        let quote = store.editing.quote.clone();
+        let (timeline, layout) = self.snapshot(cx);
+        let has_subtitles = timeline.tracks.iter().any(|track| track.subtitles.unwrap_or(false) && !track.items.is_empty());
+        let scope = self.store.read(cx).editing_scope();
+        let can_transcribe = quote.as_ref().is_some_and(|quote| quote.available) && layout.duration > 0.0;
+        let price = quote.map_or(0, |quote| quote.credits_per_minute);
+
+        let presets = text_presets().into_iter().map(|preset| {
+            let key = preset.key;
+            let style = preset.style.clone();
+            let size = (style.size * 360.0).round() as f32;
+            let color = parse_color(&style.color);
+            let background = style.background.as_deref().map(parse_color);
+
+            div()
+                .id(SharedString::from(format!("preset-{}", key.as_str())))
+                .h(px(48.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .overflow_hidden()
+                .px_3()
+                .rounded(px(12.))
+                .bg(p.overlay_image)
+                .cursor_pointer()
+                .hover(|style| style.opacity(0.85))
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(size))
+                        .line_height(px(size * 1.2))
+                        .font_weight(if style.weight >= 600 { FontWeight::BOLD } else { FontWeight::NORMAL })
+                        .text_color(color)
+                        .when_some(background, |label, background| label.bg(background).rounded(px(6.)).px(px(6.)))
+                        .child(t(&format!("agent.editing.preset.{}", key.as_str()))),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.focus_text = true;
+                    this.text_for = None;
+                    this.store.update(cx, |store, cx| store.add_text(key, cx));
+                }))
+        });
+
+        let action = |id: &'static str, name: &'static str, label: String, trail: Option<String>, enabled: bool, busy: bool| {
+            div()
+                .id(id)
+                .h_flex()
+                .h(px(36.))
+                .flex_none()
+                .gap_2()
+                .px_2()
+                .items_center()
+                .rounded(px(12.))
+                .t_caption()
+                .text_color(if enabled || busy { p.primary } else { p.disabled })
+                .when(enabled, |row| row.cursor_pointer().hover(move |style| style.bg(p.surface_hover)))
+                .child(div().size(px(24.)).flex_none().flex().items_center().justify_center().rounded(px(8.)).bg(p.surface_hover).child(icon(name, 16, p.secondary)))
+                .child(div().flex_1().min_w_0().truncate().child(label))
+                .children(trail.map(|trail| div().flex_none().text_color(p.tertiary).child(trail)))
+        };
+
+        div()
+            .v_flex()
+            .gap_4()
+            .child(div().v_flex().gap_2().children(presets))
+            .child(
+                div()
+                    .v_flex()
+                    .gap_1()
+                    .child(div().px_2().pb_1().t_caption_strong().text_color(p.secondary).child(t("agent.editing.subtitles")))
+                    .when(!scope.is_empty(), |column| {
+                        column.child(action("sub-dialogue", "text", t("agent.editing.fromDialogue"), None, true, false).on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |store, cx| store.subtitles_from_dialogue(cx)))))
+                    })
+                    .when(can_transcribe || transcribing, |column| {
+                        column.child(
+                            action("sub-transcribe", "voice", if transcribing { t("agent.editing.transcribing") } else { t("agent.editing.transcribe") }, (!transcribing).then(|| crate::i18n::t_with("agent.editing.perMinute", &[("credits", price.to_string())])), !transcribing, transcribing)
+                                .when(!transcribing, |row| {
+                                    row.on_click(cx.listener(|this, _, _, cx| {
+                                        let duration = this.snapshot(cx).1.duration;
+
+                                        if !shotpoet_editor::can_transcribe(duration) {
+                                            this.store.update(cx, |store, cx| store.notify_editing(t("agent.editing.transcribeLength"), false, cx));
+                                            return;
+                                        }
+
+                                        this.dialog = Some(super::Dialog::Transcribe);
+                                        cx.notify();
+                                    }))
+                                }),
+                        )
+                    })
+                    .child(action("sub-import", "upload", t("agent.editing.importSrt"), None, true, false).on_click(cx.listener(|this, _, _, cx| this.import_srt(cx))))
+                    .child(action("sub-export", "download", t("agent.editing.exportSrt"), None, has_subtitles, false).when(has_subtitles, |row| row.on_click(cx.listener(|this, _, _, cx| this.export_srt(cx))))),
+            )
+            .into_any_element()
+    }
+
+    fn import_srt(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
+
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            let text = std::fs::read(&path).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).unwrap_or_default();
+
+            let _ = this.update(cx, |this, cx| this.store.update(cx, |store, cx| store.import_srt(&text, cx)));
+        })
+        .detach();
+    }
+
+    fn export_srt(&mut self, cx: &mut Context<Self>) {
+        let (timeline, layout) = self.snapshot(cx);
+        let cues = shotpoet_editor::timeline_cues(&timeline, &layout);
+
+        if cues.is_empty() {
+            return;
+        }
+
+        let name = self.store.read(cx).current_edit().map(|edit| edit.name).filter(|name| !name.is_empty()).unwrap_or_else(|| "subtitles".to_owned());
+        let directory = dirs_download();
+        let picked = cx.prompt_for_new_path(&directory, Some(&format!("{name}.srt")));
+        let text = shotpoet_editor::format_srt(&cues);
+
+        cx.spawn(async move |_, _| {
+            let Ok(Ok(Some(path))) = picked.await else { return };
+
+            let _ = std::fs::write(path, text);
+        })
+        .detach();
+    }
+}
+
+fn dirs_download() -> std::path::PathBuf {
+    directories::UserDirs::new().and_then(|dirs| dirs.download_dir().map(std::path::Path::to_path_buf)).unwrap_or_else(|| std::path::PathBuf::from("."))
+}
+
+/// `#rrggbb` 颜色
+pub fn parse_color(value: &str) -> Rgba {
+    let hex = value.trim_start_matches('#');
+    let parsed = u32::from_str_radix(hex, 16).unwrap_or(0xffffff);
+
+    if hex.len() == 6 {
+        rgb(parsed)
+    } else {
+        rgb(0xffffff)
+    }
+}

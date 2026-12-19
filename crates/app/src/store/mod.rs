@@ -18,7 +18,7 @@ mod account;
 pub use account::{AccountState, Load, message};
 pub mod assets;
 pub mod chat;
-mod editing;
+pub mod editing;
 mod export;
 pub mod script;
 pub mod start;
@@ -55,6 +55,7 @@ pub struct AppStore {
     pub assets: assets::AssetsState,
     pub storyboard: storyboard::StoryboardState,
     pub chat: chat::ChatState,
+    pub editing: editing::EditingState,
 }
 
 /// 存储向视图发出的事件
@@ -105,6 +106,7 @@ impl AppStore {
             assets: Default::default(),
             storyboard: Default::default(),
             chat: chat::ChatState::default(),
+            editing: editing::EditingState::default(),
         };
 
         this.load_projects(cx);
@@ -247,6 +249,7 @@ impl AppStore {
         self.project = Some(key.to_owned());
         self.sessions.clear();
         self.board = None;
+        self.editing = editing::EditingState::default();
         self.session = None;
         self.messages.clear();
         cx.notify();
@@ -267,6 +270,8 @@ impl AppStore {
                         this.board = Some(board);
                         this.rebuild_sources();
                         this.prefetch(cx);
+                        this.prefetch_clip_images(cx);
+                        this.load_quote(cx);
                         let first = sessions.first().map(|session| session.key.clone());
                         this.sessions = sessions;
                         match first {
@@ -360,7 +365,9 @@ impl AppStore {
 
                 if let Ok(Ok(Some(board))) = result {
                     this.board = Some(board);
+                    this.restore_held_edits();
                     this.rebuild_sources();
+                    this.prefetch_clip_images(cx);
                     this.prefetch(cx);
                     cx.notify();
                 }

@@ -42,3 +42,5 @@ shotpoet-player = { path = '../player' }
 image = { version = '0.25', default-features = false }
 regex = '1'
 serde = { version = '1', features = ['derive'] }
+smallvec = '1'
+rand = '0.9'

@@ -1,4 +1,1377 @@
-//! 存储的「editing」部分：本区域的状态与云端动作，写成 `impl AppStore` 的方法
+//! 存储的「editing」部分：剪辑方案的编辑状态、撤销重做、防抖保存与冲突处理，以及时间线上的各项编辑动作。
+//!
+//! 与预览的约定：播放头 `editing.playhead`（秒）与播放状态 `editing.playing` 由本区域的操作（定位、播放暂停）写入，
+//! 预览播放时由预览一侧推进 `playhead`；当前方案的时间线、布局与选中的片段用 `current_timeline`、`current_layout`、`editing.selected` 读取
 
-#[allow(unused_imports)]
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::time::Instant;
+
+use shotpoet_core::agent::{EditCreate, EditPlan, SaveEditError, TranscriptionQuote};
+use shotpoet_editor::{
+    DropTarget, Edit, Item, Layout, Material, MaterialKind, TextPresetKey, Timeline, Track, TrackKind, TransitionKind, TransitionPlace, apply_transition, empty_timeline, layout_timeline, main_track, new_key, place_in,
+    remove_items, split_item, duplicate_item,
+};
+
 use super::*;
+use crate::i18n::{t, t_with, translate_server};
+
+/// 撤销与重做至多保留的步数
+const HISTORY_LIMIT: usize = 100;
+/// 同一操作（如拖动滑块）在这段时间内的连续修改并为一步
+const COALESCE: Duration = Duration::from_millis(1000);
+/// 保存的防抖时间
+const SAVE_DELAY: Duration = Duration::from_millis(500);
+
+/// 提示条：`ok` 为假时是失败提示
+#[derive(Clone, Debug)]
+pub struct Notice {
+    pub id: u64,
+    pub text: String,
+    pub ok: bool,
+}
+
+/// 撤销记录：`revision` 为记录所基于的方案版本，方案在别处保存过（版本变了）时从新内容重新开始
+struct History {
+    past: Vec<Timeline>,
+    future: Vec<Timeline>,
+    tag: Option<String>,
+    at: Instant,
+    revision: Option<i64>,
+}
+
+impl History {
+    fn new(revision: Option<i64>) -> Self {
+        Self { past: Vec::new(), future: Vec::new(), tag: None, at: Instant::now(), revision }
+    }
+}
+
+#[derive(Default)]
+struct Saver {
+    in_flight: bool,
+    dirty: bool,
+    generation: u64,
+}
+
+/// 复制的片段：所在轨道的类型与标识、是否在主轨与在时间线上的起点
+#[derive(Clone)]
+pub struct Copied {
+    pub item: Item,
+    pub kind: TrackKind,
+    pub track: String,
+    pub main: bool,
+    pub start: f64,
+}
+
+/// 剪辑区域的状态
+pub struct EditingState {
+    /// 选中的范围：`None` 为第一集，`Some("")` 为合集
+    scope: Option<String>,
+    /// 各范围上次打开的方案
+    chosen: HashMap<String, String>,
+    pub selected: Vec<String>,
+    pub zoom: f64,
+    pub auto_zoom: bool,
+    pub snapping: bool,
+    pub playhead: f64,
+    pub playing: bool,
+    /// 预览里选中播放的成片版本，`None` 为剪辑预览
+    pub version: Option<String>,
+    histories: HashMap<String, History>,
+    savers: HashMap<String, Saver>,
+    /// 还没保存完的本地时间线与它基于的版本
+    held: HashMap<String, (Timeline, Option<i64>)>,
+    pub notice: Option<Notice>,
+    notices: u64,
+    pub clipboard: Vec<Copied>,
+    pub quote: Option<TranscriptionQuote>,
+    pub transcribing: bool,
+    /// 资源库里上传的音频，新的在前
+    pub audios: Vec<shotpoet_core::api::library::Upload>,
+    pub library_media: Vec<shotpoet_core::api::library::Upload>,
+    pub audios_loaded: bool,
+    /// 分享与导出按钮的点击次数，由预览与导出一侧读取
+    pub share_requests: u64,
+    pub export_requests: u64,
+    pub uploading: usize,
+    /// 上传完成后等着放进时间线的素材
+    pending_material: Option<Material>,
+}
+
+impl Default for EditingState {
+    fn default() -> Self {
+        Self {
+            scope: None,
+            chosen: HashMap::new(),
+            selected: Vec::new(),
+            zoom: DEFAULT_ZOOM,
+            auto_zoom: true,
+            snapping: true,
+            playhead: 0.0,
+            playing: false,
+            version: None,
+            histories: HashMap::new(),
+            savers: HashMap::new(),
+            held: HashMap::new(),
+            notice: None,
+            notices: 0,
+            clipboard: Vec::new(),
+            quote: None,
+            transcribing: false,
+            audios: Vec::new(),
+            library_media: Vec::new(),
+            audios_loaded: false,
+            share_requests: 0,
+            export_requests: 0,
+            uploading: 0,
+            pending_material: None,
+        }
+    }
+}
+
+/// 时间轴的缩放范围与默认值：每秒的像素数
+pub const ZOOM_RANGE: (f64, f64) = (4.0, 400.0);
+pub const DEFAULT_ZOOM: f64 = 46.0;
+/// 入点出点、逐帧与分割按 24 帧对齐
+pub const FPS: f64 = 24.0;
+
+/// 方案的标识：保存过的为服务端的标识，还没保存过的默认方案按集生成
+pub fn edit_id(edit: &Edit) -> String {
+    if edit.key.is_empty() { format!("default:{}", edit.episode) } else { edit.key.clone() }
+}
+
+impl AppStore {
+    /// 当前范围：集的标识，合集为空；没有选过时取第一集
+    pub fn editing_scope(&self) -> String {
+        let Some(board) = self.board.as_ref() else { return String::new() };
+
+        match &self.editing.scope {
+            Some(scope) if scope.is_empty() => String::new(),
+            Some(scope) if board.episodes.iter().any(|episode| &episode.key == scope) => scope.clone(),
+            _ => board.episodes.iter().min_by_key(|episode| episode.number).map(|episode| episode.key.clone()).unwrap_or_default(),
+        }
+    }
+
+    pub fn set_editing_scope(&mut self, scope: &str, cx: &mut Context<Self>) {
+        self.flush_all(cx);
+        self.editing.scope = Some(scope.to_owned());
+        self.editing_reset_view(cx);
+    }
+
+    /// 换方案或换范围：取消选中、回到开头
+    fn editing_reset_view(&mut self, cx: &mut Context<Self>) {
+        self.editing.selected.clear();
+        self.editing.playhead = 0.0;
+        self.editing.playing = false;
+        self.editing.version = None;
+        self.editing.auto_zoom = true;
+        cx.notify();
+    }
+
+    /// 当前范围的方案，还没保存过的默认方案按界面语言命名
+    pub fn scope_edits(&self) -> Vec<Edit> {
+        let Some(board) = self.board.as_ref() else { return Vec::new() };
+        let scope = self.editing_scope();
+
+        board
+            .edits
+            .iter()
+            .filter(|edit| edit.episode == scope)
+            .map(|edit| if edit.key.is_empty() { Edit { name: t_with("agent.editing.cutName", &[("number", "1".to_owned())]), ..edit.clone() } } else { edit.clone() })
+            .collect()
+    }
+
+    pub fn current_edit(&self) -> Option<Edit> {
+        let edits = self.scope_edits();
+        let chosen = self.editing.chosen.get(&self.editing_scope());
+
+        chosen.and_then(|id| edits.iter().find(|edit| &edit_id(edit) == id)).or(edits.first()).cloned()
+    }
+
+    pub fn current_timeline(&self) -> Timeline {
+        self.current_edit().map(|edit| edit.timeline).unwrap_or_else(empty_timeline)
+    }
+
+    pub fn current_layout(&self, timeline: &Timeline) -> Layout {
+        layout_timeline(timeline, |item| self.sources.get(&item.key))
+    }
+
+    pub fn choose_edit(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.flush_all(cx);
+        let scope = self.editing_scope();
+        self.editing.chosen.insert(scope, id.to_owned());
+        self.editing_reset_view(cx);
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.current_edit().and_then(|edit| self.editing.histories.get(&edit_id(&edit))).is_some_and(|history| !history.past.is_empty())
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.current_edit().and_then(|edit| self.editing.histories.get(&edit_id(&edit))).is_some_and(|history| !history.future.is_empty())
+    }
+
+    /// 提示条，3 秒后消失
+    pub fn notify_editing(&mut self, text: String, ok: bool, cx: &mut Context<Self>) {
+        self.editing.notices += 1;
+        let id = self.editing.notices;
+        self.editing.notice = Some(Notice { id, text, ok });
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(3)).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.editing.notice.as_ref().is_some_and(|notice| notice.id == id) {
+                    this.editing.notice = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn failure(&mut self, error: &dyn std::fmt::Display, fallback: &str, cx: &mut Context<Self>) {
+        let text = translate_server(&error.to_string());
+        self.notify_editing(if text.is_empty() { t(fallback) } else { text }, false, cx);
+    }
+
+    // —— 修改、撤销与保存 ——
+
+    /// 修改当前方案的时间线：`tag` 相同且相隔不到 1 秒的连续修改并为一步撤销；以 `gesture:` 开头的标记表示一次拖动，整个拖动为一步
+    pub fn change(&mut self, timeline: Timeline, tag: Option<String>, cx: &mut Context<Self>) {
+        let Some(edit) = self.current_edit() else { return };
+        let id = edit_id(&edit);
+        let history = self.editing.histories.entry(id.clone()).or_insert_with(|| History::new(edit.revision));
+        let now = Instant::now();
+        let gesture = tag.as_deref().is_some_and(|tag| tag.starts_with("gesture:"));
+
+        if tag.is_none() || tag != history.tag || (!gesture && now.duration_since(history.at) > COALESCE) {
+            history.past.push(edit.timeline.clone());
+
+            if history.past.len() > HISTORY_LIMIT {
+                history.past.remove(0);
+            }
+        }
+
+        history.future.clear();
+        history.tag = tag;
+        history.at = now;
+
+        self.editing.version = None;
+        self.apply_timeline(&id, timeline, cx);
+    }
+
+    pub fn undo(&mut self, cx: &mut Context<Self>) {
+        self.step(true, cx);
+    }
+
+    pub fn redo(&mut self, cx: &mut Context<Self>) {
+        self.step(false, cx);
+    }
+
+    fn step(&mut self, undo: bool, cx: &mut Context<Self>) {
+        let Some(edit) = self.current_edit() else { return };
+        let id = edit_id(&edit);
+        let Some(history) = self.editing.histories.get_mut(&id) else { return };
+
+        let next = if undo { history.past.pop() } else { history.future.pop() };
+        let Some(next) = next else { return };
+
+        if undo {
+            history.future.push(edit.timeline.clone());
+        } else {
+            history.past.push(edit.timeline.clone());
+        }
+
+        history.tag = None;
+        self.apply_timeline(&id, next, cx);
+    }
+
+    /// 写入本地的时间线并排队保存
+    fn apply_timeline(&mut self, id: &str, timeline: Timeline, cx: &mut Context<Self>) {
+        let Some(board) = self.board.as_mut() else { return };
+        let Some(edit) = board.edits.iter_mut().find(|edit| edit_id(edit) == id) else { return };
+
+        edit.timeline = timeline.clone();
+        let revision = edit.revision;
+
+        self.editing.held.insert(id.to_owned(), (timeline, revision));
+        self.rebuild_sources();
+        self.prefetch_clip_images(cx);
+
+        // 选中的片段被删掉后不再选中
+        let alive: HashSet<String> = self.current_timeline().tracks.iter().flat_map(|track| track.items.iter().map(|item| item.key.clone())).collect();
+        self.editing.selected.retain(|key| alive.contains(key));
+
+        self.schedule_save(id, cx);
+        cx.notify();
+    }
+
+    fn schedule_save(&mut self, id: &str, cx: &mut Context<Self>) {
+        let saver = self.editing.savers.entry(id.to_owned()).or_default();
+        saver.generation += 1;
+        let generation = saver.generation;
+        let id = id.to_owned();
+
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SAVE_DELAY).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.editing.savers.get(&id).is_some_and(|saver| saver.generation == generation) {
+                    this.flush(&id, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// 立即保存所有还没保存的修改
+    pub fn flush_all(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<String> = self.editing.held.keys().cloned().collect();
+
+        for id in ids {
+            self.flush(&id, cx);
+        }
+    }
+
+    /// 保存方案：同一方案的保存依次进行；还没保存过的默认方案第一次保存时新建，之后带上本地的版本整体保存时间线
+    pub fn flush(&mut self, id: &str, cx: &mut Context<Self>) {
+        let saver = self.editing.savers.entry(id.to_owned()).or_default();
+
+        if saver.in_flight {
+            saver.dirty = true;
+            return;
+        }
+
+        let Some(project) = self.project.clone() else { return };
+        let Some(edit) = self.board.as_ref().and_then(|board| board.edits.iter().find(|edit| edit_id(edit) == id)).cloned() else { return };
+        let Some((timeline, _)) = self.editing.held.get(id).cloned() else { return };
+
+        saver.in_flight = true;
+        saver.dirty = false;
+
+        let client = self.client.clone();
+        let id = id.to_owned();
+        let epoch = self.epoch;
+        let name = t_with("agent.editing.cutName", &[("number", "1".to_owned())]);
+
+        cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move {
+                if edit.key.is_empty() {
+                    let input = EditCreate { episode: edit.episode.clone(), name, timeline: Some(timeline), client_key: String::new() };
+                    client.create_edit(&project, &input).await.map_err(SaveEditError::Api)
+                } else {
+                    client.save_edit(&edit.key, &timeline, edit.revision).await
+                }
+            })
+            .await;
+
+            let _ = this.update(cx, |this, cx| {
+                if this.epoch != epoch {
+                    return;
+                }
+
+                if let Ok(result) = result {
+                    this.finish_save(&id, result, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn finish_save(&mut self, id: &str, result: Result<EditPlan, SaveEditError>, cx: &mut Context<Self>) {
+        let dirty = {
+            let saver = self.editing.savers.entry(id.to_owned()).or_default();
+            saver.in_flight = false;
+            saver.dirty
+        };
+
+        match result {
+            Ok(plan) => {
+                let to = edit_id(&plan.edit);
+                let revision = plan.edit.revision;
+
+                if let Some(board) = self.board.as_mut()
+                    && let Some(edit) = board.edits.iter_mut().find(|edit| edit_id(edit) == id)
+                {
+                    edit.revision = revision;
+
+                    if to != id {
+                        edit.key = plan.edit.key.clone();
+                        edit.name = plan.edit.name.clone();
+                    }
+
+                    if !dirty {
+                        edit.timeline = plan.edit.timeline.clone();
+                    }
+                }
+
+                if to != id {
+                    self.adopt_id(id, &to);
+                }
+
+                if let Some((_, held)) = self.editing.held.get_mut(&to) {
+                    *held = revision;
+                }
+
+                if let Some(history) = self.editing.histories.get_mut(&to) {
+                    history.revision = revision;
+                }
+
+                if dirty {
+                    self.flush(&to, cx);
+                } else {
+                    self.editing.held.remove(&to);
+                    self.rebuild_sources();
+                }
+            }
+            Err(SaveEditError::Conflict { edit: latest, .. }) => {
+                if let Some(board) = self.board.as_mut()
+                    && let Some(edit) = board.edits.iter_mut().find(|edit| edit_id(edit) == id)
+                {
+                    *edit = latest.edit.clone();
+                }
+
+                self.editing.held.remove(id);
+                self.editing.histories.insert(id.to_owned(), History::new(latest.edit.revision));
+                self.editing.savers.entry(id.to_owned()).or_default().dirty = false;
+                self.rebuild_sources();
+                self.prefetch_clip_images(cx);
+                self.notify_editing(t("agent.editing.saveConflict"), false, cx);
+            }
+            Err(SaveEditError::Api(error)) => {
+                self.editing.held.remove(id);
+                self.failure(&error, "agent.editing.saveFailed", cx);
+                self.edit_reload_board(cx);
+            }
+        }
+
+        cx.notify();
+    }
+
+    /// 默认方案保存后有了服务端的标识：选中、撤销记录、待保存的内容与保存状态都换到新标识
+    fn adopt_id(&mut self, from: &str, to: &str) {
+        for chosen in self.editing.chosen.values_mut() {
+            if chosen == from {
+                *chosen = to.to_owned();
+            }
+        }
+
+        if let Some(history) = self.editing.histories.remove(from) {
+            self.editing.histories.insert(to.to_owned(), history);
+        }
+
+        if let Some(held) = self.editing.held.remove(from) {
+            self.editing.held.insert(to.to_owned(), held);
+        }
+
+        if let Some(saver) = self.editing.savers.remove(from) {
+            self.editing.savers.insert(to.to_owned(), saver);
+        }
+    }
+
+    /// 重新读取工作台，本地还没保存的时间线保留
+    pub fn edit_reload_board(&mut self, cx: &mut Context<Self>) {
+        let Some(project) = self.project.clone() else { return };
+        let client = self.client.clone();
+        let epoch = self.epoch;
+
+        cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move { client.workspace(&project).await }).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.epoch != epoch {
+                    return;
+                }
+
+                if let Ok(Ok(board)) = result {
+                    this.board = Some(board);
+                    this.restore_held_edits();
+                    this.rebuild_sources();
+                    this.prefetch(cx);
+                    this.prefetch_clip_images(cx);
+                    this.place_pending_material(cx);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// 工作台重新读取后：还没保存的本地时间线与版本覆盖回去，其余方案的版本变了时撤销记录从新内容重新开始
+    pub fn restore_held_edits(&mut self) {
+        let Some(board) = self.board.as_mut() else { return };
+
+        for edit in &mut board.edits {
+            let id = edit_id(edit);
+
+            if let Some((timeline, revision)) = self.editing.held.get(&id) {
+                edit.timeline = timeline.clone();
+                edit.revision = *revision;
+            } else if let Some(history) = self.editing.histories.get_mut(&id)
+                && history.revision != edit.revision
+            {
+                *history = History::new(edit.revision);
+            }
+        }
+    }
+
+    // —— 方案管理 ——
+
+    /// 新建方案：给出时间线时用它（复制），否则用默认内容；还没保存过的默认方案先存下来
+    pub fn create_cut(&mut self, name: Option<String>, timeline: Option<Timeline>, cx: &mut Context<Self>) {
+        let Some(project) = self.project.clone() else { return };
+        self.flush_all(cx);
+
+        let scope = self.editing_scope();
+        let count = self.board.as_ref().map_or(0, |board| board.edits.iter().filter(|edit| edit.episode == scope && !edit.key.is_empty()).count());
+        let name = name.unwrap_or_else(|| t_with("agent.editing.cutName", &[("number", (count + 1).to_string())]));
+        let client = self.client.clone();
+        let epoch = self.epoch;
+        let default = self.board.as_ref().and_then(|board| board.edits.iter().find(|edit| edit.episode == scope && edit.key.is_empty()).cloned());
+
+        cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move {
+                // 默认方案还没保存过时先新建它，再新建这一套
+                if let Some(default) = default
+                    && let Some(timeline) = Some(default.timeline.clone())
+                {
+                    let first = EditCreate { episode: default.episode.clone(), name: t("agent.editing.cutName").replace("{number}", "1"), timeline: Some(timeline), client_key: String::new() };
+                    client.create_edit(&project, &first).await?;
+                }
+
+                client.create_edit(&project, &EditCreate { episode: scope.clone(), name, timeline, client_key: String::new() }).await
+            })
+            .await;
+
+            let _ = this.update(cx, |this, cx| {
+                if this.epoch != epoch {
+                    return;
+                }
+
+                match result {
+                    Ok(Ok(plan)) => {
+                        let scope = plan.edit.episode.clone();
+                        let id = edit_id(&plan.edit);
+
+                        if let Some(board) = this.board.as_mut() {
+                            board.edits.retain(|edit| !(edit.episode == scope && edit.key.is_empty()));
+                            board.edits.push(plan.edit);
+                        }
+
+                        this.editing.chosen.insert(scope, id);
+                        this.editing_reset_view(cx);
+                        this.edit_reload_board(cx);
+                    }
+                    Ok(Err(error)) => this.failure(&error, "agent.editing.createFailed", cx),
+                    Err(_) => {}
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn rename_cut(&mut self, name: String, cx: &mut Context<Self>) {
+        let Some(edit) = self.current_edit() else { return };
+        let name = name.trim().to_owned();
+
+        if name.is_empty() || name == edit.name {
+            return;
+        }
+
+        let id = edit_id(&edit);
+        self.flush_all(cx);
+
+        if let Some(board) = self.board.as_mut()
+            && let Some(item) = board.edits.iter_mut().find(|item| edit_id(item) == id)
+        {
+            item.name = name.clone();
+        }
+
+        cx.notify();
+
+        let client = self.client.clone();
+        let project = self.project.clone();
+        let epoch = self.epoch;
+        let previous = edit.name.clone();
+
+        cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move {
+                if edit.key.is_empty() {
+                    let input = EditCreate { episode: edit.episode.clone(), name, timeline: Some(edit.timeline.clone()), client_key: String::new() };
+                    client.create_edit(&project.unwrap_or_default(), &input).await
+                } else {
+                    client.rename_edit(&edit.key, &name).await
+                }
+            })
+            .await;
+
+            let _ = this.update(cx, |this, cx| {
+                if this.epoch != epoch {
+                    return;
+                }
+
+                match result {
+                    Ok(Ok(plan)) => {
+                        let to = edit_id(&plan.edit);
+
+                        if let Some(board) = this.board.as_mut()
+                            && let Some(item) = board.edits.iter_mut().find(|item| edit_id(item) == id)
+                        {
+                            item.key = plan.edit.key.clone();
+                            item.name = plan.edit.name.clone();
+                            item.revision = plan.edit.revision;
+                        }
+
+                        if to != id {
+                            this.adopt_id(&id, &to);
+                        }
+
+                        if let Some(history) = this.editing.histories.get_mut(&to) {
+                            history.revision = plan.edit.revision;
+                        }
+
+                        cx.notify();
+                    }
+                    Ok(Err(error)) => {
+                        if let Some(board) = this.board.as_mut()
+                            && let Some(item) = board.edits.iter_mut().find(|item| edit_id(item) == id)
+                        {
+                            item.name = previous;
+                        }
+
+                        this.failure(&error, "agent.editing.renameCutFailed", cx);
+                    }
+                    Err(_) => {}
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn delete_cut(&mut self, cx: &mut Context<Self>) {
+        let Some(edit) = self.current_edit() else { return };
+
+        if edit.key.is_empty() {
+            return;
+        }
+
+        self.flush_all(cx);
+
+        let client = self.client.clone();
+        let epoch = self.epoch;
+
+        cx.spawn(async move |this, cx| {
+            let key = edit.key.clone();
+            let result = shotpoet_core::spawn(async move { client.delete_edit(&key).await }).await;
+
+            let _ = this.update(cx, |this, cx| {
+                if this.epoch != epoch {
+                    return;
+                }
+
+                match result {
+                    Ok(Ok(())) => {
+                        if let Some(board) = this.board.as_mut() {
+                            board.edits.retain(|item| item.key != edit.key);
+                        }
+
+                        let scope = this.editing_scope();
+                        this.editing.chosen.remove(&scope);
+                        this.editing.histories.remove(&edit.key);
+                        this.editing.held.remove(&edit.key);
+                        this.editing_reset_view(cx);
+                        this.edit_reload_board(cx);
+                    }
+                    Ok(Err(error)) => this.failure(&error, "agent.editing.deleteCutFailed", cx),
+                    Err(_) => {}
+                }
+            });
+        })
+        .detach();
+    }
+
+    // —— 播放头与选中 ——
+
+    pub fn seek(&mut self, time: f64, cx: &mut Context<Self>) {
+        let duration = self.current_layout(&self.current_timeline()).duration;
+
+        self.editing.version = None;
+        self.editing.playing = false;
+        self.editing.playhead = time.clamp(0.0, duration.max(0.0));
+        cx.notify();
+    }
+
+    pub fn toggle_play(&mut self, cx: &mut Context<Self>) {
+        self.editing.version = None;
+        self.editing.playing = !self.editing.playing;
+        cx.notify();
+    }
+
+    /// 选中片段；只选中一个时，播放头不在它上面就停到它的起点
+    pub fn select_items(&mut self, keys: Vec<String>, cx: &mut Context<Self>) {
+        self.editing.selected = keys.clone();
+
+        if let [key] = keys.as_slice() {
+            self.editing.version = None;
+
+            let layout = self.current_layout(&self.current_timeline());
+
+            if let Some(place) = layout.placements.get(key)
+                && (self.editing.playhead < place.start || self.editing.playhead >= place.start + place.length)
+            {
+                self.editing.playing = false;
+                self.editing.playhead = place.start;
+            }
+        }
+
+        cx.notify();
+    }
+
+    pub fn set_zoom(&mut self, zoom: f64, manual: bool, cx: &mut Context<Self>) {
+        self.editing.zoom = zoom.clamp(ZOOM_RANGE.0, ZOOM_RANGE.1);
+
+        if manual {
+            self.editing.auto_zoom = false;
+        }
+
+        cx.notify();
+    }
+
+    // —— 时间线编辑动作 ——
+
+    fn selected_or_playhead(&self, timeline: &Timeline, layout: &Layout) -> Vec<String> {
+        if !self.editing.selected.is_empty() {
+            return self.editing.selected.clone();
+        }
+
+        let time = self.editing.playhead;
+
+        main_track(timeline)
+            .map(|main| main.items.iter().filter(|item| layout.placements.get(&item.key).is_some_and(|place| time > place.start && time < place.start + place.length)).map(|item| item.key.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    /// 在播放头处分割：选中的片段，没有选中时为主轨上播放头所在的片段
+    pub fn split_at_playhead(&mut self, cx: &mut Context<Self>) {
+        let timeline = self.current_timeline();
+        let layout = self.current_layout(&timeline);
+        let keys = self.selected_or_playhead(&timeline, &layout);
+        let mut next = timeline.clone();
+        let mut created = Vec::new();
+        let sources = self.sources.clone();
+
+        for key in keys {
+            let current_layout = layout_timeline(&next, |item| sources.get(&item.key));
+            let _ = current_layout;
+
+            if let Some(result) = split_item(&next, &key, self.editing.playhead, |item| sources.get(&item.key)) {
+                next = result.timeline;
+                created.push(result.created);
+            }
+        }
+
+        if !created.is_empty() {
+            self.change(next, None, cx);
+            self.editing.selected = created;
+            cx.notify();
+        }
+    }
+
+    pub fn remove_selected(&mut self, cx: &mut Context<Self>) {
+        if self.editing.selected.is_empty() {
+            return;
+        }
+
+        let keys: HashSet<String> = self.editing.selected.iter().cloned().collect();
+        let next = remove_items(&self.current_timeline(), &keys);
+
+        self.editing.selected.clear();
+        self.change(next, None, cx);
+    }
+
+    pub fn duplicate_selected(&mut self, cx: &mut Context<Self>) {
+        let [key] = self.editing.selected.as_slice() else { return };
+        let sources = self.sources.clone();
+
+        if let Some(result) = duplicate_item(&self.current_timeline(), key, |item| sources.get(&item.key)) {
+            self.change(result.timeline, None, cx);
+            self.editing.selected = vec![result.created];
+            cx.notify();
+        }
+    }
+
+    pub fn copy_selected(&mut self) {
+        let timeline = self.current_timeline();
+        let layout = self.current_layout(&timeline);
+        let selected = &self.editing.selected;
+
+        self.editing.clipboard = timeline
+            .tracks
+            .iter()
+            .flat_map(|track| {
+                let layout = &layout;
+
+                track.items.iter().filter(|item| selected.contains(&item.key)).map(move |item| Copied { item: item.clone(), kind: track.kind, track: track.key.clone(), main: track.is_main(), start: layout.placements.get(&item.key).map_or(0.0, |place| place.start) })
+            })
+            .collect();
+    }
+
+    /// 粘贴到播放头处：主轨的片段插到播放头所在片段之后，其余片段保持彼此的相对时间，放回原来的轨道或同类的空闲轨道
+    pub fn paste(&mut self, cx: &mut Context<Self>) {
+        let clipboard = self.editing.clipboard.clone();
+
+        if clipboard.is_empty() {
+            return;
+        }
+
+        let timeline = self.current_timeline();
+        let layout = self.current_layout(&timeline);
+        let time = self.editing.playhead;
+        let mut tracks = timeline.tracks.clone();
+        let first = clipboard.iter().map(|entry| entry.start).fold(f64::INFINITY, f64::min);
+        let mut created = Vec::new();
+
+        let copies: Vec<Item> = clipboard.iter().filter(|entry| entry.main).map(|entry| Item { key: new_key(), transition: None, ..entry.item.clone() }).collect();
+
+        if let Some(main) = tracks.iter_mut().find(|track| track.is_main()) && !copies.is_empty() {
+            let index = main.items.iter().position(|item| layout.placements.get(&item.key).is_some_and(|place| time < place.start + place.length));
+            let at = index.map_or(main.items.len(), |index| index + 1);
+
+            created.extend(copies.iter().map(|item| item.key.clone()));
+
+            for (offset, item) in copies.into_iter().enumerate() {
+                main.items.insert(at + offset, item);
+            }
+        }
+
+        for entry in clipboard.iter().filter(|entry| !entry.main) {
+            let start = ((time + entry.start - first) * 1000.0).round() / 1000.0;
+            let item = Item { key: new_key(), start: Some(start), ..entry.item.clone() };
+            let length = layout.placements.get(&entry.item.key).map_or(3.0, |place| place.length);
+            let original = tracks.iter().position(|track| track.key == entry.track && !track.locked.unwrap_or(false));
+
+            created.push(item.key.clone());
+
+            if let Some(index) = original
+                && shotpoet_editor::free_track(&tracks[index..=index], entry.kind, start, start + length, &layout, item.subtitle.unwrap_or(false)).is_some()
+            {
+                tracks[index].items.push(item);
+            } else {
+                place_in(&mut tracks, entry.kind, item, length, &layout);
+            }
+        }
+
+        self.change(Timeline { tracks }, None, cx);
+        self.editing.selected = created;
+        cx.notify();
+    }
+
+    /// 加入素材：没有 `target` 时视频与图片接在主轨末尾，其余放到播放头处；放到时间轴上时按放下的位置
+    pub fn insert_material(&mut self, material: &Material, target: Option<&DropTarget>, cx: &mut Context<Self>) {
+        let timeline = self.current_timeline();
+        let layout = self.current_layout(&timeline);
+
+        if let Some(result) = shotpoet_editor::insert_material(&timeline, &layout, material, target, self.editing.playhead) {
+            self.change(result.timeline, None, cx);
+            self.editing.selected = vec![result.created];
+            cx.notify();
+        }
+    }
+
+    pub fn add_overlay(&mut self, material: &Material, cx: &mut Context<Self>) {
+        let timeline = self.current_timeline();
+        let layout = self.current_layout(&timeline);
+        let result = shotpoet_editor::add_overlay(&timeline, &layout, material, self.editing.playhead);
+
+        self.change(result.timeline, None, cx);
+        self.editing.selected = vec![result.created];
+        cx.notify();
+    }
+
+    pub fn add_text(&mut self, preset: TextPresetKey, cx: &mut Context<Self>) {
+        let timeline = self.current_timeline();
+        let layout = self.current_layout(&timeline);
+        let result = shotpoet_editor::add_text(&timeline, &layout, preset, self.editing.playhead);
+
+        self.change(result.timeline, None, cx);
+        self.editing.selected = vec![result.created];
+        cx.notify();
+    }
+
+    pub fn detach_audio(&mut self, key: &str, cx: &mut Context<Self>) {
+        let timeline = self.current_timeline();
+        let layout = self.current_layout(&timeline);
+
+        if let Some(result) = shotpoet_editor::detach_audio(&timeline, &layout, key) {
+            self.change(result.timeline, None, cx);
+            self.editing.selected = vec![result.created];
+            cx.notify();
+        }
+    }
+
+    /// 转场：片头与片尾记在主轨上，跟随第一段与最后一段；接缝用到选中的主轨片段（没有时为播放头所在的接缝），`all` 为真时用到全部接缝
+    pub fn apply_transition(&mut self, kind: Option<TransitionKind>, place: TransitionPlace, all: bool, cx: &mut Context<Self>) {
+        let timeline = self.current_timeline();
+        let layout = self.current_layout(&timeline);
+        let main = main_track(&timeline).cloned();
+        let target = if place == TransitionPlace::Join { shotpoet_editor::join_at(&timeline, &layout, &self.editing.selected, self.editing.playhead) } else { None };
+
+        if place == TransitionPlace::Join && !all && target.is_none() {
+            return;
+        }
+
+        if let Some(next) = apply_transition(&timeline, kind, place, target.as_deref(), all) {
+            self.change(next, None, cx);
+
+            let edge = main.as_ref().and_then(|main| match place {
+                TransitionPlace::Intro => main.items.first(),
+                TransitionPlace::Outro => main.items.last(),
+                TransitionPlace::Join => None,
+            });
+
+            if let Some(edge) = edge {
+                self.select_items(vec![edge.key.clone()], cx);
+            } else if let Some(target) = target
+                && !all
+            {
+                self.editing.selected = vec![target];
+                cx.notify();
+            }
+        }
+    }
+
+    /// 滤镜：用到选中的画面片段，没有选中时用到播放头处的主轨片段
+    pub fn apply_filter(&mut self, preset: Option<&str>, cx: &mut Context<Self>) {
+        let timeline = self.current_timeline();
+        let layout = self.current_layout(&timeline);
+        let visuals: HashSet<&str> = timeline.tracks.iter().filter(|track| track.kind == TrackKind::Video).flat_map(|track| track.items.iter().map(|item| item.key.as_str())).collect();
+        let mut keys: Vec<String> = self.editing.selected.iter().filter(|key| visuals.contains(key.as_str())).cloned().collect();
+
+        if keys.is_empty() {
+            let time = self.editing.playhead;
+
+            if let Some(item) = main_track(&timeline).and_then(|main| main.items.iter().find(|item| layout.placements.get(&item.key).is_some_and(|place| time >= place.start && time < place.start + place.length))) {
+                keys.push(item.key.clone());
+            }
+        }
+
+        if keys.is_empty() {
+            return;
+        }
+
+        let tracks = timeline
+            .tracks
+            .iter()
+            .map(|track| Track { items: track.items.iter().map(|item| if keys.contains(&item.key) { shotpoet_editor::apply_filter(item, preset) } else { item.clone() }).collect(), ..track.clone() })
+            .collect();
+
+        self.change(Timeline { tracks }, None, cx);
+    }
+
+    /// 读取工作台里片段素材的预览图（缩略图与封面）
+    pub fn prefetch_clip_images(&mut self, cx: &mut Context<Self>) {
+        let Some(board) = self.board.as_ref() else { return };
+        let paths: HashSet<String> = self.sources.values().map(|source| source.src.clone()).filter(|src| !src.is_empty()).collect::<HashSet<_>>();
+        let _ = board;
+
+        for path in paths {
+            if !self.images.claim(&path) {
+                continue;
+            }
+
+            let client = self.client.clone();
+            let key = path.clone();
+
+            cx.spawn(async move |this, cx| {
+                let result = shotpoet_core::spawn(async move { client.bytes(&key).await }).await;
+                let image = match result {
+                    Ok(Ok((bytes, content_type))) => images::decode(bytes, content_type.as_deref()),
+                    _ => None,
+                };
+
+                let _ = this.update(cx, |this, cx| {
+                    this.images.finish(&path, image);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
+
+    /// 读取语音识别的报价（进入剪辑台时一次）
+    pub fn load_quote(&mut self, cx: &mut Context<Self>) {
+        if self.editing.quote.is_some() {
+            return;
+        }
+
+        let client = self.client.clone();
+
+        cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move { client.transcription_quote().await }).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Ok(Ok(quote)) = result {
+                    this.editing.quote = Some(quote);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// 读取资源库里上传的音频
+    pub fn load_audios(&mut self, cx: &mut Context<Self>) {
+        if self.editing.audios_loaded {
+            return;
+        }
+
+        self.editing.audios_loaded = true;
+        let client = self.client.clone();
+
+        cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move { client.uploads().await }).await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(Ok(uploads)) => {
+                    use shotpoet_core::api::library::MediaKind;
+
+                    let usable: Vec<_> = uploads.into_iter().filter(|upload| upload.output.file.is_some() && upload.output.deleted_at.is_none()).collect();
+
+                    this.editing.audios = usable.iter().filter(|upload| upload.output.kind == MediaKind::Audio).cloned().collect();
+                    this.editing.library_media = usable.into_iter().filter(|upload| upload.output.kind != MediaKind::Audio).collect();
+                    cx.notify();
+                }
+                _ => this.editing.audios_loaded = false,
+            });
+        })
+        .detach();
+    }
+
+    pub fn load_library_media(&mut self, cx: &mut Context<Self>) {
+        self.load_audios(cx);
+    }
+
+    /// 上传本机文件到资源库并加入时间线
+    pub fn upload_material(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let epoch = self.epoch;
+        self.editing.uploading += 1;
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let file = shotpoet_core::api::library::UploadFile::path(&path);
+            let result = shotpoet_core::spawn(async move { client.upload(&file).await }).await;
+
+            let _ = this.update(cx, |this, cx| {
+                this.editing.uploading = this.editing.uploading.saturating_sub(1);
+
+                if this.epoch != epoch {
+                    return;
+                }
+
+                match result {
+                    Ok(Ok(upload)) => {
+                        use shotpoet_core::api::library::MediaKind;
+
+                        let kind = upload.output.kind;
+                        let id = upload.output.id.clone();
+                        let material = Material {
+                            kind: match kind {
+                                MediaKind::Image => MaterialKind::Image,
+                                MediaKind::Audio => MaterialKind::Audio,
+                                MediaKind::Video => MaterialKind::Video,
+                            },
+                            item: if kind == MediaKind::Image { Item { upload: Some(id), duration: Some(3.0), ..Item::default() } } else { Item { upload: Some(id), source_in: Some(0.0), ..Item::default() } },
+                            seconds: 0.0,
+                        };
+
+                        if kind == MediaKind::Audio {
+                            this.editing.audios.insert(0, upload);
+                        }
+
+                        // 片段的素材在工作台的上传文件里，读到后才能放进时间线
+                        this.editing.pending_material = Some(material);
+                        this.edit_reload_board(cx);
+                    }
+                    Ok(Err(error)) => this.failure(&error, "agent.editing.uploadFailed", cx),
+                    Err(_) => {}
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// 工作台重新读取后，把等着加入的素材放进时间线
+    pub fn place_pending_material(&mut self, cx: &mut Context<Self>) {
+        if let Some(material) = self.editing.pending_material.take() {
+            self.insert_material(&material, None, cx);
+        }
+    }
+
+    // —— 字幕 ——
+
+    /// 由段落提示词里的台词生成字幕：主轨上每个段落片段的台词按长度分到这个片段的时间里，替换字幕轨的内容
+    pub fn subtitles_from_dialogue(&mut self, cx: &mut Context<Self>) {
+        let timeline = self.current_timeline();
+        let layout = self.current_layout(&timeline);
+        let Some(board) = self.board.as_ref() else { return };
+        let cues: Vec<shotpoet_editor::Cue> = main_track(&timeline)
+            .map(|main| {
+                main.items
+                    .iter()
+                    .flat_map(|item| {
+                        let shot = item.shot.as_deref().and_then(|key| board.shots.iter().find(|shot| shot.key == key));
+                        let place = layout.placements.get(&item.key);
+
+                        match (shot, place) {
+                            (Some(shot), Some(place)) => shotpoet_editor::distribute(&shotpoet_editor::dialogue_lines(&shot.prompt), place.start, place.length),
+                            _ => Vec::new(),
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        if cues.is_empty() {
+            self.notify_editing(t("agent.editing.noDialogue"), false, cx);
+            return;
+        }
+
+        let count = cues.len();
+
+        self.change(shotpoet_editor::with_subtitles(&timeline, &cues), None, cx);
+        self.notify_editing(t_with("agent.editing.subtitlesCreated", &[("count", count.to_string())]), true, cx);
+    }
+
+    pub fn import_srt(&mut self, content: &str, cx: &mut Context<Self>) {
+        let cues = shotpoet_editor::parse_srt(content);
+
+        if cues.is_empty() {
+            self.notify_editing(t("agent.editing.srtInvalid"), false, cx);
+            return;
+        }
+
+        let count = cues.len();
+
+        self.change(shotpoet_editor::with_subtitles(&self.current_timeline(), &cues), None, cx);
+        self.notify_editing(t_with("agent.editing.subtitlesCreated", &[("count", count.to_string())]), true, cx);
+    }
+
+    // —— 语音识别 ——
+
+    /// 识别整套方案的语音生成字幕：先保存方案，把时间线的声音混成 16 kHz 单声道 WAV 上传，每 2 秒查询一次结果，识别出的分句替换字幕轨，写入并保存后告知服务端
+    pub fn transcribe(&mut self, cx: &mut Context<Self>) {
+        if self.editing.transcribing {
+            return;
+        }
+
+        let Some(edit) = self.current_edit() else { return };
+        let Some(project) = self.project.clone() else { return };
+        let timeline = edit.timeline.clone();
+        let layout = self.current_layout(&timeline);
+        let id = edit_id(&edit);
+        let board = self.board.clone();
+        let client = self.client.clone();
+        let epoch = self.epoch;
+        let total = layout.duration;
+
+        // 每个带声音的片段：素材地址、片段在时间线上的位置与取值
+        let mut clips: Vec<SpeechClip> = Vec::new();
+
+        if let Some(board) = board.as_ref() {
+            for track in timeline.tracks.iter().filter(|track| track.kind != TrackKind::Text && !track.muted.unwrap_or(false)) {
+                for item in track.items.iter().filter(|item| !item.muted.unwrap_or(false)) {
+                    let (Some(place), Some(source), Some(file)) = (layout.placements.get(&item.key), self.sources.get(&item.key), board.source_file(item)) else { continue };
+
+                    if source.kind == shotpoet_editor::SourceKind::Image {
+                        continue;
+                    }
+
+                    let (url, headers) = client.file_source(&file);
+
+                    clips.push(SpeechClip { url, headers, start: place.start, length: place.length, source_in: item.source_in.unwrap_or(0.0), speed: shotpoet_editor::speed_of(item), item: item.clone() });
+                }
+            }
+        }
+
+        self.editing.transcribing = true;
+        cx.notify();
+
+        let first_edit = edit.clone();
+        let credits_notice = Rc::new(std::cell::Cell::new(0i64));
+        let credits_out = credits_notice.clone();
+
+        cx.spawn(async move |this, cx| {
+            // 方案还没保存过时先新建
+            let saved: Result<EditPlan, shotpoet_core::api::Error> = if first_edit.key.is_empty() {
+                let input = EditCreate { episode: first_edit.episode.clone(), name: t_with("agent.editing.cutName", &[("number", "1".to_owned())]), timeline: Some(timeline.clone()), client_key: String::new() };
+                let client = client.clone();
+                let project = project.clone();
+
+                shotpoet_core::spawn(async move { client.create_edit(&project, &input).await }).await.unwrap_or(Err(shotpoet_core::api::Error::Unauthorized)).map(|plan| plan)
+            } else {
+                Ok(EditPlan { edit: first_edit.clone(), transcription: None })
+            };
+
+            let Ok(plan) = saved else {
+                let _ = this.update(cx, |this, cx| {
+                    this.editing.transcribing = false;
+                    this.notify_editing(t("agent.editing.transcribeFailed"), false, cx);
+                });
+                return;
+            };
+
+            let key = plan.edit.key.clone();
+            let adopted = plan.clone();
+            let _ = this.update(cx, |this, cx| {
+                if this.epoch == epoch && edit_id(&adopted.edit) != id {
+                    this.finish_save(&id, Ok(adopted), cx);
+                }
+            });
+
+            let mixed = shotpoet_player::task::spawn(move || mix_speech(&clips, total)).await;
+            let wav = match mixed {
+                Ok(wav) => wav,
+                Err(_) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.editing.transcribing = false;
+                        this.notify_editing(t("agent.editing.transcribeFailed"), false, cx);
+                    });
+                    return;
+                }
+            };
+
+            let upload_client = client.clone();
+            let upload_key = key.clone();
+            let started = shotpoet_core::spawn(async move { upload_client.transcribe(&upload_key, wav).await }).await;
+
+            let Ok(Ok(started)) = started else {
+                let _ = this.update(cx, |this, cx| {
+                    this.editing.transcribing = false;
+                    this.notify_editing(t("agent.editing.transcribeFailed"), false, cx);
+                    this.edit_reload_board(cx);
+                });
+                return;
+            };
+
+            let _ = this.update(cx, |this, cx| {
+                this.account.credits = started.balance;
+                cx.notify();
+            });
+
+            // 每 2 秒查询一次，至多 12 分钟
+            let mut result = None;
+
+            for _ in 0..360 {
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+
+                let poll_client = client.clone();
+                let poll_key = started.key.clone();
+
+                if let Ok(Ok(found)) = shotpoet_core::spawn(async move { poll_client.transcription(&poll_key).await }).await
+                    && found.status != "pending"
+                {
+                    result = Some(found);
+                    break;
+                }
+            }
+
+            let applied_client = client.clone();
+            let applied_key = started.key.clone();
+
+            let _ = this.update(cx, |this, cx| {
+                this.editing.transcribing = false;
+
+                if this.epoch != epoch {
+                    return;
+                }
+
+                match result {
+                    Some(found) if found.status == "failed" => {
+                        this.notify_editing(t("agent.editing.transcribeRefunded"), false, cx);
+                        this.edit_reload_board(cx);
+                    }
+                    Some(found) if found.segments.is_empty() => {
+                        this.notify_editing(t("agent.editing.noSpeech"), false, cx);
+                        mark_applied(applied_client, applied_key);
+                    }
+                    Some(found) => {
+                        let cues: Vec<shotpoet_editor::Cue> = found.segments.iter().map(|segment| shotpoet_editor::Cue { start: segment.start, end: segment.end.max(segment.start + 0.3), text: segment.text.clone() }).collect();
+                        let count = cues.len();
+                        let target = this.board.as_ref().and_then(|board| board.edits.iter().find(|edit| edit.key == key || edit_id(edit) == id)).map(edit_id);
+
+                        credits_out.set(found.credits);
+
+                        if let Some(target) = target {
+                            let latest = this.board.as_ref().and_then(|board| board.edits.iter().find(|edit| edit_id(edit) == target)).map(|edit| edit.timeline.clone());
+
+                            if let Some(latest) = latest {
+                                let history = this.editing.histories.entry(target.clone()).or_insert_with(|| History::new(None));
+                                history.past.push(latest.clone());
+                                history.future.clear();
+                                history.tag = None;
+                                this.apply_timeline(&target, shotpoet_editor::with_subtitles(&latest, &cues), cx);
+                                this.flush(&target, cx);
+                            }
+                        }
+
+                        mark_applied(applied_client, applied_key);
+                        this.notify_editing(t_with("agent.editing.transcribed", &[("count", count.to_string()), ("credits", found.credits.to_string())]), true, cx);
+                    }
+                    None => {
+                        this.notify_editing(t("agent.editing.transcribeFailed"), false, cx);
+                        this.edit_reload_board(cx);
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+}
+
+fn mark_applied(client: Arc<shotpoet_core::api::Client>, key: String) {
+    drop(shotpoet_core::spawn(async move {
+        let _ = client.mark_transcription_applied(&key).await;
+    }));
+}
+
+/// 语音识别用的一个片段
+struct SpeechClip {
+    url: String,
+    headers: Vec<(String, String)>,
+    start: f64,
+    length: f64,
+    source_in: f64,
+    speed: f64,
+    item: Item,
+}
+
+/// 整条时间线的声音：16 kHz 单声道，按片段的位置、速度与音量混合，编码为 16 位 PCM 的 WAV
+fn mix_speech(clips: &[SpeechClip], total: f64) -> shotpoet_player::Result<Vec<u8>> {
+    use shotpoet_player::{AudioReader, Source};
+
+    const RATE: u32 = 16_000;
+
+    let mut mix = vec![0.0f32; (total * f64::from(RATE)).ceil() as usize + RATE as usize];
+
+    for clip in clips {
+        let source = Source::url(clip.url.clone(), clip.headers.clone());
+        let Ok(mut reader) = AudioReader::open(&source, RATE, 1, clip.speed) else { continue };
+
+        reader.seek(clip.source_in)?;
+
+        let offset = (clip.start * f64::from(RATE)) as usize;
+        let want = (clip.length * f64::from(RATE)) as usize;
+        let mut samples = Vec::with_capacity(want);
+
+        reader.read(want, &mut samples)?;
+
+        for (index, sample) in samples.iter().enumerate() {
+            let local = index as f64 / f64::from(RATE);
+            let gain = shotpoet_editor::volume_at(&clip.item, local, clip.length) as f32;
+
+            if let Some(slot) = mix.get_mut(offset + index) {
+                *slot += sample * gain;
+            }
+        }
+    }
+
+    Ok(shotpoet_editor::encode_wav(&mix))
+}

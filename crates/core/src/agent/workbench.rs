@@ -268,6 +268,8 @@ pub struct Generation {
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Upload {
     #[serde(default)]
+    pub title: String,
+    #[serde(default)]
     pub output: Output,
 }
 
@@ -378,6 +380,26 @@ impl Workspace {
         let duration = if output.duration > 0.0 { output.duration } else { generation.map_or(0.0, |generation| generation.duration) };
 
         Some(SourceInfo { kind, src: output.image.clone().or_else(|| output.file.clone()).unwrap_or_default(), duration, width: output.width.max(0) as u32, height: output.height.max(0) as u32 })
+    }
+
+    /// 剪辑片段素材的原文件地址（视频、图片或音频），找不到时为 `None`
+    pub fn source_file(&self, item: &Item) -> Option<String> {
+        let output = if let Some(key) = item.media.as_deref() {
+            let media = self.shots.iter().flat_map(|shot| shot.media.iter()).find(|media| media.key == key)?;
+            self.output(media.generation.as_deref(), media.output, media.upload.as_deref())?
+        } else {
+            let name = item.upload.as_deref()?;
+            &self.uploads.iter().find(|upload| upload.output.id == name)?.output
+        };
+
+        output.file.clone().or_else(|| output.image.clone())
+    }
+
+    /// 上传文件的名称
+    pub fn upload_title(&self, item: &Item) -> Option<&str> {
+        let name = item.upload.as_deref()?;
+
+        self.uploads.iter().find(|upload| upload.output.id == name).map(|upload| upload.title.as_str()).filter(|title| !title.is_empty())
     }
 
     /// 资产当前版本的预览图地址，当前版本找不到时取最后一个版本

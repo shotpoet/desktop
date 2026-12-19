@@ -114,7 +114,7 @@ impl WorkspaceView {
         let script = cx.new(|cx| ScriptStage::new(store.clone(), window, cx));
         let assets = cx.new(|cx| AssetsStage::new(store.clone(), cx));
         let storyboard = cx.new(|cx| StoryboardStage::new(store.clone(), cx));
-        let editing = cx.new(|cx| EditingStage::new(store.clone(), cx));
+        let editing = cx.new(|cx| EditingStage::new(store.clone(), window, cx));
 
         cx.subscribe_in(&script, window, |this, _, event: &StageEvent, window, cx| this.on_stage(event, window, cx)).detach();
         cx.subscribe_in(&assets, window, |this, _, event: &StageEvent, window, cx| this.on_stage(event, window, cx)).detach();

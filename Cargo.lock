@@ -7111,6 +7111,7 @@ dependencies = [
  "interprocess",
  "libc",
  "markdown",
+ "rand 0.9.5",
  "regex",
  "reqwest",
  "rust-embed",
@@ -7157,6 +7158,7 @@ dependencies = [
 name = "shotpoet-editor"
 version = "0.7.0"
 dependencies = [
+ "rand 0.9.5",
  "serde",
  "serde_json",
 ]
