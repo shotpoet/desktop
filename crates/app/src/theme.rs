@@ -124,7 +124,8 @@ fn shadow(x: f32, y: f32, blur: f32, spread: f32, color: u32) -> BoxShadow {
 }
 
 /// 界面字体：同旧客户端的 `--font-sans` 首选项，没有时回退到系统字体
-pub const FONT: &str = "SF Pro Text";
+/// 界面字体：macOS 用 SF Pro Text（与旧界面一致），其他平台用系统界面字体
+pub const FONT: &str = if cfg!(target_os = "macos") { "SF Pro Text" } else { ".SystemUIFont" };
 
 /// 全局主题：深浅色跟随系统
 #[derive(Clone, Copy)]
