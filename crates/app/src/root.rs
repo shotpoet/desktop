@@ -10,7 +10,7 @@ use shotpoet_core::{
 
 use crate::login::{self, LoginAction, LoginState};
 use crate::shell::Shell;
-use crate::store::AppStore;
+use crate::store::{AppStore, SessionExpired};
 use crate::theme::{Theme, ThemeExt};
 
 enum Status {
@@ -37,6 +37,16 @@ impl Root {
             cx.set_global(Theme::of(window.appearance()));
             crate::theme::sync_components(cx);
             cx.notify();
+        })
+        .detach();
+
+        // 记下窗口位置与大小，下次启动时恢复
+        cx.observe_window_bounds(window, |_, window, cx| {
+            let bounds = window.bounds();
+            crate::workspace::layout::Layout::set_window(
+                crate::workspace::layout::WindowRect { x: f32::from(bounds.origin.x), y: f32::from(bounds.origin.y), width: f32::from(bounds.size.width), height: f32::from(bounds.size.height) },
+                cx,
+            );
         })
         .detach();
 
@@ -142,6 +152,8 @@ impl Render for Root {
                     let client = self.client.clone();
                     let account = account.clone();
                     let store = cx.new(|cx| AppStore::new(client, account, cx));
+                    // 会话失效：回到登录页
+                    cx.subscribe(&store, |this: &mut Root, _, _: &SessionExpired, cx| this.sign_out(cx)).detach();
                     let created = cx.new(|cx| Shell::new(store, sign_out, window, cx));
                     self.shell = Some(created.clone());
                     created

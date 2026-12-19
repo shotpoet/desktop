@@ -34,10 +34,20 @@ fn main() {
         // 开发时按需在运行期登记深链接协议；安装包由系统在安装时登记
         cx.register_url_scheme(config::LINK_SCHEME).detach();
 
+        // 记住的窗口位置与大小：仍在某块显示器内时沿用，否则居中
+        let saved = workspace::layout::Layout::load().window.filter(|rect| {
+            let bounds = Bounds::new(point(px(rect.x), px(rect.y)), size(px(rect.width), px(rect.height)));
+            rect.width >= 1024. && rect.height >= 640. && cx.displays().iter().any(|display| display.bounds().intersects(&bounds))
+        });
+        let bounds = match saved {
+            Some(rect) => Bounds::new(point(px(rect.x), px(rect.y)), size(px(rect.width), px(rect.height))),
+            None => Bounds::centered(cx.primary_display().map(|display| display.id()), size(px(1280.), px(800.)), cx),
+        };
+
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions { title: Some("ShotPoet".into()), appears_transparent: true, traffic_light_position: Some(point(px(20.), px(19.))) }),
             window_min_size: Some(size(px(1024.), px(640.))),
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(cx.primary_display().map(|display| display.id()), size(px(1280.), px(800.)), cx))),
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
             ..Default::default()
         };
 

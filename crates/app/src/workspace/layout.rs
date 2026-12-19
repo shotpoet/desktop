@@ -41,6 +41,11 @@ fn default_chat_width() -> f32 {
 }
 
 fn file() -> Option<PathBuf> {
+    // 调试时用环境变量指定存放位置，不改动真实的版面设置
+    if let Some(path) = std::env::var_os("SHOTPOET_LAYOUT") {
+        return Some(PathBuf::from(path));
+    }
+
     Some(directories::ProjectDirs::from("ai", "shotpoet", "ShotPoet")?.data_dir().join("layout.json"))
 }
 

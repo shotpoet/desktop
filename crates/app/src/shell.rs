@@ -49,6 +49,21 @@ impl Shell {
         let start = cx.new(|cx| StartPage::new(store.clone(), window, cx));
         let shell = cx.entity().downgrade();
 
+        cx.set_global(crate::pages::nav::Nav {
+            projects: std::rc::Rc::new({
+                let shell = shell.clone();
+                move |cx| {
+                    let _ = shell.update(cx, |this, cx| this.new_project(cx));
+                }
+            }),
+            project: std::rc::Rc::new({
+                let shell = shell.clone();
+                move |key, cx| {
+                    let _ = shell.update(cx, |this, cx| this.open_project(key, cx));
+                }
+            }),
+        });
+
         cx.observe(&store, |this, store, cx| {
             if let Some(message) = store.update(cx, |store, _| store.take_toast()) {
                 this.show_toast(message, cx);

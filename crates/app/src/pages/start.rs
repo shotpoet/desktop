@@ -504,7 +504,7 @@ impl Render for StartPage {
             .v_flex()
             .size_full()
             .bg(p.background)
-            .child(div().h(px(TITLE_BAR)).flex_none().h_flex().items_center().gap(px(4.)).px(px(12.)).bg(p.background).window_control_area(WindowControlArea::Drag).children(window_start(cx)).child(div().flex_1()).child(window_controls()))
+            .child(div().h(px(TITLE_BAR)).flex_none().h_flex().items_center().gap(px(4.)).px(px(12.)).bg(p.background).window_control_area(WindowControlArea::Drag).children(window_start(cx)).child(div().flex_1()).when(crate::workspace::chrome::WINDOW_CONTROLS > 0., |header| header.child(window_controls())))
             .child(
                 div().id("start-scroll").flex_1().min_h_0().overflow_y_scroll().child(
                     div()

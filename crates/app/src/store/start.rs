@@ -179,12 +179,16 @@ impl AppStore {
     pub fn rename_project(&mut self, key: &str, name: String, done: impl FnOnce(bool, &mut App) + 'static, cx: &mut Context<Self>) {
         let client = self.client.clone();
         let key = key.to_owned();
+        let name_for_board = name.clone();
 
         cx.spawn(async move |this, cx| {
             let target = key.clone();
             let result = shotpoet_core::spawn(async move { client.update_project(&target, &ProjectPatch { name: Some(name), ..Default::default() }).await }).await;
             let _ = this.update(cx, |this, cx| match result {
                 Ok(Ok(project)) => {
+                    if this.project.as_deref() == Some(key.as_str()) {
+                        this.rename_current(&name_for_board);
+                    }
                     this.projects.retain(|item| item.key != key);
                     this.projects.insert(0, merge_project(project, this.project_of(&key)));
                     cx.notify();
@@ -399,6 +403,37 @@ impl AppStore {
                         if let Some(own) = own_channel {
                             board.project.own_channel = own;
                         }
+                    }
+                    cx.notify();
+                    done(true, cx);
+                }
+                Ok(Err(error)) => {
+                    this.toast(error_text(&error, "agent.workspace.settingsFailed"), cx);
+                    done(false, cx);
+                }
+                Err(_) => done(false, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// 保存一集的画幅与分辨率：与项目相同时保存为沿用项目
+    pub fn save_episode_settings(&mut self, episode: &str, ratio: String, resolution: String, done: impl FnOnce(bool, &mut App) + 'static, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let key = episode.to_owned();
+        let (project_ratio, project_resolution) = self.board.as_ref().map(|board| (board.project.ratio.clone(), board.project.resolution.clone())).unwrap_or_default();
+        let ratio = if ratio == project_ratio { String::new() } else { ratio };
+        let resolution = if resolution == project_resolution { String::new() } else { resolution };
+
+        cx.spawn(async move |this, cx| {
+            let target = key.clone();
+            let (patch_ratio, patch_resolution) = (ratio.clone(), resolution.clone());
+            let result = shotpoet_core::spawn(async move { client.update_episode(&target, &shotpoet_core::agent::EpisodeSettings { ratio: Some(patch_ratio), resolution: Some(patch_resolution), ..Default::default() }).await }).await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(Ok(())) => {
+                    if let Some(episode) = this.board.as_mut().and_then(|board| board.episodes.iter_mut().find(|item| item.key == key)) {
+                        episode.ratio = (!ratio.is_empty()).then(|| ratio.clone());
+                        episode.resolution = (!resolution.is_empty()).then(|| resolution.clone());
                     }
                     cx.notify();
                     done(true, cx);

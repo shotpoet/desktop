@@ -8,6 +8,7 @@ use gpui_kit::*;
 
 use crate::chat::ChatPanel;
 use crate::i18n::t;
+use crate::pages::project_menu::ProjectMenu;
 use crate::pages::widgets::{TipExt as _, overlay, ring};
 use crate::stages::{Stage, assets::AssetsStage, editing::EditingStage, script::ScriptStage, storyboard::StoryboardStage};
 use crate::store::AppStore;
@@ -53,6 +54,11 @@ enum Drag {
 pub struct WorkspaceView {
     store: Entity<AppStore>,
     chat: Entity<ChatPanel>,
+    project_menu: Entity<ProjectMenu>,
+    /// 对话栏标题栏右侧的会话控件（新建与切换对话），由对话栏提供
+    header_controls: Option<AnyView>,
+    /// 项目菜单里的「导出」
+    export: std::rc::Rc<std::cell::RefCell<Option<Box<dyn Fn(&mut Window, &mut App)>>>>,
     script: Entity<ScriptStage>,
     assets: Entity<AssetsStage>,
     storyboard: Entity<StoryboardStage>,
@@ -73,7 +79,25 @@ impl WorkspaceView {
     pub fn new(store: Entity<AppStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
 
+        let export: std::rc::Rc<std::cell::RefCell<Option<Box<dyn Fn(&mut Window, &mut App)>>>> = Default::default();
+        let handler = export.clone();
+        let project_menu = cx.new(|cx| {
+            ProjectMenu::new(
+                store.clone(),
+                move |window, cx| {
+                    if let Some(open) = handler.borrow().as_ref() {
+                        open(window, cx);
+                    }
+                },
+                window,
+                cx,
+            )
+        });
+
         Self {
+            project_menu,
+            header_controls: None,
+            export,
             chat: cx.new(|cx| ChatPanel::new(store.clone(), window, cx)),
             script: cx.new(|cx| ScriptStage::new(store.clone(), cx)),
             assets: cx.new(|cx| AssetsStage::new(store.clone(), cx)),
@@ -88,6 +112,17 @@ impl WorkspaceView {
             drag: None,
             live_width: None,
         }
+    }
+
+    /// 登记项目菜单里「导出」的动作（打开导出中心）
+    pub fn set_export_handler(&mut self, handler: impl Fn(&mut Window, &mut App) + 'static) {
+        *self.export.borrow_mut() = Some(Box::new(handler));
+    }
+
+    /// 登记对话栏标题栏右侧的会话控件
+    pub fn set_header_controls(&mut self, controls: AnyView, cx: &mut Context<Self>) {
+        self.header_controls = Some(controls);
+        cx.notify();
     }
 
     pub fn stage(&self) -> Stage {
@@ -155,7 +190,7 @@ impl WorkspaceView {
             .window_control_area(WindowControlArea::Drag)
             .child(div().flex_1())
             .child(stage_tabs(p, self.stage, cx, |this: &mut Self, stage, cx| this.set_stage(stage, cx)))
-            .child(window_controls())
+            .when(chrome::WINDOW_CONTROLS > 0., |header| header.child(window_controls()))
     }
 
     /// 画布右下角的视图组：适应画布、缩放百分比（桌面版画面不缩放，固定 100%）与帮助
@@ -390,7 +425,15 @@ impl Render for WorkspaceView {
                     Fullscreen::set(false, cx);
                 }
             }))
-            .child(div().relative().w(px(width)).h_full().flex_none().bg(p.surface).shadow(ring(p)).child(div().size_full().overflow_hidden().child(self.chat.clone())).child(handle))
+            .child(div().relative().w(px(width)).h_full().flex_none().bg(p.surface).shadow(ring(p)).child(
+                        div()
+                            .v_flex()
+                            .size_full()
+                            .overflow_hidden()
+                            .child(div().h(px(TITLE_BAR)).flex_none().h_flex().items_center().gap(px(4.)).px(px(12.)).bg(p.surface).window_control_area(WindowControlArea::Drag).children(chrome::window_start(cx)).child(self.project_menu.clone()).children(self.header_controls.clone()))
+                            .child(div().flex_1().min_h_0().child(self.chat.clone())),
+                    )
+                    .child(handle))
             .child(
                 div()
                     .v_flex()
