@@ -33,7 +33,14 @@ struct Generation {
     opacity: f32,
     /// 有可以取消的生成中版本
     pending: bool,
+    /// 阶段文案切换中：上一阶段的序号与新文案的显现程度
+    phase_fade: Option<(usize, f32)>,
+    /// 说明区刚写入：真实信息的显现程度，占位随之淡出
+    described_mix: Option<f32>,
 }
+
+/// 阶段文案与说明区交叉淡化的时长
+const CROSSFADE: std::time::Duration = std::time::Duration::from_millis(300);
 
 fn track(store: &AppStore, asset: &Asset, launching: bool) -> Generation {
     let now = Instant::now();
@@ -61,11 +68,38 @@ fn track(store: &AppStore, asset: &Asset, launching: bool) -> Generation {
         track.last_progress = value;
     }
 
+    let phase = ((track.last_progress / 25.0).floor() as usize).min(3);
+
+    if phase != track.phase {
+        track.phase_from = track.phase;
+        track.phase = phase;
+        track.phase_at = Some(now);
+    }
+
+    let phase_fade = track.phase_at.map(|at| now.duration_since(at)).filter(|elapsed| *elapsed < CROSSFADE).map(|elapsed| (track.phase_from, elapsed.as_secs_f32() / CROSSFADE.as_secs_f32()));
+    let described = !asset.description.trim().is_empty() || !asset.tags.is_empty();
+
+    if described != track.described {
+        // 第一次渲染时已有内容不播放过渡
+        if described && !track.described && track.described_at.is_some() {
+            track.described_at = Some(now);
+        } else if !described {
+            track.described_at = Some(Instant::now() - CROSSFADE);
+        }
+
+        track.described = described;
+    }
+
+    if track.described_at.is_none() {
+        track.described_at = Some(now - CROSSFADE);
+    }
+
+    let described_mix = track.described_at.map(|at| now.duration_since(at)).filter(|elapsed| *elapsed < CROSSFADE).map(|elapsed| elapsed.as_secs_f32() / CROSSFADE.as_secs_f32());
     let remaining = track.active_until.map(|until| until.saturating_duration_since(now));
     let covered = active || remaining.is_some_and(|left| !left.is_zero());
     let opacity = if active { 1.0 } else { remaining.map_or(0.0, |left| left.as_secs_f32() / COVER_FADE.as_secs_f32()) };
 
-    Generation { active, covered, progress: if active { value } else { track.last_progress }, opacity, pending: pending.is_some() }
+    Generation { active, covered, progress: if active { value } else { track.last_progress }, opacity, pending: pending.is_some(), phase_fade, described_mix }
 }
 
 impl AssetsStage {
@@ -88,7 +122,7 @@ impl AssetsStage {
             let launching = source.assets.launching.contains(&asset.key);
             let state = track(source, asset, launching);
 
-            animating |= state.covered;
+            animating |= state.covered || state.described_mix.is_some();
 
             let quote = source.assets.quotes.as_ref().and_then(|quotes| quotes.get(&asset.key)).cloned();
 
@@ -176,27 +210,25 @@ impl AssetsStage {
             div().child(button)
         };
 
-        let describe = div()
-            .relative()
-            .mt(px(2.))
-            .v_flex()
-            .min_w_0()
-            .when(!described, |block| block.min_h(px(80.)))
-            .child(if described {
-                div()
-                    .v_flex()
-                    .min_w_0()
-                    .child(div().h(px(16.)).truncate().t_caption().text_color(p.tertiary).child(asset.tags.join(" • ")))
-                    .child(div().mt(px(8.)).h(px(48.)).overflow_hidden().line_clamp(3).t_small().text_color(p.secondary).child(asset.description.clone()))
-                    .when(!episodes.is_empty(), |block| block.child(div().mt(px(8.)).child(episode_tags(p, &episodes, false, inner))))
-                    .into_any_element()
-            } else {
-                div()
-                    .v_flex()
-                    .child(div().h(px(16.)).truncate().t_caption().text_color(p.tertiary).child(t(kind.pending_key())))
-                    .child(div().mt(px(12.)).v_flex().gap(px(8.)).child(div().h(px(12.)).rounded_full().bg(p.background)).child(div().h(px(12.)).rounded_full().bg(p.background)).child(div().h(px(12.)).w(relative(1. / 3.)).rounded_full().bg(p.background)))
-                    .into_any_element()
-            });
+        let info = || {
+            div()
+                .v_flex()
+                .min_w_0()
+                .child(div().h(px(16.)).truncate().t_caption().text_color(p.tertiary).child(asset.tags.join(" • ")))
+                .child(div().mt(px(8.)).h(px(48.)).overflow_hidden().line_clamp(3).t_small().text_color(p.secondary).child(asset.description.clone()))
+                .when(!episodes.is_empty(), |block| block.child(div().mt(px(8.)).child(episode_tags(p, &episodes, false, inner))))
+        };
+        let placeholder = || {
+            div()
+                .v_flex()
+                .child(div().h(px(16.)).truncate().t_caption().text_color(p.tertiary).child(t(kind.pending_key())))
+                .child(div().mt(px(12.)).v_flex().gap(px(8.)).child(div().h(px(12.)).rounded_full().bg(p.background)).child(div().h(px(12.)).rounded_full().bg(p.background)).child(div().h(px(12.)).w(relative(1. / 3.)).rounded_full().bg(p.background)))
+        };
+        let describe = div().relative().mt(px(2.)).v_flex().min_w_0().map(|block| match (described, state.described_mix) {
+            (true, Some(mix)) => block.min_h(px(80.)).child(info().opacity(mix)).child(placeholder().absolute().top_0().left_0().w_full().opacity(1.0 - mix)),
+            (true, None) => block.child(info()),
+            (false, _) => block.min_h(px(80.)).child(placeholder()),
+        });
 
         let asking = self.asking.as_deref() == Some(key.as_str());
 
@@ -230,7 +262,7 @@ impl AssetsStage {
                     .bg(p.surface_hover)
                     .shadow(ring(p))
                     .child(image)
-                    .when(state.covered, |frame| frame.child(generating_cover(p, kind, state.progress, state.opacity)))
+                    .when(state.covered, |frame| frame.child(generating_cover(p, kind, state.progress, state.opacity, state.phase_fade)))
                     .when_some(version.filter(|version| version.status != "pending"), |frame, version| {
                         frame.child(
                             div()
@@ -290,6 +322,7 @@ impl AssetsStage {
                     }),
             )
             .when(asking, |card| card.child(self.ask_popup(p, &this)))
+            .with_animation(SharedString::from(format!("fade-{key}")), Animation::new(std::time::Duration::from_millis(150)), |card, delta| card.opacity(delta))
             .into_any_element()
     }
 
@@ -325,10 +358,11 @@ impl AssetsStage {
                     .child(button("new-from-library").when(picking, |button| button.bg(p.alpha1)).child(icon("store", 20, p.primary)).child(t("agent.assets.library")).on_click({
                         let this = this.clone();
 
-                        move |_, _, cx| {
+                        move |_, window, cx| {
                             this.update(cx, |this, cx| {
                                 if !busy && !this.recently_dismissed() {
                                     this.picking = if this.picking == Some(kind) { None } else { Some(kind) };
+                                    window.focus(&this.focus, cx);
                                     this.store.update(cx, |store, cx| store.load_library(cx));
                                     cx.notify();
                                 }
@@ -351,6 +385,7 @@ impl AssetsStage {
                     }),
             )
             .when(busy, |card| card.child(div().absolute().top(px(12.)).right(px(12.)).child(ring_spinner(p, 20.0, 1.0))))
+            .with_animation(SharedString::from(format!("fade-new-{}", kind.id())), Animation::new(std::time::Duration::from_millis(150)), |card, delta| card.opacity(delta))
             .into_any_element()
     }
 

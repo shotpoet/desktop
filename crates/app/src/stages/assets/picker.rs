@@ -28,7 +28,7 @@ pub fn picker(p: Palette, source: &AppStore, side: Side, priority: usize, dismis
         .iter()
         .take(PAGE)
         .map(|image| {
-            let key = image.preview.clone().unwrap_or_else(|| image.url.clone());
+            let key = crate::store::assets::thumb(image.preview.as_deref().unwrap_or(&image.url), 320);
             let ready = match source.images.get(&key) {
                 Some(Thumb::Ready(data)) => Some(data),
                 _ => None,

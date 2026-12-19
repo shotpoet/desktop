@@ -568,6 +568,14 @@ impl Render for AssetDialog {
 
         let kind = Kind::of(&asset.kind);
         let version = asset.versions.iter().find(|item| item.number == self.selected).or_else(|| asset.versions.iter().find(|item| item.number == asset.current)).or(asset.versions.last()).cloned();
+        if let Some(version) = version.as_ref() {
+            let key = self.store.read(cx).media(version).image_key(1024);
+
+            if let Some(key) = key.filter(|key| self.store.read(cx).images.get(key).is_none()) {
+                self.store.update(cx, |store, cx| store.load_image(&key, cx));
+            }
+        }
+
         let viewport = window.viewport_size();
         let width = f32::from(viewport.width).min(832.0) - 32.0;
         let width = width.min(800.0);
@@ -595,6 +603,7 @@ impl Render for AssetDialog {
             ImageOptions {
                 number,
                 relocatable: true,
+                edge: 1024,
                 on_open: Some(Rc::new(move |file: &str, _, cx: &mut App| {
                     let file = file.to_owned();
                     let asset = asset.clone();
@@ -604,7 +613,7 @@ impl Render for AssetDialog {
                         let Some(version) = asset.versions.iter().find(|item| Some(item.number) == number) else { return };
                         let media = source.media(version);
                         let (width, height) = media.output.as_ref().map_or((0, 0), |output| (output.width, output.height));
-                        let preview = media.image_key();
+                        let preview = media.image_key(1024);
 
                         cx.emit(DialogEvent::View(ViewedImage { preview, file, label: format!("{} · {}", asset.name, t_with("agent.assets.versionTag", &[("number", number.unwrap_or(0).to_string())])), width, height }));
                     });
@@ -819,8 +828,8 @@ impl Render for AssetDialog {
                     }
                 }
             }))
-            .child(div().id("dialog-backdrop").absolute().top_0().left_0().size_full().bg(p.overlay_image).occlude().on_click(cx.listener(|this, _, _, cx| this.close(cx))))
-            .child(popup_box)
+            .child(div().id("dialog-backdrop").absolute().top_0().left_0().size_full().bg(p.overlay_image).occlude().on_click(cx.listener(|this, _, _, cx| this.close(cx))).with_animation("dialog-backdrop-in", Animation::new(std::time::Duration::from_millis(150)), |backdrop, delta| backdrop.opacity(delta)))
+            .child(div().with_animation("dialog-in", Animation::new(std::time::Duration::from_millis(150)), |frame, delta| frame.opacity(delta)).child(popup_box))
             .when_some(delete, |root, confirm| root.child(confirm))
             .into_any_element()
     }

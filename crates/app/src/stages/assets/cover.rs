@@ -70,7 +70,7 @@ pub fn ring_spinner(p: Palette, size: f32, opacity: f32) -> impl IntoElement {
 }
 
 /// 生成中的占位：`background` 底，一条模糊的 `surface` 斜向光带循环扫过；中央为 48 的类别图标与按进度切换的阶段文案
-pub fn generating_cover(p: Palette, kind: Kind, progress: f32, opacity: f32) -> AnyElement {
+pub fn generating_cover(p: Palette, kind: Kind, progress: f32, opacity: f32, fade: Option<(usize, f32)>) -> AnyElement {
     let phase = ((progress / 25.0).floor() as usize).min(3);
     let t_loop = cycle(3.2);
     let travel = if t_loop < 0.75 { ease_in_out(t_loop / 0.75) } else { 1.0 };
@@ -143,7 +143,17 @@ pub fn generating_cover(p: Palette, kind: Kind, progress: f32, opacity: f32) -> 
                 .gap(px(8.))
                 .px_4()
                 .child(icon(kind.icon(), 48, p.disabled))
-                .child(div().w(px(149.)).max_w_full().t_caption().text_color(p.tertiary).text_center().child(t(kind.phases()[phase]))),
+                .child(
+                    div()
+                        .relative()
+                        .w(px(149.))
+                        .max_w_full()
+                        .t_caption()
+                        .text_color(p.tertiary)
+                        .text_center()
+                        .child(div().opacity(fade.map_or(1.0, |(_, mix)| mix)).child(t(kind.phases()[phase])))
+                        .when_some(fade, |text, (from, mix)| text.child(div().absolute().top_0().left_0().w_full().opacity(1.0 - mix).child(t(kind.phases()[from])))),
+                ),
         )
         .into_any_element()
 }
@@ -250,11 +260,13 @@ pub struct ImageOptions {
     pub on_relocate: Option<Rc<dyn Fn(&str, &mut Window, &mut App)>>,
     /// 生成中的版本是否在图片框里直接画占位
     pub cover_pending: bool,
+    /// 缩略图的长边档位
+    pub edge: u32,
 }
 
 impl Default for ImageOptions {
     fn default() -> Self {
-        Self { number: None, contain: false, on_open: None, relocatable: false, on_relocate: None, cover_pending: true }
+        Self { number: None, contain: false, on_open: None, relocatable: false, on_relocate: None, cover_pending: true, edge: 640 }
     }
 }
 
@@ -273,7 +285,7 @@ pub fn asset_image(store: &AppStore, p: Palette, asset: &Asset, options: &ImageO
     };
 
     if version.status == "pending" {
-        return if options.cover_pending { generating_cover(p, Kind::of(&asset.kind), store.version_progress(version), 1.0) } else { div().into_any_element() };
+        return if options.cover_pending { generating_cover(p, Kind::of(&asset.kind), store.version_progress(version), 1.0, None) } else { div().into_any_element() };
     }
 
     if version.status == "failed" {
@@ -282,7 +294,7 @@ pub fn asset_image(store: &AppStore, p: Palette, asset: &Asset, options: &ImageO
 
     let media = store.media(version);
     let local_missing = media.local_missing(&store.assets);
-    let key = media.image_key();
+    let key = media.image_key(options.edge);
 
     if local_missing {
         let output = media.output.as_ref().map(|output| output.id.clone()).unwrap_or_default();

@@ -55,6 +55,9 @@ pub struct AssetsStage {
     focus: FocusHandle,
     viewer_focus: FocusHandle,
     focus_viewer: bool,
+    /// 已登记窗口外观变化的观察，深浅色切换时重新绘制
+    watching: bool,
+    confirm_focused: bool,
     /// 弹层刚被点击外部关闭的时刻：同一次点击随后落在触发按钮上时不再打开
     dismissed: Option<std::time::Instant>,
     scroll: ScrollHandle,
@@ -74,7 +77,7 @@ impl AssetsStage {
 
         store.update(cx, |store, cx| store.assets_changed(cx));
 
-        Self { store, kind: Kind::Character, grid_width: Rc::new(Cell::new(0.)), dialog: None, pending_open: None, viewer: None, history: false, fullscreen: false, picking: None, asking: None, ask_input: None, focus: cx.focus_handle(), viewer_focus: cx.focus_handle(), focus_viewer: false, dismissed: None, scroll: ScrollHandle::new() }
+        Self { store, kind: Kind::Character, grid_width: Rc::new(Cell::new(0.)), dialog: None, pending_open: None, viewer: None, history: false, fullscreen: false, picking: None, asking: None, ask_input: None, focus: cx.focus_handle(), viewer_focus: cx.focus_handle(), focus_viewer: false, watching: false, confirm_focused: false, dismissed: None, scroll: ScrollHandle::new() }
     }
 
     /// 「问 Agent」的输入框，第一次用到时创建，Enter 发送
@@ -223,9 +226,10 @@ impl AssetsStage {
                         div()
                             .relative()
                             .child(head_button("history", "history", p, history, !has_versions).tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new(t("agent.assets.history")).build(window, cx)).when(has_versions, |button| {
-                                button.on_click(cx.listener(|this, _, _, cx| {
+                                button.on_click(cx.listener(|this, _, window, cx| {
                                     if !this.recently_dismissed() {
                                         this.history = !this.history;
+                                        window.focus(&this.focus, cx);
                                     }
                                     cx.notify();
                                 }))
@@ -255,6 +259,19 @@ impl Render for AssetsStage {
             self.open_asset(request, window, cx);
         }
 
+        let confirming = self.store.read(cx).assets.confirm_cancel.is_some();
+
+        if confirming && !self.confirm_focused {
+            window.focus(&self.focus, cx);
+        }
+
+        self.confirm_focused = confirming;
+
+        if !self.watching {
+            self.watching = true;
+            cx.observe_window_appearance(window, |_, _, cx| cx.notify()).detach();
+        }
+
         if self.focus_viewer && self.viewer.is_some() {
             self.focus_viewer = false;
             window.focus(&self.viewer_focus, cx);
@@ -278,6 +295,28 @@ impl Render for AssetsStage {
             .flex()
             .justify_center()
             .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key != "escape" {
+                    return;
+                }
+
+                // Esc 先关大图，再关弹层与确认框
+                if this.viewer.is_some() {
+                    this.viewer = None;
+                } else if this.store.read(cx).assets.confirm_cancel.is_some() {
+                    this.store.update(cx, |store, cx| {
+                        store.assets.confirm_cancel = None;
+                        cx.notify();
+                    });
+                } else if this.history || this.picking.is_some() || this.asking.is_some() {
+                    this.dismiss(cx);
+                } else {
+                    return;
+                }
+
+                cx.stop_propagation();
+                cx.notify();
+            }))
             .child(
                 div()
                     .v_flex()

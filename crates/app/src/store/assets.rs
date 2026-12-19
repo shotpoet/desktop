@@ -52,6 +52,13 @@ pub struct Track {
     pub finished_at: Option<Instant>,
     pub active_until: Option<Instant>,
     pub last_progress: f32,
+    /// 说明区是否已有内容与它出现的时刻
+    pub described: bool,
+    pub described_at: Option<Instant>,
+    /// 阶段文案的序号与切换的时刻
+    pub phase: usize,
+    pub phase_from: usize,
+    pub phase_at: Option<Instant>,
 }
 
 /// 进度到 100% 后停留的时长
@@ -74,6 +81,8 @@ pub struct AssetsState {
     requested: HashSet<String>,
     /// 本机找不到文件的产物标识
     pub missing: HashSet<String>,
+    /// 原文件在云端、本机文件夹里有保存副本的产物标识
+    pub copies: HashSet<String>,
     checked: String,
     pub relocating: HashSet<String>,
     pub toast: Option<Toast>,
@@ -93,11 +102,27 @@ pub struct AssetsState {
     pub saving_prompt: HashSet<String>,
 }
 
-/// 版本对应的文件：产物与是否缺失
+/// 缩略图的长边档位，与站点一致
+pub const EDGES: [u32; 4] = [320, 640, 1024, 2048];
+
+/// 站内文件地址的缩略图地址：长边为 `edge` 的 WebP；本机键与带查询串的地址原样返回
+pub fn thumb(url: &str, edge: u32) -> String {
+    if url.starts_with("/api/files/") && !url.contains('?') { format!("{url}?w={edge}&format=webp") } else { url.to_owned() }
+}
+
+/// 显示宽度（逻辑像素）对应的缩略图档位：按 2 倍屏取不小于所需的最小档位
+pub fn edge_for(width: f32) -> u32 {
+    let need = width * 2.0;
+
+    EDGES.into_iter().find(|edge| *edge as f32 >= need).unwrap_or(2048)
+}
+
+/// 版本对应的文件：产物与是否缺失；`local_copy` 为真表示原文件在云端、本机有保存的副本
 #[derive(Clone, Debug, Default)]
 pub struct VersionMedia {
     pub output: Option<Output>,
     pub missing: bool,
+    pub local_copy: bool,
 }
 
 impl VersionMedia {
@@ -106,26 +131,24 @@ impl VersionMedia {
         self.output.as_ref().is_some_and(|output| output.location.as_deref() == Some("local") && state.missing.contains(&output.id))
     }
 
-    /// 预览图的缓存键：本机产物为 `local:<标识>`，其余为站内地址
-    pub fn image_key(&self) -> Option<String> {
-        let output = self.output.as_ref()?;
-
-        if output.location.as_deref() == Some("local") {
-            return Some(format!("local:{}", output.id));
-        }
-
-        output.image.clone().or_else(|| output.file.clone())
+    fn on_disk(&self) -> bool {
+        self.output.as_ref().is_some_and(|output| output.location.as_deref() == Some("local")) || self.local_copy
     }
 
-    /// 原图的缓存键
-    pub fn file_key(&self) -> Option<String> {
+    /// 预览图的缓存键：本机文件为 `local:<标识>`，其余为长边 `edge` 的缩略图地址
+    pub fn image_key(&self, edge: u32) -> Option<String> {
         let output = self.output.as_ref()?;
 
-        if output.location.as_deref() == Some("local") {
+        if self.on_disk() {
             return Some(format!("local:{}", output.id));
         }
 
-        output.file.clone().or_else(|| output.image.clone())
+        output.image.clone().or_else(|| output.file.clone()).map(|url| thumb(&url, edge))
+    }
+
+    /// 大图的缓存键：长边 2048 的预览图
+    pub fn file_key(&self) -> Option<String> {
+        self.image_key(2048)
     }
 }
 
@@ -139,10 +162,10 @@ pub fn media_of(board: &Board, state: &AssetsState, version: &Version) -> Versio
         None
     };
 
-    let Some(output) = output else { return VersionMedia { output: None, missing: version.status == "missing" || version.generation.is_some() || version.upload.is_some() } };
+    let Some(output) = output else { return VersionMedia { output: None, missing: version.status == "missing" || version.generation.is_some() || version.upload.is_some(), local_copy: false } };
     let missing = version.status == "missing" || output.deleted_at.is_some() || state.missing.contains(&output.id);
 
-    VersionMedia { output: Some(output.clone()), missing }
+    VersionMedia { output: Some(output.clone()), missing, local_copy: state.copies.contains(&output.id) }
 }
 
 /// 资产的当前版本：`current` 指向的版本，找不到时为最后一个
@@ -356,19 +379,16 @@ impl AppStore {
     /// 检查本机产物的文件还在不在：工作台或工作目录变化时检查一次
     pub fn check_local_files(&mut self, cx: &mut Context<Self>) {
         let (Some(local), Some(board)) = (self.local.clone(), self.board.as_ref()) else { return };
-        let mut ids: Vec<String> = board
-            .generations
-            .iter()
-            .flat_map(|generation| generation.outputs.iter())
-            .chain(board.uploads.iter().map(|upload| &upload.output))
-            .filter(|output| output.location.as_deref() == Some("local"))
-            .map(|output| output.id.clone())
-            .collect();
+        let outputs: Vec<&Output> = board.generations.iter().flat_map(|generation| generation.outputs.iter()).chain(board.uploads.iter().map(|upload| &upload.output)).collect();
+        let mut ids: Vec<String> = outputs.iter().filter(|output| output.location.as_deref() == Some("local")).map(|output| output.id.clone()).collect();
+        let mut clouds: Vec<String> = outputs.iter().filter(|output| output.location.as_deref() != Some("local") && output.cloud_file.is_some()).map(|output| output.id.clone()).collect();
 
         ids.sort();
         ids.dedup();
+        clouds.sort();
+        clouds.dedup();
 
-        let key = format!("{:?}|{}", self.root, ids.join(","));
+        let key = format!("{:?}|{}|{}", self.root, ids.join(","), clouds.join(","));
 
         if self.assets.checked == key {
             return;
@@ -376,22 +396,35 @@ impl AppStore {
 
         self.assets.checked = key;
 
-        if ids.is_empty() {
+        if ids.is_empty() && clouds.is_empty() {
             self.assets.missing.clear();
+            self.assets.copies.clear();
             return;
         }
 
         cx.spawn(async move |this, cx| {
-            let missing = shotpoet_core::spawn(async move { local.workspace.missing(&ids).await }).await;
-            let _ = this.update(cx, |this, cx| {
-                if let Ok(Ok(list)) = missing {
-                    let found: Vec<String> = this.assets.missing.iter().filter(|id| !list.contains(id)).cloned().collect();
-                    this.assets.missing = list.into_iter().collect();
+            let workspace = local.workspace.clone();
+            let found = shotpoet_core::spawn(async move {
+                let missing = workspace.missing(&ids).await?;
+                let absent = workspace.missing(&clouds).await?;
+                let copies: Vec<String> = clouds.into_iter().filter(|id| !absent.contains(id)).collect();
 
-                    // 找回的文件重新读取
-                    for id in found {
+                Ok::<_, shotpoet_local::Error>((missing, copies))
+            })
+            .await;
+            let _ = this.update(cx, |this, cx| {
+                if let Ok(Ok((list, copies))) = found {
+                    let restored: Vec<String> = this.assets.missing.iter().filter(|id| !list.contains(id)).cloned().collect();
+                    let added: Vec<String> = copies.iter().filter(|id| !this.assets.copies.contains(*id)).cloned().collect();
+
+                    this.assets.missing = list.into_iter().collect();
+                    this.assets.copies = copies.into_iter().collect();
+
+                    // 找回的文件与新保存的副本重新读取
+                    for id in restored.into_iter().chain(added) {
                         this.reload_local_image(&id, cx);
                     }
+                    this.sync_version_images(cx);
                     cx.notify();
                 }
             });
@@ -400,14 +433,19 @@ impl AppStore {
     }
 
     /// 读取各资产全部版本的预览图（本机产物读本机文件）
-    fn sync_version_images(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn sync_version_images(&mut self, cx: &mut Context<Self>) {
         let Some(board) = self.board.as_ref() else { return };
         let keys: Vec<String> = board
             .assets
             .iter()
             .flat_map(|asset| asset.versions.iter())
             .filter(|version| version.status == "ready")
-            .filter_map(|version| media_of(board, &self.assets, version).image_key())
+            .filter_map(|version| {
+                let media = media_of(board, &self.assets, version);
+
+                Some([media.image_key(320)?, media.image_key(640)?])
+            })
+            .flatten()
             .collect();
 
         for key in keys {
@@ -903,9 +941,9 @@ impl AppStore {
                 this.assets.library.loaded = true;
 
                 for image in images.iter().take(80) {
-                    if let Some(preview) = image.preview.clone().or_else(|| Some(image.url.clone())) {
-                        this.load_image(&preview, cx);
-                    }
+                    let preview = thumb(image.preview.as_deref().unwrap_or(&image.url), 320);
+
+                    this.load_image(&preview, cx);
                 }
 
                 this.assets.library.images = images;

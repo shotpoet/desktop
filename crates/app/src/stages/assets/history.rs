@@ -44,7 +44,7 @@ pub fn version_thumb(store: &AppStore, p: Palette, version: &Version, size: f32,
         return frame.child(icon("info", 12, p.warning));
     }
 
-    let ready = (version.status == "ready" && !media.missing).then(|| media.image_key()).flatten().and_then(|key| match store.images.get(&key) {
+    let ready = (version.status == "ready" && !media.missing).then(|| media.image_key(320)).flatten().and_then(|key| match store.images.get(&key) {
         Some(Thumb::Ready(image)) => Some(image),
         _ => None,
     });
