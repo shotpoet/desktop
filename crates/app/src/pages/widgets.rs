@@ -155,31 +155,46 @@ pub fn segmented<V: 'static>(
     cx: &mut Context<V>,
     on_change: impl Fn(&mut V, String, &mut Context<V>) + Clone + 'static,
 ) -> impl IntoElement {
+    segmented_with(id, p, options, &[], value, columns, cx, on_change)
+}
+
+/// 带图标的分段控件：`icons` 与 `options` 一一对应，图标 20、与文字相隔 8
+#[allow(clippy::too_many_arguments)]
+pub fn segmented_with<V: 'static>(
+    id: &'static str,
+    p: Palette,
+    options: &[(String, String)],
+    icons: &[&str],
+    value: &str,
+    columns: usize,
+    cx: &mut Context<V>,
+    on_change: impl Fn(&mut V, String, &mut Context<V>) + Clone + 'static,
+) -> impl IntoElement {
     let columns = columns.max(1);
-    let rows: Vec<Vec<(String, String)>> = options.chunks(columns).map(<[_]>::to_vec).collect();
+    let indexed: Vec<(usize, (String, String))> = options.iter().cloned().enumerate().collect();
+    let rows: Vec<Vec<(usize, (String, String))>> = indexed.chunks(columns).map(<[_]>::to_vec).collect();
+    let icons: Vec<String> = icons.iter().map(|name| (*name).to_owned()).collect();
 
-    div().v_flex().gap(px(0.)).p(px(2.)).rounded(px(12.)).bg(p.surface_hover).children(rows.into_iter().enumerate().map(|(row, items)| {
-        let count = items.len();
-
-        div().h_flex().children(items.into_iter().enumerate().map(|(column, (key, label))| {
+    div().v_flex().p(px(2.)).rounded(px(12.)).bg(p.surface_hover).children(rows.into_iter().enumerate().map(|(row, items)| {
+        div().h_flex().children(items.into_iter().enumerate().map(|(column, (index, (key, label)))| {
             let selected = key == value;
             let on_change = on_change.clone();
-            let width = relative(1.0 / columns as f32);
-            let _ = count;
 
             div()
                 .id(SharedString::from(format!("{id}-{row}-{column}")))
-                .w(width)
+                .w(relative(1.0 / columns as f32))
                 .h(px(36.))
                 .flex()
                 .items_center()
                 .justify_center()
+                .gap(px(8.))
                 .px(px(8.))
                 .rounded(px(10.))
                 .t_body()
                 .text_color(p.primary)
                 .cursor_pointer()
                 .when(selected, |item| item.bg(p.surface).shadow(p.thumb()))
+                .children(icons.get(index).map(|name| icon(name, 20, p.primary)))
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| on_change(this, key.clone(), cx)))
         }))

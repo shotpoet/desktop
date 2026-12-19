@@ -6,7 +6,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use shotpoet_core::api::models::{Kind, Model, default_model};
 
-use super::widgets::{backdrop, dropdown, segmented, switch};
+use super::widgets::{backdrop, dropdown, segmented_with, switch};
 use crate::i18n::t;
 use crate::store::AppStore;
 use crate::theme::{ThemeExt, Typography};
@@ -112,7 +112,7 @@ impl ModelMenu {
                     .items_center()
                     .gap(px(8.))
                     .opacity(dim)
-                    .child(icon("cube", 20, p.primary))
+                    .child(icon(if kind == Kind::Video { "type-video" } else { "image-sparkle" }, 20, p.primary))
                     .child(div().min_w_0().truncate().t_body().child(model.name.clone()))
                     .when(model.is_subscription || model.is_new, |row| {
                         row.child(
@@ -156,8 +156,7 @@ impl ModelMenu {
     }
 
     fn panel(&self, p: crate::theme::Palette, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let below = f32::from(window.viewport_size().height) - f32::from(self.bounds.get().bottom()) - 8. - 16.;
-        let height = 528f32.min(below.max(240.));
+        let height = 528f32.min(f32::from(window.viewport_size().height) - 32.);
         let models = self.store.read(cx).start.models.clone();
         let keyword = self.query.read(cx).value().trim().to_lowercase();
         let auto = self.picked.auto();
@@ -239,7 +238,7 @@ impl ModelMenu {
                                     })),
                             ),
                     )
-                    .child(div().mt(px(8.)).child(segmented("model-kind", p, &kinds, value, 2, cx, |this: &mut Self, key, cx| {
+                    .child(div().mt(px(8.)).child(segmented_with("model-kind", p, &kinds, &["cat-image", "cat-video"], value, 2, cx, |this: &mut Self, key, cx| {
                         this.kind = if key == "video" { Kind::Video } else { Kind::Image };
                         cx.notify();
                     }))),
@@ -282,7 +281,26 @@ impl Render for ModelMenu {
                             cx.notify();
                         })
                     }))
-                    .child(dropdown(false, false, 8., self.panel(p, window, cx)))
+                    .child({
+                        // 下方放得下就在下方，否则上方，都放不下时在按钮右侧并贴着窗口上下边缘移动
+                        let b = self.bounds.get();
+                        let (win_w, win_h) = (f32::from(window.viewport_size().width), f32::from(window.viewport_size().height));
+                        let _ = win_w;
+                        let below = win_h - f32::from(b.bottom()) - 24.;
+                        let above = f32::from(b.top()) - 24.;
+                        let panel = self.panel(p, window, cx);
+
+                        if below >= 528. {
+                            dropdown(false, false, 8., panel)
+                        } else if above >= 528. {
+                            dropdown(true, false, 8., panel)
+                        } else {
+                            let height = 528f32.min(win_h - 32.);
+                            let top = f32::from(b.top()).min(win_h - 16. - height).max(16.);
+
+                            deferred(anchored().position(point(b.right() + px(8.), px(top))).anchor(Anchor::TopLeft).child(panel)).with_priority(5).into_any_element()
+                        }
+                    })
             })
     }
 }
