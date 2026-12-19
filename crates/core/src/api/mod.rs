@@ -4,6 +4,15 @@ use reqwest::{StatusCode, header};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
+pub mod account;
+pub mod billing;
+pub mod channels;
+pub mod library;
+pub mod mcp;
+pub mod models;
+pub mod referral;
+pub mod site;
+
 use crate::{auth::Handoff, config, session_file};
 
 const SESSION_COOKIE: &str = "sp_session";
@@ -22,8 +31,17 @@ pub enum Error {
     /// 非 2xx 响应：状态码与站点给出的原因
     #[error("{message}")]
     Status { status: u16, message: String },
+    /// 429：`retry_after` 为还需等待的秒数，取响应头 `Retry-After`，没有时取响应体的 `retryAfter`
+    #[error("{message}")]
+    RateLimited { message: String, retry_after: Option<u64> },
+    /// 402：积分不足等需要先付费的请求
+    #[error("{message}")]
+    PaymentRequired { message: String },
     #[error("network error: {0}")]
     Network(#[from] reqwest::Error),
+    /// 响应不是预期的 JSON
+    #[error("unexpected response: {0}")]
+    Decode(#[from] serde_json::Error),
     #[error("secure storage error: {0}")]
     Vault(#[from] keyring::Error),
     #[error("cannot save the session: {0}")]
@@ -59,6 +77,86 @@ pub struct Client {
     http: reqwest::Client,
     site: Url,
     token: Mutex<Option<String>>,
+    /// 令牌是否与本机的 `session` 文件同步；测试用的客户端不读写这个文件
+    persist: bool,
+}
+
+/// 一次请求的完整响应：非 2xx 不转成错误，供需要读取错误响应体的接口自行处理
+#[derive(Debug)]
+pub struct Reply {
+    pub status: StatusCode,
+    pub headers: header::HeaderMap,
+    pub body: Vec<u8>,
+}
+
+impl Reply {
+    pub fn is_success(&self) -> bool {
+        self.status.is_success()
+    }
+
+    /// 把响应体解析为 JSON；没有内容（204 或空体）按 `null` 解析
+    pub fn json<T: serde::de::DeserializeOwned>(&self) -> Result<T, Error> {
+        if self.status == StatusCode::NO_CONTENT || self.body.iter().all(u8::is_ascii_whitespace) {
+            return Ok(serde_json::from_value(serde_json::Value::Null)?);
+        }
+
+        Ok(serde_json::from_slice(&self.body)?)
+    }
+
+    /// 非 2xx 响应的原因：依次取响应体的 `message` 与 `error`，没有时取状态码的说明
+    pub fn message(&self) -> String {
+        #[derive(Deserialize)]
+        struct Body {
+            message: Option<String>,
+            error: Option<String>,
+        }
+
+        serde_json::from_slice::<Body>(&self.body)
+            .ok()
+            .and_then(|body| body.message.or(body.error))
+            .filter(|message| !message.is_empty())
+            .unwrap_or_else(|| self.status.canonical_reason().unwrap_or_default().to_owned())
+    }
+
+    /// 非 2xx 响应对应的错误：429 为 `RateLimited`，402 为 `PaymentRequired`，其余为 `Status`
+    pub fn failure(&self) -> Error {
+        let message = self.message();
+
+        match self.status {
+            StatusCode::TOO_MANY_REQUESTS => {
+                let retry_after = self
+                    .headers
+                    .get(header::RETRY_AFTER)
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|value| value.trim().parse().ok())
+                    .or_else(|| serde_json::from_slice::<serde_json::Value>(&self.body).ok()?.get("retryAfter")?.as_u64());
+
+                Error::RateLimited { message, retry_after }
+            }
+            StatusCode::PAYMENT_REQUIRED => Error::PaymentRequired { message },
+            status => Error::Status { status: status.as_u16(), message },
+        }
+    }
+
+    /// 2xx 时解析 JSON，否则返回 `failure`
+    pub fn into_json<T: serde::de::DeserializeOwned>(self) -> Result<T, Error> {
+        if self.is_success() { self.json() } else { Err(self.failure()) }
+    }
+}
+
+/// 拼接查询串：值会做百分号编码，`None` 的项省略
+pub fn with_query(path: &str, query: &[(&str, Option<String>)]) -> String {
+    let mut serializer = url::form_urlencoded::Serializer::new(String::new());
+    let mut any = false;
+
+    for (name, value) in query {
+        if let Some(value) = value {
+            serializer.append_pair(name, value);
+            any = true;
+        }
+    }
+
+    if any { format!("{path}?{}", serializer.finish()) } else { path.to_owned() }
 }
 
 impl Client {
@@ -69,7 +167,19 @@ impl Client {
             .expect("valid http client");
         let token = session_file::get();
 
-        Self { http, site: config::site(), token: Mutex::new(token) }
+        Self { http, site: config::site(), token: Mutex::new(token), persist: true }
+    }
+
+    /// 指定站点与会话令牌的客户端，不读写本机的 `session` 文件；用于测试与不经本机会话的场景
+    pub fn with_site(site: Url, token: Option<String>) -> Self {
+        let http = reqwest::Client::builder().user_agent(concat!("ShotPoet-Desktop/", env!("CARGO_PKG_VERSION"))).build().expect("valid http client");
+
+        Self { http, site, token: Mutex::new(token), persist: false }
+    }
+
+    /// 站点的根地址
+    pub fn site(&self) -> &Url {
+        &self.site
     }
 
     /// 是否保存着登录会话，不核对是否仍然有效
@@ -152,8 +262,8 @@ impl Client {
         Ok(self.http.request(method, self.url(path)).header(header::COOKIE, cookie))
     }
 
-    /// 发送请求并解析 JSON 响应：401 清除本机保存的令牌并返回 `Unauthorized`，其他非 2xx 返回 `Status`，204 按 `null` 解析
-    pub async fn json<T: serde::de::DeserializeOwned>(&self, request: reqwest::RequestBuilder) -> Result<T, Error> {
+    /// 发送请求并读出完整响应：401 清除本机保存的令牌并返回 `Unauthorized`，其余状态码都原样返回
+    pub async fn exec(&self, request: reqwest::RequestBuilder) -> Result<Reply, Error> {
         let response = request.send().await?;
         let status = response.status();
 
@@ -162,24 +272,16 @@ impl Client {
             return Err(Error::Unauthorized);
         }
 
-        if !status.is_success() {
-            #[derive(Deserialize)]
-            struct Body {
-                message: Option<String>,
-                error: Option<String>,
-            }
+        let headers = response.headers().clone();
+        let body = response.bytes().await?.to_vec();
 
-            let body = response.json::<Body>().await.ok();
-            let message = body.and_then(|body| body.message.or(body.error)).unwrap_or_else(|| status.canonical_reason().unwrap_or_default().to_owned());
+        Ok(Reply { status, headers, body })
+    }
 
-            return Err(Error::Status { status: status.as_u16(), message });
-        }
-
-        if status == StatusCode::NO_CONTENT {
-            return Ok(serde_json::from_value(serde_json::Value::Null).map_err(|error| Error::Server(error.to_string()))?);
-        }
-
-        Ok(response.json().await?)
+    /// 发送请求并解析 JSON 响应：401 清除本机保存的令牌并返回 `Unauthorized`，429 为 `RateLimited`，402 为 `PaymentRequired`，
+    /// 其他非 2xx 返回 `Status`，204 与空响应体按 `null` 解析
+    pub async fn json<T: serde::de::DeserializeOwned>(&self, request: reqwest::RequestBuilder) -> Result<T, Error> {
+        self.exec(request).await?.into_json()
     }
 
     /// 读取接口的 JSON：`GET path`
@@ -190,6 +292,26 @@ impl Client {
     /// 提交 JSON 并读取响应：`POST path`
     pub async fn post<B: Serialize + ?Sized, T: serde::de::DeserializeOwned>(&self, path: &str, body: &B) -> Result<T, Error> {
         self.json(self.request(reqwest::Method::POST, path)?.json(body)).await
+    }
+
+    /// 提交 JSON 并读取响应：`PUT path`
+    pub async fn put<B: Serialize + ?Sized, T: serde::de::DeserializeOwned>(&self, path: &str, body: &B) -> Result<T, Error> {
+        self.json(self.request(reqwest::Method::PUT, path)?.json(body)).await
+    }
+
+    /// 提交 JSON 并读取响应：`PATCH path`
+    pub async fn patch<B: Serialize + ?Sized, T: serde::de::DeserializeOwned>(&self, path: &str, body: &B) -> Result<T, Error> {
+        self.json(self.request(reqwest::Method::PATCH, path)?.json(body)).await
+    }
+
+    /// 不带请求体的请求：`method path`，用于 `POST`、`PUT`、`DELETE`
+    pub async fn call<T: serde::de::DeserializeOwned>(&self, method: reqwest::Method, path: &str) -> Result<T, Error> {
+        self.json(self.request(method, path)?).await
+    }
+
+    /// 提交 multipart 表单并读取响应：`POST path`
+    pub async fn post_form<T: serde::de::DeserializeOwned>(&self, path: &str, form: reqwest::multipart::Form) -> Result<T, Error> {
+        self.json(self.request(reqwest::Method::POST, path)?.multipart(form)).await
     }
 
     /// 读取站内文件（预览图等）：路径必须是站内的绝对路径，完整地址与 `//host` 会把登录会话发给别的主机，一律拒绝；
@@ -219,7 +341,10 @@ impl Client {
     /// 清除本机的登录会话
     fn forget(&self) -> Result<(), Error> {
         *self.token.lock().unwrap() = None;
-        session_file::remove()?;
+
+        if self.persist {
+            session_file::remove()?;
+        }
 
         Ok(())
     }

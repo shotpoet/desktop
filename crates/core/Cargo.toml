@@ -10,10 +10,13 @@ shotpoet-editor = { path = '../editor' }
 directories = '6'
 keyring = { version = '3', features = ['apple-native', 'windows-native', 'sync-secret-service'] }
 rand = '0.9'
-reqwest = { version = '0.12', default-features = false, features = ['json', 'rustls-tls', 'multipart'] }
+reqwest = { version = '0.12', default-features = false, features = ['json', 'rustls-tls', 'multipart', 'stream'] }
 serde = { version = '1', features = ['derive'] }
 serde_json = '1'
 sha2 = '0.10'
 thiserror = '2'
-tokio = { version = '1', features = ['rt-multi-thread', 'macros', 'time'] }
+tokio = { version = '1', features = ['rt-multi-thread', 'macros', 'time', 'net', 'io-util', 'sync', 'fs'] }
 url = '2'
+bytes = '1'
+futures-util = '0.3'
+mime_guess = '2'

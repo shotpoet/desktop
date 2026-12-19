@@ -6,6 +6,7 @@ pub mod auth;
 pub mod config;
 pub mod credentials;
 pub mod session_file;
+pub mod update;
 pub mod vault;
 
 use std::sync::LazyLock;

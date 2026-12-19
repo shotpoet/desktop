@@ -6385,8 +6385,11 @@ name = "shotpoet-core"
 version = "0.7.0"
 dependencies = [
  "base64 0.22.1",
+ "bytes",
  "directories",
+ "futures-util",
  "keyring",
+ "mime_guess",
  "rand 0.9.5",
  "reqwest",
  "serde",
