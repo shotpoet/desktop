@@ -111,6 +111,7 @@ pub struct StoryboardStage {
     /// 新插入的段落：重新读取工作台后滚到它
     pending_jump: Option<String>,
     focus: Option<String>,
+    focus_handle: FocusHandle,
     /// 定位到的段落的高亮：段落标识与开始时间
     flash: Option<(String, Instant)>,
 }
@@ -149,6 +150,7 @@ impl StoryboardStage {
             body: Measure::default(),
             pending_jump: None,
             focus: None,
+            focus_handle: cx.focus_handle(),
             flash: None,
         }
     }
@@ -626,19 +628,10 @@ impl Render for StoryboardStage {
             self.focus = None;
         }
 
-        let escape = (self.confirm.is_some() || self.menu.is_some()).then(|| {
-            let this = cx.entity().downgrade();
-
-            kit::escape_listener(move |_, cx| {
-                let _ = this.update(cx, |this, cx| {
-                    if this.confirm.take().is_some() {
-                        cx.notify();
-                    } else {
-                        this.close_menu(cx);
-                    }
-                });
-            })
-        });
+        // 弹窗或菜单打开时焦点放进故事板，Esc 才能关闭它们
+        if (self.confirm.is_some() || self.menu.is_some()) && !self.focus_handle.contains_focused(window, cx) {
+            window.focus(&self.focus_handle, cx);
+        }
 
         let header = self.render_header(&episodes, window, cx);
         let strips = self.render_strips(&episodes, &shots, &current, &picked, window, cx);
@@ -698,7 +691,26 @@ impl Render for StoryboardStage {
             .child(header)
             .child(div().relative().flex_1().min_h_0().rounded(px(20.)).overflow_hidden().bg(body_bg(p)).child(self.body.element(entity)).child(content));
 
-        div().size_full().flex().justify_center().child(card).children(confirm).children(notice).children(escape)
+        div()
+            .id("storyboard-root")
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key != "escape" {
+                    return;
+                }
+
+                if this.confirm.take().is_some() {
+                    cx.notify();
+                } else if this.menu.is_some() {
+                    this.close_menu(cx);
+                }
+            }))
+            .size_full()
+            .flex()
+            .justify_center()
+            .child(card)
+            .children(confirm)
+            .children(notice)
     }
 }
 

@@ -43,6 +43,7 @@ pub struct SegmentBlock {
     pub(super) player: Option<(String, Entity<ShotPlayer>)>,
     pub(super) picking: bool,
     flash: Option<Instant>,
+    focus_handle: FocusHandle,
     /// 视频文件有没有音轨，按地址缓存
     pub(super) audio: std::collections::HashMap<String, bool>,
     pub(super) probing: std::collections::HashSet<String>,
@@ -56,7 +57,7 @@ impl SegmentBlock {
         let ask_input = cx.new(|cx| TextareaState::new(window, cx).placeholder(t("agent.workspace.askPlaceholder")));
         let prompt = PromptState::new(&key, &store, window, cx);
 
-        Self { key, store, host, wide: false, menu: None, closed: None, name_input: None, name_cancelled: false, ask_input, prompt, player: None, picking: false, flash: None, audio: Default::default(), probing: Default::default(), video_measure: Default::default() }
+        Self { key, store, host, wide: false, menu: None, closed: None, name_input: None, name_cancelled: false, ask_input, prompt, player: None, picking: false, flash: None, focus_handle: cx.focus_handle(), audio: Default::default(), probing: Default::default(), video_measure: Default::default() }
     }
 
     /// 宿主给出的布局：块宽不足 760 时两个面板上下排列；新加的段落挂上后聚焦它的提示词
@@ -274,26 +275,12 @@ impl Render for SegmentBlock {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.theme();
         let Some(shot) = self.shot(cx) else { return div().into_any_element() };
-        let escape = (self.menu.is_some() || self.picking || self.prompt.enlarged).then(|| {
-            let this = cx.entity().downgrade();
+        // 菜单、资源库面板或放大编辑打开时焦点放进详情块，Esc 才能关闭它们（编辑提示词时 Esc 由编辑器自己处理）
+        let overlay = self.menu.is_some() || self.picking || self.prompt.enlarged;
 
-            super::kit::escape_listener(move |_, cx| {
-                let _ = this.update(cx, |this, cx| {
-                    if this.prompt.mention.is_some() {
-                        return;
-                    }
-
-                    if this.menu.is_some() {
-                        this.close_menu(cx);
-                    } else if this.picking {
-                        this.picking = false;
-                        cx.notify();
-                    } else if this.prompt.enlarged {
-                        this.close_enlarged(cx);
-                    }
-                });
-            })
-        });
+        if overlay && !self.prompt.dialog_editing && !self.focus_handle.contains_focused(window, cx) {
+            window.focus(&self.focus_handle, cx);
+        }
 
         let name = self.name_field(&shot, p, cx);
         let ask = self.ask_popover(p, cx);
@@ -302,6 +289,27 @@ impl Render for SegmentBlock {
         let enlarged = self.render_enlarged(&shot, window, cx);
 
         div()
+            .id("segment-block")
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key != "escape" || this.prompt.mention.is_some() {
+                    return;
+                }
+
+                if this.menu.is_some() {
+                    this.close_menu(cx);
+                } else if this.picking {
+                    this.picking = false;
+                    cx.notify();
+                } else if this.prompt.enlarged {
+                    if this.prompt.dialog_editing {
+                        window.blur(cx);
+                        this.close_enlarged(cx);
+                    } else {
+                        this.close_enlarged(cx);
+                    }
+                }
+            }))
             .v_flex()
             .relative()
             .w_full()
@@ -362,7 +370,6 @@ impl Render for SegmentBlock {
                     .child(video_panel),
             )
             .children(enlarged)
-            .children(escape)
             .when_some(self.flash, |el, at| {
                 let fade = 1.0 - (at.elapsed().as_secs_f32() / 0.6).min(1.0);
 
