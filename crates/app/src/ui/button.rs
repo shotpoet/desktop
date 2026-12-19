@@ -1,0 +1,128 @@
+//! 按钮：描边、深色、主色与危险四种，均为全圆角；常规 36 高、左右 16，小号 28 高、左右 12
+
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use crate::theme::{ThemeExt, Typography};
+use crate::ui::icon;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// `surface` 底色加描边
+    Outline,
+    /// `primary` 底色
+    Dark,
+    /// `accent` 底色，不可用时为 `disabled`
+    Primary,
+    /// `warning` 底色
+    Danger,
+}
+
+type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+#[derive(IntoElement)]
+pub struct Btn {
+    id: ElementId,
+    kind: Kind,
+    label: SharedString,
+    small: bool,
+    disabled: bool,
+    dim: bool,
+    icon: Option<&'static str>,
+    min_width: Option<f32>,
+    on_click: Option<Click>,
+}
+
+pub fn outline(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Btn {
+    Btn::new(id, Kind::Outline, label)
+}
+
+pub fn dark(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Btn {
+    Btn::new(id, Kind::Dark, label)
+}
+
+pub fn primary(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Btn {
+    Btn::new(id, Kind::Primary, label)
+}
+
+pub fn danger(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Btn {
+    Btn::new(id, Kind::Danger, label)
+}
+
+impl Btn {
+    fn new(id: impl Into<ElementId>, kind: Kind, label: impl Into<SharedString>) -> Self {
+        Self { id: id.into(), kind, label: label.into(), small: false, disabled: false, dim: false, icon: None, min_width: None, on_click: None }
+    }
+
+    pub fn small(mut self) -> Self {
+        self.small = true;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// 进行中：按钮淡化并不响应点击
+    pub fn busy(mut self, busy: bool) -> Self {
+        self.dim = busy;
+        self.disabled |= busy;
+        self
+    }
+
+    pub fn icon(mut self, name: &'static str) -> Self {
+        self.icon = Some(name);
+        self
+    }
+
+    pub fn min_w(mut self, width: f32) -> Self {
+        self.min_width = Some(width);
+        self
+    }
+
+    pub fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Box::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for Btn {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let p = cx.theme();
+        let (background, color) = match self.kind {
+            Kind::Outline => (p.surface, p.primary),
+            Kind::Dark => (p.primary, p.inverse),
+            Kind::Primary => (if self.disabled && !self.dim { p.disabled } else { p.accent }, p.inverse),
+            Kind::Danger => (p.warning, p.inverse),
+        };
+        let disabled = self.disabled;
+        let kind = self.kind;
+
+        div()
+            .id(self.id)
+            .h(px(if self.small { 28. } else { 36. }))
+            .px(px(if self.small { 12. } else { 16. }))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(4.))
+            .rounded_full()
+            .whitespace_nowrap()
+            .bg(background)
+            .text_color(color)
+            .when(self.small, |button| button.t_caption())
+            .when(!self.small, |button| if kind == Kind::Outline { button.t_body() } else { button.t_body_strong() })
+            .when(kind == Kind::Outline, |button| button.border_1().border_color(p.border))
+            .when_some(self.min_width, |button, width| button.min_w(px(width)))
+            .when(self.dim, |button| button.opacity(0.6))
+            .when(disabled, |button| button.cursor_default())
+            .when(!disabled, |button| {
+                button.cursor_pointer().hover(move |style| if kind == Kind::Outline { style.border_color(p.border_strong) } else { style.opacity(0.88) })
+            })
+            .when_some(self.icon, |button, name| button.child(icon(name, 16, color)))
+            .child(self.label)
+            .when_some(self.on_click.filter(|_| !disabled), |button, handler| button.on_click(move |event, window, cx| handler(event, window, cx)))
+    }
+}

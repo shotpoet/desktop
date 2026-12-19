@@ -1,1 +1,224 @@
-//! menu：占位，由需要它的区域实现
+//! 弹出菜单：36 高的菜单项，圆角 12、相邻项间距 1，分隔线、勾选项与悬停展开的子菜单；
+//! 由 `MenuView` 实体持有子菜单的展开状态，点击菜单项后调用回调并发出 `MenuEvent::Dismiss`
+
+use std::rc::Rc;
+
+use gpui_kit::base::StyledExt as _;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use crate::theme::{Palette, ThemeExt, Typography};
+use crate::ui::icon;
+use crate::ui::popup::{Align, BoundsCell, Place, Side, popup};
+
+pub type Action = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// 菜单项：`checked` 为 `Some` 时是单选项，右侧显示勾选标记（选中时）；`close` 为假时点击后菜单保持打开
+#[derive(Clone)]
+pub struct Item {
+    pub icon: Option<&'static str>,
+    pub label: SharedString,
+    pub trail: Option<SharedString>,
+    pub checked: Option<bool>,
+    pub close: bool,
+    pub disabled: bool,
+    pub on_click: Option<Action>,
+}
+
+impl Item {
+    pub fn new(label: impl Into<SharedString>, on_click: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        Self { icon: None, label: label.into(), trail: None, checked: None, close: true, disabled: false, on_click: Some(Rc::new(on_click)) }
+    }
+
+    pub fn icon(mut self, name: &'static str) -> Self {
+        self.icon = Some(name);
+        self
+    }
+
+    pub fn trail(mut self, text: impl Into<SharedString>) -> Self {
+        self.trail = Some(text.into());
+        self
+    }
+
+    pub fn checked(mut self, checked: bool) -> Self {
+        self.checked = Some(checked);
+        self
+    }
+
+    pub fn keep_open(mut self) -> Self {
+        self.close = false;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+}
+
+/// 自定义内容：参数为关闭菜单的回调
+pub type Custom = Rc<dyn Fn(&mut Window, &mut App, Action) -> AnyElement>;
+
+#[derive(Clone)]
+pub enum Entry {
+    Item(Item),
+    Separator,
+    /// 悬停展开的子菜单：`width` 为子菜单宽度
+    Submenu { icon: Option<&'static str>, label: SharedString, trail: Option<SharedString>, width: f32, entries: Vec<Entry> },
+    Custom(Custom),
+}
+
+pub enum MenuEvent {
+    Dismiss,
+}
+
+impl EventEmitter<MenuEvent> for MenuView {}
+
+pub struct MenuView {
+    entries: Vec<Entry>,
+    width: f32,
+    /// 展开的子菜单：条目序号、子菜单与订阅
+    open: Option<(usize, Entity<MenuView>, Subscription)>,
+    rows: Vec<BoundsCell>,
+    max_height: Option<f32>,
+}
+
+impl MenuView {
+    pub fn new(entries: Vec<Entry>, width: f32) -> Self {
+        let rows = entries.iter().map(|_| BoundsCell::default()).collect();
+
+        Self { entries, width, open: None, rows, max_height: None }
+    }
+
+    pub fn max_height(mut self, height: f32) -> Self {
+        self.max_height = Some(height);
+        self
+    }
+
+    pub fn set_entries(&mut self, entries: Vec<Entry>, cx: &mut Context<Self>) {
+        self.rows = entries.iter().map(|_| BoundsCell::default()).collect();
+        self.entries = entries;
+        self.open = None;
+        cx.notify();
+    }
+
+    fn open_submenu(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.open.as_ref().is_some_and(|(open, _, _)| *open == index) {
+            return;
+        }
+
+        let Some(Entry::Submenu { entries, width, .. }) = self.entries.get(index) else { return };
+        let nested = cx.new(|_| MenuView::new(entries.clone(), *width));
+        let subscription = cx.subscribe(&nested, |_, _, _: &MenuEvent, cx| cx.emit(MenuEvent::Dismiss));
+
+        self.open = Some((index, nested, subscription));
+        cx.notify();
+    }
+}
+
+/// 菜单项的行：高 36、圆角 12，悬停与高亮为 `surface_hover`
+pub fn row(id: impl Into<ElementId>, p: Palette, highlighted: bool) -> Stateful<Div> {
+    div().id(id).h(px(36.)).flex_none().h_flex().items_center().gap(px(8.)).px(px(8.)).rounded(px(12.)).t_body().text_color(p.primary).cursor_pointer().when(highlighted, |row| row.bg(p.surface_hover)).hover(|row| row.bg(p.surface_hover))
+}
+
+/// 菜单卡片：圆角 20、`surface` 底色、弹层阴影，内边距 8
+pub fn card(p: Palette) -> Div {
+    div().v_flex().rounded(px(20.)).bg(p.surface).shadow(p.popover()).p(px(8.)).text_color(p.primary)
+}
+
+pub fn separator(p: Palette) -> impl IntoElement {
+    div().mx(px(8.)).my(px(8.)).h(px(1.)).flex_none().bg(p.surface_hover)
+}
+
+impl Render for MenuView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = cx.theme();
+        let dismiss: Action = {
+            let view = cx.entity().downgrade();
+
+            Rc::new(move |_, cx| {
+                let _ = view.update(cx, |_, cx| cx.emit(MenuEvent::Dismiss));
+            })
+        };
+        let open_index = self.open.as_ref().map(|(index, _, _)| *index);
+        let mut children: Vec<AnyElement> = Vec::new();
+
+        for (index, entry) in self.entries.iter().enumerate() {
+            match entry {
+                Entry::Separator => children.push(separator(p).into_any_element()),
+                Entry::Custom(build) => children.push(build(window, cx, dismiss.clone())),
+                Entry::Item(item) => {
+                    let item = item.clone();
+                    let view = cx.entity().downgrade();
+
+                    children.push(
+                        row(("menu-item", index), p, item.checked == Some(true))
+                            .when(item.disabled, |row| row.cursor_default().text_color(p.disabled))
+                            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                                if *hovered && this.open.is_some() {
+                                    this.open = None;
+                                    cx.notify();
+                                }
+                            }))
+                            .when_some(item.icon, |row, name| row.child(icon(name, 20, if item.disabled { p.disabled } else { p.primary })))
+                            .child(div().flex_1().min_w_0().truncate().child(item.label.clone()))
+                            .when_some(item.trail.clone(), |row, text| row.child(div().t_caption().text_color(p.secondary).child(text)))
+                            .when(item.checked == Some(true), |row| row.child(icon("check", 16, p.accent)))
+                            .when(item.checked == Some(false), |row| row.child(div().size(px(16.))))
+                            .when(!item.disabled, |row| {
+                                row.on_click(move |_, window, cx| {
+                                    if let Some(action) = &item.on_click {
+                                        action(window, cx);
+                                    }
+                                    if item.close {
+                                        let _ = view.update(cx, |_, cx| cx.emit(MenuEvent::Dismiss));
+                                    }
+                                })
+                            })
+                            .into_any_element(),
+                    );
+                }
+                Entry::Submenu { icon: name, label, trail, .. } => {
+                    let cell = self.rows[index].clone();
+
+                    children.push(
+                        row(("menu-sub", index), p, open_index == Some(index))
+                            .relative()
+                            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                                if *hovered {
+                                    this.open_submenu(index, cx);
+                                }
+                            }))
+                            .child(cell.track())
+                            .when_some(*name, |row, name| row.child(icon(name, 20, p.primary)))
+                            .child(div().flex_1().min_w_0().truncate().child(label.clone()))
+                            .child(div().h_flex().items_center().gap(px(4.)).t_caption().text_color(p.secondary).when_some(trail.clone(), |row, text| row.child(text)).child(icon("chevron-right", 16, p.tertiary)))
+                            .into_any_element(),
+                    );
+                }
+            }
+        }
+
+        let nested = self.open.as_ref().map(|(index, view, _)| {
+            let target = self.rows[*index].get();
+
+            deferred(anchored().anchor(Anchor::TopLeft).attach(target, Anchor::TopRight).offset(point(px(-4.), px(-8.))).child(div().occlude().child(view.clone()))).with_priority(21)
+        });
+        let _ = window;
+
+        div()
+            .id("menu-card")
+            .w(px(self.width))
+            .when_some(self.max_height, |card, height| card.max_h(px(height)).overflow_y_scroll())
+            .child(card(p).w_full().children(children))
+            .children(nested)
+    }
+}
+
+/// 以 `target` 为触发元素显示菜单
+pub fn show(window: &Window, view: &Entity<MenuView>, target: Bounds<Pixels>, place: Place, on_dismiss: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
+    popup(window, target, place, view.clone(), on_dismiss)
+}
+
+pub const BELOW_START: Place = Place::new(Side::Below, Align::Start, 4.);
+pub const BELOW_END: Place = Place::new(Side::Below, Align::End, 4.);

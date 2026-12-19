@@ -1,1 +1,431 @@
-//! 账户：账户菜单、账户管理弹窗各分页、积分抽屉与更新提示
+//! 账户：侧栏底部的账户入口与账户菜单、账户管理弹窗各分页、项目积分抽屉与更新提示
+
+use std::rc::Rc;
+
+use gpui_kit::base::StyledExt as _;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use crate::i18n::{self, Language, t};
+use crate::store::AppStore;
+use crate::theme::{self, Palette, Preference, ThemeExt, Typography};
+use crate::ui::avatar::{Tone, avatar};
+use crate::ui::menu::{self, Entry, Item, MenuEvent, MenuView};
+use crate::ui::popup::{Align, BoundsCell, Place, Side, popup};
+use crate::ui::{account_name, compact_credits, icon};
+
+mod billing;
+mod channels;
+mod dialog;
+mod drawer;
+mod folder;
+mod mcp;
+mod ownmodels;
+mod parts;
+mod profile;
+mod referral;
+mod usage;
+
+pub use dialog::Tab;
+use dialog::{AccountDialog, DialogEvent};
+
+/// 账户入口的宿主：全局句柄，其他区域经 `open` 打开账户管理的某个分页
+struct Handle(WeakEntity<Footer>);
+
+impl Global for Handle {}
+
+/// 打开账户管理弹窗的某个分页
+pub fn open(cx: &mut App, tab: Tab) {
+    if let Some(handle) = cx.try_global::<Handle>().map(|handle| handle.0.clone()) {
+        let _ = handle.update(cx, |footer, cx| footer.request(Request::Dialog(tab), cx));
+    }
+}
+
+enum Request {
+    Dialog(Tab),
+}
+
+pub struct Footer {
+    store: Entity<AppStore>,
+    sign_out: Rc<dyn Fn(&mut App)>,
+    /// 当前页面是项目的工作台：积分入口打开项目的积分抽屉，否则打开账户的用量
+    in_project: bool,
+    account_cell: BoundsCell,
+    pill_cell: BoundsCell,
+    menu: Option<(Entity<MenuView>, Subscription)>,
+    drawer: bool,
+    dialog: Option<(Entity<AccountDialog>, Subscription)>,
+    request: Option<Request>,
+}
+
+impl Footer {
+    pub fn new(store: Entity<AppStore>, sign_out: Rc<dyn Fn(&mut App)>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        cx.set_global(Handle(cx.entity().downgrade()));
+
+        Self { store, sign_out, in_project: false, account_cell: BoundsCell::default(), pill_cell: BoundsCell::default(), menu: None, drawer: false, dialog: None, request: None }
+    }
+
+    pub fn set_in_project(&mut self, in_project: bool, cx: &mut Context<Self>) {
+        if self.in_project != in_project {
+            self.in_project = in_project;
+            self.drawer = false;
+            cx.notify();
+        }
+    }
+
+    fn request(&mut self, request: Request, cx: &mut Context<Self>) {
+        self.request = Some(request);
+        cx.notify();
+    }
+
+    fn close_menu(&mut self, cx: &mut Context<Self>) {
+        self.menu = None;
+        cx.notify();
+    }
+
+    fn toggle_menu(&mut self, cx: &mut Context<Self>) {
+        if self.menu.is_some() {
+            return self.close_menu(cx);
+        }
+
+        self.drawer = false;
+        self.store.update(cx, |store, cx| store.load_profile(cx));
+
+        let entries = self.menu_entries(cx);
+        let view = cx.new(|_| MenuView::new(entries, 288.));
+        let subscription = cx.subscribe(&view, |this, _, _: &MenuEvent, cx| this.close_menu(cx));
+
+        self.menu = Some((view, subscription));
+        cx.notify();
+    }
+
+    /// 积分胶囊：在项目里打开项目的积分抽屉，否则打开账户的用量
+    fn open_credits(&mut self, cx: &mut Context<Self>) {
+        if !self.in_project {
+            return self.request(Request::Dialog(Tab::Usage), cx);
+        }
+
+        self.drawer = !self.drawer;
+        if self.drawer
+            && let Some(project) = self.store.read(cx).project.clone()
+        {
+            self.store.update(cx, |store, cx| store.load_project_credits(project, cx));
+        }
+        cx.notify();
+    }
+
+    fn menu_entries(&self, cx: &mut Context<Self>) -> Vec<Entry> {
+        let me = cx.entity().downgrade();
+        let store = self.store.clone();
+        let site = self.store.read(cx).client.site().clone();
+        let support = self.store.read(cx).acct.support.clone();
+        let open_tab = |tab: Tab| {
+            let me = me.clone();
+
+            move |_: &mut Window, cx: &mut App| {
+                let _ = me.update(cx, |footer, cx| footer.request(Request::Dialog(tab), cx));
+            }
+        };
+        let page = |path: &'static str| {
+            let site = site.clone();
+
+            move |_: &mut Window, cx: &mut App| {
+                if let Ok(url) = site.join(path) {
+                    cx.open_url(url.as_str());
+                }
+            }
+        };
+
+        let header = {
+            let store = store.clone();
+
+            Entry::Custom(Rc::new(move |_, cx, _| {
+                let p = cx.theme();
+                let store = store.read(cx);
+                let name = account_name(&store.account.name, &store.account.email);
+
+                div()
+                    .h(px(52.))
+                    .p(px(8.))
+                    .h_flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(avatar(36., &name, store.acct.avatar.clone(), Tone::Secondary, p))
+                    .child(div().min_w_0().child(div().truncate().t_body_strong().child(name)).child(div().truncate().t_caption().text_color(p.disabled).child(store.account.email.clone())))
+                    .into_any_element()
+            }))
+        };
+
+        let credit = {
+            let store = store.clone();
+            let usage = open_tab(Tab::Usage);
+            let buy = page("/pricing");
+
+            Entry::Custom(Rc::new(move |_, cx, dismiss| {
+                let p = cx.theme();
+                let credits = i18n_number(store.read(cx).account.credits);
+                let (usage, buy, close_usage, close_buy) = (usage.clone(), buy.clone(), dismiss.clone(), dismiss);
+
+                div()
+                    .mt(px(1.))
+                    .mb(px(1.))
+                    .v_flex()
+                    .gap(px(8.))
+                    .p(px(8.))
+                    .rounded(px(12.))
+                    .bg(p.background)
+                    .child(
+                        div()
+                            .id("menu-credit")
+                            .h(px(16.))
+                            .h_flex()
+                            .items_center()
+                            .gap(px(2.))
+                            .cursor_pointer()
+                            .t_caption_strong()
+                            .child(div().flex_1().child(t("nav.credit")))
+                            .child(div().mr(px(2.)).t_caption().text_color(p.secondary).child(credits))
+                            .child(icon("chevron-right", 16, p.tertiary))
+                            .on_click(move |_, window, cx| {
+                                usage(window, cx);
+                                close_usage(window, cx);
+                            }),
+                    )
+                    .child(
+                        div()
+                            .id("menu-buy")
+                            .h(px(28.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(12.))
+                            .bg(p.primary)
+                            .text_color(p.inverse)
+                            .t_caption_strong()
+                            .cursor_pointer()
+                            .hover(|button| button.opacity(0.88))
+                            .child(t("nav.buyCredit"))
+                            .on_click(move |_, window, cx| {
+                                buy(window, cx);
+                                close_buy(window, cx);
+                            }),
+                    )
+                    .into_any_element()
+            }))
+        };
+
+        let themes = Preference::ALL
+            .into_iter()
+            .map(|choice| {
+                Entry::Item(
+                    Item::new(t(&format!("nav.themes.{}", choice.code())), move |_, cx| {
+                        let appearance = cx.window_appearance();
+                        theme::set_preference(choice, appearance, cx);
+                    })
+                    .icon(choice.icon())
+                    .checked(theme::preference() == choice),
+                )
+            })
+            .collect();
+
+        let languages = Language::ALL
+            .into_iter()
+            .map(|language| {
+                let store = store.clone();
+
+                Entry::Item(
+                    Item::new(language.label(), move |_, cx| {
+                        i18n::set_language(language);
+                        let _ = store.update(cx, |store, cx| store.save_language(language.code(), cx));
+                        cx.refresh_windows();
+                    })
+                    .checked(i18n::language() == language),
+                )
+            })
+            .collect();
+
+        let mut support_entries = vec![Entry::Item(Item::new(t("nav.support.help"), page("/help")).icon("help"))];
+        let feedback = support.as_ref().map_or_else(|| "mailto:support@shotpoet.ai".to_owned(), |links| links.feedback.clone());
+        if !feedback.is_empty() {
+            support_entries.push(Entry::Item(Item::new(t("nav.support.feedback"), move |_, cx| cx.open_url(&feedback)).icon("feedback")));
+        }
+        support_entries.push(Entry::Separator);
+        support_entries.push(Entry::Item(Item::new(t("nav.support.terms"), page("/terms.html")).icon("terms")));
+        support_entries.push(Entry::Item(Item::new(t("nav.support.privacy"), page("/privacy.html")).icon("privacy")));
+
+        let sign_out = self.sign_out.clone();
+
+        vec![
+            header,
+            credit,
+            Entry::Item(Item::new(t("nav.manageAccount"), open_tab(Tab::Profile)).icon("account")),
+            Entry::Item(Item::new(t("nav.folder"), open_tab(Tab::Folder)).icon("download")),
+            Entry::Item(Item::new(t("nav.channels"), open_tab(Tab::Channels)).icon("layers")),
+            Entry::Submenu { icon: Some("theme"), label: t("common.theme").into(), trail: None, width: 196., entries: themes },
+            Entry::Submenu { icon: Some("globe"), label: t("common.language").into(), trail: None, width: 196., entries: languages },
+            Entry::Submenu { icon: Some("support"), label: t("nav.support.title").into(), trail: None, width: 220., entries: support_entries },
+            Entry::Separator,
+            Entry::Item(Item::new(t("nav.logOut"), move |_, cx| sign_out(cx)).icon("logout")),
+        ]
+    }
+
+    fn open_dialog(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.drawer = false;
+
+        match &self.dialog {
+            Some((dialog, _)) => dialog.update(cx, |dialog, cx| dialog.select(tab, cx)),
+            None => {
+                let store = self.store.clone();
+                let sign_out = self.sign_out.clone();
+                let dialog = cx.new(|cx| AccountDialog::new(store, tab, sign_out, window, cx));
+                let subscription = cx.subscribe(&dialog, |this, _, _: &DialogEvent, cx| {
+                    this.dialog = None;
+                    cx.notify();
+                });
+
+                self.dialog = Some((dialog, subscription));
+            }
+        }
+
+        cx.notify();
+    }
+
+    fn update_notice(&self, p: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let release = self.store.read(cx).acct.update.clone()?;
+
+        Some(
+            div().px(px(8.)).pb(px(8.)).child(
+                div()
+                    .id("update-notice")
+                    .h(px(36.))
+                    .w_full()
+                    .min_w_0()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(8.))
+                    .rounded(px(8.))
+                    .bg(p.accent.opacity(0.08))
+                    .hover(|notice| notice.bg(p.accent.opacity(0.16)))
+                    .cursor_pointer()
+                    .t_body()
+                    .text_color(p.primary)
+                    .child(icon("download", 16, p.accent))
+                    .child(div().truncate().child(i18n::t_with("desktop.update.download", &[("version", release.version.clone())])))
+                    .on_click(move |_, _, cx| cx.open_url(&release.page)),
+            )
+            .into_any_element(),
+        )
+    }
+}
+
+fn i18n_number(value: i64) -> String {
+    parts::group(value)
+}
+
+impl Render for Footer {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(Request::Dialog(tab)) = self.request.take() {
+            self.open_dialog(tab, window, cx);
+        }
+
+        let p = cx.theme();
+        let (name, credits, image) = {
+            let store = self.store.read(cx);
+
+            (account_name(&store.account.name, &store.account.email), store.account.credits, store.acct.avatar.clone())
+        };
+        let menu_open = self.menu.is_some();
+        let notice = self.update_notice(p, cx);
+
+        let menu = self.menu.as_ref().map(|(view, _)| {
+            let me = cx.entity().downgrade();
+
+            popup(window, self.account_cell.get(), Place::new(Side::Right, Align::End, 8.), view.clone(), move |_, cx| {
+                let _ = me.update(cx, |footer, cx| footer.close_menu(cx));
+            })
+        });
+        let drawer = self.drawer.then(|| {
+            let me = cx.entity().downgrade();
+            let content = drawer::view(&self.store, p, cx);
+
+            popup(window, self.pill_cell.get(), Place::new(Side::Below, Align::End, 8.), content, move |_, cx| {
+                let _ = me.update(cx, |footer, cx| {
+                    footer.drawer = false;
+                    cx.notify();
+                });
+            })
+        });
+        let dialog = self.dialog.as_ref().map(|(dialog, _)| {
+            let me = cx.entity().downgrade();
+
+            crate::ui::dialog::modal(window, p, dialog.clone(), move |_, cx| {
+                let _ = me.update(cx, |footer, cx| {
+                    footer.dialog = None;
+                    cx.notify();
+                });
+            })
+        });
+
+        div()
+            .v_flex()
+            .flex_none()
+            .children(notice)
+            .child(
+                div()
+                    .h_flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(4.))
+                    .p(px(8.))
+                    .border_t_1()
+                    .border_color(p.alpha1)
+                    .child(
+                        div()
+                            .id("account")
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(44.))
+                            .h_flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .px(px(8.))
+                            .rounded(px(8.))
+                            .cursor_pointer()
+                            .when(menu_open, |item| item.bg(p.alpha1))
+                            .hover(|item| item.bg(p.alpha1))
+                            .child(self.account_cell.track())
+                            .child(avatar(28., &name, image, Tone::Tertiary, p))
+                            .child(div().flex_1().min_w_0().truncate().t_body().text_color(p.primary).child(name))
+                            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.toggle_menu(cx))),
+                    )
+                    .child(
+                        div()
+                            .id("credits")
+                            .relative()
+                            .h(px(32.))
+                            .flex_none()
+                            .h_flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .px(px(8.))
+                            .rounded_full()
+                            .t_caption_strong()
+                            .text_color(p.secondary)
+                            .cursor_pointer()
+                            .hover(|item| item.bg(p.alpha1))
+                            .child(self.pill_cell.track())
+                            .child(icon("credit-solid", 16, p.accent))
+                            .child(compact_credits(credits))
+                            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.open_credits(cx))),
+                    ),
+            )
+            .children(menu)
+            .children(drawer)
+            .children(dialog)
+    }
+}
+

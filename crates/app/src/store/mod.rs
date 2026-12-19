@@ -13,6 +13,7 @@ use crate::i18n::{t, translate_server};
 use crate::images::{self, Images};
 
 mod account;
+pub use account::{AccountState, Load, message};
 mod assets;
 mod chat;
 mod editing;
@@ -52,6 +53,7 @@ pub struct AppStore {
     pub follow: bool,
     pub error: Option<String>,
     pub start: start::StartState,
+    pub acct: AccountState,
 }
 
 /// 存储向视图发出的事件
@@ -87,11 +89,13 @@ impl AppStore {
             follow: true,
             error: None,
             start: Default::default(),
+            acct: AccountState::default(),
         };
 
         this.load_projects(cx);
         this.poll(cx);
         this.start_local(cx);
+        this.start_account(cx);
 
         this
     }

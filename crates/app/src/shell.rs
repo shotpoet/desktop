@@ -11,7 +11,7 @@ use crate::pages::StartPage;
 use crate::pages::widgets::TipExt as _;
 use crate::store::AppStore;
 use crate::theme::{Palette, ThemeExt, Typography};
-use crate::ui::{account_name, compact_credits, icon};
+use crate::ui::icon;
 use crate::workspace::chrome::{sidebar_toggle, traffic_lights};
 use crate::workspace::layout::{Layout, SIDEBAR_WIDTH, sidebar_duration, spring};
 use crate::workspace::{WorkspaceView, chrome};
@@ -21,7 +21,6 @@ struct Snapshot {
     projects: Vec<shotpoet_core::agent::Project>,
     sessions: Vec<shotpoet_core::agent::Session>,
     session: Option<shotpoet_core::agent::Session>,
-    account: shotpoet_core::api::Account,
     project: Option<String>,
 }
 
@@ -36,11 +35,11 @@ pub struct Shell {
     store: Entity<AppStore>,
     workspace: Entity<WorkspaceView>,
     start: Entity<StartPage>,
+    footer: Entity<crate::account::Footer>,
     page: Page,
     /// 提示条：文字与序号，序号用来让较早的计时器失效
     toast: Option<(String, u32)>,
     toast_seq: u32,
-    sign_out: Box<dyn Fn(&mut App)>,
 }
 
 impl Shell {
@@ -76,7 +75,10 @@ impl Shell {
             let _ = shell.update(cx, |this, cx| this.open_project(key, cx));
         })));
 
-        Self { store, workspace, start, page: Page::Projects, toast: None, toast_seq: 0, sign_out: Box::new(sign_out) }
+        let sign_out: std::rc::Rc<dyn Fn(&mut App)> = std::rc::Rc::new(sign_out);
+        let footer = cx.new(|cx| crate::account::Footer::new(store.clone(), sign_out, cx));
+
+        Self { store, workspace, start, footer, page: Page::Projects, toast: None, toast_seq: 0 }
     }
 
     pub fn store(&self) -> &Entity<AppStore> {
@@ -105,6 +107,7 @@ impl Shell {
 
     pub fn open_project(&mut self, key: &str, cx: &mut Context<Self>) {
         self.page = Page::Workspace;
+        self.footer.update(cx, |footer, cx| footer.set_in_project(true, cx));
         self.workspace.update(cx, |workspace, cx| workspace.set_stage(crate::stages::Stage::Script, cx));
         self.store.update(cx, |store, cx| store.select_project(key, cx));
         cx.notify();
@@ -113,6 +116,7 @@ impl Shell {
     /// 进入「新建项目」起始页，并重新读取项目列表
     fn new_project(&mut self, cx: &mut Context<Self>) {
         self.page = Page::Projects;
+        self.footer.update(cx, |footer, cx| footer.set_in_project(false, cx));
         self.store.update(cx, |store, cx| {
             store.clear_project();
             store.reload_projects(cx);
@@ -144,7 +148,6 @@ impl Shell {
                 projects: source.projects.clone(),
                 sessions: source.sessions.clone(),
                 session: source.session.clone(),
-                account: source.account.clone(),
                 project: source.project.clone(),
             }
         };
@@ -300,7 +303,7 @@ impl Shell {
                     .children(projects),
             )
             // 新版本提示的挂载位置：账户区域在这里插入更新提示
-            .child(self.account_footer(p, &store.account, cx));
+            .child(self.footer.clone());
 
         if layout.toggles == 0 {
             frame.w(px(target)).child(content).into_any_element()
@@ -316,54 +319,6 @@ impl Shell {
         }
     }
 
-    /// 侧栏底部的用户信息：头像与名称打开账户菜单，右侧为积分余额；菜单与积分抽屉由账户区域接入
-    fn account_footer(&self, p: Palette, account: &shotpoet_core::api::Account, cx: &mut Context<Self>) -> impl IntoElement {
-        let name = account_name(&account.name, &account.email);
-        let initial = name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
-
-        div()
-            .h_flex()
-            .flex_none()
-            .items_center()
-            .gap(px(4.))
-            .p(px(8.))
-            .border_t_1()
-            .border_color(p.alpha1)
-            .child(
-                div()
-                    .id("account")
-                    .flex_1()
-                    .min_w_0()
-                    .h(px(44.))
-                    .h_flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .px(px(8.))
-                    .rounded(px(8.))
-                    .cursor_pointer()
-                    .hover(|item| item.bg(p.alpha1))
-                    .child(div().size(px(28.)).flex_none().rounded_full().bg(p.tertiary).flex().items_center().justify_center().t_body().text_color(p.surface).child(initial))
-                    .child(div().flex_1().min_w_0().truncate().t_body().text_color(p.primary).child(name))
-                    .on_click(cx.listener(|this, _, _, cx| (this.sign_out)(cx))),
-            )
-            .child(
-                div()
-                    .id("credits")
-                    .h(px(32.))
-                    .flex_none()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .px(px(8.))
-                    .rounded_full()
-                    .t_caption_strong()
-                    .text_color(p.secondary)
-                    .cursor_pointer()
-                    .hover(|item| item.bg(p.alpha1))
-                    .child(icon("credit-solid", 16, p.accent))
-                    .child(compact_credits(account.credits)),
-            )
-    }
 
     /// 提示条：窗口底部、侧栏右侧的内容区内居中
     fn toast_view(&self, p: Palette, layout: &Layout) -> Option<AnyElement> {
@@ -405,5 +360,6 @@ impl Render for Shell {
                 Page::Workspace => self.workspace.clone().into_any_element(),
             }))
             .children(toast)
+            .child(crate::ui::overlays(cx))
     }
 }

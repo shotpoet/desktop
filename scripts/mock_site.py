@@ -29,6 +29,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 TOKEN = 'mock-session-token'
+# 站点上不需要登录即可读取的接口
+PUBLIC_GET = {'/api/enhancement', '/api/models', '/api/support-links', '/api/generation-availability'}
 messages = [
   {'seq':1,'role':'user','kind':'text','createdAt':'','content':{'text':'帮我把第 3 集的分镜改成**夜景**，参考图用 `ref-02.png`。'}},
   {'seq':2,'role':'agent','kind':'thought','createdAt':'','content':{'text':'先读取第 3 集的分镜与资产。'}},
@@ -55,10 +57,7 @@ class H(BaseHTTPRequestHandler):
             auth['challenge'] = q['challenge'][0]
             sys.stderr.write(f"MOCK AUTHORIZE state={q['state'][0]}\n")
             self.send_response(200); self.send_header('Content-Type','text/html'); self.end_headers(); self.wfile.write(b'ok'); return
-        if u.path in ('/api/models', '/api/generation-availability', '/api/enhancement'):
-            plugin = plugin_reply('GET', u.path, q, None)
-            if plugin is not None: return self.js(plugin[0], plugin[1])
-        if not self.authed(): return
+        if u.path not in PUBLIC_GET and not self.authed(): return
         plugin = plugin_reply('GET', u.path, q, None)
         if plugin is not None: return self.js(plugin[0], plugin[1])
         if u.path.startswith('/api/files/'):

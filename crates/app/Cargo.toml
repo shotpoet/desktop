@@ -22,3 +22,4 @@ anyhow = '1'
 shotpoet-editor = { path = '../editor' }
 shotpoet-local = { path = '../local' }
 shotpoet-runner = { path = '../runner' }
+chrono = { version = "0.4.46", default-features = false, features = ["clock", "std"] }

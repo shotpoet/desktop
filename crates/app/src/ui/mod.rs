@@ -2,8 +2,11 @@
 //! 没有现成部件的再在本目录新增，一个部件一个文件
 
 pub mod avatar;
+pub mod button;
 pub mod dialog;
+pub mod field;
 pub mod menu;
+pub mod popup;
 pub mod segmented;
 pub mod slider;
 pub mod spinner;
@@ -50,3 +53,8 @@ pub fn account_name(name: &str, email: &str) -> String {
 
 /// 窗口左上角给系统红绿灯留的宽度
 pub const TRAFFIC_LIGHTS: f32 = if cfg!(target_os = "macos") { 68.0 } else { 0.0 };
+
+/// 提示条与确认框的宿主：放在框架根部的最后，让它们显示在其他内容之上
+pub fn overlays(cx: &mut App) -> impl IntoElement {
+    div().child(toast::host(cx)).child(dialog::host(cx))
+}
