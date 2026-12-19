@@ -515,3 +515,280 @@ pub(crate) fn object(value: Value) -> Map<String, Value> {
         _ => Map::new(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    use serde_json::json;
+
+    use super::*;
+    use crate::upstream::testing::{Reply, Recorded, fast_waits, serve};
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+
+    fn spec(kind: &str) -> ModelSpec {
+        serde_json::from_value(json!({
+            "model": "m", "kind": kind,
+            "input": {"properties": {"prompt": {"type": "string"}, "image": {"type": "string"}, "duration": {"type": "integer"}, "draft": {"type": "boolean", "description": "x/y/draft-complete"}}, "required": ["prompt"]},
+            "draftComplete": "x/y/draft-complete"
+        }))
+        .unwrap()
+    }
+
+    fn channel(base: &str, kind: &str) -> Channel {
+        Channel { provider: "atlascloud".into(), kind: kind.into(), base_url: base.into(), api_key: "sk-test-key-12345678".into(), model: "m".into(), model_spec: Some(spec(kind)), ..Default::default() }
+    }
+
+    fn request() -> ImageRequest {
+        ImageRequest { prompt: "a cat".into(), ratio: "1:1".into(), resolution: "1K".into(), ..Default::default() }
+    }
+
+    #[tokio::test]
+    async fn generates_an_image_through_upload_and_polling() {
+        fast_waits();
+
+        let address = Arc::new(std::sync::Mutex::new(String::new()));
+        let outputs = address.clone();
+        let polls = Arc::new(AtomicUsize::new(0));
+        let counter = polls.clone();
+
+        let mock = serve(move |request| match (request.method.as_str(), request.path.as_str()) {
+            ("POST", "/api/v1/model/uploadMedia") => Reply::json(200, json!({"data": {"download_url": "https://files.example/u.png"}})),
+            ("POST", "/api/v1/model/generateImage") => Reply::json(200, json!({"data": {"id": "p1/x", "status": "created"}})),
+            ("GET", "/api/v1/model/prediction/p1%2Fx") => {
+                if counter.fetch_add(1, Ordering::SeqCst) == 0 {
+                    Reply::json(200, json!({"data": {"status": "processing"}}))
+                } else {
+                    Reply::json(200, json!({"data": {"status": "completed", "outputs": [format!("{}/out.png", outputs.lock().unwrap())]}}))
+                }
+            }
+            ("GET", "/out.png") => Reply::bytes(200, PNG),
+            _ => Reply::bytes(404, ""),
+        })
+        .await;
+
+        *address.lock().unwrap() = mock.base.clone();
+
+        let mut with_reference = request();
+        with_reference.references = vec![PNG.to_vec()];
+        with_reference.reference_count = 1;
+
+        let submitted = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = submitted.clone();
+        let ctx = Ctx::default().on_submitted(move |task| {
+            sink.lock().unwrap().push(task);
+            true
+        });
+
+        let result = channel(&mock.base, "image").generate_image(&ctx, &with_reference).await.unwrap();
+
+        assert_eq!(result.data, PNG);
+        assert_eq!(polls.load(Ordering::SeqCst), 2);
+
+        let tasks = submitted.lock().unwrap();
+
+        assert_eq!(tasks.len(), 1);
+        assert_eq!((tasks[0].id.as_str(), tasks[0].path.as_str(), tasks[0].kind.as_str()), ("p1/x", "/api/v1/model/prediction/p1%2Fx", "image"));
+
+        let requests = mock.requests();
+        let upload = &requests[0];
+
+        assert_eq!(upload.path, "/api/v1/model/uploadMedia");
+        assert!(upload.headers["content-type"].starts_with("multipart/form-data; boundary="));
+        assert!(upload.text().contains(r#"name="file"; filename="reference.png""#) && upload.text().contains("Content-Type: image/png"));
+        assert_eq!(requests[1].json(), json!({"duration": 0, "image": "https://files.example/u.png", "model": "m", "prompt": "a cat"}));
+    }
+
+    #[tokio::test]
+    async fn failed_tasks_become_classified_errors() {
+        fast_waits();
+
+        let mock = serve(|request| match request.path.as_str() {
+            "/api/v1/model/generateImage" => Reply::json(200, json!({"data": {"id": "p2", "status": "processing"}})),
+            _ => Reply::json(200, json!({"data": {"status": "failed", "error": "Too many requests", "error_code": "rate_limit_exceeded"}})),
+        })
+        .await;
+
+        let error = channel(&mock.base, "image").generate_image(&Ctx::default(), &request()).await.unwrap_err();
+        let failure = error.api().unwrap();
+
+        assert_eq!((failure.status_code, failure.code.as_str(), failure.reason.as_str()), (400, "rate_limited", "Too many requests"));
+    }
+
+    #[tokio::test]
+    async fn nsfw_output_is_moderation_blocked_and_failures_in_2xx_are_errors() {
+        fast_waits();
+
+        let mock = serve(|_| Reply::json(200, json!({"data": {"id": "p3", "status": "completed", "outputs": ["https://x/y.png"], "has_nsfw_contents": [false, true]}}))).await;
+        let error = channel(&mock.base, "image").generate_image(&Ctx::default(), &request()).await;
+
+        // 同步返回已完成的任务时直接下载文件，不看审核标记；轮询时才按审核标记判失败
+        assert!(error.is_err());
+
+        let blocked = decode_atlas_task(br#"{"data":{"status":"completed","outputs":["u"],"has_nsfw_contents":[true]}}"#).unwrap();
+
+        assert_eq!((blocked.status.as_str(), blocked.code.as_str(), blocked.address.as_str()), ("failed", "moderation_blocked", ""));
+
+        let failed = serve(|_| Reply::json(200, json!({"data": {"status": "failed", "error": {"message": "bad prompt"}}}))).await;
+        let error = channel(&failed.base, "image").generate_image(&Ctx::default(), &request()).await.unwrap_err();
+
+        assert_eq!(error.to_string(), "上游返回 400：bad prompt");
+    }
+
+    #[tokio::test]
+    async fn retries_polling_after_temporary_errors() {
+        fast_waits();
+
+        let address = Arc::new(std::sync::Mutex::new(String::new()));
+        let outputs = address.clone();
+        let polls = Arc::new(AtomicUsize::new(0));
+        let counter = polls.clone();
+
+        let mock = serve(move |request| match request.path.as_str() {
+            "/api/v1/model/generateImage" => Reply::json(200, json!({"data": {"id": "p4", "status": "processing"}})),
+            "/out.png" => Reply::bytes(200, PNG),
+            _ => match counter.fetch_add(1, Ordering::SeqCst) {
+                0 => Reply::json(503, json!({"error": {"message": "busy"}})),
+                1 => Reply::json(429, json!({"message": "slow down"})).with_header("Retry-After", "0"),
+                _ => Reply::json(200, json!({"data": {"status": "succeeded", "outputs": [format!("{}/out.png", outputs.lock().unwrap())]}})),
+            },
+        })
+        .await;
+
+        *address.lock().unwrap() = mock.base.clone();
+
+        let result = channel(&mock.base, "image").generate_image(&Ctx::default(), &request()).await.unwrap();
+
+        assert_eq!(result.data, PNG);
+        assert_eq!(polls.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn queued_tasks_that_are_not_found_yet_keep_waiting() {
+        fast_waits();
+
+        let address = Arc::new(std::sync::Mutex::new(String::new()));
+        let outputs = address.clone();
+        let polls = Arc::new(AtomicUsize::new(0));
+        let counter = polls.clone();
+
+        let mock = serve(move |request| match request.path.as_str() {
+            "/api/v1/model/generateImage" => Reply::json(200, json!({"data": {"id": "p5", "status": "processing"}})),
+            "/out.png" => Reply::bytes(200, PNG),
+            _ if counter.fetch_add(1, Ordering::SeqCst) == 0 => Reply::json(404, json!({"message": "not found"})),
+            _ => Reply::json(200, json!({"data": {"status": "succeeded", "outputs": [format!("{}/out.png", outputs.lock().unwrap())]}})),
+        })
+        .await;
+
+        *address.lock().unwrap() = mock.base.clone();
+
+        assert_eq!(channel(&mock.base, "image").generate_image(&Ctx::default(), &request()).await.unwrap().data, PNG);
+    }
+
+    #[tokio::test]
+    async fn videos_carry_the_draft_id_and_complete_drafts() {
+        fast_waits();
+
+        let address = Arc::new(std::sync::Mutex::new(String::new()));
+        let outputs = address.clone();
+
+        let mock = serve(move |request| match (request.method.as_str(), request.path.as_str()) {
+            ("POST", "/api/v1/model/generateVideo") => {
+                let body = request.json();
+
+                if body.get("draft_id").is_some() {
+                    assert_eq!(body, json!({"model": "x/y/draft-complete", "draft_id": "d9"}));
+                    return Reply::json(200, json!({"data": {"id": "final", "status": "succeeded", "outputs": [format!("{}/out.mp4", outputs.lock().unwrap())]}}));
+                }
+
+                assert_eq!(body, json!({"model": "m", "prompt": "a cat", "draft": true, "duration": 5}));
+
+                Reply::json(200, json!({"data": {"id": "p6", "draft_id": "d9", "status": "completed", "outputs": [format!("{}/out.mp4", outputs.lock().unwrap())]}}))
+            }
+            ("GET", "/out.mp4") => Reply::bytes(200, "video"),
+            _ => Reply::bytes(404, ""),
+        })
+        .await;
+
+        *address.lock().unwrap() = mock.base.clone();
+
+        let video = channel(&mock.base, "video");
+        let draft = video.generate_video(&Ctx::default(), &VideoRequest { image: request(), duration: 5, draft: true, ..Default::default() }).await.unwrap();
+
+        assert_eq!((draft.data.as_slice(), draft.draft_id.as_str()), (b"video".as_slice(), "d9"));
+
+        let complete = video.complete_draft(&Ctx::default(), "d9").await.unwrap();
+
+        assert_eq!(complete.data, b"video");
+        assert!(video.complete_draft(&Ctx::default(), "").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn resume_rejects_paths_that_leave_the_channel() {
+        let task = super::super::Task { id: "t".into(), path: "https://evil.example/x".into(), ..Default::default() };
+        let error = channel("http://127.0.0.1:9", "image").resume(&Ctx::default(), &task).await.unwrap_err();
+
+        assert_eq!(error.to_string(), r#"上游任务的查询路径无效："https://evil.example/x""#);
+    }
+
+    #[tokio::test]
+    async fn a_missing_spec_is_reported() {
+        let mut bare = channel("http://127.0.0.1:9", "image");
+        bare.model_spec = None;
+
+        assert_eq!(bare.generate_image(&Ctx::default(), &request()).await.unwrap_err().to_string(), "上游 Atlas Cloud 模型没有已保存的输入规格");
+    }
+
+    #[tokio::test]
+    async fn reads_a_model_spec_from_the_catalog() {
+        let schema = Arc::new(std::sync::Mutex::new(String::new()));
+        let address = schema.clone();
+
+        let mock = serve(move |request| match request.path.as_str() {
+            "/api/v1/models" => Reply::json(200, json!({"data": [
+                {"model": "a/img", "displayName": "Img", "type": "Image", "schema": address.lock().unwrap().clone(), "price": {"actual": 1}},
+                {"model": "a/3d", "displayName": "3D", "type": "Image"},
+                {"model": "a/vid", "displayName": "Vid", "type": "Video", "display_console": false},
+                {"model": "a/chat", "displayName": "Chat", "type": "Text", "supported_protocols": ["openai.chat.completions"]}
+            ]})),
+            _ => Reply::bytes(404, ""),
+        })
+        .await;
+
+        let mut image = channel(&mock.base, "image");
+        image.model = "a/img".into();
+
+        assert_eq!(image.atlas_model_ids().await.unwrap(), vec!["a/img"]);
+        assert_eq!(channel(&mock.base, "dialogue").atlas_model_ids().await.unwrap(), vec!["a/chat"]);
+        assert_eq!(channel(&mock.base, "video").atlas_model_ids().await.unwrap(), Vec::<String>::new());
+
+        // 规格地址必须是官方静态站，本机模拟地址会被拒绝
+        *schema.lock().unwrap() = format!("{}/schema.json", mock.base);
+        assert_eq!(image.read_model_spec().await.unwrap_err().to_string(), "上游 Atlas Cloud 模型没有可用的官方输入规格");
+
+        image.model = "a/3d".into();
+        assert_eq!(image.read_model_spec().await.unwrap_err().to_string(), "上游 Atlas Cloud 模型 a/3d 不支持当前路由类型");
+
+        let mut chat = channel(&mock.base, "dialogue");
+        chat.model = "a/chat".into();
+        let spec = chat.read_model_spec().await.unwrap();
+
+        assert_eq!((spec.model.as_str(), spec.kind.as_str()), ("a/chat", "dialogue"));
+    }
+
+    #[test]
+    fn billing_metadata_and_base_urls() {
+        let billing = AtlasBilling::from_document(br#"{"officialPricing":{"billingMetadata":{"billing_category":"composite","pricing_params":["videos","duration"]}}}"#);
+
+        assert!(AtlasBilling::bills_video_seconds(billing.as_ref()));
+        assert!(AtlasBilling::from_document(b"{}").is_none());
+        assert!(!AtlasBilling::bills_video_seconds(None));
+        assert_eq!(atlas_base_url("https://a.example/api/v1"), "https://a.example");
+        assert_eq!(atlas_base_url("https://a.example/public/v1"), "https://a.example");
+        assert_eq!(atlas_base_url("https://a.example"), "https://a.example");
+    }
+}
