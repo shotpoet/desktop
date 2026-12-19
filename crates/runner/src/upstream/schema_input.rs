@@ -131,6 +131,11 @@ impl ModelInputSchema {
 }
 
 impl SchemaField {
+    /// 字段的 `$ref`
+    pub(crate) fn reference(&self) -> &str {
+        &self.reference
+    }
+
     /// 字段的类型，类型写成数组时取第一个不是 `null` 的
     fn type_name(&self) -> &str {
         match &self.kind {
