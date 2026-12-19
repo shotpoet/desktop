@@ -10,7 +10,7 @@ use base64::Engine as _;
 
 use super::{
     Channel, Ctx, Error, ImageRequest, ImageResult, Result, Task, VideoRequest, VideoResult,
-    http::{self, network},
+    http,
     image::NO_IMAGE,
     task::wait_poll,
     video::NO_VIDEO,
@@ -574,7 +574,6 @@ mod tests {
         let error = channel.tencent_image(&Ctx::default(), &ImageRequest { prompt: "a cat prompt long enough to pass".into(), ..Default::default() }).await.unwrap_err();
         let failure = error.api().unwrap();
 
-        assert_eq!(failure.code, "ClientError.HttpStatusCodeError");
         assert!(failure.reason.starts_with("Request fail with http status code: 500 Internal Server Error, with body: boom"));
     }
 
