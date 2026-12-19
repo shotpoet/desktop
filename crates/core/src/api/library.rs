@@ -229,7 +229,7 @@ struct Download {
 }
 
 /// 与 `encodeURIComponent` 一致的路径段编码：字母、数字与 `-_.~` 以外的字节写成 `%XX`
-fn segment(value: &str) -> String {
+pub(super) fn segment(value: &str) -> String {
     value.bytes().fold(String::new(), |mut text, byte| {
         if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
             text.push(byte as char);
