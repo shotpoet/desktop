@@ -9,6 +9,7 @@ use shotpoet_core::{
 use shotpoet_local::{Chosen, Saver, TaskLoop, TaskStatus, Waiting, Workspace};
 use shotpoet_runner::runner::Runner;
 
+use crate::i18n::{t, translate_server};
 use crate::images::{self, Images};
 
 mod account;
@@ -50,6 +51,7 @@ pub struct AppStore {
     epoch: u64,
     pub follow: bool,
     pub error: Option<String>,
+    pub start: start::StartState,
 }
 
 /// 存储向视图发出的事件
@@ -59,6 +61,11 @@ pub enum StoreEvent {
 }
 
 impl EventEmitter<StoreEvent> for AppStore {}
+
+/// 登录会话失效，根视图回到登录页
+pub struct SessionExpired;
+
+impl EventEmitter<SessionExpired> for AppStore {}
 
 impl AppStore {
     pub fn new(client: Arc<Client>, account: Account, cx: &mut Context<Self>) -> Self {
@@ -79,6 +86,7 @@ impl AppStore {
             epoch: 0,
             follow: true,
             error: None,
+            start: Default::default(),
         };
 
         this.load_projects(cx);
@@ -89,6 +97,9 @@ impl AppStore {
     }
 
     pub fn fail(&mut self, error: &Error, cx: &mut Context<Self>) {
+        if matches!(error, Error::Unauthorized) {
+            cx.emit(SessionExpired);
+        }
         self.error = Some(error.to_string());
         cx.notify();
     }
@@ -173,13 +184,21 @@ impl AppStore {
 
         cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move { client.projects().await }).await;
-            let _ = this.update(cx, |this, cx| match result {
-                Ok(Ok(projects)) => {
-                    this.projects = projects;
-                    cx.notify();
+            let _ = this.update(cx, |this, cx| {
+                this.start.loaded = true;
+                match result {
+                    Ok(Ok(projects)) => {
+                        this.projects = projects;
+                        this.start.failed = false;
+                        this.prefetch_project_covers(cx);
+                        cx.notify();
+                    }
+                    Ok(Err(error)) => {
+                        this.start.failed = true;
+                        this.fail(&error, cx);
+                    }
+                    Err(_) => {}
                 }
-                Ok(Err(error)) => this.fail(&error, cx),
-                Err(_) => {}
             });
         })
         .detach();

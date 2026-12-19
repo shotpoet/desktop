@@ -54,17 +54,7 @@ impl Stage {
 }
 
 pub fn card(stage: Stage, title: String, body: impl IntoElement) -> impl IntoElement {
-    div()
-        .v_flex()
-        .w_full()
-        .max_w(px(stage.width()))
-        .h_full()
-        .rounded(px(14.))
-        .border_1()
-        .border_color(rgb(0xe4dfd3))
-        .bg(rgb(0xffffff))
-        .child(div().px_4().py_3().border_b_1().border_color(rgb(0xe4dfd3)).text_lg().child(title))
-        .child(div().id(SharedString::from(format!("card-{}", stage.label_key()))).v_flex().flex_1().gap_4().p_4().overflow_y_scroll().child(body))
+    crate::workspace::card::CardShell::new(stage, title).body(body)
 }
 
 /// 预览图：读到前与读取失败时显示底色

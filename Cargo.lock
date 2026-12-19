@@ -7047,6 +7047,7 @@ dependencies = [
  "futures",
  "gpui-kit",
  "rust-embed",
+ "serde",
  "serde_json",
  "shotpoet-core",
  "shotpoet-editor",
