@@ -91,10 +91,6 @@ impl Block {
         matches!(self.kind, Kind::Cell(_))
     }
 
-    /// 能输入文字的块
-    pub fn editable(&self) -> bool {
-        !matches!(self.kind, Kind::Rule)
-    }
 }
 
 /// 光标位置：块序号与块内的字符序号
@@ -128,11 +124,6 @@ impl Doc {
         }
         self.links.push(url.to_owned());
         self.links.len() as u16
-    }
-
-    /// 文档是否没有任何文字
-    pub fn is_blank(&self) -> bool {
-        self.blocks.iter().all(|block| block.is_empty() && !matches!(block.kind, Kind::Rule))
     }
 
     pub fn from_markdown(source: &str) -> Self {

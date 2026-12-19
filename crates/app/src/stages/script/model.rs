@@ -32,10 +32,6 @@ pub struct Model {
 
 const MERGE_WINDOW: Duration = Duration::from_millis(1000);
 
-fn plain(text: &str) -> Vec<Ch> {
-    text.chars().map(|c| Ch { c, s: Style::default() }).collect()
-}
-
 impl Model {
     pub fn new(doc: Doc) -> Self {
         Self { doc, anchor: Pos::default(), head: Pos::default(), pending: None, undo: Vec::new(), redo: Vec::new(), last: (Step::Other, Instant::now()) }
@@ -1051,10 +1047,6 @@ enum Rule {
     Code,
 }
 
-pub fn plain_chars(text: &str) -> Vec<Ch> {
-    plain(text)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1124,6 +1116,35 @@ mod tests {
         let mut m = model("前");
         m.insert_markdown("# T\n\n- x\n- y");
         assert_eq!(m.doc.to_markdown(), "前\n\n# T\n\n- x\n- y");
+    }
+
+    #[test]
+    fn table_navigation_and_list_indent() {
+        let mut m = model("| a | b |\n| --- | --- |\n| 1 | 2 |");
+        m.set_caret(Pos { block: 0, off: 0 });
+        assert!(m.tab(false));
+        assert_eq!(m.head.block, 1);
+        assert!(m.tab(true));
+        assert_eq!(m.head.block, 0);
+
+        let mut m = model("- a\n- b");
+        m.set_caret(Pos { block: 1, off: 0 });
+        m.tab(false);
+        assert_eq!(m.doc.to_markdown(), "- a\n  - b");
+        m.tab(true);
+        assert_eq!(m.doc.to_markdown(), "- a\n- b");
+    }
+
+    #[test]
+    fn pending_mark_survives_until_typing() {
+        let mut m = model("");
+        m.toggle_mark(BOLD);
+        m.insert_text("x");
+        assert!(m.doc.blocks[0].text[0].s.marks & BOLD != 0);
+        m.toggle_mark(BOLD);
+        m.insert_text("y");
+        assert_eq!(m.doc.blocks[0].text[1].s.marks, 0);
+        assert_eq!(m.doc.to_markdown(), "**x**y");
     }
 
     #[test]

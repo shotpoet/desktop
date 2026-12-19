@@ -7,10 +7,10 @@ use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::doc::{BOLD, Block, CODE, CellPos, ITALIC, Item, Kind, ListKind, Pos, STRIKE, Style};
+use super::doc::{BOLD, Block, CODE, CellPos, ITALIC, Item, Kind, ListKind, Pos, STRIKE};
 use super::MEDIUM;
 use super::model::Model;
-use crate::theme::{Palette, ThemeExt, Typography};
+use crate::theme::{Palette, ThemeExt};
 use crate::ui::icon;
 
 /// 编辑器向外发出的事件
@@ -24,6 +24,19 @@ pub enum EditorEvent {
 impl EventEmitter<EditorEvent> for Editor {}
 
 const MONO: &str = "Menlo";
+
+actions!(script_editor, [Indent, Outdent]);
+
+/// 注册编辑器专用的快捷键：Tab 与 Shift-Tab 在列表里缩进、在表格里换格，不让它们走全局的焦点切换
+pub fn bind_keys(cx: &mut App) {
+    static BOUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    if BOUND.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+
+    cx.bind_keys([KeyBinding::new("tab", Indent, Some("ScriptEditor")), KeyBinding::new("shift-tab", Outdent, Some("ScriptEditor"))]);
+}
 
 
 pub struct Editor {
@@ -75,10 +88,6 @@ impl Editor {
             bounds: Rc::default(),
             selection_rect: Rc::default(),
         }
-    }
-
-    pub fn set_placeholder(&mut self, text: String) {
-        self.placeholder = text;
     }
 
     /// 载入新内容，不进撤销记录
@@ -299,11 +308,11 @@ impl Editor {
 
     // ---------- 键盘 ----------
 
-    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
         let m = event.keystroke.modifiers;
         let command = m.platform || m.control && !cfg!(target_os = "macos");
-        let handled = self.handle_key(key, m.shift, m.alt, command, window, cx);
+        let handled = self.handle_key(key, m.shift, m.alt, command, cx);
 
         if handled {
             cx.stop_propagation();
@@ -390,7 +399,7 @@ impl Editor {
         self.move_to(target, extend, cx);
     }
 
-    fn handle_key(&mut self, key: &str, shift: bool, alt: bool, command: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn handle_key(&mut self, key: &str, shift: bool, alt: bool, command: bool, cx: &mut Context<Self>) -> bool {
         if self.marked.is_some() && !matches!(key, "left" | "right" | "up" | "down") && !command {
             return false;
         }
@@ -428,7 +437,7 @@ impl Editor {
                     cx.emit(EditorEvent::Finish);
                     return true;
                 }
-                "x" => {
+                "x" if !shift => {
                     self.copy(cx);
                     self.model.checkpoint(super::model::Step::Other);
                     self.model.delete_selection();
@@ -475,11 +484,6 @@ impl Editor {
             }
             "enter" => {
                 if shift { self.model.shift_enter() } else { self.model.enter() }
-                self.edited(cx);
-                true
-            }
-            "tab" => {
-                self.model.tab(shift);
                 self.edited(cx);
                 true
             }
@@ -872,6 +876,11 @@ impl Numbering {
             self.counters.push(0);
         }
 
+        if item.kind != ListKind::Ordered {
+            self.counters[depth] = 0;
+            return 0;
+        }
+
         if item.marker {
             let counter = &mut self.counters[depth];
             *counter = if *counter == 0 { item.start.max(1) } else { *counter + 1 };
@@ -954,6 +963,7 @@ impl Render for Editor {
         }
 
         let entity = cx.entity();
+        let notify = entity.clone();
         let layouts = self.layouts.clone();
         let doc_bounds = self.bounds.clone();
         let selection_rect = self.selection_rect.clone();
@@ -1012,7 +1022,11 @@ impl Render for Editor {
                     let bottom = (a.y + line).max(b.y + line);
                     let (left, right) = if first.block == last.block { (a.x.min(b.x), a.x.max(b.x)) } else { (bounds.left(), bounds.right()) };
 
-                    selection_rect.set(Some(Bounds::from_corners(point(left, top), point(right, bottom))));
+                    let next = Bounds::from_corners(point(left, top), point(right, bottom));
+
+                    if selection_rect.replace(Some(next)) != Some(next) {
+                        notify.update(cx, |_, cx| cx.emit(EditorEvent::Changed));
+                    }
                 }
             },
         )
@@ -1032,14 +1046,28 @@ impl Render for Editor {
             .line_height(px(20.))
             .when(editable, |el| el.cursor_text())
             .on_key_down(cx.listener(Self::key_down))
+            .on_action(cx.listener(|this, _: &Indent, _, cx| {
+                if this.editable {
+                    this.model.tab(false);
+                    this.edited(cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &Outdent, _, cx| {
+                if this.editable {
+                    this.model.tab(true);
+                    this.edited(cx);
+                }
+            }))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                if this.editable && !this.keep.get().contains(&event.position) {
+                if this.keep.get().contains(&event.position) {
+                    // 工具栏与「问 Agent」按钮上的点击不算文档之外
+                } else if this.editable {
                     cx.emit(EditorEvent::Finish);
-                } else if !this.editable && !this.model.collapsed() {
+                } else if !this.model.collapsed() {
                     let head = this.model.head;
                     this.model.set_caret(head);
                     cx.emit(EditorEvent::Changed);
@@ -1054,8 +1082,13 @@ impl Render for Editor {
 // ---------- 输入法与文本输入 ----------
 
 impl Editor {
-    fn range_from_utf16(&self, range: &Range<usize>) -> (Pos, Pos) {
-        (self.model.from_utf16(range.start), self.model.from_utf16(range.end))
+    /// 把输入法给出的范围设为选区；与现有选区相同时保持原样，避免清掉待用的样式
+    fn select_utf16(&mut self, range: &Range<usize>) {
+        let (a, b) = (self.model.from_utf16(range.start), self.model.from_utf16(range.end));
+
+        if (a, b) != self.model.ordered() {
+            self.model.set_selection(a, b);
+        }
     }
 }
 
@@ -1090,8 +1123,7 @@ impl EntityInputHandler for Editor {
         }
 
         if let Some(range) = range.or_else(|| self.marked.clone()) {
-            let (a, b) = self.range_from_utf16(&range);
-            self.model.set_selection(a, b);
+            self.select_utf16(&range);
         }
 
         self.marked = None;
@@ -1105,8 +1137,7 @@ impl EntityInputHandler for Editor {
         }
 
         if let Some(range) = range.or_else(|| self.marked.clone()) {
-            let (a, b) = self.range_from_utf16(&range);
-            self.model.set_selection(a, b);
+            self.select_utf16(&range);
         }
 
         let start = self.model.to_utf16(self.model.ordered().0);

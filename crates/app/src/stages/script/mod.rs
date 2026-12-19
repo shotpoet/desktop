@@ -3,6 +3,8 @@
 use std::{cell::Cell, rc::Rc, time::Duration};
 
 use gpui_kit::base::StyledExt as _;
+use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -115,11 +117,22 @@ pub struct ScriptStage {
     focus: FocusHandle,
     /// 项目切换时回到故事页签并关闭预览
     project: Option<String>,
+    asking: Option<Ask>,
 }
+
+/// 选中文字后弹出的「问 Agent」输入框：引用的文字、选区位置与输入内容
+struct Ask {
+    bounds: Bounds<Pixels>,
+    input: Entity<TextareaState>,
+}
+
+/// 引用的文字至多这么多个字符，超出的截断
+const MAX_QUOTE: usize = 500;
 
 impl ScriptStage {
     pub fn new(store: Entity<AppStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        editor::bind_keys(cx);
 
         let scroll = ScrollHandle::new();
         let keep: Rc<Cell<Bounds<Pixels>>> = Rc::default();
@@ -143,9 +156,10 @@ impl ScriptStage {
         let story = make("agent.script.storyPlaceholder", cx);
         let worldview = make("agent.script.worldviewPlaceholder", cx);
 
-        Self { store, story, worldview, tab: Tab::Story, scroll, preview: None, history: History::Closed, restoring: false, saving: None, fullscreen: false, notice: None, keep, focus: cx.focus_handle(), project: None }
+        Self { store, story, worldview, tab: Tab::Story, scroll, preview: None, history: History::Closed, restoring: false, saving: None, fullscreen: false, notice: None, keep, focus: cx.focus_handle(), project: None, asking: None }
     }
 
+    #[allow(dead_code)]
     pub fn set_fullscreen(&mut self, value: bool, cx: &mut Context<Self>) {
         self.fullscreen = value;
         cx.notify();
@@ -224,6 +238,47 @@ impl ScriptStage {
             });
         })
         .detach();
+    }
+
+    /// 只读文档里选中的文字与选区位置：编辑、预览与故事板页签里不提供
+    fn picked(&self, cx: &App) -> Option<(String, Bounds<Pixels>)> {
+        if self.preview.is_some() || self.asking.is_some() {
+            return None;
+        }
+
+        let editor = self.editor(self.tab)?.read(cx);
+
+        if editor.editable || editor.model.collapsed() {
+            return None;
+        }
+
+        let text = editor.model.selected_text().trim().to_owned();
+        let bounds = editor.selection_rect.get()?;
+
+        (!text.is_empty()).then_some((text, bounds))
+    }
+
+    fn ask(&mut self, text: String, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let quote: String = if text.chars().count() > MAX_QUOTE { format!("{}…", text.chars().take(MAX_QUOTE).collect::<String>()) } else { text };
+        let input = cx.new(|cx| TextareaState::new(window, cx).placeholder(t("agent.workspace.askPlaceholder")));
+        let seed = format!("{} ", t_with("agent.workspace.quote", &[("text", quote)]));
+
+        input.update(cx, |state, cx| state.set_value(seed, window, cx));
+        cx.subscribe_in(&input, window, |this, input, event: &InputEvent, window, cx| {
+            if let InputEvent::PressEnter { shift: false, .. } = event {
+                let text = input.read(cx).value().to_string();
+                this.asking = None;
+                this.store.update(cx, |store, cx| store.send(text, cx));
+                cx.notify();
+                let _ = window;
+            }
+        })
+        .detach();
+
+        let handle = input.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        self.asking = Some(Ask { bounds, input });
+        cx.notify();
     }
 
     fn toggle_history(&mut self, cx: &mut Context<Self>) {
@@ -757,9 +812,76 @@ impl Render for ScriptStage {
                     .size_full()
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
+                    .vertical_scrollbar(&self.scroll)
                     .child(div().px(px(48.)).child(tabs_row(main_tabs, None, hint)).child(content)),
             )
             .children(overlay);
+
+        let pill = self.picked(cx).map(|(text, bounds)| {
+            let keep = self.keep.clone();
+            let position = point((bounds.center().x - px(46.)).max(px(8.)), (bounds.top() - px(8.)).max(px(40.)));
+
+            deferred(
+                anchored().position(position).anchor(Anchor::BottomLeft).snap_to_window_with_margin(px(8.)).child(
+                    div()
+                        .id("script-ask")
+                        .h(px(32.))
+                        .pl_2()
+                        .pr_3()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .rounded_full()
+                        .bg(p.surface)
+                        .shadow(p.popover())
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(p.surface_hover))
+                        .t_caption()
+                        .font_weight(MEDIUM)
+                        .text_color(p.primary)
+                        .child(canvas(move |bounds, _, _| keep.set(bounds), |_, _, _, _| {}).absolute().size_full())
+                        .child(icon("nav-agent", 16, p.primary))
+                        .child(t("agent.workspace.askAgent"))
+                        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        })
+                        .on_click(cx.listener(move |this, _, window, cx| this.ask(text.clone(), bounds, window, cx))),
+                ),
+            )
+            .with_priority(2)
+            .into_any_element()
+        });
+
+        let composer = self.asking.as_ref().map(|ask| {
+            let position = point(ask.bounds.center().x - px(180.), ask.bounds.bottom() + px(8.));
+
+            deferred(
+                anchored().position(position).anchor(Anchor::TopLeft).snap_to_window_with_margin(px(16.)).child(
+                    div()
+                        .w(px(360.))
+                        .p_2()
+                        .rounded(px(20.))
+                        .bg(p.surface)
+                        .shadow(p.popover())
+                        .occlude()
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.asking = None;
+                            cx.notify();
+                        }))
+                        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                            if event.keystroke.key == "escape" {
+                                this.asking = None;
+                                cx.stop_propagation();
+                                cx.notify();
+                            }
+                        }))
+                        .child(Textarea::new(&ask.input).h(px(96.))),
+                ),
+            )
+            .with_priority(2)
+            .into_any_element()
+        });
 
         let history = self.history_menu(p, version, cx);
         let notice = self.notice(p);
@@ -787,6 +909,8 @@ impl Render for ScriptStage {
             .child(header)
             .child(body)
             .children(history)
+            .children(pill)
+            .children(composer)
             .children(notice)
             .into_any_element()
     }

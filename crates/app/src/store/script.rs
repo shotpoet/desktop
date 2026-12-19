@@ -29,6 +29,8 @@ pub fn failure_text(error: &Error, fallback: &str) -> String {
     }
 }
 
+/// 确认剧本与分集管理的动作：确认剧本在对话的确认卡上触发，分集的增删改与排序供故事板阶段使用
+#[allow(dead_code)]
 impl AppStore {
     /// 保存用户对剧本的改动并写回本地的工作台；`patch` 里的 `client` 与 `clientSeq` 由这里填
     pub fn save_script(&mut self, mut patch: ScriptPatch, cx: &mut Context<Self>) -> Task<Result<ScriptSaved, Error>> {

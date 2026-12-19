@@ -1,7 +1,6 @@
 //! 故事板页签：只读列出各集的段落，内容与下载的附录相同
 
 use gpui_kit::base::StyledExt as _;
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use shotpoet_core::agent::{Asset, Episode, Shot};
 

@@ -1,6 +1,6 @@
 """剧本阶段的模拟接口：剧本保存、确认、版本历史与恢复，分集的增删改与排序。
 数据形状取自站点 internal/agent/script.go；工作台（GET /api/agent/projects/<key>）经基础处理取回后叠加这里的剧本、版本与分集。
-项目 p1 有完整的剧本与历史版本，p4 是剧本为空且 Agent 正在写剧本的项目，p5 的版本恢复固定返回 409。"""
+项目 p1 有完整的剧本与历史版本，p4 是剧本为空且 Agent 正在写剧本的项目，p6 是剧本为空的项目，p5 的版本恢复固定返回 409。"""
 import json, os, re, time, urllib.request
 
 PORT = int(os.environ.get('MOCK_PORT', '29021'))
@@ -73,7 +73,7 @@ def now(offset=0):
 def project_state(state, key):
     projects = state.setdefault('script_projects', {})
     if key not in projects:
-        if key == 'p4':
+        if key in ('p4', 'p6'):
             projects[key] = {'body': '', 'worldview': '', 'versions': [], 'confirmed': 0, 'bump': 0, 'episodes': [], 'seq': 0}
         else:
             projects[key] = {
@@ -124,7 +124,7 @@ def handle(method, path, query, body, state):
         project = project_state(state, key)
 
         if method == 'GET' and rest == '':
-            workspace = base_workspace('p1' if key in ('p1', 'p5') else key) if key in ('p1', 'p5') else {'project': {'key': key, 'name': '新剧本' if key == 'p4' else key, 'ratio': '16:9', 'resolution': '1080p', 'version': 1}, 'sessions': [], 'episodes': [], 'shots': [], 'assets': []}
+            workspace = base_workspace('p1' if key in ('p1', 'p5') else key) if key in ('p1', 'p5') else {'project': {'key': key, 'name': {'p4': '新剧本', 'p6': '空剧本'}.get(key, key), 'ratio': '16:9', 'resolution': '1080p', 'version': 1}, 'sessions': [], 'episodes': [], 'shots': [], 'assets': []}
             workspace['project'].update(key=key, scriptVersion=len(project['versions']), scriptConfirmedVersion=project['confirmed'], version=5 + project['bump'],
                                         storyboardStale=len(project['versions']) > 2, scriptEdited=[])
             workspace['script'] = {'body': project['body'], 'worldview': project['worldview'], 'spec': {'ratio': '16:9', 'resolution': '1080p'}} if project['versions'] else None
@@ -220,7 +220,7 @@ def handle(method, path, query, body, state):
             return 200, {}
 
     if method == 'GET' and path == '/api/agent/projects':
-        return 200, [{'key': 'p1', 'name': '夜景短片', 'ratio': '16:9', 'resolution': '1080p', 'assets': 4, 'updatedAt': ''}, {'key': 'p4', 'name': '新剧本', 'updatedAt': ''}, {'key': 'p5', 'name': '冲突项目', 'updatedAt': ''}]
+        return 200, [{'key': 'p1', 'name': '夜景短片', 'ratio': '16:9', 'resolution': '1080p', 'assets': 4, 'updatedAt': ''}, {'key': 'p4', 'name': '新剧本', 'updatedAt': ''}, {'key': 'p5', 'name': '冲突项目', 'updatedAt': ''}, {'key': 'p6', 'name': '空剧本', 'updatedAt': ''}]
 
     if method == 'GET' and path == '/api/agent/sessions/s4/messages':
         return 200, {'session': {'key': 's4', 'title': '写剧本', 'status': 'running', 'step': 'writing_script'}, 'messages': [], 'hasMore': False}
