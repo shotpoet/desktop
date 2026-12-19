@@ -123,7 +123,8 @@ pub async fn check_status(response: reqwest::Response) -> Result<reqwest::Respon
     }
 
     let body = response.json::<Body>().await.ok();
-    let message = body.and_then(|body| body.message.or(body.error)).unwrap_or_else(|| status.canonical_reason().unwrap_or_default().to_owned());
+    let message =
+        body.and_then(|body| body.message.or(body.error)).unwrap_or_else(|| status.canonical_reason().unwrap_or_default().to_owned());
 
     Err(CloudError::Status { status: status.as_u16(), message })
 }

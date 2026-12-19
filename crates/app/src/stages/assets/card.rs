@@ -76,7 +76,11 @@ fn track(store: &AppStore, asset: &Asset, launching: bool) -> Generation {
         track.phase_at = Some(now);
     }
 
-    let phase_fade = track.phase_at.map(|at| now.duration_since(at)).filter(|elapsed| *elapsed < CROSSFADE).map(|elapsed| (track.phase_from, elapsed.as_secs_f32() / CROSSFADE.as_secs_f32()));
+    let phase_fade = track
+        .phase_at
+        .map(|at| now.duration_since(at))
+        .filter(|elapsed| *elapsed < CROSSFADE)
+        .map(|elapsed| (track.phase_from, elapsed.as_secs_f32() / CROSSFADE.as_secs_f32()));
     let described = !asset.description.trim().is_empty() || !asset.tags.is_empty();
 
     if described != track.described {
@@ -94,12 +98,24 @@ fn track(store: &AppStore, asset: &Asset, launching: bool) -> Generation {
         track.described_at = Some(now - CROSSFADE);
     }
 
-    let described_mix = track.described_at.map(|at| now.duration_since(at)).filter(|elapsed| *elapsed < CROSSFADE).map(|elapsed| elapsed.as_secs_f32() / CROSSFADE.as_secs_f32());
+    let described_mix = track
+        .described_at
+        .map(|at| now.duration_since(at))
+        .filter(|elapsed| *elapsed < CROSSFADE)
+        .map(|elapsed| elapsed.as_secs_f32() / CROSSFADE.as_secs_f32());
     let remaining = track.active_until.map(|until| until.saturating_duration_since(now));
     let covered = active || remaining.is_some_and(|left| !left.is_zero());
     let opacity = if active { 1.0 } else { remaining.map_or(0.0, |left| left.as_secs_f32() / COVER_FADE.as_secs_f32()) };
 
-    Generation { active, covered, progress: if active { value } else { track.last_progress }, opacity, pending: pending.is_some(), phase_fade, described_mix }
+    Generation {
+        active,
+        covered,
+        progress: if active { value } else { track.last_progress },
+        opacity,
+        pending: pending.is_some(),
+        phase_fade,
+        described_mix,
+    }
 }
 
 impl AssetsStage {
@@ -126,7 +142,18 @@ impl AssetsStage {
 
             let quote = source.assets.quotes.as_ref().and_then(|quotes| quotes.get(&asset.key)).cloned();
 
-            cards.push(self.asset_card(p, source, asset, quote, episodes.get(&asset.key).cloned().unwrap_or_default(), credits, state, launching, card_width, &this));
+            cards.push(self.asset_card(
+                p,
+                source,
+                asset,
+                quote,
+                episodes.get(&asset.key).cloned().unwrap_or_default(),
+                credits,
+                state,
+                launching,
+                card_width,
+                &this,
+            ));
         }
 
         cards.push(self.new_card(p, source.assets.creating, card_width, &this, source));
@@ -148,20 +175,39 @@ impl AssetsStage {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn asset_card(&self, p: Palette, source: &AppStore, asset: &Asset, quote: Option<AssetQuote>, episodes: Vec<i64>, credits: i64, state: Generation, launching: bool, width: f32, this: &Entity<Self>) -> AnyElement {
+    fn asset_card(
+        &self,
+        p: Palette,
+        source: &AppStore,
+        asset: &Asset,
+        quote: Option<AssetQuote>,
+        episodes: Vec<i64>,
+        credits: i64,
+        state: Generation,
+        launching: bool,
+        width: f32,
+        this: &Entity<Self>,
+    ) -> AnyElement {
         let kind = Kind::of(&asset.kind);
         let inner = width - 24.0;
         let version = current_version(asset);
         let key = asset.key.clone();
         let group = SharedString::from(format!("asset-{key}"));
         let cancelling = source.assets.cancelling.contains(&key);
-        let reason = quote.as_ref().and_then(|quote| quote.error.as_ref().map(|error| translate_server(error))).or_else(|| quote.as_ref().filter(|quote| credits < quote.credits).map(|_| t("agent.assets.notEnoughCredits")));
+        let reason = quote
+            .as_ref()
+            .and_then(|quote| quote.error.as_ref().map(|error| translate_server(error)))
+            .or_else(|| quote.as_ref().filter(|quote| credits < quote.credits).map(|_| t("agent.assets.notEnoughCredits")));
         let generating = launching || state.pending;
         let disabled = generating || reason.is_some() || quote.is_none();
         let label = t(if version.is_some() { "agent.assets.regenerate" } else { "agent.assets.generate" });
         let described = !asset.description.trim().is_empty() || !asset.tags.is_empty();
         let options = ImageOptions { cover_pending: false, ..Default::default() };
-        let image = if version.is_some_and(|version| version.status == "pending") { div().into_any_element() } else { asset_image(source, p, asset, &options) };
+        let image = if version.is_some_and(|version| version.status == "pending") {
+            div().into_any_element()
+        } else {
+            asset_image(source, p, asset, &options)
+        };
         let this = this.clone();
         let store = self.store.clone();
 
@@ -182,7 +228,17 @@ impl AssetsStage {
             .text_color(if disabled { p.disabled } else { p.accent })
             .when(!disabled, |button| button.cursor_pointer().hover(|hover| hover.bg(alpha(p.accent, 0.08))))
             .child(label)
-            .when_some(quote.as_ref().filter(|quote| quote.error.is_none() && quote.credits > 0), |button, quote| button.child(div().h_flex().items_center().gap(px(2.)).t_caption().child(icon("credit", 12, if disabled { p.disabled } else { p.accent })).child(compact_credits(quote.credits))))
+            .when_some(quote.as_ref().filter(|quote| quote.error.is_none() && quote.credits > 0), |button, quote| {
+                button.child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap(px(2.))
+                        .t_caption()
+                        .child(icon("credit", 12, if disabled { p.disabled } else { p.accent }))
+                        .child(compact_credits(quote.credits)),
+                )
+            })
             .when_some(quote.clone().filter(|_| !disabled), |button, quote| {
                 let store = store.clone();
                 let asset = key.clone();
@@ -205,7 +261,9 @@ impl AssetsStage {
                 }) as Rc<dyn Fn(&mut Window, &mut App)>
             });
 
-            div().relative().child(div().opacity(if state.active { 0.0 } else { 0.0 }).child(button)).child(div().absolute().top_0().left_0().opacity(state.opacity).child(progress_bar(p, inner, state.progress, cancelling, cancel)))
+            div().relative().child(div().opacity(if state.active { 0.0 } else { 0.0 }).child(button)).child(
+                div().absolute().top_0().left_0().opacity(state.opacity).child(progress_bar(p, inner, state.progress, cancelling, cancel)),
+            )
         } else {
             div().child(button)
         };
@@ -215,17 +273,33 @@ impl AssetsStage {
                 .v_flex()
                 .min_w_0()
                 .child(div().h(px(16.)).truncate().t_caption().text_color(p.tertiary).child(asset.tags.join(" • ")))
-                .child(div().mt(px(8.)).h(px(48.)).overflow_hidden().line_clamp(3).t_small().text_color(p.secondary).child(asset.description.clone()))
+                .child(
+                    div()
+                        .mt(px(8.))
+                        .h(px(48.))
+                        .overflow_hidden()
+                        .line_clamp(3)
+                        .t_small()
+                        .text_color(p.secondary)
+                        .child(asset.description.clone()),
+                )
                 .when(!episodes.is_empty(), |block| block.child(div().mt(px(8.)).child(episode_tags(p, &episodes, false, inner))))
         };
         let placeholder = || {
-            div()
-                .v_flex()
-                .child(div().h(px(16.)).truncate().t_caption().text_color(p.tertiary).child(t(kind.pending_key())))
-                .child(div().mt(px(12.)).v_flex().gap(px(8.)).child(div().h(px(12.)).rounded_full().bg(p.background)).child(div().h(px(12.)).rounded_full().bg(p.background)).child(div().h(px(12.)).w(relative(1. / 3.)).rounded_full().bg(p.background)))
+            div().v_flex().child(div().h(px(16.)).truncate().t_caption().text_color(p.tertiary).child(t(kind.pending_key()))).child(
+                div()
+                    .mt(px(12.))
+                    .v_flex()
+                    .gap(px(8.))
+                    .child(div().h(px(12.)).rounded_full().bg(p.background))
+                    .child(div().h(px(12.)).rounded_full().bg(p.background))
+                    .child(div().h(px(12.)).w(relative(1. / 3.)).rounded_full().bg(p.background)),
+            )
         };
         let describe = div().relative().mt(px(2.)).v_flex().min_w_0().map(|block| match (described, state.described_mix) {
-            (true, Some(mix)) => block.min_h(px(80.)).child(info().opacity(mix)).child(placeholder().absolute().top_0().left_0().w_full().opacity(1.0 - mix)),
+            (true, Some(mix)) => {
+                block.min_h(px(80.)).child(info().opacity(mix)).child(placeholder().absolute().top_0().left_0().w_full().opacity(1.0 - mix))
+            }
             (true, None) => block.child(info()),
             (false, _) => block.min_h(px(80.)).child(placeholder()),
         });
@@ -249,7 +323,9 @@ impl AssetsStage {
                 let this = this.clone();
                 let key = key.clone();
 
-                move |_, window, cx| this.update(cx, |this, cx| this.open_asset(OpenRequest { key: key.clone(), version: None, edit: false }, window, cx))
+                move |_, window, cx| {
+                    this.update(cx, |this, cx| this.open_asset(OpenRequest { key: key.clone(), version: None, edit: false }, window, cx))
+                }
             })
             .child(
                 div()
@@ -283,7 +359,9 @@ impl AssetsStage {
                         )
                     }),
             )
-            .child(div().mt(px(12.)).truncate().t_heading().font_weight(FontWeight::SEMIBOLD).text_color(p.primary).child(asset.name.clone()))
+            .child(
+                div().mt(px(12.)).truncate().t_heading().font_weight(FontWeight::SEMIBOLD).text_color(p.primary).child(asset.name.clone()),
+            )
             .child(describe)
             .child(div().flex_1().min_h(px(12.)))
             .child(div().pt(px(0.)).child(bottom))
@@ -322,7 +400,11 @@ impl AssetsStage {
                     }),
             )
             .when(asking, |card| card.child(self.ask_popup(p, &this)))
-            .with_animation(SharedString::from(format!("fade-{key}")), Animation::new(std::time::Duration::from_millis(150)), |card, delta| card.opacity(delta))
+            .with_animation(
+                SharedString::from(format!("fade-{key}")),
+                Animation::new(std::time::Duration::from_millis(150)),
+                |card, delta| card.opacity(delta),
+            )
             .into_any_element()
     }
 
@@ -332,7 +414,22 @@ impl AssetsStage {
         let label = t(kind.new_key());
         let store = self.store.clone();
         let picking = self.picking == Some(kind);
-        let button = |id: &'static str| div().id(id).h(px(36.)).self_start().h_flex().items_center().gap(px(8.)).pr(px(12.)).pl(px(8.)).rounded_full().t_body().text_color(p.primary).opacity(if busy { 0.5 } else { 1.0 }).when(!busy, |button| button.cursor_pointer().hover(|hover| hover.bg(p.alpha1)));
+        let button = |id: &'static str| {
+            div()
+                .id(id)
+                .h(px(36.))
+                .self_start()
+                .h_flex()
+                .items_center()
+                .gap(px(8.))
+                .pr(px(12.))
+                .pl(px(8.))
+                .rounded_full()
+                .t_body()
+                .text_color(p.primary)
+                .opacity(if busy { 0.5 } else { 1.0 })
+                .when(!busy, |button| button.cursor_pointer().hover(|hover| hover.bg(p.alpha1)))
+        };
 
         div()
             .relative()
@@ -355,37 +452,54 @@ impl AssetsStage {
             .child(
                 div()
                     .relative()
-                    .child(button("new-from-library").when(picking, |button| button.bg(p.alpha1)).child(icon("store", 20, p.primary)).child(t("agent.assets.library")).on_click({
-                        let this = this.clone();
+                    .child(
+                        button("new-from-library")
+                            .when(picking, |button| button.bg(p.alpha1))
+                            .child(icon("store", 20, p.primary))
+                            .child(t("agent.assets.library"))
+                            .on_click({
+                                let this = this.clone();
 
-                        move |_, window, cx| {
-                            this.update(cx, |this, cx| {
-                                if !busy && !this.recently_dismissed() {
-                                    this.picking = if this.picking == Some(kind) { None } else { Some(kind) };
-                                    window.focus(&this.focus, cx);
-                                    this.store.update(cx, |store, cx| store.load_library(cx));
-                                    cx.notify();
+                                move |_, window, cx| {
+                                    this.update(cx, |this, cx| {
+                                        if !busy && !this.recently_dismissed() {
+                                            this.picking = if this.picking == Some(kind) { None } else { Some(kind) };
+                                            window.focus(&this.focus, cx);
+                                            this.store.update(cx, |store, cx| store.load_library(cx));
+                                            cx.notify();
+                                        }
+                                    })
                                 }
-                            })
-                        }
-                    }))
+                            }),
+                    )
                     .when(picking, |wrapper| {
                         let this = this.clone();
                         let outside = this.clone();
 
-                        wrapper.child(picker::picker(p, source, picker::Side::Below, 5, move |_, _, cx| outside.update(cx, |this, cx| this.dismiss(cx)), move |image, _, cx| {
-                            let source = MediaSource::Library(image.id.clone());
+                        wrapper.child(picker::picker(
+                            p,
+                            source,
+                            picker::Side::Below,
+                            5,
+                            move |_, _, cx| outside.update(cx, |this, cx| this.dismiss(cx)),
+                            move |image, _, cx| {
+                                let source = MediaSource::Library(image.id.clone());
 
-                            this.update(cx, |this, cx| {
-                                this.picking = None;
-                                this.store.update(cx, |store, cx| store.asset_create(kind.id(), Some(source), cx));
-                                cx.notify();
-                            });
-                        }))
+                                this.update(cx, |this, cx| {
+                                    this.picking = None;
+                                    this.store.update(cx, |store, cx| store.asset_create(kind.id(), Some(source), cx));
+                                    cx.notify();
+                                });
+                            },
+                        ))
                     }),
             )
             .when(busy, |card| card.child(div().absolute().top(px(12.)).right(px(12.)).child(ring_spinner(p, 20.0, 1.0))))
-            .with_animation(SharedString::from(format!("fade-new-{}", kind.id())), Animation::new(std::time::Duration::from_millis(150)), |card, delta| card.opacity(delta))
+            .with_animation(
+                SharedString::from(format!("fade-new-{}", kind.id())),
+                Animation::new(std::time::Duration::from_millis(150)),
+                |card, delta| card.opacity(delta),
+            )
             .into_any_element()
     }
 
@@ -396,27 +510,51 @@ impl AssetsStage {
         let close = {
             let store = store.clone();
 
-            move |cx: &mut App| store.update(cx, |store, cx| {
-                store.assets.confirm_cancel = None;
-                cx.notify();
-            })
+            move |cx: &mut App| {
+                store.update(cx, |store, cx| {
+                    store.assets.confirm_cancel = None;
+                    cx.notify();
+                })
+            }
         };
 
-        super::kit::confirm(p, t("agent.assets.cancelStartedTitle"), t("agent.assets.cancelStartedText"), t("agent.assets.cancelGeneration"), true, {
-            let store = store.clone();
-            let close = close.clone();
+        super::kit::confirm(
+            p,
+            t("agent.assets.cancelStartedTitle"),
+            t("agent.assets.cancelStartedText"),
+            t("agent.assets.cancelGeneration"),
+            true,
+            {
+                let store = store.clone();
+                let close = close.clone();
 
-            move |cx| {
-                close(cx);
-                store.update(cx, |store, cx| store.asset_cancel(&key, true, cx));
-            }
-        }, close)
+                move |cx| {
+                    close(cx);
+                    store.update(cx, |store, cx| store.asset_cancel(&key, true, cx));
+                }
+            },
+            close,
+        )
     }
 
     /// 提示条：窗口底部居中，`surface` 底、弹层阴影，成功带勾选图标
     pub(super) fn toast_view(&self, p: Palette, toast: Toast) -> impl IntoElement {
         div().absolute().bottom(px(16.)).left_0().w_full().flex().justify_center().child(
-            div().min_h(px(40.)).max_w(px(720.)).px_4().py(px(10.)).h_flex().items_center().gap(px(8.)).rounded_full().bg(p.surface).shadow(p.popover()).t_body().text_color(p.primary).when(toast.success, |bar| bar.child(icon("check", 16, p.success))).child(toast.text),
+            div()
+                .min_h(px(40.))
+                .max_w(px(720.))
+                .px_4()
+                .py(px(10.))
+                .h_flex()
+                .items_center()
+                .gap(px(8.))
+                .rounded_full()
+                .bg(p.surface)
+                .shadow(p.popover())
+                .t_body()
+                .text_color(p.primary)
+                .when(toast.success, |bar| bar.child(icon("check", 16, p.success)))
+                .child(toast.text),
         )
     }
 
@@ -432,7 +570,7 @@ impl AssetsStage {
                 .top(px(56.))
                 .left(px(20.))
                 .w(px(360.))
-                                .on_mouse_down_out(move |_, _, cx| outside.update(cx, |this, cx| this.dismiss(cx)))
+                .on_mouse_down_out(move |_, _, cx| outside.update(cx, |this, cx| this.dismiss(cx)))
                 .child(super::kit::composer(p, &input, move |window, cx| this.update(cx, |this, cx| this.send_ask(window, cx)))),
         )
         .with_priority(5)

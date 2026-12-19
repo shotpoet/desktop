@@ -43,7 +43,10 @@ impl Channel {
         if let Some(first) = image.references.first() {
             let (content_type, _) = media_type(first);
 
-            video.insert("start_frame".to_owned(), json!({"data": base64::engine::general_purpose::STANDARD.encode(first), "media_type": content_type}));
+            video.insert(
+                "start_frame".to_owned(),
+                json!({"data": base64::engine::general_purpose::STANDARD.encode(first), "media_type": content_type}),
+            );
         }
 
         let mut payload = json!({"model": self.model, "type": "video", "prompt": image.prompt, "video": video});
@@ -71,21 +74,34 @@ pub(crate) fn decode_luma_task(body: &[u8]) -> Result<TaskResult> {
         .and_then(|output| output.url)
         .unwrap_or_default();
 
-    Ok(TaskResult { status: generation.state.unwrap_or_default(), address, code: generation.failure_code.unwrap_or_default(), reason: generation.failure_reason.unwrap_or_default() })
+    Ok(TaskResult {
+        status: generation.state.unwrap_or_default(),
+        address,
+        code: generation.failure_code.unwrap_or_default(),
+        reason: generation.failure_reason.unwrap_or_default(),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::upstream::{ImageRequest, testing::{Reply, fast_waits, serve}};
+    use crate::upstream::{
+        ImageRequest,
+        testing::{Reply, fast_waits, serve},
+    };
 
     #[test]
     fn decodes_task_states() {
-        let task = decode_luma_task(br#"{"state":"completed","output":[{"type":"image","url":"i"},{"type":"video","url":"https://x/v.mp4"}]}"#).unwrap();
+        let task =
+            decode_luma_task(br#"{"state":"completed","output":[{"type":"image","url":"i"},{"type":"video","url":"https://x/v.mp4"}]}"#)
+                .unwrap();
         assert_eq!((task.status.as_str(), task.address.as_str()), ("completed", "https://x/v.mp4"));
 
         let task = decode_luma_task(br#"{"state":"failed","failure_code":"moderation","failure_reason":"no","output":null}"#).unwrap();
-        assert_eq!((task.status.as_str(), task.code.as_str(), task.reason.as_str(), task.address.as_str()), ("failed", "moderation", "no", ""));
+        assert_eq!(
+            (task.status.as_str(), task.code.as_str(), task.reason.as_str(), task.address.as_str()),
+            ("failed", "moderation", "no", "")
+        );
     }
 
     #[tokio::test]
@@ -99,9 +115,21 @@ mod tests {
             _ => Reply::json(200, json!({"state": "completed", "output": [{"type": "video", "url": address}]})),
         })
         .await;
-        let channel = Channel { provider: "luma".into(), base_url: mock.base.clone(), api_key: "k".into(), model: "ray-3".into(), ..Default::default() };
+        let channel = Channel {
+            provider: "luma".into(),
+            base_url: mock.base.clone(),
+            api_key: "k".into(),
+            model: "ray-3".into(),
+            ..Default::default()
+        };
 
-        let image = ImageRequest { prompt: "p".into(), ratio: "16:9".into(), resolution: "720P".into(), references: vec![b"\x89PNG\r\n\x1a\n".to_vec()], ..Default::default() };
+        let image = ImageRequest {
+            prompt: "p".into(),
+            ratio: "16:9".into(),
+            resolution: "720P".into(),
+            references: vec![b"\x89PNG\r\n\x1a\n".to_vec()],
+            ..Default::default()
+        };
         let result = channel.luma_video(&Ctx::default(), &VideoRequest { image, duration: 5, ..Default::default() }).await.unwrap();
 
         assert_eq!(result.data, b"MP4");

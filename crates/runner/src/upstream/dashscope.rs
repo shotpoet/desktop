@@ -138,7 +138,8 @@ impl Channel {
 
         headers.insert("X-Dashscope-Async", HeaderValue::from_static("enable"));
 
-        let body = self.json_request(Method::POST, "/services/aigc/video-generation/video-synthesis", Some(&payload), Some(&headers)).await?;
+        let body =
+            self.json_request(Method::POST, "/services/aigc/video-generation/video-synthesis", Some(&payload), Some(&headers)).await?;
         let response: SubmitResponse = serde_json::from_slice(&body)?;
 
         if let Some(code) = response.code.as_deref().filter(|code| !code.is_empty()) {
@@ -178,7 +179,13 @@ mod tests {
     use crate::upstream::testing::{Reply, fast_waits, serve};
 
     fn channel(base: &str, model: &str) -> Channel {
-        Channel { provider: "dashscope".into(), base_url: base.into(), api_key: "sk-test".into(), model: model.into(), ..Default::default() }
+        Channel {
+            provider: "dashscope".into(),
+            base_url: base.into(),
+            api_key: "sk-test".into(),
+            model: model.into(),
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -189,8 +196,12 @@ mod tests {
         let task = decode_dashscope_task(br#"{"output":{"task_status":"FAILED","code":"DataInspectionFailed","message":"bad"}}"#).unwrap();
         assert_eq!((task.status.as_str(), task.code.as_str(), task.reason.as_str()), ("FAILED", "DataInspectionFailed", "bad"));
 
-        let task = decode_dashscope_task(br#"{"code":"InvalidApiKey","message":"no","output":{"task_status":"RUNNING","video_url":"u"}}"#).unwrap();
-        assert_eq!((task.status.as_str(), task.code.as_str(), task.reason.as_str(), task.address.as_str()), ("failed", "InvalidApiKey", "no", ""));
+        let task = decode_dashscope_task(br#"{"code":"InvalidApiKey","message":"no","output":{"task_status":"RUNNING","video_url":"u"}}"#)
+            .unwrap();
+        assert_eq!(
+            (task.status.as_str(), task.code.as_str(), task.reason.as_str(), task.address.as_str()),
+            ("failed", "InvalidApiKey", "no", "")
+        );
 
         assert!(decode_dashscope_task(b"nope").is_err());
     }
@@ -199,9 +210,18 @@ mod tests {
     async fn image_request_and_result() {
         let image = serve(|_| Reply::bytes(200, b"PNG".to_vec())).await;
         let address = format!("{}/a.png", image.base);
-        let mock2 = serve(move |_| Reply::json(200, json!({"output": {"choices": [{"message": {"content": [{"text": "x"}, {"image": address}]}}]}}))).await;
+        let mock2 = serve(move |_| {
+            Reply::json(200, json!({"output": {"choices": [{"message": {"content": [{"text": "x"}, {"image": address}]}}]}}))
+        })
+        .await;
 
-        let request = ImageRequest { prompt: "a cat".into(), width: 1024, height: 768, references: vec![b"\x89PNG\r\n\x1a\n".to_vec()], ..Default::default() };
+        let request = ImageRequest {
+            prompt: "a cat".into(),
+            width: 1024,
+            height: 768,
+            references: vec![b"\x89PNG\r\n\x1a\n".to_vec()],
+            ..Default::default()
+        };
         let result = channel(&mock2.base, "qwen-image").dashscope_image(&Ctx::default(), &request).await.unwrap();
 
         assert_eq!(result.data, b"PNG");

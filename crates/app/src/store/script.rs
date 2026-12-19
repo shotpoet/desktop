@@ -24,7 +24,14 @@ static SEQ: AtomicI64 = AtomicI64::new(0);
 /// 接口失败时给用户看的文字：站点给出了原因就用它（英文提示按语言包翻译），否则用 `fallback` 键对应的文案
 pub fn failure_text(error: &Error, fallback: &str) -> String {
     match error {
-        Error::Server(message) | Error::Status { message, .. } | Error::RateLimited { message, .. } | Error::PaymentRequired { message } if !message.trim().is_empty() => translate_server(message),
+        Error::Server(message)
+        | Error::Status { message, .. }
+        | Error::RateLimited { message, .. }
+        | Error::PaymentRequired { message }
+            if !message.trim().is_empty() =>
+        {
+            translate_server(message)
+        }
         _ => t(fallback),
     }
 }
@@ -106,14 +113,22 @@ impl AppStore {
         let Some(project) = self.project.clone() else { return Task::ready(Ok(Vec::new())) };
         let client = self.client.clone();
 
-        cx.background_spawn(async move { shotpoet_core::spawn(async move { client.script_versions(&project).await }).await.unwrap_or_else(|_| Err(Error::Server(String::new()))) })
+        cx.background_spawn(async move {
+            shotpoet_core::spawn(async move { client.script_versions(&project).await })
+                .await
+                .unwrap_or_else(|_| Err(Error::Server(String::new())))
+        })
     }
 
     pub fn script_version(&mut self, number: i64, cx: &mut Context<Self>) -> Task<Result<ScriptVersionDetail, Error>> {
         let Some(project) = self.project.clone() else { return Task::ready(Err(Error::Server(String::new()))) };
         let client = self.client.clone();
 
-        cx.background_spawn(async move { shotpoet_core::spawn(async move { client.script_version(&project, number).await }).await.unwrap_or_else(|_| Err(Error::Server(String::new()))) })
+        cx.background_spawn(async move {
+            shotpoet_core::spawn(async move { client.script_version(&project, number).await })
+                .await
+                .unwrap_or_else(|_| Err(Error::Server(String::new())))
+        })
     }
 
     /// 把历史版本恢复为新版本，成功后重新读取工作台

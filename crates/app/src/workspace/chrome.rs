@@ -48,31 +48,40 @@ pub fn window_start(cx: &App) -> Option<AnyElement> {
     let layout = Layout::get(cx);
     let p = cx.theme();
 
-    layout.sidebar_collapsed.then(|| div().h_flex().items_center().flex_none().child(traffic_lights()).child(sidebar_toggle(p, true)).into_any_element())
+    layout
+        .sidebar_collapsed
+        .then(|| div().h_flex().items_center().flex_none().child(traffic_lights()).child(sidebar_toggle(p, true)).into_any_element())
 }
 
 /// 标题栏右侧的阶段页签：`surface_hover` 底的胶囊，当前阶段为 `surface` 底、带阴影
-pub fn stage_tabs<V: 'static>(p: Palette, current: Stage, cx: &mut Context<V>, on_stage: impl Fn(&mut V, Stage, &mut Context<V>) + Clone + 'static) -> impl IntoElement {
-    div().h(px(40.)).flex_none().h_flex().items_center().gap(px(2.)).p(px(4.)).rounded_full().bg(p.surface_hover).children(Stage::ALL.into_iter().map(|stage| {
-        let active = stage == current;
-        let on_stage = on_stage.clone();
+pub fn stage_tabs<V: 'static>(
+    p: Palette,
+    current: Stage,
+    cx: &mut Context<V>,
+    on_stage: impl Fn(&mut V, Stage, &mut Context<V>) + Clone + 'static,
+) -> impl IntoElement {
+    div().h(px(40.)).flex_none().h_flex().items_center().gap(px(2.)).p(px(4.)).rounded_full().bg(p.surface_hover).children(
+        Stage::ALL.into_iter().map(|stage| {
+            let active = stage == current;
+            let on_stage = on_stage.clone();
 
-        div()
-            .id(SharedString::from(format!("stage-{}", stage.label_key())))
-            .h(px(32.))
-            .h_flex()
-            .items_center()
-            .gap(px(6.))
-            .pl(px(10.))
-            .pr(px(14.))
-            .rounded_full()
-            .t_body()
-            .cursor_pointer()
-            .text_color(if active { p.primary } else { p.secondary })
-            .when(active, |tab| tab.bg(p.surface).shadow(p.popover()))
-            .when(!active, |tab| tab.hover(|tab| tab.text_color(p.primary)))
-            .child(icon(stage.icon(), 20, if active { p.primary } else { p.secondary }))
-            .child(t(stage.label_key()))
-            .on_click(cx.listener(move |this, _, _, cx| on_stage(this, stage, cx)))
-    }))
+            div()
+                .id(SharedString::from(format!("stage-{}", stage.label_key())))
+                .h(px(32.))
+                .h_flex()
+                .items_center()
+                .gap(px(6.))
+                .pl(px(10.))
+                .pr(px(14.))
+                .rounded_full()
+                .t_body()
+                .cursor_pointer()
+                .text_color(if active { p.primary } else { p.secondary })
+                .when(active, |tab| tab.bg(p.surface).shadow(p.popover()))
+                .when(!active, |tab| tab.hover(|tab| tab.text_color(p.primary)))
+                .child(icon(stage.icon(), 20, if active { p.primary } else { p.secondary }))
+                .child(t(stage.label_key()))
+                .on_click(cx.listener(move |this, _, _, cx| on_stage(this, stage, cx)))
+        }),
+    )
 }

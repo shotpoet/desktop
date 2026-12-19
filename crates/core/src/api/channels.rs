@@ -189,7 +189,12 @@ impl OwnModel {
 
 /// 启用了自带渠道的产品模型与启用的自定义模型的标识，模型选择器据此标出「自带渠道」
 pub fn own_channel_models(channels: &[Channel], own: &[OwnModel]) -> Vec<String> {
-    channels.iter().filter(|channel| channel.enabled).map(|channel| channel.model.clone()).chain(own.iter().filter(|model| model.enabled).map(|model| model.id.clone())).collect()
+    channels
+        .iter()
+        .filter(|channel| channel.enabled)
+        .map(|channel| channel.model.clone())
+        .chain(own.iter().filter(|model| model.enabled).map(|model| model.id.clone()))
+        .collect()
 }
 
 impl Client {

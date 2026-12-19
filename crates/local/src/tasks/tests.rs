@@ -19,7 +19,12 @@ fn fast() -> TaskTiming {
 
 /// 不启动认领循环的执行引擎，直接调用回报与续租
 fn engine(mock: &Mock, timing: TaskTiming) -> Arc<Engine<HttpCloud, MemoryCredentials>> {
-    let control = Arc::new(Control { notify: Notify::new(), cancel: CancellationToken::new(), running: Mutex::new(HashMap::new()), status: watch::channel(TaskStatus::default()).0 });
+    let control = Arc::new(Control {
+        notify: Notify::new(),
+        cancel: CancellationToken::new(),
+        running: Mutex::new(HashMap::new()),
+        status: watch::channel(TaskStatus::default()).0,
+    });
 
     Arc::new(Engine {
         cloud: HttpCloud::new(mock),
@@ -87,7 +92,10 @@ async fn report_backs_off_between_retries() {
 
 #[tokio::test]
 async fn rejected_success_is_reported_again_as_a_failure() {
-    let mock = Mock::start(|_, n| if n == 0 { Reply::Json(413, r#"{"message":"The preview and frames are too large"}"#) } else { Reply::Json(200, "{}") }).await;
+    let mock = Mock::start(|_, n| {
+        if n == 0 { Reply::Json(413, r#"{"message":"The preview and frames are too large"}"#) } else { Reply::Json(200, "{}") }
+    })
+    .await;
     let engine = engine(&mock, fast());
 
     assert!(engine.report("t1", &video_result()).await);
@@ -188,7 +196,9 @@ async fn local_references_search_the_claim_root_first_then_recent_roots() {
     let (b_older, b_newer) = (put(&older, "p/images/bbb.png"), put(&newer, "q/images/bbb.png"));
     let in_newer = put(&newer, "q/videos/ccc.mp4");
 
-    for (root, asset, file) in [(&older, "aaa", &in_older), (&older, "bbb", &b_older), (&newer, "bbb", &b_newer), (&newer, "ccc", &in_newer)] {
+    for (root, asset, file) in
+        [(&older, "aaa", &in_older), (&older, "bbb", &b_older), (&newer, "bbb", &b_newer), (&newer, "ccc", &in_newer)]
+    {
         workspace.register(asset, file, Some(root)).await.unwrap();
     }
 
@@ -322,7 +332,10 @@ async fn loop_reports_missing_references_and_missing_credentials() {
     let reports = mock.wait(RESULT, 1).await;
     let result: Value = serde_json::from_str(&reports[0].field("result").unwrap()).unwrap();
 
-    assert_eq!(result["result"], json!({ "succeeded": false, "error": "The reference file gone isn't on this device. Locate it in the desktop app and try again", "missing": true }));
+    assert_eq!(
+        result["result"],
+        json!({ "succeeded": false, "error": "The reference file gone isn't on this device. Locate it in the desktop app and try again", "missing": true })
+    );
     tasks.stop();
 
     // 渠道的凭证不在本机

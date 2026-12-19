@@ -83,7 +83,11 @@ impl From<&Path> for Source {
 /// 以 `http://` 或 `https://` 开头的字符串视为不带请求头的 URL，其余视为本机路径
 impl From<&str> for Source {
     fn from(value: &str) -> Self {
-        if value.starts_with("http://") || value.starts_with("https://") { Source::Url { url: value.to_owned(), headers: Vec::new() } } else { Source::Path(PathBuf::from(value)) }
+        if value.starts_with("http://") || value.starts_with("https://") {
+            Source::Url { url: value.to_owned(), headers: Vec::new() }
+        } else {
+            Source::Path(PathBuf::from(value))
+        }
     }
 }
 

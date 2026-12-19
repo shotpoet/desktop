@@ -11,26 +11,26 @@ use gpui_kit::*;
 use shotpoet_editor::{Layout, Timeline, TrackKind};
 
 use crate::i18n::t;
-use crate::store::{AppStore, PreviewEvent, edit_format};
 use crate::store::editing::FPS;
+use crate::store::{AppStore, PreviewEvent, edit_format};
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
 
 mod bar;
 pub mod export;
-pub mod preview;
-pub mod preview_overlay;
-pub mod export_versions;
 pub mod export_center;
+pub mod export_versions;
 mod inspector;
 mod material;
 mod media;
 mod panels;
+pub mod preview;
+pub mod preview_overlay;
 mod timeline;
 mod widgets;
 
-pub use export_center::{ExportCenter, ExportCenterEvent};
 use export::{ExportDialog, ExportDialogEvent};
+pub use export_center::{ExportCenter, ExportCenterEvent};
 use export_versions::VersionMenu;
 use material::MaterialDrag;
 use preview::{PreviewView, PreviewViewEvent};
@@ -282,7 +282,11 @@ impl EditingStage {
             let store = self.store.read(cx);
             let edit = store.current_edit();
             let format = store.board.as_ref().zip(edit.as_ref()).map(|(board, edit)| edit_format(board, &edit.episode));
-            let upload = store.editing.version.as_ref().and_then(|key| store.board.as_ref()?.exports.iter().find(|export| &export.key == key)?.upload.clone());
+            let upload = store
+                .editing
+                .version
+                .as_ref()
+                .and_then(|key| store.board.as_ref()?.exports.iter().find(|export| &export.key == key)?.upload.clone());
             let selected = match store.editing.selected.as_slice() {
                 [key] => Some(key.clone()),
                 _ => None,
@@ -292,7 +296,9 @@ impl EditingStage {
         };
         let Some(format) = format else { return };
 
-        self.version_menu.update(cx, |menu, cx| menu.set_edit(edit.as_ref().map_or("", |edit| edit.key.as_str()), edit.as_ref().map_or("", |edit| edit.episode.as_str()), cx));
+        self.version_menu.update(cx, |menu, cx| {
+            menu.set_edit(edit.as_ref().map_or("", |edit| edit.key.as_str()), edit.as_ref().map_or("", |edit| edit.episode.as_str()), cx)
+        });
         self.preview.update(cx, |preview, cx| {
             preview.set_timeline(timeline, format.ratio, &format.resolution, cx);
             preview.set_selected(selected, cx);
@@ -364,13 +370,20 @@ impl EditingStage {
             let store = self.store.read(cx);
             let edit = store.current_edit();
             let versions = edit.map(|edit| VersionMenu::versions(store, &edit.key, &edit.episode)).unwrap_or_default();
-            let version = store.editing.version.as_ref().and_then(|key| versions.iter().find(|item| &item.key == key)).or(versions.first()).cloned();
+            let version =
+                store.editing.version.as_ref().and_then(|key| versions.iter().find(|item| &item.key == key)).or(versions.first()).cloned();
 
             version.and_then(|version| {
                 let upload = version.upload.clone()?;
                 let output = store.export_output(&upload)?;
 
-                Some(crate::workspace::overlays::ShareTarget { asset: Some(upload), title: version.name.clone(), image: output.image.clone(), video: output.file.clone(), ..Default::default() })
+                Some(crate::workspace::overlays::ShareTarget {
+                    asset: Some(upload),
+                    title: version.name.clone(),
+                    image: output.image.clone(),
+                    video: output.file.clone(),
+                    ..Default::default()
+                })
             })
         };
 
@@ -547,7 +560,8 @@ impl EditingStage {
 
         let width = f32::from(bounds.size.width).max(1.0);
         let x = f32::from(position.x - bounds.origin.x);
-        let fraction = if mode == 0 { (x - 24.0) / (width - 32.0).max(1.0) } else { (x - 6.0) / (width - 12.0).max(1.0) }.clamp(0.0, 1.0) as f64;
+        let fraction =
+            if mode == 0 { (x - 24.0) / (width - 32.0).max(1.0) } else { (x - 6.0) / (width - 12.0).max(1.0) }.clamp(0.0, 1.0) as f64;
         let mut value = min + (max - min) * fraction;
 
         if step > 0.0 {
@@ -584,7 +598,13 @@ impl EditingStage {
     }
 
     /// 修改一个片段：同一标记的连续修改并为一步撤销
-    pub fn edit_item(&mut self, key: &str, tag: &str, cx: &mut Context<Self>, change: impl Fn(&shotpoet_editor::Item) -> shotpoet_editor::Item) {
+    pub fn edit_item(
+        &mut self,
+        key: &str,
+        tag: &str,
+        cx: &mut Context<Self>,
+        change: impl Fn(&shotpoet_editor::Item) -> shotpoet_editor::Item,
+    ) {
         let tag = tag.to_owned();
         let key = key.to_owned();
 
@@ -613,7 +633,15 @@ impl Render for EditingStage {
         self.last_size = window.viewport_size();
 
         let body = if !loaded {
-            div().flex_1().flex().items_center().justify_center().t_body().text_color(p.tertiary).child(t("common.loading")).into_any_element()
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .t_body()
+                .text_color(p.tertiary)
+                .child(t("common.loading"))
+                .into_any_element()
         } else {
             self.render_body(p, window, cx)
         };
@@ -649,7 +677,11 @@ impl Render for EditingStage {
             }))
             .relative()
             .size_full()
-            .child(crate::workspace::card::CardShell::new(crate::stages::Stage::Editing, t("agent.workspace.editing")).scroll(false).body(div().v_flex().size_full().child(body)))
+            .child(
+                crate::workspace::card::CardShell::new(crate::stages::Stage::Editing, t("agent.workspace.editing"))
+                    .scroll(false)
+                    .body(div().v_flex().size_full().child(body)),
+            )
             .when(self.gesture.is_some(), |root| root.child(self.gesture_layer(cx)))
             .children(menu)
             .children(self.export_dialog.clone())
@@ -670,7 +702,17 @@ impl EditingStage {
         };
 
         if collection_empty {
-            return div().size_full().flex().items_center().justify_center().p(px(24.)).t_body().text_color(p.tertiary).text_center().child(t("agent.editing.noEpisodes")).into_any_element();
+            return div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p(px(24.))
+                .t_body()
+                .text_color(p.tertiary)
+                .text_center()
+                .child(t("agent.editing.noEpisodes"))
+                .into_any_element();
         }
 
         let bar = self.render_bar(p, cx);
@@ -705,7 +747,8 @@ impl EditingStage {
         }
 
         let (timeline, layout) = self.snapshot(cx);
-        let body_height = self.bounds_of("body").map_or(f32::from(window.viewport_size().height) - 104.0, |bounds| f32::from(bounds.size.height) + 52.0);
+        let body_height =
+            self.bounds_of("body").map_or(f32::from(window.viewport_size().height) - 104.0, |bounds| f32::from(bounds.size.height) + 52.0);
         let panel = timeline::panel_height(&timeline);
         let height = self.timeline_height.unwrap_or_else(|| (panel + 16.0).clamp(248.0, (body_height - 52.0 - 280.0 - 16.0).max(248.0)));
         let preview = self.preview_pane();
@@ -720,7 +763,16 @@ impl EditingStage {
             .v_flex()
             .size_full()
             .child(bar)
-            .child(div().h_flex().flex_1().min_h_0().pt_4().child(material).child(div().flex_1().min_w_0().h_full().px_4().child(preview)).child(inspector))
+            .child(
+                div()
+                    .h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .pt_4()
+                    .child(material)
+                    .child(div().flex_1().min_w_0().h_full().px_4().child(preview))
+                    .child(inspector),
+            )
             .child(
                 div()
                     .id("timeline-splitter")
@@ -731,7 +783,14 @@ impl EditingStage {
                     .justify_center()
                     .cursor_row_resize()
                     .group("splitter")
-                    .child(div().h(px(4.)).w(px(40.)).rounded_full().bg(p.alpha2).group_hover("splitter", move |style| style.bg(p.border_strong)))
+                    .child(
+                        div()
+                            .h(px(4.))
+                            .w(px(40.))
+                            .rounded_full()
+                            .bg(p.alpha2)
+                            .group_hover("splitter", move |style| style.bg(p.border_strong)),
+                    )
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, event: &MouseDownEvent, _, cx| {

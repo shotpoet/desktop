@@ -86,7 +86,28 @@ impl Render for Slider {
                 }
             }))
             .child(div().h(px(36.)).w(px(width - 4. - (width - 4. - 28.) * (1. - progress))).rounded(px(10.)).bg(p.surface))
-            .child(div().absolute().top(px(2.)).left(px(thumb_left)).w(px(12.)).h(px(36.)).rounded_full().bg(p.surface).border_1().border_color(p.border).shadow(p.thumb()))
-            .child(div().absolute().top(px(10.)).left(px(if outside { thumb_left + 12. + 8. } else { 8. })).t_body().text_color(p.primary).whitespace_nowrap().child(text))
+            .child(
+                div()
+                    .absolute()
+                    .top(px(2.))
+                    .left(px(thumb_left))
+                    .w(px(12.))
+                    .h(px(36.))
+                    .rounded_full()
+                    .bg(p.surface)
+                    .border_1()
+                    .border_color(p.border)
+                    .shadow(p.thumb()),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(10.))
+                    .left(px(if outside { thumb_left + 12. + 8. } else { 8. }))
+                    .t_body()
+                    .text_color(p.primary)
+                    .whitespace_nowrap()
+                    .child(text),
+            )
     }
 }

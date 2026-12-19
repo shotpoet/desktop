@@ -90,7 +90,6 @@ impl Block {
     pub fn is_cell(&self) -> bool {
         matches!(self.kind, Kind::Cell(_))
     }
-
 }
 
 /// 光标位置：块序号与块内的字符序号
@@ -296,7 +295,10 @@ impl Doc {
                 continue;
             }
 
-            let tight = previous.is_some_and(|before| before.item.is_some()) && block.item.is_some_and(|now| now.marker && (now.depth > 0 || top_ordered.is_none_or(|ordered| ordered == (now.kind == ListKind::Ordered))));
+            let tight = previous.is_some_and(|before| before.item.is_some())
+                && block.item.is_some_and(|now| {
+                    now.marker && (now.depth > 0 || top_ordered.is_none_or(|ordered| ordered == (now.kind == ListKind::Ordered)))
+                });
 
             if let Some(item) = block.item.filter(|item| item.depth == 0 && item.marker) {
                 top_ordered = Some(item.kind == ListKind::Ordered);
@@ -466,7 +468,13 @@ impl Doc {
             if ch.s.marks & CODE != 0 {
                 out.push(ch.c);
             } else {
-                push_escaped(&mut out, ch.c, text.get(index.wrapping_sub(1)).filter(|_| index > 0).map(|prev| prev.c), text.get(index + 1).map(|next| next.c), table);
+                push_escaped(
+                    &mut out,
+                    ch.c,
+                    text.get(index.wrapping_sub(1)).filter(|_| index > 0).map(|prev| prev.c),
+                    text.get(index + 1).map(|next| next.c),
+                    table,
+                );
             }
 
             index += 1;
@@ -573,10 +581,20 @@ fn push_escaped(out: &mut String, c: char, previous: Option<char>, next: Option<
 fn escape_start(text: &str) -> String {
     let trimmed = text.trim_start();
     let digits = trimmed.chars().take_while(char::is_ascii_digit).count();
-    let ordered = digits > 0 && digits < 10 && matches!(trimmed[digits..].chars().next(), Some('.' | ')')) && trimmed[digits + 1..].starts_with(' ');
-    let rule = !trimmed.is_empty() && trimmed.chars().all(|c| c == '-' || c == '_' || c == ' ') && trimmed.chars().filter(|c| *c != ' ').count() >= 3;
+    let ordered =
+        digits > 0 && digits < 10 && matches!(trimmed[digits..].chars().next(), Some('.' | ')')) && trimmed[digits + 1..].starts_with(' ');
+    let rule = !trimmed.is_empty()
+        && trimmed.chars().all(|c| c == '-' || c == '_' || c == ' ')
+        && trimmed.chars().filter(|c| *c != ' ').count() >= 3;
 
-    if trimmed.starts_with('#') || trimmed.starts_with('>') || trimmed.starts_with("- ") || trimmed.starts_with("+ ") || trimmed.starts_with("```") || rule || trimmed == "-" {
+    if trimmed.starts_with('#')
+        || trimmed.starts_with('>')
+        || trimmed.starts_with("- ")
+        || trimmed.starts_with("+ ")
+        || trimmed.starts_with("```")
+        || rule
+        || trimmed == "-"
+    {
         return format!("\\{text}");
     }
 

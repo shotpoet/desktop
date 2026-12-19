@@ -47,7 +47,10 @@ async fn uploads_with_progress() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let log = seen.clone();
 
-    let upload = client.upload_with_progress(&UploadFile::bytes("cat.png", data), move |sent, total| log.lock().unwrap().push((sent, total))).await.unwrap();
+    let upload = client
+        .upload_with_progress(&UploadFile::bytes("cat.png", data), move |sent, total| log.lock().unwrap().push((sent, total)))
+        .await
+        .unwrap();
     assert_eq!(upload.output.id, "up_1");
 
     let seen = seen.lock().unwrap();
@@ -79,7 +82,9 @@ async fn uploads_a_local_path_and_reports_failure() {
 #[tokio::test]
 async fn favorite_delete_and_collections_requests() {
     let mock = Mock::start(|request| match (request.method.as_str(), request.route()) {
-        ("POST", "/api/collections") | ("PATCH", "/api/collections/c1") => Canned::ok(json!({ "key": "c1", "slug": "trip", "name": "Trip", "updatedAt": "2026-05-01T08:00:00Z" })),
+        ("POST", "/api/collections") | ("PATCH", "/api/collections/c1") => {
+            Canned::ok(json!({ "key": "c1", "slug": "trip", "name": "Trip", "updatedAt": "2026-05-01T08:00:00Z" }))
+        }
         _ => Canned::empty(204),
     })
     .await;
@@ -95,7 +100,10 @@ async fn favorite_delete_and_collections_requests() {
     assert_eq!((request.method.as_str(), request.path.as_str()), ("DELETE", "/api/assets"));
     assert_eq!(request.json(), json!({ "names": ["a", "b"] }));
 
-    let created = client.create_collection(&CollectionSave { name: Some("Trip".into()), names: Some(vec!["a".into()]), remove: false }).await.unwrap();
+    let created = client
+        .create_collection(&CollectionSave { name: Some("Trip".into()), names: Some(vec!["a".into()]), remove: false })
+        .await
+        .unwrap();
     assert_eq!(created.slug, "trip");
     assert_eq!(mock.last().json(), json!({ "name": "Trip", "names": ["a"] }));
 

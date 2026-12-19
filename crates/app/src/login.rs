@@ -14,7 +14,9 @@ use crate::ui::{TRAFFIC_LIGHTS, icon};
 pub enum LoginState {
     Idle,
     /// 已在浏览器里打开确认页；`retry` 为真时可以重新打开或取消
-    Waiting { retry: bool },
+    Waiting {
+        retry: bool,
+    },
     Failed(String),
 }
 
@@ -63,8 +65,14 @@ pub fn view<V: 'static>(
                 .text_center()
                 .child(icon("logo", 48, p.primary).size(px(56.)))
                 .child(div().mt(px(24.)).t_headline().child(t("desktop.login.title")))
-                .child(div().mt(px(12.)).max_w(px(360.)).t_body().text_color(p.secondary).child(t(if waiting { "desktop.login.waiting" } else { "desktop.login.text" })))
-                .when_some(error, |column, message| column.child(div().mt(px(16.)).max_w(px(360.)).t_caption().text_color(p.warning).child(message)))
+                .child(div().mt(px(12.)).max_w(px(360.)).t_body().text_color(p.secondary).child(t(if waiting {
+                    "desktop.login.waiting"
+                } else {
+                    "desktop.login.text"
+                })))
+                .when_some(error, |column, message| {
+                    column.child(div().mt(px(16.)).max_w(px(360.)).t_caption().text_color(p.warning).child(message))
+                })
                 .child(
                     div()
                         .mt(px(32.))

@@ -53,7 +53,10 @@ pub fn can_transcribe(duration: f64) -> bool {
 
 /// 识别结果转为字幕：每句至少显示 0.3 秒
 pub fn cues_from_segments(segments: &[TranscriptSegment]) -> Vec<Cue> {
-    segments.iter().map(|segment| Cue { start: segment.start, end: segment.end.max(segment.start + 0.3), text: segment.text.clone() }).collect()
+    segments
+        .iter()
+        .map(|segment| Cue { start: segment.start, end: segment.end.max(segment.start + 0.3), text: segment.text.clone() })
+        .collect()
 }
 
 /// 单声道采样（-1 到 1）编码为 16 位 PCM 的 WAV
@@ -90,7 +93,10 @@ mod tests {
 
     #[test]
     fn segments_and_wav() {
-        let cues = cues_from_segments(&[TranscriptSegment { text: "短".into(), start: 1.0, end: 1.1 }, TranscriptSegment { text: "长".into(), start: 2.0, end: 4.0 }]);
+        let cues = cues_from_segments(&[
+            TranscriptSegment { text: "短".into(), start: 1.0, end: 1.1 },
+            TranscriptSegment { text: "长".into(), start: 2.0, end: 4.0 },
+        ]);
 
         assert_eq!((cues[0].end, cues[1].end), (1.3, 4.0));
         assert!(can_transcribe(60.0) && !can_transcribe(0.5) && !can_transcribe(1801.0));
@@ -102,7 +108,9 @@ mod tests {
         assert_eq!(i16::from_le_bytes([wav[48], wav[49]]), -32768);
         assert_eq!(i16::from_le_bytes([wav[50], wav[51]]), 32767);
 
-        let parsed: Transcription = serde_json::from_str(r#"{"key":"k","status":"done","segments":[{"text":"a","start":0,"end":1}],"credits":2,"refunded":0}"#).unwrap();
+        let parsed: Transcription =
+            serde_json::from_str(r#"{"key":"k","status":"done","segments":[{"text":"a","start":0,"end":1}],"credits":2,"refunded":0}"#)
+                .unwrap();
 
         assert_eq!((parsed.status, parsed.segments.len()), (TranscriptionStatus::Done, 1));
     }

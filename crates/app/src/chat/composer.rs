@@ -169,7 +169,8 @@ impl Composer {
 
     fn snapshot(&self, cx: &App) -> Draft {
         let editor = self.editor.read(cx);
-        let tokens = editor.tokens().iter().map(|span| (span.range(), span.token().id().to_string(), span.token().label().to_string())).collect();
+        let tokens =
+            editor.tokens().iter().map(|span| (span.range(), span.token().id().to_string(), span.token().label().to_string())).collect();
 
         Draft { text: editor.value().to_string(), tokens, files: self.attachments.clone(), skill: self.skill.clone() }
     }
@@ -178,7 +179,10 @@ impl Composer {
         let mut content = InputContent::new(draft.text.clone());
 
         for (range, id, label) in &draft.tokens {
-            if let Ok(next) = content.clone().with_token(range.clone(), InlineToken::new(id.clone(), draft.text[range.clone()].to_owned()).with_label(label.clone())) {
+            if let Ok(next) = content
+                .clone()
+                .with_token(range.clone(), InlineToken::new(id.clone(), draft.text[range.clone()].to_owned()).with_label(label.clone()))
+            {
                 content = next;
             }
         }
@@ -265,12 +269,16 @@ impl Composer {
         let mut found: Vec<(std::ops::Range<usize>, String, String)> = Vec::new();
 
         // 文字里的 @ 名称换回引用，找不到的引用与附件接在末尾
-        let mut refs: Vec<(String, String)> = content.mentions.iter().map(|mention| {
-            let key = mention_key(mention);
-            let name = visuals::visual(visuals, &key).name;
+        let mut refs: Vec<(String, String)> = content
+            .mentions
+            .iter()
+            .map(|mention| {
+                let key = mention_key(mention);
+                let name = visuals::visual(visuals, &key).name;
 
-            (key, name)
-        }).collect();
+                (key, name)
+            })
+            .collect();
         refs.sort_by_key(|(_, name)| std::cmp::Reverse(name.len()));
 
         for (key, name) in &refs {
@@ -343,7 +351,11 @@ impl Composer {
         }
 
         // 输入框为空时输入「/」打开技能菜单
-        if key == "/" && plain && self.message(cx).text.is_empty() && self.store.read(cx).chat.skills.as_ref().is_some_and(|skills| !skills.is_empty()) {
+        if key == "/"
+            && plain
+            && self.message(cx).text.is_empty()
+            && self.store.read(cx).chat.skills.as_ref().is_some_and(|skills| !skills.is_empty())
+        {
             self.skills_open = true;
             cx.notify();
             return true;
@@ -434,7 +446,8 @@ impl Composer {
             return self.library_items(cx).into_iter().filter(|item| item.group == view && matches(item)).collect();
         }
 
-        let mut items: Vec<ProjectMention> = visuals::project_mentions(self.store.read(cx)).into_iter().filter(|item| matches(item)).collect();
+        let mut items: Vec<ProjectMention> =
+            visuals::project_mentions(self.store.read(cx)).into_iter().filter(|item| matches(item)).collect();
 
         if !query.is_empty() {
             items.extend(self.library_items(cx).into_iter().filter(|item| matches(item)).take(8));
@@ -521,7 +534,9 @@ impl Composer {
                     continue;
                 }
                 Err(AttachError::TooLarge { mb }) => {
-                    self.store.update(cx, |store, cx| store.chat_toast(t_with("agent.composer.tooLarge", &[("size", mb.to_string())]), false, cx));
+                    self.store.update(cx, |store, cx| {
+                        store.chat_toast(t_with("agent.composer.tooLarge", &[("size", mb.to_string())]), false, cx)
+                    });
                     continue;
                 }
             };
@@ -549,7 +564,11 @@ impl Composer {
     fn model_button(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let (image, video) = {
             let store = self.store.read(cx);
-            let project = store.board.as_ref().map(|board| (board.project.image_model.clone(), board.project.video_model.clone())).unwrap_or_default();
+            let project = store
+                .board
+                .as_ref()
+                .map(|board| (board.project.image_model.clone(), board.project.video_model.clone()))
+                .unwrap_or_default();
 
             (picked(&project.0), picked(&project.1))
         };
@@ -561,22 +580,65 @@ impl Composer {
         }));
 
         if auto {
-            button.h(px(36.)).pl(px(8.)).pr(px(12.)).flex().items_center().gap(px(8.)).rounded_full().t_body().text_color(p.primary).hover(|s| s.bg(p.surface_hover)).when(self.model_open, |s| s.bg(p.surface_hover)).child(icon("cube", 20, p.primary)).child(t("agent.composer.auto")).into_any_element()
+            button
+                .h(px(36.))
+                .pl(px(8.))
+                .pr(px(12.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .rounded_full()
+                .t_body()
+                .text_color(p.primary)
+                .hover(|s| s.bg(p.surface_hover))
+                .when(self.model_open, |s| s.bg(p.surface_hover))
+                .child(icon("cube", 20, p.primary))
+                .child(t("agent.composer.auto"))
+                .into_any_element()
         } else {
-            let names = self.store.read(cx).chat.models.iter().filter(|model| Some(&model.id) == image.as_ref() || Some(&model.id) == video.as_ref()).map(|model| model.name.clone()).collect::<Vec<_>>().join(" · ");
+            let names = self
+                .store
+                .read(cx)
+                .chat
+                .models
+                .iter()
+                .filter(|model| Some(&model.id) == image.as_ref() || Some(&model.id) == video.as_ref())
+                .map(|model| model.name.clone())
+                .collect::<Vec<_>>()
+                .join(" · ");
 
-            button.size(px(36.)).flex().items_center().justify_center().rounded_full().bg(alpha(p.accent, if self.model_open { 0.16 } else { 0.08 })).hover(|s| s.bg(alpha(p.accent, 0.16))).child(icon("cube", 20, p.accent)).tip(names).into_any_element()
+            button
+                .size(px(36.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(alpha(p.accent, if self.model_open { 0.16 } else { 0.08 }))
+                .hover(|s| s.bg(alpha(p.accent, 0.16)))
+                .child(icon("cube", 20, p.accent))
+                .tip(names)
+                .into_any_element()
         }
     }
 
     fn model_popup(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let store = self.store.read(cx);
-        let (image, video) = store.board.as_ref().map(|board| (picked(&board.project.image_model), picked(&board.project.video_model))).unwrap_or_default();
+        let (image, video) =
+            store.board.as_ref().map(|board| (picked(&board.project.image_model), picked(&board.project.video_model))).unwrap_or_default();
         let auto = image.is_none() && video.is_none();
         let kind = self.model_kind;
-        let defaults = |kind: Kind| shotpoet_core::api::models::default_model(&store.chat.models, kind).map(|model| model.id.clone()).unwrap_or_default();
-        let value = if auto { Some(defaults(kind)) } else if kind == Kind::Image { image.clone() } else { video.clone() };
-        let models: Vec<(String, String)> = store.chat.models.iter().filter(|model| model.kind == kind).map(|model| (model.id.clone(), model.name.clone())).collect();
+        let defaults = |kind: Kind| {
+            shotpoet_core::api::models::default_model(&store.chat.models, kind).map(|model| model.id.clone()).unwrap_or_default()
+        };
+        let value = if auto {
+            Some(defaults(kind))
+        } else if kind == Kind::Image {
+            image.clone()
+        } else {
+            video.clone()
+        };
+        let models: Vec<(String, String)> =
+            store.chat.models.iter().filter(|model| model.kind == kind).map(|model| (model.id.clone(), model.name.clone())).collect();
         let (default_image, default_video) = (defaults(Kind::Image), defaults(Kind::Video));
 
         let tab = |id: &'static str, label: String, target: Kind| {
@@ -611,7 +673,11 @@ impl Composer {
                     .px(px(16.))
                     .h(px(52.))
                     .flex_none()
-                    .child(div().h_flex().gap(px(4.)).flex_1().child(tab("model-image", t("common.image"), Kind::Image)).child(tab("model-video", t("common.video"), Kind::Video)))
+                    .child(div().h_flex().gap(px(4.)).flex_1().child(tab("model-image", t("common.image"), Kind::Image)).child(tab(
+                        "model-video",
+                        t("common.video"),
+                        Kind::Video,
+                    )))
                     .child(
                         div()
                             .id("model-auto")
@@ -622,19 +688,37 @@ impl Composer {
                             .t_body()
                             .text_color(p.secondary)
                             .child(t("agent.composer.auto"))
-                            .child(div().w(px(32.)).h(px(20.)).rounded_full().p(px(2.)).flex().bg(if auto { p.accent } else { p.border }).when(auto, |s| s.justify_end()).child(div().size(px(16.)).rounded_full().bg(p.surface)))
+                            .child(
+                                div()
+                                    .w(px(32.))
+                                    .h(px(20.))
+                                    .rounded_full()
+                                    .p(px(2.))
+                                    .flex()
+                                    .bg(if auto { p.accent } else { p.border })
+                                    .when(auto, |s| s.justify_end())
+                                    .child(div().size(px(16.)).rounded_full().bg(p.surface)),
+                            )
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 let patch = if auto {
-                                    ProjectPatch { image_model: Some(default_image.clone()), video_model: Some(default_video.clone()), ..ProjectPatch::default() }
+                                    ProjectPatch {
+                                        image_model: Some(default_image.clone()),
+                                        video_model: Some(default_video.clone()),
+                                        ..ProjectPatch::default()
+                                    }
                                 } else {
-                                    ProjectPatch { image_model: Some("auto".into()), video_model: Some("auto".into()), ..ProjectPatch::default() }
+                                    ProjectPatch {
+                                        image_model: Some("auto".into()),
+                                        video_model: Some("auto".into()),
+                                        ..ProjectPatch::default()
+                                    }
                                 };
                                 this.save_models(patch, cx);
                             })),
                     ),
             )
-            .child(
-                div().id("model-list").v_flex().flex_1().min_h_0().px(px(8.)).pb(px(8.)).overflow_y_scroll().children(models.into_iter().map(|(id, name)| {
+            .child(div().id("model-list").v_flex().flex_1().min_h_0().px(px(8.)).pb(px(8.)).overflow_y_scroll().children(
+                models.into_iter().map(|(id, name)| {
                     let selected = value.as_deref() == Some(id.as_str());
                     let pick = id.clone();
                     let id_for_icon = id.clone();
@@ -652,24 +736,42 @@ impl Composer {
                         .text_color(if auto { p.disabled } else { p.primary })
                         .when(selected, |s| s.bg(p.surface_hover))
                         .when(!auto, |s| s.cursor_pointer().hover(|s| s.bg(p.surface_hover)))
-                        .child(super::widgets::model_icon(self.store.read(cx), &id_for_icon, if kind == Kind::Video { "video" } else { "image" }, 20., p))
+                        .child(super::widgets::model_icon(
+                            self.store.read(cx),
+                            &id_for_icon,
+                            if kind == Kind::Video { "video" } else { "image" },
+                            20.,
+                            p,
+                        ))
                         .child(div().flex_1().min_w_0().truncate().child(name))
                         .when(selected, |s| s.child(icon("check", 16, p.accent)))
                         .when(!auto, |s| {
                             s.on_click(cx.listener(move |this, _, _, cx| {
-                                let patch = if kind == Kind::Image { ProjectPatch { image_model: Some(pick.clone()), ..ProjectPatch::default() } } else { ProjectPatch { video_model: Some(pick.clone()), ..ProjectPatch::default() } };
+                                let patch = if kind == Kind::Image {
+                                    ProjectPatch { image_model: Some(pick.clone()), ..ProjectPatch::default() }
+                                } else {
+                                    ProjectPatch { video_model: Some(pick.clone()), ..ProjectPatch::default() }
+                                };
                                 this.save_models(patch, cx);
                                 this.model_open = false;
                                 cx.notify();
                             }))
                         })
-                })),
-            )
+                }),
+            ))
     }
 
     // ---------- 渲染 ----------
 
-    fn pill(&self, id: impl Into<ElementId>, name: String, visual: Option<(Option<Arc<Image>>, &'static str)>, remove: impl Fn(&mut Self, &mut Context<Self>) + 'static, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    fn pill(
+        &self,
+        id: impl Into<ElementId>,
+        name: String,
+        visual: Option<(Option<Arc<Image>>, &'static str)>,
+        remove: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let label = t_with("agent.composer.remove", &[("name", name.clone())]);
 
         div()
@@ -685,10 +787,14 @@ impl Composer {
             .pl(px(4.))
             .t_caption()
             .text_color(p.accent)
-            .when_some(visual, |s, (image, fallback)| s.child(match image {
-                Some(image) => img(ImageSource::Image(image)).size(px(16.)).rounded(px(4.)).object_fit(ObjectFit::Cover).into_any_element(),
-                None => icon(fallback, 16, p.accent).into_any_element(),
-            }))
+            .when_some(visual, |s, (image, fallback)| {
+                s.child(match image {
+                    Some(image) => {
+                        img(ImageSource::Image(image)).size(px(16.)).rounded(px(4.)).object_fit(ObjectFit::Cover).into_any_element()
+                    }
+                    None => icon(fallback, 16, p.accent).into_any_element(),
+                })
+            })
             .child(div().min_w_0().truncate().child(name))
             .child(
                 div()
@@ -714,14 +820,30 @@ impl Composer {
         let view = picker.and_then(|picker| picker.view);
         let browsing = picker.is_some_and(|picker| picker.query.is_empty());
         let library = self.library_items(cx);
-        let (images, videos) = (library.iter().filter(|item| item.group == "image").count(), library.iter().filter(|item| item.group == "video").count());
+        let (images, videos) =
+            (library.iter().filter(|item| item.group == "image").count(), library.iter().filter(|item| item.group == "video").count());
         let store = self.store.read(cx);
         let rows: Vec<_> = items.iter().map(|item| (item.clone(), item.image.as_deref().and_then(|path| store.image(path)))).collect();
         let project_count = rows.iter().filter(|(item, _)| !item.mention.starts_with("file:")).count();
         let first_library = rows.iter().position(|(item, _)| item.mention.starts_with("file:"));
-        let header = |label: String, count: usize| div().px(px(8.)).py(px(4.)).t_caption().text_color(p.tertiary).h_flex().gap(px(6.)).child(label).child(div().text_color(p.disabled).child(count.to_string()));
+        let header = |label: String, count: usize| {
+            div()
+                .px(px(8.))
+                .py(px(4.))
+                .t_caption()
+                .text_color(p.tertiary)
+                .h_flex()
+                .gap(px(6.))
+                .child(label)
+                .child(div().text_color(p.disabled).child(count.to_string()))
+        };
         let choose = |this: &mut Self, item: ProjectMention, window: &mut Window, cx: &mut Context<Self>| {
-            this.picker = Some(Picker { start: this.picker.as_ref().map_or(0, |picker| picker.start), query: String::new(), highlight: 0, view: None });
+            this.picker = Some(Picker {
+                start: this.picker.as_ref().map_or(0, |picker| picker.start),
+                query: String::new(),
+                highlight: 0,
+                view: None,
+            });
             this.choose(item, window, cx);
         };
 
@@ -752,21 +874,23 @@ impl Composer {
                             cx.notify();
                         })),
                 )
-                .child(div().id("picker-grid").min_h_0().overflow_y_scroll().p(px(4.)).h_flex().flex_wrap().gap(px(4.)).children(rows.into_iter().map(|(item, image)| {
-                    let name = item.name.clone();
-                    let pick = item.clone();
+                .child(div().id("picker-grid").min_h_0().overflow_y_scroll().p(px(4.)).h_flex().flex_wrap().gap(px(4.)).children(
+                    rows.into_iter().map(|(item, image)| {
+                        let name = item.name.clone();
+                        let pick = item.clone();
 
-                    div()
-                        .id(SharedString::from(format!("grid-{}", item.mention)))
-                        .size(px(68.))
-                        .flex_none()
-                        .rounded(px(8.))
-                        .overflow_hidden()
-                        .cursor_pointer()
-                        .child(thumb(image, px(68.), px(68.), 8., item.icon, p))
-                        .tip(name)
-                        .on_click(cx.listener(move |this, _, window, cx| choose(this, pick.clone(), window, cx)))
-                })))
+                        div()
+                            .id(SharedString::from(format!("grid-{}", item.mention)))
+                            .size(px(68.))
+                            .flex_none()
+                            .rounded(px(8.))
+                            .overflow_hidden()
+                            .cursor_pointer()
+                            .child(thumb(image, px(68.), px(68.), 8., item.icon, p))
+                            .tip(name)
+                            .on_click(cx.listener(move |this, _, window, cx| choose(this, pick.clone(), window, cx)))
+                    }),
+                ))
                 .into_any_element();
         }
 
@@ -780,7 +904,9 @@ impl Composer {
                     .v_flex()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .when(rows.is_empty() && !browsing, |s| s.child(div().px(px(8.)).py(px(8.)).t_body().text_color(p.tertiary).child(t("agent.composer.noProject"))))
+                    .when(rows.is_empty() && !browsing, |s| {
+                        s.child(div().px(px(8.)).py(px(8.)).t_body().text_color(p.tertiary).child(t("agent.composer.noProject")))
+                    })
                     .children(rows.into_iter().enumerate().flat_map(|(index, (item, image))| {
                         let pick = item.clone();
                         let row = div()
@@ -803,37 +929,43 @@ impl Composer {
                             .into_any_element();
 
                         match first_library {
-                            Some(first) if first == index => vec![header(t("composer.mention.library"), 0).mt(px(8.)).into_any_element(), row],
+                            Some(first) if first == index => {
+                                vec![header(t("composer.mention.library"), 0).mt(px(8.)).into_any_element(), row]
+                            }
                             _ => vec![row],
                         }
                     }))
                     .when(browsing, |list| {
-                        list.child(div().h(px(8.)).flex_none()).children([("image", images, "common.image", "type-image"), ("video", videos, "common.video", "type-video")].into_iter().map(|(group, count, label, name)| {
-                            div()
-                                .id(SharedString::from(format!("picker-category-{group}")))
-                                .h(px(36.))
-                                .flex_none()
-                                .h_flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .px(px(8.))
-                                .rounded(px(12.))
-                                .t_body()
-                                .text_color(p.primary)
-                                .cursor_pointer()
-                                .hover(|s| s.bg(p.surface_hover))
-                                .child(icon(name, 20, p.secondary))
-                                .child(div().flex_1().min_w_0().child(t(label)))
-                                .child(div().t_caption().text_color(p.tertiary).child(count.to_string()))
-                                .child(icon("chevron-right", 16, p.tertiary))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if let Some(picker) = this.picker.as_mut() {
-                                        picker.view = Some(group);
-                                        picker.highlight = 0;
-                                    }
-                                    cx.notify();
-                                }))
-                        }))
+                        list.child(div().h(px(8.)).flex_none()).children(
+                            [("image", images, "common.image", "type-image"), ("video", videos, "common.video", "type-video")]
+                                .into_iter()
+                                .map(|(group, count, label, name)| {
+                                    div()
+                                        .id(SharedString::from(format!("picker-category-{group}")))
+                                        .h(px(36.))
+                                        .flex_none()
+                                        .h_flex()
+                                        .items_center()
+                                        .gap(px(8.))
+                                        .px(px(8.))
+                                        .rounded(px(12.))
+                                        .t_body()
+                                        .text_color(p.primary)
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(p.surface_hover))
+                                        .child(icon(name, 20, p.secondary))
+                                        .child(div().flex_1().min_w_0().child(t(label)))
+                                        .child(div().t_caption().text_color(p.tertiary).child(count.to_string()))
+                                        .child(icon("chevron-right", 16, p.tertiary))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if let Some(picker) = this.picker.as_mut() {
+                                                picker.view = Some(group);
+                                                picker.highlight = 0;
+                                            }
+                                            cx.notify();
+                                        }))
+                                }),
+                        )
                     }),
             )
             .into_any_element()
@@ -842,31 +974,51 @@ impl Composer {
     fn skills_popup(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let skills = self.store.read(cx).chat.skills.clone().unwrap_or_default();
 
-        popup(p).w(px(288.)).max_h(px(360.)).child(div().id("skills-list").v_flex().overflow_y_scroll().when(skills.is_empty(), |s| s.child(div().px(px(8.)).py(px(8.)).t_body().text_color(p.tertiary).child(t("agent.composer.noSkills")))).children(skills.into_iter().map(|skill| {
-            let selected = self.skill.as_deref() == Some(skill.key.as_str());
-            let key = skill.key.clone();
-
+        popup(p).w(px(288.)).max_h(px(360.)).child(
             div()
-                .id(SharedString::from(format!("skill-{}", skill.key)))
-                .flex_none()
-                .h_flex()
-                .items_start()
-                .gap(px(8.))
-                .px(px(8.))
-                .py(px(8.))
-                .rounded(px(12.))
-                .cursor_pointer()
-                .hover(|s| s.bg(p.surface_hover))
-                .child(div().mt(px(1.)).child(icon("skill", 20, p.secondary)))
-                .child(div().flex_1().min_w_0().v_flex().child(div().t_body().text_color(p.primary).truncate().child(skill.name.clone())).when(!skill.description.is_empty(), |s| s.child(div().mt(px(2.)).t_caption().text_color(p.tertiary).line_clamp(2).child(skill.description.clone()))))
-                .when(selected, |s| s.child(icon("check", 16, p.accent)))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.skill = if this.skill.as_deref() == Some(key.as_str()) { None } else { Some(key.clone()) };
-                    this.skills_open = false;
-                    this.focus(window, cx);
-                    cx.notify();
-                }))
-        })))
+                .id("skills-list")
+                .v_flex()
+                .overflow_y_scroll()
+                .when(skills.is_empty(), |s| {
+                    s.child(div().px(px(8.)).py(px(8.)).t_body().text_color(p.tertiary).child(t("agent.composer.noSkills")))
+                })
+                .children(skills.into_iter().map(|skill| {
+                    let selected = self.skill.as_deref() == Some(skill.key.as_str());
+                    let key = skill.key.clone();
+
+                    div()
+                        .id(SharedString::from(format!("skill-{}", skill.key)))
+                        .flex_none()
+                        .h_flex()
+                        .items_start()
+                        .gap(px(8.))
+                        .px(px(8.))
+                        .py(px(8.))
+                        .rounded(px(12.))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(p.surface_hover))
+                        .child(div().mt(px(1.)).child(icon("skill", 20, p.secondary)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .v_flex()
+                                .child(div().t_body().text_color(p.primary).truncate().child(skill.name.clone()))
+                                .when(!skill.description.is_empty(), |s| {
+                                    s.child(
+                                        div().mt(px(2.)).t_caption().text_color(p.tertiary).line_clamp(2).child(skill.description.clone()),
+                                    )
+                                }),
+                        )
+                        .when(selected, |s| s.child(icon("check", 16, p.accent)))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.skill = if this.skill.as_deref() == Some(key.as_str()) { None } else { Some(key.clone()) };
+                            this.skills_open = false;
+                            this.focus(window, cx);
+                            cx.notify();
+                        }))
+                })),
+        )
     }
 }
 
@@ -902,28 +1054,66 @@ impl Render for Composer {
         let mut pills: Vec<AnyElement> = Vec::new();
 
         if let Some(results) = self.results.clone() {
-            pills.push(self.pill("pill-results", results.label.clone(), Some((None, results.icon)), |this, cx| {
-                this.results = None;
-                cx.emit(ComposerEvent::ResultsRemoved);
-                cx.notify();
-            }, p, cx).into_any_element());
+            pills.push(
+                self.pill(
+                    "pill-results",
+                    results.label.clone(),
+                    Some((None, results.icon)),
+                    |this, cx| {
+                        this.results = None;
+                        cx.emit(ComposerEvent::ResultsRemoved);
+                        cx.notify();
+                    },
+                    p,
+                    cx,
+                )
+                .into_any_element(),
+            );
         }
 
         if let Some(name) = skill_name {
-            pills.push(self.pill("pill-skill", name, Some((None, "skill")), |this, cx| {
-                this.skill = None;
-                cx.notify();
-            }, p, cx).into_any_element());
+            pills.push(
+                self.pill(
+                    "pill-skill",
+                    name,
+                    Some((None, "skill")),
+                    |this, cx| {
+                        this.skill = None;
+                        cx.notify();
+                    },
+                    p,
+                    cx,
+                )
+                .into_any_element(),
+            );
         }
 
         for file in self.attachments.clone() {
             let id = file.id;
-            let fallback = if file.kind == FileKind::Audio { "music" } else if file.kind == FileKind::Video { "type-video" } else if file.kind == FileKind::Text { "terms" } else { "type-image" };
+            let fallback = if file.kind == FileKind::Audio {
+                "music"
+            } else if file.kind == FileKind::Video {
+                "type-video"
+            } else if file.kind == FileKind::Text {
+                "terms"
+            } else {
+                "type-image"
+            };
 
-            pills.push(self.pill(SharedString::from(format!("pill-file-{id}")), file.name.clone(), Some((file.image.clone(), fallback)), move |this, cx| {
-                this.attachments.retain(|item| item.id != id);
-                cx.notify();
-            }, p, cx).into_any_element());
+            pills.push(
+                self.pill(
+                    SharedString::from(format!("pill-file-{id}")),
+                    file.name.clone(),
+                    Some((file.image.clone(), fallback)),
+                    move |this, cx| {
+                        this.attachments.retain(|item| item.id != id);
+                        cx.notify();
+                    },
+                    p,
+                    cx,
+                )
+                .into_any_element(),
+            );
         }
 
         let queue = {
@@ -934,60 +1124,85 @@ impl Render for Composer {
         let queueable = self.queueable && ready && self.results.is_none() && session_key.is_some();
         let stopping = !ready && self.stoppable;
         let paste_target = cx.entity().downgrade();
-        let editor = Textarea::new(&self.editor).appearance(false).bordered(false).small().on_paste(move |item, _, cx| {
-            let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+        let editor = Textarea::new(&self.editor)
+            .appearance(false)
+            .bordered(false)
+            .small()
+            .on_paste(move |item, _, cx| {
+                let mut files: Vec<(String, Vec<u8>)> = Vec::new();
 
-            for entry in item.entries() {
-                match entry {
-                    ClipboardEntry::Image(image) => {
-                        let extension = match image.format {
-                            ImageFormat::Jpeg => "jpg",
-                            ImageFormat::Webp => "webp",
-                            _ => "png",
-                        };
-                        files.push((format!("image.{extension}"), image.bytes.clone()));
-                    }
-                    ClipboardEntry::ExternalPaths(paths) => {
-                        for path in paths.paths() {
-                            if let Ok(data) = std::fs::read(path) {
-                                files.push((path.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default(), data));
+                for entry in item.entries() {
+                    match entry {
+                        ClipboardEntry::Image(image) => {
+                            let extension = match image.format {
+                                ImageFormat::Jpeg => "jpg",
+                                ImageFormat::Webp => "webp",
+                                _ => "png",
+                            };
+                            files.push((format!("image.{extension}"), image.bytes.clone()));
+                        }
+                        ClipboardEntry::ExternalPaths(paths) => {
+                            for path in paths.paths() {
+                                if let Ok(data) = std::fs::read(path) {
+                                    files.push((path.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default(), data));
+                                }
                             }
                         }
+                        ClipboardEntry::String(_) => {}
                     }
-                    ClipboardEntry::String(_) => {}
                 }
-            }
 
-            if files.is_empty() {
-                return false;
-            }
+                if files.is_empty() {
+                    return false;
+                }
 
-            let _ = paste_target.update(cx, |this, cx| this.add_files(files, cx));
+                let _ = paste_target.update(cx, |this, cx| this.add_files(files, cx));
 
-            true
-        }).token(move |context, _, cx| {
-            let key = context.token().id().to_string();
-            let p = cx.theme();
-            let (visual, image) = {
-                let state = tokens_store.read(cx);
-                let visual = visuals::visual(state, &key);
-                let image = visual.image.as_deref().and_then(|path| state.image(path));
+                true
+            })
+            .token(move |context, _, cx| {
+                let key = context.token().id().to_string();
+                let p = cx.theme();
+                let (visual, image) = {
+                    let state = tokens_store.read(cx);
+                    let visual = visuals::visual(state, &key);
+                    let image = visual.image.as_deref().and_then(|path| state.image(path));
 
-                (visual, image)
-            };
+                    (visual, image)
+                };
 
-            div()
-                .h_flex()
-                .items_center()
-                .gap(px(2.))
-                .mx(px(2.))
-                .max_w(px(240.))
-                .child(match image {
-                    Some(image) => img(ImageSource::Image(image)).size(px(16.)).rounded(px(4.)).object_fit(ObjectFit::Cover).into_any_element(),
-                    None => div().size(px(16.)).flex_none().rounded(px(4.)).bg(p.surface_hover).flex().items_center().justify_center().child(icon(visual.icon, 12, p.secondary)).into_any_element(),
-                })
-                .child(div().min_w_0().truncate().rounded(px(4.)).px(px(2.)).bg(alpha(p.accent, 0.08)).text_color(p.accent).child(context.token().label().to_string()))
-        });
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .mx(px(2.))
+                    .max_w(px(240.))
+                    .child(match image {
+                        Some(image) => {
+                            img(ImageSource::Image(image)).size(px(16.)).rounded(px(4.)).object_fit(ObjectFit::Cover).into_any_element()
+                        }
+                        None => div()
+                            .size(px(16.))
+                            .flex_none()
+                            .rounded(px(4.))
+                            .bg(p.surface_hover)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon(visual.icon, 12, p.secondary))
+                            .into_any_element(),
+                    })
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .rounded(px(4.))
+                            .px(px(2.))
+                            .bg(alpha(p.accent, 0.08))
+                            .text_color(p.accent)
+                            .child(context.token().label().to_string()),
+                    )
+            });
 
         div()
             .relative()
@@ -997,7 +1212,11 @@ impl Render for Composer {
                 div()
                     .id("composer")
                     .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
-                        let files = paths.paths().iter().filter_map(|path| Some((path.file_name()?.to_string_lossy().to_string(), std::fs::read(path).ok()?))).collect();
+                        let files = paths
+                            .paths()
+                            .iter()
+                            .filter_map(|path| Some((path.file_name()?.to_string_lossy().to_string(), std::fs::read(path).ok()?)))
+                            .collect();
 
                         this.add_files(files, cx);
                     }))
@@ -1020,7 +1239,17 @@ impl Render for Composer {
                             .t_body()
                             .text_color(p.primary)
                             .child(editor)
-                            .when(self.editor.read(cx).value().is_empty(), |s| s.child(div().absolute().top(px(2.)).left(px(8.)).right(px(16.)).text_color(p.disabled).child(self.placeholder.clone()))),
+                            .when(self.editor.read(cx).value().is_empty(), |s| {
+                                s.child(
+                                    div()
+                                        .absolute()
+                                        .top(px(2.))
+                                        .left(px(8.))
+                                        .right(px(16.))
+                                        .text_color(p.disabled)
+                                        .child(self.placeholder.clone()),
+                                )
+                            }),
                     )
                     .child(
                         div()
@@ -1069,33 +1298,47 @@ impl Render for Composer {
             .when(self.skills_open, |root| {
                 root.child(backdrop("skills-backdrop", {
                     let this = cx.entity();
-                    move |_, cx| this.update(cx, |this, cx| {
-                        this.skills_open = false;
-                        cx.notify();
-                    })
+                    move |_, cx| {
+                        this.update(cx, |this, cx| {
+                            this.skills_open = false;
+                            cx.notify();
+                        })
+                    }
                 }))
                 .child(deferred(div().absolute().bottom_full().left_0().mb(px(8.)).child(self.skills_popup(p, cx))).with_priority(2))
             })
             .when(self.model_open, |root| {
                 root.child(backdrop("model-backdrop", {
                     let this = cx.entity();
-                    move |_, cx| this.update(cx, |this, cx| {
-                        this.model_open = false;
-                        cx.notify();
-                    })
+                    move |_, cx| {
+                        this.update(cx, |this, cx| {
+                            this.model_open = false;
+                            cx.notify();
+                        })
+                    }
                 }))
                 .child(deferred(div().absolute().bottom_full().left_0().mb(px(8.)).child(self.model_popup(p, cx))).with_priority(2))
             })
-            .when(self.picker.is_some(), |root| root.child(deferred(div().absolute().bottom_full().left_0().mb(px(8.)).child(self.picker_popup(p, cx))).with_priority(2)))
+            .when(self.picker.is_some(), |root| {
+                root.child(deferred(div().absolute().bottom_full().left_0().mb(px(8.)).child(self.picker_popup(p, cx))).with_priority(2))
+            })
     }
 }
 
 impl Composer {
     fn send_button(&self, ready: bool, stopping: bool, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let steer = self.stoppable;
-        let tip = if stopping { format!("{}  Esc", t("agent.chat.stop")) } else { format!("{}  ⌘↩", t(if steer { "agent.composer.steer" } else { "agent.composer.send" })) };
+        let tip = if stopping {
+            format!("{}  Esc", t("agent.chat.stop"))
+        } else {
+            format!("{}  ⌘↩", t(if steer { "agent.composer.steer" } else { "agent.composer.send" }))
+        };
         let active = ready || stopping;
-        let button = div().id("send").size(px(36.)).flex_none().flex().items_center().justify_center().rounded_full().bg(if active { p.primary } else { p.disabled });
+        let button = div().id("send").size(px(36.)).flex_none().flex().items_center().justify_center().rounded_full().bg(if active {
+            p.primary
+        } else {
+            p.disabled
+        });
 
         if active {
             button
@@ -1103,16 +1346,39 @@ impl Composer {
                 .when(stopping, |s| s.child(div().size(px(12.)).rounded(px(3.)).bg(p.inverse)))
                 .when(!stopping, |s| s.child(icon("arrow-up", 20, p.inverse)))
                 .tip(tip)
-                .on_click(cx.listener(move |this, _, window, cx| if stopping { this.store.update(cx, |store, cx| store.stop(cx)) } else { this.send(window, cx) }))
+                .on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        if stopping { this.store.update(cx, |store, cx| store.stop(cx)) } else { this.send(window, cx) }
+                    },
+                ))
         } else {
             button.child(icon("arrow-up", 20, p.on_image)).tip(tip)
         }
     }
 
     /// 排队的消息：输入框上方 8 的列表，顶部为说明，各行悬停时右侧出现立即发送、编辑与移除
-    fn queue_tray(&self, queue: Vec<crate::store::chat::Queued>, session: Option<String>, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    fn queue_tray(
+        &self,
+        queue: Vec<crate::store::chat::Queued>,
+        session: Option<String>,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let Some(session) = session.filter(|_| !queue.is_empty()) else { return div().into_any_element() };
-        let action = |id: String, name: &'static str, tip: String| div().id(SharedString::from(id)).size(px(28.)).flex_none().flex().items_center().justify_center().rounded_full().cursor_pointer().hover(|s| s.bg(p.surface_hover)).child(icon(name, 16, p.tertiary)).tip(tip);
+        let action = |id: String, name: &'static str, tip: String| {
+            div()
+                .id(SharedString::from(id))
+                .size(px(28.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .cursor_pointer()
+                .hover(|s| s.bg(p.surface_hover))
+                .child(icon(name, 16, p.tertiary))
+                .tip(tip)
+        };
 
         div()
             .v_flex()
@@ -1123,7 +1389,13 @@ impl Composer {
             .p(px(4.))
             .child(div().px(px(12.)).pt(px(6.)).pb(px(4.)).t_caption().text_color(p.tertiary).child(t("agent.composer.queued")))
             .children(queue.into_iter().map(|item| {
-                let label = if !item.input.text.is_empty() { item.input.text.clone() } else if !item.draft.files.is_empty() { item.draft.files.iter().map(|file| file.name.clone()).collect::<Vec<_>>().join(", ") } else { item.draft.skill.clone().unwrap_or_default() };
+                let label = if !item.input.text.is_empty() {
+                    item.input.text.clone()
+                } else if !item.draft.files.is_empty() {
+                    item.draft.files.iter().map(|file| file.name.clone()).collect::<Vec<_>>().join(", ")
+                } else {
+                    item.draft.skill.clone().unwrap_or_default()
+                };
                 let id = item.id;
                 let (send_session, edit_session, remove_session) = (session.clone(), session.clone(), session.clone());
 
@@ -1145,31 +1417,44 @@ impl Composer {
                             .h_flex()
                             .invisible()
                             .group_hover("queued", |s| s.visible())
-                            .child(action(format!("queued-send-{id}"), "arrow-up", t("agent.composer.sendNow")).on_click(cx.listener(move |this, _, _, cx| {
-                                let session = send_session.clone();
-                                this.store.update(cx, |store, cx| store.send_queued_now(&session, id, cx));
-                            })))
-                            .child(action(format!("queued-edit-{id}"), "edit", t("agent.composer.edit")).on_click(cx.listener(move |this, _, window, cx| {
-                                let session = edit_session.clone();
-                                let Some(item) = this.store.update(cx, |store, cx| store.dequeue(&session, id, cx)) else { return };
-                                let current = this.snapshot(cx);
-                                let mut draft = item.draft;
+                            .child(action(format!("queued-send-{id}"), "arrow-up", t("agent.composer.sendNow")).on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    let session = send_session.clone();
+                                    this.store.update(cx, |store, cx| store.send_queued_now(&session, id, cx));
+                                },
+                            )))
+                            .child(action(format!("queued-edit-{id}"), "edit", t("agent.composer.edit")).on_click(cx.listener(
+                                move |this, _, window, cx| {
+                                    let session = edit_session.clone();
+                                    let Some(item) = this.store.update(cx, |store, cx| store.dequeue(&session, id, cx)) else { return };
+                                    let current = this.snapshot(cx);
+                                    let mut draft = item.draft;
 
-                                // 内容接在输入框现有内容之后，技能沿用输入框里已选的
-                                if !current.text.is_empty() {
-                                    let offset = current.text.len() + 1;
-                                    draft.tokens = current.tokens.iter().cloned().chain(draft.tokens.iter().map(|(range, id, label)| (range.start + offset..range.end + offset, id.clone(), label.clone()))).collect();
-                                    draft.text = format!("{}\n{}", current.text, draft.text);
-                                }
-                                draft.files = current.files.into_iter().chain(draft.files).collect();
-                                draft.skill = current.skill.or(draft.skill);
-                                this.apply(draft, window, cx);
-                                this.focus(window, cx);
-                            })))
-                            .child(action(format!("queued-remove-{id}"), "close", t("agent.composer.unqueue")).on_click(cx.listener(move |this, _, _, cx| {
-                                let session = remove_session.clone();
-                                this.store.update(cx, |store, cx| store.dequeue(&session, id, cx));
-                            }))),
+                                    // 内容接在输入框现有内容之后，技能沿用输入框里已选的
+                                    if !current.text.is_empty() {
+                                        let offset = current.text.len() + 1;
+                                        draft.tokens = current
+                                            .tokens
+                                            .iter()
+                                            .cloned()
+                                            .chain(draft.tokens.iter().map(|(range, id, label)| {
+                                                (range.start + offset..range.end + offset, id.clone(), label.clone())
+                                            }))
+                                            .collect();
+                                        draft.text = format!("{}\n{}", current.text, draft.text);
+                                    }
+                                    draft.files = current.files.into_iter().chain(draft.files).collect();
+                                    draft.skill = current.skill.or(draft.skill);
+                                    this.apply(draft, window, cx);
+                                    this.focus(window, cx);
+                                },
+                            )))
+                            .child(action(format!("queued-remove-{id}"), "close", t("agent.composer.unqueue")).on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    let session = remove_session.clone();
+                                    this.store.update(cx, |store, cx| store.dequeue(&session, id, cx));
+                                },
+                            ))),
                     )
             }))
             .into_any_element()

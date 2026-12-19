@@ -147,7 +147,10 @@ impl Client {
 
     /// 开始识别剪辑方案的一段 16 位 PCM 的 WAV 音频
     pub async fn transcribe(&self, edit: &str, wav: Vec<u8>) -> Result<TranscriptionStart, Error> {
-        let request = self.request(reqwest::Method::POST, &format!("/api/agent/edits/{edit}/transcribe"))?.header(reqwest::header::CONTENT_TYPE, "audio/wav").body(wav);
+        let request = self
+            .request(reqwest::Method::POST, &format!("/api/agent/edits/{edit}/transcribe"))?
+            .header(reqwest::header::CONTENT_TYPE, "audio/wav")
+            .body(wav);
 
         self.json(request).await
     }

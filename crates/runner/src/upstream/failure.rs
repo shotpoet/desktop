@@ -39,7 +39,9 @@ fn code_category(code: &str) -> Option<&'static str> {
         | "data_inspection_failed"
         | "failedoperation.sensitivecontent" => CODE_MODERATION_BLOCKED,
         "ipinfringementsuspect" => CODE_COPYRIGHT,
-        "rate_limit_exceeded" | "requestbursttoofast" | "serveroverloaded" | "inflightbatchsizeexceeded" | "resource_exhausted" => CODE_RATE_LIMITED,
+        "rate_limit_exceeded" | "requestbursttoofast" | "serveroverloaded" | "inflightbatchsizeexceeded" | "resource_exhausted" => {
+            CODE_RATE_LIMITED
+        }
         "insufficient_quota"
         | "billing_hard_limit_reached"
         | "invalid_api_key"
@@ -101,7 +103,10 @@ struct ReasonRule {
 
 /// 识别版权与真人肖像，先于错误码判断：同一个审核错误码下的版权与肖像拒绝不能靠改写提示词解决
 const RESTRICTION_RULES: &[ReasonRule] = &[
-    ReasonRule { category: CODE_COPYRIGHT, keywords: &["policyviolation", "copyright", "intellectual property", "ip infringement", "ipinfringement"] },
+    ReasonRule {
+        category: CODE_COPYRIGHT,
+        keywords: &["policyviolation", "copyright", "intellectual property", "ip infringement", "ipinfringement"],
+    },
     ReasonRule {
         category: CODE_LIKENESS,
         keywords: &["privacyinformation", "deepfake", "real person", "real people", "real human", "celebrit", "public figure"],
@@ -208,7 +213,10 @@ impl ApiError {
     pub fn subject(&self) -> &'static str {
         let text = self.reason.to_lowercase();
 
-        if ["input image", "input video", "inputimage", "inputvideo", "reference image", "reference video"].iter().any(|keyword| text.contains(keyword)) {
+        if ["input image", "input video", "inputimage", "inputvideo", "reference image", "reference video"]
+            .iter()
+            .any(|keyword| text.contains(keyword))
+        {
             SUBJECT_REFERENCE
         } else if text.contains("audio") {
             SUBJECT_AUDIO

@@ -352,32 +352,55 @@ impl AssetDialog {
                         .max_h(px(320.))
                         .overflow_y_scroll()
                         .when(has_versions, |list| list.children(rows).child(separator(p)))
-                        .child(menu_item("upload-version", p).child(icon("upload", 20, p.primary)).child(div().flex_1().truncate().child(t("agent.assets.uploadVersion"))).on_click(cx.listener(|this, _, _, cx| {
-                            this.menu = false;
-                            this.upload(cx);
-                            cx.notify();
-                        })))
-                        .child(menu_item("pick-library", p).child(icon("store", 20, p.primary)).child(div().flex_1().truncate().child(t("agent.assets.pickFromLibrary"))).on_click(cx.listener(|this, _, _, cx| {
-                            this.menu = false;
-                            this.picking = true;
-                            this.store.update(cx, |store, cx| store.load_library(cx));
-                            cx.notify();
-                        })))
+                        .child(
+                            menu_item("upload-version", p)
+                                .child(icon("upload", 20, p.primary))
+                                .child(div().flex_1().truncate().child(t("agent.assets.uploadVersion")))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.menu = false;
+                                    this.upload(cx);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            menu_item("pick-library", p)
+                                .child(icon("store", 20, p.primary))
+                                .child(div().flex_1().truncate().child(t("agent.assets.pickFromLibrary")))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.menu = false;
+                                    this.picking = true;
+                                    this.store.update(cx, |store, cx| store.load_library(cx));
+                                    cx.notify();
+                                })),
+                        )
                         .child(separator(p))
-                        .child(menu_item("delete-asset", p).child(icon("delete", 20, p.warning)).child(div().flex_1().truncate().text_color(p.warning).child(t("agent.assets.deleteAsset"))).on_click(cx.listener(|this, _, _, cx| {
-                            this.menu = false;
-                            let key = this.key.clone();
+                        .child(
+                            menu_item("delete-asset", p)
+                                .child(icon("delete", 20, p.warning))
+                                .child(div().flex_1().truncate().text_color(p.warning).child(t("agent.assets.deleteAsset")))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.menu = false;
+                                    let key = this.key.clone();
 
-                            this.store.update(cx, |store, cx| store.asset_delete_probe(&key, cx));
-                            cx.notify();
-                        }))),
+                                    this.store.update(cx, |store, cx| store.asset_delete_probe(&key, cx));
+                                    cx.notify();
+                                })),
+                        ),
                 ),
         )
         .with_priority(100)
         .into_any_element()
     }
 
-    fn property_row(&self, p: Palette, field: Field, label: String, value: String, edit_value: String, cx: &mut Context<Self>) -> AnyElement {
+    fn property_row(
+        &self,
+        p: Palette,
+        field: Field,
+        label: String,
+        value: String,
+        edit_value: String,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let editing = self.field == Some(field);
         let shown = if value.is_empty() { "—".to_owned() } else { value.clone() };
 
@@ -392,7 +415,17 @@ impl AssetDialog {
             .border_color(p.alpha2)
             .child(div().flex_none().t_caption().text_color(p.tertiary).child(label.clone()))
             .child(div().flex_1().min_w_0().h_flex().justify_end().child(if editing {
-                div().h(px(24.)).w_full().min_w_0().px(px(8.)).rounded(px(8.)).bg(p.surface_hover).t_caption().text_color(p.primary).child(Input::new(&self.field_input).appearance(false).bordered(false).focus_bordered(false).h(px(24.))).into_any_element()
+                div()
+                    .h(px(24.))
+                    .w_full()
+                    .min_w_0()
+                    .px(px(8.))
+                    .rounded(px(8.))
+                    .bg(p.surface_hover)
+                    .t_caption()
+                    .text_color(p.primary)
+                    .child(Input::new(&self.field_input).appearance(false).bordered(false).focus_bordered(false).h(px(24.)))
+                    .into_any_element()
             } else {
                 div()
                     .id(SharedString::from(format!("field-{}", label)))
@@ -429,18 +462,41 @@ impl AssetDialog {
             .child(self.property_row(p, Field::Style, t("agent.assets.style"), asset.style.clone(), asset.style.clone(), cx))
             .child(self.property_row(p, Field::Medium, t("agent.assets.medium"), asset.medium.clone(), asset.medium.clone(), cx))
             .child(self.property_row(p, Field::Layout, t("agent.assets.layout"), asset.layout.clone(), asset.layout.clone(), cx))
-            .child(div().h(px(32.)).flex_none().h_flex().items_center().justify_between().gap_4().border_b_1().border_color(p.alpha2).child(div().flex_none().t_caption().text_color(p.tertiary).child(t("agent.assets.aspectRatio"))).child(div().truncate().t_caption().text_color(p.primary).child(ratio.unwrap_or_else(|| "—".to_owned()))))
+            .child(
+                div()
+                    .h(px(32.))
+                    .flex_none()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
+                    .border_b_1()
+                    .border_color(p.alpha2)
+                    .child(div().flex_none().t_caption().text_color(p.tertiary).child(t("agent.assets.aspectRatio")))
+                    .child(div().truncate().t_caption().text_color(p.primary).child(ratio.unwrap_or_else(|| "—".to_owned()))),
+            )
             .child(self.property_row(p, Field::Name, t("agent.assets.fieldName"), asset.name.clone(), asset.name.clone(), cx))
             .child(self.property_row(p, Field::Tags, t("agent.assets.tags"), asset.tags.join(" • "), asset.tags.join(", "), cx))
             .into_any_element()
     }
 
     fn section_bar(p: Palette, title: String, hint: Option<String>) -> Div {
-        div().h(px(28.)).flex_none().h_flex().items_start().justify_between().gap(px(12.)).border_b_1().border_color(p.alpha2).child(div().t_body().text_color(p.secondary).child(title)).when_some(hint, |bar, hint| bar.child(div().mt(px(2.)).truncate().t_caption().text_color(p.disabled).child(hint)))
+        div()
+            .h(px(28.))
+            .flex_none()
+            .h_flex()
+            .items_start()
+            .justify_between()
+            .gap(px(12.))
+            .border_b_1()
+            .border_color(p.alpha2)
+            .child(div().t_body().text_color(p.secondary).child(title))
+            .when_some(hint, |bar, hint| bar.child(div().mt(px(2.)).truncate().t_caption().text_color(p.disabled).child(hint)))
     }
 
     fn prompt_panel(&self, p: Palette, asset: &Asset, version: Option<&Version>, cx: &mut Context<Self>) -> AnyElement {
-        let saving = version.is_some_and(|version| self.store.read(cx).assets.saving_prompt.contains(&format!("{}:{}", asset.key, version.number)));
+        let saving =
+            version.is_some_and(|version| self.store.read(cx).assets.saving_prompt.contains(&format!("{}:{}", asset.key, version.number)));
         let hint = match version {
             None => None,
             Some(_) if saving => Some(t("agent.assets.saving")),
@@ -450,7 +506,13 @@ impl AssetDialog {
         let bar = Self::section_bar(p, t("agent.assets.prompt"), hint);
         let body = match version {
             None => div().pt(px(32.)).t_body().text_color(p.tertiary).child(t("agent.assets.noVersion")).into_any_element(),
-            Some(_) if self.prompt_editing => div().flex_1().min_h_0().pt(px(32.)).t_body().child(Textarea::new(&self.prompt_input).appearance(false).bordered(false).h_full()).into_any_element(),
+            Some(_) if self.prompt_editing => div()
+                .flex_1()
+                .min_h_0()
+                .pt(px(32.))
+                .t_body()
+                .child(Textarea::new(&self.prompt_input).appearance(false).bordered(false).h_full())
+                .into_any_element(),
             Some(version) => {
                 let version = version.clone();
                 let text = version.prompt.clone();
@@ -467,7 +529,11 @@ impl AssetDialog {
                             this.start_prompt(&version, window, cx);
                         }
                     }))
-                    .child(if text.trim().is_empty() { div().t_body().text_color(p.disabled).child(t("agent.assets.noPrompt")).into_any_element() } else { prompt_blocks(p, &text) })
+                    .child(if text.trim().is_empty() {
+                        div().t_body().text_color(p.disabled).child(t("agent.assets.noPrompt")).into_any_element()
+                    } else {
+                        prompt_blocks(p, &text)
+                    })
                     .into_any_element()
             }
         };
@@ -482,7 +548,12 @@ fn alpha_zero(p: Palette) -> Rgba {
 
 /// Tags 的输入：以中英文逗号或 `•` 分隔，去掉空项，至多 4 项、每项至多 24 个字符
 fn split_tags(value: &str) -> Vec<String> {
-    value.split([',', '，', '•']).map(|item| item.trim().chars().take(24).collect::<String>()).filter(|item| !item.is_empty()).take(4).collect()
+    value
+        .split([',', '，', '•'])
+        .map(|item| item.trim().chars().take(24).collect::<String>())
+        .filter(|item| !item.is_empty())
+        .take(4)
+        .collect()
 }
 
 /// 所选版本图片的宽高比：与常用比例相差 3% 以内时写成该比例，否则写成宽 × 高
@@ -491,10 +562,15 @@ fn ratio_of(output: &Output) -> Option<String> {
         return None;
     }
 
-    const COMMON: [(f32, f32); 11] = [(21., 9.), (16., 9.), (3., 2.), (4., 3.), (5., 4.), (1., 1.), (4., 5.), (3., 4.), (2., 3.), (9., 16.), (9., 21.)];
+    const COMMON: [(f32, f32); 11] =
+        [(21., 9.), (16., 9.), (3., 2.), (4., 3.), (5., 4.), (1., 1.), (4., 5.), (3., 4.), (2., 3.), (9., 16.), (9., 21.)];
     let value = output.width as f32 / output.height as f32;
 
-    COMMON.iter().find(|(w, h)| (w / h / value - 1.0).abs() <= 0.03).map(|(w, h)| format!("{w}:{h}")).or_else(|| Some(format!("{} × {}", output.width, output.height)))
+    COMMON
+        .iter()
+        .find(|(w, h)| (w / h / value - 1.0).abs() <= 0.03)
+        .map(|(w, h)| format!("{w}:{h}"))
+        .or_else(|| Some(format!("{} × {}", output.width, output.height)))
 }
 
 /// 提示词的块：以 `# ` 开头的行，或独占一行、以冒号结尾且不超过 40 个字符的行是小标题，连续的非空行合成段落
@@ -514,7 +590,9 @@ fn prompt_blocks(p: Palette, text: &str) -> AnyElement {
 
         if trimmed.is_empty() {
             flush(&mut blocks, &mut lines);
-        } else if trimmed.starts_with("# ") || (trimmed.chars().count() > 1 && trimmed.chars().count() <= 40 && (trimmed.ends_with(':') || trimmed.ends_with('：'))) {
+        } else if trimmed.starts_with("# ")
+            || (trimmed.chars().count() > 1 && trimmed.chars().count() <= 40 && (trimmed.ends_with(':') || trimmed.ends_with('：')))
+        {
             flush(&mut blocks, &mut lines);
             blocks.push((true, trimmed.to_owned()));
         } else {
@@ -529,7 +607,14 @@ fn prompt_blocks(p: Palette, text: &str) -> AnyElement {
         .pb(px(8.))
         .children(blocks.into_iter().enumerate().map(|(index, (heading, text))| {
             if heading {
-                div().mb(px(12.)).when(index > 0, |block| block.mt(px(24.))).t_heading().font_weight(FontWeight::BOLD).text_color(p.primary).child(text).into_any_element()
+                div()
+                    .mb(px(12.))
+                    .when(index > 0, |block| block.mt(px(24.)))
+                    .t_heading()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(p.primary)
+                    .child(text)
+                    .into_any_element()
             } else {
                 div().when(index > 0, |block| block.mt(px(8.))).t_body().text_color(p.primary).child(text).into_any_element()
             }
@@ -567,7 +652,13 @@ impl Render for AssetDialog {
         }
 
         let kind = Kind::of(&asset.kind);
-        let version = asset.versions.iter().find(|item| item.number == self.selected).or_else(|| asset.versions.iter().find(|item| item.number == asset.current)).or(asset.versions.last()).cloned();
+        let version = asset
+            .versions
+            .iter()
+            .find(|item| item.number == self.selected)
+            .or_else(|| asset.versions.iter().find(|item| item.number == asset.current))
+            .or(asset.versions.last())
+            .cloned();
         if let Some(version) = version.as_ref() {
             let key = self.store.read(cx).media(version).image_key(1024);
 
@@ -582,8 +673,11 @@ impl Render for AssetDialog {
         let height = (f32::from(viewport.height) - 32.0).min(600.0);
         let (adoptable, uploading, deleting, appearances, probe, pending_cover) = {
             let source = self.store.read(cx);
-            let adoptable = version.as_ref().is_some_and(|version| version.number != asset.current && version.status == "ready" && !source.media(version).missing);
-            let appearances = source.board.as_ref().map(|board| asset_episodes(board).remove(&asset.key).unwrap_or_default()).unwrap_or_default();
+            let adoptable = version
+                .as_ref()
+                .is_some_and(|version| version.number != asset.current && version.status == "ready" && !source.media(version).missing);
+            let appearances =
+                source.board.as_ref().map(|board| asset_episodes(board).remove(&asset.key).unwrap_or_default()).unwrap_or_default();
             let probe = source.assets.delete_probe.clone().filter(|(key, _)| key == &asset.key);
             let pending = version.as_ref().is_some_and(|version| version.status == "pending");
 
@@ -615,7 +709,17 @@ impl Render for AssetDialog {
                         let (width, height) = media.output.as_ref().map_or((0, 0), |output| (output.width, output.height));
                         let preview = media.image_key(1024);
 
-                        cx.emit(DialogEvent::View(ViewedImage { preview, file, label: format!("{} · {}", asset.name, t_with("agent.assets.versionTag", &[("number", number.unwrap_or(0).to_string())])), width, height }));
+                        cx.emit(DialogEvent::View(ViewedImage {
+                            preview,
+                            file,
+                            label: format!(
+                                "{} · {}",
+                                asset.name,
+                                t_with("agent.assets.versionTag", &[("number", number.unwrap_or(0).to_string())])
+                            ),
+                            width,
+                            height,
+                        }));
                     });
                 })),
                 on_relocate: Some({
@@ -640,15 +744,32 @@ impl Render for AssetDialog {
             .gap(px(8.))
             .pr(px(12.))
             .pl(px(24.))
-            .child(div().mr_auto().min_w_0().truncate().t_heading().font_weight(FontWeight::BOLD).text_color(p.primary).child(t(kind.label_key())))
+            .child(
+                div()
+                    .mr_auto()
+                    .min_w_0()
+                    .truncate()
+                    .t_heading()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(p.primary)
+                    .child(t(kind.label_key())),
+            )
             .when(adoptable, |bar| {
                 let number = version.as_ref().map_or(0, |version| version.number);
 
-                bar.child(pill_button("use-version").px(px(12.)).bg(p.primary).t_body_strong().text_color(p.inverse).child(t("agent.assets.useVersion")).on_click(cx.listener(move |this, _, _, cx| {
-                    let key = this.key.clone();
+                bar.child(
+                    pill_button("use-version")
+                        .px(px(12.))
+                        .bg(p.primary)
+                        .t_body_strong()
+                        .text_color(p.inverse)
+                        .child(t("agent.assets.useVersion"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let key = this.key.clone();
 
-                    this.store.update(cx, |store, cx| store.asset_use_version(&key, number, cx));
-                })))
+                            this.store.update(cx, |store, cx| store.asset_use_version(&key, number, cx));
+                        })),
+                )
             })
             .child(
                 pill_button("ai-edit")
@@ -684,13 +805,23 @@ impl Render for AssetDialog {
                             .when(!uploading && !deleting, |button| button.hover(|hover| hover.bg(p.surface_pressed)))
                             .child(match version.as_ref() {
                                 Some(version) => version_thumb(self.store.read(cx), p, version, 20., 0.).into_any_element(),
-                                None => div().size(px(20.)).flex().items_center().justify_center().child(icon("image-sparkle", 12, p.tertiary)).into_any_element(),
+                                None => div()
+                                    .size(px(20.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(icon("image-sparkle", 12, p.tertiary))
+                                    .into_any_element(),
                             })
                             .child(match version.as_ref() {
                                 Some(version) => t_with("agent.assets.version", &[("number", version.number.to_string())]),
                                 None => t("agent.assets.noVersion"),
                             })
-                            .child(if uploading { ring_spinner(p, 16.0, 1.0).into_any_element() } else { icon("chevron-down", 16, p.secondary).into_any_element() })
+                            .child(if uploading {
+                                ring_spinner(p, 16.0, 1.0).into_any_element()
+                            } else {
+                                icon("chevron-down", 16, p.secondary).into_any_element()
+                            })
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if !this.recently_dismissed() {
                                     this.menu = !this.menu;
@@ -706,13 +837,20 @@ impl Render for AssetDialog {
                         let key = asset.key.clone();
                         let store = self.store.clone();
 
-                        wrapper.child(picker::picker(p, self.store.read(cx), picker::Side::Below, 100, move |_, _, cx| outside.update(cx, |this, cx| this.dismiss_menus(cx)), move |image, _, cx| {
-                            this.update(cx, |this, cx| {
-                                this.picking = false;
-                                cx.notify();
-                            });
-                            store.update(cx, |store, cx| store.asset_add_version(&key, MediaSource::Library(image.id.clone()), cx));
-                        }))
+                        wrapper.child(picker::picker(
+                            p,
+                            self.store.read(cx),
+                            picker::Side::Below,
+                            100,
+                            move |_, _, cx| outside.update(cx, |this, cx| this.dismiss_menus(cx)),
+                            move |image, _, cx| {
+                                this.update(cx, |this, cx| {
+                                    this.picking = false;
+                                    cx.notify();
+                                });
+                                store.update(cx, |store, cx| store.asset_add_version(&key, MediaSource::Library(image.id.clone()), cx));
+                            },
+                        ))
                     }),
             )
             .child(
@@ -732,7 +870,23 @@ impl Render for AssetDialog {
                     .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
             );
 
-        let left = div().w(px(320.)).flex_none().v_flex().child(div().relative().w_full().h(px(320. / kind.aspect())).flex_none().overflow_hidden().rounded(px(16.)).bg(p.surface_hover).shadow(ring(p)).child(image)).child(self.properties(p, &asset, version.as_ref(), cx));
+        let left = div()
+            .w(px(320.))
+            .flex_none()
+            .v_flex()
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .h(px(320. / kind.aspect()))
+                    .flex_none()
+                    .overflow_hidden()
+                    .rounded(px(16.))
+                    .bg(p.surface_hover)
+                    .shadow(ring(p))
+                    .child(image),
+            )
+            .child(self.properties(p, &asset, version.as_ref(), cx));
 
         let right = div()
             .v_flex()
@@ -740,7 +894,16 @@ impl Render for AssetDialog {
             .min_w_0()
             .min_h_0()
             .pt(px(if appearances.is_empty() { 14. } else { 2. }))
-            .when(!appearances.is_empty(), |column| column.child(div().mb(px(22.)).flex_none().v_flex().child(div().t_body().text_color(p.secondary).child(t("agent.assets.appearsIn"))).child(div().mt(px(8.)).child(episode_tags(p, &appearances, true, 0.)))))
+            .when(!appearances.is_empty(), |column| {
+                column.child(
+                    div()
+                        .mb(px(22.))
+                        .flex_none()
+                        .v_flex()
+                        .child(div().t_body().text_color(p.secondary).child(t("agent.assets.appearsIn")))
+                        .child(div().mt(px(8.)).child(episode_tags(p, &appearances, true, 0.))),
+                )
+            })
             .child(if self.editing {
                 let ai = div().v_flex().flex_1().min_h_0().child(Self::section_bar(p, t("agent.assets.aiEdit"), None)).child(
                     div()
@@ -752,7 +915,21 @@ impl Render for AssetDialog {
                         .bg(p.surface)
                         .shadow(p.popover())
                         .child(Textarea::new(&self.ai_input).appearance(false).bordered(false).h(px(120.)))
-                        .child(div().h_flex().justify_end().child(div().id("ai-send").size(px(36.)).flex().items_center().justify_center().rounded_full().bg(p.primary).cursor_pointer().child(icon("arrow-up", 20, p.inverse)).on_click(cx.listener(|this, _, window, cx| this.send_ai(window, cx))))),
+                        .child(
+                            div().h_flex().justify_end().child(
+                                div()
+                                    .id("ai-send")
+                                    .size(px(36.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_full()
+                                    .bg(p.primary)
+                                    .cursor_pointer()
+                                    .child(icon("arrow-up", 20, p.inverse))
+                                    .on_click(cx.listener(|this, _, window, cx| this.send_ai(window, cx))),
+                            ),
+                        ),
                 );
 
                 ai.into_any_element()
@@ -772,24 +949,40 @@ impl Render for AssetDialog {
             .text_color(p.primary)
             .occlude()
             .child(title_bar)
-            .child(div().flex_1().min_h_0().h_flex().items_stretch().gap(px(40.)).px(px(24.)).pb(px(24.)).mt(px(-2.)).child(left).child(right));
+            .child(
+                div().flex_1().min_h_0().h_flex().items_stretch().gap(px(40.)).px(px(24.)).pb(px(24.)).mt(px(-2.)).child(left).child(right),
+            );
 
         let delete = probe.map(|(_, shots)| {
             let source = self.store.read(cx);
             let names: Vec<String> = shots.iter().map(|key| shot_name(source, key)).collect();
-            let text = if names.is_empty() { t("agent.assets.deleteTextNone") } else { t_with("agent.assets.deleteText", &[("shots", names.join(", "))]) };
+            let text = if names.is_empty() {
+                t("agent.assets.deleteTextNone")
+            } else {
+                t_with("agent.assets.deleteText", &[("shots", names.join(", "))])
+            };
             let store = self.store.clone();
             let key = asset.key.clone();
             let close = {
                 let store = store.clone();
 
-                move |cx: &mut App| store.update(cx, |store, cx| {
-                    store.assets.delete_probe = None;
-                    cx.notify();
-                })
+                move |cx: &mut App| {
+                    store.update(cx, |store, cx| {
+                        store.assets.delete_probe = None;
+                        cx.notify();
+                    })
+                }
             };
 
-            super::kit::confirm(p, t_with("agent.assets.deleteTitle", &[("name", asset.name.clone())]), text, t("agent.assets.delete"), true, move |cx| store.update(cx, |store, cx| store.asset_delete(&key, cx)), close)
+            super::kit::confirm(
+                p,
+                t_with("agent.assets.deleteTitle", &[("name", asset.name.clone())]),
+                text,
+                t("agent.assets.delete"),
+                true,
+                move |cx| store.update(cx, |store, cx| store.asset_delete(&key, cx)),
+                close,
+            )
         });
 
         let _ = (compact_credits, current_version);
@@ -828,8 +1021,25 @@ impl Render for AssetDialog {
                     }
                 }
             }))
-            .child(div().id("dialog-backdrop").absolute().top_0().left_0().size_full().bg(p.overlay_image).occlude().on_click(cx.listener(|this, _, _, cx| this.close(cx))).with_animation("dialog-backdrop-in", Animation::new(std::time::Duration::from_millis(150)), |backdrop, delta| backdrop.opacity(delta)))
-            .child(div().with_animation("dialog-in", Animation::new(std::time::Duration::from_millis(150)), |frame, delta| frame.opacity(delta)).child(popup_box))
+            .child(
+                div()
+                    .id("dialog-backdrop")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .bg(p.overlay_image)
+                    .occlude()
+                    .on_click(cx.listener(|this, _, _, cx| this.close(cx)))
+                    .with_animation("dialog-backdrop-in", Animation::new(std::time::Duration::from_millis(150)), |backdrop, delta| {
+                        backdrop.opacity(delta)
+                    }),
+            )
+            .child(
+                div()
+                    .with_animation("dialog-in", Animation::new(std::time::Duration::from_millis(150)), |frame, delta| frame.opacity(delta))
+                    .child(popup_box),
+            )
             .when_some(delete, |root, confirm| root.child(confirm))
             .into_any_element()
     }

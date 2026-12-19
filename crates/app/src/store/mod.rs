@@ -152,11 +152,12 @@ impl AppStore {
 
             while status.changed().await.is_ok() {
                 let current = status.borrow().clone();
-                if this.update(cx, |this, cx| {
-                    this.tasks = current;
-                    cx.notify();
-                })
-                .is_err()
+                if this
+                    .update(cx, |this, cx| {
+                        this.tasks = current;
+                        cx.notify();
+                    })
+                    .is_err()
                 {
                     break;
                 }
@@ -168,7 +169,8 @@ impl AppStore {
     /// 选择工作目录：有本地任务在执行时不更换
     pub fn choose_root(&mut self, cx: &mut Context<Self>) {
         let Some(local) = self.local.clone() else { return };
-        let picked = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("选择".into()) });
+        let picked =
+            cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("选择".into()) });
 
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else { return };

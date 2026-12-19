@@ -34,7 +34,18 @@ impl Fullscreen {
 
 /// 卡头的 36 圆形图标按钮：图标 20、`secondary`，悬停 `alpha1` 底
 pub fn head_button(id: impl Into<ElementId>, p: Palette, name: &str, label: impl Into<SharedString>) -> Stateful<Div> {
-    div().id(id).size(px(36.)).flex_none().flex().items_center().justify_center().rounded_full().cursor_pointer().hover(|item| item.bg(p.alpha1)).child(icon(name, 20, p.secondary)).tooltip(crate::ui::tooltip::text(label))
+    div()
+        .id(id)
+        .size(px(36.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .cursor_pointer()
+        .hover(|item| item.bg(p.alpha1))
+        .child(icon(name, 20, p.secondary))
+        .tooltip(crate::ui::tooltip::text(label))
 }
 
 #[derive(IntoElement)]
@@ -110,17 +121,26 @@ impl RenderOnce for CardShell {
                     .pr(px(8.))
                     .pl(px(16.))
                     .child(icon(self.stage.icon(), 20, p.primary))
-                    .child(div().min_w_0().truncate().t_body_strong().font_weight(FontWeight::SEMIBOLD).text_color(p.primary).child(self.title))
-                    .children(self.title_extra)
                     .child(
                         div()
-                            .ml_auto()
-                            .flex_none()
-                            .h_flex()
-                            .items_center()
-                            .gap(px(4.))
-                            .children(self.actions)
-                            .child(head_button("card-fullscreen", p, if fullscreen { "fullscreen-exit" } else { "fullscreen" }, t(if fullscreen { "agent.workspace.exitFullscreen" } else { "agent.workspace.fullscreen" })).on_click(|_, _, cx| Fullscreen::toggle(cx))),
+                            .min_w_0()
+                            .truncate()
+                            .t_body_strong()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.primary)
+                            .child(self.title),
+                    )
+                    .children(self.title_extra)
+                    .child(
+                        div().ml_auto().flex_none().h_flex().items_center().gap(px(4.)).children(self.actions).child(
+                            head_button(
+                                "card-fullscreen",
+                                p,
+                                if fullscreen { "fullscreen-exit" } else { "fullscreen" },
+                                t(if fullscreen { "agent.workspace.exitFullscreen" } else { "agent.workspace.fullscreen" }),
+                            )
+                            .on_click(|_, _, cx| Fullscreen::toggle(cx)),
+                        ),
                     ),
             )
             .child(
@@ -132,7 +152,16 @@ impl RenderOnce for CardShell {
                     .rounded_t(radius)
                     .when(!fullscreen, |body| body.rounded_b(radius))
                     .bg(p.surface.opacity(0.85))
-                    .child(if self.scroll { div().id(SharedString::from(format!("card-scroll-{id}"))).size_full().overflow_scroll().child(body).into_any_element() } else { body }),
+                    .child(if self.scroll {
+                        div()
+                            .id(SharedString::from(format!("card-scroll-{id}")))
+                            .size_full()
+                            .overflow_scroll()
+                            .child(body)
+                            .into_any_element()
+                    } else {
+                        body
+                    }),
             )
     }
 }

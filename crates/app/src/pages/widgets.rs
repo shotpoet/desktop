@@ -12,7 +12,9 @@ pub fn overlay(window: &Window, child: impl IntoElement) -> AnyElement {
 pub fn overlay_at(window: &Window, priority: usize, child: impl IntoElement) -> AnyElement {
     let size = window.viewport_size();
 
-    deferred(anchored().position(point(px(0.), px(0.))).anchor(Anchor::TopLeft).child(div().w(size.width).h(size.height).child(child))).with_priority(priority).into_any_element()
+    deferred(anchored().position(point(px(0.), px(0.))).anchor(Anchor::TopLeft).child(div().w(size.width).h(size.height).child(child)))
+        .with_priority(priority)
+        .into_any_element()
 }
 
 /// 日期的中等写法：`2026年12月18日`、`Dec 18, 2026`、`18 dic 2026`
@@ -36,7 +38,9 @@ pub fn date_medium(iso: &str) -> String {
 /// 站内预览图：读到前与读取失败时为 `fallback` 底色；铺满并裁成 `radius` 圆角
 pub fn cover(images: &crate::images::Images, path: Option<&str>) -> AnyElement {
     match path.and_then(|path| images.get(path)) {
-        Some(crate::images::Thumb::Ready(image)) => img(ImageSource::Image(image)).size_full().object_fit(ObjectFit::Cover).into_any_element(),
+        Some(crate::images::Thumb::Ready(image)) => {
+            img(ImageSource::Image(image)).size_full().object_fit(ObjectFit::Cover).into_any_element()
+        }
         _ => div().size_full().into_any_element(),
     }
 }
@@ -45,5 +49,11 @@ pub fn cover(images: &crate::images::Images, path: Option<&str>) -> AnyElement {
 pub fn ring(p: Palette) -> Vec<BoxShadow> {
     let (color, spread) = if p.dark { (rgba(0xF1EEE714), 1.) } else { (rgba(0x0000004D), 0.) };
 
-    vec![BoxShadow { color: color.into(), offset: point(px(0.), px(0.)), blur_radius: px(if spread > 0. { 0. } else { 1. }), spread_radius: px(spread), inset: false }]
+    vec![BoxShadow {
+        color: color.into(),
+        offset: point(px(0.), px(0.)),
+        blur_radius: px(if spread > 0. { 0. } else { 1. }),
+        spread_radius: px(spread),
+        inset: false,
+    }]
 }

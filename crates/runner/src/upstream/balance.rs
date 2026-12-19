@@ -107,7 +107,8 @@ mod tests {
 
     #[test]
     fn parses_a_valid_balance() {
-        let balance = parse_balance(br#"{"available":{"value":"12.50","currency":"USD"},"frozen":{"value":"0","currency":"USD"}}"#).unwrap();
+        let balance =
+            parse_balance(br#"{"available":{"value":"12.50","currency":"USD"},"frozen":{"value":"0","currency":"USD"}}"#).unwrap();
 
         assert_eq!(balance.available.unwrap().value, "12.50");
     }
@@ -119,6 +120,9 @@ mod tests {
         assert_eq!(error(r#"{}"#), "上游 Atlas Cloud 未返回可用余额");
         assert_eq!(error(r#"{"available":{"value":" ","currency":"USD"}}"#), "上游 Atlas Cloud 未返回可用余额");
         assert_eq!(error(r#"{"available":{"value":"abc","currency":"USD"}}"#), "上游 Atlas Cloud 返回了无效的余额金额");
-        assert_eq!(error(r#"{"available":{"value":"1","currency":"USD"},"bonus":{"value":"NaN","currency":"USD"}}"#), "上游 Atlas Cloud 返回了无效的余额金额");
+        assert_eq!(
+            error(r#"{"available":{"value":"1","currency":"USD"},"bonus":{"value":"NaN","currency":"USD"}}"#),
+            "上游 Atlas Cloud 返回了无效的余额金额"
+        );
     }
 }

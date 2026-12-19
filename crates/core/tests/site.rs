@@ -18,13 +18,25 @@ fn site(request: &common::Recorded) -> Canned {
         })),
         "/api/campaign" => Canned::ok(json!({ "campaign": null })),
         "/api/support-links" => Canned::ok(json!({ "feedback": "https://f.example", "x": "", "discord": "", "youtube": "" })),
-        "/api/announcements" => Canned::ok(json!({ "items": [{ "id": 3, "title": "Hi", "body": "b", "translations": null, "media": null, "startsAt": null, "endsAt": null, "publishedAt": "2026-12-01T00:00:00Z" }] })),
-        "/api/help" => Canned::ok(json!({ "sections": [{ "slug": "start", "title": "Start", "translations": { "zh-CN": "开始" }, "articles": [{ "slug": "a", "title": "A", "body": "x", "translations": {} }] }] })),
-        "/api/changelog" => Canned::ok(json!({ "items": [{ "slug": "s", "date": "2026-12-01", "tags": null, "title": "T", "body": "B", "translations": {}, "media": { "url": "/m", "format": "png", "width": 1, "height": 2, "bytes": 3 }, "published": true, "publishedAt": null, "updatedAt": "2026-12-01T00:00:00Z" }], "more": true, "latest": null })),
-        "/api/locales/zh-CN" => Canned::ok(json!({ "version": 4, "entries": { "a.b": "文案", "n": { "one": "1 个", "other": "{n} 个" } } })),
-        "/api/analytics" => Canned::ok(json!({ "websiteId": "w", "scriptUrl": "https://s", "googleConsentRequired": true, "sentry": { "dsn": "d", "environment": "prod", "release": "1" } })),
+        "/api/announcements" => Canned::ok(
+            json!({ "items": [{ "id": 3, "title": "Hi", "body": "b", "translations": null, "media": null, "startsAt": null, "endsAt": null, "publishedAt": "2026-12-01T00:00:00Z" }] }),
+        ),
+        "/api/help" => Canned::ok(
+            json!({ "sections": [{ "slug": "start", "title": "Start", "translations": { "zh-CN": "开始" }, "articles": [{ "slug": "a", "title": "A", "body": "x", "translations": {} }] }] }),
+        ),
+        "/api/changelog" => Canned::ok(
+            json!({ "items": [{ "slug": "s", "date": "2026-12-01", "tags": null, "title": "T", "body": "B", "translations": {}, "media": { "url": "/m", "format": "png", "width": 1, "height": 2, "bytes": 3 }, "published": true, "publishedAt": null, "updatedAt": "2026-12-01T00:00:00Z" }], "more": true, "latest": null }),
+        ),
+        "/api/locales/zh-CN" => {
+            Canned::ok(json!({ "version": 4, "entries": { "a.b": "文案", "n": { "one": "1 个", "other": "{n} 个" } } }))
+        }
+        "/api/analytics" => Canned::ok(
+            json!({ "websiteId": "w", "scriptUrl": "https://s", "googleConsentRequired": true, "sentry": { "dsn": "d", "environment": "prod", "release": "1" } }),
+        ),
         "/api/health" => Canned::json(503, json!({ "status": "unavailable", "version": "1.2.3" })),
-        "/api/models" => Canned::ok(json!([{ "id": "m", "kind": "image", "name": "M", "pricing": null, "capabilities": { "ratios": null, "resolutions": null, "maxReferences": 1 } }])),
+        "/api/models" => Canned::ok(
+            json!([{ "id": "m", "kind": "image", "name": "M", "pricing": null, "capabilities": { "ratios": null, "resolutions": null, "maxReferences": 1 } }]),
+        ),
         "/api/generation-availability" => Canned::ok(json!({ "available": true, "paused": false, "messages": {} })),
         "/api/enhancement" => Canned::ok(json!({ "available": true })),
         "/api/session" => Canned::ok(json!({ "id": 1, "email": "a@b.c", "name": "n", "credits": 5 })),

@@ -6,7 +6,11 @@ use std::collections::HashMap;
 use reqwest::header;
 use serde::{Deserialize, Deserializer};
 
-use super::{Account, Client, Error, Reply, models::{Availability, Model}, with_query};
+use super::{
+    Account, Client, Error, Reply,
+    models::{Availability, Model},
+    with_query,
+};
 
 /// 接口里的空列表或空映射可能序列化为 `null`，按默认值读取
 pub(crate) fn null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
@@ -387,7 +391,11 @@ impl Client {
             return Err(reply.failure());
         }
 
-        let content_type = reply.headers.get(header::CONTENT_TYPE).and_then(|value| value.to_str().ok()).map(|value| value.split(';').next().unwrap_or_default().trim().to_owned());
+        let content_type = reply
+            .headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .map(|value| value.split(';').next().unwrap_or_default().trim().to_owned());
 
         Ok((reply.body, content_type))
     }
@@ -447,7 +455,11 @@ impl Client {
 
     /// 一页更新日志，按日期从新到旧；`limit` 为 1 到 50，缺省时站点取 10
     pub async fn changelog(&self, offset: u32, limit: Option<u32>) -> Result<Changelog, Error> {
-        self.public_json(&with_query("/api/changelog", &[("offset", Some(offset.to_string())), ("limit", limit.map(|limit| limit.to_string()))])).await
+        self.public_json(&with_query(
+            "/api/changelog",
+            &[("offset", Some(offset.to_string())), ("limit", limit.map(|limit| limit.to_string()))],
+        ))
+        .await
     }
 
     /// 一种语言后台发布的译文，语言不支持时为 404（`Error::Status`）

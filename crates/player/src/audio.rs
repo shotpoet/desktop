@@ -3,7 +3,6 @@
 
 use std::collections::VecDeque;
 
-use ffmpeg_next as ffmpeg;
 use ffmpeg::{
     ChannelLayout, codec,
     format::{Sample, context::Input, sample::Type as SampleType},
@@ -11,6 +10,7 @@ use ffmpeg::{
     media::Type,
     software::resampling,
 };
+use ffmpeg_next as ffmpeg;
 
 use crate::{
     error::{Error, Result},
@@ -185,7 +185,11 @@ impl AudioReader {
                 match resampler.flush(&mut out) {
                     Ok(_) if out.samples() > 0 => {
                         if mono {
-                            rest.extend(Self::interleaved(&out, 1).iter().flat_map(|sample| std::iter::repeat_n(*sample, usize::from(self.out_channels))));
+                            rest.extend(
+                                Self::interleaved(&out, 1)
+                                    .iter()
+                                    .flat_map(|sample| std::iter::repeat_n(*sample, usize::from(self.out_channels))),
+                            );
                         } else {
                             rest.extend(Self::interleaved(&out, self.out_channels));
                         }
@@ -219,7 +223,8 @@ impl AudioReader {
         if self.resampler.as_ref().is_none_or(|(existing, _)| *existing != key) {
             // 单声道输入先重采样成单声道，再把同一路样本复制到各声道（libswresample 的单声道升声道会衰减 3 分贝）
             let out_layout = if key.channels == 1 { ChannelLayout::MONO } else { layout_of(self.out_channels) };
-            let context = resampling::Context::get(key.format, layout, key.rate, Sample::F32(SampleType::Packed), out_layout, self.resample_rate)?;
+            let context =
+                resampling::Context::get(key.format, layout, key.rate, Sample::F32(SampleType::Packed), out_layout, self.resample_rate)?;
 
             self.resampler = Some((key, context));
         }
@@ -244,14 +249,19 @@ impl AudioReader {
 
         let (_, resampler) = self.resampler.as_mut().unwrap();
         let delay = resampler.delay().map_or(0, |delay| delay.output.max(0) as usize);
-        let capacity = (f64::from(decoded.samples() as u32) * f64::from(self.resample_rate) / f64::from(key.rate)).ceil() as usize + delay + 64;
+        let capacity =
+            (f64::from(decoded.samples() as u32) * f64::from(self.resample_rate) / f64::from(key.rate)).ceil() as usize + delay + 64;
         let mono = key.channels == 1;
         let out_layout = if mono { ChannelLayout::MONO } else { layout_of(self.out_channels) };
         let mut out = frame::Audio::new(Sample::F32(SampleType::Packed), capacity, out_layout);
 
         resampler.run(&decoded, &mut out)?;
 
-        let samples = if mono { Self::interleaved(&out, 1).iter().flat_map(|sample| std::iter::repeat_n(*sample, usize::from(self.out_channels))).collect() } else { Self::interleaved(&out, self.out_channels) };
+        let samples = if mono {
+            Self::interleaved(&out, 1).iter().flat_map(|sample| std::iter::repeat_n(*sample, usize::from(self.out_channels))).collect()
+        } else {
+            Self::interleaved(&out, self.out_channels)
+        };
 
         self.push(samples);
 

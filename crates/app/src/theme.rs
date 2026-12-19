@@ -116,7 +116,12 @@ const fn hex(value: u32) -> Rgba {
 }
 
 const fn rgba_u32(value: u32) -> Rgba {
-    Rgba { r: ((value >> 24) & 0xFF) as f32 / 255.0, g: ((value >> 16) & 0xFF) as f32 / 255.0, b: ((value >> 8) & 0xFF) as f32 / 255.0, a: (value & 0xFF) as f32 / 255.0 }
+    Rgba {
+        r: ((value >> 24) & 0xFF) as f32 / 255.0,
+        g: ((value >> 16) & 0xFF) as f32 / 255.0,
+        b: ((value >> 8) & 0xFF) as f32 / 255.0,
+        a: (value & 0xFF) as f32 / 255.0,
+    }
 }
 
 fn shadow(x: f32, y: f32, blur: f32, spread: f32, color: u32) -> BoxShadow {
@@ -179,7 +184,11 @@ fn preference_file() -> Option<std::path::PathBuf> {
 pub fn preference() -> Preference {
     let mut cached = PREFERENCE.lock().unwrap();
 
-    *cached.get_or_insert_with(|| preference_file().and_then(|file| std::fs::read_to_string(file).ok()).map_or(Preference::System, |code| Preference::from_code(&code)))
+    *cached.get_or_insert_with(|| {
+        preference_file()
+            .and_then(|file| std::fs::read_to_string(file).ok())
+            .map_or(Preference::System, |code| Preference::from_code(&code))
+    })
 }
 
 /// 切换主题并保存选择，深浅色立即生效

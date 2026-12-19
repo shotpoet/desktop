@@ -21,7 +21,19 @@ fn episode_tag(number: i64) -> String {
 
 /// 菜单里的一行：高 36、圆角 12，选中项 `surface-hover` 底
 pub fn menu_row(id: impl Into<ElementId>, selected: bool, p: Palette) -> Stateful<Div> {
-    div().id(id).h_flex().h(px(36.)).items_center().gap_2().px_2().rounded(px(12.)).t_body().text_color(p.primary).cursor_pointer().when(selected, |row| row.bg(p.surface_hover)).hover(move |style| style.bg(p.surface_hover))
+    div()
+        .id(id)
+        .h_flex()
+        .h(px(36.))
+        .items_center()
+        .gap_2()
+        .px_2()
+        .rounded(px(12.))
+        .t_body()
+        .text_color(p.primary)
+        .cursor_pointer()
+        .when(selected, |row| row.bg(p.surface_hover))
+        .hover(move |style| style.bg(p.surface_hover))
 }
 
 fn menu_separator(p: Palette) -> Div {
@@ -43,7 +55,11 @@ impl EditingStage {
 
         let episode = board.episodes.iter().find(|episode| episode.key == scope);
         let scope_label = match episode {
-            Some(episode) => format!("{}{}", episode_tag(episode.number), if episode.title.is_empty() { String::new() } else { format!(" · {}", episode.title) }),
+            Some(episode) => format!(
+                "{}{}",
+                episode_tag(episode.number),
+                if episode.title.is_empty() { String::new() } else { format!(" · {}", episode.title) }
+            ),
             None => t("agent.editing.collection"),
         };
         let open = |menu: &Option<Menu>, which: fn(&Menu) -> bool| menu.as_ref().is_some_and(which);
@@ -159,7 +175,10 @@ impl EditingStage {
         let mut versions: Vec<_> = board
             .exports
             .iter()
-            .filter(|item| item.status == "done" && (item.edit.as_deref() == Some(edit.key.as_str()) || (item.edit.is_none() && item.episode == edit.episode)))
+            .filter(|item| {
+                item.status == "done"
+                    && (item.edit.as_deref() == Some(edit.key.as_str()) || (item.edit.is_none() && item.episode == edit.episode))
+            })
             .cloned()
             .collect();
 
@@ -201,7 +220,18 @@ impl EditingStage {
             Menu::Choice(choice) => (f32::from(bounds.size.width).max(120.), self.choice_menu(choice, p, cx)),
         };
 
-        let panel = div().id("menu-panel").v_flex().w(px(width)).max_h(px(420.)).overflow_y_scroll().p_2().rounded(px(20.)).bg(p.surface).shadow(p.popover()).occlude().children(body);
+        let panel = div()
+            .id("menu-panel")
+            .v_flex()
+            .w(px(width))
+            .max_h(px(420.))
+            .overflow_y_scroll()
+            .p_2()
+            .rounded(px(20.))
+            .bg(p.surface)
+            .shadow(p.popover())
+            .occlude()
+            .children(body);
 
         Some(
             deferred(
@@ -237,7 +267,16 @@ impl EditingStage {
         let mut rows: Vec<AnyElement> = Vec::new();
         let entries: Vec<(String, String)> = episodes
             .into_iter()
-            .map(|episode| (episode.key.clone(), format!("{}{}", episode_tag(episode.number), if episode.title.is_empty() { String::new() } else { format!(" · {}", episode.title) })))
+            .map(|episode| {
+                (
+                    episode.key.clone(),
+                    format!(
+                        "{}{}",
+                        episode_tag(episode.number),
+                        if episode.title.is_empty() { String::new() } else { format!(" · {}", episode.title) }
+                    ),
+                )
+            })
             .collect();
 
         for (key, label) in entries {
@@ -273,7 +312,21 @@ impl EditingStage {
             let selected = current.as_ref().is_some_and(|current| edit_id(current) == edit_id(edit));
 
             if self.renaming && selected {
-                rows.push(div().h_flex().h(px(36.)).w_full().px_3().items_center().rounded(px(12.)).bg(p.surface_hover).shadow(vec![inset_ring(p.border_strong)]).t_body().text_color(p.primary).child(Input::new(&self.name_input).appearance(false).w_full()).into_any_element());
+                rows.push(
+                    div()
+                        .h_flex()
+                        .h(px(36.))
+                        .w_full()
+                        .px_3()
+                        .items_center()
+                        .rounded(px(12.))
+                        .bg(p.surface_hover)
+                        .shadow(vec![inset_ring(p.border_strong)])
+                        .t_body()
+                        .text_color(p.primary)
+                        .child(Input::new(&self.name_input).appearance(false).w_full())
+                        .into_any_element(),
+                );
                 continue;
             }
 
@@ -294,7 +347,9 @@ impl EditingStage {
 
         rows.push(menu_separator(p).into_any_element());
 
-        let action = |id: &'static str, name: &'static str, label: String, p: Palette| menu_row(id, false, p).child(icon(name, 16, p.secondary)).child(div().flex_1().min_w_0().truncate().child(label));
+        let action = |id: &'static str, name: &'static str, label: String, p: Palette| {
+            menu_row(id, false, p).child(icon(name, 16, p.secondary)).child(div().flex_1().min_w_0().truncate().child(label))
+        };
 
         rows.push(
             action("cut-new", "plus", t("agent.editing.newCut"), p)
@@ -376,7 +431,15 @@ impl EditingStage {
     }
 
     /// 下拉选择：选项为 `(显示名, 值)`，选中后调用 `on_pick`
-    pub(super) fn select_field(&self, id: &str, options: Vec<(String, String)>, current: String, p: Palette, on_pick: impl Fn(&mut EditingStage, &str, &mut Context<EditingStage>) + 'static, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn select_field(
+        &self,
+        id: &str,
+        options: Vec<(String, String)>,
+        current: String,
+        p: Palette,
+        on_pick: impl Fn(&mut EditingStage, &str, &mut Context<EditingStage>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let label = options.iter().find(|(_, value)| *value == current).map(|(label, _)| label.clone()).unwrap_or_default();
         let anchor = format!("select:{id}");
         let on_pick: Rc<dyn Fn(&mut EditingStage, &str, &mut Context<EditingStage>)> = Rc::new(on_pick);
@@ -417,13 +480,22 @@ impl EditingStage {
         let entity = self.store.clone();
 
         let (title, text, ok, danger) = match dialog {
-            Dialog::DeleteCut => (t("agent.editing.deleteCutTitle"), t_with("agent.editing.deleteCutText", &[("name", edit.map(|edit| edit.name).unwrap_or_default())]), t("agent.editing.deleteCut"), true),
+            Dialog::DeleteCut => (
+                t("agent.editing.deleteCutTitle"),
+                t_with("agent.editing.deleteCutText", &[("name", edit.map(|edit| edit.name).unwrap_or_default())]),
+                t("agent.editing.deleteCut"),
+                true,
+            ),
             Dialog::Transcribe => {
-                let credits = quote.map_or(0, |quote| ((layout_duration / 60.0) * quote.credits_per_minute as f64 - 1e-9).ceil().max(1.0) as i64);
+                let credits =
+                    quote.map_or(0, |quote| ((layout_duration / 60.0) * quote.credits_per_minute as f64 - 1e-9).ceil().max(1.0) as i64);
 
                 (
                     t("agent.editing.transcribeTitle"),
-                    t_with("agent.editing.transcribeText", &[("seconds", format!("{}", layout_duration.round() as i64)), ("credits", credits.to_string())]),
+                    t_with(
+                        "agent.editing.transcribeText",
+                        &[("seconds", format!("{}", layout_duration.round() as i64)), ("credits", credits.to_string())],
+                    ),
                     t_with("agent.editing.transcribeConfirm", &[("credits", credits.to_string())]),
                     false,
                 )

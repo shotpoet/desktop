@@ -90,7 +90,9 @@ fn resize(source: &DynamicImage, edge: u32) -> RgbImage {
 fn encode_jpeg(image: &RgbImage, quality: u8) -> Result<Vec<u8>, Error> {
     let mut buffer = Vec::new();
 
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buffer, quality).encode_image(image).map_err(|error| Error::Encode(error.to_string()))?;
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buffer, quality)
+        .encode_image(image)
+        .map_err(|error| Error::Encode(error.to_string()))?;
 
     Ok(buffer)
 }
@@ -108,8 +110,8 @@ pub struct VideoDescription {
 
 /// 解析本机的一个视频文件：读出尺寸、帧率与时长，截取封面与抽帧；读不出画面时报错
 pub fn describe_video(path: &Path) -> Result<VideoDescription, Error> {
-    use ffmpeg_next as ffmpeg;
     use ffmpeg::{format::Pixel, media::Type, software::scaling};
+    use ffmpeg_next as ffmpeg;
 
     let video = |error: ffmpeg::Error| Error::Video(error.to_string());
     let no_picture = || Error::Video("The video has no picture".to_owned());
@@ -138,7 +140,8 @@ pub fn describe_video(path: &Path) -> Result<VideoDescription, Error> {
 
     // 按封面的尺寸解码，抽帧再从中缩小
     let (sink_width, sink_height) = fitted(width, height, PREVIEW_EDGE);
-    let mut scaler = scaling::Context::get(decoder.format(), width, height, Pixel::RGB24, sink_width, sink_height, scaling::Flags::BICUBIC).map_err(video)?;
+    let mut scaler = scaling::Context::get(decoder.format(), width, height, Pixel::RGB24, sink_width, sink_height, scaling::Flags::BICUBIC)
+        .map_err(video)?;
 
     // 目标时间：第一帧的时间戳起每 `FRAME_INTERVAL` 秒一帧，除第一帧外须在视频时长之内
     let mut first: Option<f64> = None;
@@ -151,29 +154,35 @@ pub fn describe_video(path: &Path) -> Result<VideoDescription, Error> {
     let mut finished = false;
 
     // 取 `pts` 之前（含）的最后一帧作目标时间点的画面
-    let mut consume = |decoded: &ffmpeg::frame::Video, scaler: &mut scaling::Context, rgb: &mut ffmpeg::frame::Video| -> Result<bool, Error> {
-        let pts = decoded.timestamp().or(decoded.pts()).unwrap_or(0) as f64 * time_base;
-        let start = *first.get_or_insert(pts);
+    let mut consume =
+        |decoded: &ffmpeg::frame::Video, scaler: &mut scaling::Context, rgb: &mut ffmpeg::frame::Video| -> Result<bool, Error> {
+            let pts = decoded.timestamp().or(decoded.pts()).unwrap_or(0) as f64 * time_base;
+            let start = *first.get_or_insert(pts);
 
-        if targets.is_empty() {
-            targets = (0..MAX_FRAMES).map(|step| start + (step as u32 * FRAME_INTERVAL) as f64).enumerate().filter(|(step, target)| *step == 0 || *target < seconds).map(|(_, target)| target).collect();
-        }
-
-        scaler.run(decoded, rgb).map_err(video)?;
-        let current = copy_rgb(rgb, sink_width, sink_height);
-
-        // 当前帧已晚于下一个目标时间点：上一帧就是该时间点的画面
-        while taken.len() < targets.len() && pts > targets[taken.len()] + 1e-6 {
-            match previous.clone() {
-                Some(frame) => taken.push(frame),
-                None => taken.push(current.clone()),
+            if targets.is_empty() {
+                targets = (0..MAX_FRAMES)
+                    .map(|step| start + (step as u32 * FRAME_INTERVAL) as f64)
+                    .enumerate()
+                    .filter(|(step, target)| *step == 0 || *target < seconds)
+                    .map(|(_, target)| target)
+                    .collect();
             }
-        }
 
-        previous = Some(current);
+            scaler.run(decoded, rgb).map_err(video)?;
+            let current = copy_rgb(rgb, sink_width, sink_height);
 
-        Ok(taken.len() >= targets.len())
-    };
+            // 当前帧已晚于下一个目标时间点：上一帧就是该时间点的画面
+            while taken.len() < targets.len() && pts > targets[taken.len()] + 1e-6 {
+                match previous.clone() {
+                    Some(frame) => taken.push(frame),
+                    None => taken.push(current.clone()),
+                }
+            }
+
+            previous = Some(current);
+
+            Ok(taken.len() >= targets.len())
+        };
 
     'packets: for (packet_stream, packet) in input.packets() {
         if packet_stream.index() != index {

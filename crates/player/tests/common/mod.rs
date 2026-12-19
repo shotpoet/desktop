@@ -39,7 +39,8 @@ impl Tmp {
     pub fn new() -> Tmp {
         static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
-        let dir = std::env::temp_dir().join(format!("shotpoet-player-test-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
+        let dir =
+            std::env::temp_dir().join(format!("shotpoet-player-test-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
 
         std::fs::create_dir_all(&dir).unwrap();
 
@@ -71,12 +72,51 @@ const TESTSRC: &str = "testsrc2=size=640x360:rate=25:duration=4";
 
 /// 640x360、25 fps、4 秒、H.264，带 44.1 kHz 正弦音轨
 pub fn make_av(tmp: &Tmp) -> PathBuf {
-    tmp.make("av.mp4", &["-f", "lavfi", "-i", TESTSRC, "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=4", "-c:v", "libx264", "-preset", "ultrafast", "-g", "25", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"])
+    tmp.make(
+        "av.mp4",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            TESTSRC,
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=44100:duration=4",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-g",
+            "25",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+        ],
+    )
 }
 
 /// 只有视频
 pub fn make_video_only(tmp: &Tmp, name: &str, size: &str, rate: u32, seconds: u32) -> PathBuf {
-    tmp.make(name, &["-f", "lavfi", "-i", &format!("testsrc2=size={size}:rate={rate}:duration={seconds}"), "-c:v", "libx264", "-preset", "ultrafast", "-g", &rate.to_string(), "-pix_fmt", "yuv420p"])
+    tmp.make(
+        name,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            &format!("testsrc2=size={size}:rate={rate}:duration={seconds}"),
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-g",
+            &rate.to_string(),
+            "-pix_fmt",
+            "yuv420p",
+        ],
+    )
 }
 
 /// 用 ffmpeg 命令行取 `time` 时刻的一帧（RGBA，显示方向，已自动转正），作为对照

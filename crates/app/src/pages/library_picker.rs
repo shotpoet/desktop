@@ -9,11 +9,11 @@ use gpui_kit::*;
 use shotpoet_core::api::library::MediaKind;
 
 use super::widgets::cover;
-use crate::ui::menu::{card, separator};
 use crate::i18n::t;
 use crate::store::AppStore;
 use crate::theme::{ThemeExt, Typography};
 use crate::ui::icon;
+use crate::ui::menu::{card, separator};
 
 /// 先列出 40 张，滚动到接近底部时再列出 40 张
 const PAGE: usize = 40;
@@ -75,14 +75,29 @@ impl LibraryPicker {
                 for generation in generations {
                     let video = generation.kind == MediaKind::Video;
                     for output in generation.outputs {
-                        let url = if video { output.file.clone().or(output.video.clone()) } else { output.file.clone().or(output.image.clone()) };
+                        let url =
+                            if video { output.file.clone().or(output.video.clone()) } else { output.file.clone().or(output.image.clone()) };
                         let Some(url) = url else { continue };
                         if video && output.image.is_none() {
                             continue;
                         }
-                        let name = if !output.title.is_empty() { output.title.clone() } else if !generation.title.is_empty() { generation.title.clone() } else { output.id.clone() };
+                        let name = if !output.title.is_empty() {
+                            output.title.clone()
+                        } else if !generation.title.is_empty() {
+                            generation.title.clone()
+                        } else {
+                            output.id.clone()
+                        };
 
-                        items.push(LibraryItem { id: output.id.clone(), url, preview: output.image.clone(), name, created_at: generation.created_at.clone(), video, uploaded: false });
+                        items.push(LibraryItem {
+                            id: output.id.clone(),
+                            url,
+                            preview: output.image.clone(),
+                            name,
+                            created_at: generation.created_at.clone(),
+                            video,
+                            uploaded: false,
+                        });
                     }
                 }
 
@@ -95,7 +110,15 @@ impl LibraryPicker {
                     }
                     let name = if upload.title.is_empty() { output.id.clone() } else { upload.title.clone() };
 
-                    items.push(LibraryItem { id: output.id.clone(), url, preview: if video { output.image.clone() } else { output.image.clone().or(output.file.clone()) }, name, created_at: upload.created_at.clone(), video, uploaded: true });
+                    items.push(LibraryItem {
+                        id: output.id.clone(),
+                        url,
+                        preview: if video { output.image.clone() } else { output.image.clone().or(output.file.clone()) },
+                        name,
+                        created_at: upload.created_at.clone(),
+                        video,
+                        uploaded: true,
+                    });
                 }
 
                 items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
@@ -107,7 +130,17 @@ impl LibraryPicker {
         })
         .detach();
 
-        Self { store, items: None, count: PAGE, scroll: ScrollHandle::new(), videos, videos_only, upload, full: false, selected: Rc::new(|_| 0) }
+        Self {
+            store,
+            items: None,
+            count: PAGE,
+            scroll: ScrollHandle::new(),
+            videos,
+            videos_only,
+            upload,
+            full: false,
+            selected: Rc::new(|_| 0),
+        }
     }
 
     /// 图片作为参考图的序号（从 1 开始），不是参考图时为 0
@@ -126,12 +159,20 @@ impl Render for LibraryPicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.theme();
         let images = self.store.read(cx).images.clone();
-        let shown: Vec<LibraryItem> = self.items.iter().flatten().filter(|item| if self.videos_only { item.video } else { self.videos || !item.video }).cloned().collect();
+        let shown: Vec<LibraryItem> = self
+            .items
+            .iter()
+            .flatten()
+            .filter(|item| if self.videos_only { item.video } else { self.videos || !item.video })
+            .cloned()
+            .collect();
         let loaded = self.items.is_some();
         let cell = (320. - 16. - 12.) / 4.;
 
         let grid = if shown.is_empty() {
-            loaded.then(|| div().px(px(8.)).pb(px(4.)).t_caption().text_color(p.tertiary).child(t("composer.library.empty")).into_any_element())
+            loaded.then(|| {
+                div().px(px(8.)).pb(px(4.)).t_caption().text_color(p.tertiary).child(t("composer.library.empty")).into_any_element()
+            })
         } else {
             Some(
                 div()
@@ -167,10 +208,25 @@ impl Render for LibraryPicker {
                             .cursor_pointer()
                             .when(dim, |tile| tile.opacity(0.4))
                             .child(cover(&images, item.preview.as_deref()))
-                            .when(item.video, |tile| tile.child(div().absolute().top(px(4.)).left(px(4.)).child(icon("play", 12, p.on_image))))
+                            .when(item.video, |tile| {
+                                tile.child(div().absolute().top(px(4.)).left(px(4.)).child(icon("play", 12, p.on_image)))
+                            })
                             .when(number > 0, |tile| {
-                                tile.child(div().absolute().inset_0().rounded(px(8.)).border_2().border_color(p.accent))
-                                    .child(div().absolute().top(px(4.)).right(px(4.)).size(px(20.)).flex().items_center().justify_center().rounded_full().bg(p.accent).text_color(p.inverse).t_tag().child(number.to_string()))
+                                tile.child(div().absolute().inset_0().rounded(px(8.)).border_2().border_color(p.accent)).child(
+                                    div()
+                                        .absolute()
+                                        .top(px(4.))
+                                        .right(px(4.))
+                                        .size(px(20.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded_full()
+                                        .bg(p.accent)
+                                        .text_color(p.inverse)
+                                        .t_tag()
+                                        .child(number.to_string()),
+                                )
                             })
                             .on_click(cx.listener(move |_, _, _, cx| cx.emit(LibraryPicked(picked.clone()))))
                     }))
@@ -178,7 +234,9 @@ impl Render for LibraryPicker {
             )
         };
 
-        card(p).w(px(320.)).occlude()
+        card(p)
+            .w(px(320.))
+            .occlude()
             .when(self.upload, |panel| {
                 panel
                     .child(
@@ -193,13 +251,27 @@ impl Render for LibraryPicker {
                             .t_body()
                             .cursor_pointer()
                             .hover(|row| row.bg(p.surface_hover))
-                            .child(div().size(px(24.)).flex().items_center().justify_center().rounded(px(8.)).bg(p.surface_hover).child(icon("upload", 16, p.secondary)))
+                            .child(
+                                div().size(px(24.)).flex().items_center().justify_center().rounded(px(8.)).bg(p.surface_hover).child(icon(
+                                    "upload",
+                                    16,
+                                    p.secondary,
+                                )),
+                            )
                             .child(t("composer.library.upload"))
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(LibraryUpload))),
                     )
                     .child(separator(p))
             })
-            .child(div().px(px(8.)).pb(px(8.)).when(!self.upload, |label| label.pt(px(4.))).t_caption().text_color(p.tertiary).child(t("composer.mention.library")))
+            .child(
+                div()
+                    .px(px(8.))
+                    .pb(px(8.))
+                    .when(!self.upload, |label| label.pt(px(4.)))
+                    .t_caption()
+                    .text_color(p.tertiary)
+                    .child(t("composer.mention.library")),
+            )
             .children(grid)
     }
 }

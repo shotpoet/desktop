@@ -79,9 +79,20 @@ fn handle(mut stream: TcpStream, body: &[u8], cookie: &str, rejected: &AtomicUsi
         Some((from, to)) if from < total => {
             let to = to.map_or(total - 1, |to| to.min(total - 1));
 
-            (format!("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {from}-{to}/{total}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nContent-Type: video/mp4\r\nConnection: close\r\n\r\n", to - from + 1), from..to + 1)
+            (
+                format!(
+                    "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {from}-{to}/{total}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nContent-Type: video/mp4\r\nConnection: close\r\n\r\n",
+                    to - from + 1
+                ),
+                from..to + 1,
+            )
         }
-        _ => (format!("HTTP/1.1 200 OK\r\nContent-Length: {total}\r\nAccept-Ranges: bytes\r\nContent-Type: video/mp4\r\nConnection: close\r\n\r\n"), 0..total),
+        _ => (
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {total}\r\nAccept-Ranges: bytes\r\nContent-Type: video/mp4\r\nConnection: close\r\n\r\n"
+            ),
+            0..total,
+        ),
     };
 
     let _ = stream.write_all(header.0.as_bytes());

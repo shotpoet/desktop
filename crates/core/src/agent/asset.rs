@@ -15,7 +15,12 @@ pub enum MediaSource {
 
 impl Client {
     /// 带来源的创建请求：本机文件为 multipart（`fields` 之后是 `file`），资源库文件为 JSON（`fields` 加 `library`）
-    pub(crate) async fn send_source<T: serde::de::DeserializeOwned>(&self, path: &str, fields: &[(&str, &str)], source: Option<&MediaSource>) -> Result<T, Error> {
+    pub(crate) async fn send_source<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        fields: &[(&str, &str)],
+        source: Option<&MediaSource>,
+    ) -> Result<T, Error> {
         match source {
             Some(MediaSource::File { name, mime, bytes }) => {
                 let mut form = multipart::Form::new();
@@ -124,7 +129,12 @@ impl Client {
     /// 不经计划卡，按当前设置为资产生成一张资产图，成功后成为新版本并自动采用；`expected` 是界面上显示的积分，
     /// 重算不一致时为 409（`Error::Status`）；`session` 为空时由站点取最近的对话。返回写入生成块的对话
     pub async fn generate_asset(&self, asset: &str, session: Option<&str>, expected: i64) -> Result<String, Error> {
-        let result: SessionKey = self.post(&format!("/api/agent/assets/{asset}/generate"), &serde_json::json!({ "session": session.unwrap_or(""), "expected": expected })).await?;
+        let result: SessionKey = self
+            .post(
+                &format!("/api/agent/assets/{asset}/generate"),
+                &serde_json::json!({ "session": session.unwrap_or(""), "expected": expected }),
+            )
+            .await?;
 
         Ok(result.session)
     }
@@ -141,7 +151,9 @@ impl Client {
 
         let reply = self.exec(request).await?;
 
-        if reply.status.as_u16() == 409 && reply.json::<serde_json::Value>().ok().and_then(|body| body.get("started")?.as_bool()).unwrap_or(false) {
+        if reply.status.as_u16() == 409
+            && reply.json::<serde_json::Value>().ok().and_then(|body| body.get("started")?.as_bool()).unwrap_or(false)
+        {
             return Ok(AssetCancel::NeedsConfirmation);
         }
 
@@ -197,9 +209,19 @@ impl Client {
         for generation in generations.iter().filter(|generation| generation.kind == "image") {
             for output in &generation.outputs {
                 if let Some(url) = output.file.clone().or_else(|| output.image.clone()) {
-                    let name = if output.title.is_empty() { if generation.title.is_empty() { output.id.clone() } else { generation.title.clone() } } else { output.title.clone() };
+                    let name = if output.title.is_empty() {
+                        if generation.title.is_empty() { output.id.clone() } else { generation.title.clone() }
+                    } else {
+                        output.title.clone()
+                    };
 
-                    images.push(LibraryImage { id: output.id.clone(), url, preview: output.image.clone(), name, created_at: generation.created_at.clone() });
+                    images.push(LibraryImage {
+                        id: output.id.clone(),
+                        url,
+                        preview: output.image.clone(),
+                        name,
+                        created_at: generation.created_at.clone(),
+                    });
                 }
             }
         }
@@ -208,7 +230,13 @@ impl Client {
             if let Some(url) = upload.output.file.clone().or_else(|| upload.output.image.clone()) {
                 let name = if upload.output.title.is_empty() { upload.output.id.clone() } else { upload.output.title.clone() };
 
-                images.push(LibraryImage { id: upload.output.id.clone(), url, preview: upload.output.image.clone(), name, created_at: upload.created_at.clone() });
+                images.push(LibraryImage {
+                    id: upload.output.id.clone(),
+                    url,
+                    preview: upload.output.image.clone(),
+                    name,
+                    created_at: upload.created_at.clone(),
+                });
             }
         }
 

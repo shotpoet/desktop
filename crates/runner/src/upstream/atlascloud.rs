@@ -13,7 +13,7 @@ use url::Url;
 
 use super::{
     Capabilities, Channel, Ctx, Error, ImageRequest, ImageResult, Result, TaskResult, VideoRequest, VideoResult,
-    atlas_schema::{AtlasMedia, ATLAS_VIDEO_FIELDS},
+    atlas_schema::{ATLAS_VIDEO_FIELDS, AtlasMedia},
     failure::CODE_MODERATION_BLOCKED,
     http::{client, media_type},
     reason,
@@ -58,7 +58,8 @@ impl AtlasBilling {
     pub fn bills_video_seconds(billing: Option<&Self>) -> bool {
         let Some(billing) = billing else { return false };
 
-        billing.category == "video_token_postpaid" || billing.category == "composite" && billing.params.iter().any(|name| ATLAS_VIDEO_FIELDS.contains(&name.as_str()))
+        billing.category == "video_token_postpaid"
+            || billing.category == "composite" && billing.params.iter().any(|name| ATLAS_VIDEO_FIELDS.contains(&name.as_str()))
     }
 
     /// 从官网目录保存的模型资料中读取计费元信息，没有时为空
@@ -178,7 +179,9 @@ impl AtlasModel {
         match kind {
             "image" => self.kind == "Image" && !self.model.to_lowercase().contains("3d"),
             "video" => self.kind == "Video",
-            "dialogue" => self.kind == "Text" && (self.protocols.is_empty() || self.protocols.iter().any(|item| item == "openai.chat.completions")),
+            "dialogue" => {
+                self.kind == "Text" && (self.protocols.is_empty() || self.protocols.iter().any(|item| item == "openai.chat.completions"))
+            }
             _ => false,
         }
     }
@@ -421,7 +424,9 @@ impl Channel {
 
     /// 读取官方模型目录，五分钟内按接口地址缓存
     async fn atlas_models(&self) -> Result<Vec<AtlasModel>> {
-        if let Some((models, expires)) = CATALOG_CACHE.lock().unwrap().get(&self.base_url) && Instant::now() < *expires {
+        if let Some((models, expires)) = CATALOG_CACHE.lock().unwrap().get(&self.base_url)
+            && Instant::now() < *expires
+        {
             return Ok(models.clone());
         }
 
@@ -463,13 +468,24 @@ impl Channel {
             return Err(Error::Message(format!("上游 Atlas Cloud 模型 {} 不支持当前路由类型", channel.model)));
         };
 
-        let mut spec = ModelSpec { model: item.model.clone(), name: item.name.clone(), kind: channel.kind.clone(), price: item.price.clone(), ..Default::default() };
+        let mut spec = ModelSpec {
+            model: item.model.clone(),
+            name: item.name.clone(),
+            kind: channel.kind.clone(),
+            price: item.price.clone(),
+            ..Default::default()
+        };
 
         if channel.kind == "dialogue" {
             return Ok(spec);
         }
 
-        let address = Url::parse(&item.schema).ok().filter(|address| address.scheme() == "https" && address.host_str() == Some("static.atlascloud.ai") && address.username().is_empty() && address.password().is_none());
+        let address = Url::parse(&item.schema).ok().filter(|address| {
+            address.scheme() == "https"
+                && address.host_str() == Some("static.atlascloud.ai")
+                && address.username().is_empty()
+                && address.password().is_none()
+        });
         let Some(address) = address else { return Err(Error::msg("上游 Atlas Cloud 模型没有可用的官方输入规格")) };
 
         let body = Channel::default().send(client().request(Method::GET, address.as_str()), MAX_MODELS_RESPONSE).await?;
@@ -500,8 +516,16 @@ impl Channel {
 }
 
 /// 按官方目录保存的输入规格与计费元信息组装 Atlas Cloud 模型规格，并计算本站可用的参数范围
-pub fn new_model_spec(model: &str, name: &str, kind: &str, price: Option<Value>, input: InputSchema, billing: Option<AtlasBilling>) -> Result<ModelSpec> {
-    let mut spec = ModelSpec { model: model.to_owned(), name: name.to_owned(), kind: kind.to_owned(), price, input, billing, ..Default::default() };
+pub fn new_model_spec(
+    model: &str,
+    name: &str,
+    kind: &str,
+    price: Option<Value>,
+    input: InputSchema,
+    billing: Option<AtlasBilling>,
+) -> Result<ModelSpec> {
+    let mut spec =
+        ModelSpec { model: model.to_owned(), name: name.to_owned(), kind: kind.to_owned(), price, input, billing, ..Default::default() };
 
     spec.resolve_capabilities()?;
 
@@ -526,7 +550,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::upstream::testing::{Reply, Recorded, fast_waits, serve};
+    use crate::upstream::testing::{Recorded, Reply, fast_waits, serve};
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
 
@@ -540,7 +564,15 @@ mod tests {
     }
 
     fn channel(base: &str, kind: &str) -> Channel {
-        Channel { provider: "atlascloud".into(), kind: kind.into(), base_url: base.into(), api_key: "sk-test-key-12345678".into(), model: "m".into(), model_spec: Some(spec(kind)), ..Default::default() }
+        Channel {
+            provider: "atlascloud".into(),
+            kind: kind.into(),
+            base_url: base.into(),
+            api_key: "sk-test-key-12345678".into(),
+            model: "m".into(),
+            model_spec: Some(spec(kind)),
+            ..Default::default()
+        }
     }
 
     fn request() -> ImageRequest {
@@ -592,7 +624,10 @@ mod tests {
         let tasks = submitted.lock().unwrap();
 
         assert_eq!(tasks.len(), 1);
-        assert_eq!((tasks[0].id.as_str(), tasks[0].path.as_str(), tasks[0].kind.as_str()), ("p1/x", "/api/v1/model/prediction/p1%2Fx", "image"));
+        assert_eq!(
+            (tasks[0].id.as_str(), tasks[0].path.as_str(), tasks[0].kind.as_str()),
+            ("p1/x", "/api/v1/model/prediction/p1%2Fx", "image")
+        );
 
         let requests = mock.requests();
         let upload = &requests[0];
@@ -623,7 +658,13 @@ mod tests {
     async fn nsfw_output_is_moderation_blocked_and_failures_in_2xx_are_errors() {
         fast_waits();
 
-        let mock = serve(|_| Reply::json(200, json!({"data": {"id": "p3", "status": "completed", "outputs": ["https://x/y.png"], "has_nsfw_contents": [false, true]}}))).await;
+        let mock = serve(|_| {
+            Reply::json(
+                200,
+                json!({"data": {"id": "p3", "status": "completed", "outputs": ["https://x/y.png"], "has_nsfw_contents": [false, true]}}),
+            )
+        })
+        .await;
         let error = channel(&mock.base, "image").generate_image(&Ctx::default(), &request()).await;
 
         // 同步返回已完成的任务时直接下载文件，不看审核标记；轮询时才按审核标记判失败
@@ -654,7 +695,9 @@ mod tests {
             _ => match counter.fetch_add(1, Ordering::SeqCst) {
                 0 => Reply::json(503, json!({"error": {"message": "busy"}})),
                 1 => Reply::json(429, json!({"message": "slow down"})).with_header("Retry-After", "0"),
-                _ => Reply::json(200, json!({"data": {"status": "succeeded", "outputs": [format!("{}/out.png", outputs.lock().unwrap())]}})),
+                _ => {
+                    Reply::json(200, json!({"data": {"status": "succeeded", "outputs": [format!("{}/out.png", outputs.lock().unwrap())]}}))
+                }
             },
         })
         .await;
@@ -717,7 +760,10 @@ mod tests {
         *address.lock().unwrap() = mock.base.clone();
 
         let video = channel(&mock.base, "video");
-        let draft = video.generate_video(&Ctx::default(), &VideoRequest { image: request(), duration: 5, draft: true, ..Default::default() }).await.unwrap();
+        let draft = video
+            .generate_video(&Ctx::default(), &VideoRequest { image: request(), duration: 5, draft: true, ..Default::default() })
+            .await
+            .unwrap();
 
         assert_eq!((draft.data.as_slice(), draft.draft_id.as_str()), (b"video".as_slice(), "d9"));
 
@@ -740,7 +786,10 @@ mod tests {
         let mut bare = channel("http://127.0.0.1:9", "image");
         bare.model_spec = None;
 
-        assert_eq!(bare.generate_image(&Ctx::default(), &request()).await.unwrap_err().to_string(), "上游 Atlas Cloud 模型没有已保存的输入规格");
+        assert_eq!(
+            bare.generate_image(&Ctx::default(), &request()).await.unwrap_err().to_string(),
+            "上游 Atlas Cloud 模型没有已保存的输入规格"
+        );
     }
 
     #[tokio::test]
@@ -782,7 +831,9 @@ mod tests {
 
     #[test]
     fn billing_metadata_and_base_urls() {
-        let billing = AtlasBilling::from_document(br#"{"officialPricing":{"billingMetadata":{"billing_category":"composite","pricing_params":["videos","duration"]}}}"#);
+        let billing = AtlasBilling::from_document(
+            br#"{"officialPricing":{"billingMetadata":{"billing_category":"composite","pricing_params":["videos","duration"]}}}"#,
+        );
 
         assert!(AtlasBilling::bills_video_seconds(billing.as_ref()));
         assert!(AtlasBilling::from_document(b"{}").is_none());

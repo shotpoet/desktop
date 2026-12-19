@@ -112,51 +112,89 @@ pub fn event_text(text: &str) -> String {
         }
 
         let plain = |pattern: &'static str, key: &'static str| rule(pattern, move |_| t(key));
-        let with_count = |pattern: &'static str, key: &'static str| rule(pattern, move |found| t_with(key, &[("count", found[1].to_owned())]));
+        let with_count =
+            |pattern: &'static str, key: &'static str| rule(pattern, move |found| t_with(key, &[("count", found[1].to_owned())]));
 
         vec![
             plain(r"^The user confirmed the script$", "agent.events.confirmedScript"),
-            rule(r"(?s)^The user requested changes: (.+)$", |found| t_with("agent.events.requestedChangesReason", &[("reason", found[1].to_owned())])),
+            rule(r"(?s)^The user requested changes: (.+)$", |found| {
+                t_with("agent.events.requestedChangesReason", &[("reason", found[1].to_owned())])
+            }),
             plain(r"^The user requested changes$", "agent.events.requestedChanges"),
             plain(r"^The user stopped the agent$", "agent.events.stopped"),
             with_count(r"^The user ran plan \w+: (\d+) items$", "agent.events.ranPlan"),
-            rule(r"(?s)^The user declined plan \w+, reason: (.+)$", |found| t_with("agent.events.declinedPlanReason", &[("reason", found[1].to_owned())])),
+            rule(r"(?s)^The user declined plan \w+, reason: (.+)$", |found| {
+                t_with("agent.events.declinedPlanReason", &[("reason", found[1].to_owned())])
+            }),
             plain(r"^The user declined plan \w+$", "agent.events.declinedPlan"),
             with_count(r"^The user confirmed adoption: (\d+) items$", "agent.events.confirmedAdoption"),
             rule(r"^The user added episode (\d+)$", |found| t_with("agent.events.addedEpisode", &[("episode", episode_label(&found[1]))])),
-            rule(r"^The user deleted episode (\d+)$", |found| t_with("agent.events.deletedEpisode", &[("episode", episode_label(&found[1]))])),
-            rule(r"^The user reordered the shots of episode (\d+)$", |found| t_with("agent.events.reorderedShots", &[("episode", episode_label(&found[1]))])),
+            rule(r"^The user deleted episode (\d+)$", |found| {
+                t_with("agent.events.deletedEpisode", &[("episode", episode_label(&found[1]))])
+            }),
+            rule(r"^The user reordered the shots of episode (\d+)$", |found| {
+                t_with("agent.events.reorderedShots", &[("episode", episode_label(&found[1]))])
+            }),
             plain(r"^The user reordered the episodes$", "agent.events.reorderedEpisodes"),
             with_count(r"^The user generated (\d+) segment videos from the storyboard \(plan \w+\)$", "agent.events.generatedSegments"),
-            rule(r"(?s)^The user edited the script: (.+)$", |found| t_with("agent.events.editedScript", &[("sections", section_names(&found[1]))])),
+            rule(r"(?s)^The user edited the script: (.+)$", |found| {
+                t_with("agent.events.editedScript", &[("sections", section_names(&found[1]))])
+            }),
             plain(r"^The user edited the script$", "agent.events.editedScriptPlain"),
             rule(r"(?s)^The user added version (\d+) to the (character|scene|prop) \x22(.+)\x22$", |found| {
-                t_with("agent.events.addedVersion", &[("number", found[1].to_owned()), ("kind", kind_name(&found[2])), ("name", found[3].to_owned())])
+                t_with(
+                    "agent.events.addedVersion",
+                    &[("number", found[1].to_owned()), ("kind", kind_name(&found[2])), ("name", found[3].to_owned())],
+                )
             }),
             rule(r"(?s)^The user switched the (character|scene|prop) \x22(.+)\x22 to version (\d+)$", |found| {
-                t_with("agent.events.switchedVersion", &[("kind", kind_name(&found[1])), ("name", found[2].to_owned()), ("number", found[3].to_owned())])
+                t_with(
+                    "agent.events.switchedVersion",
+                    &[("kind", kind_name(&found[1])), ("name", found[2].to_owned()), ("number", found[3].to_owned())],
+                )
             }),
-            rule(r"(?s)^The user edited the (character|scene|prop) \x22(.+)\x22$", |found| t_with("agent.events.editedAsset", &[("kind", kind_name(&found[1])), ("name", found[2].to_owned())])),
-            rule(r"(?s)^The user deleted the (character|scene|prop) \x22(.+)\x22$", |found| t_with("agent.events.deletedAsset", &[("kind", kind_name(&found[1])), ("name", found[2].to_owned())])),
-            rule(r"(?s)^The user added the (character|scene|prop) \x22(.+)\x22$", |found| t_with("agent.events.addedAsset", &[("kind", kind_name(&found[1])), ("name", found[2].to_owned())])),
+            rule(r"(?s)^The user edited the (character|scene|prop) \x22(.+)\x22$", |found| {
+                t_with("agent.events.editedAsset", &[("kind", kind_name(&found[1])), ("name", found[2].to_owned())])
+            }),
+            rule(r"(?s)^The user deleted the (character|scene|prop) \x22(.+)\x22$", |found| {
+                t_with("agent.events.deletedAsset", &[("kind", kind_name(&found[1])), ("name", found[2].to_owned())])
+            }),
+            rule(r"(?s)^The user added the (character|scene|prop) \x22(.+)\x22$", |found| {
+                t_with("agent.events.addedAsset", &[("kind", kind_name(&found[1])), ("name", found[2].to_owned())])
+            }),
             rule(r"(?s)^The user generated an image for the (character|scene|prop) \x22(.+)\x22 from the assets \(plan \w+\)$", |found| {
                 t_with("agent.events.generatedAsset", &[("kind", kind_name(&found[1])), ("name", found[2].to_owned())])
             }),
             rule(r"^The user added Shot (\d+) (image|video) v(\d+)$", |found| {
-                t_with(if &found[2] == "video" { "agent.events.addedVideo" } else { "agent.events.addedImage" }, &[("shot", shot_label(&found[1])), ("number", found[3].to_owned())])
+                t_with(
+                    if &found[2] == "video" { "agent.events.addedVideo" } else { "agent.events.addedImage" },
+                    &[("shot", shot_label(&found[1])), ("number", found[3].to_owned())],
+                )
             }),
             rule(r"^The user adopted Shot (\d+) (image|video) v(\d+)$", |found| {
-                t_with(if &found[2] == "video" { "agent.events.adoptedVideo" } else { "agent.events.adoptedImage" }, &[("shot", shot_label(&found[1])), ("number", found[3].to_owned())])
+                t_with(
+                    if &found[2] == "video" { "agent.events.adoptedVideo" } else { "agent.events.adoptedImage" },
+                    &[("shot", shot_label(&found[1])), ("number", found[3].to_owned())],
+                )
             }),
-            rule(r"^The user restored shot (\d+) \(\w+\)$", |found| t_with("agent.events.restoredShot", &[("shot", shot_label(&found[1]))])),
+            rule(r"^The user restored shot (\d+) \(\w+\)$", |found| {
+                t_with("agent.events.restoredShot", &[("shot", shot_label(&found[1]))])
+            }),
             rule(r"^The user skipped shot (\d+) \(\w+\)$", |found| t_with("agent.events.skippedShot", &[("shot", shot_label(&found[1]))])),
             rule(r"^The user deleted shot (\d+) \(\w+\)$", |found| t_with("agent.events.deletedShot", &[("shot", shot_label(&found[1]))])),
-            rule(r"^The user retried (.+) in plan \w+(?: with model .+)?$", |found| t_with("agent.events.retried", &[("name", found[1].to_owned())])),
+            rule(r"^The user retried (.+) in plan \w+(?: with model .+)?$", |found| {
+                t_with("agent.events.retried", &[("name", found[1].to_owned())])
+            }),
             rule(r"^The user skipped (.+) in plan \w+$", |found| t_with("agent.events.skipped", &[("name", found[1].to_owned())])),
             rule(r"^The user cancelled (.+) in plan \w+$", |found| t_with("agent.events.cancelled", &[("name", found[1].to_owned())])),
-            rule(r"^Retried (.+?)(?: with .+)? \(attempt (\d+)\)$", |found| t_with("agent.events.autoRetried", &[("name", found[1].to_owned()), ("attempt", found[2].to_owned())])),
+            rule(r"^Retried (.+?)(?: with .+)? \(attempt (\d+)\)$", |found| {
+                t_with("agent.events.autoRetried", &[("name", found[1].to_owned()), ("attempt", found[2].to_owned())])
+            }),
             rule(r"^Plan \w+ finished: (\d+) succeeded, (\d+) failed, (\d+) skipped$", |found| {
-                t_with("agent.events.planFinished", &[("succeeded", found[1].to_owned()), ("failed", found[2].to_owned()), ("skipped", found[3].to_owned())])
+                t_with(
+                    "agent.events.planFinished",
+                    &[("succeeded", found[1].to_owned()), ("failed", found[2].to_owned()), ("skipped", found[3].to_owned())],
+                )
             }),
         ]
     });
@@ -211,10 +249,17 @@ pub fn script_preview(body: &str) -> ScriptPreview {
     let section_index = lines.iter().position(|line| line.starts_with("## "));
     let start = title_index.map_or(0, |index| index + 1);
     let end = section_index.unwrap_or(lines.len()).max(start);
-    let subtitle = lines[start..end].iter().map(|line| plain(line)).find(|line| !line.is_empty() && !line.starts_with('#')).unwrap_or_default();
+    let subtitle =
+        lines[start..end].iter().map(|line| plain(line)).find(|line| !line.is_empty() && !line.starts_with('#')).unwrap_or_default();
     let rest: &[&str] = section_index.map_or(&[][..], |index| &lines[index + 1..]);
     let stop = rest.iter().position(|line| line.starts_with("## ")).unwrap_or(rest.len());
-    let text = rest[..stop].iter().filter(|line| !line.starts_with('#')).map(|line| plain(line)).filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n");
+    let text = rest[..stop]
+        .iter()
+        .filter(|line| !line.starts_with('#'))
+        .map(|line| plain(line))
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
 
     ScriptPreview {
         title: title_index.map(|index| plain(lines[index].trim_start_matches('#').trim_start())).unwrap_or_default(),
@@ -336,7 +381,10 @@ pub fn fits_item(model: &Model, item: &PlanItem) -> bool {
 
     let ratios = capabilities.ratios_by_resolution.get(&item.resolution).map(Vec::as_slice).unwrap_or_default();
 
-    if !capabilities.resolutions.contains(&item.resolution) || !capabilities.ratios.contains(&item.ratio) || (!ratios.is_empty() && !ratios.contains(&item.ratio)) {
+    if !capabilities.resolutions.contains(&item.resolution)
+        || !capabilities.ratios.contains(&item.ratio)
+        || (!ratios.is_empty() && !ratios.contains(&item.ratio))
+    {
         return false;
     }
 
@@ -368,7 +416,24 @@ mod tests {
 
     #[test]
     fn operations_and_events() {
-        assert_eq!(operation_text("Created 2 shots, Updated 1 shot in EP01"), t_with("agent.operations.inEpisode", &[("changes", format!("{}{}{}", t_with("agent.operations.createdShots", &[("count", "2".into())]), t("agent.operations.separator"), t_with("agent.operations.updatedShots", &[("count", "1".into())]))), ("episode", "EP01".into())]));
+        assert_eq!(
+            operation_text("Created 2 shots, Updated 1 shot in EP01"),
+            t_with(
+                "agent.operations.inEpisode",
+                &[
+                    (
+                        "changes",
+                        format!(
+                            "{}{}{}",
+                            t_with("agent.operations.createdShots", &[("count", "2".into())]),
+                            t("agent.operations.separator"),
+                            t_with("agent.operations.updatedShots", &[("count", "1".into())])
+                        )
+                    ),
+                    ("episode", "EP01".into())
+                ]
+            )
+        );
         assert_eq!(operation_text("unknown thing"), "unknown thing");
         assert!(event_covered("The user ran plan ab: 3 items"));
         assert_eq!(event_text("custom"), "custom");
@@ -388,7 +453,9 @@ mod tests {
     fn models_fit_plan_items_by_capabilities() {
         let model = |value: serde_json::Value| -> Model { serde_json::from_value(value).unwrap() };
         let item = |value: serde_json::Value| -> PlanItem { serde_json::from_value(value).unwrap() };
-        let video = model(serde_json::json!({ "id": "v", "kind": "video", "capabilities": { "ratios": ["16:9"], "resolutions": ["1080p"], "durations": [5, 10], "maxReferences": 2, "sound": "off" } }));
+        let video = model(
+            serde_json::json!({ "id": "v", "kind": "video", "capabilities": { "ratios": ["16:9"], "resolutions": ["1080p"], "durations": [5, 10], "maxReferences": 2, "sound": "off" } }),
+        );
         let plan = item(serde_json::json!({ "kind": "video", "ratio": "16:9", "resolution": "1080p", "duration": 5, "refs": ["a"] }));
 
         assert!(fits_item(&video, &plan));
@@ -396,7 +463,10 @@ mod tests {
         // 比例、时长、参考图数量超出时承接不了
         assert!(!fits_item(&video, &item(serde_json::json!({ "kind": "video", "ratio": "9:16", "resolution": "1080p", "duration": 5 }))));
         assert!(!fits_item(&video, &item(serde_json::json!({ "kind": "video", "ratio": "16:9", "resolution": "1080p", "duration": 7 }))));
-        assert!(!fits_item(&video, &item(serde_json::json!({ "kind": "video", "ratio": "16:9", "resolution": "1080p", "duration": 5, "refs": ["a", "b", "c"] }))));
+        assert!(!fits_item(
+            &video,
+            &item(serde_json::json!({ "kind": "video", "ratio": "16:9", "resolution": "1080p", "duration": 5, "refs": ["a", "b", "c"] }))
+        ));
     }
 
     #[test]

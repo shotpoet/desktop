@@ -85,8 +85,16 @@ async fn reads_latest_release() {
 
 #[tokio::test]
 async fn failures() {
-    let limited = Mock::start(|_| Canned::json(403, json!({ "message": "API rate limit exceeded" })).header("x-ratelimit-remaining", "0").header("x-ratelimit-reset", "1766000000")).await;
-    assert!(matches!(Updater::with_api(limited.url(), "a/b").latest().await, Err(Error::RateLimited { reset: Some(1766000000), retry_after: None })));
+    let limited = Mock::start(|_| {
+        Canned::json(403, json!({ "message": "API rate limit exceeded" }))
+            .header("x-ratelimit-remaining", "0")
+            .header("x-ratelimit-reset", "1766000000")
+    })
+    .await;
+    assert!(matches!(
+        Updater::with_api(limited.url(), "a/b").latest().await,
+        Err(Error::RateLimited { reset: Some(1766000000), retry_after: None })
+    ));
 
     let too_many = Mock::start(|_| Canned::json(429, json!({})).header("retry-after", "30")).await;
     assert!(matches!(Updater::with_api(too_many.url(), "a/b").latest().await, Err(Error::RateLimited { retry_after: Some(30), .. })));
@@ -95,7 +103,9 @@ async fn failures() {
     assert!(matches!(Updater::with_api(missing.url(), "a/b").latest().await, Err(Error::NotFound)));
 
     let forbidden = Mock::start(|_| Canned::json(403, json!({ "message": "Forbidden" }))).await;
-    assert!(matches!(Updater::with_api(forbidden.url(), "a/b").latest().await, Err(Error::Status { status: 403, message }) if message == "Forbidden"));
+    assert!(
+        matches!(Updater::with_api(forbidden.url(), "a/b").latest().await, Err(Error::Status { status: 403, message }) if message == "Forbidden")
+    );
 
     let bad_tag = Mock::start(|_| Canned::ok(json!({ "tag_name": "nightly", "assets": null }))).await;
     assert!(matches!(Updater::with_api(bad_tag.url(), "a/b").latest().await, Err(Error::InvalidVersion(tag)) if tag == "nightly"));

@@ -1,14 +1,19 @@
 //! 剧本文档的富文本编辑器：块级排版、光标与选区、键盘与鼠标、输入法、剪贴板；
 //! 平时只读（仍可选中与复制），双击进入编辑，Esc、⌘↩、点击文档之外或失焦结束编辑
 
-use std::{cell::{Cell, RefCell}, ops::Range, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    ops::Range,
+    rc::Rc,
+    time::Duration,
+};
 
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::doc::{BOLD, Block, CODE, CellPos, ITALIC, Item, Kind, ListKind, Pos, STRIKE};
 use super::MEDIUM;
+use super::doc::{BOLD, Block, CODE, CellPos, ITALIC, Item, Kind, ListKind, Pos, STRIKE};
 use super::model::Model;
 use crate::theme::{Palette, ThemeExt};
 use crate::ui::icon;
@@ -37,7 +42,6 @@ pub fn bind_keys(cx: &mut App) {
 
     cx.bind_keys([KeyBinding::new("tab", Indent, Some("ScriptEditor")), KeyBinding::new("shift-tab", Outdent, Some("ScriptEditor"))]);
 }
-
 
 pub struct Editor {
     pub model: Model,
@@ -144,22 +148,24 @@ impl Editor {
         self.reveal.set(true);
         let id = self.blink;
 
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(Duration::from_millis(530)).await;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(530)).await;
 
-            let alive = this.update(cx, |this, cx| {
-                if this.blink != id {
-                    return false;
-                }
-                if this.editable {
-                    this.caret_on = !this.caret_on;
-                    cx.notify();
-                }
-                true
-            });
+                let alive = this.update(cx, |this, cx| {
+                    if this.blink != id {
+                        return false;
+                    }
+                    if this.editable {
+                        this.caret_on = !this.caret_on;
+                        cx.notify();
+                    }
+                    true
+                });
 
-            if !matches!(alive, Ok(true)) {
-                break;
+                if !matches!(alive, Ok(true)) {
+                    break;
+                }
             }
         })
         .detach();
@@ -214,8 +220,20 @@ impl Editor {
                 return Some(self.pos_in(index, layout, point));
             }
 
-            let dy = if point.y < bounds.top() { bounds.top() - point.y } else if point.y > bounds.bottom() { point.y - bounds.bottom() } else { px(0.) };
-            let dx = if point.x < bounds.left() { bounds.left() - point.x } else if point.x > bounds.right() { point.x - bounds.right() } else { px(0.) };
+            let dy = if point.y < bounds.top() {
+                bounds.top() - point.y
+            } else if point.y > bounds.bottom() {
+                point.y - bounds.bottom()
+            } else {
+                px(0.)
+            };
+            let dx = if point.x < bounds.left() {
+                bounds.left() - point.x
+            } else if point.x > bounds.right() {
+                point.x - bounds.right()
+            } else {
+                px(0.)
+            };
             let (dy, dx): (f32, f32) = (dy.into(), dx.into());
 
             if best.is_none_or(|(_, by, bx)| dy < by || (dy == by && dx < bx)) {
@@ -335,7 +353,9 @@ impl Editor {
         if let Kind::Cell(cell) = blocks[index].kind {
             let row = if down { cell.row + 1 } else { cell.row.wrapping_sub(1) };
 
-            if let Some(found) = blocks.iter().position(|b| matches!(b.kind, Kind::Cell(c) if c.table == cell.table && c.row == row && c.col == cell.col)) {
+            if let Some(found) =
+                blocks.iter().position(|b| matches!(b.kind, Kind::Cell(c) if c.table == cell.table && c.row == row && c.col == cell.col))
+            {
                 return Some(found);
             }
 
@@ -355,7 +375,14 @@ impl Editor {
 
         if let Kind::Cell(cell) = target.kind {
             // 从表格外进入：向下进第一行的第一格，向上进最后一行的第一格
-            let rows = blocks.iter().filter_map(|b| match b.kind { Kind::Cell(c) if c.table == cell.table => Some(c.row), _ => None }).max().unwrap_or(0);
+            let rows = blocks
+                .iter()
+                .filter_map(|b| match b.kind {
+                    Kind::Cell(c) if c.table == cell.table => Some(c.row),
+                    _ => None,
+                })
+                .max()
+                .unwrap_or(0);
             let row = if down { 0 } else { rows };
 
             return blocks.iter().position(|b| matches!(b.kind, Kind::Cell(c) if c.table == cell.table && c.row == row && c.col == 0));
@@ -369,7 +396,8 @@ impl Editor {
         let Some((point, line)) = self.caret_point(head) else { return };
         let probe = Point { x: point.x, y: if down { point.y + line * 1.5 } else { point.y - line * 0.5 } };
 
-        let inside = self.layouts.borrow().get(head.block).and_then(|l| l.as_ref().map(TextLayout::bounds)).is_some_and(|b| b.contains(&probe));
+        let inside =
+            self.layouts.borrow().get(head.block).and_then(|l| l.as_ref().map(TextLayout::bounds)).is_some_and(|b| b.contains(&probe));
 
         let target = if inside {
             let layouts = self.layouts.borrow();
@@ -449,7 +477,11 @@ impl Editor {
                     return true;
                 }
                 "z" => {
-                    if shift { self.model.redo() } else { self.model.undo() };
+                    if shift {
+                        self.model.redo()
+                    } else {
+                        self.model.undo()
+                    };
                     self.marked = None;
                     self.edited(cx);
                     return true;
@@ -483,7 +515,11 @@ impl Editor {
                 true
             }
             "enter" => {
-                if shift { self.model.shift_enter() } else { self.model.enter() }
+                if shift {
+                    self.model.shift_enter()
+                } else {
+                    self.model.enter()
+                }
                 self.edited(cx);
                 true
             }
@@ -507,7 +543,11 @@ impl Editor {
             "delete" => {
                 if self.model.collapsed() && (word || command) {
                     let head = self.model.head;
-                    let target = if command { Pos { block: head.block, off: self.model.doc.blocks[head.block].len() } } else { self.model.word_step(head, true) };
+                    let target = if command {
+                        Pos { block: head.block, off: self.model.doc.blocks[head.block].len() }
+                    } else {
+                        self.model.word_step(head, true)
+                    };
 
                     if target != head {
                         self.model.checkpoint(super::model::Step::Other);
@@ -596,7 +636,9 @@ impl Editor {
 
         match own {
             Some(markdown) if self.same_text(&markdown, &text) => self.model.insert_markdown(&markdown),
-            _ if looks_like_markdown(&text) && !matches!(self.model.doc.blocks[self.model.head.block].kind, Kind::Code(_)) => self.model.insert_markdown(&text),
+            _ if looks_like_markdown(&text) && !matches!(self.model.doc.blocks[self.model.head.block].kind, Kind::Code(_)) => {
+                self.model.insert_markdown(&text)
+            }
             _ => self.model.insert_plain(&text),
         }
 
@@ -663,7 +705,13 @@ impl Editor {
                 len: ch.c.len_utf8(),
                 font,
                 color: base.color.into(),
-                background_color: if selected { Some(accent) } else if ch.s.marks & CODE != 0 && !base.mono { Some(code_background) } else { None },
+                background_color: if selected {
+                    Some(accent)
+                } else if ch.s.marks & CODE != 0 && !base.mono {
+                    Some(code_background)
+                } else {
+                    None
+                },
                 underline: (ch.s.link != 0).then(|| UnderlineStyle { thickness: px(1.), color: Some(p.border_strong.into()), wavy: false }),
                 strikethrough: (ch.s.marks & STRIKE != 0).then(|| StrikethroughStyle { thickness: px(1.), color: Some(base.color.into()) }),
             };
@@ -680,7 +728,11 @@ impl Editor {
     }
 
     fn text_element(&self, index: usize, block: &Block, base: &TextStyleBase, window: &Window, p: &Palette) -> AnyElement {
-        let placeholder = self.model.doc.blocks.len() == 1 && block.is_empty() && matches!(block.kind, Kind::Paragraph) && block.item.is_none() && !block.quote;
+        let placeholder = self.model.doc.blocks.len() == 1
+            && block.is_empty()
+            && matches!(block.kind, Kind::Paragraph)
+            && block.item.is_none()
+            && !block.quote;
 
         let styled = if placeholder {
             let color = if self.editable { p.disabled } else { p.primary };
@@ -715,10 +767,22 @@ impl Editor {
             Kind::Heading(2) => TextStyleBase { size: 16., line: 24., weight: MEDIUM, color, mono: false },
             Kind::Heading(_) => TextStyleBase { size: 14., line: 20., weight: MEDIUM, color, mono: false },
             Kind::Code(_) => TextStyleBase { size: 13., line: 20., weight: FontWeight::NORMAL, color: p.primary, mono: true },
-            Kind::Cell(cell) => TextStyleBase { size: 14., line: 20., weight: if cell.header { MEDIUM } else { FontWeight::NORMAL }, color: p.primary, mono: false },
+            Kind::Cell(cell) => TextStyleBase {
+                size: 14.,
+                line: 20.,
+                weight: if cell.header { MEDIUM } else { FontWeight::NORMAL },
+                color: p.primary,
+                mono: false,
+            },
             _ => {
                 let done = matches!(block.item, Some(Item { kind: ListKind::Task(true), .. }));
-                TextStyleBase { size: 14., line: 20., weight: FontWeight::NORMAL, color: if done { p.tertiary } else { color }, mono: false }
+                TextStyleBase {
+                    size: 14.,
+                    line: 20.,
+                    weight: FontWeight::NORMAL,
+                    color: if done { p.tertiary } else { color },
+                    mono: false,
+                }
             }
         }
     }
@@ -753,8 +817,24 @@ impl Editor {
             let marker_row = base.line;
 
             let marker = match item.kind {
-                ListKind::Bullet if item.marker => div().absolute().left(px(-12.5)).top(px((marker_row - 5.) / 2.)).size(px(5.)).rounded_full().bg(p.tertiary).into_any_element(),
-                ListKind::Ordered if item.marker => div().absolute().left(px(-22.)).w(px(20.)).h(px(marker_row)).flex().justify_end().text_color(p.tertiary).child(format!("{number}.")).into_any_element(),
+                ListKind::Bullet if item.marker => div()
+                    .absolute()
+                    .left(px(-12.5))
+                    .top(px((marker_row - 5.) / 2.))
+                    .size(px(5.))
+                    .rounded_full()
+                    .bg(p.tertiary)
+                    .into_any_element(),
+                ListKind::Ordered if item.marker => div()
+                    .absolute()
+                    .left(px(-22.))
+                    .w(px(20.))
+                    .h(px(marker_row))
+                    .flex()
+                    .justify_end()
+                    .text_color(p.tertiary)
+                    .child(format!("{number}."))
+                    .into_any_element(),
                 ListKind::Task(done) if item.marker => div()
                     .id(("task", task_index))
                     .absolute()
@@ -775,12 +855,15 @@ impl Editor {
                             .when(done, |el| el.child(icon("check", 12, p.inverse))),
                     )
                     .when(editable, |el| {
-                        el.cursor_pointer().on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
-                            window.focus(&this.focus, cx);
-                            this.model.toggle_task(task_index);
-                            this.edited(cx);
-                            cx.stop_propagation();
-                        }))
+                        el.cursor_pointer().on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, window, cx| {
+                                window.focus(&this.focus, cx);
+                                this.model.toggle_task(task_index);
+                                this.edited(cx);
+                                cx.stop_propagation();
+                            }),
+                        )
                     })
                     .into_any_element(),
                 _ => div().into_any_element(),
@@ -791,7 +874,13 @@ impl Editor {
                 _ => 20. * (item.depth as f32 + 1.),
             };
 
-            content = div().relative().w_full().pl(px(indent)).child(div().absolute().left(px(indent)).top(px(0.)).size(px(0.)).child(marker)).child(content).into_any_element();
+            content = div()
+                .relative()
+                .w_full()
+                .pl(px(indent))
+                .child(div().absolute().left(px(indent)).top(px(0.)).size(px(0.)).child(marker))
+                .child(content)
+                .into_any_element();
         }
 
         if block.quote {
@@ -805,8 +894,24 @@ impl Editor {
     fn table_view(&self, range: Range<usize>, window: &Window, p: &Palette) -> AnyElement {
         let blocks = &self.model.doc.blocks;
         let Kind::Cell(first) = blocks[range.start].kind else { return div().into_any_element() };
-        let rows = range.clone().filter_map(|i| match blocks[i].kind { Kind::Cell(c) => Some(c.row), _ => None }).max().unwrap_or(0) + 1;
-        let columns = range.clone().filter_map(|i| match blocks[i].kind { Kind::Cell(c) => Some(c.col), _ => None }).max().unwrap_or(0) + 1;
+        let rows = range
+            .clone()
+            .filter_map(|i| match blocks[i].kind {
+                Kind::Cell(c) => Some(c.row),
+                _ => None,
+            })
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let columns = range
+            .clone()
+            .filter_map(|i| match blocks[i].kind {
+                Kind::Cell(c) => Some(c.col),
+                _ => None,
+            })
+            .max()
+            .unwrap_or(0)
+            + 1;
         let _ = first;
 
         // 列宽按各列最长内容的宽度（中文按两倍）比例分配
@@ -827,8 +932,18 @@ impl Editor {
             let mut line = div().w_full().h_flex().items_stretch();
 
             for col in 0..columns {
-                let found = range.clone().find(|i| matches!(blocks[*i].kind, Kind::Cell(CellPos { row: r, col: c, .. }) if r == row && c == col));
-                let mut cell = div().flex_basis(px(weights[col as usize] * 7. + 16.)).flex_grow(weights[col as usize]).flex_shrink(1.).min_w_0().px(px(8.)).py(px(6.)).border_r_1().border_b_1().border_color(p.border);
+                let found =
+                    range.clone().find(|i| matches!(blocks[*i].kind, Kind::Cell(CellPos { row: r, col: c, .. }) if r == row && c == col));
+                let mut cell = div()
+                    .flex_basis(px(weights[col as usize] * 7. + 16.))
+                    .flex_grow(weights[col as usize])
+                    .flex_shrink(1.)
+                    .min_w_0()
+                    .px(px(8.))
+                    .py(px(6.))
+                    .border_r_1()
+                    .border_b_1()
+                    .border_color(p.border);
 
                 if let Some(index) = found {
                     let block = &blocks[index];
@@ -836,7 +951,8 @@ impl Editor {
                     let base = self.block_style(block, p);
                     let text = self.text_element(index, block, &base, window, p);
 
-                    cell = cell.when(header, |el| el.bg(p.alpha1)).child(div().w_full().text_size(px(14.)).line_height(px(20.)).child(text));
+                    cell =
+                        cell.when(header, |el| el.bg(p.alpha1)).child(div().w_full().text_size(px(14.)).line_height(px(20.)).child(text));
                 }
 
                 line = line.child(cell);
@@ -858,7 +974,11 @@ struct TextStyleBase {
 }
 
 fn same_run(a: &TextRun, b: &TextRun) -> bool {
-    a.font == b.font && a.color == b.color && a.background_color == b.background_color && a.underline == b.underline && a.strikethrough == b.strikethrough
+    a.font == b.font
+        && a.color == b.color
+        && a.background_color == b.background_color
+        && a.underline == b.underline
+        && a.strikethrough == b.strikethrough
 }
 
 /// 有序列表的编号：同一层连续的项依次加一，离开列表后重新计数
@@ -1020,7 +1140,8 @@ impl Render for Editor {
                 } else if let (Some((a, line)), Some((b, _))) = (rect_of(first.block, first_byte), rect_of(last.block, last_byte)) {
                     let top = a.y.min(b.y);
                     let bottom = (a.y + line).max(b.y + line);
-                    let (left, right) = if first.block == last.block { (a.x.min(b.x), a.x.max(b.x)) } else { (bounds.left(), bounds.right()) };
+                    let (left, right) =
+                        if first.block == last.block { (a.x.min(b.x), a.x.max(b.x)) } else { (bounds.left(), bounds.right()) };
 
                     let next = Bounds::from_corners(point(left, top), point(right, bottom));
 
@@ -1093,7 +1214,13 @@ impl Editor {
 }
 
 impl EntityInputHandler for Editor {
-    fn text_for_range(&mut self, range: Range<usize>, adjusted: &mut Option<Range<usize>>, _: &mut Window, _: &mut Context<Self>) -> Option<String> {
+    fn text_for_range(
+        &mut self,
+        range: Range<usize>,
+        adjusted: &mut Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
         let flat: Vec<u16> = self.model.flat().encode_utf16().collect();
         let end = range.end.min(flat.len());
         let start = range.start.min(end);
@@ -1131,7 +1258,14 @@ impl EntityInputHandler for Editor {
         self.edited(cx);
     }
 
-    fn replace_and_mark_text_in_range(&mut self, range: Option<Range<usize>>, text: &str, selected: Option<Range<usize>>, _: &mut Window, cx: &mut Context<Self>) {
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        selected: Option<Range<usize>>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.editable {
             return;
         }
@@ -1155,7 +1289,13 @@ impl EntityInputHandler for Editor {
         self.edited(cx);
     }
 
-    fn bounds_for_range(&mut self, range: Range<usize>, _: Bounds<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<Bounds<Pixels>> {
+    fn bounds_for_range(
+        &mut self,
+        range: Range<usize>,
+        _: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
         let pos = self.model.from_utf16(range.start);
         let (point, line) = self.caret_point(pos)?;
 

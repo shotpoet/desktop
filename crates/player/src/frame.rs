@@ -79,7 +79,9 @@ impl Size {
 
                 (((f64::from(width) * scale).round() as u32).max(1), ((f64::from(height) * scale).round() as u32).max(1))
             }
-            Size::Height(target) => (((f64::from(width) * f64::from(target.max(1)) / f64::from(height)).round() as u32).max(1), target.max(1)),
+            Size::Height(target) => {
+                (((f64::from(width) * f64::from(target.max(1)) / f64::from(height)).round() as u32).max(1), target.max(1))
+            }
             Size::Exact(w, h) => (w.max(1), h.max(1)),
         }
     }

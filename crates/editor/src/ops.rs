@@ -35,7 +35,20 @@ pub fn new_key() -> String {
 
 /// 只有一条空主轨的时间线
 pub fn empty_timeline() -> Timeline {
-    Timeline { tracks: vec![Track { key: "main".into(), kind: TrackKind::Video, main: Some(true), muted: None, hidden: None, locked: None, subtitles: None, intro: None, outro: None, items: Vec::new() }] }
+    Timeline {
+        tracks: vec![Track {
+            key: "main".into(),
+            kind: TrackKind::Video,
+            main: Some(true),
+            muted: None,
+            hidden: None,
+            locked: None,
+            subtitles: None,
+            intro: None,
+            outro: None,
+            items: Vec::new(),
+        }],
+    }
 }
 
 pub fn main_track(timeline: &Timeline) -> Option<&Track> {
@@ -97,7 +110,16 @@ fn cut_keyframes(keyframes: &Option<Keyframes>, from: f64, to: f64) -> Option<Ke
     let keyframes = keyframes.as_ref()?;
     let cut: Keyframes = keyframes
         .iter()
-        .map(|(prop, frames)| (prop.clone(), frames.iter().filter(|frame| frame.t >= from && frame.t <= to).map(|frame| Keyframe { t: frame.t - from, ..*frame }).collect::<Vec<_>>()))
+        .map(|(prop, frames)| {
+            (
+                prop.clone(),
+                frames
+                    .iter()
+                    .filter(|frame| frame.t >= from && frame.t <= to)
+                    .map(|frame| Keyframe { t: frame.t - from, ..*frame })
+                    .collect::<Vec<_>>(),
+            )
+        })
         .filter(|(_, frames)| !frames.is_empty())
         .collect();
 
@@ -118,7 +140,8 @@ pub fn split_item<'a>(timeline: &Timeline, key: &str, time: f64, resolve: impl F
     let source = if item.has_source() { resolve(item) } else { None };
     let created = new_key();
     let mut first = Item { fade_out: Some(0.0), transition: None, keyframes: cut_keyframes(&item.keyframes, 0.0, local), ..item.clone() };
-    let mut second = Item { key: created.clone(), fade_in: Some(0.0), keyframes: cut_keyframes(&item.keyframes, local, place.length), ..item.clone() };
+    let mut second =
+        Item { key: created.clone(), fade_in: Some(0.0), keyframes: cut_keyframes(&item.keyframes, local, place.length), ..item.clone() };
 
     if item.has_source() && source.is_none_or(|source| source.kind != SourceKind::Image) {
         let cut = round3(source_span(item, source).0 + local * speed_of(item));
@@ -229,7 +252,12 @@ mod tests {
     }
 
     fn sources() -> HashMap<String, SourceInfo> {
-        ["a", "b", "c", "o"].iter().map(|key| (key.to_string(), SourceInfo { kind: SourceKind::Video, src: key.to_string(), duration: 10.0, width: 1920, height: 1080 })).collect()
+        ["a", "b", "c", "o"]
+            .iter()
+            .map(|key| {
+                (key.to_string(), SourceInfo { kind: SourceKind::Video, src: key.to_string(), duration: 10.0, width: 1920, height: 1080 })
+            })
+            .collect()
     }
 
     fn timeline() -> Timeline {
@@ -240,7 +268,21 @@ mod tests {
             video("b", 4.0),
             video("c", 4.0),
         ];
-        timeline.tracks.insert(0, Track { key: "t1".into(), kind: TrackKind::Video, main: None, muted: None, hidden: None, locked: None, subtitles: None, intro: None, outro: None, items: vec![Item { start: Some(5.0), ..video("o", 2.0) }] });
+        timeline.tracks.insert(
+            0,
+            Track {
+                key: "t1".into(),
+                kind: TrackKind::Video,
+                main: None,
+                muted: None,
+                hidden: None,
+                locked: None,
+                subtitles: None,
+                intro: None,
+                outro: None,
+                items: vec![Item { start: Some(5.0), ..video("o", 2.0) }],
+            },
+        );
 
         timeline
     }
@@ -279,7 +321,10 @@ mod tests {
         let sources = sources();
         let mut timeline = timeline();
 
-        timeline.tracks[1].items[1].keyframes = Some(Keyframes::from([("opacity".into(), vec![Keyframe { t: 0.0, v: 0.0, ease: None }, Keyframe { t: 3.0, v: 1.0, ease: Some(Ease::InOut) }])]));
+        timeline.tracks[1].items[1].keyframes = Some(Keyframes::from([(
+            "opacity".into(),
+            vec![Keyframe { t: 0.0, v: 0.0, ease: None }, Keyframe { t: 3.0, v: 1.0, ease: Some(Ease::InOut) }],
+        )]));
         timeline.tracks[1].items[0].transition = None;
 
         // 主轨 a 长 4、b 从 4 起：在 5 处分割 b，分割点在 b 内 1 秒

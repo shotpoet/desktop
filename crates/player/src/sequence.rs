@@ -2,7 +2,9 @@
 
 use std::collections::HashMap;
 
-use shotpoet_editor::{Item, Keyframes, SourceInfo, SourceKind, Timeline, TrackKind, Transform, key_value, layout_timeline, source_span, speed_of};
+use shotpoet_editor::{
+    Item, Keyframes, SourceInfo, SourceKind, Timeline, TrackKind, Transform, key_value, layout_timeline, source_span, speed_of,
+};
 
 use crate::{
     error::{Error, Result},
@@ -157,7 +159,16 @@ impl Sequence {
                 (start, (end - start).max(0.0) / speed)
             };
 
-            entries.push(Entry { visual: info.has_video, audible: info.has_audio && !info.is_image && !clip.muted, start: clip.start_on_timeline.max(0.0), length, src_in, speed, clip, info });
+            entries.push(Entry {
+                visual: info.has_video,
+                audible: info.has_audio && !info.is_image && !clip.muted,
+                start: clip.start_on_timeline.max(0.0),
+                length,
+                src_in,
+                speed,
+                clip,
+                info,
+            });
         }
 
         Ok(Sequence::finish(entries))

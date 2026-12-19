@@ -1,7 +1,7 @@
 //! 属性面板里的值与时间线数据之间的换算与限制：滑块的取值范围、写回片段时的取舍（取消设置、清空、取整）
 
 use crate::keyframes::KeyframeProp;
-use crate::model::{ColorAdjust, Crop, Item, MIN_LENGTH, Timeline, TextStyle, Transform};
+use crate::model::{ColorAdjust, Crop, Item, MIN_LENGTH, TextStyle, Timeline, Transform};
 use crate::text::style_of;
 
 /// 速度滑块的范围与步长，快捷档位
@@ -37,7 +37,11 @@ pub fn clamp_duration(value: f64) -> f64 {
 
 /// 画面里「恢复默认」：清掉变换、适配方式与不透明度，关键帧只保留音量
 pub fn reset_picture(item: &Item) -> Item {
-    let volume = item.keyframes.as_ref().and_then(|keyframes| keyframes.get("volume")).map(|frames| [("volume".to_owned(), frames.clone())].into_iter().collect());
+    let volume = item
+        .keyframes
+        .as_ref()
+        .and_then(|keyframes| keyframes.get("volume"))
+        .map(|frames| [("volume".to_owned(), frames.clone())].into_iter().collect());
 
     Item { transform: None, fit: None, opacity: None, keyframes: volume, ..item.clone() }
 }
@@ -50,7 +54,14 @@ pub fn reset_audio(item: &Item) -> Item {
         keyframes.remove(KeyframeProp::Volume.as_str());
     }
 
-    Item { volume: None, fade_in: None, fade_out: None, muted: None, keyframes: keyframes.filter(|keyframes| !keyframes.is_empty()), ..item.clone() }
+    Item {
+        volume: None,
+        fade_in: None,
+        fade_out: None,
+        muted: None,
+        keyframes: keyframes.filter(|keyframes| !keyframes.is_empty()),
+        ..item.clone()
+    }
 }
 
 /// 速度：取到 0.01，1 倍速不写入（快捷档位的 1 倍同样清掉）
@@ -99,7 +110,10 @@ pub fn set_crop(item: &Item, side: CropSide, percent: f64) -> Item {
         CropSide::Bottom => crop.bottom = amount,
     }
 
-    Item { crop: if [crop.left, crop.top, crop.right, crop.bottom].iter().any(|value| *value > 0.0) { Some(crop) } else { None }, ..item.clone() }
+    Item {
+        crop: if [crop.left, crop.top, crop.right, crop.bottom].iter().any(|value| *value > 0.0) { Some(crop) } else { None },
+        ..item.clone()
+    }
 }
 
 /// 翻转：水平、垂直各自开关
@@ -141,7 +155,8 @@ impl ColorField {
         }
     }
 
-    pub const ALL: [ColorField; 7] = [Self::Brightness, Self::Contrast, Self::Saturation, Self::Temperature, Self::Tint, Self::Highlights, Self::Shadows];
+    pub const ALL: [ColorField; 7] =
+        [Self::Brightness, Self::Contrast, Self::Saturation, Self::Temperature, Self::Tint, Self::Highlights, Self::Shadows];
 
     fn slot(self, color: &mut ColorAdjust) -> &mut Option<f64> {
         match self {
@@ -215,8 +230,8 @@ pub fn apply_to_all_subtitles(timeline: &Timeline, source: &Item) -> Timeline {
 mod tests {
     use super::*;
     use crate::keyframes::{KeyframeProp, set_keyframe};
-    use crate::subtitles::{Cue, with_subtitles};
     use crate::ops::empty_timeline;
+    use crate::subtitles::{Cue, with_subtitles};
 
     #[test]
     fn value_rules() {
@@ -252,7 +267,10 @@ mod tests {
         let item = set_keyframe(&set_keyframe(&item, KeyframeProp::Volume, 0.0, 0.5), KeyframeProp::X, 0.0, 0.1);
         let picture = reset_picture(&item);
 
-        assert_eq!((picture.fit.clone(), picture.opacity, picture.keyframes.as_ref().unwrap().len(), picture.volume), (None, None, 1, Some(2.0)));
+        assert_eq!(
+            (picture.fit.clone(), picture.opacity, picture.keyframes.as_ref().unwrap().len(), picture.volume),
+            (None, None, 1, Some(2.0))
+        );
 
         let audio = reset_audio(&item);
 
@@ -270,6 +288,13 @@ mod tests {
 
         let next = apply_to_all_subtitles(&timeline, &source);
 
-        assert_eq!((next.tracks[0].items[1].style.as_ref().unwrap().size, next.tracks[0].items[1].transform.unwrap().y, next.tracks[0].items[1].transform.unwrap().rotation), (0.1, 0.2, 0.0));
+        assert_eq!(
+            (
+                next.tracks[0].items[1].style.as_ref().unwrap().size,
+                next.tracks[0].items[1].transform.unwrap().y,
+                next.tracks[0].items[1].transform.unwrap().rotation
+            ),
+            (0.1, 0.2, 0.0)
+        );
     }
 }

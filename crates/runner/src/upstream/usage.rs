@@ -96,7 +96,9 @@ pub(crate) fn parse_usage(raw: &Value) -> Option<Usage> {
         input = count(raw, "promptTokenCount");
     }
 
-    if output.is_none() && let Some(candidates) = count(raw, "candidatesTokenCount") {
+    if output.is_none()
+        && let Some(candidates) = count(raw, "candidatesTokenCount")
+    {
         output = Some(candidates + google_reasoning.max(0));
     }
 
@@ -119,14 +121,20 @@ pub(crate) fn parse_usage(raw: &Value) -> Option<Usage> {
     let mut usage = Usage { input: input.unwrap_or(0), output: output.unwrap_or(0), ..Default::default() };
 
     usage.total = total.unwrap_or(usage.input + usage.output);
-    usage.cached = [0, nested(raw, "input_tokens_details", "cached_tokens"), nested(raw, "prompt_tokens_details", "cached_tokens"), google_cached]
-        .into_iter()
-        .max()
-        .unwrap();
-    usage.reasoning = [0, nested(raw, "output_tokens_details", "reasoning_tokens"), nested(raw, "completion_tokens_details", "reasoning_tokens"), google_reasoning]
-        .into_iter()
-        .max()
-        .unwrap();
+    usage.cached =
+        [0, nested(raw, "input_tokens_details", "cached_tokens"), nested(raw, "prompt_tokens_details", "cached_tokens"), google_cached]
+            .into_iter()
+            .max()
+            .unwrap();
+    usage.reasoning = [
+        0,
+        nested(raw, "output_tokens_details", "reasoning_tokens"),
+        nested(raw, "completion_tokens_details", "reasoning_tokens"),
+        google_reasoning,
+    ]
+    .into_iter()
+    .max()
+    .unwrap();
     usage.details = Some(raw.clone());
 
     Some(usage)
@@ -147,10 +155,15 @@ mod tests {
 
     #[test]
     fn parses_chat_and_google_usage() {
-        let chat = parse_usage(&json!({"prompt_tokens": 4, "completion_tokens": 6, "total_tokens": 11, "completion_tokens_details": {"reasoning_tokens": 2}})).unwrap();
+        let chat = parse_usage(
+            &json!({"prompt_tokens": 4, "completion_tokens": 6, "total_tokens": 11, "completion_tokens_details": {"reasoning_tokens": 2}}),
+        )
+        .unwrap();
         assert_eq!((chat.input, chat.output, chat.total, chat.reasoning), (4, 6, 11, 2));
 
-        let google = parse_usage(&json!({"promptTokenCount": 7, "candidatesTokenCount": 3, "thoughtsTokenCount": 2, "cachedContentTokenCount": 1})).unwrap();
+        let google =
+            parse_usage(&json!({"promptTokenCount": 7, "candidatesTokenCount": 3, "thoughtsTokenCount": 2, "cachedContentTokenCount": 1}))
+                .unwrap();
         assert_eq!((google.input, google.output, google.total, google.cached, google.reasoning), (7, 5, 12, 1, 2));
     }
 

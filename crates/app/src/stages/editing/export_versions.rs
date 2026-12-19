@@ -40,7 +40,11 @@ impl VersionMenu {
         let mut list: Vec<Export> = board
             .exports
             .iter()
-            .filter(|export| export.status == "done" && (export.edit.as_deref() == Some(edit) || (export.edit.is_none() && export.episode == episode)) && export.upload.as_deref().is_some_and(|upload| store.export_file(upload).is_some()))
+            .filter(|export| {
+                export.status == "done"
+                    && (export.edit.as_deref() == Some(edit) || (export.edit.is_none() && export.episode == episode))
+                    && export.upload.as_deref().is_some_and(|upload| store.export_file(upload).is_some())
+            })
             .cloned()
             .collect();
 
@@ -148,7 +152,19 @@ impl Render for VersionMenu {
             }));
 
         let row = |id: SharedString, selected: bool| {
-            div().id(id).h(px(36.)).mt(px(1.)).flex().items_center().gap(px(8.)).px(px(8.)).rounded(px(12.)).t_body().cursor_pointer().when(selected, |row| row.bg(p.surface_hover)).hover(|style| style.bg(p.surface_hover))
+            div()
+                .id(id)
+                .h(px(36.))
+                .mt(px(1.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(8.))
+                .rounded(px(12.))
+                .t_body()
+                .cursor_pointer()
+                .when(selected, |row| row.bg(p.surface_hover))
+                .hover(|style| style.bg(p.surface_hover))
         };
         let check = |selected: bool| icon("check", 16, if selected { p.accent } else { gpui_kit::transparent_black().into() });
 
@@ -241,20 +257,21 @@ impl Render for VersionMenu {
             let size = window.viewport_size();
             let entity = cx.entity();
 
-            deferred(
-                anchored().position(point(px(0.), px(0.))).snap_to_window().child(
-                    div().id("version-backdrop").w(size.width).h(size.height).on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                        entity.update(cx, |this, cx| {
-                            this.commit_rename(cx);
-                            this.open = false;
-                            cx.notify();
-                        })
-                    }),
-                ),
-            )
+            deferred(anchored().position(point(px(0.), px(0.))).snap_to_window().child(
+                div().id("version-backdrop").w(size.width).h(size.height).on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.commit_rename(cx);
+                        this.open = false;
+                        cx.notify();
+                    })
+                }),
+            ))
             .with_priority(15)
         });
-        let popover = self.open.then(|| deferred(anchored().anchor(Anchor::TopLeft).offset(point(px(0.), px(4.))).snap_to_window_with_margin(px(16.)).child(list)).with_priority(16));
+        let popover = self.open.then(|| {
+            deferred(anchored().anchor(Anchor::TopLeft).offset(point(px(0.), px(4.))).snap_to_window_with_margin(px(16.)).child(list))
+                .with_priority(16)
+        });
 
         div().relative().child(trigger).children(popup).children(popover)
     }

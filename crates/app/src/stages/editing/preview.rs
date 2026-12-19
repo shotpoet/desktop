@@ -74,7 +74,14 @@ struct Built {
 }
 
 /// 把时间线与各片段的本机文件做成播放器、叠加层与可点选的画面层；没有可播放的内容时报错
-fn build(timeline: &Timeline, files: &HashMap<String, PathBuf>, canvas: (u32, u32), volume: f32, muted: bool, placeholder: &str) -> Result<Built, String> {
+fn build(
+    timeline: &Timeline,
+    files: &HashMap<String, PathBuf>,
+    canvas: (u32, u32),
+    volume: f32,
+    muted: bool,
+    placeholder: &str,
+) -> Result<Built, String> {
     let mut infos: HashMap<String, SourceInfo> = HashMap::new();
     let mut media: HashMap<String, PathBuf> = HashMap::new();
 
@@ -89,7 +96,10 @@ fn build(timeline: &Timeline, files: &HashMap<String, PathBuf>, canvas: (u32, u3
             SourceKind::Audio
         };
 
-        infos.insert(item.key.clone(), SourceInfo { kind, src: path.to_string_lossy().into_owned(), duration: info.duration, width: info.width, height: info.height });
+        infos.insert(
+            item.key.clone(),
+            SourceInfo { kind, src: path.to_string_lossy().into_owned(), duration: info.duration, width: info.width, height: info.height },
+        );
         media.insert(item.key.clone(), path.clone());
     }
 
@@ -97,7 +107,8 @@ fn build(timeline: &Timeline, files: &HashMap<String, PathBuf>, canvas: (u32, u3
     let layout = layout_timeline(&prepared, |item| infos.get(&item.key));
     let sequence = Sequence::from_timeline(&prepared, |item| media.get(&item.key).map(Source::path)).map_err(|error| error.to_string())?;
     let (overlays, sizes) = overlays(&prepared, &layout, canvas, placeholder);
-    let player = Player::open_sequence(sequence, PlayerOptions { canvas: Some(canvas), volume, ..PlayerOptions::default() }).map_err(|error| error.to_string())?;
+    let player = Player::open_sequence(sequence, PlayerOptions { canvas: Some(canvas), volume, ..PlayerOptions::default() })
+        .map_err(|error| error.to_string())?;
 
     player.set_muted(muted);
 
@@ -275,7 +286,10 @@ impl PreviewView {
 
         self.base = timeline.clone();
 
-        if &self.timeline == timeline && (self.ratio - ratio).abs() < 1e-9 && (self.engine.is_some() || self.loading || self.timeline.tracks.is_empty()) {
+        if &self.timeline == timeline
+            && (self.ratio - ratio).abs() < 1e-9
+            && (self.engine.is_some() || self.loading || self.timeline.tracks.is_empty())
+        {
             return;
         }
 
@@ -300,7 +314,18 @@ impl PreviewView {
         self.selected = None;
         self.timeline = match &upload {
             Some(id) => Timeline {
-                tracks: vec![shotpoet_editor::Track { key: "version".into(), kind: TrackKind::Video, main: Some(true), muted: None, hidden: None, locked: None, subtitles: None, intro: None, outro: None, items: vec![Item { key: "version".into(), upload: Some(id.clone()), ..Default::default() }] }],
+                tracks: vec![shotpoet_editor::Track {
+                    key: "version".into(),
+                    kind: TrackKind::Video,
+                    main: Some(true),
+                    muted: None,
+                    hidden: None,
+                    locked: None,
+                    subtitles: None,
+                    intro: None,
+                    outro: None,
+                    items: vec![Item { key: "version".into(), upload: Some(id.clone()), ..Default::default() }],
+                }],
             },
             None => self.base.clone(),
         };
@@ -454,7 +479,10 @@ impl PreviewView {
 
             loop {
                 let step = this.update(cx, |this, _| {
-                    this.engine.as_ref().filter(|engine| engine.id == id).map(|engine| (engine.player.clone(), engine.overlays.clone(), engine.canvas))
+                    this.engine
+                        .as_ref()
+                        .filter(|engine| engine.id == id)
+                        .map(|engine| (engine.player.clone(), engine.overlays.clone(), engine.canvas))
                 });
                 let Ok(Some((player, overlays, canvas))) = step else { break };
                 let playing = player.is_playing();
@@ -557,7 +585,13 @@ impl PreviewView {
 
     fn active(&self) -> Vec<Visual> {
         let time = self.state.position.min((self.state.duration - 1e-3).max(0.0));
-        let mut list: Vec<Visual> = self.engine.as_ref().map(|engine| engine.visuals.iter().filter(|visual| time >= visual.start && time < visual.start + visual.length).cloned().collect()).unwrap_or_default();
+        let mut list: Vec<Visual> = self
+            .engine
+            .as_ref()
+            .map(|engine| {
+                engine.visuals.iter().filter(|visual| time >= visual.start && time < visual.start + visual.length).cloned().collect()
+            })
+            .unwrap_or_default();
 
         list.sort_by_key(|visual| visual.track);
 
@@ -572,9 +606,16 @@ impl PreviewView {
         let (width, height) = if visual.text {
             let canvas = self.engine.as_ref().map_or((box_w as u32, box_h as u32), |engine| engine.canvas);
 
-            (visual.width * box_w / f64::from(canvas.0.max(1)) * transform.scale, visual.height * box_h / f64::from(canvas.1.max(1)) * transform.scale)
+            (
+                visual.width * box_w / f64::from(canvas.0.max(1)) * transform.scale,
+                visual.height * box_h / f64::from(canvas.1.max(1)) * transform.scale,
+            )
         } else {
-            let fit = if visual.item.fit.as_deref() == Some("cover") { (box_w / visual.width).max(box_h / visual.height) } else { (box_w / visual.width).min(box_h / visual.height) };
+            let fit = if visual.item.fit.as_deref() == Some("cover") {
+                (box_w / visual.width).max(box_h / visual.height)
+            } else {
+                (box_w / visual.width).min(box_h / visual.height)
+            };
 
             (visual.width * fit * transform.scale, visual.height * fit * transform.scale)
         };
@@ -630,7 +671,18 @@ impl PreviewView {
 
         self.store.update(cx, |store, cx| store.pause_preview(cx));
 
-        self.drag = Some(Gesture { key, mode, tag: format!("gesture:{}", self.serial_gesture()), started: mode != Mode::Move, origin: position, center, base, start_distance: dx.hypot(dy).max(1.0), start_angle: dy.atan2(dx), start: visual.start });
+        self.drag = Some(Gesture {
+            key,
+            mode,
+            tag: format!("gesture:{}", self.serial_gesture()),
+            started: mode != Mode::Move,
+            origin: position,
+            center,
+            base,
+            start_distance: dx.hypot(dy).max(1.0),
+            start_angle: dy.atan2(dx),
+            start: visual.start,
+        });
     }
 
     fn serial_gesture(&self) -> u64 {
@@ -681,7 +733,8 @@ impl PreviewView {
                 values.push(("scale", round((gesture.base.scale * ratio).clamp(0.05, 10.0), 1000.0)));
             }
             Mode::Rotate => {
-                let mut angle = gesture.base.rotation + ((px_y - gesture.center.y).atan2(px_x - gesture.center.x) - gesture.start_angle).to_degrees();
+                let mut angle =
+                    gesture.base.rotation + ((px_y - gesture.center.y).atan2(px_x - gesture.center.x) - gesture.start_angle).to_degrees();
 
                 angle = ((angle + 180.0).rem_euclid(360.0)) - 180.0;
 
@@ -791,31 +844,39 @@ impl PreviewView {
         let view = cx.weak_entity();
         let (fit_w, fit_h) = self.fit_box();
         let short = short_edge(&self.resolution);
-        let (box_w, box_h) = if self.actual { if self.ratio >= 1.0 { (short * self.ratio as f32, short) } else { (short, short / self.ratio as f32) } } else { (fit_w, fit_h) };
+        let (box_w, box_h) = if self.actual {
+            if self.ratio >= 1.0 { (short * self.ratio as f32, short) } else { (short, short / self.ratio as f32) }
+        } else {
+            (fit_w, fit_h)
+        };
         let empty = self.state.duration <= 0.0 && !self.loading && self.engine.is_none();
         let playing = self.state.playing;
-        let selection = self.selected.clone().filter(|_| !playing).and_then(|key| self.active().into_iter().find(|visual| visual.item.key == key));
+        let selection =
+            self.selected.clone().filter(|_| !playing).and_then(|key| self.active().into_iter().find(|visual| visual.item.key == key));
         let placed = selection.as_ref().map(|visual| self.placed(visual, (f64::from(box_w), f64::from(box_h))));
         let last = self.last_area;
         let bounds_cell = self.frame_bounds.clone();
 
         // 画面框：黑底、圆角 12，帧图片铺满
-        let mut frame = div().id("preview-box").relative().flex_none().w(px(box_w)).h(px(box_h)).rounded(px(12.)).overflow_hidden().bg(rgb(0x000000));
+        let mut frame =
+            div().id("preview-box").relative().flex_none().w(px(box_w)).h(px(box_h)).rounded(px(12.)).overflow_hidden().bg(rgb(0x000000));
 
         if let Some(image) = self.image.clone() {
-            frame = frame.child(img(ImageSource::Render(image)).absolute().top_0().left_0().w(px(box_w)).h(px(box_h)).object_fit(ObjectFit::Fill));
+            frame = frame
+                .child(img(ImageSource::Render(image)).absolute().top_0().left_0().w(px(box_w)).h(px(box_h)).object_fit(ObjectFit::Fill));
         }
 
-        frame = frame
-            .child(canvas(move |bounds, _, _| bounds_cell.set(bounds), |_, _, _, _| {}).absolute().size_full())
-            .child(
-                div()
-                    .id("preview-hit")
-                    .absolute()
-                    .size_full()
-                    .when(placed.is_some(), |layer| layer.cursor(CursorStyle::OpenHand))
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, cx| this.press(event.position, event.click_count, cx))),
-            );
+        frame = frame.child(canvas(move |bounds, _, _| bounds_cell.set(bounds), |_, _, _, _| {}).absolute().size_full()).child(
+            div()
+                .id("preview-hit")
+                .absolute()
+                .size_full()
+                .when(placed.is_some(), |layer| layer.cursor(CursorStyle::OpenHand))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &MouseDownEvent, _, cx| this.press(event.position, event.click_count, cx)),
+                ),
+        );
 
         if self.guides.0 {
             frame = frame.child(div().absolute().top_0().bottom_0().left(px(box_w / 2.)).w(px(1.)).bg(p.accent));
@@ -826,7 +887,19 @@ impl PreviewView {
         }
 
         if empty {
-            frame = frame.child(div().absolute().size_full().flex().items_center().justify_center().px(px(24.)).text_center().t_body().text_color(p.secondary).child(t("agent.editing.empty")));
+            frame = frame.child(
+                div()
+                    .absolute()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .px(px(24.))
+                    .text_center()
+                    .t_body()
+                    .text_color(p.secondary)
+                    .child(t("agent.editing.empty")),
+            );
         }
 
         if let Some(place) = placed {
@@ -873,10 +946,13 @@ impl PreviewView {
                     .border_color(accent)
                     .border(px(1.5))
                     .cursor(if mode == Mode::Rotate { CursorStyle::OpenHand } else { CursorStyle::ResizeUpLeftDownRight })
-                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        this.begin(mode, event.position, cx);
-                    }))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.begin(mode, event.position, cx);
+                        }),
+                    )
             };
 
             for (index, id) in ["scale-0", "scale-1", "scale-2", "scale-3"].into_iter().enumerate() {
@@ -949,18 +1025,38 @@ impl PreviewView {
             .rounded_full()
             .bg(p.accent)
             .when(disabled, |button| button.opacity(0.48))
-            .when(!disabled, |button| button.cursor_pointer().hover(|style| style.opacity(0.9)).active(|style| style.opacity(0.8)).on_click(cx.listener(|this, _, _, cx| this.toggle(cx))))
+            .when(!disabled, |button| {
+                button
+                    .cursor_pointer()
+                    .hover(|style| style.opacity(0.9))
+                    .active(|style| style.opacity(0.8))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle(cx)))
+            })
             .tooltip({
                 let label = t(if playing { "detail.video.pause" } else { "detail.video.play" });
 
                 move |window, cx| gpui_kit::component::tooltip::Tooltip::new(label.clone()).build(window, cx)
             })
             .child(icon(if playing { "pause-square" } else { "play-square" }, 20, p.on_image));
-        let fit = control_button("preview-fit", "zoom-focus", t(if self.actual { "agent.workspace.fit" } else { "agent.workspace.actualSize" }), self.actual, p).on_click(cx.listener(|this, _, _, cx| {
+        let fit = control_button(
+            "preview-fit",
+            "zoom-focus",
+            t(if self.actual { "agent.workspace.fit" } else { "agent.workspace.actualSize" }),
+            self.actual,
+            p,
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
             this.actual = !this.actual;
             cx.notify();
         }));
-        let full = control_button("preview-full", if fullscreen { "fullscreen-exit" } else { "fullscreen" }, t(if fullscreen { "agent.workspace.exitFullscreen" } else { "agent.workspace.fullscreen" }), false, p).on_click(cx.listener(move |this, _, window, cx| {
+        let full = control_button(
+            "preview-full",
+            if fullscreen { "fullscreen-exit" } else { "fullscreen" },
+            t(if fullscreen { "agent.workspace.exitFullscreen" } else { "agent.workspace.fullscreen" }),
+            false,
+            p,
+        )
+        .on_click(cx.listener(move |this, _, window, cx| {
             this.fullscreen = !this.fullscreen;
             window.toggle_fullscreen();
             cx.notify();
@@ -1011,7 +1107,15 @@ impl Render for PreviewView {
 
             return div()
                 .size_full()
-                .child(deferred(anchored().position(point(px(0.), px(0.))).snap_to_window().child(div().w(size.width).h(size.height).bg(p.surface).p(px(24.)).child(content))).with_priority(10))
+                .child(
+                    deferred(
+                        anchored()
+                            .position(point(px(0.), px(0.)))
+                            .snap_to_window()
+                            .child(div().w(size.width).h(size.height).bg(p.surface).p(px(24.)).child(content)),
+                    )
+                    .with_priority(10),
+                )
                 .into_any_element();
         }
 

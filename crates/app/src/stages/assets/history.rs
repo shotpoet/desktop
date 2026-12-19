@@ -27,13 +27,27 @@ pub fn format_date(value: &str) -> String {
     match language() {
         Language::ZhCn | Language::ZhTw | Language::Ja => format!("{month}月{day}日 {hour:02}:{minute:02}"),
         Language::Es => format!("{day} {}, {hour:02}:{minute:02}", name(&MESES, month)),
-        Language::En => format!("{} {day}, {:02}:{minute:02} {}", name(&MONTHS, month), if hour % 12 == 0 { 12 } else { hour % 12 }, if hour < 12 { "AM" } else { "PM" }),
+        Language::En => format!(
+            "{} {day}, {:02}:{minute:02} {}",
+            name(&MONTHS, month),
+            if hour % 12 == 0 { 12 } else { hour % 12 },
+            if hour < 12 { "AM" } else { "PM" }
+        ),
     }
 }
 
 /// 版本的小缩略图：生成中与失败时为图标
 pub fn version_thumb(store: &AppStore, p: Palette, version: &Version, size: f32, rounded: f32) -> Div {
-    let frame = div().relative().size(px(size)).flex_none().overflow_hidden().rounded(px(rounded)).bg(p.surface_hover).flex().items_center().justify_center();
+    let frame = div()
+        .relative()
+        .size(px(size))
+        .flex_none()
+        .overflow_hidden()
+        .rounded(px(rounded))
+        .bg(p.surface_hover)
+        .flex()
+        .items_center()
+        .justify_center();
     let media = store.media(version);
 
     if version.status == "pending" {
@@ -44,9 +58,11 @@ pub fn version_thumb(store: &AppStore, p: Palette, version: &Version, size: f32,
         return frame.child(icon("info", 12, p.warning));
     }
 
-    let ready = (version.status == "ready" && !media.missing).then(|| media.image_key(320)).flatten().and_then(|key| match store.images.get(&key) {
-        Some(Thumb::Ready(image)) => Some(image),
-        _ => None,
+    let ready = (version.status == "ready" && !media.missing).then(|| media.image_key(320)).flatten().and_then(|key| {
+        match store.images.get(&key) {
+            Some(Thumb::Ready(image)) => Some(image),
+            _ => None,
+        }
     });
 
     match ready {
@@ -61,7 +77,8 @@ impl AssetsStage {
         let this = cx.entity();
         let source = self.store.read(cx);
         let Some(board) = source.board.as_ref() else { return div().into_any_element() };
-        let mut entries: Vec<(&Asset, &Version)> = board.assets.iter().flat_map(|asset| asset.versions.iter().map(move |version| (asset, version))).collect();
+        let mut entries: Vec<(&Asset, &Version)> =
+            board.assets.iter().flat_map(|asset| asset.versions.iter().map(move |version| (asset, version))).collect();
 
         entries.sort_by_key(|(_, version)| std::cmp::Reverse(parse_millis(&version.created_at).unwrap_or(0)));
 
@@ -74,7 +91,13 @@ impl AssetsStage {
 
                 menu_item(SharedString::from(format!("history-{}", version.key)), p)
                     .child(version_thumb(source, p, version, 24., 4.))
-                    .child(div().flex_1().min_w_0().truncate().child(t_with("agent.assets.historyLine", &[("name", asset.name.clone()), ("number", number.to_string())])))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(t_with("agent.assets.historyLine", &[("name", asset.name.clone()), ("number", number.to_string())])),
+                    )
                     .child(div().flex_none().t_caption().text_color(p.tertiary).child(format_date(&version.created_at)))
                     .on_click(move |_, window, cx| {
                         this.update(cx, |this, cx| {

@@ -13,9 +13,20 @@ pub fn install() {
 
     std::panic::set_hook(Box::new(move |info| {
         let location = info.location().map(|location| format!("{}:{}", location.file(), location.line())).unwrap_or_default();
-        let message = info.payload().downcast_ref::<&str>().map(|text| (*text).to_owned()).or_else(|| info.payload().downcast_ref::<String>().cloned()).unwrap_or_default();
+        let message = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|text| (*text).to_owned())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_default();
         let thread = std::thread::current();
-        let record = format!("[{}] v{} thread '{}' panicked at {location}: {message}\n{}\n\n", timestamp(SystemTime::now()), env!("CARGO_PKG_VERSION"), thread.name().unwrap_or("unnamed"), Backtrace::force_capture());
+        let record = format!(
+            "[{}] v{} thread '{}' panicked at {location}: {message}\n{}\n\n",
+            timestamp(SystemTime::now()),
+            env!("CARGO_PKG_VERSION"),
+            thread.name().unwrap_or("unnamed"),
+            Backtrace::force_capture()
+        );
 
         let dir = shotpoet_core::paths::log_dir();
         let _ = fs::create_dir_all(&dir);

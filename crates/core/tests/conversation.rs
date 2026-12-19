@@ -51,7 +51,10 @@ async fn messages_parse_every_card_kind() {
     assert_eq!(page.messages[0].raw()["text"], "你好");
 
     match &cards[0] {
-        MessageContent::Text(text) => assert_eq!((text.mentions[0].asset.as_deref(), text.skill.as_ref().unwrap().name.as_str(), text.checkpoint.as_deref()), (Some("a1"), "N", Some("c1"))),
+        MessageContent::Text(text) => assert_eq!(
+            (text.mentions[0].asset.as_deref(), text.skill.as_ref().unwrap().name.as_str(), text.checkpoint.as_deref()),
+            (Some("a1"), "N", Some("c1"))
+        ),
         other => panic!("{other:?}"),
     }
     assert!(matches!(&cards[1], MessageContent::Operation(operation) if operation.delta == Some(-3) && operation.targets.len() == 1));
@@ -65,7 +68,9 @@ async fn messages_parse_every_card_kind() {
     }
     assert!(matches!(&cards[3], MessageContent::Confirmation(card) if card.target == "run" && card.nodes == ["n1"]));
     match &cards[4] {
-        MessageContent::Plan(plan) => assert_eq!((plan.items[0].credits, plan.items[0].sound, plan.items[0].refs.len(), plan.total), (40, Some(true), 0, 40)),
+        MessageContent::Plan(plan) => {
+            assert_eq!((plan.items[0].credits, plan.items[0].sound, plan.items[0].refs.len(), plan.total), (40, Some(true), 0, 40))
+        }
         other => panic!("{other:?}"),
     }
     assert!(matches!(&cards[5], MessageContent::Results(results) if results.items[0].review.as_ref().unwrap().verdict == "pass"));
@@ -78,10 +83,19 @@ async fn messages_parse_every_card_kind() {
 
 #[tokio::test]
 async fn post_message_json_and_multipart() {
-    let mock = Mock::start(|_| Canned::json(201, json!({ "seq": 9, "role": "user", "kind": "text", "createdAt": "x", "content": { "text": "hi" } }))).await;
+    let mock = Mock::start(|_| {
+        Canned::json(201, json!({ "seq": 9, "role": "user", "kind": "text", "createdAt": "x", "content": { "text": "hi" } }))
+    })
+    .await;
     let client = mock.client();
 
-    let mut input = MessageInput { text: "hi".into(), mentions: vec![Mention { shot: Some("s1".into()), ..Default::default() }], skill: "sk".into(), replace: 4, ..Default::default() };
+    let mut input = MessageInput {
+        text: "hi".into(),
+        mentions: vec![Mention { shot: Some("s1".into()), ..Default::default() }],
+        skill: "sk".into(),
+        replace: 4,
+        ..Default::default()
+    };
     client.post_message("se1", &input, Vec::new()).await.unwrap();
 
     let request = mock.last();
@@ -94,7 +108,10 @@ async fn post_message_json_and_multipart() {
     input.answers = BTreeMap::from([("q".to_owned(), vec!["a".to_owned()])]);
     input.defaulted = vec!["q".into()];
 
-    let message = client.post_message("se1", &input, vec![Attachment { name: "a.png".into(), mime: "image/png".into(), data: vec![1, 2, 3] }]).await.unwrap();
+    let message = client
+        .post_message("se1", &input, vec![Attachment { name: "a.png".into(), mime: "image/png".into(), data: vec![1, 2, 3] }])
+        .await
+        .unwrap();
     assert_eq!(message.seq, 9);
 
     let request = mock.last();
@@ -123,7 +140,9 @@ async fn rate_limit_carries_retry_after() {
 #[tokio::test]
 async fn session_actions() {
     let mock = Mock::start(|request| match (request.method.as_str(), request.route()) {
-        ("PATCH", "/api/agent/sessions/se1") => Canned::ok(json!({ "key": "se1", "title": "新名字", "status": "idle", "step": "", "pending": false, "rewinds": 0, "updatedAt": "x" })),
+        ("PATCH", "/api/agent/sessions/se1") => Canned::ok(
+            json!({ "key": "se1", "title": "新名字", "status": "idle", "step": "", "pending": false, "rewinds": 0, "updatedAt": "x" }),
+        ),
         ("DELETE", _) => Canned::empty(204),
         ("POST", "/api/agent/sessions/se1/rewind") => Canned::ok(json!({
             "session": { "key": "se1", "title": "", "status": "idle", "step": "", "pending": false, "rewinds": 1, "updatedAt": "x" },
@@ -150,7 +169,9 @@ async fn plan_operations_and_conflict() {
     let mock = Mock::start(|request| match request.route() {
         "/api/agent/plans/plan1/run" => Canned::json(409, json!({ "error": "积分有变化", "plan": plan_card(55) })),
         "/api/agent/plans/plan1/decline" => Canned::json(500, json!({ "error": "boom" })),
-        "/api/agent/plans/plan1/items/i1/retry" if request.json()["check"] == true => Canned::ok(json!({ "credits": 40, "usable": 100, "limited": "member" })),
+        "/api/agent/plans/plan1/items/i1/retry" if request.json()["check"] == true => {
+            Canned::ok(json!({ "credits": 40, "usable": 100, "limited": "member" }))
+        }
         "/api/agent/plans/plan1/items/i1/retry" => Canned::ok(json!({ "plan": plan_card(40), "total": 40 })),
         _ => Canned::ok(json!({ "plan": plan_card(40) })),
     })
@@ -222,7 +243,9 @@ fn edit_json(revision: i64) -> Value {
 async fn edit_plans() {
     let mock = Mock::start(|request| match (request.method.as_str(), request.route()) {
         ("POST", "/api/agent/projects/p1/edits") => Canned::json(201, edit_json(1)),
-        ("PUT", "/api/agent/edits/e1") if request.json()["revision"] == 1 => Canned::json(409, json!({ "error": "已在别处保存", "edit": edit_json(5) })),
+        ("PUT", "/api/agent/edits/e1") if request.json()["revision"] == 1 => {
+            Canned::json(409, json!({ "error": "已在别处保存", "edit": edit_json(5) }))
+        }
         ("PUT", "/api/agent/edits/e1") => Canned::ok(edit_json(2)),
         ("PUT", _) => Canned::json(400, json!({ "message": "bad" })),
         ("PATCH", _) => Canned::ok(edit_json(3)),
@@ -263,7 +286,9 @@ async fn edit_plans() {
 async fn save_edit_other_failure() {
     let mock = Mock::start(|_| Canned::json(400, json!({ "message": "时间线无效" }))).await;
 
-    assert!(matches!(mock.client().save_edit("e1", &Timeline::default(), None).await, Err(SaveEditError::Api(Error::Status { status: 400, message })) if message == "时间线无效"));
+    assert!(
+        matches!(mock.client().save_edit("e1", &Timeline::default(), None).await, Err(SaveEditError::Api(Error::Status { status: 400, message })) if message == "时间线无效")
+    );
 }
 
 #[tokio::test]
@@ -281,7 +306,10 @@ async fn exports_and_transcription() {
     .await;
     let client = mock.client();
 
-    let record = client.upload_export("e1", vec![0; 16], &ExportUpload { timeline: Timeline::default(), resolution: "1080p".into(), fps: 30 }).await.unwrap();
+    let record = client
+        .upload_export("e1", vec![0; 16], &ExportUpload { timeline: Timeline::default(), resolution: "1080p".into(), fps: 30 })
+        .await
+        .unwrap();
     assert_eq!((record.upload.as_deref(), record.fps, record.number), (Some("u.mp4"), Some(30), 2));
     let request = mock.last();
     assert_eq!(request.field("resolution").as_deref(), Some("1080p"));
@@ -289,9 +317,26 @@ async fn exports_and_transcription() {
     assert_eq!(request.field("timeline").as_deref(), Some(r#"{"tracks":[]}"#));
     assert!(request.text().contains("filename=\"export.mp4\""));
 
-    client.record_local_export("e1", &LocalExportRecord { timeline: Timeline::default(), resolution: "720p".into(), fps: 29.97, width: 1280, height: 720, poster: vec![9], client_key: "ck".into() }).await.unwrap();
+    client
+        .record_local_export(
+            "e1",
+            &LocalExportRecord {
+                timeline: Timeline::default(),
+                resolution: "720p".into(),
+                fps: 29.97,
+                width: 1280,
+                height: 720,
+                poster: vec![9],
+                client_key: "ck".into(),
+            },
+        )
+        .await
+        .unwrap();
     let request = mock.last();
-    assert_eq!((request.field("local").as_deref(), request.field("clientKey").as_deref(), request.field("width").as_deref()), (Some("1"), Some("ck"), Some("1280")));
+    assert_eq!(
+        (request.field("local").as_deref(), request.field("clientKey").as_deref(), request.field("width").as_deref()),
+        (Some("1"), Some("ck"), Some("1280"))
+    );
     assert!(request.text().contains("name=\"poster\"; filename=\"poster.jpg\""));
     assert!(!request.has_field("file"));
 

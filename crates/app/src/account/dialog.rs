@@ -214,7 +214,11 @@ impl Render for AccountDialog {
             .shadow(p.dialog())
             .text_color(p.primary)
             .child(nav)
-            .child(div().relative().flex_1().min_w_0().h_full().child(div().size_full().child(content).with_animation(("tab-fade", self.tab as usize), Animation::new(std::time::Duration::from_millis(150)).with_easing(crate::ui::motion::ease_out), |element, t| element.opacity(t))))
+            .child(div().relative().flex_1().min_w_0().h_full().child(div().size_full().child(content).with_animation(
+                ("tab-fade", self.tab as usize),
+                Animation::new(std::time::Duration::from_millis(150)).with_easing(crate::ui::motion::ease_out),
+                |element, t| element.opacity(t),
+            )))
             .child(
                 div()
                     .id("account-close")

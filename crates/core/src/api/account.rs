@@ -6,10 +6,7 @@ use std::collections::HashMap;
 use reqwest::{Method, multipart};
 use serde::{Deserialize, Deserializer, Serialize, de::IgnoredAny};
 
-use super::{
-    Client, Error,
-    library::UploadFile,
-};
+use super::{Client, Error, library::UploadFile};
 use crate::agent::nullable;
 
 /// 接口里的空映射可能序列化为 `null`

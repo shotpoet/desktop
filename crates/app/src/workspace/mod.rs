@@ -7,11 +7,11 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::chat::{ChatEvent, ChatPanel, ProjectAction};
-use crate::stages::editing::export_center::{ExportCenter, ExportCenterEvent};
 use crate::i18n::t;
 use crate::pages::dialogs::{PreferencesDialog, SettingsDialog};
 use crate::pages::nav;
 use crate::pages::widgets::{overlay, ring};
+use crate::stages::editing::export_center::{ExportCenter, ExportCenterEvent};
 use crate::stages::{Stage, StageEvent, assets::AssetsStage, editing::EditingStage, script::ScriptStage, storyboard::StoryboardStage};
 use crate::store::AppStore;
 use crate::theme::{Palette, ThemeExt, Typography};
@@ -23,9 +23,9 @@ pub mod layout;
 pub mod overlays;
 
 use card::Fullscreen;
-use overlays::{ImageViewer, Overlays, ShareDialog, ShareTarget, ViewedImage};
 use chrome::{TITLE_BAR, stage_tabs, window_controls};
 use layout::{CHAT_MAX_WIDTH, CHAT_MIN_WIDTH, Layout, clamp_chat, spring};
+use overlays::{ImageViewer, Overlays, ShareDialog, ShareTarget, ViewedImage};
 
 /// 阶段卡片的宽度（剧本 640，其余 1080）、画布区域放不下时左右各留 48，上下留白按阶段，卡片至少宽 320、高 480
 const CARD_MARGIN_X: f32 = 48.;
@@ -329,7 +329,19 @@ impl WorkspaceView {
 
     /// 画布右下角的视图组：适应画布、缩放百分比（桌面版画面不缩放，固定 100%）与帮助
     fn view_controls(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let button = |id: &'static str, name: &str, label: String| div().id(id).size(px(28.)).flex().items_center().justify_center().rounded_full().cursor_pointer().hover(|item| item.bg(p.alpha1)).child(icon(name, 16, p.tertiary)).tooltip(crate::ui::tooltip::text(label));
+        let button = |id: &'static str, name: &str, label: String| {
+            div()
+                .id(id)
+                .size(px(28.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .cursor_pointer()
+                .hover(|item| item.bg(p.alpha1))
+                .child(icon(name, 16, p.tertiary))
+                .tooltip(crate::ui::tooltip::text(label))
+        };
 
         div()
             .absolute()
@@ -389,11 +401,18 @@ impl WorkspaceView {
                         let x = origin_x + column as f32 * step;
                         let y = origin_y + row as f32 * step;
 
-                        if x < f32::from(bounds.origin.x) || y < f32::from(bounds.origin.y) || x > f32::from(bounds.origin.x) + width || y > f32::from(bounds.origin.y) + height {
+                        if x < f32::from(bounds.origin.x)
+                            || y < f32::from(bounds.origin.y)
+                            || x > f32::from(bounds.origin.x) + width
+                            || y > f32::from(bounds.origin.y) + height
+                        {
                             continue;
                         }
 
-                        window.paint_quad(fill(Bounds::new(point(px(x - radius), px(y - radius)), size(px(radius * 2.), px(radius * 2.))), color).corner_radii(px(radius)));
+                        window.paint_quad(
+                            fill(Bounds::new(point(px(x - radius), px(y - radius)), size(px(radius * 2.), px(radius * 2.))), color)
+                                .corner_radii(px(radius)),
+                        );
                     }
                 }
             },
@@ -415,10 +434,16 @@ impl WorkspaceView {
         let content = if fullscreen {
             wrapper.top(px(0.)).left(px(0.)).child(div().size_full().child(self.card()))
         } else {
-            wrapper
-                .px(px(CARD_MARGIN_X))
-                .py(px(margin_y))
-                .child(div().w_full().max_w(px(stage.width())).min_w(px(CARD_MIN_WIDTH)).h_full().min_h(px(CARD_MIN_HEIGHT)).occlude().child(self.card()))
+            wrapper.px(px(CARD_MARGIN_X)).py(px(margin_y)).child(
+                div()
+                    .w_full()
+                    .max_w(px(stage.width()))
+                    .min_w(px(CARD_MIN_WIDTH))
+                    .h_full()
+                    .min_h(px(CARD_MIN_HEIGHT))
+                    .occlude()
+                    .child(self.card()),
+            )
         };
 
         let frame = self.frame.get().size;
@@ -441,11 +466,24 @@ impl WorkspaceView {
                     .w(px(from.2))
                     .h(px(from.3))
                     .child(div().size_full().occlude().child(self.card()))
-                    .with_animation(SharedString::from(format!("fullscreen-{seq}")), Animation::new(Duration::from_millis(FULLSCREEN_MS)).with_easing(spring), move |el, t| el.left(px(lerp(from.0, to.0, t))).top(px(lerp(from.1, to.1, t))).w(px(lerp(from.2, to.2, t))).h(px(lerp(from.3, to.3, t))))
+                    .with_animation(
+                        SharedString::from(format!("fullscreen-{seq}")),
+                        Animation::new(Duration::from_millis(FULLSCREEN_MS)).with_easing(spring),
+                        move |el, t| {
+                            el.left(px(lerp(from.0, to.0, t)))
+                                .top(px(lerp(from.1, to.1, t)))
+                                .w(px(lerp(from.2, to.2, t)))
+                                .h(px(lerp(from.3, to.3, t)))
+                        },
+                    )
                     .into_any_element()
             }
             (_, Some((seq, from))) if !fullscreen => content
-                .with_animation(SharedString::from(format!("pan-{seq}")), Animation::new(Duration::from_millis(PAN_MS)).with_easing(spring), move |el, delta| el.left(px(from.x * (1. - delta))).top(px(from.y * (1. - delta))))
+                .with_animation(
+                    SharedString::from(format!("pan-{seq}")),
+                    Animation::new(Duration::from_millis(PAN_MS)).with_easing(spring),
+                    move |el, delta| el.left(px(from.x * (1. - delta))).top(px(from.y * (1. - delta))),
+                )
                 .into_any_element(),
             _ if fullscreen => content.into_any_element(),
             _ => content.left(px(pan.x)).top(px(pan.y)).into_any_element(),
@@ -469,9 +507,7 @@ impl WorkspaceView {
                 this.pan_anim = None;
                 cx.notify();
             }))
-            .child(
-                canvas(move |bounds, _, _| measure.set(bounds), |_, _, _, _| ()).absolute().size_full(),
-            )
+            .child(canvas(move |bounds, _, _| measure.set(bounds), |_, _, _, _| ()).absolute().size_full())
             .child(
                 div()
                     .id("canvas-blank")
@@ -502,7 +538,14 @@ impl WorkspaceView {
 
     /// 项目读取失败：提示与回到项目列表的入口
     fn failed(&self, p: Palette) -> impl IntoElement {
-        div().flex_1().h_full().flex().items_center().justify_center().bg(p.background).child(div().t_lead().text_color(p.secondary).child(t("agent.workspace.loadFailed")))
+        div()
+            .flex_1()
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(p.background)
+            .child(div().t_lead().text_color(p.secondary).child(t("agent.workspace.loadFailed")))
     }
 }
 
@@ -534,7 +577,8 @@ impl Render for WorkspaceView {
             .detach();
         }
         let layout = Layout::get(cx);
-        let width = clamp_chat(self.live_width.unwrap_or(layout.chat_width)).min((f32::from(window.viewport_size().width) - 320.).max(CHAT_MIN_WIDTH));
+        let width = clamp_chat(self.live_width.unwrap_or(layout.chat_width))
+            .min((f32::from(window.viewport_size().width) - 320.).max(CHAT_MIN_WIDTH));
         let loading = {
             let store = self.store.read(cx);
             store.board.is_none() && store.project.is_some()
@@ -609,7 +653,17 @@ impl Render for WorkspaceView {
             .size_full()
             .bg(p.background)
             .text_color(p.primary)
-            .child(div().relative().w(px(width)).h_full().flex_none().bg(p.surface).shadow(ring(p)).child(div().size_full().child(self.chat.clone())).child(handle))
+            .child(
+                div()
+                    .relative()
+                    .w(px(width))
+                    .h_full()
+                    .flex_none()
+                    .bg(p.surface)
+                    .shadow(ring(p))
+                    .child(div().size_full().child(self.chat.clone()))
+                    .child(handle),
+            )
             .child(
                 div()
                     .v_flex()
@@ -621,7 +675,10 @@ impl Render for WorkspaceView {
             )
             .children(capture)
             // 资产详情窗从别的阶段打开时，资产阶段隐藏渲染，浮层照常显示
-            .when(self.stage != Stage::Assets && (self.store.read(cx).assets.open.is_some() || self.assets.read(cx).has_overlay()), |root| root.child(div().absolute().size(px(0.)).overflow_hidden().child(self.assets.clone())))
+            .when(
+                self.stage != Stage::Assets && (self.store.read(cx).assets.open.is_some() || self.assets.read(cx).has_overlay()),
+                |root| root.child(div().absolute().size(px(0.)).overflow_hidden().child(self.assets.clone())),
+            )
             .children(self.settings.clone().map(|view| div().child(view)))
             .children(self.preferences.clone().map(|view| div().child(view)))
             .children(self.export_center.clone().map(|view| div().child(view)))

@@ -37,7 +37,8 @@ impl Channel {
     pub async fn complete_draft(&self, ctx: &Ctx, draft_id: &str) -> Result<VideoResult> {
         let mut channel = self.clone().resolved();
 
-        let Some(complete) = channel.model_spec.as_ref().map(|spec| spec.draft_complete.clone()).filter(|complete| !complete.is_empty()) else {
+        let Some(complete) = channel.model_spec.as_ref().map(|spec| spec.draft_complete.clone()).filter(|complete| !complete.is_empty())
+        else {
             return Err(Error::msg("该通道不支持补全样片"));
         };
 

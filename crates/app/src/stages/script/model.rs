@@ -34,7 +34,15 @@ const MERGE_WINDOW: Duration = Duration::from_millis(1000);
 
 impl Model {
     pub fn new(doc: Doc) -> Self {
-        Self { doc, anchor: Pos::default(), head: Pos::default(), pending: None, undo: Vec::new(), redo: Vec::new(), last: (Step::Other, Instant::now()) }
+        Self {
+            doc,
+            anchor: Pos::default(),
+            head: Pos::default(),
+            pending: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            last: (Step::Other, Instant::now()),
+        }
     }
 
     pub fn load(&mut self, markdown: &str) {
@@ -346,14 +354,17 @@ impl Model {
         match &block.kind {
             Kind::Cell(cell) => {
                 // 移到下一行同一列
-                let target = self.doc.blocks.iter().position(|other| matches!(other.kind, Kind::Cell(c) if c.table == cell.table && c.row == cell.row + 1 && c.col == cell.col));
+                let target = self.doc.blocks.iter().position(
+                    |other| matches!(other.kind, Kind::Cell(c) if c.table == cell.table && c.row == cell.row + 1 && c.col == cell.col),
+                );
                 if let Some(index) = target {
                     self.set_caret(Pos { block: index, off: 0 });
                 }
             }
             Kind::Code(_) => {
                 let at_end = pos.off == block.len();
-                let ends_blank = block.text.ends_with(&[Ch { c: '\n', s: Style::default() }, Ch { c: '\n', s: Style::default() }][..]) || (block.len() == 1 && false);
+                let ends_blank = block.text.ends_with(&[Ch { c: '\n', s: Style::default() }, Ch { c: '\n', s: Style::default() }][..])
+                    || (block.len() == 1 && false);
 
                 if at_end && ends_blank {
                     // 连按三次回车离开代码块
@@ -709,7 +720,9 @@ impl Model {
                 Some(Rule::Quote)
             } else if prefix == "```" {
                 Some(Rule::Code)
-            } else if let Some(number) = prefix.strip_suffix('.').and_then(|digits| digits.parse::<u32>().ok()).filter(|_| prefix.len() <= 10) {
+            } else if let Some(number) =
+                prefix.strip_suffix('.').and_then(|digits| digits.parse::<u32>().ok()).filter(|_| prefix.len() <= 10)
+            {
                 Some(Rule::List(ListKind::Ordered, number))
             } else {
                 None
@@ -793,8 +806,10 @@ impl Model {
         }
 
         // 起始标记前是行首或空白；单字符的 `*`、`_` 不能是双字符标记的一半
-        let before_ok = open == 0 || text[open - 1].is_whitespace() || (!delim.contains(&text[open - 1]) && !text[open - 1].is_alphanumeric());
-        let single_clash = width == 1 && (delim[0] == '*' || delim[0] == '_') && (open > 0 && text[open - 1] == delim[0] || inner.contains(&delim[0]));
+        let before_ok =
+            open == 0 || text[open - 1].is_whitespace() || (!delim.contains(&text[open - 1]) && !text[open - 1].is_alphanumeric());
+        let single_clash =
+            width == 1 && (delim[0] == '*' || delim[0] == '_') && (open > 0 && text[open - 1] == delim[0] || inner.contains(&delim[0]));
 
         if !before_ok || single_clash {
             return false;
@@ -837,7 +852,10 @@ impl Model {
 
         let cell = self.doc.blocks[self.head.block].is_cell();
         let code = matches!(self.doc.blocks[self.head.block].kind, Kind::Code(_));
-        let inline = parsed.blocks.len() == 1 && parsed.blocks[0].kind == Kind::Paragraph && parsed.blocks[0].item.is_none() && !parsed.blocks[0].quote;
+        let inline = parsed.blocks.len() == 1
+            && parsed.blocks[0].kind == Kind::Paragraph
+            && parsed.blocks[0].item.is_none()
+            && !parsed.blocks[0].quote;
 
         if inline || cell || code {
             let text: Vec<Ch> = parsed.blocks.iter().flat_map(|block| block.text.iter().copied()).collect();
@@ -850,7 +868,9 @@ impl Model {
         }
 
         let pos = self.head;
-        let empty = self.doc.blocks[pos.block].is_empty() && matches!(self.doc.blocks[pos.block].kind, Kind::Paragraph) && self.doc.blocks[pos.block].item.is_none();
+        let empty = self.doc.blocks[pos.block].is_empty()
+            && matches!(self.doc.blocks[pos.block].kind, Kind::Paragraph)
+            && self.doc.blocks[pos.block].item.is_none();
         let mut at = pos.block;
 
         if empty {
@@ -933,7 +953,15 @@ impl Model {
 
     pub fn word_range(&self, pos: Pos) -> (Pos, Pos) {
         let block = &self.doc.blocks[pos.block];
-        let class = |c: char| if c.is_alphanumeric() || c == '_' { 1 } else if c.is_whitespace() { 2 } else { 3 };
+        let class = |c: char| {
+            if c.is_alphanumeric() || c == '_' {
+                1
+            } else if c.is_whitespace() {
+                2
+            } else {
+                3
+            }
+        };
 
         if block.is_empty() {
             return (pos, pos);
@@ -964,7 +992,15 @@ impl Model {
     /// 向左（`forward` 为假）或向右移动一个词
     pub fn word_step(&self, pos: Pos, forward: bool) -> Pos {
         let block = &self.doc.blocks[pos.block];
-        let class = |c: char| if c.is_alphanumeric() || c == '_' { 1 } else if c.is_whitespace() { 2 } else { 3 };
+        let class = |c: char| {
+            if c.is_alphanumeric() || c == '_' {
+                1
+            } else if c.is_whitespace() {
+                2
+            } else {
+                3
+            }
+        };
         let mut off = pos.off;
 
         if forward {

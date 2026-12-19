@@ -213,7 +213,10 @@ impl Client {
 
     /// 剧本的历史版本，新的在前
     pub async fn script_versions(&self, project: &str) -> Result<Vec<ScriptVersionSummary>, Error> {
-        Ok(self.get::<Option<Vec<ScriptVersionSummary>>>(&format!("/api/agent/projects/{project}/script/versions")).await?.unwrap_or_default())
+        Ok(self
+            .get::<Option<Vec<ScriptVersionSummary>>>(&format!("/api/agent/projects/{project}/script/versions"))
+            .await?
+            .unwrap_or_default())
     }
 
     pub async fn script_version(&self, project: &str, number: i64) -> Result<ScriptVersionDetail, Error> {
@@ -222,7 +225,8 @@ impl Client {
 
     /// 把历史版本恢复为新版本，返回新版本号；被覆盖的镜头有采用媒体或改写了用户改过的段落时为 409（`Error::Status`）
     pub async fn restore_script(&self, project: &str, number: i64) -> Result<i64, Error> {
-        let result: VersionNumber = self.call(reqwest::Method::POST, &format!("/api/agent/projects/{project}/script/versions/{number}/restore")).await?;
+        let result: VersionNumber =
+            self.call(reqwest::Method::POST, &format!("/api/agent/projects/{project}/script/versions/{number}/restore")).await?;
 
         Ok(result.version)
     }

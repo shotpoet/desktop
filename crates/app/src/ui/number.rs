@@ -46,7 +46,11 @@ pub fn decimal_in(language: Language, value: f64, digits: usize) -> String {
     let (whole, fraction) = text.split_once('.').unwrap_or((&text, ""));
     let sign = if value < 0. { "-" } else { "" };
 
-    if fraction.is_empty() { format!("{sign}{}", group_in(language, whole)) } else { format!("{sign}{}{point}{fraction}", group_in(language, whole)) }
+    if fraction.is_empty() {
+        format!("{sign}{}", group_in(language, whole))
+    } else {
+        format!("{sign}{}{point}{fraction}", group_in(language, whole))
+    }
 }
 
 /// 美元金额，写法同 `Intl.NumberFormat` 的货币格式：英文与日文为 `$1.37`，中文为 `US$1.37`，西班牙语为 `1,37 US$`

@@ -7,12 +7,12 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use shotpoet_core::api::library::ShareLink;
 
-use crate::images::Thumb;
 use crate::i18n::t;
+use crate::images::Thumb;
 use crate::pages::widgets::overlay;
-use crate::ui::dialog::modal;
 use crate::store::AppStore;
 use crate::theme::{Palette, ThemeExt, Typography};
+use crate::ui::dialog::modal;
 use crate::ui::icon;
 
 /// 分享的对象：`asset` 为自己的生成结果或上传文件，由用户在弹窗里创建公开链接；否则直接分享 `url`
@@ -93,8 +93,12 @@ fn platform_href(platform: &str, link: &str, title: &str, image: Option<&str>) -
         "X" => format!("https://x.com/intent/post?url={u}&text={text}"),
         "Facebook" => format!("https://www.facebook.com/sharer/sharer.php?u={u}"),
         "Reddit" => format!("https://www.reddit.com/submit?url={u}&title={text}"),
-        "Pinterest" => image.map(|image| format!("https://www.pinterest.com/pin/create/button/?url={u}&media={}&description={text}", encode(image))).unwrap_or_default(),
-        "WhatsApp" => format!("https://wa.me/?text={}", encode(&if title.is_empty() { tagged.clone() } else { format!("{title} {tagged}") })),
+        "Pinterest" => image
+            .map(|image| format!("https://www.pinterest.com/pin/create/button/?url={u}&media={}&description={text}", encode(image)))
+            .unwrap_or_default(),
+        "WhatsApp" => {
+            format!("https://wa.me/?text={}", encode(&if title.is_empty() { tagged.clone() } else { format!("{title} {tagged}") }))
+        }
         _ => format!("https://t.me/share/url?url={u}&text={text}"),
     }
 }
@@ -242,7 +246,9 @@ impl Render for ShareDialog {
                 .rounded(px(16.))
                 .bg(p.background)
                 .children(image.map(|image| img(ImageSource::Image(image)).size_full().object_fit(ObjectFit::Contain)))
-                .when(self.target.video.is_some(), |frame| frame.child(div().absolute().top(px(12.)).left(px(12.)).child(icon("play-circle", 20, p.on_image))))
+                .when(self.target.video.is_some(), |frame| {
+                    frame.child(div().absolute().top(px(12.)).left(px(12.)).child(icon("play-circle", 20, p.on_image)))
+                })
         });
 
         let titles = (has_media || asset).then(|| {
@@ -250,7 +256,9 @@ impl Render for ShareDialog {
                 .mt(px(if has_media { 16. } else { 24. }))
                 .v_flex()
                 .child(div().truncate().t_body_strong().child(self.target.title.clone()))
-                .children(self.target.model.clone().map(|model| div().mt(px(2.)).truncate().t_caption().text_color(p.tertiary).child(model)))
+                .children(
+                    self.target.model.clone().map(|model| div().mt(px(2.)).truncate().t_caption().text_color(p.tertiary).child(model)),
+                )
         });
 
         let header = asset.then(|| {
@@ -272,7 +280,17 @@ impl Render for ShareDialog {
             });
 
             div()
-                .child(div().mt(px(24.)).h(px(20.)).h_flex().items_center().gap(px(8.)).child(icon("globe", 16, p.secondary)).child(div().flex_1().min_w_0().truncate().t_body_strong().child(t("share.publicLink"))).children(revoke))
+                .child(
+                    div()
+                        .mt(px(24.))
+                        .h(px(20.))
+                        .h_flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(icon("globe", 16, p.secondary))
+                        .child(div().flex_1().min_w_0().truncate().t_body_strong().child(t("share.publicLink")))
+                        .children(revoke),
+                )
                 .child(div().mt(px(4.)).t_caption().text_color(p.tertiary).child(t("share.publicHint")))
         });
 
@@ -293,7 +311,15 @@ impl Render for ShareDialog {
                 .child(t(if self.busy { "share.creating" } else { "share.create" }))
                 .on_click(cx.listener(|this, _, _, cx| this.create(cx)))
                 .into_any_element(),
-            (Link::Failed, true) => div().mt(px(16.)).h(px(48.)).flex().items_center().t_body().text_color(p.tertiary).child(t("share.loadFailed")).into_any_element(),
+            (Link::Failed, true) => div()
+                .mt(px(16.))
+                .h(px(48.))
+                .flex()
+                .items_center()
+                .t_body()
+                .text_color(p.tertiary)
+                .child(t("share.loadFailed"))
+                .into_any_element(),
             _ => {
                 let copy_url = url.clone();
                 let ready = !url.is_empty();
@@ -342,7 +368,8 @@ impl Render for ShareDialog {
             site.to_string()
         });
         let platforms = div().mt(px(24.)).h_flex().justify_between().gap(px(8.)).children(PLATFORMS.iter().map(|platform| {
-            let href = if url.is_empty() { String::new() } else { platform_href(platform.name, &url, &self.target.title, image_url.as_deref()) };
+            let href =
+                if url.is_empty() { String::new() } else { platform_href(platform.name, &url, &self.target.title, image_url.as_deref()) };
             let enabled = !href.is_empty();
 
             div()
@@ -482,7 +509,9 @@ impl Render for ImageViewer {
         let (max_w, max_h) = (f32::from(viewport.width) - gap_x * 2., f32::from(viewport.height) - 64.);
 
         let picture = match images.get(&current.src) {
-            Some(Thumb::Ready(image)) => img(ImageSource::Image(image)).max_w(px(max_w)).max_h(px(max_h)).object_fit(ObjectFit::Contain).into_any_element(),
+            Some(Thumb::Ready(image)) => {
+                img(ImageSource::Image(image)).max_w(px(max_w)).max_h(px(max_h)).object_fit(ObjectFit::Contain).into_any_element()
+            }
             _ => div().size(px(120.)).into_any_element(),
         };
         let edit = current.on_edit.clone();
@@ -561,7 +590,7 @@ impl Render for ImageViewer {
             );
 
         let (previous, next) = (self.index > 0, self.index + 1 < self.images.len());
-        
+
         overlay(
             window,
             div()
@@ -585,7 +614,9 @@ impl Render for ImageViewer {
                 .occlude()
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
                 .child(frame)
-                .when(gallery, |root| root.child(self.arrow("viewer-prev", true, previous, p, cx)).child(self.arrow("viewer-next", false, next, p, cx))),
+                .when(gallery, |root| {
+                    root.child(self.arrow("viewer-prev", true, previous, p, cx)).child(self.arrow("viewer-next", false, next, p, cx))
+                }),
         )
         .into_any_element()
     }

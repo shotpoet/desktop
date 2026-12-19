@@ -62,7 +62,14 @@ impl Preview {
         let mut episodes: Vec<Episode> = detail
             .episodes
             .iter()
-            .map(|item| Episode { key: item.key.clone(), number: item.number, title: item.title.clone(), synopsis: item.synopsis.clone(), screenplay: item.screenplay.clone(), ..Default::default() })
+            .map(|item| Episode {
+                key: item.key.clone(),
+                number: item.number,
+                title: item.title.clone(),
+                synopsis: item.synopsis.clone(),
+                screenplay: item.screenplay.clone(),
+                ..Default::default()
+            })
             .collect();
         let mut shots = Vec::new();
 
@@ -79,7 +86,16 @@ impl Preview {
             };
 
             for shot in list {
-                shots.push(Shot { key: shot.key, episode: key.clone(), number: shot.number, name: shot.name, seconds: shot.seconds, prompt: shot.prompt, assets: shot.assets, ..Default::default() });
+                shots.push(Shot {
+                    key: shot.key,
+                    episode: key.clone(),
+                    number: shot.number,
+                    name: shot.name,
+                    seconds: shot.seconds,
+                    prompt: shot.prompt,
+                    assets: shot.assets,
+                    ..Default::default()
+                });
             }
         }
 
@@ -147,7 +163,22 @@ impl ScriptStage {
         let story = make("agent.script.storyPlaceholder", cx);
         let worldview = make("agent.script.worldviewPlaceholder", cx);
 
-        Self { store, story, worldview, tab: Tab::Story, scroll, preview: None, history: History::Closed, restoring: false, saving: None, notice: None, keep, focus: cx.focus_handle(), project: None, asking: None }
+        Self {
+            store,
+            story,
+            worldview,
+            tab: Tab::Story,
+            scroll,
+            preview: None,
+            history: History::Closed,
+            restoring: false,
+            saving: None,
+            notice: None,
+            keep,
+            focus: cx.focus_handle(),
+            project: None,
+            asking: None,
+        }
     }
 
     fn editor(&self, tab: Tab) -> Option<&Entity<Editor>> {
@@ -244,7 +275,8 @@ impl ScriptStage {
     }
 
     fn ask(&mut self, text: String, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let quote: String = if text.chars().count() > MAX_QUOTE { format!("{}…", text.chars().take(MAX_QUOTE).collect::<String>()) } else { text };
+        let quote: String =
+            if text.chars().count() > MAX_QUOTE { format!("{}…", text.chars().take(MAX_QUOTE).collect::<String>()) } else { text };
         let input = cx.new(|cx| TextareaState::new(window, cx).placeholder(t("agent.workspace.askPlaceholder")));
         let seed = format!("{} ", t_with("agent.workspace.quote", &[("text", quote)]));
 
@@ -369,7 +401,9 @@ impl ScriptStage {
     fn download(&mut self, cx: &mut Context<Self>) {
         let Some(board) = self.store.read(cx).board.clone() else { return };
         let name = export::file_name(&board.project.name);
-        let directory = directories::UserDirs::new().and_then(|dirs| dirs.download_dir().map(std::path::Path::to_path_buf)).unwrap_or_else(|| std::path::PathBuf::from("."));
+        let directory = directories::UserDirs::new()
+            .and_then(|dirs| dirs.download_dir().map(std::path::Path::to_path_buf))
+            .unwrap_or_else(|| std::path::PathBuf::from("."));
         let picked = cx.prompt_for_new_path(&directory, Some(&name));
         let markdown = export::markdown(&board);
 
@@ -422,10 +456,13 @@ impl ScriptStage {
                             .items_center()
                             .justify_center()
                             .rounded_full()
-                            .t_body().font_weight(MEDIUM)
+                            .t_body()
+                            .font_weight(MEDIUM)
                             .bg(if restoring { p.disabled } else { p.accent })
                             .text_color(p.inverse)
-                            .when(!restoring, |el| el.cursor_pointer().hover(|s| s.opacity(0.92)).on_click(cx.listener(|this, _, _, cx| this.restore(cx))))
+                            .when(!restoring, |el| {
+                                el.cursor_pointer().hover(|s| s.opacity(0.92)).on_click(cx.listener(|this, _, _, cx| this.restore(cx)))
+                            })
                             .child(t("agent.script.restore")),
                     )
                 })
@@ -438,10 +475,15 @@ impl ScriptStage {
                         .items_center()
                         .justify_center()
                         .rounded_full()
-                        .t_body().font_weight(MEDIUM)
+                        .t_body()
+                        .font_weight(MEDIUM)
                         .text_color(p.secondary)
                         .when(restoring, |el| el.opacity(0.5))
-                        .when(!restoring, |el| el.cursor_pointer().hover(move |s| s.bg(p.alpha1).text_color(p.primary)).on_click(cx.listener(|this, _, _, cx| this.back(cx))))
+                        .when(!restoring, |el| {
+                            el.cursor_pointer()
+                                .hover(move |s| s.bg(p.alpha1).text_color(p.primary))
+                                .on_click(cx.listener(|this, _, _, cx| this.back(cx)))
+                        })
                         .child(t("agent.script.back")),
                 )
         } else {
@@ -451,9 +493,16 @@ impl ScriptStage {
                 .flex()
                 .items_center()
                 .when(version > 0, |row| {
-                    row.child(Self::head_button("script-history", "history", t("agent.script.history"), false, p).when(open, |el| el.bg(p.alpha1)).on_click(cx.listener(|this, _, _, cx| this.toggle_history(cx))))
+                    row.child(
+                        Self::head_button("script-history", "history", t("agent.script.history"), false, p)
+                            .when(open, |el| el.bg(p.alpha1))
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_history(cx))),
+                    )
                 })
-                .child(Self::head_button("script-download", "download", t("agent.script.download"), !has_script, p).when(has_script, |el| el.on_click(cx.listener(|this, _, _, cx| this.download(cx)))))
+                .child(
+                    Self::head_button("script-download", "download", t("agent.script.download"), !has_script, p)
+                        .when(has_script, |el| el.on_click(cx.listener(|this, _, _, cx| this.download(cx)))),
+                )
         };
 
         actions
@@ -497,38 +546,141 @@ impl ScriptStage {
             run: Box<dyn Fn(&mut model::Model)>,
         }
 
-        let item = |id, icon, label, keys, active: bool, enabled: bool, run: Box<dyn Fn(&mut model::Model)>| Item { id, icon, label, keys, active, enabled, run };
+        let item = |id, icon, label, keys, active: bool, enabled: bool, run: Box<dyn Fn(&mut model::Model)>| Item {
+            id,
+            icon,
+            label,
+            keys,
+            active,
+            enabled,
+            run,
+        };
         let mac = cfg!(target_os = "macos");
         let _ = mac;
 
         let groups: Vec<Vec<Item>> = vec![
             vec![
-                item("heading1", "format-h1", "agent.script.format.heading1", "⌘⌥1", model.heading_active(1), true, Box::new(|m| m.toggle_heading(1))),
-                item("heading2", "format-h2", "agent.script.format.heading2", "⌘⌥2", model.heading_active(2), true, Box::new(|m| m.toggle_heading(2))),
-                item("heading3", "format-h3", "agent.script.format.heading3", "⌘⌥3", model.heading_active(3), true, Box::new(|m| m.toggle_heading(3))),
+                item(
+                    "heading1",
+                    "format-h1",
+                    "agent.script.format.heading1",
+                    "⌘⌥1",
+                    model.heading_active(1),
+                    true,
+                    Box::new(|m| m.toggle_heading(1)),
+                ),
+                item(
+                    "heading2",
+                    "format-h2",
+                    "agent.script.format.heading2",
+                    "⌘⌥2",
+                    model.heading_active(2),
+                    true,
+                    Box::new(|m| m.toggle_heading(2)),
+                ),
+                item(
+                    "heading3",
+                    "format-h3",
+                    "agent.script.format.heading3",
+                    "⌘⌥3",
+                    model.heading_active(3),
+                    true,
+                    Box::new(|m| m.toggle_heading(3)),
+                ),
             ],
             vec![
-                item("bold", "format-bold", "agent.script.format.bold", "⌘B", model.mark_active(doc::BOLD), true, Box::new(|m| m.toggle_mark(doc::BOLD))),
-                item("italic", "format-italic", "agent.script.format.italic", "⌘I", model.mark_active(doc::ITALIC), true, Box::new(|m| m.toggle_mark(doc::ITALIC))),
-                item("strike", "format-strike", "agent.script.format.strike", "⌘⇧S", model.mark_active(doc::STRIKE), true, Box::new(|m| m.toggle_mark(doc::STRIKE))),
+                item(
+                    "bold",
+                    "format-bold",
+                    "agent.script.format.bold",
+                    "⌘B",
+                    model.mark_active(doc::BOLD),
+                    true,
+                    Box::new(|m| m.toggle_mark(doc::BOLD)),
+                ),
+                item(
+                    "italic",
+                    "format-italic",
+                    "agent.script.format.italic",
+                    "⌘I",
+                    model.mark_active(doc::ITALIC),
+                    true,
+                    Box::new(|m| m.toggle_mark(doc::ITALIC)),
+                ),
+                item(
+                    "strike",
+                    "format-strike",
+                    "agent.script.format.strike",
+                    "⌘⇧S",
+                    model.mark_active(doc::STRIKE),
+                    true,
+                    Box::new(|m| m.toggle_mark(doc::STRIKE)),
+                ),
             ],
             vec![
-                item("bulletList", "format-bullet", "agent.script.format.bulletList", "⌘⇧8", model.list_active(false), true, Box::new(|m| m.toggle_list(false))),
-                item("orderedList", "format-ordered", "agent.script.format.orderedList", "⌘⇧7", model.list_active(true), true, Box::new(|m| m.toggle_list(true))),
-                item("quote", "format-quote", "agent.script.format.quote", "⌘⇧B", model.quote_active(), true, Box::new(|m| m.toggle_quote())),
+                item(
+                    "bulletList",
+                    "format-bullet",
+                    "agent.script.format.bulletList",
+                    "⌘⇧8",
+                    model.list_active(false),
+                    true,
+                    Box::new(|m| m.toggle_list(false)),
+                ),
+                item(
+                    "orderedList",
+                    "format-ordered",
+                    "agent.script.format.orderedList",
+                    "⌘⇧7",
+                    model.list_active(true),
+                    true,
+                    Box::new(|m| m.toggle_list(true)),
+                ),
+                item(
+                    "quote",
+                    "format-quote",
+                    "agent.script.format.quote",
+                    "⌘⇧B",
+                    model.quote_active(),
+                    true,
+                    Box::new(|m| m.toggle_quote()),
+                ),
             ],
             vec![
-                item("undo", "undo", "agent.script.format.undo", "⌘Z", false, model.can_undo(), Box::new(|m| {
-                    m.undo();
-                })),
-                item("redo", "redo", "agent.script.format.redo", "⌘⇧Z", false, model.can_redo(), Box::new(|m| {
-                    m.redo();
-                })),
+                item(
+                    "undo",
+                    "undo",
+                    "agent.script.format.undo",
+                    "⌘Z",
+                    false,
+                    model.can_undo(),
+                    Box::new(|m| {
+                        m.undo();
+                    }),
+                ),
+                item(
+                    "redo",
+                    "redo",
+                    "agent.script.format.redo",
+                    "⌘⇧Z",
+                    false,
+                    model.can_redo(),
+                    Box::new(|m| {
+                        m.redo();
+                    }),
+                ),
             ],
         ];
 
         let keep = self.keep.clone();
-        let mut bar = div().flex().items_center().gap(px(2.)).ml_auto().flex_none().mt(px(-2.)).child(canvas(move |bounds, _, _| keep.set(bounds), |_, _, _, _| {}).absolute().size_full());
+        let mut bar = div()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .ml_auto()
+            .flex_none()
+            .mt(px(-2.))
+            .child(canvas(move |bounds, _, _| keep.set(bounds), |_, _, _, _| {}).absolute().size_full());
 
         for (index, group) in groups.into_iter().enumerate() {
             if index > 0 {
@@ -540,7 +692,13 @@ impl ScriptStage {
                 let label = t(entry.label);
                 let tip = format!("{label}  {}", entry.keys);
                 let Item { id, icon: name, active, enabled, run, .. } = entry;
-                let color = if !enabled { p.disabled } else if active { p.accent } else { p.secondary };
+                let color = if !enabled {
+                    p.disabled
+                } else if active {
+                    p.accent
+                } else {
+                    p.secondary
+                };
 
                 bar = bar.child(
                     div()
@@ -574,21 +732,22 @@ impl ScriptStage {
     }
 
     fn skeleton(p: Palette) -> Div {
-        div().v_flex().gap_2().pt_8().pb_10().children(["w-full", "w-[74%]", "w-[90%]", "w-[53%]"].iter().enumerate().map(|(index, width)| {
-            let fraction = match *width {
-                "w-full" => 1.,
-                "w-[74%]" => 0.74,
-                "w-[90%]" => 0.9,
-                _ => 0.53,
-            };
+        div().v_flex().gap_2().pt_8().pb_10().children(["w-full", "w-[74%]", "w-[90%]", "w-[53%]"].iter().enumerate().map(
+            |(index, width)| {
+                let fraction = match *width {
+                    "w-full" => 1.,
+                    "w-[74%]" => 0.74,
+                    "w-[90%]" => 0.9,
+                    _ => 0.53,
+                };
 
-            div()
-                .h(px(16.))
-                .w(relative(fraction))
-                .rounded(px(8.))
-                .bg(p.surface_hover)
-                .with_animation(("script-skeleton", index), Animation::new(Duration::from_secs(2)).repeat().with_easing(pulsating_between(0.5, 1.)), |el, delta| el.opacity(delta))
-        }))
+                div().h(px(16.)).w(relative(fraction)).rounded(px(8.)).bg(p.surface_hover).with_animation(
+                    ("script-skeleton", index),
+                    Animation::new(Duration::from_secs(2)).repeat().with_easing(pulsating_between(0.5, 1.)),
+                    |el, delta| el.opacity(delta),
+                )
+            },
+        ))
     }
 
     fn history_menu(&self, p: Palette, version: i64, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -622,11 +781,16 @@ impl ScriptStage {
                             .hover(move |s| s.bg(p.surface_hover))
                             .on_click(cx.listener(move |this, _, _, cx| this.open_version(number, cx)))
                             .child(div().flex_1().min_w_0().truncate().child(line))
-                            .when(number == version, |row| row.child(div().flex_none().t_caption().text_color(p.tertiary).child(t("agent.script.current")))),
+                            .when(number == version, |row| {
+                                row.child(div().flex_none().t_caption().text_color(p.tertiary).child(t("agent.script.current")))
+                            }),
                     );
                 }
             }
-            _ => list = list.child(div().h(px(36.)).flex().items_center().px_2().t_body().text_color(p.tertiary).child(t("agent.script.loading"))),
+            _ => {
+                list = list
+                    .child(div().h(px(36.)).flex().items_center().px_2().t_body().text_color(p.tertiary).child(t("agent.script.loading")))
+            }
         }
 
         Some(
@@ -658,7 +822,17 @@ impl ScriptStage {
         Some(
             deferred(
                 div().absolute().bottom(px(16.)).left_0().right_0().flex().justify_center().child(
-                    div().min_h(px(40.)).max_w(relative(0.9)).px_4().py(px(10.)).rounded_full().bg(p.surface).shadow(p.popover()).t_body().text_color(p.primary).child(text.clone()),
+                    div()
+                        .min_h(px(40.))
+                        .max_w(relative(0.9))
+                        .px_4()
+                        .py(px(10.))
+                        .rounded_full()
+                        .bg(p.surface)
+                        .shadow(p.popover())
+                        .t_body()
+                        .text_color(p.primary)
+                        .child(text.clone()),
                 ),
             )
             .with_priority(3)
@@ -689,7 +863,13 @@ impl Render for ScriptStage {
         }
 
         let radius = px(20.);
-        let ring = vec![BoxShadow { color: if p.dark { gpui_kit::rgba(0xF1EEE714).into() } else { gpui_kit::rgba(0x0000004D).into() }, offset: point(px(0.), px(0.)), blur_radius: if p.dark { px(0.) } else { px(1.) }, spread_radius: if p.dark { px(1.) } else { px(0.) }, inset: false }];
+        let ring = vec![BoxShadow {
+            color: if p.dark { gpui_kit::rgba(0xF1EEE714).into() } else { gpui_kit::rgba(0x0000004D).into() },
+            offset: point(px(0.), px(0.)),
+            blur_radius: if p.dark { px(0.) } else { px(1.) },
+            spread_radius: if p.dark { px(1.) } else { px(0.) },
+            inset: false,
+        }];
 
         let Some(board) = board else {
             return div()
@@ -740,12 +920,18 @@ impl Render for ScriptStage {
             Tab::Storyboard => false,
         };
 
-        let hint = (current.is_some() && !editing && !preview).then(|| div().mt(px(2.)).ml_auto().t_caption().text_color(p.disabled).truncate().child(t("agent.script.placeholder")));
+        let hint = (current.is_some() && !editing && !preview)
+            .then(|| div().mt(px(2.)).ml_auto().t_caption().text_color(p.disabled).truncate().child(t("agent.script.placeholder")));
         let sticky = p.surface.opacity(0.85);
         let sticky = Rgba { r: sticky.r + (p.background.r - sticky.r) * 0.0, ..sticky };
         let _ = sticky;
 
-        let mixed = Rgba { r: p.surface.r * 0.85 + p.background.r * 0.15, g: p.surface.g * 0.85 + p.background.g * 0.15, b: p.surface.b * 0.85 + p.background.b * 0.15, a: 1. };
+        let mixed = Rgba {
+            r: p.surface.r * 0.85 + p.background.r * 0.15,
+            g: p.surface.g * 0.85 + p.background.g * 0.15,
+            b: p.surface.b * 0.85 + p.background.b * 0.15,
+            a: 1.,
+        };
 
         let content: AnyElement = match self.tab {
             Tab::Storyboard => {
@@ -761,18 +947,38 @@ impl Render for ScriptStage {
                 let editor = current.clone().unwrap();
                 let saving = self.saving == Some(self.tab);
 
-                div().pt_8().pb_10().w_full().when(saving, |el| el.opacity(0.5)).when(saving, |el| el.occlude()).child(editor).into_any_element()
+                div()
+                    .pt_8()
+                    .pb_10()
+                    .w_full()
+                    .when(saving, |el| el.opacity(0.5))
+                    .when(saving, |el| el.occlude())
+                    .child(editor)
+                    .into_any_element()
             }
         };
 
         let tabs_row = |tabs: Div, toolbar: Option<Div>, hint: Option<Div>| {
-            div().h(px(51.)).w_full().flex().items_start().gap_4().pt_6().border_b_1().border_color(p.alpha2).child(tabs).children(toolbar).children(hint)
+            div()
+                .h(px(51.))
+                .w_full()
+                .flex()
+                .items_start()
+                .gap_4()
+                .pt_6()
+                .border_b_1()
+                .border_color(p.alpha2)
+                .child(tabs)
+                .children(toolbar)
+                .children(hint)
         };
 
         let toolbar = if editing { current.as_ref().map(|editor| self.toolbar(p, editor, cx)) } else { None };
         let overlay_tabs = self.tabs(p, editing, cx);
         let main_tabs = self.tabs(p, editing, cx);
-        let overlay = toolbar.map(|toolbar| div().absolute().top_0().left_0().right_0().px(px(48.)).bg(mixed).child(tabs_row(overlay_tabs, Some(toolbar), None)));
+        let overlay = toolbar.map(|toolbar| {
+            div().absolute().top_0().left_0().right_0().px(px(48.)).bg(mixed).child(tabs_row(overlay_tabs, Some(toolbar), None))
+        });
 
         let body = div()
             .relative()
@@ -864,12 +1070,21 @@ impl Render for ScriptStage {
             .track_focus(&self.focus)
             .size_full()
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" && crate::workspace::card::Fullscreen::get(cx) && !this.editing(cx) && matches!(this.history, History::Closed) {
+                if event.keystroke.key == "escape"
+                    && crate::workspace::card::Fullscreen::get(cx)
+                    && !this.editing(cx)
+                    && matches!(this.history, History::Closed)
+                {
                     crate::workspace::card::Fullscreen::set(false, cx);
                     cx.stop_propagation();
                 }
             }))
-            .child(crate::workspace::card::CardShell::new(Stage::Script, t(Stage::Script.label_key())).actions([header.into_any_element()]).scroll(false).body(body))
+            .child(
+                crate::workspace::card::CardShell::new(Stage::Script, t(Stage::Script.label_key()))
+                    .actions([header.into_any_element()])
+                    .scroll(false)
+                    .body(body),
+            )
             .children(history)
             .children(pill)
             .children(composer)

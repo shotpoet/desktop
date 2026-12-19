@@ -56,7 +56,11 @@ impl Version {
         let mut numbers = core.split('.');
         let mut next = |required: bool| -> Option<u64> {
             match numbers.next() {
-                Some(part) if !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()) && (part == "0" || !part.starts_with('0')) => part.parse().ok(),
+                Some(part)
+                    if !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()) && (part == "0" || !part.starts_with('0')) =>
+                {
+                    part.parse().ok()
+                }
                 Some(_) => None,
                 None if required => None,
                 None => Some(0),
@@ -73,7 +77,8 @@ impl Version {
             Some(pre) => {
                 let identifiers: Vec<String> = pre.split('.').map(str::to_owned).collect();
 
-                if identifiers.iter().any(|item| item.is_empty() || !item.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')) {
+                if identifiers.iter().any(|item| item.is_empty() || !item.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'))
+                {
                     return None;
                 }
 
@@ -88,12 +93,14 @@ impl Version {
 
 impl Ord for Version {
     fn cmp(&self, other: &Self) -> Ordering {
-        (self.major, self.minor, self.patch).cmp(&(other.major, other.minor, other.patch)).then_with(|| match (self.pre.is_empty(), other.pre.is_empty()) {
-            (true, true) => Ordering::Equal,
-            // 正式版高于同号的预发布版
-            (true, false) => Ordering::Greater,
-            (false, true) => Ordering::Less,
-            (false, false) => compare_pre(&self.pre, &other.pre),
+        (self.major, self.minor, self.patch).cmp(&(other.major, other.minor, other.patch)).then_with(|| {
+            match (self.pre.is_empty(), other.pre.is_empty()) {
+                (true, true) => Ordering::Equal,
+                // 正式版高于同号的预发布版
+                (true, false) => Ordering::Greater,
+                (false, true) => Ordering::Less,
+                (false, false) => compare_pre(&self.pre, &other.pre),
+            }
         })
     }
 }
@@ -269,7 +276,9 @@ impl Release {
 
         self.assets
             .iter()
-            .filter(|asset| asset.platform == platform && asset.package != Package::Other && (asset.arch == arch || asset.arch == Arch::Universal))
+            .filter(|asset| {
+                asset.platform == platform && asset.package != Package::Other && (asset.arch == arch || asset.arch == Arch::Universal)
+            })
             .min_by_key(|asset| (rank(asset), asset.arch != arch))
     }
 
@@ -283,7 +292,9 @@ impl Release {
 #[derive(Clone, Debug)]
 pub enum Outcome {
     /// 当前已是最新（含当前版本高于已发布的版本），`latest` 为已发布的最新版本号
-    UpToDate { latest: String },
+    UpToDate {
+        latest: String,
+    },
     Available(Release),
 }
 
@@ -331,7 +342,10 @@ impl Updater {
 
     /// 指定接口地址与仓库（`owner/repo`），测试时指向本机模拟服务
     pub fn with_api(api: Url, repository: &str) -> Self {
-        let http = reqwest::Client::builder().user_agent(concat!("ShotPoet-Desktop/", env!("CARGO_PKG_VERSION"))).build().expect("valid http client");
+        let http = reqwest::Client::builder()
+            .user_agent(concat!("ShotPoet-Desktop/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .expect("valid http client");
 
         Self { http, api, repository: repository.to_owned() }
     }
@@ -345,20 +359,28 @@ impl Updater {
         let body = response.bytes().await?;
 
         if !status.is_success() {
-            let number = |name: &str| headers.get(name).and_then(|value| value.to_str().ok()).and_then(|value| value.trim().parse::<u64>().ok());
+            let number =
+                |name: &str| headers.get(name).and_then(|value| value.to_str().ok()).and_then(|value| value.trim().parse::<u64>().ok());
             let exhausted = number("x-ratelimit-remaining") == Some(0) || number("retry-after").is_some();
 
             return Err(match status {
                 StatusCode::NOT_FOUND => Error::NotFound,
-                StatusCode::TOO_MANY_REQUESTS => Error::RateLimited { reset: number("x-ratelimit-reset"), retry_after: number("retry-after") },
-                StatusCode::FORBIDDEN if exhausted => Error::RateLimited { reset: number("x-ratelimit-reset"), retry_after: number("retry-after") },
+                StatusCode::TOO_MANY_REQUESTS => {
+                    Error::RateLimited { reset: number("x-ratelimit-reset"), retry_after: number("retry-after") }
+                }
+                StatusCode::FORBIDDEN if exhausted => {
+                    Error::RateLimited { reset: number("x-ratelimit-reset"), retry_after: number("retry-after") }
+                }
                 _ => {
                     #[derive(Deserialize)]
                     struct Body {
                         message: Option<String>,
                     }
 
-                    let message = serde_json::from_slice::<Body>(&body).ok().and_then(|body| body.message).unwrap_or_else(|| status.canonical_reason().unwrap_or_default().to_owned());
+                    let message = serde_json::from_slice::<Body>(&body)
+                        .ok()
+                        .and_then(|body| body.message)
+                        .unwrap_or_else(|| status.canonical_reason().unwrap_or_default().to_owned());
 
                     Error::Status { status: status.as_u16(), message }
                 }
@@ -367,7 +389,15 @@ impl Updater {
 
         let raw: RawRelease = serde_json::from_slice(&body)?;
         let version = Version::parse(&raw.tag_name).ok_or_else(|| Error::InvalidVersion(raw.tag_name.clone()))?;
-        let assets = raw.assets.unwrap_or_default().iter().map(|asset| Asset { sha256: asset.digest.as_deref().and_then(|digest| digest.strip_prefix("sha256:")).map(str::to_ascii_lowercase), ..Asset::classify(&asset.name, &asset.browser_download_url, asset.size) }).collect();
+        let assets = raw
+            .assets
+            .unwrap_or_default()
+            .iter()
+            .map(|asset| Asset {
+                sha256: asset.digest.as_deref().and_then(|digest| digest.strip_prefix("sha256:")).map(str::to_ascii_lowercase),
+                ..Asset::classify(&asset.name, &asset.browser_download_url, asset.size)
+            })
+            .collect();
 
         Ok(Release {
             version: version.to_string(),

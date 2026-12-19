@@ -1,21 +1,21 @@
 // Windows 的正式版是图形程序，不带控制台窗口
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod account;
 mod assets;
+mod chat;
 mod i18n;
 mod images;
-mod account;
-mod chat;
+mod login;
 mod pages;
 mod platform;
-mod stages;
-mod workspace;
-mod login;
 mod root;
 mod shell;
+mod stages;
 mod store;
 mod theme;
 mod ui;
+mod workspace;
 
 use gpui_kit::*;
 use platform::single_instance::{self, Message, Startup};
@@ -106,7 +106,11 @@ fn main() {
         };
 
         let options = WindowOptions {
-            titlebar: Some(TitlebarOptions { title: Some("ShotPoet".into()), appears_transparent: true, traffic_light_position: Some(point(px(20.), px(19.))) }),
+            titlebar: Some(TitlebarOptions {
+                title: Some("ShotPoet".into()),
+                appears_transparent: true,
+                traffic_light_position: Some(point(px(20.), px(19.))),
+            }),
             window_min_size: Some(size(px(1024.), px(640.))),
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             ..Default::default()

@@ -10,17 +10,11 @@ use serde_json::Value;
 use time::{OffsetDateTime, format_description::FormatItem, macros::format_description};
 use url::Url;
 
-use super::{
-    ApiError, Channel, Error, Result, error_code, image::MAX_IMAGE_RESPONSE, mask_secret, reason,
-};
+use super::{ApiError, Channel, Error, Result, error_code, image::MAX_IMAGE_RESPONSE, mask_secret, reason};
 
 /// 全进程共用的 HTTP 客户端：不设整体时限，时限由执行器在外层控制
-static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
-    reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(30))
-        .build()
-        .expect("failed to build the HTTP client")
-});
+static CLIENT: LazyLock<reqwest::Client> =
+    LazyLock::new(|| reqwest::Client::builder().connect_timeout(Duration::from_secs(30)).build().expect("failed to build the HTTP client"));
 
 /// Runway 接口要求的版本头
 pub(crate) const RUNWAY_VERSION: &str = "2024-11-06";
@@ -103,7 +97,13 @@ impl Channel {
     }
 
     /// 发送厂商文档定义的 JSON 请求，提交任务不自动重试
-    pub(crate) async fn json_request(&self, method: Method, path: &str, payload: Option<&Value>, headers: Option<&HeaderMap>) -> Result<Vec<u8>> {
+    pub(crate) async fn json_request(
+        &self,
+        method: Method,
+        path: &str,
+        payload: Option<&Value>,
+        headers: Option<&HeaderMap>,
+    ) -> Result<Vec<u8>> {
         let mut builder = self.request(method, path);
 
         if let Some(headers) = headers {
@@ -125,7 +125,6 @@ impl Channel {
     pub(crate) async fn json_post(&self, path: &str, payload: &Value) -> Result<Vec<u8>> {
         self.json_request(Method::POST, path, Some(payload), None).await
     }
-
 }
 
 /// 读取响应正文，超出上限时拒绝，不把截断的文件作为成功结果
@@ -146,7 +145,9 @@ pub(crate) async fn read_limited(mut response: reqwest::Response, limit: u64) ->
 fn retry_after(headers: &HeaderMap) -> Duration {
     let Some(value) = headers.get(RETRY_AFTER).and_then(|value| value.to_str().ok()) else { return Duration::ZERO };
 
-    if let Ok(seconds) = value.trim().parse::<i64>() && seconds > 0 {
+    if let Ok(seconds) = value.trim().parse::<i64>()
+        && seconds > 0
+    {
         return Duration::from_secs(seconds.min(86400) as u64);
     }
 
@@ -165,7 +166,11 @@ fn retry_after(headers: &HeaderMap) -> Duration {
 /// 下载上游文件：任务已在上游完成并计费，网络错误与上游的 408、429、5xx 响应稍后重试
 pub(crate) async fn download(address: &str, limit: u64) -> Result<Vec<u8>> {
     match Url::parse(address) {
-        Ok(parsed) if parsed.host_str().is_some_and(|host| !host.is_empty()) && parsed.username().is_empty() && parsed.password().is_none() && matches!(parsed.scheme(), "https" | "http") => {}
+        Ok(parsed)
+            if parsed.host_str().is_some_and(|host| !host.is_empty())
+                && parsed.username().is_empty()
+                && parsed.password().is_none()
+                && matches!(parsed.scheme(), "https" | "http") => {}
         _ => return Err(Error::msg("上游返回了无效的文件地址")),
     }
 
@@ -274,7 +279,10 @@ pub(crate) fn detect_content_type(data: &[u8]) -> &'static str {
     let trimmed = &data[first..];
 
     for (prefix, content_type) in HTML_SIGNATURES {
-        if trimmed.len() > prefix.len() && trimmed[..prefix.len()].eq_ignore_ascii_case(prefix) && matches!(trimmed[prefix.len()], b' ' | b'>') {
+        if trimmed.len() > prefix.len()
+            && trimmed[..prefix.len()].eq_ignore_ascii_case(prefix)
+            && matches!(trimmed[prefix.len()], b' ' | b'>')
+        {
             return content_type;
         }
     }

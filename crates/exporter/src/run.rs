@@ -23,7 +23,13 @@ pub fn run(ffmpeg: &Path, args: &[OsString], on_time: &mut dyn FnMut(f64), cance
         return Err(ExportError::Cancelled);
     }
 
-    let mut child = Command::new(ffmpeg).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|error| ExportError::Unsupported(format!("cannot run ffmpeg: {error}")))?;
+    let mut child = Command::new(ffmpeg)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| ExportError::Unsupported(format!("cannot run ffmpeg: {error}")))?;
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
     let (sender, receiver) = mpsc::channel::<f64>();

@@ -26,7 +26,6 @@ use dialog::{AssetDialog, DialogEvent};
 use kit::{Kind, alpha, head_button, layer, ring};
 use viewer::ViewedImage;
 
-
 pub struct AssetsStage {
     store: Entity<AppStore>,
     kind: Kind,
@@ -66,7 +65,25 @@ impl AssetsStage {
 
         store.update(cx, |store, cx| store.assets_changed(cx));
 
-        Self { store, kind: Kind::Character, grid_width: Rc::new(Cell::new(0.)), dialog: None, pending_open: None, viewer: None, history: false, picking: None, asking: None, ask_input: None, focus: cx.focus_handle(), viewer_focus: cx.focus_handle(), focus_viewer: false, watching: false, confirm_focused: false, dismissed: None, scroll: ScrollHandle::new() }
+        Self {
+            store,
+            kind: Kind::Character,
+            grid_width: Rc::new(Cell::new(0.)),
+            dialog: None,
+            pending_open: None,
+            viewer: None,
+            history: false,
+            picking: None,
+            asking: None,
+            ask_input: None,
+            focus: cx.focus_handle(),
+            viewer_focus: cx.focus_handle(),
+            focus_viewer: false,
+            watching: false,
+            confirm_focused: false,
+            dismissed: None,
+            scroll: ScrollHandle::new(),
+        }
     }
 
     /// 「问 Agent」的输入框，第一次用到时创建，Enter 发送
@@ -171,7 +188,14 @@ impl AssetsStage {
     }
 
     fn segmented(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let counts: Vec<(Kind, usize)> = self.store.read(cx).board.as_ref().map(|board| Kind::ALL.map(|kind| (kind, board.assets.iter().filter(|asset| Kind::of(&asset.kind) == kind).count()))).map(|list| list.to_vec()).unwrap_or_else(|| Kind::ALL.map(|kind| (kind, 0)).to_vec());
+        let counts: Vec<(Kind, usize)> = self
+            .store
+            .read(cx)
+            .board
+            .as_ref()
+            .map(|board| Kind::ALL.map(|kind| (kind, board.assets.iter().filter(|asset| Kind::of(&asset.kind) == kind).count())))
+            .map(|list| list.to_vec())
+            .unwrap_or_else(|| Kind::ALL.map(|kind| (kind, 0)).to_vec());
 
         div().h_flex().gap(px(8.)).px_4().pt_4().children(counts.into_iter().map(|(kind, count)| {
             let active = self.kind == kind;
@@ -204,10 +228,13 @@ impl AssetsStage {
             .h_flex()
             .items_center()
             .gap_1()
+            .child(
+                div()
+                    .relative()
                     .child(
-                        div()
-                            .relative()
-                            .child(head_button("history", "history", p, history, !has_versions).tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new(t("agent.assets.history")).build(window, cx)).when(has_versions, |button| {
+                        head_button("history", "history", p, history, !has_versions)
+                            .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new(t("agent.assets.history")).build(window, cx))
+                            .when(has_versions, |button| {
                                 button.on_click(cx.listener(|this, _, window, cx| {
                                     if !this.recently_dismissed() {
                                         this.history = !this.history;
@@ -215,10 +242,15 @@ impl AssetsStage {
                                     }
                                     cx.notify();
                                 }))
-                            }))
-                            .when(history, |wrapper| wrapper.child(entries)),
+                            }),
                     )
-                    .child(head_button("export", "download", p, false, !has_assets).tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new(t("agent.workspace.export")).build(window, cx)).when(has_assets, |button| button.on_click(cx.listener(|_, _, _, cx| cx.emit(super::StageEvent::OpenExportCenter)))))
+                    .when(history, |wrapper| wrapper.child(entries)),
+            )
+            .child(
+                head_button("export", "download", p, false, !has_assets)
+                    .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new(t("agent.workspace.export")).build(window, cx))
+                    .when(has_assets, |button| button.on_click(cx.listener(|_, _, _, cx| cx.emit(super::StageEvent::OpenExportCenter)))),
+            )
     }
 }
 
@@ -251,7 +283,11 @@ impl Render for AssetsStage {
         let (has_assets, has_versions, loaded) = {
             let source = store.read(cx);
 
-            (source.board.as_ref().is_some_and(|board| !board.assets.is_empty()), source.board.as_ref().is_some_and(|board| board.assets.iter().any(|asset| !asset.versions.is_empty())), source.board.is_some())
+            (
+                source.board.as_ref().is_some_and(|board| !board.assets.is_empty()),
+                source.board.as_ref().is_some_and(|board| board.assets.iter().any(|asset| !asset.versions.is_empty())),
+                source.board.is_some(),
+            )
         };
 
         let _ = asset_episodes;
@@ -285,28 +321,32 @@ impl Render for AssetsStage {
                 cx.notify();
             }))
             .child(
-                crate::workspace::card::CardShell::new(super::Stage::Assets, t("agent.workspace.assets")).compact().actions([self.header(p, has_assets, has_versions, cx).into_any_element()]).scroll(false).body(
-                    div()
-                        .v_flex()
-                        .size_full()
-                        .relative()
-                        .child(
-                            canvas(
-                                {
-                                    let width = width.clone();
+                crate::workspace::card::CardShell::new(super::Stage::Assets, t("agent.workspace.assets"))
+                    .compact()
+                    .actions([self.header(p, has_assets, has_versions, cx).into_any_element()])
+                    .scroll(false)
+                    .body(
+                        div()
+                            .v_flex()
+                            .size_full()
+                            .relative()
+                            .child(
+                                canvas(
+                                    {
+                                        let width = width.clone();
 
-                                    move |bounds, _, _| width.set(bounds.size.width.into())
-                                },
-                                |_, _, _, _| {},
+                                        move |bounds, _, _| width.set(bounds.size.width.into())
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .size_full(),
                             )
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .size_full(),
-                        )
-                        .child(self.segmented(p, cx))
-                        .child(div().id("assets-scroll").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.scroll).child(body)),
-                ),
+                            .child(self.segmented(p, cx))
+                            .child(div().id("assets-scroll").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.scroll).child(body)),
+                    ),
             )
             .when_some(self.dialog.clone(), |root, dialog| root.child(layer(window, 10, dialog)))
             .when_some(self.viewer.clone(), |root, image| root.child(layer(window, 20, self.viewer_view(p, image, window, cx))))

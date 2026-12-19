@@ -41,7 +41,10 @@ async fn credit_logs_with_filters_and_export() {
 
 #[tokio::test]
 async fn export_over_the_limit_is_a_status_error() {
-    let mock = Mock::start(|_| Canned::json(400, json!({ "message": "Export up to 10000 records at a time. Narrow the date range and try again." }))).await;
+    let mock = Mock::start(|_| {
+        Canned::json(400, json!({ "message": "Export up to 10000 records at a time. Narrow the date range and try again." }))
+    })
+    .await;
 
     assert!(matches!(mock.client().export_credit_logs(&LogFilter::default()).await, Err(Error::Status { status: 400, .. })));
 }

@@ -24,7 +24,22 @@ fn stack(name: &str) -> Vec<String> {
 }
 
 /// 找不到指定字体或字体缺字时依次回退的系统字体，要能显示中日韩
-const FALLBACKS: [&str; 14] = ["PingFang SC", "PingFang TC", "Hiragino Sans GB", "Hiragino Sans", "Heiti SC", "STHeiti", "Helvetica Neue", "Helvetica", "Arial Unicode MS", "Arial", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", "DejaVu Sans"];
+const FALLBACKS: [&str; 14] = [
+    "PingFang SC",
+    "PingFang TC",
+    "Hiragino Sans GB",
+    "Hiragino Sans",
+    "Heiti SC",
+    "STHeiti",
+    "Helvetica Neue",
+    "Helvetica",
+    "Arial Unicode MS",
+    "Arial",
+    "Microsoft YaHei",
+    "Noto Sans CJK SC",
+    "Noto Sans SC",
+    "DejaVu Sans",
+];
 
 /// 系统字体库：第一次用到文字时才加载
 pub struct FontBook {
@@ -44,7 +59,9 @@ impl FontBook {
     fn face(&mut self, id: fontdb::ID) -> Option<Rc<FontVec>> {
         self.loaded
             .entry(id)
-            .or_insert_with(|| self.db.with_face_data(id, |data, index| FontVec::try_from_vec_and_index(data.to_vec(), index).ok().map(Rc::new)).flatten())
+            .or_insert_with(|| {
+                self.db.with_face_data(id, |data, index| FontVec::try_from_vec_and_index(data.to_vec(), index).ok().map(Rc::new)).flatten()
+            })
             .clone()
     }
 
@@ -54,7 +71,12 @@ impl FontBook {
         let wanted = stack(&style.font);
 
         for name in wanted.iter().map(String::as_str).chain(FALLBACKS) {
-            let query = Query { families: &[Family::Name(name)], weight: Weight(style.weight), stretch: Stretch::Normal, style: if style.italic == Some(true) { Style::Italic } else { Style::Normal } };
+            let query = Query {
+                families: &[Family::Name(name)],
+                weight: Weight(style.weight),
+                stretch: Stretch::Normal,
+                style: if style.italic == Some(true) { Style::Italic } else { Style::Normal },
+            };
 
             if let Some(id) = self.db.query(&query).filter(|id| !ids.contains(id)) {
                 ids.push(id);
@@ -87,7 +109,12 @@ fn parse_color(text: &str, fallback: Color) -> Color {
 
         return match digits.len() {
             3 => Color { r: byte(digits[0], digits[0]), g: byte(digits[1], digits[1]), b: byte(digits[2], digits[2]), a: 1.0 },
-            6 | 8 => Color { r: byte(digits[0], digits[1]), g: byte(digits[2], digits[3]), b: byte(digits[4], digits[5]), a: if digits.len() == 8 { byte(digits[6], digits[7]) } else { 1.0 } },
+            6 | 8 => Color {
+                r: byte(digits[0], digits[1]),
+                g: byte(digits[2], digits[3]),
+                b: byte(digits[4], digits[5]),
+                a: if digits.len() == 8 { byte(digits[6], digits[7]) } else { 1.0 },
+            },
             _ => fallback,
         };
     }
@@ -336,7 +363,12 @@ impl Canvas {
 
             let keep = 1.0 - alpha;
 
-            *cell = [color.r * alpha + cell[0] * keep, color.g * alpha + cell[1] * keep, color.b * alpha + cell[2] * keep, alpha + cell[3] * keep];
+            *cell = [
+                color.r * alpha + cell[0] * keep,
+                color.g * alpha + cell[1] * keep,
+                color.b * alpha + cell[2] * keep,
+                alpha + cell[3] * keep,
+            ];
         }
     }
 }
@@ -425,7 +457,11 @@ pub fn render(fonts: &mut FontBook, text: &str, style: &TextStyle, width: u32, h
     let mut canvas = Canvas { width: canvas_w, data: vec![[0.0; 4]; canvas_w * canvas_h] };
 
     if let Some(background) = &style.background {
-        canvas.paint(&rounded_rect(canvas_w, canvas_h, pixels * 0.3), parse_color(background, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }), 1.0);
+        canvas.paint(
+            &rounded_rect(canvas_w, canvas_h, pixels * 0.3),
+            parse_color(background, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }),
+            1.0,
+        );
     }
 
     let outline = (stroke > 0.0).then(|| fill.dilate(stroke * pixels));
@@ -461,7 +497,20 @@ mod tests {
     use super::*;
 
     fn style() -> TextStyle {
-        TextStyle { font: "sans".into(), size: 0.05, weight: 700, italic: None, color: "#ffffff".into(), stroke: Some(0.1), stroke_color: Some("#000000".into()), shadow: Some(true), background: None, align: "center".into(), line_height: 1.25, width: 0.5 }
+        TextStyle {
+            font: "sans".into(),
+            size: 0.05,
+            weight: 700,
+            italic: None,
+            color: "#ffffff".into(),
+            stroke: Some(0.1),
+            stroke_color: Some("#000000".into()),
+            shadow: Some(true),
+            background: None,
+            align: "center".into(),
+            line_height: 1.25,
+            width: 0.5,
+        }
     }
 
     #[test]
@@ -476,7 +525,10 @@ mod tests {
     #[test]
     fn renders_cjk_and_wraps() {
         let mut fonts = FontBook::load();
-        let Ok(Some(image)) = render(&mut fonts, "你好，ShotPoet 字幕换行测试，这是一段比较长的文字", &style(), 640, 360) else { return };
+        let Ok(Some(image)) = render(&mut fonts, "你好，ShotPoet 字幕换行测试，这是一段比较长的文字", &style(), 640, 360)
+        else {
+            return;
+        };
 
         assert!(image.width() <= 640, "{}", image.width());
         assert!(image.height() > 18 * 2, "应换成多行：{}", image.height());

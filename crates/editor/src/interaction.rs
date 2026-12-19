@@ -80,7 +80,11 @@ pub fn insert_index(track: &Track, layout: &Layout, time: f64, exclude: Option<&
 pub fn drag_target_track(timeline: &Timeline, hovered: Option<usize>, origin: usize) -> usize {
     let kind = timeline.tracks[origin].kind;
 
-    hovered.filter(|index| timeline.tracks.get(*index).is_some_and(|track| track.kind == kind && !track.is_main() && !track.locked.unwrap_or(false))).unwrap_or(origin)
+    hovered
+        .filter(|index| {
+            timeline.tracks.get(*index).is_some_and(|track| track.kind == kind && !track.is_main() && !track.locked.unwrap_or(false))
+        })
+        .unwrap_or(origin)
 }
 
 /// 轨道在时间轴内容里的纵向位置
@@ -133,7 +137,15 @@ pub struct DropTarget {
 
 /// 素材拖到时间轴上时的落点：`time` 为指针处的时间，`y` 为指针的纵向位置，`lanes` 为各轨道的纵向位置，`gap` 为轨道间距；
 /// 指针在同类且没有锁定的轨道上时放进这条轨道；视频与图片放到轨道下方的空白处时新建叠加轨，其余位置默认放进主轨；其余素材新建一条轨道
-pub fn drop_target(timeline: &Timeline, layout: &Layout, lanes: &[Lane], gap: f64, material: MaterialKind, time: f64, y: f64) -> DropTarget {
+pub fn drop_target(
+    timeline: &Timeline,
+    layout: &Layout,
+    lanes: &[Lane],
+    gap: f64,
+    material: MaterialKind,
+    time: f64,
+    y: f64,
+) -> DropTarget {
     let tracks = &timeline.tracks;
     let kind = material.track_kind();
     let hovered = lane_at(lanes, y, gap);
@@ -160,7 +172,12 @@ pub fn drop_target(timeline: &Timeline, layout: &Layout, lanes: &[Lane], gap: f6
         && (hovered == Some(main) || hovered.is_none())
         && !tracks[main].locked.unwrap_or(false)
     {
-        return DropTarget { track: DropTrack::Existing(main), kind, index: Some(insert_index(&tracks[main], layout, time, None)), start: None };
+        return DropTarget {
+            track: DropTrack::Existing(main),
+            kind,
+            index: Some(insert_index(&tracks[main], layout, time, None)),
+            start: None,
+        };
     }
 
     DropTarget { track: DropTrack::New, kind, index: None, start: Some(start) }
@@ -183,7 +200,14 @@ pub struct Trimmed {
 /// 修剪片段：`delta` 为指针相对按下时的位移（时间线上的秒）。`item` 取按下时的片段与布局，每次移动都从它算起。
 /// 视频与音频调入点与出点（按 24 帧对齐、出点不超过文件、至少 `MIN_LENGTH` 秒时间线长度），图片、文字与素材未知的片段调时长；
 /// 非主轨调入点时起点跟着移动、右端不动；出点到文件末尾时记为 0
-pub fn trim_item<'a>(timeline: &Timeline, layout: &Layout, resolve: impl Fn(&Item) -> Option<&'a SourceInfo>, key: &str, side: TrimSide, delta: f64) -> Option<Trimmed> {
+pub fn trim_item<'a>(
+    timeline: &Timeline,
+    layout: &Layout,
+    resolve: impl Fn(&Item) -> Option<&'a SourceInfo>,
+    key: &str,
+    side: TrimSide,
+    delta: f64,
+) -> Option<Trimmed> {
     let (track_index, item) = crate::ops::find_item(timeline, key)?;
     let place = *layout.placements.get(key)?;
     let main = timeline.tracks[track_index].is_main();
@@ -211,7 +235,11 @@ pub fn trim_item<'a>(timeline: &Timeline, layout: &Layout, resolve: impl Fn(&Ite
                 let limit = if source.duration > 0.0 { source.duration } else { f64::INFINITY };
                 let value = clamp(snap_to_frame(span.1 + delta * speed, EDITOR_FPS), span.0 + MIN_LENGTH * speed, limit);
 
-                patch.source_out = Some(if item.source_out.is_none_or(|out| out == 0.0) { if value >= limit - 1e-3 { 0.0 } else { value } } else { round3(value) });
+                patch.source_out = Some(if item.source_out.is_none_or(|out| out == 0.0) {
+                    if value >= limit - 1e-3 { 0.0 } else { value }
+                } else {
+                    round3(value)
+                });
             }
         }
     } else {
@@ -250,7 +278,18 @@ mod tests {
     use crate::ops::empty_timeline;
 
     fn track(key: &str, kind: TrackKind, items: Vec<Item>) -> Track {
-        Track { key: key.into(), kind, main: None, muted: None, hidden: None, locked: None, subtitles: None, intro: None, outro: None, items }
+        Track {
+            key: key.into(),
+            kind,
+            main: None,
+            muted: None,
+            hidden: None,
+            locked: None,
+            subtitles: None,
+            intro: None,
+            outro: None,
+            items,
+        }
     }
 
     fn clip(key: &str, out: f64) -> Item {
@@ -262,9 +301,16 @@ mod tests {
 
         timeline.tracks[0].items = vec![clip("a", 4.0), clip("b", 4.0)];
         timeline.tracks.insert(0, track("t1", TrackKind::Video, vec![Item { start: Some(5.0), ..clip("o", 2.0) }]));
-        timeline.tracks.push(track("t2", TrackKind::Text, vec![Item { key: "x".into(), start: Some(1.0), duration: Some(2.0), text: Some("字".into()), ..Default::default() }]));
+        timeline.tracks.push(track(
+            "t2",
+            TrackKind::Text,
+            vec![Item { key: "x".into(), start: Some(1.0), duration: Some(2.0), text: Some("字".into()), ..Default::default() }],
+        ));
 
-        let sources = ["a", "b", "o"].iter().map(|key| (key.to_string(), SourceInfo { kind: SourceKind::Video, src: String::new(), duration: 10.0, width: 0, height: 0 })).collect();
+        let sources = ["a", "b", "o"]
+            .iter()
+            .map(|key| (key.to_string(), SourceInfo { kind: SourceKind::Video, src: String::new(), duration: 10.0, width: 0, height: 0 }))
+            .collect();
 
         (timeline, sources)
     }

@@ -47,7 +47,16 @@ impl Category {
 }
 
 /// 筛选：`None` 为全部
-const FILTERS: [Option<Category>; 8] = [None, Some(Category::Characters), Some(Category::Scenes), Some(Category::Props), Some(Category::Storyboards), Some(Category::Videos), Some(Category::Films), Some(Category::Script)];
+const FILTERS: [Option<Category>; 8] = [
+    None,
+    Some(Category::Characters),
+    Some(Category::Scenes),
+    Some(Category::Props),
+    Some(Category::Storyboards),
+    Some(Category::Videos),
+    Some(Category::Films),
+    Some(Category::Script),
+];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -122,7 +131,13 @@ fn collect(board: &Board) -> Vec<Entry> {
 
     episodes.sort_by_key(|episode| episode.number);
 
-    let prefix = |episode: &str| if episodes.len() > 1 { format!("{} · ", episode_label(board.episodes.iter().find(|item| item.key == episode).map_or(0, |item| item.number))) } else { String::new() };
+    let prefix = |episode: &str| {
+        if episodes.len() > 1 {
+            format!("{} · ", episode_label(board.episodes.iter().find(|item| item.key == episode).map_or(0, |item| item.number)))
+        } else {
+            String::new()
+        }
+    };
 
     for kind in ["image", "video"] {
         for episode in &episodes {
@@ -144,7 +159,12 @@ fn collect(board: &Board) -> Vec<Entry> {
                         id: media.key.clone(),
                         category: if kind == "image" { Category::Storyboards } else { Category::Videos },
                         name: prefix(&shot.episode) + &t_with(key, &[("shot", two(shot.number)), ("version", media.number.to_string())]),
-                        poster: output.and_then(|output| output.image.clone().or_else(|| (kind == "image").then(|| material.as_ref().map(|material| material.file.clone())).flatten())),
+                        poster: output.and_then(|output| {
+                            output
+                                .image
+                                .clone()
+                                .or_else(|| (kind == "image").then(|| material.as_ref().map(|material| material.file.clone())).flatten())
+                        }),
                         video: kind == "video",
                         size: output.map_or(0, |output| output.storage_bytes),
                         state: state_of(&media.status, material.is_some()),
@@ -161,7 +181,15 @@ fn collect(board: &Board) -> Vec<Entry> {
     exports.sort_by_key(|export| (number_of(&export.episode), export.number));
 
     for export in exports {
-        let output = (export.status == "done").then(|| export.upload.as_deref().and_then(|upload| output_of(board, None, None, Some(upload)).or_else(|| board.generations.iter().flat_map(|generation| generation.outputs.iter()).find(|output| output.id == upload)))).flatten();
+        let output = (export.status == "done")
+            .then(|| {
+                export.upload.as_deref().and_then(|upload| {
+                    output_of(board, None, None, Some(upload)).or_else(|| {
+                        board.generations.iter().flat_map(|generation| generation.outputs.iter()).find(|output| output.id == upload)
+                    })
+                })
+            })
+            .flatten();
         let material = output.and_then(material_of_output);
 
         entries.push(Entry {
@@ -182,7 +210,16 @@ fn collect(board: &Board) -> Vec<Entry> {
     }
 
     if board.script.is_some() {
-        entries.push(Entry { id: "script".into(), category: Category::Script, name: t("agent.export.script"), material: None, poster: None, video: false, size: markdown(board).len() as i64, state: State::Ready });
+        entries.push(Entry {
+            id: "script".into(),
+            category: Category::Script,
+            name: t("agent.export.script"),
+            material: None,
+            poster: None,
+            video: false,
+            size: markdown(board).len() as i64,
+            state: State::Ready,
+        });
     }
 
     entries
@@ -213,14 +250,27 @@ fn markdown(board: &Board) -> String {
 
         shots.sort_by_key(|shot| shot.number);
         lines.push(String::new());
-        lines.push(format!("## Storyboard · {}{}", episode_label(episode.number), if episode.title.is_empty() { String::new() } else { format!(" · {}", episode.title) }));
+        lines.push(format!(
+            "## Storyboard · {}{}",
+            episode_label(episode.number),
+            if episode.title.is_empty() { String::new() } else { format!(" · {}", episode.title) }
+        ));
 
         for shot in shots {
             let prompt = mentions_to_names(&shot.prompt, board);
-            let references: Vec<String> = shot.assets.iter().filter_map(|key| board.assets.iter().find(|asset| &asset.key == key).map(|asset| asset.name.clone())).collect();
+            let references: Vec<String> = shot
+                .assets
+                .iter()
+                .filter_map(|key| board.assets.iter().find(|asset| &asset.key == key).map(|asset| asset.name.clone()))
+                .collect();
             let seconds = shot.seconds.round().max(0.0) as u64;
 
-            lines.extend([String::new(), format!("### SEG {} · {:02}:{:02}", two(shot.number), seconds / 60, seconds % 60), String::new(), prompt.trim().to_owned()]);
+            lines.extend([
+                String::new(),
+                format!("### SEG {} · {:02}:{:02}", two(shot.number), seconds / 60, seconds % 60),
+                String::new(),
+                prompt.trim().to_owned(),
+            ]);
 
             if !references.is_empty() {
                 lines.extend([String::new(), format!("References: {}", references.join(", "))]);
@@ -267,7 +317,10 @@ fn entry_name(name: &str, file: Option<&str>) -> String {
     let clean = clean.trim();
     let clean = if clean.is_empty() { "file" } else { clean };
     let extension = match file {
-        Some(file) => std::path::Path::new(file.split(['?', '#']).next().unwrap_or_default()).extension().and_then(|value| value.to_str()).map(str::to_lowercase),
+        Some(file) => std::path::Path::new(file.split(['?', '#']).next().unwrap_or_default())
+            .extension()
+            .and_then(|value| value.to_str())
+            .map(str::to_lowercase),
         None => Some("md".to_owned()),
     };
 
@@ -379,8 +432,10 @@ impl ExportCenter {
             entry_name(if name.is_empty() { "Untitled" } else { name }, None).trim_end_matches(".md").to_owned()
         };
         let files: Vec<&&Entry> = chosen.iter().filter(|entry| entry.material.is_some()).collect();
-        let mut names: Vec<String> = files.iter().map(|entry| entry_name(&entry.name, entry.material.as_ref().map(|material| material.file.as_str()))).collect();
-        let mut zip: Vec<ZipFile> = files.iter().map(|entry| ZipFile { name: String::new(), material: entry.material.clone(), bytes: None }).collect();
+        let mut names: Vec<String> =
+            files.iter().map(|entry| entry_name(&entry.name, entry.material.as_ref().map(|material| material.file.as_str()))).collect();
+        let mut zip: Vec<ZipFile> =
+            files.iter().map(|entry| ZipFile { name: String::new(), material: entry.material.clone(), bytes: None }).collect();
 
         if chosen.iter().any(|entry| entry.category == Category::Script) {
             names.push(entry_name(&project, None));
@@ -407,7 +462,13 @@ fn pill(id: SharedString, p: Palette, label: String, count: usize, active: bool)
         .t_caption()
         .cursor_pointer()
         .when(active, |pill| pill.bg(p.primary).text_color(p.inverse))
-        .when(!active, |pill| pill.bg(p.surface).text_color(p.secondary).border_1().border_color(p.border).hover(|style| style.bg(p.surface_hover).text_color(p.primary)))
+        .when(!active, |pill| {
+            pill.bg(p.surface)
+                .text_color(p.secondary)
+                .border_1()
+                .border_color(p.border)
+                .hover(|style| style.bg(p.surface_hover).text_color(p.primary))
+        })
         .child(label)
         .child(count.to_string())
 }
@@ -421,20 +482,23 @@ impl Render for ExportCenter {
             (source.images.clone(), source.export.zip)
         };
         let entity = cx.entity();
-        let shown: Vec<Entry> = self.entries.iter().filter(|entry| self.filter.is_none_or(|filter| entry.category == filter)).cloned().collect();
+        let shown: Vec<Entry> =
+            self.entries.iter().filter(|entry| self.filter.is_none_or(|filter| entry.category == filter)).cloned().collect();
         let chosen: Vec<&Entry> = self.entries.iter().filter(|entry| self.selected.contains(&entry.id)).collect();
         let total: i64 = chosen.iter().map(|entry| entry.size).sum();
-        let exportable: HashSet<String> = self.entries.iter().filter(|entry| entry.state == State::Ready).map(|entry| entry.id.clone()).collect();
+        let exportable: HashSet<String> =
+            self.entries.iter().filter(|entry| entry.state == State::Ready).map(|entry| entry.id.clone()).collect();
         let busy = progress.is_some();
 
         let filters = div().flex().flex_wrap().gap(px(8.)).px(px(24.)).children(FILTERS.into_iter().map(|filter| {
             let count = self.entries.iter().filter(|entry| filter.is_none_or(|category| entry.category == category)).count();
             let key = filter.map_or("all", Category::key);
 
-            pill(SharedString::from(format!("filter-{key}")), p, t(&format!("agent.export.filters.{key}")), count, self.filter == filter).on_click(cx.listener(move |this, _, _, cx| {
-                this.filter = filter;
-                cx.notify();
-            }))
+            pill(SharedString::from(format!("filter-{key}")), p, t(&format!("agent.export.filters.{key}")), count, self.filter == filter)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.filter = filter;
+                    cx.notify();
+                }))
         }));
 
         let cell_width = 176.;
@@ -452,11 +516,25 @@ impl Render for ExportCenter {
             };
             let second = status.unwrap_or_else(|| if entry.size > 0 { format_bytes(entry.size) } else { String::new() });
             let cover: AnyElement = if entry.category == Category::Script {
-                div().w(px(cell_width)).h(px(cell_height)).flex().items_center().justify_center().child(icon("terms", 20, p.secondary)).into_any_element()
+                div()
+                    .w(px(cell_width))
+                    .h(px(cell_height))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon("terms", 20, p.secondary))
+                    .into_any_element()
             } else if entry.poster.is_some() {
                 thumb(&images, entry.poster.as_deref(), px(cell_width), px(cell_height))
             } else {
-                div().w(px(cell_width)).h(px(cell_height)).flex().items_center().justify_center().child(icon(if entry.video { "type-video" } else { "image-sparkle" }, 20, p.tertiary)).into_any_element()
+                div()
+                    .w(px(cell_width))
+                    .h(px(cell_height))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon(if entry.video { "type-video" } else { "image-sparkle" }, 20, p.tertiary))
+                    .into_any_element()
             };
 
             div()
@@ -477,7 +555,9 @@ impl Render for ExportCenter {
                         .overflow_hidden()
                         .bg(p.surface_hover)
                         .child(cover)
-                        .when(selected, |frame| frame.child(div().absolute().top_0().left_0().size_full().rounded(px(8.)).border(px(2.)).border_color(p.accent)))
+                        .when(selected, |frame| {
+                            frame.child(div().absolute().top_0().left_0().size_full().rounded(px(8.)).border(px(2.)).border_color(p.accent))
+                        })
                         .when(!disabled, |frame| {
                             frame.child(
                                 div()
@@ -485,32 +565,70 @@ impl Render for ExportCenter {
                                     .top(px(6.))
                                     .right(px(6.))
                                     .when(!selected, |mark| mark.invisible().group_hover(group.clone(), |style| style.visible()))
-                                    .child(icon(if selected { "checkbox-checked" } else { "checkbox" }, 20, if selected { p.accent } else { p.on_image })),
+                                    .child(icon(
+                                        if selected { "checkbox-checked" } else { "checkbox" },
+                                        20,
+                                        if selected { p.accent } else { p.on_image },
+                                    )),
                             )
                         })
-                        .when(entry.video && entry.state == State::Ready, |frame| frame.child(div().absolute().bottom(px(6.)).left(px(6.)).size(px(20.)).flex().items_center().justify_center().rounded_full().bg(p.overlay_image).child(icon("play", 12, p.on_image)))),
+                        .when(entry.video && entry.state == State::Ready, |frame| {
+                            frame.child(
+                                div()
+                                    .absolute()
+                                    .bottom(px(6.))
+                                    .left(px(6.))
+                                    .size(px(20.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_full()
+                                    .bg(p.overlay_image)
+                                    .child(icon("play", 12, p.on_image)),
+                            )
+                        }),
                 )
-                .child(div().v_flex().min_w_0().child(div().truncate().t_caption().child(entry.name.clone())).child(div().h(px(16.)).truncate().t_tag().text_color(p.tertiary).child(second)))
+                .child(
+                    div()
+                        .v_flex()
+                        .min_w_0()
+                        .child(div().truncate().t_caption().child(entry.name.clone()))
+                        .child(div().h(px(16.)).truncate().t_tag().text_color(p.tertiary).child(second)),
+                )
         });
 
         let grid: AnyElement = if shown.is_empty() {
-            div().h(px(160.)).flex().items_center().justify_center().t_body().text_color(p.tertiary).child(t("agent.export.empty")).into_any_element()
+            div()
+                .h(px(160.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .t_body()
+                .text_color(p.tertiary)
+                .child(t("agent.export.empty"))
+                .into_any_element()
         } else {
             div().flex().flex_wrap().gap(px(16.)).children(cells).into_any_element()
         };
 
-        let select_all = outline_button("export-select-all", p, t("agent.export.selectAll"), exportable.is_empty() || busy).when(!exportable.is_empty() && !busy, |button| {
-            button.on_click(cx.listener(move |this, _, _, cx| {
-                this.selected = exportable.clone();
-                cx.notify();
-            }))
-        });
-        let cancel = outline_button("export-center-cancel", p, t("agent.workspace.cancel"), false).on_click(cx.listener(|_, _, _, cx| cx.emit(ExportCenterEvent::Close)));
+        let select_all = outline_button("export-select-all", p, t("agent.export.selectAll"), exportable.is_empty() || busy).when(
+            !exportable.is_empty() && !busy,
+            |button| {
+                button.on_click(cx.listener(move |this, _, _, cx| {
+                    this.selected = exportable.clone();
+                    cx.notify();
+                }))
+            },
+        );
+        let cancel = outline_button("export-center-cancel", p, t("agent.workspace.cancel"), false)
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(ExportCenterEvent::Close)));
         let run_label = match progress {
             Some((done, total)) => format!("{done} / {total}"),
             None => t("agent.export.exportSelected"),
         };
-        let run = solid_button("export-center-run", p, run_label, chosen.is_empty() || busy).min_w(px(144.)).when(!chosen.is_empty() && !busy, |button| button.on_click(cx.listener(|this, _, _, cx| this.export(cx))));
+        let run = solid_button("export-center-run", p, run_label, chosen.is_empty() || busy)
+            .min_w(px(144.))
+            .when(!chosen.is_empty() && !busy, |button| button.on_click(cx.listener(|this, _, _, cx| this.export(cx))));
 
         let body = div()
             .track_focus(&self.focus)
@@ -545,7 +663,9 @@ impl Render for ExportCenter {
                     ),
             )
             .child(filters)
-            .child(div().id("export-center-grid").mt(px(16.)).max_h(px(480.)).min_h_0().overflow_y_scroll().px(px(24.)).pb(px(4.)).child(grid))
+            .child(
+                div().id("export-center-grid").mt(px(16.)).max_h(px(480.)).min_h_0().overflow_y_scroll().px(px(24.)).pb(px(4.)).child(grid),
+            )
             .child(
                 div()
                     .flex_none()
@@ -555,11 +675,22 @@ impl Render for ExportCenter {
                     .justify_between()
                     .gap(px(16.))
                     .p(px(24.))
-                    .child(div().t_caption().text_color(p.secondary).child(t_with("agent.export.selected", &[("count", chosen.len().to_string()), ("size", format_bytes(total))])))
+                    .child(
+                        div()
+                            .t_caption()
+                            .text_color(p.secondary)
+                            .child(t_with("agent.export.selected", &[("count", chosen.len().to_string()), ("size", format_bytes(total))])),
+                    )
                     .child(div().flex().items_center().gap(px(8.)).child(select_all).child(cancel).child(run)),
             );
 
-        modal(window, p, 800., 24., 0., body, move |_, cx| entity.update(cx, |this, cx| if !this.busy(cx) { cx.emit(ExportCenterEvent::Close) }))
+        modal(window, p, 800., 24., 0., body, move |_, cx| {
+            entity.update(cx, |this, cx| {
+                if !this.busy(cx) {
+                    cx.emit(ExportCenterEvent::Close)
+                }
+            })
+        })
     }
 }
 

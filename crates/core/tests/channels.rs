@@ -36,10 +36,20 @@ async fn channels_metadata_only() {
     assert!(providers[0].models.is_empty() && providers[0].upstream_model);
     assert_eq!(client.channel_models().await.unwrap()["x"], Vec::<String>::new());
 
-    let input = ChannelInput { name: "ark".into(), provider: "ark".into(), model: "seedance".into(), base_url: "https://ark.example/api/v3".into(), upstream_model: String::new(), enabled: None };
+    let input = ChannelInput {
+        name: "ark".into(),
+        provider: "ark".into(),
+        model: "seedance".into(),
+        base_url: "https://ark.example/api/v3".into(),
+        upstream_model: String::new(),
+        enabled: None,
+    };
     client.create_channel(&input).await.unwrap();
     let request = mock.last();
-    assert_eq!(request.json(), json!({ "name": "ark", "provider": "ark", "model": "seedance", "baseUrl": "https://ark.example/api/v3", "upstreamModel": "" }));
+    assert_eq!(
+        request.json(),
+        json!({ "name": "ark", "provider": "ark", "model": "seedance", "baseUrl": "https://ark.example/api/v3", "upstreamModel": "" })
+    );
     assert!(!request.text().to_lowercase().contains("apikey"));
 
     client.update_channel("c1", &ChannelInput::toggled(&channels[0], false)).await.unwrap();
@@ -59,7 +69,14 @@ async fn own_models_and_key_state() {
     let models = client.own_models().await.unwrap();
     assert_eq!((models[0].spec.max_references, models[0].spec.sound.as_str()), (0, "optional"));
 
-    let input = OwnModelInput { name: "wan".into(), provider: "dashscope".into(), base_url: "u".into(), upstream_model: "w".into(), spec: OwnModelSpec { modes: vec!["text".into()], ..Default::default() }, enabled: None };
+    let input = OwnModelInput {
+        name: "wan".into(),
+        provider: "dashscope".into(),
+        base_url: "u".into(),
+        upstream_model: "w".into(),
+        spec: OwnModelSpec { modes: vec!["text".into()], ..Default::default() },
+        enabled: None,
+    };
     let failure = client.create_own_model(&input).await;
     assert!(matches!(failure, Err(Error::Status { status: 400, ref message }) if message == "invalid model"));
     assert_eq!(mock.last().json()["spec"], json!({ "modes": ["text"], "ratios": [], "resolutions": [], "durations": [] }));

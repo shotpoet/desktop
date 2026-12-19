@@ -290,7 +290,8 @@ impl Workspace {
     async fn stamp_of(directory: &Path) -> String {
         match fs::metadata(Self::index_file(directory)).await {
             Ok(info) => {
-                let modified = info.modified().ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok()).map(|span| span.as_nanos()).unwrap_or(0);
+                let modified =
+                    info.modified().ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok()).map(|span| span.as_nanos()).unwrap_or(0);
 
                 format!("{modified}:{}", info.len())
             }
@@ -570,7 +571,8 @@ impl Workspace {
         let mut file = picked.to_path_buf();
 
         if inside(&directory, picked).is_none() {
-            let extension = picked.extension().map(|extension| format!(".{}", extension.to_string_lossy().to_lowercase())).unwrap_or_default();
+            let extension =
+                picked.extension().map(|extension| format!(".{}", extension.to_string_lossy().to_lowercase())).unwrap_or_default();
             let target = directory.join(folder_name(project)).join(kind_folder(kind.name())).join(format!("{asset}{extension}"));
 
             fs::create_dir_all(target.parent().expect("a parent folder")).await?;
@@ -702,7 +704,8 @@ impl Workspace {
     pub async fn clean_staged_exports(&self) -> Result<()> {
         let Some(directory) = self.root().await? else { return Ok(()) };
 
-        let kept: HashSet<PathBuf> = self.read_settings(|settings| settings.kept_exports.clone().unwrap_or_default().into_iter().collect()).await?;
+        let kept: HashSet<PathBuf> =
+            self.read_settings(|settings| settings.kept_exports.clone().unwrap_or_default().into_iter().collect()).await?;
         let mut expired: Vec<(PathBuf, String)> = Vec::new();
 
         let Ok(mut projects) = fs::read_dir(&directory).await else { return Ok(()) };
@@ -725,7 +728,12 @@ impl Workspace {
                     continue;
                 }
 
-                let age = fs::metadata(&file).await.ok().and_then(|info| info.modified().ok()).and_then(|time| SystemTime::now().duration_since(time).ok()).unwrap_or(Duration::ZERO);
+                let age = fs::metadata(&file)
+                    .await
+                    .ok()
+                    .and_then(|info| info.modified().ok())
+                    .and_then(|time| SystemTime::now().duration_since(time).ok())
+                    .unwrap_or(Duration::ZERO);
 
                 if age > STAGED_LIFETIME {
                     expired.push((file, format!("{name}/exports/{file_name}")));
@@ -1046,7 +1054,10 @@ mod tests {
             }
         });
 
-        let impatient = Workspace::with_timing(data, LockTiming { retry: Duration::from_millis(5), stale: Duration::from_millis(300), timeout: Duration::from_millis(200) });
+        let impatient = Workspace::with_timing(
+            data,
+            LockTiming { retry: Duration::from_millis(5), stale: Duration::from_millis(300), timeout: Duration::from_millis(200) },
+        );
 
         assert!(matches!(impatient.update(&root, |_| {}).await, Err(Error::Locked)));
         holder.await.unwrap();
@@ -1143,7 +1154,8 @@ mod tests {
 
         // 工作区标识文件被写坏（空文件）时，重读用完后改写
         std::fs::write(root.join(".shotpoet/workspace"), "").unwrap();
-        let repaired = Workspace::with_timing(data.clone(), LockTiming { retry: Duration::from_millis(1), ..fast() }).id(&root).await.unwrap();
+        let repaired =
+            Workspace::with_timing(data.clone(), LockTiming { retry: Duration::from_millis(1), ..fast() }).id(&root).await.unwrap();
         assert_eq!(std::fs::read_to_string(root.join(".shotpoet/workspace")).unwrap(), repaired);
 
         // 没有工作区标识文件时沿用索引里合法的标识

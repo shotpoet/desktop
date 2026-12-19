@@ -70,7 +70,19 @@ impl McpPanel {
             .detach();
         }
 
-        Self { store, open: None, cells: CellMap::default(), name, call_limit, daily_limit, server, created: None, busy: false, error: String::new(), focus_pending: None }
+        Self {
+            store,
+            open: None,
+            cells: CellMap::default(),
+            name,
+            call_limit,
+            daily_limit,
+            server,
+            created: None,
+            busy: false,
+            error: String::new(),
+            focus_pending: None,
+        }
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
@@ -130,8 +142,10 @@ impl McpPanel {
     fn open_limits(&mut self, grant: &Grant, window: &mut Window, cx: &mut Context<Self>) {
         self.error.clear();
         self.open = Some(Open::Limits(grant.key.clone()));
-        self.call_limit.update(cx, |input, cx| input.set_value(grant.call_limit.map(|value| value.to_string()).unwrap_or_default(), window, cx));
-        self.daily_limit.update(cx, |input, cx| input.set_value(grant.daily_limit.map(|value| value.to_string()).unwrap_or_default(), window, cx));
+        self.call_limit
+            .update(cx, |input, cx| input.set_value(grant.call_limit.map(|value| value.to_string()).unwrap_or_default(), window, cx));
+        self.daily_limit
+            .update(cx, |input, cx| input.set_value(grant.daily_limit.map(|value| value.to_string()).unwrap_or_default(), window, cx));
         self.focus_pending = Some(self.call_limit.clone());
         cx.notify();
     }
@@ -143,7 +157,10 @@ impl McpPanel {
         }
 
         let parse = |value: String| if value.is_empty() { None } else { value.parse::<i64>().ok() };
-        let limits = Limits { call_limit: parse(self.call_limit.read(cx).value().to_string()), daily_limit: parse(self.daily_limit.read(cx).value().to_string()) };
+        let limits = Limits {
+            call_limit: parse(self.call_limit.read(cx).value().to_string()),
+            daily_limit: parse(self.daily_limit.read(cx).value().to_string()),
+        };
 
         if [limits.call_limit, limits.daily_limit].into_iter().flatten().any(|value| !(1..=MAX_LIMIT).contains(&value)) {
             self.error = t_with("errors.account.mcpLimit", &[("count", MAX_LIMIT.to_string())]);
@@ -176,7 +193,13 @@ impl McpPanel {
 }
 
 fn limit_text(grant: &Grant) -> String {
-    let parts: Vec<String> = [grant.call_limit.map(|amount| t_with("account.mcp.perCall", &[("amount", group(amount))])), grant.daily_limit.map(|amount| t_with("account.mcp.perDay", &[("amount", group(amount))]))].into_iter().flatten().collect();
+    let parts: Vec<String> = [
+        grant.call_limit.map(|amount| t_with("account.mcp.perCall", &[("amount", group(amount))])),
+        grant.daily_limit.map(|amount| t_with("account.mcp.perDay", &[("amount", group(amount))])),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
 
     if parts.is_empty() { t("account.mcp.noLimit") } else { parts.join(" · ") }
 }
@@ -204,10 +227,19 @@ impl Render for McpPanel {
         let intro = div()
             .child(section_title(t("account.mcp.title"), true, p))
             .child(div().mt(px(16.)).t_body_strong().child(t("account.mcp.server")))
-            .child(div().mt(px(8.)).t_caption().text_color(p.tertiary).child(inline_flow(
-                &t("account.mcp.serverHint"),
-                div().id("mcp-guide").text_color(p.primary).cursor_pointer().hover(|link| link.opacity(0.7)).child(t("account.mcp.guide")).on_click(move |_, _, cx| cx.open_url(&guide)).into_any_element(),
-            )))
+            .child(
+                div().mt(px(8.)).t_caption().text_color(p.tertiary).child(inline_flow(
+                    &t("account.mcp.serverHint"),
+                    div()
+                        .id("mcp-guide")
+                        .text_color(p.primary)
+                        .cursor_pointer()
+                        .hover(|link| link.opacity(0.7))
+                        .child(t("account.mcp.guide"))
+                        .on_click(move |_, _, cx| cx.open_url(&guide))
+                        .into_any_element(),
+                )),
+            )
             .child(
                 div()
                     .mt(px(16.))
@@ -225,7 +257,13 @@ impl Render for McpPanel {
                     .h_flex()
                     .items_center()
                     .gap(px(16.))
-                    .child(div().flex_1().min_w_0().child(div().t_body_strong().child(t("account.mcp.agentTitle"))).child(div().mt(px(8.)).t_caption().text_color(p.tertiary).child(t("account.mcp.agentHint"))))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().t_body_strong().child(t("account.mcp.agentTitle")))
+                            .child(div().mt(px(8.)).t_caption().text_color(p.tertiary).child(t("account.mcp.agentHint"))),
+                    )
                     .child(button::outline("copy-prompt", t("account.mcp.copyPrompt")).on_click(move |_, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(mcp::setup_prompt(&prompt_client, None)));
                         toast::show(cx, t("account.mcp.promptCopied"), true);
@@ -234,7 +272,12 @@ impl Render for McpPanel {
 
         let cols = [Col::Fr(1.3), Col::Px(128.), Col::Px(128.), Col::Fr(1.2), Col::Px(80.)];
         let grant_table = |rows: Vec<(Grant, String, bool)>, empty: String, created_label: &str, failed: bool| {
-            let mut table = div().mt(px(16.)).child(table_header(&cols, header_labels(&["account.mcp.name", created_label, "account.mcp.lastUsed", "account.mcp.limits", ""]), false, p));
+            let mut table = div().mt(px(16.)).child(table_header(
+                &cols,
+                header_labels(&["account.mcp.name", created_label, "account.mcp.lastUsed", "account.mcp.limits", ""]),
+                false,
+                p,
+            ));
 
             if rows.is_empty() {
                 table = table.child(table_empty(if failed { t("account.loadFailed") } else { empty }, p));
@@ -252,9 +295,17 @@ impl Render for McpPanel {
                 table = table.child(table_row(
                     &cols,
                     vec![
-                        div().truncate().pr(px(16.)).child(grant.name.clone()).children((!host.is_empty()).then(|| div().ml(px(8.)).text_color(p.tertiary).child(host))).into_any_element(),
+                        div()
+                            .truncate()
+                            .pr(px(16.))
+                            .child(grant.name.clone())
+                            .children((!host.is_empty()).then(|| div().ml(px(8.)).text_color(p.tertiary).child(host)))
+                            .into_any_element(),
                         div().tabular().child(format_datetime(&grant.created_at)).into_any_element(),
-                        div().tabular().child(grant.last_used_at.as_deref().map_or_else(|| t("account.mcp.never"), format_datetime)).into_any_element(),
+                        div()
+                            .tabular()
+                            .child(grant.last_used_at.as_deref().map_or_else(|| t("account.mcp.never"), format_datetime))
+                            .into_any_element(),
                         div()
                             .id(SharedString::from(format!("limits-{key}")))
                             .relative()
@@ -263,17 +314,28 @@ impl Render for McpPanel {
                             .cursor_pointer()
                             .child(cell.track())
                             .child(div().truncate().text_color(p.primary).child(limit_text(&grant)))
-                            .children((used > 0).then(|| div().truncate().tabular().text_color(p.tertiary).child(t_with("account.mcp.used", &[("amount", group(used))]))))
+                            .children((used > 0).then(|| {
+                                div()
+                                    .truncate()
+                                    .tabular()
+                                    .text_color(p.tertiary)
+                                    .child(t_with("account.mcp.used", &[("amount", group(used))]))
+                            }))
                             .on_click(cx.listener(move |this, _, window, cx| this.open_limits(&grant_for_limits, window, cx)))
                             .into_any_element(),
                         div()
                             .relative()
                             .w_full()
                             .child(revoke_cell.track())
-                            .child(button::outline(SharedString::from(format!("revoke-{key}")), t("account.mcp.revoke")).small().fill().on_click(cx.listener(move |this, _, _, cx| {
-                                this.open = Some(Open::Revoke { key: revoke_key.clone(), app, name: name.clone() });
-                                cx.notify();
-                            })))
+                            .child(
+                                button::outline(SharedString::from(format!("revoke-{key}")), t("account.mcp.revoke"))
+                                    .small()
+                                    .fill()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.open = Some(Open::Revoke { key: revoke_key.clone(), app, name: name.clone() });
+                                        cx.notify();
+                                    })),
+                            )
                             .into_any_element(),
                     ],
                     p,
@@ -304,7 +366,23 @@ impl Render for McpPanel {
                         .h_flex()
                         .items_center()
                         .gap(px(8.))
-                        .child(div().flex_1().min_w_0().h(px(36.)).px(px(16.)).flex().items_center().rounded_full().bg(p.surface).border_1().border_color(p.border).t_caption().text_color(p.primary).font_family("Menlo").child(div().truncate().child(token.clone())))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .h(px(36.))
+                                .px(px(16.))
+                                .flex()
+                                .items_center()
+                                .rounded_full()
+                                .bg(p.surface)
+                                .border_1()
+                                .border_color(p.border)
+                                .t_caption()
+                                .text_color(p.primary)
+                                .font_family("Menlo")
+                                .child(div().truncate().child(token.clone())),
+                        )
                         .child(button::primary("token-copy", t("account.mcp.copy")).on_click(move |_, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
                             toast::show(cx, t("account.mcp.tokenCopied"), true);
@@ -332,17 +410,38 @@ impl Render for McpPanel {
                     .h_flex()
                     .items_center()
                     .gap(px(16.))
-                    .child(div().flex_1().min_w_0().child(div().t_body_strong().child(t("account.mcp.create"))).child(div().mt(px(8.)).t_caption().text_color(p.tertiary).child(t("account.mcp.createHint"))))
-                    .child(div().relative().child(create_cell.track()).child(button::outline("create-token", t("account.mcp.create")).on_click(cx.listener(|this, _, window, cx| this.open_create(window, cx))))),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().t_body_strong().child(t("account.mcp.create")))
+                            .child(div().mt(px(8.)).t_caption().text_color(p.tertiary).child(t("account.mcp.createHint"))),
+                    )
+                    .child(
+                        div().relative().child(create_cell.track()).child(
+                            button::outline("create-token", t("account.mcp.create"))
+                                .on_click(cx.listener(|this, _, window, cx| this.open_create(window, cx))),
+                        ),
+                    ),
             )
             .children(created)
-            .child(grant_table(token_rows.unwrap_or_default(), t("account.mcp.empty"), "account.mcp.createdAt", matches!(tokens, Load::Failed(_))));
+            .child(grant_table(
+                token_rows.unwrap_or_default(),
+                t("account.mcp.empty"),
+                "account.mcp.createdAt",
+                matches!(tokens, Load::Failed(_)),
+            ));
 
         let apps_section = div()
             .mt(px(48.))
             .child(section_title(t("account.mcp.apps"), true, p))
             .child(div().mt(px(16.)).t_caption().text_color(p.tertiary).child(t("account.mcp.appsHint")))
-            .child(grant_table(app_rows.unwrap_or_default(), t("account.mcp.appsEmpty"), "account.mcp.authorizedAt", matches!(apps, Load::Failed(_))));
+            .child(grant_table(
+                app_rows.unwrap_or_default(),
+                t("account.mcp.appsEmpty"),
+                "account.mcp.authorizedAt",
+                matches!(apps, Load::Failed(_)),
+            ));
 
         let overlay = self.open.clone().map(|open| {
             let dismiss = weak.clone();
@@ -354,36 +453,81 @@ impl Render for McpPanel {
                 Open::Create => {
                     let (me, cancel) = (weak.clone(), weak.clone());
                     let empty = self.name.read(cx).value().trim().is_empty();
-                    let card = form_card(p, 320., t("account.mcp.create"), div().mt(px(12.)).child(field::input(&self.name, window, cx)).into_any_element(), &self.error, vec![
-                        button::outline("create-cancel", t("common.cancel")).disabled(self.busy).on_click(move |_, _, cx| {
-                            let _ = cancel.update(cx, |this, cx| this.close(cx));
-                        }).into_any_element(),
-                        button::primary("create-submit", t("account.mcp.createButton")).disabled(empty || self.busy).on_click(move |_, _, cx| {
-                            let _ = me.update(cx, |this, cx| this.create(cx));
-                        }).into_any_element(),
-                    ]);
+                    let card = form_card(
+                        p,
+                        320.,
+                        t("account.mcp.create"),
+                        div().mt(px(12.)).child(field::input(&self.name, window, cx)).into_any_element(),
+                        &self.error,
+                        vec![
+                            button::outline("create-cancel", t("common.cancel"))
+                                .disabled(self.busy)
+                                .on_click(move |_, _, cx| {
+                                    let _ = cancel.update(cx, |this, cx| this.close(cx));
+                                })
+                                .into_any_element(),
+                            button::primary("create-submit", t("account.mcp.createButton"))
+                                .disabled(empty || self.busy)
+                                .on_click(move |_, _, cx| {
+                                    let _ = me.update(cx, |this, cx| this.create(cx));
+                                })
+                                .into_any_element(),
+                        ],
+                    );
 
                     popup(window, cx, create_cell.get(), Place::new(Side::Below, Align::End, 8.), card, close).into_any_element()
                 }
                 Open::Limits(key) => {
-                    let grant = tokens.ready().and_then(|list| list.iter().find(|grant| grant.key == key).cloned()).or_else(|| apps.ready().and_then(|list| list.iter().find(|app| app.grant.key == key).map(|app| app.grant.clone())));
+                    let grant = tokens.ready().and_then(|list| list.iter().find(|grant| grant.key == key).cloned()).or_else(|| {
+                        apps.ready().and_then(|list| list.iter().find(|app| app.grant.key == key).map(|app| app.grant.clone()))
+                    });
                     let used = grant.as_ref().map_or(0, |grant| grant.used);
                     let (me, cancel) = (weak.clone(), weak.clone());
                     let body = div()
-                        .child(div().mt(px(4.)).t_caption().text_color(p.tertiary).child(t_with("account.mcp.limitsHint", &[("amount", group(used))])))
-                        .child(div().mt(px(12.)).child(field_label(t("account.mcp.callLimit"), p)).child(div().mt(px(4.)).child(field::input(&self.call_limit, window, cx))))
-                        .child(div().mt(px(12.)).child(field_label(t("account.mcp.dailyLimit"), p)).child(div().mt(px(4.)).child(field::input(&self.daily_limit, window, cx))))
+                        .child(
+                            div()
+                                .mt(px(4.))
+                                .t_caption()
+                                .text_color(p.tertiary)
+                                .child(t_with("account.mcp.limitsHint", &[("amount", group(used))])),
+                        )
+                        .child(
+                            div()
+                                .mt(px(12.))
+                                .child(field_label(t("account.mcp.callLimit"), p))
+                                .child(div().mt(px(4.)).child(field::input(&self.call_limit, window, cx))),
+                        )
+                        .child(
+                            div()
+                                .mt(px(12.))
+                                .child(field_label(t("account.mcp.dailyLimit"), p))
+                                .child(div().mt(px(4.)).child(field::input(&self.daily_limit, window, cx))),
+                        )
                         .into_any_element();
-                    let card = form_card(p, 320., t("account.mcp.limitsTitle"), body, &self.error, vec![
-                        button::outline("limits-cancel", t("common.cancel")).disabled(self.busy).on_click(move |_, _, cx| {
-                            let _ = cancel.update(cx, |this, cx| this.close(cx));
-                        }).into_any_element(),
-                        button::primary("limits-save", t("account.mcp.save")).busy(self.busy).on_click(move |_, _, cx| {
-                            let _ = me.update(cx, |this, cx| this.save_limits(cx));
-                        }).into_any_element(),
-                    ]);
+                    let card = form_card(
+                        p,
+                        320.,
+                        t("account.mcp.limitsTitle"),
+                        body,
+                        &self.error,
+                        vec![
+                            button::outline("limits-cancel", t("common.cancel"))
+                                .disabled(self.busy)
+                                .on_click(move |_, _, cx| {
+                                    let _ = cancel.update(cx, |this, cx| this.close(cx));
+                                })
+                                .into_any_element(),
+                            button::primary("limits-save", t("account.mcp.save"))
+                                .busy(self.busy)
+                                .on_click(move |_, _, cx| {
+                                    let _ = me.update(cx, |this, cx| this.save_limits(cx));
+                                })
+                                .into_any_element(),
+                        ],
+                    );
 
-                    popup(window, cx, self.cells.get(&format!("limits-{key}")).get(), Place::new(Side::Below, Align::End, 8.), card, close).into_any_element()
+                    popup(window, cx, self.cells.get(&format!("limits-{key}")).get(), Place::new(Side::Below, Align::End, 8.), card, close)
+                        .into_any_element()
                 }
                 Open::Revoke { key, app, name } => {
                     let (cancel, accept) = (weak.clone(), weak.clone());
@@ -420,7 +564,14 @@ impl Render for McpPanel {
 }
 
 /// 表单弹层：标题、内容、错误说明与右对齐的按钮
-pub(super) fn form_card(p: Palette, width: f32, title: String, body: AnyElement, error: &str, buttons: Vec<AnyElement>) -> impl IntoElement {
+pub(super) fn form_card(
+    p: Palette,
+    width: f32,
+    title: String,
+    body: AnyElement,
+    error: &str,
+    buttons: Vec<AnyElement>,
+) -> impl IntoElement {
     div()
         .w(px(width))
         .p(px(16.))

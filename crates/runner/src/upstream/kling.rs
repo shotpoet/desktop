@@ -104,7 +104,8 @@ impl Channel {
         if self.model.contains("omni") || self.model.contains("image-o1") {
             path = "/images/omni-image";
             payload["result_type"] = json!("single");
-            payload["image_list"] = request.references.iter().map(|reference| json!({"image": encode(reference)})).collect::<Vec<Value>>().into();
+            payload["image_list"] =
+                request.references.iter().map(|reference| json!({"image": encode(reference)})).collect::<Vec<Value>>().into();
         } else if let Some(first) = request.references.first() {
             payload["image"] = json!(encode(first));
             payload["image_reference"] = json!("subject");
@@ -145,7 +146,12 @@ pub(crate) fn decode_kling_task(body: &[u8]) -> Result<TaskResult> {
     let code = response.code.unwrap_or_default();
     let data = response.data.unwrap_or_default();
 
-    let mut result = TaskResult { status: data.task_status.unwrap_or_default(), code: code.to_string(), reason: data.task_status_msg.unwrap_or_default(), ..Default::default() };
+    let mut result = TaskResult {
+        status: data.task_status.unwrap_or_default(),
+        code: code.to_string(),
+        reason: data.task_status_msg.unwrap_or_default(),
+        ..Default::default()
+    };
 
     if code != 0 {
         result.status = "failed".to_owned();
@@ -176,7 +182,9 @@ mod tests {
 
     #[test]
     fn decodes_task_states() {
-        let task = decode_kling_task(br#"{"code":0,"data":{"task_status":"succeed","task_result":{"videos":[{"url":"https://x/v.mp4"}]}}}"#).unwrap();
+        let task =
+            decode_kling_task(br#"{"code":0,"data":{"task_status":"succeed","task_result":{"videos":[{"url":"https://x/v.mp4"}]}}}"#)
+                .unwrap();
         assert_eq!((task.status.as_str(), task.address.as_str(), task.code.as_str()), ("succeed", "https://x/v.mp4", "0"));
 
         let task = decode_kling_task(br#"{"code":0,"data":{"task_status":"succeed","task_result":{"images":[{"url":"i"}]}}}"#).unwrap();
@@ -185,7 +193,8 @@ mod tests {
         let task = decode_kling_task(br#"{"code":0,"data":{"task_status":"failed","task_status_msg":"nsfw"}}"#).unwrap();
         assert_eq!((task.status.as_str(), task.reason.as_str()), ("failed", "nsfw"));
 
-        let task = decode_kling_task(br#"{"code":1200,"message":"bad param","data":{"task_status":"processing","task_status_msg":"x"}}"#).unwrap();
+        let task =
+            decode_kling_task(br#"{"code":1200,"message":"bad param","data":{"task_status":"processing","task_status_msg":"x"}}"#).unwrap();
         assert_eq!((task.status.as_str(), task.code.as_str(), task.reason.as_str()), ("failed", "1200", "bad param"));
     }
 
@@ -214,22 +223,34 @@ mod tests {
         .await;
 
         let mut image = ImageRequest { prompt: "p".into(), ratio: "16:9".into(), resolution: "1080p".into(), ..Default::default() };
-        let result = channel(&mock.base, "kling-v2-5-turbo").kling_video(&Ctx::default(), &VideoRequest { image: image.clone(), duration: 5, sound: true, ..Default::default() }).await.unwrap();
+        let result = channel(&mock.base, "kling-v2-5-turbo")
+            .kling_video(&Ctx::default(), &VideoRequest { image: image.clone(), duration: 5, sound: true, ..Default::default() })
+            .await
+            .unwrap();
 
         assert_eq!(result.data, b"MP4");
 
         image.references = vec![b"hello".to_vec()];
         image.resolution = "720p".into();
-        channel(&mock.base, "kling-v2-5-turbo").kling_video(&Ctx::default(), &VideoRequest { image, duration: 10, ..Default::default() }).await.unwrap();
+        channel(&mock.base, "kling-v2-5-turbo")
+            .kling_video(&Ctx::default(), &VideoRequest { image, duration: 10, ..Default::default() })
+            .await
+            .unwrap();
 
         let sent = mock.requests();
         assert_eq!(sent[0].path, "/videos/text2video");
-        assert_eq!(sent[0].json(), json!({"model_name": "kling-v2-5-turbo", "prompt": "p", "mode": "pro", "sound": "on", "duration": "5", "aspect_ratio": "16:9"}));
+        assert_eq!(
+            sent[0].json(),
+            json!({"model_name": "kling-v2-5-turbo", "prompt": "p", "mode": "pro", "sound": "on", "duration": "5", "aspect_ratio": "16:9"})
+        );
         assert_eq!(sent[1].path, "/videos/text2video/k1");
         assert!(sent[0].headers["authorization"].starts_with("Bearer "));
 
         let second = sent.iter().find(|item| item.path == "/videos/image2video").unwrap();
-        assert_eq!(second.json(), json!({"model_name": "kling-v2-5-turbo", "prompt": "p", "mode": "std", "sound": "off", "duration": "10", "image": "aGVsbG8="}));
+        assert_eq!(
+            second.json(),
+            json!({"model_name": "kling-v2-5-turbo", "prompt": "p", "mode": "std", "sound": "off", "duration": "10", "image": "aGVsbG8="})
+        );
         assert!(sent.iter().any(|item| item.path == "/videos/image2video/k1"));
     }
 
@@ -245,14 +266,23 @@ mod tests {
         })
         .await;
 
-        let request = ImageRequest { prompt: "p".into(), ratio: "1:1".into(), resolution: "2K".into(), references: vec![b"a".to_vec(), b"b".to_vec()], ..Default::default() };
+        let request = ImageRequest {
+            prompt: "p".into(),
+            ratio: "1:1".into(),
+            resolution: "2K".into(),
+            references: vec![b"a".to_vec(), b"b".to_vec()],
+            ..Default::default()
+        };
 
         assert_eq!(channel(&mock.base, "kling-v2-1").kling_image(&Ctx::default(), &request).await.unwrap().data, b"PNG");
         channel(&mock.base, "kling-image-o1").kling_image(&Ctx::default(), &request).await.unwrap();
 
         let sent = mock.requests();
         assert_eq!(sent[0].path, "/images/generations");
-        assert_eq!(sent[0].json(), json!({"model_name": "kling-v2-1", "prompt": "p", "n": 1, "aspect_ratio": "1:1", "resolution": "2k", "image": "YQ==", "image_reference": "subject"}));
+        assert_eq!(
+            sent[0].json(),
+            json!({"model_name": "kling-v2-1", "prompt": "p", "n": 1, "aspect_ratio": "1:1", "resolution": "2k", "image": "YQ==", "image_reference": "subject"})
+        );
 
         let omni = sent.iter().find(|item| item.path == "/images/omni-image").unwrap();
         assert_eq!(

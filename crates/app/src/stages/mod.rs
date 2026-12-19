@@ -80,7 +80,9 @@ pub fn thumb(images: &Images, path: Option<&str>, width: Pixels, height: Pixels)
     let frame = div().w(width).h(height).flex_none().rounded(px(8.)).overflow_hidden().bg(rgb(0xf1eee7));
 
     match path.and_then(|path| images.get(path)) {
-        Some(Thumb::Ready(image)) => frame.child(img(ImageSource::Image(image)).w(width).h(height).object_fit(ObjectFit::Cover)).into_any_element(),
+        Some(Thumb::Ready(image)) => {
+            frame.child(img(ImageSource::Image(image)).w(width).h(height).object_fit(ObjectFit::Cover)).into_any_element()
+        }
         _ => frame.into_any_element(),
     }
 }
@@ -88,4 +90,3 @@ pub fn thumb(images: &Images, path: Option<&str>, width: Pixels, height: Pixels)
 pub fn empty(text: &str) -> AnyElement {
     div().flex_1().flex().items_center().justify_center().opacity(0.5).child(text.to_owned()).into_any_element()
 }
-

@@ -63,7 +63,17 @@ impl Footer {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
         cx.set_global(Handle(cx.entity().downgrade()));
 
-        Self { store, sign_out, in_project: false, account_cell: BoundsCell::default(), pill_cell: BoundsCell::default(), menu: None, drawer: false, dialog: None, request: None }
+        Self {
+            store,
+            sign_out,
+            in_project: false,
+            account_cell: BoundsCell::default(),
+            pill_cell: BoundsCell::default(),
+            menu: None,
+            drawer: false,
+            dialog: None,
+            request: None,
+        }
     }
 
     pub fn set_in_project(&mut self, in_project: bool, cx: &mut Context<Self>) {
@@ -152,7 +162,12 @@ impl Footer {
                     .items_center()
                     .gap(px(8.))
                     .child(avatar(36., &name, store.acct.avatar.clone(), Tone::Secondary, p))
-                    .child(div().min_w_0().child(div().truncate().t_body_strong().child(name)).child(div().truncate().t_caption().text_color(p.disabled).child(store.account.email.clone())))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .child(div().truncate().t_body_strong().child(name))
+                            .child(div().truncate().t_caption().text_color(p.disabled).child(store.account.email.clone())),
+                    )
                     .into_any_element()
             }))
         };
@@ -263,7 +278,13 @@ impl Footer {
             Entry::Item(Item::new(t("nav.channels"), open_tab(Tab::Channels)).icon("layers")),
             Entry::Submenu { icon: Some("theme"), label: t("common.theme").into(), trail: None, width: 196., entries: themes },
             Entry::Submenu { icon: Some("globe"), label: t("common.language").into(), trail: None, width: 196., entries: languages },
-            Entry::Submenu { icon: Some("support"), label: t("nav.support.title").into(), trail: None, width: 220., entries: support_entries },
+            Entry::Submenu {
+                icon: Some("support"),
+                label: t("nav.support.title").into(),
+                trail: None,
+                width: 220.,
+                entries: support_entries,
+            },
             Entry::Separator,
             Entry::Item(Item::new(t("nav.logOut"), move |_, cx| sign_out(cx)).icon("logout")),
         ]
@@ -295,27 +316,30 @@ impl Footer {
         let release = self.store.read(cx).acct.update.clone()?;
 
         Some(
-            div().px(px(8.)).pb(px(8.)).child(
-                div()
-                    .id("update-notice")
-                    .h(px(36.))
-                    .w_full()
-                    .min_w_0()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .px(px(8.))
-                    .rounded(px(8.))
-                    .bg(p.accent.opacity(0.08))
-                    .hover(|notice| notice.bg(p.accent.opacity(0.16)))
-                    .cursor_pointer()
-                    .t_body()
-                    .text_color(p.primary)
-                    .child(icon("download", 16, p.accent))
-                    .child(div().truncate().child(i18n::t_with("desktop.update.download", &[("version", release.version.clone())])))
-                    .on_click(move |_, _, cx| cx.open_url(&release.page)),
-            )
-            .into_any_element(),
+            div()
+                .px(px(8.))
+                .pb(px(8.))
+                .child(
+                    div()
+                        .id("update-notice")
+                        .h(px(36.))
+                        .w_full()
+                        .min_w_0()
+                        .h_flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .px(px(8.))
+                        .rounded(px(8.))
+                        .bg(p.accent.opacity(0.08))
+                        .hover(|notice| notice.bg(p.accent.opacity(0.16)))
+                        .cursor_pointer()
+                        .t_body()
+                        .text_color(p.primary)
+                        .child(icon("download", 16, p.accent))
+                        .child(div().truncate().child(i18n::t_with("desktop.update.download", &[("version", release.version.clone())])))
+                        .on_click(move |_, _, cx| cx.open_url(&release.page)),
+                )
+                .into_any_element(),
         )
     }
 }
@@ -428,4 +452,3 @@ impl Render for Footer {
             .children(dialog)
     }
 }
-

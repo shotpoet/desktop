@@ -322,7 +322,12 @@ pub struct RunStarted {
 
 impl Client {
     /// 回答问答卡，`answers` 以题目的标识为键，`defaulted` 为其中按没有改动的预选项作答的题目标识
-    pub async fn answer_question(&self, card: &str, answers: &BTreeMap<String, Vec<String>>, defaulted: &[String]) -> Result<QuestionContent, Error> {
+    pub async fn answer_question(
+        &self,
+        card: &str,
+        answers: &BTreeMap<String, Vec<String>>,
+        defaulted: &[String],
+    ) -> Result<QuestionContent, Error> {
         let mut body = serde_json::json!({ "answers": answers });
         if !defaulted.is_empty() {
             body["defaulted"] = serde_json::json!(defaulted);

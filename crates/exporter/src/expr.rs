@@ -76,7 +76,11 @@ pub fn keyframes(frames: Option<&[Keyframe]>, base: f64) -> Ex {
         let (a, b) = (frames[index], frames[index + 1]);
         let span = (b.t - a.t).max(1e-6);
         let progress = format!("((@-{})/{})", num(a.t), num(span));
-        let eased = if a.ease == Some(Ease::InOut) { format!("if(lt({progress},0.5),2*{progress}*{progress},1-pow(-2*{progress}+2,2)/2)") } else { progress };
+        let eased = if a.ease == Some(Ease::InOut) {
+            format!("if(lt({progress},0.5),2*{progress}*{progress},1-pow(-2*{progress}+2,2)/2)")
+        } else {
+            progress
+        };
         let segment = format!("{}+({})*{}", num(a.v), num(b.v - a.v), eased);
 
         text = format!("if(lt(@,{}),{segment},{text})", num(b.t));
@@ -98,9 +102,18 @@ mod tests {
     #[test]
     fn keyframe_expression_matches_key_value() {
         let Ok(tools) = Toolchain::locate(None) else { return };
-        let frames = [Keyframe { t: 0.5, v: 0.2, ease: None }, Keyframe { t: 1.5, v: 1.0, ease: Some(Ease::InOut) }, Keyframe { t: 2.0, v: -0.5, ease: None }, Keyframe { t: 3.0, v: 0.7, ease: None }];
+        let frames = [
+            Keyframe { t: 0.5, v: 0.2, ease: None },
+            Keyframe { t: 1.5, v: 1.0, ease: Some(Ease::InOut) },
+            Keyframe { t: 2.0, v: -0.5, ease: None },
+            Keyframe { t: 3.0, v: 0.7, ease: None },
+        ];
         let source = format!("aevalsrc='{}':s=100:d=4", keyframes(Some(&frames), 0.0).text("t"));
-        let output = Command::new(&tools.ffmpeg).args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", &source, "-f", "f32le", "-"]).stdin(Stdio::null()).output().unwrap();
+        let output = Command::new(&tools.ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", &source, "-f", "f32le", "-"])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
         let values: Vec<f32> = output.stdout.chunks_exact(4).map(|bytes| f32::from_le_bytes(bytes.try_into().unwrap())).collect();
 
         assert!(values.len() >= 399, "{}", String::from_utf8_lossy(&output.stderr));

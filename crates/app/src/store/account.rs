@@ -83,8 +83,12 @@ type Reply<T> = Result<T, String>;
 
 impl AppStore {
     /// 在运行时里执行 `future`，完成后回到界面线程调用 `done`
-    fn task<T, F>(&mut self, cx: &mut Context<Self>, future: F, done: impl FnOnce(&mut Self, Result<T, Error>, &mut Context<Self>) + 'static)
-    where
+    fn task<T, F>(
+        &mut self,
+        cx: &mut Context<Self>,
+        future: F,
+        done: impl FnOnce(&mut Self, Result<T, Error>, &mut Context<Self>) + 'static,
+    ) where
         T: Send + 'static,
         F: Future<Output = Result<T, Error>> + Send + 'static,
     {
@@ -125,7 +129,13 @@ impl AppStore {
 
     /// 读取模型的厂商图标，只取站内地址的
     fn fetch_model_icons(&mut self, cx: &mut Context<Self>) {
-        let urls: Vec<String> = self.acct.models.iter().filter_map(|model| model.icon.as_ref().map(|icon| icon.url.clone())).filter(|url| url.starts_with('/')).collect();
+        let urls: Vec<String> = self
+            .acct
+            .models
+            .iter()
+            .filter_map(|model| model.icon.as_ref().map(|icon| icon.url.clone()))
+            .filter(|url| url.starts_with('/'))
+            .collect();
 
         for url in urls {
             if !self.images.claim(&url) {
@@ -148,22 +158,24 @@ impl AppStore {
 
     /// 检查新版本，之后每小时再检查一次
     pub fn check_update(&mut self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| loop {
-            let outcome = shotpoet_core::spawn(async { Updater::new().check_current().await }).await;
-            let alive = this.update(cx, |this, cx| {
-                if let Ok(Ok(outcome)) = outcome {
-                    this.acct.update = match outcome {
-                        Outcome::Available(release) => Some(release),
-                        Outcome::UpToDate { .. } => None,
-                    };
-                    cx.notify();
+        cx.spawn(async move |this, cx| {
+            loop {
+                let outcome = shotpoet_core::spawn(async { Updater::new().check_current().await }).await;
+                let alive = this.update(cx, |this, cx| {
+                    if let Ok(Ok(outcome)) = outcome {
+                        this.acct.update = match outcome {
+                            Outcome::Available(release) => Some(release),
+                            Outcome::UpToDate { .. } => None,
+                        };
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    break;
                 }
-            });
-            if alive.is_err() {
-                break;
-            }
 
-            cx.background_executor().timer(Duration::from_secs(3600)).await;
+                cx.background_executor().timer(Duration::from_secs(3600)).await;
+            }
         })
         .detach();
     }
@@ -366,10 +378,17 @@ impl AppStore {
     }
 
     /// 导出筛选条件下的全部流水，`done` 收到流水
-    pub fn export_logs(&mut self, filter: LogFilter, done: impl FnOnce(Reply<Vec<shotpoet_core::api::billing::CreditLog>>, &mut App) + 'static, cx: &mut Context<Self>) {
+    pub fn export_logs(
+        &mut self,
+        filter: LogFilter,
+        done: impl FnOnce(Reply<Vec<shotpoet_core::api::billing::CreditLog>>, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let client = self.client.clone();
 
-        self.task(cx, async move { client.export_credit_logs(&filter).await }, move |_, result, cx| done(result.map_err(|error| message(&error)), cx));
+        self.task(cx, async move { client.export_credit_logs(&filter).await }, move |_, result, cx| {
+            done(result.map_err(|error| message(&error)), cx)
+        });
     }
 
     pub fn load_orders(&mut self, page: u32, cx: &mut Context<Self>) {
@@ -393,7 +412,9 @@ impl AppStore {
     pub fn invoice(&mut self, payment_id: String, done: impl FnOnce(Reply<Vec<u8>>, &mut App) + 'static, cx: &mut Context<Self>) {
         let client = self.client.clone();
 
-        self.task(cx, async move { client.invoice(&payment_id).await }, move |_, result, cx| done(result.map(|(bytes, _)| bytes).map_err(|error| message(&error)), cx));
+        self.task(cx, async move { client.invoice(&payment_id).await }, move |_, result, cx| {
+            done(result.map(|(bytes, _)| bytes).map_err(|error| message(&error)), cx)
+        });
     }
 
     pub fn load_referral(&mut self, page: u32, cx: &mut Context<Self>) {
@@ -471,9 +492,7 @@ impl AppStore {
 
         self.task(
             cx,
-            async move {
-                if app { client.revoke_mcp_app(&target).await } else { client.revoke_mcp_token(&target).await }
-            },
+            async move { if app { client.revoke_mcp_app(&target).await } else { client.revoke_mcp_token(&target).await } },
             move |this, result, cx| match result {
                 Ok(()) => {
                     if let Load::Ready(tokens) = &mut this.acct.tokens {
@@ -538,7 +557,10 @@ impl AppStore {
 
     pub fn refresh_saved(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            let loaded = shotpoet_core::spawn(async { (Store::open().list().unwrap_or_default(), shotpoet_core::vault::get("availability-probe").is_ok()) }).await;
+            let loaded = shotpoet_core::spawn(async {
+                (Store::open().list().unwrap_or_default(), shotpoet_core::vault::get("availability-probe").is_ok())
+            })
+            .await;
             if let Ok((saved, secure)) = loaded {
                 let _ = this.update(cx, |this, cx| {
                     this.acct.saved = saved;
@@ -579,14 +601,23 @@ impl AppStore {
     }
 
     /// 新建或修改渠道：能查余额的供应商先在本机检查 API Key，再保存云端的元数据，最后把凭证存进钥匙串；`done` 收到结果
-    pub fn save_channel(&mut self, existing: Option<String>, input: ChannelInput, api_key: String, check: bool, done: impl FnOnce(Reply<()>, &mut App) + 'static, cx: &mut Context<Self>) {
+    pub fn save_channel(
+        &mut self,
+        existing: Option<String>,
+        input: ChannelInput,
+        api_key: String,
+        check: bool,
+        done: impl FnOnce(Reply<()>, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let client = self.client.clone();
 
         self.task(
             cx,
             async move {
                 if check && !api_key.is_empty() {
-                    let params = ChannelParams { provider: input.provider.clone(), base_url: input.base_url.clone(), api_key: api_key.clone() };
+                    let params =
+                        ChannelParams { provider: input.provider.clone(), base_url: input.base_url.clone(), api_key: api_key.clone() };
                     if let Err(error) = Runner::new(env!("CARGO_PKG_VERSION")).check(params).await {
                         return Ok(Err(t_with("account.channels.checkFailed", &[("error", error)])));
                     }
@@ -598,7 +629,12 @@ impl AppStore {
                 };
 
                 if !api_key.is_empty() {
-                    let params = Params { api_key: Some(api_key), workflow: None, provider: record.provider.clone(), base_url: record.base_url.clone() };
+                    let params = Params {
+                        api_key: Some(api_key),
+                        workflow: None,
+                        provider: record.provider.clone(),
+                        base_url: record.base_url.clone(),
+                    };
                     if let Err(error) = Store::open().save(&record.key, params) {
                         return Ok(Err(t_with("account.channels.keySaveFailed", &[("error", error.to_string())])));
                     }
@@ -618,7 +654,16 @@ impl AppStore {
     }
 
     /// 新建或修改自定义模型；ComfyUI 另存工作流
-    pub fn save_own_model(&mut self, existing: Option<String>, input: OwnModelInput, api_key: Option<String>, workflow: Option<String>, save_credentials: bool, done: impl FnOnce(Reply<()>, &mut App) + 'static, cx: &mut Context<Self>) {
+    pub fn save_own_model(
+        &mut self,
+        existing: Option<String>,
+        input: OwnModelInput,
+        api_key: Option<String>,
+        workflow: Option<String>,
+        save_credentials: bool,
+        done: impl FnOnce(Reply<()>, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let client = self.client.clone();
 
         self.task(
@@ -656,7 +701,11 @@ impl AppStore {
         self.task(
             cx,
             async move {
-                if own { client.delete_own_model(&key).await? } else { client.delete_channel(&key).await? }
+                if own {
+                    client.delete_own_model(&key).await?
+                } else {
+                    client.delete_channel(&key).await?
+                }
                 let _ = Store::open().remove(&key);
 
                 Ok(())

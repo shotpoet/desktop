@@ -10,7 +10,10 @@ use std::{
 };
 
 use serde::Deserialize;
-use tokio::{io::AsyncWriteExt as _, sync::{Notify, watch}};
+use tokio::{
+    io::AsyncWriteExt as _,
+    sync::{Notify, watch},
+};
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
@@ -134,7 +137,8 @@ impl Saver {
     }
 
     pub fn start_with<C: Cloud>(cloud: Arc<C>, workspace: Arc<Workspace>, timing: SaverTiming) -> Self {
-        let control = Arc::new(Control { notify: Notify::new(), cancel: CancellationToken::new(), status: watch::channel(SaverStatus::default()).0 });
+        let control =
+            Arc::new(Control { notify: Notify::new(), cancel: CancellationToken::new(), status: watch::channel(SaverStatus::default()).0 });
         let engine = Arc::new(Engine { cloud, workspace, timing, control: control.clone(), state: Mutex::new(State::default()) });
 
         // 启动后立即读取一次
@@ -186,7 +190,8 @@ fn direct_path(file: &str) -> Option<String> {
     }
 
     let url = Url::parse("http://site.invalid").ok()?.join(file).ok()?;
-    let pairs: Vec<(String, String)> = url.query_pairs().filter(|(name, _)| name != "direct").map(|(name, value)| (name.into_owned(), value.into_owned())).collect();
+    let pairs: Vec<(String, String)> =
+        url.query_pairs().filter(|(name, _)| name != "direct").map(|(name, value)| (name.into_owned(), value.into_owned())).collect();
     let mut direct = url.clone();
 
     direct.query_pairs_mut().clear().extend_pairs(pairs).append_pair("direct", "1");
@@ -211,7 +216,10 @@ impl<C: Cloud> Engine<C> {
 
     fn publish(&self) {
         let state = self.state.lock().unwrap();
-        let status = SaverStatus { pending: state.queued.len() + state.downloading.len(), failed: state.failed.values().filter(|&&retry| retry > Instant::now()).count() };
+        let status = SaverStatus {
+            pending: state.queued.len() + state.downloading.len(),
+            failed: state.failed.values().filter(|&&retry| retry > Instant::now()).count(),
+        };
 
         drop(state);
         self.control.status.send_if_modified(|current| {
@@ -256,12 +264,21 @@ impl<C: Cloud> Engine<C> {
 
             for output in &generation.outputs {
                 let asset = &output.id;
-                let Some(file) = output.file.as_ref().filter(|_| output.status.as_deref() == Some("succeeded") && output.deleted_at.as_deref().is_none_or(str::is_empty)) else { continue };
+                let Some(file) = output
+                    .file
+                    .as_ref()
+                    .filter(|_| output.status.as_deref() == Some("succeeded") && output.deleted_at.as_deref().is_none_or(str::is_empty))
+                else {
+                    continue;
+                };
 
                 let skip = {
                     let state = self.state.lock().unwrap();
 
-                    state.saved.contains(asset) || state.queued.contains(asset) || state.downloading.contains(asset) || state.failed.get(asset).is_some_and(|&retry| retry > Instant::now())
+                    state.saved.contains(asset)
+                        || state.queued.contains(asset)
+                        || state.downloading.contains(asset)
+                        || state.failed.get(asset).is_some_and(|&retry| retry > Instant::now())
                 };
 
                 if skip {
@@ -326,7 +343,11 @@ impl<C: Cloud> Engine<C> {
     async fn download(&self, item: Download) {
         let folder = item.root.join(folder_name(&item.project)).join(kind_folder(&item.kind));
         let extension = direct_path(&item.file)
-            .and_then(|path| Path::new(path.split('?').next().unwrap_or_default()).extension().map(|extension| format!(".{}", extension.to_string_lossy().to_lowercase())))
+            .and_then(|path| {
+                Path::new(path.split('?').next().unwrap_or_default())
+                    .extension()
+                    .map(|extension| format!(".{}", extension.to_string_lossy().to_lowercase()))
+            })
             .unwrap_or_else(|| fallback_extension(&item.kind).to_owned());
         let target = folder.join(format!("{}{extension}", item.asset));
         let mut temporary = target.clone().into_os_string();

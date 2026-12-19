@@ -115,7 +115,17 @@ impl Channel {
 }
 
 /// 与 Go 的 `url.PathEscape` 一致
-const PATH_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'~').remove(b'$').remove(b'&').remove(b'+').remove(b'=').remove(b':').remove(b'@');
+const PATH_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'~')
+    .remove(b'$')
+    .remove(b'&')
+    .remove(b'+')
+    .remove(b'=')
+    .remove(b':')
+    .remove(b'@');
 
 /// 读出受理的任务：查询路径取提交响应中 `response_url` 的路径（只含 owner/app，带完整端点的路径不能查询），没有时按端点的前两段拼出
 fn fal_task(body: &[u8], segments: &[&str]) -> Result<Task> {
@@ -130,7 +140,8 @@ fn fal_task(body: &[u8], segments: &[&str]) -> Result<Task> {
     let submitted: Submitted = serde_json::from_slice(body)?;
     let escaped = task_path(&submitted.request_id)?;
 
-    let mut task = Task { id: submitted.request_id, path: format!("/{}/{}/requests/{escaped}", segments[0], segments[1]), ..Default::default() };
+    let mut task =
+        Task { id: submitted.request_id, path: format!("/{}/{}/requests/{escaped}", segments[0], segments[1]), ..Default::default() };
 
     let path = address_path(&submitted.response_url);
 
@@ -199,7 +210,9 @@ fn parse_fal_schema(body: &[u8], endpoint: &str) -> ModelInputSchema {
 
     let Ok(document) = serde_json::from_slice::<Document>(body) else { return ModelInputSchema::default() };
 
-    let Some(operation) = document.paths.get(&format!("/{endpoint}")).and_then(|methods| methods.get("post")) else { return ModelInputSchema::default() };
+    let Some(operation) = document.paths.get(&format!("/{endpoint}")).and_then(|methods| methods.get("post")) else {
+        return ModelInputSchema::default();
+    };
 
     let reference = operation.request_body.content.get("application/json").map(|media| media.schema.reference()).unwrap_or_default();
 
@@ -214,14 +227,21 @@ mod tests {
     use super::*;
 
     fn channel(base: &str) -> Channel {
-        Channel { provider: "fal".into(), kind: "video".into(), base_url: base.into(), model: "fal-ai/kling-video/v2.1/master/image-to-video".into(), ..Default::default() }
+        Channel {
+            provider: "fal".into(),
+            kind: "video".into(),
+            base_url: base.into(),
+            model: "fal-ai/kling-video/v2.1/master/image-to-video".into(),
+            ..Default::default()
+        }
     }
 
     #[test]
     fn task_path_follows_the_response_url() {
         let segments = ["fal-ai", "kling-video", "v2.1"];
 
-        let task = fal_task(br#"{"request_id":"r1","response_url":"https://queue.fal.run/fal-ai/kling-video/requests/r1"}"#, &segments).unwrap();
+        let task =
+            fal_task(br#"{"request_id":"r1","response_url":"https://queue.fal.run/fal-ai/kling-video/requests/r1"}"#, &segments).unwrap();
         assert_eq!((task.id.as_str(), task.path.as_str()), ("r1", "/fal-ai/kling-video/requests/r1"));
 
         // 路径不以任务结尾时按端点前两段拼出
@@ -301,7 +321,10 @@ mod tests {
         assert_eq!(result.data, b"VIDEO");
 
         let submit = mock.requests().into_iter().find(|item| item.method == "POST").unwrap();
-        assert_eq!(submit.json(), json!({"prompt": "wave", "image_url": "data:image/png;base64,iVBORw0KGgo=", "duration": "10", "aspect_ratio": "9:16"}));
+        assert_eq!(
+            submit.json(),
+            json!({"prompt": "wave", "image_url": "data:image/png;base64,iVBORw0KGgo=", "duration": "10", "aspect_ratio": "9:16"})
+        );
     }
 
     #[tokio::test]

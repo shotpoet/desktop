@@ -135,7 +135,14 @@ impl ChatPanel {
     pub(super) fn start_rename(&mut self, target: RenameTarget, window: &mut Window, cx: &mut Context<Self>) {
         let current = match &target {
             RenameTarget::Project => self.store.read(cx).board.as_ref().map(|board| board.project.name.clone()).unwrap_or_default(),
-            RenameTarget::Session(key) => self.store.read(cx).sessions.iter().find(|session| &session.key == key).map(|session| session.title.clone()).unwrap_or_default(),
+            RenameTarget::Session(key) => self
+                .store
+                .read(cx)
+                .sessions
+                .iter()
+                .find(|session| &session.key == key)
+                .map(|session| session.title.clone())
+                .unwrap_or_default(),
         };
         let input = self.text_input(&current, "", window, cx);
 
@@ -181,7 +188,11 @@ impl ChatPanel {
     }
 
     fn rename_project(&mut self, name: String, cx: &mut Context<Self>) {
-        let (Some(project), Some(current)) = (self.store.read(cx).project.clone(), self.store.read(cx).board.as_ref().map(|board| board.project.name.clone())) else { return };
+        let (Some(project), Some(current)) =
+            (self.store.read(cx).project.clone(), self.store.read(cx).board.as_ref().map(|board| board.project.name.clone()))
+        else {
+            return;
+        };
 
         if name.is_empty() || name == current {
             return;
@@ -202,7 +213,9 @@ impl ChatPanel {
                     }
                     cx.notify();
                 }),
-                Ok(Err(error)) => this.store.update(cx, |store, cx| store.chat_toast(failure_text(&error, &t("agent.projects.renameFailed")), false, cx)),
+                Ok(Err(error)) => {
+                    this.store.update(cx, |store, cx| store.chat_toast(failure_text(&error, &t("agent.projects.renameFailed")), false, cx))
+                }
                 Err(_) => {}
             });
         })
@@ -224,7 +237,9 @@ impl ChatPanel {
                     });
                     cx.emit(ChatEvent::Project(ProjectAction::Deleted));
                 }
-                Ok(Err(error)) => this.store.update(cx, |store, cx| store.chat_toast(failure_text(&error, &t("agent.projects.deleteFailed")), false, cx)),
+                Ok(Err(error)) => {
+                    this.store.update(cx, |store, cx| store.chat_toast(failure_text(&error, &t("agent.projects.deleteFailed")), false, cx))
+                }
                 Err(_) => {}
             });
         })
@@ -233,20 +248,31 @@ impl ChatPanel {
 
     /// 项目名菜单：重命名、项目设置、偏好记忆、导出、全部项目、删除项目
     pub(super) fn project_menu(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let action = |id: &'static str, name: &'static str, label: String, run: fn(&mut ChatPanel, &mut Window, &mut Context<ChatPanel>)| {
-            menu_item(id, Some(name), label, p).on_click(cx.listener(move |this, _, window, cx| {
-                this.close_popup(cx);
-                run(this, window, cx);
-            }))
-        };
+        let action =
+            |id: &'static str, name: &'static str, label: String, run: fn(&mut ChatPanel, &mut Window, &mut Context<ChatPanel>)| {
+                menu_item(id, Some(name), label, p).on_click(cx.listener(move |this, _, window, cx| {
+                    this.close_popup(cx);
+                    run(this, window, cx);
+                }))
+            };
 
         popup(p)
             .w(px(224.))
-            .child(action("menu-rename", "edit", t("agent.workspace.rename"), |this, window, cx| this.start_rename(RenameTarget::Project, window, cx)))
-            .child(action("menu-settings", "sliders", t("agent.workspace.settings"), |_, _, cx| cx.emit(ChatEvent::Project(ProjectAction::Settings))))
-            .child(action("menu-preferences", "brain", t("agent.preferences.title"), |_, _, cx| cx.emit(ChatEvent::Project(ProjectAction::Preferences))))
-            .child(action("menu-export", "download", t("agent.workspace.export"), |_, _, cx| cx.emit(ChatEvent::Project(ProjectAction::Export))))
-            .child(action("menu-all", "nav-agent", t("agent.workspace.allProjects"), |_, _, cx| cx.emit(ChatEvent::Project(ProjectAction::AllProjects))))
+            .child(action("menu-rename", "edit", t("agent.workspace.rename"), |this, window, cx| {
+                this.start_rename(RenameTarget::Project, window, cx)
+            }))
+            .child(action("menu-settings", "sliders", t("agent.workspace.settings"), |_, _, cx| {
+                cx.emit(ChatEvent::Project(ProjectAction::Settings))
+            }))
+            .child(action("menu-preferences", "brain", t("agent.preferences.title"), |_, _, cx| {
+                cx.emit(ChatEvent::Project(ProjectAction::Preferences))
+            }))
+            .child(action("menu-export", "download", t("agent.workspace.export"), |_, _, cx| {
+                cx.emit(ChatEvent::Project(ProjectAction::Export))
+            }))
+            .child(action("menu-all", "nav-agent", t("agent.workspace.allProjects"), |_, _, cx| {
+                cx.emit(ChatEvent::Project(ProjectAction::AllProjects))
+            }))
             .child(menu_separator(p))
             .child(action("menu-delete", "delete", t("agent.workspace.deleteProject"), |this, _, cx| {
                 this.confirm = Some(Confirm::DeleteProject);
@@ -270,8 +296,12 @@ impl ChatPanel {
                     menu_item(SharedString::from(format!("session-{}", session.key)), None, session_title(session), p)
                         .when(selected, |item| item.bg(p.surface_hover))
                         .child(match session.status.as_str() {
-                            "idle" => div().flex_none().t_caption().text_color(p.tertiary).child(ago(&session.updated_at)).into_any_element(),
-                            "running" => spinner(SharedString::from(format!("session-spin-{}", session.key)), 14., p.accent).into_any_element(),
+                            "idle" => {
+                                div().flex_none().t_caption().text_color(p.tertiary).child(ago(&session.updated_at)).into_any_element()
+                            }
+                            "running" => {
+                                spinner(SharedString::from(format!("session-spin-{}", session.key)), 14., p.accent).into_any_element()
+                            }
                             _ => div().size(px(6.)).flex_none().rounded_full().bg(p.accent).into_any_element(),
                         })
                         .child(div().size(px(16.)).flex_none().when(selected, |s| s.child(icon("check", 16, p.accent))))
@@ -282,10 +312,12 @@ impl ChatPanel {
                 })))
                 .child(menu_separator(p))
             })
-            .child(menu_item("menu-new-session", Some("chat-plus"), t("agent.chat.newSession"), p).on_click(cx.listener(|this, _, _, cx| {
-                this.close_popup(cx);
-                this.store.update(cx, |store, cx| store.create_session(cx));
-            })))
+            .child(menu_item("menu-new-session", Some("chat-plus"), t("agent.chat.newSession"), p).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.close_popup(cx);
+                    this.store.update(cx, |store, cx| store.create_session(cx));
+                },
+            )))
             .child(
                 menu_item("menu-rename-session", Some("edit"), t("agent.chat.renameSession"), p)
                     .when(!has, |item| item.opacity(0.5))
@@ -296,13 +328,17 @@ impl ChatPanel {
                         this.start_rename(RenameTarget::Session(key), window, cx);
                     })),
             )
-            .child(menu_item("menu-delete-session", Some("delete"), t("agent.chat.delete"), p).when(!has, |item| item.opacity(0.5)).on_click(cx.listener(|this, _, _, cx| {
-                let Some(key) = this.store.read(cx).session.as_ref().map(|session| session.key.clone()) else { return };
+            .child(
+                menu_item("menu-delete-session", Some("delete"), t("agent.chat.delete"), p).when(!has, |item| item.opacity(0.5)).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        let Some(key) = this.store.read(cx).session.as_ref().map(|session| session.key.clone()) else { return };
 
-                this.close_popup(cx);
-                this.confirm = Some(Confirm::DeleteSession(key));
-                cx.notify();
-            })))
+                        this.close_popup(cx);
+                        this.confirm = Some(Confirm::DeleteSession(key));
+                        cx.notify();
+                    }),
+                ),
+            )
     }
 }
 

@@ -117,7 +117,10 @@ fn seek_shows_the_right_frame() {
     for time in [2.0, 0.8, 3.4, 0.0] {
         player.seek(time);
 
-        assert!(wait_for(Duration::from_secs(3), || player.frame().is_some_and(|frame| (frame.time - time).abs() < 0.01)), "定位到 {time} 后没有收到对应的画面");
+        assert!(
+            wait_for(Duration::from_secs(3), || player.frame().is_some_and(|frame| (frame.time - time).abs() < 0.01)),
+            "定位到 {time} 后没有收到对应的画面"
+        );
         assert!((player.position() - time).abs() < 0.01);
 
         let frame = player.frame().unwrap();
@@ -188,7 +191,23 @@ fn multi_clip_playback_and_seek() {
     require_ffmpeg!();
 
     let tmp = Tmp::new();
-    let solid = |name: &str, color: &str| tmp.make(name, &["-f", "lavfi", "-i", &format!("color=c={color}:s=320x180:r=25:d=2"), "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"]);
+    let solid = |name: &str, color: &str| {
+        tmp.make(
+            name,
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                &format!("color=c={color}:s=320x180:r=25:d=2"),
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-pix_fmt",
+                "yuv420p",
+            ],
+        )
+    };
     let red = solid("red.mp4", "red");
     let green = solid("green.mp4", "lime");
     let mut second = Clip::new(&green);

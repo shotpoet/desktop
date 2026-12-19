@@ -17,7 +17,8 @@ use super::{Client, Error};
 use crate::agent::nullable;
 
 /// 能上传到资源库的文件类型，与旧客户端一致
-pub const UPLOAD_ACCEPT: &[&str] = &["image/png", "image/jpeg", "image/webp", "video/mp4", "video/webm", "audio/mpeg", "audio/wav", "audio/ogg"];
+pub const UPLOAD_ACCEPT: &[&str] =
+    &["image/png", "image/jpeg", "image/webp", "video/mp4", "video/webm", "audio/mpeg", "audio/wav", "audio/ogg"];
 
 /// 单次上传按这个大小分块读取并上报进度
 const CHUNK: usize = 64 * 1024;

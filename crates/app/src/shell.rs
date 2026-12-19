@@ -61,9 +61,11 @@ impl Shell {
         let collapsed = Layout::get(cx).sidebar_collapsed;
         crate::ui::toast::set_inset(cx, if collapsed { 0. } else { SIDEBAR_WIDTH });
         store.update(cx, |store, cx| store.load_start(cx));
-        start.update(cx, |start, _| start.set_opener(Box::new(move |key, cx| {
-            let _ = shell.update(cx, |this, cx| this.open_project(key, cx));
-        })));
+        start.update(cx, |start, _| {
+            start.set_opener(Box::new(move |key, cx| {
+                let _ = shell.update(cx, |this, cx| this.open_project(key, cx));
+            }))
+        });
 
         let sign_out: std::rc::Rc<dyn Fn(&mut App)> = std::rc::Rc::new(sign_out);
         let footer = cx.new(|cx| crate::account::Footer::new(store.clone(), sign_out, cx));
@@ -100,12 +102,16 @@ impl Shell {
         let target = key.clone();
 
         self.store.update(cx, |store, cx| {
-            store.new_session_in(&key, move |cx| {
-                let _ = shell.update(cx, |this, cx| {
-                    this.page = Page::Workspace;
-                    cx.notify();
-                });
-            }, cx)
+            store.new_session_in(
+                &key,
+                move |cx| {
+                    let _ = shell.update(cx, |this, cx| {
+                        this.page = Page::Workspace;
+                        cx.notify();
+                    });
+                },
+                cx,
+            )
         });
         let _ = target;
     }
@@ -156,8 +162,14 @@ impl Shell {
                                 .text_color(if selected { p.primary } else { p.secondary })
                                 .when(selected, |item| item.bg(p.alpha1))
                                 .hover(|item| item.bg(p.alpha1).text_color(p.primary))
-                                .child(div().flex_1().min_w_0().truncate().child(if session.title.is_empty() { t("agent.chat.sessionTitle") } else { session.title.clone() }))
-                                .when(session.status != "idle", |item| item.child(div().size(px(6.)).flex_none().rounded_full().bg(p.accent)))
+                                .child(div().flex_1().min_w_0().truncate().child(if session.title.is_empty() {
+                                    t("agent.chat.sessionTitle")
+                                } else {
+                                    session.title.clone()
+                                }))
+                                .when(session.status != "idle", |item| {
+                                    item.child(div().size(px(6.)).flex_none().rounded_full().bg(p.accent))
+                                })
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let key = session_key.clone();
                                     this.store.update(cx, |store, cx| store.select_session(&key, cx));

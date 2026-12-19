@@ -29,7 +29,16 @@ pub struct Item {
 
 impl Item {
     pub fn new(label: impl Into<SharedString>, on_click: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        Self { icon: None, leading: None, label: label.into(), trail: None, checked: None, close: true, disabled: false, on_click: Some(Rc::new(on_click)) }
+        Self {
+            icon: None,
+            leading: None,
+            label: label.into(),
+            trail: None,
+            checked: None,
+            close: true,
+            disabled: false,
+            on_click: Some(Rc::new(on_click)),
+        }
     }
 
     pub fn icon(mut self, name: &'static str) -> Self {
@@ -71,7 +80,13 @@ pub enum Entry {
     Item(Item),
     Separator,
     /// 悬停展开的子菜单：`width` 为子菜单宽度
-    Submenu { icon: Option<&'static str>, label: SharedString, trail: Option<SharedString>, width: f32, entries: Vec<Entry> },
+    Submenu {
+        icon: Option<&'static str>,
+        label: SharedString,
+        trail: Option<SharedString>,
+        width: f32,
+        entries: Vec<Entry>,
+    },
     Custom(Custom),
 }
 
@@ -117,7 +132,12 @@ impl MenuView {
 
     /// 可用方向键到达的项
     fn selectable(&self) -> Vec<usize> {
-        self.entries.iter().enumerate().filter(|(_, entry)| matches!(entry, Entry::Submenu { .. }) || matches!(entry, Entry::Item(item) if !item.disabled)).map(|(index, _)| index).collect()
+        self.entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| matches!(entry, Entry::Submenu { .. }) || matches!(entry, Entry::Item(item) if !item.disabled))
+            .map(|(index, _)| index)
+            .collect()
     }
 
     fn key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -127,26 +147,31 @@ impl MenuView {
         match key {
             "escape" => cx.emit(MenuEvent::Dismiss),
             "down" if !selectable.is_empty() => self.highlight = Some(selectable[position.map_or(0, |at| (at + 1) % selectable.len())]),
-            "up" if !selectable.is_empty() => self.highlight = Some(selectable[position.map_or(selectable.len() - 1, |at| (at + selectable.len() - 1) % selectable.len())]),
+            "up" if !selectable.is_empty() => {
+                self.highlight =
+                    Some(selectable[position.map_or(selectable.len() - 1, |at| (at + selectable.len() - 1) % selectable.len())])
+            }
             "home" if !selectable.is_empty() => self.highlight = Some(selectable[0]),
             "end" if !selectable.is_empty() => self.highlight = selectable.last().copied(),
             "left" if self.nested => cx.emit(MenuEvent::Back),
-            "right" | "enter" | "space" => match self.highlight.and_then(|index| self.entries.get(index).cloned().map(|entry| (index, entry))) {
-                Some((index, Entry::Submenu { .. })) => {
-                    self.open = None;
-                    self.open_submenu(index, cx);
-                    self.focus = None;
-                }
-                Some((_, Entry::Item(item))) if key != "right" => {
-                    if let Some(action) = &item.on_click {
-                        action(window, cx);
+            "right" | "enter" | "space" => {
+                match self.highlight.and_then(|index| self.entries.get(index).cloned().map(|entry| (index, entry))) {
+                    Some((index, Entry::Submenu { .. })) => {
+                        self.open = None;
+                        self.open_submenu(index, cx);
+                        self.focus = None;
                     }
-                    if item.close {
-                        cx.emit(MenuEvent::Dismiss);
+                    Some((_, Entry::Item(item))) if key != "right" => {
+                        if let Some(action) = &item.on_click {
+                            action(window, cx);
+                        }
+                        if item.close {
+                            cx.emit(MenuEvent::Dismiss);
+                        }
                     }
+                    _ => {}
                 }
-                _ => {}
-            },
+            }
             _ => {}
         }
 
@@ -180,7 +205,20 @@ impl MenuView {
 
 /// 菜单项的行：高 36、圆角 12，悬停与高亮为 `surface_hover`
 pub fn row(id: impl Into<ElementId>, p: Palette, highlighted: bool) -> Stateful<Div> {
-    div().id(id).h(px(36.)).flex_none().h_flex().items_center().gap(px(8.)).px(px(8.)).rounded(px(12.)).t_body().text_color(p.primary).cursor_pointer().when(highlighted, |row| row.bg(p.surface_hover)).hover(|row| row.bg(p.surface_hover))
+    div()
+        .id(id)
+        .h(px(36.))
+        .flex_none()
+        .h_flex()
+        .items_center()
+        .gap(px(8.))
+        .px(px(8.))
+        .rounded(px(12.))
+        .t_body()
+        .text_color(p.primary)
+        .cursor_pointer()
+        .when(highlighted, |row| row.bg(p.surface_hover))
+        .hover(|row| row.bg(p.surface_hover))
 }
 
 /// 菜单卡片：圆角 20、`surface` 底色、弹层阴影，内边距 8
@@ -272,7 +310,16 @@ impl Render for MenuView {
                             .child(cell.track())
                             .when_some(*name, |row, name| row.child(icon(name, 20, p.primary)))
                             .child(div().flex_1().min_w_0().truncate().child(label.clone()))
-                            .child(div().h_flex().items_center().gap(px(4.)).t_caption().text_color(p.secondary).when_some(trail.clone(), |row, text| row.child(text)).child(icon("chevron-right", 16, p.tertiary)))
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .t_caption()
+                                    .text_color(p.secondary)
+                                    .when_some(trail.clone(), |row, text| row.child(text))
+                                    .child(icon("chevron-right", 16, p.tertiary)),
+                            )
                             .into_any_element(),
                     );
                 }
@@ -301,7 +348,14 @@ impl Render for MenuView {
 }
 
 /// 以 `target` 为触发元素显示菜单
-pub fn show(window: &mut Window, cx: &mut App, view: &Entity<MenuView>, target: Bounds<Pixels>, place: Place, on_dismiss: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
+pub fn show(
+    window: &mut Window,
+    cx: &mut App,
+    view: &Entity<MenuView>,
+    target: Bounds<Pixels>,
+    place: Place,
+    on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
+) -> AnyElement {
     popup(window, cx, target, place, view.clone(), on_dismiss)
 }
 

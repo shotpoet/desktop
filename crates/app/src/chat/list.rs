@@ -96,7 +96,13 @@ pub fn entries_of(snap: &Snap) -> Vec<Entry> {
             }
         }
 
-        let kind = if message.role == "user" { Kind::User } else if message.kind == "text" && !is_event(message) { Kind::Text } else { Kind::Timeline };
+        let kind = if message.role == "user" {
+            Kind::User
+        } else if message.kind == "text" && !is_event(message) {
+            Kind::Text
+        } else {
+            Kind::Timeline
+        };
 
         entries.push(Entry { key: message_key(snap, message), kind, index: Some(index), steps: Vec::new(), working: false });
     }
@@ -113,10 +119,18 @@ pub fn entries_of(snap: &Snap) -> Vec<Entry> {
 fn gap(previous: &Entry, entry: &Entry) -> f32 {
     match previous.kind {
         Kind::User => {
-            if entry.kind == Kind::Timeline { 24. } else { 8. }
+            if entry.kind == Kind::Timeline {
+                24.
+            } else {
+                8.
+            }
         }
         Kind::Text => {
-            if entry.kind == Kind::User { 8. } else { 0. }
+            if entry.kind == Kind::User {
+                8.
+            } else {
+                0.
+            }
         }
         Kind::Timeline => match entry.kind {
             Kind::Timeline => 0.,
@@ -186,11 +200,17 @@ impl ChatPanel {
 
             break;
         }
-        self.pinned = pinned.clone().filter(|key| entries.iter().any(|entry| &entry.key == key && entry.index.is_some_and(|index| !text_of(&snap.messages[index]).is_empty())));
+        self.pinned = pinned.clone().filter(|key| {
+            entries.iter().any(|entry| &entry.key == key && entry.index.is_some_and(|index| !text_of(&snap.messages[index]).is_empty()))
+        });
 
         // 可以重试的一轮：最后一条有快照的用户消息，其后有 Agent 的文字时在最后一条文字下方显示重试
         let last_user = snap.messages.iter().rev().find(|message| message.role == "user" && message.kind == "text");
-        let retry_seq = last_user.filter(|message| idle && message.content.get("checkpoint").and_then(|value| value.as_str()).is_some_and(|value| !value.is_empty())).map(|message| message.seq);
+        let retry_seq = last_user
+            .filter(|message| {
+                idle && message.content.get("checkpoint").and_then(|value| value.as_str()).is_some_and(|value| !value.is_empty())
+            })
+            .map(|message| message.seq);
         let last_text = entries.iter().rposition(|entry| entry.kind == Kind::Text);
 
         let mut wanted: Vec<String> = Vec::new();
@@ -214,16 +234,29 @@ impl ChatPanel {
                     div().into_any_element()
                 };
 
-                let actions = message.filter(|message| message.kind == "text" && !editing && matches!(entry.kind, Kind::User | Kind::Text)).map(|message| {
-                    let content: TextContent = serde_json::from_value(message.content.clone()).unwrap_or_default();
-                    let has_checkpoint = content.checkpoint.as_deref().is_some_and(|value| !value.is_empty());
-                    let seq = message.seq;
-                    let user = entry.kind == Kind::User;
-                    let show_retry = Some(position) == last_text && retry_seq.is_some_and(|retry| seq > retry);
+                let actions = message
+                    .filter(|message| message.kind == "text" && !editing && matches!(entry.kind, Kind::User | Kind::Text))
+                    .map(|message| {
+                        let content: TextContent = serde_json::from_value(message.content.clone()).unwrap_or_default();
+                        let has_checkpoint = content.checkpoint.as_deref().is_some_and(|value| !value.is_empty());
+                        let seq = message.seq;
+                        let user = entry.kind == Kind::User;
+                        let show_retry = Some(position) == last_text && retry_seq.is_some_and(|retry| seq > retry);
 
-                    self.message_actions(&entry.key, content.text.clone(), seq, user, idle && has_checkpoint, show_retry.then(|| retry_seq.unwrap_or(0)), p, cx)
-                });
-                let read_next = message.filter(|message| message.role == "user" && snap.read_next.contains(&message.seq)).map(|_| div().mt(px(4.)).self_end().t_caption().text_color(p.tertiary).child(t("agent.chat.readNext")));
+                        self.message_actions(
+                            &entry.key,
+                            content.text.clone(),
+                            seq,
+                            user,
+                            idle && has_checkpoint,
+                            show_retry.then(|| retry_seq.unwrap_or(0)),
+                            p,
+                            cx,
+                        )
+                    });
+                let read_next = message
+                    .filter(|message| message.role == "user" && snap.read_next.contains(&message.seq))
+                    .map(|_| div().mt(px(4.)).self_end().t_caption().text_color(p.tertiary).child(t("agent.chat.readNext")));
 
                 div()
                     .id(SharedString::from(format!("entry-{}", entry.key)))
@@ -245,7 +278,12 @@ impl ChatPanel {
             }
         });
 
-        let pinned_message = self.pinned.as_ref().and_then(|key| entries.iter().find(|entry| &entry.key == key)).and_then(|entry| entry.index).map(|index| text_of(&snap.messages[index]));
+        let pinned_message = self
+            .pinned
+            .as_ref()
+            .and_then(|key| entries.iter().find(|entry| &entry.key == key))
+            .and_then(|entry| entry.index)
+            .map(|index| text_of(&snap.messages[index]));
         let _ = session;
 
         div()
@@ -275,7 +313,13 @@ impl ChatPanel {
                         }
                         cx.notify();
                     }))
-                    .when(snap.loading_older, |s| s.child(div().h(px(24.)).flex_none().flex().justify_center().child(super::widgets::spinner("older-spin", 14., p.accent))))
+                    .when(snap.loading_older, |s| {
+                        s.child(div().h(px(24.)).flex_none().flex().justify_center().child(super::widgets::spinner(
+                            "older-spin",
+                            14.,
+                            p.accent,
+                        )))
+                    })
                     .children(rows),
             )
             .when_some(pinned_message, |panel, text| panel.child(self.pinned_bubble(&text, p, cx)))
@@ -333,7 +377,17 @@ impl ChatPanel {
 
     /// 一条消息的正文：时间线行、用户气泡或 Agent 的 Markdown 文字
     #[allow(clippy::too_many_arguments)]
-    fn message_row(&self, snap: &Snap, entry: &super::list::Entry, message: &Message, connect: bool, running: bool, wanted: &mut Vec<String>, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn message_row(
+        &self,
+        snap: &Snap,
+        entry: &super::list::Entry,
+        message: &Message,
+        connect: bool,
+        running: bool,
+        wanted: &mut Vec<String>,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         if matches!(message.kind.as_str(), "question" | "confirmation" | "plan" | "results") {
             return self.card_row(snap, message, connect, p, cx).into_any_element();
         }
@@ -364,12 +418,22 @@ impl ChatPanel {
         }
 
         let text = text_of(message);
-        let body = div().min_w_0().t_body().text_color(p.primary).child(TextView::markdown(SharedString::from(format!("md-{}", entry.key)), text.clone()));
+        let body = div()
+            .min_w_0()
+            .t_body()
+            .text_color(p.primary)
+            .child(TextView::markdown(SharedString::from(format!("md-{}", entry.key)), text.clone()));
 
         if self.fresh.contains(&entry.key) {
             let lines = text.split('\n').map(|line| (line.chars().count() / 40 + 1) as u64).sum::<u64>();
 
-            return body.with_animation(SharedString::from(format!("reveal-{}", entry.key)), Animation::new(std::time::Duration::from_millis((lines * 90).clamp(500, 1500))), |element, delta| element.opacity(delta)).into_any_element();
+            return body
+                .with_animation(
+                    SharedString::from(format!("reveal-{}", entry.key)),
+                    Animation::new(std::time::Duration::from_millis((lines * 90).clamp(500, 1500))),
+                    |element, delta| element.opacity(delta),
+                )
+                .into_any_element();
         }
 
         body.into_any_element()
@@ -377,10 +441,23 @@ impl ChatPanel {
 
     /// 用户消息：`background` 底、圆角 18、内边距 12 x 8 的气泡，右对齐，左侧至少留 24；附件缩略图在文字之上，
     /// 要求修改的结果卡、技能与文字里找不到的引用为文字之下的胶囊
-    fn user_bubble(&self, snap: &Snap, key: &str, content: &TextContent, wanted: &mut Vec<String>, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn user_bubble(
+        &self,
+        snap: &Snap,
+        key: &str,
+        content: &TextContent,
+        wanted: &mut Vec<String>,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let store = self.store.read(cx);
-        let all: Vec<(String, Visual)> = content.mentions.iter().map(|mention| (visuals::mention_key(mention), visuals::visual(store, &visuals::mention_key(mention)))).collect();
-        let inline: Vec<&(String, Visual)> = all.iter().filter(|(_, visual)| !visual.name.is_empty() && content.text.contains(&format!("@{}", visual.name))).collect();
+        let all: Vec<(String, Visual)> = content
+            .mentions
+            .iter()
+            .map(|mention| (visuals::mention_key(mention), visuals::visual(store, &visuals::mention_key(mention))))
+            .collect();
+        let inline: Vec<&(String, Visual)> =
+            all.iter().filter(|(_, visual)| !visual.name.is_empty() && content.text.contains(&format!("@{}", visual.name))).collect();
         let loose: Vec<&(String, Visual)> = all.iter().filter(|item| !inline.iter().any(|found| found.0 == item.0)).collect();
 
         let files: Vec<(Option<std::sync::Arc<Image>>, &'static str)> = content
@@ -425,10 +502,25 @@ impl ChatPanel {
         let _ = key;
 
         let pill = |label: String, name: &'static str, image: Option<std::sync::Arc<Image>>| {
-            div().h(px(24.)).max_w_full().h_flex().items_center().gap(px(4.)).rounded_full().bg(alpha(p.accent, 0.08)).pr(px(8.)).pl(px(if image.is_some() || name == "type-image" { 4. } else { 6. })).t_caption().text_color(p.accent).child(match image {
-                Some(image) => img(ImageSource::Image(image)).size(px(16.)).rounded(px(4.)).object_fit(ObjectFit::Cover).into_any_element(),
-                None => icon(name, 16, p.accent).into_any_element(),
-            }).child(div().min_w_0().truncate().child(label))
+            div()
+                .h(px(24.))
+                .max_w_full()
+                .h_flex()
+                .items_center()
+                .gap(px(4.))
+                .rounded_full()
+                .bg(alpha(p.accent, 0.08))
+                .pr(px(8.))
+                .pl(px(if image.is_some() || name == "type-image" { 4. } else { 6. }))
+                .t_caption()
+                .text_color(p.accent)
+                .child(match image {
+                    Some(image) => {
+                        img(ImageSource::Image(image)).size(px(16.)).rounded(px(4.)).object_fit(ObjectFit::Cover).into_any_element()
+                    }
+                    None => icon(name, 16, p.accent).into_any_element(),
+                })
+                .child(div().min_w_0().truncate().child(label))
         };
 
         div()
@@ -443,7 +535,15 @@ impl ChatPanel {
             .py(px(8.))
             .t_body()
             .text_color(p.primary)
-            .when(!files.is_empty(), |bubble| bubble.child(div().h_flex().flex_wrap().gap(px(4.)).children(files.into_iter().map(|(image, fallback)| thumb(image, px(64.), px(64.), 8., fallback, p)))))
+            .when(!files.is_empty(), |bubble| {
+                bubble.child(
+                    div()
+                        .h_flex()
+                        .flex_wrap()
+                        .gap(px(4.))
+                        .children(files.into_iter().map(|(image, fallback)| thumb(image, px(64.), px(64.), 8., fallback, p))),
+                )
+            })
             .when(!content.text.is_empty(), |bubble| bubble.child(self.inline_text(&content.text, &inline_items, p)))
             .when(!loose_images.is_empty() || skill.is_some() || results.is_some(), |bubble| {
                 bubble.child(
@@ -475,7 +575,10 @@ impl ChatPanel {
         };
 
         while !rest.is_empty() {
-            let next = mentions.iter().filter_map(|item| rest.find(&format!("@{}", item.0)).map(|at| (at, item))).min_by_key(|(at, item)| (*at, std::cmp::Reverse(item.0.len())));
+            let next = mentions
+                .iter()
+                .filter_map(|item| rest.find(&format!("@{}", item.0)).map(|at| (at, item)))
+                .min_by_key(|(at, item)| (*at, std::cmp::Reverse(item.0.len())));
             let Some((at, (name, image, icon_name))) = next else {
                 push_text(&mut pieces, rest);
                 break;
@@ -491,10 +594,32 @@ impl ChatPanel {
                     .gap(px(2.))
                     .mx(px(2.))
                     .child(match image {
-                        Some(image) => img(ImageSource::Image(image.clone())).size(px(16.)).rounded(px(4.)).object_fit(ObjectFit::Cover).into_any_element(),
-                        None => div().size(px(16.)).flex_none().rounded(px(4.)).bg(p.surface).flex().items_center().justify_center().child(icon(icon_name, 12, p.secondary)).into_any_element(),
+                        Some(image) => img(ImageSource::Image(image.clone()))
+                            .size(px(16.))
+                            .rounded(px(4.))
+                            .object_fit(ObjectFit::Cover)
+                            .into_any_element(),
+                        None => div()
+                            .size(px(16.))
+                            .flex_none()
+                            .rounded(px(4.))
+                            .bg(p.surface)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon(icon_name, 12, p.secondary))
+                            .into_any_element(),
                     })
-                    .child(div().min_w_0().truncate().rounded(px(4.)).px(px(2.)).bg(alpha(p.accent, 0.08)).text_color(p.accent).child(name.clone()))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .rounded(px(4.))
+                            .px(px(2.))
+                            .bg(alpha(p.accent, 0.08))
+                            .text_color(p.accent)
+                            .child(name.clone()),
+                    )
                     .into_any_element(),
             );
             rest = &rest[at + 1 + name.len()..];
@@ -505,7 +630,17 @@ impl ChatPanel {
 
     /// 消息下方的操作按钮：24 的圆形，悬停这条消息时淡入；用户消息的在右侧，Agent 文字的在左侧
     #[allow(clippy::too_many_arguments)]
-    fn message_actions(&self, key: &str, text: String, seq: i64, user: bool, can_edit: bool, retry: Option<i64>, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    fn message_actions(
+        &self,
+        key: &str,
+        text: String,
+        seq: i64,
+        user: bool,
+        can_edit: bool,
+        retry: Option<i64>,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let copied = self.copied.as_ref().is_some_and(|(copied, _)| copied == key);
         let button = |id: String, name: &'static str, color: Rgba, label: String| {
             div()
@@ -531,7 +666,13 @@ impl ChatPanel {
             .when(!copied, |s| s.invisible().group_hover("message", |s| s.visible()))
             .when(!owned.is_empty(), |row| {
                 row.child(
-                    button(format!("copy-{key}"), if copied { "check" } else { "copy" }, if copied { p.success } else { p.tertiary }, t(if copied { "agent.chat.copied" } else { "agent.chat.copy" })).on_click(cx.listener(move |this, _, _, cx| {
+                    button(
+                        format!("copy-{key}"),
+                        if copied { "check" } else { "copy" },
+                        if copied { p.success } else { p.tertiary },
+                        t(if copied { "agent.chat.copied" } else { "agent.chat.copy" }),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         copy_text(&owned, cx);
                         this.copied = Some((copy_key.clone(), std::time::Instant::now()));
                         cx.notify();
@@ -541,12 +682,22 @@ impl ChatPanel {
             .when(user && can_edit, |row| {
                 let original = text.clone();
 
-                row.child(button(format!("edit-{key}"), "edit", p.tertiary, t("agent.chat.edit")).on_click(cx.listener(move |this, _, window, cx| this.start_edit(seq, &original, window, cx)))).child(button(format!("rewind-{key}"), "history", p.tertiary, t("agent.chat.rewind")).on_click(cx.listener(move |this, _, _, cx| {
-                    this.confirm = Some(Confirm::Rewind(seq));
-                    cx.notify();
-                })))
+                row.child(
+                    button(format!("edit-{key}"), "edit", p.tertiary, t("agent.chat.edit"))
+                        .on_click(cx.listener(move |this, _, window, cx| this.start_edit(seq, &original, window, cx))),
+                )
+                .child(button(format!("rewind-{key}"), "history", p.tertiary, t("agent.chat.rewind")).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.confirm = Some(Confirm::Rewind(seq));
+                        cx.notify();
+                    }),
+                ))
             })
-            .when_some(retry, |row, retry_seq| row.child(button(format!("retry-{key}"), "retry", p.tertiary, t("agent.chat.retry")).on_click(cx.listener(move |this, _, _, cx| this.store.update(cx, |store, cx| store.replace_message(retry_seq, None, cx))))))
+            .when_some(retry, |row, retry_seq| {
+                row.child(button(format!("retry-{key}"), "retry", p.tertiary, t("agent.chat.retry")).on_click(
+                    cx.listener(move |this, _, _, cx| this.store.update(cx, |store, cx| store.replace_message(retry_seq, None, cx))),
+                ))
+            })
     }
 
     fn start_edit(&mut self, seq: i64, text: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -580,7 +731,8 @@ impl ChatPanel {
         }
 
         if value.chars().count() > MAX_TEXT {
-            self.store.update(cx, |store, cx| store.chat_toast(t_with("agent.chat.editTooLong", &[("count", MAX_TEXT.to_string())]), false, cx));
+            self.store
+                .update(cx, |store, cx| store.chat_toast(t_with("agent.chat.editTooLong", &[("count", MAX_TEXT.to_string())]), false, cx));
             return;
         }
 
@@ -604,7 +756,14 @@ impl ChatPanel {
             .bg(p.background)
             .px(px(12.))
             .py(px(8.))
-            .child(div().max_h(px(200.)).mx(px(-8.)).t_body().text_color(p.primary).child(Textarea::new(&editing.editor).appearance(false).bordered(false).small()))
+            .child(
+                div()
+                    .max_h(px(200.))
+                    .mx(px(-8.))
+                    .t_body()
+                    .text_color(p.primary)
+                    .child(Textarea::new(&editing.editor).appearance(false).bordered(false).small()),
+            )
             .child(div().t_caption().text_color(p.tertiary).child(t("agent.chat.editHint")))
             .child(
                 div()

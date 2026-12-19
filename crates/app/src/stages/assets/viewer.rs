@@ -74,8 +74,12 @@ impl AssetsStage {
                     .bg(p.surface)
                     .shadow(shadow_dialog(p))
                     .occlude()
-                    .when_some(soft, |frame, data| frame.child(img(ImageSource::Image(data)).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover)))
-                    .when_some(sharp, |frame, data| frame.child(img(ImageSource::Image(data)).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover)))
+                    .when_some(soft, |frame, data| {
+                        frame.child(img(ImageSource::Image(data)).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover))
+                    })
+                    .when_some(sharp, |frame, data| {
+                        frame.child(img(ImageSource::Image(data)).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover))
+                    })
                     .child(
                         div()
                             .absolute()

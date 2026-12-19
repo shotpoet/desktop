@@ -239,13 +239,33 @@ impl Player {
         }
 
         let canvas = options.canvas.or_else(|| sequence.default_canvas(options.max_edge)).unwrap_or((2, 2));
-        let fps = options.fps.unwrap_or_else(|| if sequence.fps() > 0.0 { sequence.fps().clamp(10.0, 60.0) } else { 30.0 }).clamp(1.0, 240.0);
+        let fps =
+            options.fps.unwrap_or_else(|| if sequence.fps() > 0.0 { sequence.fps().clamp(10.0, 60.0) } else { 30.0 }).clamp(1.0, 240.0);
         let (frame_tx, _) = watch::channel(None);
         let (state_tx, _) = watch::channel(PlayerState::Paused);
         let shared = Arc::new(Shared {
-            ctl: Mutex::new(Ctl { playing: false, pos: 0.0, rate: 1.0, wall: Instant::now(), epoch: 0, refresh: true, closed: false, ended: false, audio_clock: false }),
+            ctl: Mutex::new(Ctl {
+                playing: false,
+                pos: 0.0,
+                rate: 1.0,
+                wall: Instant::now(),
+                epoch: 0,
+                refresh: true,
+                closed: false,
+                ended: false,
+                audio_clock: false,
+            }),
             cv: Condvar::new(),
-            ring: Mutex::new(Ring { buf: VecDeque::new(), epoch: 0, consumed: 0, anchor: 0, latency: 0.0, running: false, rate: 48000, channels: 2 }),
+            ring: Mutex::new(Ring {
+                buf: VecDeque::new(),
+                epoch: 0,
+                consumed: 0,
+                anchor: 0,
+                latency: 0.0,
+                running: false,
+                rate: 48000,
+                channels: 2,
+            }),
             volume: AtomicU32::new(options.volume.clamp(0.0, 1.0).to_bits()),
             muted: AtomicBool::new(false),
             frame_tx,
@@ -263,7 +283,12 @@ impl Player {
             let (ready_tx, ready_rx) = mpsc::sync_channel(1);
             let audio_shared = shared.clone();
 
-            threads.push(thread::Builder::new().name("shotpoet-audio".into()).spawn(move || audio_main(audio_shared, ready_tx)).map_err(|error| Error::Invalid(error.to_string()))?);
+            threads.push(
+                thread::Builder::new()
+                    .name("shotpoet-audio".into())
+                    .spawn(move || audio_main(audio_shared, ready_tx))
+                    .map_err(|error| Error::Invalid(error.to_string()))?,
+            );
 
             // 没有音频设备或打开失败时静默降级为墙钟
             if matches!(ready_rx.recv(), Ok(Ok(()))) {
@@ -277,7 +302,12 @@ impl Player {
 
         let render_shared = shared.clone();
 
-        threads.push(thread::Builder::new().name("shotpoet-render".into()).spawn(move || render_main(render_shared, compositor, fps)).map_err(|error| Error::Invalid(error.to_string()))?);
+        threads.push(
+            thread::Builder::new()
+                .name("shotpoet-render".into())
+                .spawn(move || render_main(render_shared, compositor, fps))
+                .map_err(|error| Error::Invalid(error.to_string()))?,
+        );
 
         Ok(Player { shared, threads: Mutex::new(threads) })
     }
@@ -467,7 +497,14 @@ impl Player {
         let fps = shared.sequence.fps();
         let expected = played * fps;
 
-        PlayerStats { frames_shown: stats.shown, played_seconds: played, frames_expected: expected, frames_dropped: (expected - stats.shown as f64).max(0.0), render_ms_avg: if stats.render_count > 0 { stats.render_total / stats.render_count as f64 } else { 0.0 }, audio_clock: self.uses_audio_clock() }
+        PlayerStats {
+            frames_shown: stats.shown,
+            played_seconds: played,
+            frames_expected: expected,
+            frames_dropped: (expected - stats.shown as f64).max(0.0),
+            render_ms_avg: if stats.render_count > 0 { stats.render_total / stats.render_count as f64 } else { 0.0 },
+            audio_clock: self.uses_audio_clock(),
+        }
     }
 }
 
@@ -793,7 +830,8 @@ impl Feeder {
     }
 
     fn open(&mut self, index: usize, entry: &Entry, source_time: f64, out_rate: u32, channels: u16, player_rate: f64) {
-        let opened = AudioReader::open(&entry.clip.source, out_rate, channels, entry.speed * player_rate).and_then(|mut reader| reader.seek(source_time).map(|()| reader));
+        let opened = AudioReader::open(&entry.clip.source, out_rate, channels, entry.speed * player_rate)
+            .and_then(|mut reader| reader.seek(source_time).map(|()| reader));
 
         match opened {
             Ok(reader) => {
@@ -832,7 +870,10 @@ mod tests {
 
         std::fs::create_dir_all(&dir).unwrap();
 
-        let made = Command::new("ffmpeg").args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=3:sample_rate=44100"]).arg(&path).status();
+        let made = Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=3:sample_rate=44100"])
+            .arg(&path)
+            .status();
 
         if !made.is_ok_and(|status| status.success()) {
             eprintln!("跳过：没有 ffmpeg 命令行");
@@ -885,7 +926,14 @@ mod tests {
             all.extend(feeder.mix(&sequence.entries, 1.0, rate, channels));
         }
 
-        let audible = all.chunks(2).take_while(|_| true).enumerate().filter(|(_, frame)| frame[0].abs() > 1e-4).map(|(index, _)| index).max().unwrap_or(0);
+        let audible = all
+            .chunks(2)
+            .take_while(|_| true)
+            .enumerate()
+            .filter(|(_, frame)| frame[0].abs() > 1e-4)
+            .map(|(index, _)| index)
+            .max()
+            .unwrap_or(0);
 
         assert!((audible as f64 / f64::from(rate) - 1.5).abs() < 0.1, "2 倍速片段在时间线上持续到 {} 秒", audible as f64 / f64::from(rate));
 

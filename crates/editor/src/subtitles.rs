@@ -101,7 +101,21 @@ pub fn with_subtitles(timeline: &Timeline, cues: &[Cue]) -> Timeline {
     if let Some(track) = next.tracks.iter_mut().find(|track| track.subtitles == Some(true)) {
         track.items = items;
     } else {
-        next.tracks.insert(0, Track { key: new_key(), kind: TrackKind::Text, main: None, muted: None, hidden: None, locked: None, subtitles: Some(true), intro: None, outro: None, items });
+        next.tracks.insert(
+            0,
+            Track {
+                key: new_key(),
+                kind: TrackKind::Text,
+                main: None,
+                muted: None,
+                hidden: None,
+                locked: None,
+                subtitles: Some(true),
+                intro: None,
+                outro: None,
+                items,
+            },
+        );
     }
 
     next
@@ -135,7 +149,11 @@ fn stamp(seconds: f64) -> String {
 }
 
 pub fn format_srt(cues: &[Cue]) -> String {
-    cues.iter().enumerate().map(|(index, cue)| format!("{}\n{} --> {}\n{}\n", index + 1, stamp(cue.start), stamp(cue.end), cue.text)).collect::<Vec<_>>().join("\n")
+    cues.iter()
+        .enumerate()
+        .map(|(index, cue)| format!("{}\n{} --> {}\n{}\n", index + 1, stamp(cue.start), stamp(cue.end), cue.text))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// 从 `chars` 开头读 `min` 到 `max` 个数字，返回数值与读到的个数
@@ -186,7 +204,10 @@ fn parse_time(value: &str) -> Option<f64> {
         let rest = &chars[start..];
         let (hours, count) = digits(rest, usize::MAX);
 
-        if count > 0 && rest.get(count) == Some(&':') && let Some((seconds, _)) = clock(&rest[count + 1..]) {
+        if count > 0
+            && rest.get(count) == Some(&':')
+            && let Some((seconds, _)) = clock(&rest[count + 1..])
+        {
             return Some(hours as f64 * 3600.0 + seconds);
         }
 
@@ -273,7 +294,8 @@ mod tests {
 
     #[test]
     fn srt_roundtrip() {
-        let cues = vec![Cue { start: 1.5, end: 3.25, text: "第一行\n第二行".into() }, Cue { start: 3661.0, end: 3662.5, text: "晚".into() }];
+        let cues =
+            vec![Cue { start: 1.5, end: 3.25, text: "第一行\n第二行".into() }, Cue { start: 3661.0, end: 3662.5, text: "晚".into() }];
         let srt = format_srt(&cues);
 
         assert!(srt.starts_with("1\n00:00:01,500 --> 00:00:03,250\n第一行\n第二行\n\n2\n01:01:01,000"));

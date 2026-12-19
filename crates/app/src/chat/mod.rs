@@ -18,9 +18,9 @@ mod cards;
 mod composer;
 mod header;
 mod list;
-mod timeline;
 pub mod text;
 pub mod time;
+mod timeline;
 mod visuals;
 mod widgets;
 
@@ -156,22 +156,24 @@ impl ChatPanel {
         ];
 
         // 工作中每秒刷新一次本轮用时
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(Duration::from_secs(1)).await;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
 
-            let alive = this.update(cx, |this, cx| {
-                let running = this.store.read(cx).session.as_ref().is_some_and(|session| session.status == "running");
-                let expired = this.copied.as_ref().is_some_and(|(_, at)| at.elapsed() >= Duration::from_millis(1500));
+                let alive = this.update(cx, |this, cx| {
+                    let running = this.store.read(cx).session.as_ref().is_some_and(|session| session.status == "running");
+                    let expired = this.copied.as_ref().is_some_and(|(_, at)| at.elapsed() >= Duration::from_millis(1500));
 
-                if expired {
-                    this.copied = None;
+                    if expired {
+                        this.copied = None;
+                    }
+                    if running || expired {
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    break;
                 }
-                if running || expired {
-                    cx.notify();
-                }
-            });
-            if alive.is_err() {
-                break;
             }
         })
         .detach();
@@ -212,7 +214,9 @@ impl ChatPanel {
         let Some((_, key)) = self.changes.take() else { return };
 
         self.store.update(cx, |store, _| {
-            if let Some(message) = store.messages.iter_mut().find(|message| message.kind == "results" && message.content.get("key").and_then(|value| value.as_str()) == Some(key.as_str())) {
+            if let Some(message) = store.messages.iter_mut().find(|message| {
+                message.kind == "results" && message.content.get("key").and_then(|value| value.as_str()) == Some(key.as_str())
+            }) {
                 message.content["status"] = serde_json::json!("changes");
             }
         });
@@ -259,7 +263,13 @@ impl ChatPanel {
         input
     }
 
-    pub(crate) fn subscribe_input(&self, input: &Entity<InputState>, window: &mut Window, cx: &mut Context<Self>, on_event: impl Fn(&mut Self, &InputEvent, &mut Window, &mut Context<Self>) + 'static) {
+    pub(crate) fn subscribe_input(
+        &self,
+        input: &Entity<InputState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        on_event: impl Fn(&mut Self, &InputEvent, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         cx.subscribe_in(input, window, move |this, _, event: &InputEvent, window, cx| on_event(this, event, window, cx)).detach();
     }
 }
@@ -273,7 +283,13 @@ pub(crate) fn typed(message: &Message) -> MessageContent {
 pub(crate) fn results_superseded(message: &Message, messages: &[Message]) -> bool {
     let MessageContent::Results(content) = typed(message) else { return false };
 
-    content.status == "superseded" || (content.status == "open" && messages.iter().any(|item| item.kind == "results" && item.seq > message.seq && item.content.get("plan").and_then(|plan| plan.as_str()) == Some(content.plan.as_str())))
+    content.status == "superseded"
+        || (content.status == "open"
+            && messages.iter().any(|item| {
+                item.kind == "results"
+                    && item.seq > message.seq
+                    && item.content.get("plan").and_then(|plan| plan.as_str()) == Some(content.plan.as_str())
+            }))
 }
 
 /// 等用户处理的卡片，固定在输入框上方、不在对话流里：问答卡、确认卡与没有被接替的结果卡为 open，计划卡为待执行或执行中
@@ -311,7 +327,8 @@ impl Render for ChatPanel {
         }
 
         let snap = self.snapshot(cx);
-        let pending: Vec<usize> = snap.messages.iter().enumerate().filter(|(_, message)| card_pending(message, &snap.messages)).map(|(index, _)| index).collect();
+        let pending: Vec<usize> =
+            snap.messages.iter().enumerate().filter(|(_, message)| card_pending(message, &snap.messages)).map(|(index, _)| index).collect();
 
         // 等用户决定的卡片（执行中的计划不算）：Agent 没在工作、也没有带着结果卡的引用要求修改时，卡片占据输入框的位置
         let deciding: Vec<i64> = pending
@@ -330,15 +347,31 @@ impl Render for ChatPanel {
                 .iter()
                 .rev()
                 .find(|message| !message.content.get("edit").and_then(|edit| edit.as_bool()).unwrap_or(false))
-                .is_some_and(|message| message.role == "event" && message.content.get("text").and_then(|text| text.as_str()) == Some("The user stopped the agent"));
+                .is_some_and(|message| {
+                    message.role == "event"
+                        && message.content.get("text").and_then(|text| text.as_str()) == Some("The user stopped the agent")
+                });
 
-        let results_ref = self.changes.as_ref().filter(|(session, key)| snap.session.as_ref().is_some_and(|current| &current.key == session) && pending.iter().any(|index| snap.messages[*index].kind == "results" && snap.messages[*index].content.get("key").and_then(|value| value.as_str()) == Some(key.as_str()))).map(|(_, key)| key.clone());
+        let results_ref = self
+            .changes
+            .as_ref()
+            .filter(|(session, key)| {
+                snap.session.as_ref().is_some_and(|current| &current.key == session)
+                    && pending.iter().any(|index| {
+                        snap.messages[*index].kind == "results"
+                            && snap.messages[*index].content.get("key").and_then(|value| value.as_str()) == Some(key.as_str())
+                    })
+            })
+            .map(|(_, key)| key.clone());
         let results_title = results_ref.as_ref().map(|key| self.results_title(&snap, key, cx));
 
         self.composer.update(cx, |composer, cx| {
             composer.set_running(running, cx);
             composer.set_placeholder(t(if interrupted { "agent.composer.next" } else { "agent.composer.placeholder" }), window, cx);
-            composer.set_results(results_title.map(|(label, icon)| ResultsRef { key: results_ref.clone().unwrap_or_default(), label, icon }), cx);
+            composer.set_results(
+                results_title.map(|(label, icon)| ResultsRef { key: results_ref.clone().unwrap_or_default(), label, icon }),
+                cx,
+            );
         });
 
         if self.changes.is_some() && results_ref.is_none() {
@@ -353,7 +386,11 @@ impl Render for ChatPanel {
         }
 
         let dock = self.render_dock(&snap, &pending, replaced, &decision_key, p, cx);
-        let body = if has_session || has_sessions { self.render_list(&snap, p, window, cx).into_any_element() } else { self.render_starters(p, cx).into_any_element() };
+        let body = if has_session || has_sessions {
+            self.render_list(&snap, p, window, cx).into_any_element()
+        } else {
+            self.render_starters(p, cx).into_any_element()
+        };
         let _ = alpha;
 
         div()
@@ -399,18 +436,24 @@ impl ChatPanel {
                 this.resizing = Some((width, target));
                 cx.notify();
             }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                if let Some((_, current)) = this.resizing.take() {
-                    this.width = current;
-                    cx.notify();
-                }
-            }))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                if let Some((_, current)) = this.resizing.take() {
-                    this.width = current;
-                    cx.notify();
-                }
-            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if let Some((_, current)) = this.resizing.take() {
+                        this.width = current;
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if let Some((_, current)) = this.resizing.take() {
+                        this.width = current;
+                        cx.notify();
+                    }
+                }),
+            )
             .bg(if self.resizing.is_some() { alpha(p.accent, 0.2) } else { alpha(p.alpha1, 0.0) })
     }
 
@@ -446,7 +489,16 @@ impl ChatPanel {
 
         div()
             .child(backdrop("popup-backdrop", move |_, cx| this.update(cx, |this, cx| this.close_popup(cx))))
-            .child(deferred(anchored().position(at).anchor(anchor).snap_to_window_with_margin(px(16.)).child(widgets::fade_in(div().child(content), SharedString::from(format!("popup-{}", self.popup_id))))).with_priority(3))
+            .child(
+                deferred(
+                    anchored()
+                        .position(at)
+                        .anchor(anchor)
+                        .snap_to_window_with_margin(px(16.))
+                        .child(widgets::fade_in(div().child(content), SharedString::from(format!("popup-{}", self.popup_id)))),
+                )
+                .with_priority(3),
+            )
             .into_any_element()
     }
 
@@ -460,7 +512,11 @@ impl ChatPanel {
             Confirm::DeleteProject => {
                 let name = self.store.read(cx).board.as_ref().map(|board| board.project.name.clone()).unwrap_or_default();
 
-                (t("agent.workspace.deleteProject"), crate::i18n::t_with("agent.workspace.deleteText", &[("name", name)]), t("common.delete"))
+                (
+                    t("agent.workspace.deleteProject"),
+                    crate::i18n::t_with("agent.workspace.deleteText", &[("name", name)]),
+                    t("common.delete"),
+                )
             }
             Confirm::Rewind(_) => (t("agent.chat.rewind"), t("agent.chat.rewindText"), t("agent.chat.rewindOk")),
         };
@@ -478,10 +534,13 @@ impl ChatPanel {
             .justify_center()
             .bg(p.overlay_image)
             .occlude()
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                this.confirm = None;
-                cx.notify();
-            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.confirm = None;
+                    cx.notify();
+                }),
+            )
             .child(
                 div()
                     .id("confirm-box")
@@ -613,7 +672,13 @@ impl ChatPanel {
 
     /// 开场项：没有对话时对话流的位置
     fn render_starters(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        const STARTERS: [(&str, &str); 5] = [("material", "upload"), ("script", "agent-script"), ("characters", "profile"), ("shots", "agent-storyboard"), ("episodes", "view-list")];
+        const STARTERS: [(&str, &str); 5] = [
+            ("material", "upload"),
+            ("script", "agent-script"),
+            ("characters", "profile"),
+            ("shots", "agent-storyboard"),
+            ("episodes", "view-list"),
+        ];
 
         div()
             .id("starters")

@@ -21,7 +21,14 @@ pub enum Side {
 const PAGE: usize = 40;
 
 /// 弹层：宽 320、内边距 8；`dismiss` 在点击弹层之外时调用，`pick` 在点击图片时调用；放在触发按钮外层的 `relative` 容器里
-pub fn picker(p: Palette, source: &AppStore, side: Side, priority: usize, dismiss: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static, pick: impl Fn(LibraryImage, &mut Window, &mut App) + Clone + 'static) -> AnyElement {
+pub fn picker(
+    p: Palette,
+    source: &AppStore,
+    side: Side,
+    priority: usize,
+    dismiss: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    pick: impl Fn(LibraryImage, &mut Window, &mut App) + Clone + 'static,
+) -> AnyElement {
     let library = &source.assets.library;
     let cells: Vec<AnyElement> = library
         .images
@@ -60,11 +67,23 @@ pub fn picker(p: Palette, source: &AppStore, side: Side, priority: usize, dismis
             }))
             .w(px(320.))
             .on_mouse_down_out(dismiss)
-            .child(popup(p).child(div().px(px(8.)).pt(px(4.)).pb(px(8.)).t_caption().text_color(p.tertiary).child(t("composer.mention.library"))).child(if empty {
-                div().px(px(8.)).pb(px(4.)).t_caption().text_color(p.tertiary).child(t("composer.library.empty")).into_any_element()
-            } else {
-                div().id("library-grid").max_h(px(344.)).overflow_y_scroll().h_flex().flex_wrap().gap(px(4.)).children(cells).into_any_element()
-            })),
+            .child(
+                popup(p)
+                    .child(div().px(px(8.)).pt(px(4.)).pb(px(8.)).t_caption().text_color(p.tertiary).child(t("composer.mention.library")))
+                    .child(if empty {
+                        div().px(px(8.)).pb(px(4.)).t_caption().text_color(p.tertiary).child(t("composer.library.empty")).into_any_element()
+                    } else {
+                        div()
+                            .id("library-grid")
+                            .max_h(px(344.))
+                            .overflow_y_scroll()
+                            .h_flex()
+                            .flex_wrap()
+                            .gap(px(4.))
+                            .children(cells)
+                            .into_any_element()
+                    }),
+            ),
     )
     .with_priority(priority)
     .into_any_element()

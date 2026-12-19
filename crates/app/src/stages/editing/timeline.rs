@@ -6,8 +6,9 @@ use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use shotpoet_editor::{
-    DropTarget, DropTrack, Item, Lane, Layout, MaterialKind, SourceKind, Timeline, Track, TrackKind, TrimSide, drag_target_track, drop_target, edge_length, find_item, insert_index, keyframe_times, lane_at, move_in_main, move_item, snap_points, snap_start,
-    source_span, speed_of, trim_item, transition_length, SNAP_RANGE,
+    DropTarget, DropTrack, Item, Lane, Layout, MaterialKind, SNAP_RANGE, SourceKind, Timeline, Track, TrackKind, TrimSide,
+    drag_target_track, drop_target, edge_length, find_item, insert_index, keyframe_times, lane_at, move_in_main, move_item, snap_points,
+    snap_start, source_span, speed_of, transition_length, trim_item,
 };
 
 use super::widgets::{Tip as _, inset_ring, inset_ring2, tool_button};
@@ -62,7 +63,13 @@ fn lanes_of(timeline: &Timeline) -> Vec<Lane> {
 fn ticks(pps: f64) -> (f64, f64) {
     const INTERVALS: [f64; 11] = [0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0];
     let major = INTERVALS.into_iter().find(|value| value * pps >= 80.0).unwrap_or(600.0);
-    let parts = if major == 2.0 || major == 0.5 { 4.0 } else if major == 15.0 { 3.0 } else { 5.0 };
+    let parts = if major == 2.0 || major == 0.5 {
+        4.0
+    } else if major == 15.0 {
+        3.0
+    } else {
+        5.0
+    };
 
     (major, major / parts)
 }
@@ -130,7 +137,10 @@ impl EditingStage {
     fn content_point(&self, position: Point<Pixels>) -> Option<(f32, f32)> {
         let area = self.bounds_of("tl-area")?;
 
-        Some((f32::from(position.x - area.origin.x) - HEADER + self.scroll.x - INSET, f32::from(position.y - area.origin.y) + self.scroll.y))
+        Some((
+            f32::from(position.x - area.origin.x) - HEADER + self.scroll.x - INSET,
+            f32::from(position.y - area.origin.y) + self.scroll.y,
+        ))
     }
 
     fn pps(&self, cx: &App) -> f64 {
@@ -151,7 +161,13 @@ impl EditingStage {
     fn edge_scroll(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(area) = self.bounds_of("tl-area") else { return };
         let left = area.origin.x + px(HEADER);
-        let delta = if position.x < left + px(EDGE_ZONE) { -EDGE_STEP } else if position.x > area.origin.x + area.size.width - px(EDGE_ZONE) { EDGE_STEP } else { 0. };
+        let delta = if position.x < left + px(EDGE_ZONE) {
+            -EDGE_STEP
+        } else if position.x > area.origin.x + area.size.width - px(EDGE_ZONE) {
+            EDGE_STEP
+        } else {
+            0.
+        };
 
         if delta != 0. {
             self.scroll.x = (self.scroll.x + delta).max(0.0);
@@ -167,7 +183,18 @@ impl EditingStage {
 
         if info.locked.unwrap_or(false) {
             // 锁定轨道上的片段只能选中
-            self.gesture = Some(Gesture::Clip(ClipDrag { key: key.to_owned(), track, origin: position, grab: 0., started: false, pointer: 0., index: None, start: None, target: None, shift }));
+            self.gesture = Some(Gesture::Clip(ClipDrag {
+                key: key.to_owned(),
+                track,
+                origin: position,
+                grab: 0.,
+                started: false,
+                pointer: 0.,
+                index: None,
+                start: None,
+                target: None,
+                shift,
+            }));
             return;
         }
 
@@ -191,7 +218,18 @@ impl EditingStage {
 
         let grab = self.content_point(position).map_or(0., |(x, _)| x) - self.clip_x(key, cx);
 
-        self.gesture = Some(Gesture::Clip(ClipDrag { key: key.to_owned(), track, origin: position, grab, started: false, pointer: position.x.into(), index: None, start: None, target: None, shift }));
+        self.gesture = Some(Gesture::Clip(ClipDrag {
+            key: key.to_owned(),
+            track,
+            origin: position,
+            grab,
+            started: false,
+            pointer: position.x.into(),
+            index: None,
+            start: None,
+            target: None,
+            shift,
+        }));
         cx.notify();
     }
 
@@ -263,7 +301,15 @@ impl EditingStage {
             // 没有拖动：点击选中，按住 Shift、⌘ 或 Ctrl 时加选或取消选中
             let selected = self.store.read(cx).editing.selected.clone();
             let key = drag.key.clone();
-            let keys = if drag.shift { if selected.contains(&key) { selected.into_iter().filter(|item| item != &key).collect() } else { [selected, vec![key]].concat() } } else { vec![key] };
+            let keys = if drag.shift {
+                if selected.contains(&key) {
+                    selected.into_iter().filter(|item| item != &key).collect()
+                } else {
+                    [selected, vec![key]].concat()
+                }
+            } else {
+                vec![key]
+            };
 
             self.store.update(cx, |store, cx| store.select_items(keys, cx));
             return;
@@ -403,10 +449,20 @@ impl EditingStage {
     // —— 素材拖到时间轴 ——
 
     /// 素材拖到 `position` 时的落点，指针不在时间轴上时为空
-    pub(super) fn drop_at(&mut self, position: Point<Pixels>, kind: MaterialKind, seconds: f64, cx: &mut Context<Self>) -> Option<DropTarget> {
+    pub(super) fn drop_at(
+        &mut self,
+        position: Point<Pixels>,
+        kind: MaterialKind,
+        seconds: f64,
+        cx: &mut Context<Self>,
+    ) -> Option<DropTarget> {
         let panel = self.bounds_of("tl-panel")?;
 
-        if position.x < panel.origin.x || position.x > panel.origin.x + panel.size.width || position.y < panel.origin.y - px(24.) || position.y > panel.origin.y + panel.size.height + px(24.) {
+        if position.x < panel.origin.x
+            || position.x > panel.origin.x + panel.size.width
+            || position.y < panel.origin.y - px(24.)
+            || position.y > panel.origin.y + panel.size.height + px(24.)
+        {
             self.incoming = None;
             return None;
         }
@@ -489,7 +545,10 @@ impl EditingStage {
                     let start = if dragging { cursor } else { place.map_or(cursor, |place| place.start) };
                     let shift = trim.as_ref().filter(|(key, _)| key == &item.key).map_or(0.0, |(_, shift)| *shift);
 
-                    boxes.insert(item.key.clone(), ClipBox { x: ((start + shift) * pps) as f32, width: ((length * pps) as f32).max(4.0), track: index });
+                    boxes.insert(
+                        item.key.clone(),
+                        ClipBox { x: ((start + shift) * pps) as f32, width: ((length * pps) as f32).max(4.0), track: index },
+                    );
                     cursor = start + length - if dragging { 0.0 } else { place.map_or(0.0, |place| place.overlap) };
                 }
 
@@ -502,7 +561,14 @@ impl EditingStage {
                 let start = moving.and_then(|drag| drag.start).unwrap_or_else(|| place.map_or(0.0, |place| place.start));
                 let lane = moving.and_then(|drag| drag.target).unwrap_or(index);
 
-                boxes.insert(item.key.clone(), ClipBox { x: (start * pps) as f32, width: (((place.map_or(0.0, |place| place.length)) * pps) as f32).max(4.0), track: lane });
+                boxes.insert(
+                    item.key.clone(),
+                    ClipBox {
+                        x: (start * pps) as f32,
+                        width: (((place.map_or(0.0, |place| place.length)) * pps) as f32).max(4.0),
+                        track: lane,
+                    },
+                );
             }
         }
 
@@ -516,8 +582,14 @@ impl EditingStage {
 
         let store = self.store.read(cx);
 
-        if let Some(shot) = item.shot.as_deref().and_then(|key| store.board.as_ref().and_then(|board| board.shots.iter().find(|shot| shot.key == key))) {
-            return if shot.name.trim().is_empty() { format!("{:02}", shot.number) } else { format!("{:02} {}", shot.number, shot.name.trim()) };
+        if let Some(shot) =
+            item.shot.as_deref().and_then(|key| store.board.as_ref().and_then(|board| board.shots.iter().find(|shot| shot.key == key)))
+        {
+            return if shot.name.trim().is_empty() {
+                format!("{:02}", shot.number)
+            } else {
+                format!("{:02} {}", shot.number, shot.name.trim())
+            };
         }
 
         match store.board.as_ref().and_then(|board| board.upload_title(item)) {
@@ -527,7 +599,15 @@ impl EditingStage {
     }
 
     /// 时间轴面板
-    pub(super) fn render_timeline(&mut self, p: Palette, timeline: &Timeline, layout: &Layout, height: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_timeline(
+        &mut self,
+        p: Palette,
+        timeline: &Timeline,
+        layout: &Layout,
+        height: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let store = self.store.read(cx);
         let pps = store.editing.zoom;
         let selected = store.editing.selected.clone();
@@ -541,7 +621,9 @@ impl EditingStage {
         };
         let _ = window;
 
-        let area = self.bounds_of("tl-area").map_or((f32::from(self.last_size.width) - 32.0, height - 32.0), |bounds| (f32::from(bounds.size.width), f32::from(bounds.size.height)));
+        let area = self.bounds_of("tl-area").map_or((f32::from(self.last_size.width) - 32.0, height - 32.0), |bounds| {
+            (f32::from(bounds.size.width), f32::from(bounds.size.height))
+        });
         let view_w = (area.0 - HEADER).max(0.0);
         let lanes = lanes_of(timeline);
         let content_h = lanes.last().map_or(RULER, |lane| (lane.top + lane.height) as f32) + LANE_GAP;
@@ -553,7 +635,11 @@ impl EditingStage {
         self.scroll.y = self.scroll.y.clamp(0.0, max_y);
 
         // 没有手动缩放过时，打开、换方案与剪辑台宽度变化后按宽度适应：整条时间线放得下，至多为默认缩放
-        let fit_key = (self.store.read(cx).current_edit().map(|edit| crate::store::editing::edit_id(&edit)), (area.0 / 8.0) as i64, layout.duration > 0.0);
+        let fit_key = (
+            self.store.read(cx).current_edit().map(|edit| crate::store::editing::edit_id(&edit)),
+            (area.0 / 8.0) as i64,
+            layout.duration > 0.0,
+        );
 
         if self.fit_for.as_ref() != Some(&fit_key) {
             self.fit_for = Some(fit_key);
@@ -570,7 +656,14 @@ impl EditingStage {
         let _ = editing_key;
 
         // 时间轴的缩放滑块：按对数刻度在缩放范围内移动
-        let zoom_slider = self.zoom_slider(zoom_value.ln(), ZOOM_RANGE.0.ln(), ZOOM_RANGE.1.ln(), p, |this, value, cx| this.store.update(cx, |store, cx| store.set_zoom(value.exp(), true, cx)), cx);
+        let zoom_slider = self.zoom_slider(
+            zoom_value.ln(),
+            ZOOM_RANGE.0.ln(),
+            ZOOM_RANGE.1.ln(),
+            p,
+            |this, value, cx| this.store.update(cx, |store, cx| store.set_zoom(value.exp(), true, cx)),
+            cx,
+        );
 
         let toolbar = div()
             .h_flex()
@@ -581,33 +674,58 @@ impl EditingStage {
             .items_center()
             .border_b_1()
             .border_color(p.alpha2)
-            .child(tool_button("tl-undo", "undo", t("agent.editing.undo"), Some("⌘Z"), false, !can_undo, p).on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |store, cx| store.undo(cx)))))
-            .child(tool_button("tl-redo", "redo", t("agent.editing.redo"), Some("⇧⌘Z"), false, !can_redo, p).on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |store, cx| store.redo(cx)))))
+            .child(
+                tool_button("tl-undo", "undo", t("agent.editing.undo"), Some("⌘Z"), false, !can_undo, p)
+                    .on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |store, cx| store.undo(cx)))),
+            )
+            .child(
+                tool_button("tl-redo", "redo", t("agent.editing.redo"), Some("⇧⌘Z"), false, !can_redo, p)
+                    .on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |store, cx| store.redo(cx)))),
+            )
             .child(div().mx_1().h(px(16.)).w(px(1.)).flex_none().bg(p.alpha2))
-            .child(tool_button("tl-split", "agent-editing", t("agent.editing.split"), Some("S"), false, selected.is_empty(), p).on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |store, cx| store.split_at_playhead(cx)))))
-            .child(tool_button("tl-copy", "copy", t("agent.editing.duplicate"), Some("⌘D"), false, selected.len() != 1, p).on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |store, cx| store.duplicate_selected(cx)))))
-            .child(tool_button("tl-delete", "delete", t("agent.editing.delete"), Some("⌫"), false, selected.is_empty(), p).on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |store, cx| store.remove_selected(cx)))))
+            .child(
+                tool_button("tl-split", "agent-editing", t("agent.editing.split"), Some("S"), false, selected.is_empty(), p)
+                    .on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |store, cx| store.split_at_playhead(cx)))),
+            )
+            .child(
+                tool_button("tl-copy", "copy", t("agent.editing.duplicate"), Some("⌘D"), false, selected.len() != 1, p)
+                    .on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |store, cx| store.duplicate_selected(cx)))),
+            )
+            .child(
+                tool_button("tl-delete", "delete", t("agent.editing.delete"), Some("⌫"), false, selected.is_empty(), p)
+                    .on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |store, cx| store.remove_selected(cx)))),
+            )
             .child(div().flex_1().min_w_0())
-            .child(tool_button("tl-snap", "magnet", t("agent.editing.snapping"), None, snapping, false, p).on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |store, cx| {
-                store.editing.snapping = !store.editing.snapping;
-                cx.notify();
-            }))))
-            .child(tool_button("tl-fit", "fit", t("agent.editing.fitTimeline"), None, false, false, p).on_click(cx.listener(|this, _, _, cx| {
-                let width = this.bounds_of("tl-area").map_or(800., |bounds| f32::from(bounds.size.width));
-                let duration = this.snapshot(cx).1.duration;
-                this.scroll.x = 0.;
-                this.store.update(cx, |store, cx| store.set_zoom(fit_zoom(width, duration), true, cx));
-            })))
+            .child(tool_button("tl-snap", "magnet", t("agent.editing.snapping"), None, snapping, false, p).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.store.update(cx, |store, cx| {
+                        store.editing.snapping = !store.editing.snapping;
+                        cx.notify();
+                    })
+                },
+            )))
+            .child(tool_button("tl-fit", "fit", t("agent.editing.fitTimeline"), None, false, false, p).on_click(cx.listener(
+                |this, _, _, cx| {
+                    let width = this.bounds_of("tl-area").map_or(800., |bounds| f32::from(bounds.size.width));
+                    let duration = this.snapshot(cx).1.duration;
+                    this.scroll.x = 0.;
+                    this.store.update(cx, |store, cx| store.set_zoom(fit_zoom(width, duration), true, cx));
+                },
+            )))
             .child(div().mx_1().h(px(16.)).w(px(1.)).flex_none().bg(p.alpha2))
-            .child(tool_button("tl-zoom-out", "zoom-out", t("agent.editing.zoomOut"), None, false, false, p).on_click(cx.listener(|this, _, _, cx| {
-                let zoom = this.pps(cx) / 1.4;
-                this.store.update(cx, |store, cx| store.set_zoom(zoom, true, cx));
-            })))
+            .child(tool_button("tl-zoom-out", "zoom-out", t("agent.editing.zoomOut"), None, false, false, p).on_click(cx.listener(
+                |this, _, _, cx| {
+                    let zoom = this.pps(cx) / 1.4;
+                    this.store.update(cx, |store, cx| store.set_zoom(zoom, true, cx));
+                },
+            )))
             .child(div().mx_2().flex_none().child(zoom_slider))
-            .child(tool_button("tl-zoom-in", "zoom-in", t("agent.editing.zoomIn"), None, false, false, p).on_click(cx.listener(|this, _, _, cx| {
-                let zoom = this.pps(cx) * 1.4;
-                this.store.update(cx, |store, cx| store.set_zoom(zoom, true, cx));
-            })));
+            .child(tool_button("tl-zoom-in", "zoom-in", t("agent.editing.zoomIn"), None, false, false, p).on_click(cx.listener(
+                |this, _, _, cx| {
+                    let zoom = this.pps(cx) * 1.4;
+                    this.store.update(cx, |store, cx| store.set_zoom(zoom, true, cx));
+                },
+            )));
 
         // 内容区：片段、转场标记与关键帧，横向纵向按滚动位置平移
         let mut content: Vec<AnyElement> = Vec::new();
@@ -663,7 +781,19 @@ impl EditingStage {
         if timeline.tracks.iter().all(|track| track.items.is_empty()) && self.incoming.is_none() {
             let lane = lanes.first().copied().unwrap_or(Lane { top: (RULER + LANE_GAP) as f64, height: 64. });
 
-            content.push(div().absolute().left(px(INSET + 16.)).top(px(lane.top as f32 - scroll.y)).h(px(lane.height as f32)).flex().items_center().t_body().text_color(p.tertiary).child(t("agent.editing.emptyTrack")).into_any_element());
+            content.push(
+                div()
+                    .absolute()
+                    .left(px(INSET + 16.))
+                    .top(px(lane.top as f32 - scroll.y))
+                    .h(px(lane.height as f32))
+                    .flex()
+                    .items_center()
+                    .t_body()
+                    .text_color(p.tertiary)
+                    .child(t("agent.editing.emptyTrack"))
+                    .into_any_element(),
+            );
         }
 
         // 放入素材时的落点
@@ -671,7 +801,17 @@ impl EditingStage {
             match target.track {
                 DropTrack::New => {
                     let x = (target.start.unwrap_or(0.0) * pps) as f32;
-                    content.push(div().absolute().left(px(lane_x(x))).top(px(below - scroll.y)).h(px(44.)).w(px(*width)).rounded(px(8.)).shadow(vec![inset_ring2(p.accent)]).into_any_element());
+                    content.push(
+                        div()
+                            .absolute()
+                            .left(px(lane_x(x)))
+                            .top(px(below - scroll.y))
+                            .h(px(44.))
+                            .w(px(*width))
+                            .rounded(px(8.))
+                            .shadow(vec![inset_ring2(p.accent)])
+                            .into_any_element(),
+                    );
                 }
                 DropTrack::Existing(index) => {
                     if let Some(lane) = lanes.get(index) {
@@ -679,12 +819,29 @@ impl EditingStage {
                         let x = match target.index {
                             Some(at) => {
                                 let item = track.items.get(at);
-                                item.and_then(|item| boxes.get(&item.key)).map(|item_box| item_box.x).unwrap_or_else(|| track.items.last().and_then(|item| boxes.get(&item.key)).map_or(0.0, |item_box| item_box.x + item_box.width))
+                                item.and_then(|item| boxes.get(&item.key)).map(|item_box| item_box.x).unwrap_or_else(|| {
+                                    track
+                                        .items
+                                        .last()
+                                        .and_then(|item| boxes.get(&item.key))
+                                        .map_or(0.0, |item_box| item_box.x + item_box.width)
+                                })
                             }
                             None => (target.start.unwrap_or(0.0) * pps) as f32,
                         };
 
-                        content.push(div().absolute().left(px(lane_x(x))).top(px(lane.top as f32 - scroll.y)).h(px(lane.height as f32)).w(px(*width - 2.)).rounded(px(8.)).bg(p.alpha1).shadow(vec![inset_ring2(p.accent)]).into_any_element());
+                        content.push(
+                            div()
+                                .absolute()
+                                .left(px(lane_x(x)))
+                                .top(px(lane.top as f32 - scroll.y))
+                                .h(px(lane.height as f32))
+                                .w(px(*width - 2.))
+                                .rounded(px(8.))
+                                .bg(p.alpha1)
+                                .shadow(vec![inset_ring2(p.accent)])
+                                .into_any_element(),
+                        );
                     }
                 }
             }
@@ -715,7 +872,22 @@ impl EditingStage {
                 }
 
                 let length = layout.placements.get(&item.key).map_or(0.0, |place| place.length);
-                let element = self.render_clip(item, track, track_index, item_box.width, length, lane, selected.contains(&item.key), handles_for.as_ref() == Some(&item.key), moving, lane_x(x), lane.top as f32 - scroll.y, pps, p, cx);
+                let element = self.render_clip(
+                    item,
+                    track,
+                    track_index,
+                    item_box.width,
+                    length,
+                    lane,
+                    selected.contains(&item.key),
+                    handles_for.as_ref() == Some(&item.key),
+                    moving,
+                    lane_x(x),
+                    lane.top as f32 - scroll.y,
+                    pps,
+                    p,
+                    cx,
+                );
 
                 clip_elements.push((selected.contains(&item.key) || moving, element));
             }
@@ -768,11 +940,24 @@ impl EditingStage {
         }
 
         // 框选框
-        if let Some(Gesture::Marquee(marquee)) = self.gesture.as_ref().filter(|gesture| matches!(gesture, Gesture::Marquee(marquee) if marquee.moved)) {
+        if let Some(Gesture::Marquee(marquee)) =
+            self.gesture.as_ref().filter(|gesture| matches!(gesture, Gesture::Marquee(marquee) if marquee.moved))
+        {
             let (left, right) = (marquee.origin.0.min(marquee.current.0), marquee.origin.0.max(marquee.current.0));
             let (top, bottom) = (marquee.origin.1.min(marquee.current.1), marquee.origin.1.max(marquee.current.1));
 
-            content.push(div().absolute().left(px(INSET + left - scroll.x)).top(px(top - scroll.y)).w(px(right - left)).h(px(bottom - top)).rounded(px(4.)).bg(Rgba { a: 0.1, ..p.accent }).shadow(vec![inset_ring(p.accent)]).into_any_element());
+            content.push(
+                div()
+                    .absolute()
+                    .left(px(INSET + left - scroll.x))
+                    .top(px(top - scroll.y))
+                    .w(px(right - left))
+                    .h(px(bottom - top))
+                    .rounded(px(4.))
+                    .bg(Rgba { a: 0.1, ..p.accent })
+                    .shadow(vec![inset_ring(p.accent)])
+                    .into_any_element(),
+            );
         }
 
         // 时间尺：吸顶，长刻度标时间
@@ -791,7 +976,17 @@ impl EditingStage {
                 marks.push((x, is_major));
 
                 if is_major {
-                    labels.push(div().absolute().left(px(x + 4.)).top(px(6.)).t_label().text_color(p.tertiary).whitespace_nowrap().child(format_time(time, major < 1.0)).into_any_element());
+                    labels.push(
+                        div()
+                            .absolute()
+                            .left(px(x + 4.))
+                            .top(px(6.))
+                            .t_label()
+                            .text_color(p.tertiary)
+                            .whitespace_nowrap()
+                            .child(format_time(time, major < 1.0))
+                            .into_any_element(),
+                    );
                 }
             }
 
@@ -806,19 +1001,35 @@ impl EditingStage {
                 .top_0()
                 .h(px(RULER))
                 .bg(p.background)
-                .shadow(vec![BoxShadow { color: p.alpha2.into(), offset: point(px(0.), px(1.)), blur_radius: px(0.), spread_radius: px(0.), inset: false }])
+                .shadow(vec![BoxShadow {
+                    color: p.alpha2.into(),
+                    offset: point(px(0.), px(1.)),
+                    blur_radius: px(0.),
+                    spread_radius: px(0.),
+                    inset: false,
+                }])
                 .cursor_pointer()
-                .child(canvas(
-                    |_, _, _| (),
-                    move |bounds, _, window, _| {
-                        for (x, is_major) in marks {
-                            let height = if is_major { 12. } else { 6. };
-                            let color = if is_major { major_color } else { minor_color };
+                .child(
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, _, window, _| {
+                            for (x, is_major) in marks {
+                                let height = if is_major { 12. } else { 6. };
+                                let color = if is_major { major_color } else { minor_color };
 
-                            window.paint_quad(fill(Bounds::new(point(bounds.origin.x + px(x), bounds.origin.y + bounds.size.height - px(height)), size(px(1.), px(height))), color));
-                        }
-                    },
-                ).absolute().size_full())
+                                window.paint_quad(fill(
+                                    Bounds::new(
+                                        point(bounds.origin.x + px(x), bounds.origin.y + bounds.size.height - px(height)),
+                                        size(px(1.), px(height)),
+                                    ),
+                                    color,
+                                ));
+                            }
+                        },
+                    )
+                    .absolute()
+                    .size_full(),
+                )
                 .children(labels)
                 .on_mouse_down(
                     MouseButton::Left,
@@ -830,9 +1041,23 @@ impl EditingStage {
         };
 
         // 轨道头：贴住左侧
-        let headers = div().absolute().left_0().top_0().bottom_0().w(px(HEADER)).bg(p.background).shadow(vec![BoxShadow { color: p.alpha2.into(), offset: point(px(1.), px(0.)), blur_radius: px(0.), spread_radius: px(0.), inset: false }]).children(
-            timeline.tracks.iter().enumerate().map(|(index, track)| self.track_header(track, index, lanes[index], scroll.y, p, cx)),
-        );
+        let headers = div()
+            .absolute()
+            .left_0()
+            .top_0()
+            .bottom_0()
+            .w(px(HEADER))
+            .bg(p.background)
+            .shadow(vec![BoxShadow {
+                color: p.alpha2.into(),
+                offset: point(px(1.), px(0.)),
+                blur_radius: px(0.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
+            .children(
+                timeline.tracks.iter().enumerate().map(|(index, track)| self.track_header(track, index, lanes[index], scroll.y, p, cx)),
+            );
 
         // 播放头：贯穿时间尺与轨道的 2px 竖线，顶部为 12 x 21 的滑块
         let head_x = lane_x((playhead * pps) as f32);
@@ -897,7 +1122,18 @@ impl EditingStage {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn transition_marks(&self, track: &Track, track_index: usize, layout: &Layout, lane: &Lane, pps: f64, scroll: Point<f32>, p: Palette, cx: &mut Context<Self>, content: &mut Vec<AnyElement>) {
+    fn transition_marks(
+        &self,
+        track: &Track,
+        track_index: usize,
+        layout: &Layout,
+        lane: &Lane,
+        pps: f64,
+        scroll: Point<f32>,
+        p: Palette,
+        cx: &mut Context<Self>,
+        content: &mut Vec<AnyElement>,
+    ) {
         let _ = track_index;
         let first = &track.items[0];
         let last = &track.items[track.items.len() - 1];
@@ -915,7 +1151,15 @@ impl EditingStage {
         let mut marks: Vec<Mark> = Vec::new();
 
         if let Some(head) = layout.placements.get(&first.key) {
-            marks.push(Mark { key: format!("intro-{}", first.key), place: "intro", item: first.key.clone(), transition: track.intro, x: head.start * pps + 12., from: head.start, to: head.start + edge_length(track.intro, head.length) });
+            marks.push(Mark {
+                key: format!("intro-{}", first.key),
+                place: "intro",
+                item: first.key.clone(),
+                transition: track.intro,
+                x: head.start * pps + 12.,
+                from: head.start,
+                to: head.start + edge_length(track.intro, head.length),
+            });
         }
 
         for item in &track.items[..track.items.len() - 1] {
@@ -933,7 +1177,15 @@ impl EditingStage {
         }
 
         if let Some(end) = layout.placements.get(&last.key) {
-            marks.push(Mark { key: format!("outro-{}", last.key), place: "outro", item: last.key.clone(), transition: track.outro, x: (end.start + end.length) * pps - 12., from: end.start + end.length - edge_length(track.outro, end.length), to: end.start + end.length });
+            marks.push(Mark {
+                key: format!("outro-{}", last.key),
+                place: "outro",
+                item: last.key.clone(),
+                transition: track.outro,
+                x: (end.start + end.length) * pps - 12.,
+                from: end.start + end.length - edge_length(track.outro, end.length),
+                to: end.start + end.length,
+            });
         }
 
         let _ = transition_length;
@@ -958,7 +1210,11 @@ impl EditingStage {
 
             let active = mark.transition.is_some();
             let label = match mark.transition {
-                Some(transition) => format!("{} · {}", t(&format!("agent.editing.places.{}", mark.place)), t(&format!("agent.editing.transitions.{}", transition_key(transition.kind)))),
+                Some(transition) => format!(
+                    "{} · {}",
+                    t(&format!("agent.editing.places.{}", mark.place)),
+                    t(&format!("agent.editing.transitions.{}", transition_key(transition.kind)))
+                ),
                 None => t(match mark.place {
                     "intro" => "agent.editing.addIntro",
                     "outro" => "agent.editing.addOutro",
@@ -1055,23 +1311,48 @@ impl EditingStage {
                 let hidden = track.hidden.unwrap_or(false);
                 let key = key.clone();
 
-                row.child(button(format!("hide-{key}"), if hidden { "eye-off" } else { "eye" }, t(if hidden { "agent.editing.showTrack" } else { "agent.editing.hideTrack" }), hidden, false).on_click(cx.listener(move |this, _, _, cx| {
-                    patch(this, &key, cx, |track| track.hidden = (!track.hidden.unwrap_or(false)).then_some(true));
-                })))
+                row.child(
+                    button(
+                        format!("hide-{key}"),
+                        if hidden { "eye-off" } else { "eye" },
+                        t(if hidden { "agent.editing.showTrack" } else { "agent.editing.hideTrack" }),
+                        hidden,
+                        false,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        patch(this, &key, cx, |track| track.hidden = (!track.hidden.unwrap_or(false)).then_some(true));
+                    })),
+                )
             })
             .when(track.kind != TrackKind::Text, |row| {
                 let muted = track.muted.unwrap_or(false);
                 let key = key.clone();
 
-                row.child(button(format!("mute-{key}"), "sound", t(if muted { "agent.editing.unmuteTrack" } else { "agent.editing.muteTrack" }), muted, true).on_click(cx.listener(move |this, _, _, cx| {
-                    patch(this, &key, cx, |track| track.muted = (!track.muted.unwrap_or(false)).then_some(true));
-                })))
+                row.child(
+                    button(
+                        format!("mute-{key}"),
+                        "sound",
+                        t(if muted { "agent.editing.unmuteTrack" } else { "agent.editing.muteTrack" }),
+                        muted,
+                        true,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        patch(this, &key, cx, |track| track.muted = (!track.muted.unwrap_or(false)).then_some(true));
+                    })),
+                )
             })
             .child({
                 let locked = track.locked.unwrap_or(false);
                 let key = key.clone();
 
-                button(format!("lock-{key}"), if locked { "lock" } else { "unlock" }, t(if locked { "agent.editing.unlockTrack" } else { "agent.editing.lockTrack" }), locked, false).on_click(cx.listener(move |this, _, _, cx| {
+                button(
+                    format!("lock-{key}"),
+                    if locked { "lock" } else { "unlock" },
+                    t(if locked { "agent.editing.unlockTrack" } else { "agent.editing.lockTrack" }),
+                    locked,
+                    false,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
                     patch(this, &key, cx, |track| track.locked = (!track.locked.unwrap_or(false)).then_some(true));
                 }))
             })
@@ -1080,29 +1361,35 @@ impl EditingStage {
                 let group = group.clone();
 
                 row.child(
-                    div().absolute().top(px(lane.height as f32 / 2.0 - 12.)).left_1().opacity(0.).group_hover(group, |style| style.opacity(1.)).child(
-                        div()
-                            .id(SharedString::from(format!("delete-track-{key}")))
-                            .size(px(24.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .bg(p.background)
-                            .cursor_pointer()
-                            .hover(move |style| style.bg(p.surface_hover))
-                            .child(icon("close", 16, p.tertiary))
-                            .tip(t("agent.editing.deleteTrack"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let key = key.clone();
+                    div()
+                        .absolute()
+                        .top(px(lane.height as f32 / 2.0 - 12.))
+                        .left_1()
+                        .opacity(0.)
+                        .group_hover(group, |style| style.opacity(1.))
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("delete-track-{key}")))
+                                .size(px(24.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_full()
+                                .bg(p.background)
+                                .cursor_pointer()
+                                .hover(move |style| style.bg(p.surface_hover))
+                                .child(icon("close", 16, p.tertiary))
+                                .tip(t("agent.editing.deleteTrack"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let key = key.clone();
 
-                                this.store.update(cx, |store, cx| {
-                                    let mut timeline = store.current_timeline();
-                                    timeline.tracks.retain(|track| track.key != key);
-                                    store.change(timeline, None, cx);
-                                });
-                            })),
-                    ),
+                                    this.store.update(cx, |store, cx| {
+                                        let mut timeline = store.current_timeline();
+                                        timeline.tracks.retain(|track| track.key != key);
+                                        store.change(timeline, None, cx);
+                                    });
+                                })),
+                        ),
                 )
             })
             .into_any_element()
@@ -1110,7 +1397,23 @@ impl EditingStage {
 
     /// 片段：视频与图片为标题条加帧缩略图条，音频为标题条与波形，文字只有一行垂直居中的标题条
     #[allow(clippy::too_many_arguments)]
-    fn render_clip(&mut self, item: &Item, track: &Track, track_index: usize, box_width: f32, length: f64, lane: Lane, active: bool, handles: bool, dragging: bool, left: f32, top: f32, pps: f64, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn render_clip(
+        &mut self,
+        item: &Item,
+        track: &Track,
+        track_index: usize,
+        box_width: f32,
+        length: f64,
+        lane: Lane,
+        active: bool,
+        handles: bool,
+        dragging: bool,
+        left: f32,
+        top: f32,
+        pps: f64,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let width = (box_width - 2.).max(4.);
         let store = self.store.read(cx);
         let images = store.images.clone();
@@ -1143,7 +1446,8 @@ impl EditingStage {
         // 缩略图条与波形
         let body: Option<AnyElement> = if visual {
             let tile_h = height - 20.;
-            let strip_area = div().absolute().left_0().right_0().bottom_0().top(px(20.)).overflow_hidden().rounded(px(8.)).bg(p.surface_hover);
+            let strip_area =
+                div().absolute().left_0().right_0().bottom_0().top(px(20.)).overflow_hidden().rounded(px(8.)).bg(p.surface_hover);
 
             let content: AnyElement = if missing {
                 div().size_full().flex().items_center().justify_center().child(icon("type-video", 20, p.tertiary)).into_any_element()
@@ -1153,7 +1457,13 @@ impl EditingStage {
                         let tile_w = tile_h * 16.0 / 9.0;
                         let count = (width / tile_w).ceil().max(1.0) as usize;
 
-                        div().h_flex().size_full().children((0..count).map(|_| img(ImageSource::Image(image.clone())).w(px(tile_w)).h(px(tile_h)).flex_none().object_fit(ObjectFit::Cover))).into_any_element()
+                        div()
+                            .h_flex()
+                            .size_full()
+                            .children((0..count).map(|_| {
+                                img(ImageSource::Image(image.clone())).w(px(tile_w)).h(px(tile_h)).flex_none().object_fit(ObjectFit::Cover)
+                            }))
+                            .into_any_element()
                     }
                     _ => div().into_any_element(),
                 }
@@ -1174,8 +1484,13 @@ impl EditingStage {
                                     let x = index as f32 * tile_w;
                                     let center = x + tile_w / 2.0;
                                     let time = start + (center as f64 / pps) * speed;
-                                    let at = if duration_total > 0.0 { ((time / duration_total) * count as f64).floor().clamp(0.0, count as f64 - 1.0) as usize } else { 0 };
-                                    let tile = Bounds::new(point(bounds.origin.x + px(x), bounds.origin.y), size(px(tile_w), bounds.size.height));
+                                    let at = if duration_total > 0.0 {
+                                        ((time / duration_total) * count as f64).floor().clamp(0.0, count as f64 - 1.0) as usize
+                                    } else {
+                                        0
+                                    };
+                                    let tile =
+                                        Bounds::new(point(bounds.origin.x + px(x), bounds.origin.y), size(px(tile_w), bounds.size.height));
 
                                     let _ = window.paint_image(bounds, tile, Corners::default(), frames[at].clone(), 0, false);
                                 }
@@ -1210,7 +1525,10 @@ impl EditingStage {
                                     let at = ((time * super::media::PEAKS_PER_SECOND) as usize).min(peaks.len() - 1);
                                     let bar = (peaks[at] * (bar_h - 2.0)).max(1.0);
 
-                                    window.paint_quad(fill(Bounds::new(point(bounds.origin.x + px(x), mid - px(bar / 2.0)), size(px(1.), px(bar))), color));
+                                    window.paint_quad(fill(
+                                        Bounds::new(point(bounds.origin.x + px(x), mid - px(bar / 2.0)), size(px(1.), px(bar))),
+                                        color,
+                                    ));
                                     x += 2.0;
                                 }
                             },
@@ -1239,10 +1557,26 @@ impl EditingStage {
             .pr(px(6.))
             .when(width > 24., |row| row.child(icon("grip", 16, p.tertiary)))
             .when(width > 56., |row| row.child(div().min_w_0().truncate().t_caption_strong().text_color(p.primary).child(name.clone())))
-            .when(width > 110., |row| row.child(div().flex_none().t_caption().text_color(p.tertiary).whitespace_nowrap().child(duration.clone())))
-            .when(speed != 1.0 && width > 140., |row| row.child(div().flex_none().t_caption().text_color(p.tertiary).child(format!("{speed}×"))))
+            .when(width > 110., |row| {
+                row.child(div().flex_none().t_caption().text_color(p.tertiary).whitespace_nowrap().child(duration.clone()))
+            })
+            .when(speed != 1.0 && width > 140., |row| {
+                row.child(div().flex_none().t_caption().text_color(p.tertiary).child(format!("{speed}×")))
+            })
             .child(div().flex_1().min_w_0())
-            .when(sound && silent && width > 40., |row| row.child(div().id("silent-tip").size(px(16.)).flex_none().flex().items_center().justify_center().child(sound_icon(true, p.tertiary)).tip(t("agent.editing.silent"))))
+            .when(sound && silent && width > 40., |row| {
+                row.child(
+                    div()
+                        .id("silent-tip")
+                        .size(px(16.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(sound_icon(true, p.tertiary))
+                        .tip(t("agent.editing.silent")),
+                )
+            })
             .when(sound && !silent && width > 40., |row| {
                 let key = key.clone();
 
@@ -1261,7 +1595,10 @@ impl EditingStage {
                         .tip(t(if muted { "agent.editing.unmute" } else { "agent.editing.mute" }))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.edit_item(&key, &format!("mute:{key}"), cx, |item| Item { muted: (!item.muted.unwrap_or(false)).then_some(true), ..item.clone() });
+                            this.edit_item(&key, &format!("mute:{key}"), cx, |item| Item {
+                                muted: (!item.muted.unwrap_or(false)).then_some(true),
+                                ..item.clone()
+                            });
                         })),
                 )
             });
@@ -1281,11 +1618,14 @@ impl EditingStage {
             .child(self.measure(&format!("clip:{}", item.key)))
             .child(title)
             .children(body)
-            .when(missing, |clip| clip.child(div().absolute().top_0().left_0().size_full().rounded(px(8.)).shadow(vec![inset_ring(p.warning)])))
+            .when(missing, |clip| {
+                clip.child(div().absolute().top_0().left_0().size_full().rounded(px(8.)).shadow(vec![inset_ring(p.warning)]))
+            })
             .when(active, |clip| {
-                clip.child(div().absolute().top_0().left_0().size_full().rounded(px(8.)).shadow(vec![inset_ring2(p.accent)])).when(handles && !missing && !track.locked.unwrap_or(false), |clip| {
-                    clip.child(trim_handle(&item.key, TrimSide::In, p, cx)).child(trim_handle(&item.key, TrimSide::Out, p, cx))
-                })
+                clip.child(div().absolute().top_0().left_0().size_full().rounded(px(8.)).shadow(vec![inset_ring2(p.accent)]))
+                    .when(handles && !missing && !track.locked.unwrap_or(false), |clip| {
+                        clip.child(trim_handle(&item.key, TrimSide::In, p, cx)).child(trim_handle(&item.key, TrimSide::Out, p, cx))
+                    })
             })
             .on_mouse_down(
                 MouseButton::Left,
@@ -1338,7 +1678,16 @@ fn trim_handle(key: &str, side: TrimSide, p: Palette, _cx: &mut Context<EditingS
         .when(inn, |handle| handle.left(px(-6.)))
         .when(!inn, |handle| handle.right(px(-6.)))
         .cursor_ew_resize()
-        .child(div().absolute().top_0().bottom_0().w(px(4.)).bg(p.accent).when(inn, |bar| bar.left(px(4.)).rounded_l(px(4.))).when(!inn, |bar| bar.right(px(4.)).rounded_r(px(4.))))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .w(px(4.))
+                .bg(p.accent)
+                .when(inn, |bar| bar.left(px(4.)).rounded_l(px(4.)))
+                .when(!inn, |bar| bar.right(px(4.)).rounded_r(px(4.))),
+        )
         .into_any_element()
 }
 
@@ -1389,4 +1738,3 @@ pub fn diamond(color: Rgba, ring: Rgba, size_px: f32) -> impl IntoElement {
     )
     .size(px(size_px + 4.))
 }
-
