@@ -7046,6 +7046,8 @@ dependencies = [
  "directories",
  "futures",
  "gpui-kit",
+ "libc",
+ "markdown",
  "rust-embed",
  "serde_json",
  "shotpoet-core",

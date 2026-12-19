@@ -24,7 +24,7 @@ impl WorkspaceView {
     pub fn new(store: Entity<AppStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
             chat: cx.new(|cx| ChatPanel::new(store.clone(), window, cx)),
-            script: cx.new(|cx| ScriptStage::new(store.clone(), cx)),
+            script: cx.new(|cx| ScriptStage::new(store.clone(), window, cx)),
             assets: cx.new(|cx| AssetsStage::new(store.clone(), cx)),
             storyboard: cx.new(|cx| StoryboardStage::new(store.clone(), cx)),
             editing: cx.new(|cx| EditingStage::new(store, cx)),

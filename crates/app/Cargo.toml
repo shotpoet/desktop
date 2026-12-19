@@ -13,6 +13,8 @@ shotpoet-core = { path = '../core' }
 gpui-kit = '1.0.0'
 futures = '0.3'
 serde_json = '1'
+markdown = '1'
+libc = '0.2'
 rust-embed = '8'
 sys-locale = '0.3'
 directories = '6'

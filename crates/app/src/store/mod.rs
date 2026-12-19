@@ -15,7 +15,7 @@ mod account;
 mod assets;
 mod chat;
 mod editing;
-mod script;
+pub mod script;
 mod start;
 mod storyboard;
 
