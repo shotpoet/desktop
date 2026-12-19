@@ -84,8 +84,6 @@ impl AudioReader {
         let start = unsafe { (*input.as_ptr()).start_time };
         let offset = if start == ffmpeg::ffi::AV_NOPTS_VALUE { 0.0 } else { start as f64 / f64::from(ffmpeg::ffi::AV_TIME_BASE) };
 
-        drop(stream);
-
         Ok((input, decoder, index, time_base, offset))
     }
 

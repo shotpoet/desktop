@@ -42,7 +42,7 @@ impl Frame {
 
         let (mut sum, mut count) = (0u64, 0u64);
 
-        for (a, b) in self.data.as_chunks::<4>().0.iter().zip(other.data.chunks_exact(4)) {
+        for (a, b) in self.data.as_chunks::<4>().0.iter().zip(other.data.as_chunks::<4>().0.iter()) {
             for channel in 0..3 {
                 sum += u64::from(a[channel].abs_diff(b[channel]));
             }

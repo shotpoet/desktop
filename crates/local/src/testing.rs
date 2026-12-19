@@ -53,6 +53,9 @@ impl Request {
     }
 }
 
+/// 并发探测记录：路径、开始时间、结束时间
+type ActiveLog = Arc<Mutex<Vec<(String, Instant, Option<Instant>)>>>;
+
 pub enum Reply {
     /// 状态码与 JSON 正文
     Json(u16, &'static str),
@@ -67,7 +70,7 @@ pub enum Reply {
 pub struct Mock {
     pub base: String,
     requests: Arc<Mutex<Vec<Request>>>,
-    active: Arc<Mutex<Vec<(String, Instant, Option<Instant>)>>>,
+    active: ActiveLog,
 }
 
 impl Mock {
@@ -76,7 +79,7 @@ impl Mock {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let requests: Arc<Mutex<Vec<Request>>> = Arc::default();
-        let active: Arc<Mutex<Vec<(String, Instant, Option<Instant>)>>> = Arc::default();
+        let active: ActiveLog = Arc::default();
         let handler = Arc::new(handler);
 
         tokio::spawn({
@@ -132,7 +135,7 @@ async fn serve(
     mut stream: tokio::net::TcpStream,
     handler: Arc<impl Fn(&Request, usize) -> Reply + Send + Sync + 'static>,
     requests: Arc<Mutex<Vec<Request>>>,
-    active: Arc<Mutex<Vec<(String, Instant, Option<Instant>)>>>,
+    active: ActiveLog,
 ) {
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 8192];

@@ -8,7 +8,7 @@ use std::{
 
 use reqwest::{Method, multipart};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use url::Url;
 
 use super::{
@@ -187,7 +187,9 @@ impl AtlasModel {
     }
 }
 
-static CATALOG_CACHE: LazyLock<Mutex<BTreeMap<String, (Vec<AtlasModel>, Instant)>>> = LazyLock::new(|| Mutex::new(BTreeMap::new()));
+type CatalogEntries = BTreeMap<String, (Vec<AtlasModel>, Instant)>;
+
+static CATALOG_CACHE: LazyLock<Mutex<CatalogEntries>> = LazyLock::new(|| Mutex::new(BTreeMap::new()));
 
 /// 去掉接口地址末尾的版本路径
 pub(crate) fn atlas_base_url(address: &str) -> String {
@@ -530,14 +532,6 @@ pub fn new_model_spec(
     spec.resolve_capabilities()?;
 
     Ok(spec)
-}
-
-/// 把 JSON 对象转为有序映射的便捷写法
-pub(crate) fn object(value: Value) -> Map<String, Value> {
-    match value {
-        Value::Object(map) => map,
-        _ => Map::new(),
-    }
 }
 
 #[cfg(test)]

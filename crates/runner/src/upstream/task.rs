@@ -18,6 +18,9 @@ use super::{
     video::MAX_VIDEO_SIZE,
 };
 
+/// 解析任务查询响应的函数
+type TaskDecoder = fn(&[u8]) -> Result<TaskResult>;
+
 /// 先受理再查询结果的供应商受理后的异步任务，受理后记在产物上，处理实例停止后其他实例可按它继续等待结果
 /// `id` 是上游的任务标识；`path` 是查询结果的接口路径，经官方 SDK 查询的供应商为空；`kind` 是生成类型；`model` 是受理时的上游模型；`draft` 表示样片；`submitted_at` 是受理时间
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -272,7 +275,7 @@ impl Channel {
     }
 
     /// 按 HTTP 轮询的供应商解析任务查询响应的函数
-    fn task_decoder(&self) -> Result<fn(&[u8]) -> Result<TaskResult>> {
+    fn task_decoder(&self) -> Result<TaskDecoder> {
         Ok(match self.provider.as_str() {
             "atlascloud" => super::atlascloud::decode_atlas_task,
             "dashscope" => super::dashscope::decode_dashscope_task,

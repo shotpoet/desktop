@@ -20,6 +20,8 @@ pub struct Provider {
     pub balance: bool,
 }
 
+// 供应商表逐项列出各字段，用位置参数最紧凑
+#[allow(clippy::too_many_arguments)]
 const fn provider(
     id: &'static str,
     name: &'static str,
@@ -288,16 +290,6 @@ impl Channel {
 
         Ok(())
     }
-}
-
-/// 判断管理端选用的协议是否有官方默认地址
-pub fn known_provider(id: &str) -> bool {
-    PROVIDERS.iter().any(|item| item.id == id)
-}
-
-/// 判断供应商是否提供本站支持的对话协议
-pub fn supports_dialogue(id: &str) -> bool {
-    PROVIDERS.iter().any(|item| item.id == id && item.dialogue)
 }
 
 impl Capabilities {

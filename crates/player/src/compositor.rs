@@ -424,8 +424,8 @@ fn blit(canvas: &mut Canvas, frame: &Frame, x: i32, y: i32, opacity: f32) {
         if opaque && source.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255) {
             target.copy_from_slice(source);
         } else {
-            for (target, source) in target.as_chunks_mut::<4>().0.iter_mut().zip(source.chunks_exact(4)) {
-                over(target, [source[0], source[1], source[2], source[3]], opacity);
+            for (target, source) in target.as_chunks_mut::<4>().0.iter_mut().zip(source.as_chunks::<4>().0.iter()) {
+                over(target, *source, opacity);
             }
         }
     }

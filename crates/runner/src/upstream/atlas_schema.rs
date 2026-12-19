@@ -271,7 +271,7 @@ fn atlas_tier_range(kind: &str, resolution: &str) -> (f64, f64) {
 fn atlas_dimensions(resolution: &str, ratio: &str) -> (i64, i64) {
     let pixels = atlas_pixels(resolution);
     let aspect = match ratio_value(ratio) {
-        value if value == 0.0 => 1.0,
+        0.0 => 1.0,
         value => value,
     };
 
@@ -280,10 +280,12 @@ fn atlas_dimensions(resolution: &str, ratio: &str) -> (i64, i64) {
 
 fn atlas_pixel_resolution(kind: &str, pixels: i64) -> &'static str {
     if kind == "image" {
-        return match pixels {
-            ..=1_782_579 => "1K",
-            ..=7_130_316 => "2K",
-            _ => "4K",
+        return if pixels <= 1_782_579 {
+            "1K"
+        } else if pixels <= 7_130_316 {
+            "2K"
+        } else {
+            "4K"
         };
     }
 

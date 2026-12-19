@@ -114,7 +114,7 @@ mod tests {
             .stdin(Stdio::null())
             .output()
             .unwrap();
-        let values: Vec<f32> = output.stdout.chunks_exact(4).map(|bytes| f32::from_le_bytes(bytes.try_into().unwrap())).collect();
+        let values: Vec<f32> = output.stdout.as_chunks::<4>().0.iter().map(|bytes| f32::from_le_bytes(*bytes)).collect();
 
         assert!(values.len() >= 399, "{}", String::from_utf8_lossy(&output.stderr));
 
