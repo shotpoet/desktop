@@ -27,7 +27,7 @@ impl WorkspaceView {
             script: cx.new(|cx| ScriptStage::new(store.clone(), cx)),
             assets: cx.new(|cx| AssetsStage::new(store.clone(), cx)),
             storyboard: cx.new(|cx| StoryboardStage::new(store.clone(), cx)),
-            editing: cx.new(|cx| EditingStage::new(store, cx)),
+            editing: cx.new(|cx| EditingStage::new(store, window, cx)),
             stage: Stage::Script,
         }
     }

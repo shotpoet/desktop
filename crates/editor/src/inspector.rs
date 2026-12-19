@@ -128,6 +128,19 @@ pub enum ColorField {
 }
 
 impl ColorField {
+    /// 语言包里的键名
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Brightness => "brightness",
+            Self::Contrast => "contrast",
+            Self::Saturation => "saturation",
+            Self::Temperature => "temperature",
+            Self::Tint => "tint",
+            Self::Highlights => "highlights",
+            Self::Shadows => "shadows",
+        }
+    }
+
     pub const ALL: [ColorField; 7] = [Self::Brightness, Self::Contrast, Self::Saturation, Self::Temperature, Self::Tint, Self::Highlights, Self::Shadows];
 
     fn slot(self, color: &mut ColorAdjust) -> &mut Option<f64> {

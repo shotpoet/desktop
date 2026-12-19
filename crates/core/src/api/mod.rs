@@ -191,6 +191,11 @@ impl Client {
         self.site.join(path).expect("valid path")
     }
 
+    /// 带登录会话的完整地址与请求头，供媒体解码读取站内文件
+    pub fn file_source(&self, path: &str) -> (String, Vec<(String, String)>) {
+        (self.url(path).to_string(), self.cookie().map(|cookie| ("Cookie".to_owned(), cookie)).into_iter().collect())
+    }
+
     fn cookie(&self) -> Option<String> {
         self.token.lock().unwrap().as_ref().map(|token| format!("{SESSION_COOKIE}={token}"))
     }

@@ -7046,12 +7046,16 @@ dependencies = [
  "directories",
  "futures",
  "gpui-kit",
+ "image",
+ "rand 0.9.5",
  "rust-embed",
  "serde_json",
  "shotpoet-core",
  "shotpoet-editor",
  "shotpoet-local",
+ "shotpoet-player",
  "shotpoet-runner",
+ "smallvec",
  "sys-locale",
 ]
 

@@ -62,7 +62,12 @@ class H(BaseHTTPRequestHandler):
             import os
             f = os.path.join(HERE, 'mock_files', os.path.basename(u.path))
             if os.path.exists(f):
-                d = open(f,'rb').read(); self.send_response(200); self.send_header('Content-Type','application/octet-stream'); self.send_header('Content-Length',str(len(d))); self.end_headers(); self.wfile.write(d); sys.stderr.write('MOCK FILE ' + u.path + '\n'); return
+                d = open(f,'rb').read(); total = len(d); rng = self.headers.get('Range')
+                if rng and rng.startswith('bytes='):
+                    a, _, b = rng[6:].partition('-'); start = int(a or 0); end = int(b) if b else total - 1; end = min(end, total - 1)
+                    d = d[start:end + 1]; self.send_response(206); self.send_header('Content-Range', f'bytes {start}-{end}/{total}')
+                else: self.send_response(200)
+                self.send_header('Accept-Ranges','bytes'); self.send_header('Content-Type','application/octet-stream'); self.send_header('Content-Length',str(len(d))); self.end_headers(); self.wfile.write(d); sys.stderr.write('MOCK FILE ' + u.path + '\n'); return
             sys.stderr.write('MOCK FILE-MISSING ' + u.path + '\n'); return self.js(404, {})
         if u.path == '/api/session': return self.js(200, {'id':7,'email':'test@example.com','name':'测试用户','credits':120,'role':'user','newsletter':False,'connections':{},'creator':False,'features':['agent','mcp'],'permissions':{},'grants':[]})
         if u.path == '/api/agent/projects': return self.js(200, [{'key':'p1','name':'夜景短片','ratio':'16:9','resolution':'1080p','assets':4,'updatedAt':''},{'key':'p2','name':'未命名项目'}])
@@ -96,7 +101,9 @@ class H(BaseHTTPRequestHandler):
         if u.path in ('/api/features','/api/enhancement','/api/store','/api/analytics'): return self.js(200, {})
         self.js(404, {})
     def do_POST(self):
-        n = int(self.headers.get('Content-Length',0)); body = json.loads(self.rfile.read(n) or b'{}')
+        n = int(self.headers.get('Content-Length',0)); raw = self.rfile.read(n)
+        try: body = json.loads(raw or b'{}')
+        except Exception: body = {'_raw': len(raw)}
         if self.path == '/api/desktop/session':
             d = base64.urlsafe_b64encode(hashlib.sha256(body['verifier'].encode()).digest()).rstrip(b'=').decode()
             if body['code'] == 'good-code' and d == auth['challenge']:

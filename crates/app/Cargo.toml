@@ -20,3 +20,7 @@ anyhow = '1'
 shotpoet-editor = { path = '../editor' }
 shotpoet-local = { path = '../local' }
 shotpoet-runner = { path = '../runner' }
+image = { version = '0.25', default-features = false }
+smallvec = '1'
+shotpoet-player = { path = '../player' }
+rand = '0.9'
