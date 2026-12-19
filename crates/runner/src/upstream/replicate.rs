@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use reqwest::multipart;
 use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 use super::{
     Channel, Ctx, Error, Result, TaskResult, VideoRequest, VideoResult,
@@ -162,6 +162,8 @@ pub(crate) fn decode_replicate_task(body: &[u8]) -> Result<TaskResult> {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::super::testing::{Reply, serve};
     use super::*;
 
