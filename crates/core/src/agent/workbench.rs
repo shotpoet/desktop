@@ -231,12 +231,26 @@ pub struct Output {
     pub duration: f64,
     #[serde(default, rename = "deletedAt")]
     pub deleted_at: Option<String>,
+    /// 视频产物的原文件地址
+    #[serde(default)]
+    pub video: Option<String>,
+    /// 为 `local` 时原文件在桌面客户端所在的本机
+    #[serde(default)]
+    pub location: Option<String>,
+    /// 原文件在云端的产物保存到本地文件夹前的云端地址
+    #[serde(default, rename = "cloudFile")]
+    pub cloud_file: Option<String>,
+    #[serde(default)]
+    pub error: Option<String>,
 }
 
 /// 一次生成，工作台只用到它的标识与产物
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Generation {
     pub key: String,
+    /// 生成用的模型，进度按它的平均耗时估算
+    #[serde(default)]
+    pub model: String,
     /// 请求生成的视频时长（秒）
     #[serde(default)]
     pub duration: f64,

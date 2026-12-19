@@ -231,3 +231,20 @@ async fn asset_requests() {
     assert_eq!(mock.last().json(), json!({ "tags": ["t"] }));
     assert!(matches!(client.update_asset("gone", &AssetPatch::default()).await, Err(Error::Status { status: 404, .. })));
 }
+
+#[tokio::test]
+async fn library_images_merge_generations_and_uploads() {
+    let mock = Mock::start(|request| match request.route() {
+        "/api/generations" => Canned::ok(json!([
+            { "key": "g1", "kind": "image", "title": "Cat", "createdAt": "2026-01-02T00:00:00Z", "outputs": [{ "id": "o1", "kind": "image", "status": "succeeded", "image": "/api/files/p1", "file": "/api/files/f1" }] },
+            { "key": "g2", "kind": "video", "title": "Clip", "createdAt": "2026-01-03T00:00:00Z", "outputs": [{ "id": "o2", "kind": "video", "image": "/api/files/p2" }] }
+        ])),
+        "/api/uploads" => Canned::ok(json!([{ "title": "ref", "kind": "image", "createdAt": "2026-01-04T00:00:00Z", "output": { "id": "u1", "kind": "image", "title": "ref", "file": "/api/files/u1" } }])),
+        _ => Canned::empty(404),
+    })
+    .await;
+    let images = mock.client().library_images().await.unwrap();
+
+    assert_eq!(images.iter().map(|image| image.id.as_str()).collect::<Vec<_>>(), ["u1", "o1"]);
+    assert_eq!((images[1].name.as_str(), images[1].url.as_str(), images[1].preview.as_deref()), ("Cat", "/api/files/f1", Some("/api/files/p1")));
+}
