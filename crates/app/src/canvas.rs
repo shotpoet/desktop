@@ -6,6 +6,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use shotpoet_core::agent::{Asset, Episode, Shot, Workspace};
 
+use crate::images::{Images, Thumb};
+
 /// 画布的阶段
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
@@ -48,6 +50,16 @@ fn card(stage: Stage, title: &str, body: impl IntoElement) -> impl IntoElement {
         .child(div().id(SharedString::from(format!("card-{}", stage.label()))).v_flex().flex_1().gap_4().p_4().overflow_y_scroll().child(body))
 }
 
+/// 预览图：读到前与读取失败时显示底色
+fn thumb(images: &Images, path: Option<&str>, width: Pixels, height: Pixels) -> AnyElement {
+    let frame = div().w(width).h(height).flex_none().rounded(px(8.)).overflow_hidden().bg(rgb(0xf1eee7));
+
+    match path.and_then(|path| images.get(path)) {
+        Some(Thumb::Ready(image)) => frame.child(img(ImageSource::Image(image)).w(width).h(height).object_fit(ObjectFit::Cover)).into_any_element(),
+        _ => frame.into_any_element(),
+    }
+}
+
 fn empty(text: &str) -> AnyElement {
     div().flex_1().flex().items_center().justify_center().opacity(0.5).child(text.to_owned()).into_any_element()
 }
@@ -86,7 +98,7 @@ fn kind_label(kind: &str) -> &'static str {
     }
 }
 
-fn asset_tile(asset: &Asset) -> impl IntoElement {
+fn asset_tile(asset: &Asset, image: AnyElement) -> impl IntoElement {
     div()
         .v_flex()
         .gap_1()
@@ -95,12 +107,13 @@ fn asset_tile(asset: &Asset) -> impl IntoElement {
         .rounded(px(10.))
         .border_1()
         .border_color(rgb(0xe4dfd3))
+        .child(image)
         .child(div().child(asset.name.clone()))
         .child(div().text_sm().opacity(0.7).line_clamp(4).child(asset.description.clone()))
         .when(!asset.tags.is_empty(), |tile| tile.child(div().text_xs().opacity(0.55).child(asset.tags.join(" · "))))
 }
 
-fn assets(workspace: &Workspace) -> AnyElement {
+fn assets(workspace: &Workspace, images: &Images) -> AnyElement {
     if workspace.assets.is_empty() {
         return empty("还没有资产");
     }
@@ -116,38 +129,41 @@ fn assets(workspace: &Workspace) -> AnyElement {
                 .v_flex()
                 .gap_2()
                 .child(div().opacity(0.6).text_sm().child(format!("{} · {}", kind_label(kind), items.len())))
-                .child(div().h_flex().flex_wrap().gap_3().children(items.into_iter().map(asset_tile))),
+                .child(div().h_flex().flex_wrap().gap_3().children(items.into_iter().map(|asset| asset_tile(asset, thumb(images, workspace.asset_image(asset), px(216.), px(144.)))))),
         )
     });
 
     div().v_flex().gap_5().children(groups).into_any_element()
 }
 
-fn shot_row(shot: &Shot, assets: &[Asset]) -> impl IntoElement {
+fn shot_row(shot: &Shot, assets: &[Asset], cover: AnyElement) -> impl IntoElement {
     let names: Vec<&str> = shot.assets.iter().filter_map(|key| assets.iter().find(|asset| &asset.key == key).map(|asset| asset.name.as_str())).collect();
     let videos = shot.media.iter().filter(|media| media.kind == "video" && media.status == "ready").count();
     let title = if shot.name.is_empty() { format!("段落 {}", shot.number) } else { format!("{} · {}", shot.number, shot.name) };
 
     div()
-        .v_flex()
-        .gap_1()
+        .h_flex()
+        .gap_3()
         .p_3()
         .rounded(px(10.))
         .border_1()
         .border_color(rgb(0xe4dfd3))
         .when(shot.status == "skipped", |row| row.opacity(0.5))
+        .child(cover)
         .child(
             div()
-                .h_flex()
-                .justify_between()
+                .v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_1()
                 .child(div().child(title))
-                .child(div().text_sm().opacity(0.6).child(format!("{} 秒 · 视频 {}", shot.seconds, videos))),
+                .child(div().text_xs().opacity(0.6).child(format!("{} 秒 · 视频 {}", shot.seconds, videos)))
+                .child(div().text_sm().opacity(0.75).child(shot.prompt.clone()))
+                .when(!names.is_empty(), |row| row.child(div().text_xs().opacity(0.55).child(names.join(" · ")))),
         )
-        .child(div().text_sm().opacity(0.75).child(shot.prompt.clone()))
-        .when(!names.is_empty(), |row| row.child(div().text_xs().opacity(0.55).child(names.join(" · "))))
 }
 
-fn storyboard(workspace: &Workspace) -> AnyElement {
+fn storyboard(workspace: &Workspace, images: &Images) -> AnyElement {
     if workspace.shots.is_empty() {
         return empty("还没有故事板");
     }
@@ -163,7 +179,7 @@ fn storyboard(workspace: &Workspace) -> AnyElement {
                 .v_flex()
                 .gap_2()
                 .child(div().child(format!("第 {} 集 {}", episode.number, episode.title)))
-                .children(shots.into_iter().map(|shot| shot_row(shot, &workspace.assets))),
+                .children(shots.into_iter().map(|shot| shot_row(shot, &workspace.assets, thumb(images, workspace.shot_image(shot), px(144.), px(81.))))),
         )
     });
 
@@ -171,15 +187,15 @@ fn storyboard(workspace: &Workspace) -> AnyElement {
 }
 
 /// 阶段卡片
-pub fn stage_card(stage: Stage, workspace: Option<&Workspace>) -> AnyElement {
+pub fn stage_card(stage: Stage, workspace: Option<&Workspace>, images: &Images) -> AnyElement {
     let Some(workspace) = workspace else {
         return card(stage, stage.label(), empty("正在读取项目")).into_any_element();
     };
 
     let body = match stage {
         Stage::Script => script(workspace),
-        Stage::Assets => assets(workspace),
-        Stage::Storyboard => storyboard(workspace),
+        Stage::Assets => assets(workspace, images),
+        Stage::Storyboard => storyboard(workspace, images),
     };
 
     card(stage, stage.label(), body).into_any_element()

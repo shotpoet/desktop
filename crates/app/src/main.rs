@@ -1,4 +1,5 @@
 mod canvas;
+mod images;
 mod root;
 mod workbench;
 

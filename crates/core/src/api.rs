@@ -191,6 +191,30 @@ impl Client {
         self.json(self.request(reqwest::Method::POST, path)?.json(body)).await
     }
 
+    /// 读取站内文件（预览图等）：路径必须是站内的绝对路径，完整地址与 `//host` 会把登录会话发给别的主机，一律拒绝；
+    /// 返回文件内容与响应的 `Content-Type`
+    pub async fn bytes(&self, path: &str) -> Result<(Vec<u8>, Option<String>), Error> {
+        if !path.starts_with('/') || path.starts_with("//") {
+            return Err(Error::Server("invalid file path".to_owned()));
+        }
+
+        let response = self.request(reqwest::Method::GET, path)?.send().await?;
+        let status = response.status();
+
+        if status == StatusCode::UNAUTHORIZED {
+            self.forget()?;
+            return Err(Error::Unauthorized);
+        }
+
+        if !status.is_success() {
+            return Err(Error::Status { status: status.as_u16(), message: status.canonical_reason().unwrap_or_default().to_owned() });
+        }
+
+        let content_type = response.headers().get(header::CONTENT_TYPE).and_then(|value| value.to_str().ok()).map(|value| value.split(';').next().unwrap_or_default().trim().to_owned());
+
+        Ok((response.bytes().await?.to_vec(), content_type))
+    }
+
     /// 清除本机的登录会话：先清内存里的令牌；钥匙串删除失败（如条目的访问控制不允许）时改写为空值，下次启动不会恢复会话
     fn forget(&self) -> Result<(), Error> {
         *self.token.lock().unwrap() = None;

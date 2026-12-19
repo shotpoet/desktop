@@ -135,6 +135,8 @@ pub struct Media {
     #[serde(default)]
     pub output: Option<i64>,
     #[serde(default)]
+    pub upload: Option<String>,
+    #[serde(default)]
     pub adopted: bool,
     #[serde(default)]
     pub status: String,
@@ -162,6 +164,53 @@ pub struct Shot {
     pub media: Vec<Media>,
 }
 
+/// 资产版本：来自一次生成的某个产物，或一个上传文件
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Version {
+    #[serde(default)]
+    pub number: i64,
+    #[serde(default)]
+    pub generation: Option<String>,
+    #[serde(default)]
+    pub output: Option<i64>,
+    #[serde(default)]
+    pub upload: Option<String>,
+}
+
+/// 生成的一个产物：`image` 是预览图（视频为封面）的站内地址，`file` 是原文件
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Output {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub image: Option<String>,
+    #[serde(default)]
+    pub width: i64,
+    #[serde(default)]
+    pub height: i64,
+    #[serde(default, rename = "deletedAt")]
+    pub deleted_at: Option<String>,
+}
+
+/// 一次生成，工作台只用到它的标识与产物
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Generation {
+    pub key: String,
+    #[serde(default, deserialize_with = "nullable")]
+    pub outputs: Vec<Output>,
+}
+
+/// 上传文件
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Upload {
+    #[serde(default)]
+    pub output: Output,
+}
+
 /// 资产：`kind` 为 `character`、`scene`、`prop`
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Asset {
@@ -182,6 +231,8 @@ pub struct Asset {
     pub layout: String,
     #[serde(default)]
     pub current: i64,
+    #[serde(default, deserialize_with = "nullable")]
+    pub versions: Vec<Version>,
 }
 
 /// 工作台的内容：只取画布上用到的部分
@@ -198,13 +249,44 @@ pub struct Workspace {
     #[serde(default, deserialize_with = "nullable")]
     pub assets: Vec<Asset>,
     #[serde(default, deserialize_with = "nullable")]
+    pub generations: Vec<Generation>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub uploads: Vec<Upload>,
+    #[serde(default, deserialize_with = "nullable")]
     pub sessions: Vec<Session>,
     #[serde(default)]
     pub credits: i64,
 }
 
+impl Workspace {
+    /// 版本或镜头媒体指向的产物：来自生成时按序号取，来自上传时按产物标识取
+    fn output(&self, generation: Option<&str>, index: Option<i64>, upload: Option<&str>) -> Option<&Output> {
+        let output = if let Some(key) = generation {
+            self.generations.iter().find(|item| item.key == key)?.outputs.get(index.unwrap_or(0).max(0) as usize)?
+        } else {
+            &self.uploads.iter().find(|item| Some(item.output.id.as_str()) == upload)?.output
+        };
+
+        (output.deleted_at.is_none()).then_some(output)
+    }
+
+    /// 资产当前版本的预览图地址，当前版本找不到时取最后一个版本
+    pub fn asset_image(&self, asset: &Asset) -> Option<&str> {
+        let version = asset.versions.iter().find(|version| version.number == asset.current).or(asset.versions.last())?;
+
+        self.output(version.generation.as_deref(), version.output, version.upload.as_deref())?.image.as_deref()
+    }
+
+    /// 镜头的缩略图地址：优先取采用的媒体，其次取最后一个有预览图的媒体
+    pub fn shot_image(&self, shot: &Shot) -> Option<&str> {
+        let preview = |media: &Media| self.output(media.generation.as_deref(), media.output, media.upload.as_deref())?.image.as_deref();
+
+        shot.media.iter().find(|media| media.adopted).and_then(preview).or_else(|| shot.media.iter().rev().find_map(preview))
+    }
+}
+
 #[derive(Deserialize)]
-struct Version {
+struct ProjectVersion {
     version: i64,
 }
 
@@ -240,7 +322,7 @@ impl Client {
 
     /// 项目的当前版本号，工作台内容变化时加一，界面据此决定是否重新读取
     pub async fn project_version(&self, project: &str) -> Result<i64, Error> {
-        let version: Version = self.get(&format!("/api/agent/projects/{project}/version")).await?;
+        let version: ProjectVersion = self.get(&format!("/api/agent/projects/{project}/version")).await?;
 
         Ok(version.version)
     }

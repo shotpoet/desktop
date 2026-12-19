@@ -16,6 +16,7 @@ use shotpoet_local::{Chosen, Saver, TaskLoop, TaskStatus, Waiting, Workspace};
 use shotpoet_runner::runner::Runner;
 
 use crate::canvas::{self, Stage};
+use crate::images::{self, Images};
 
 /// 最近一页的消息数
 const PAGE: u32 = 50;
@@ -38,6 +39,7 @@ pub struct Workbench {
     project: Option<String>,
     sessions: Vec<Session>,
     board: Option<Board>,
+    images: Images,
     stage: Stage,
     session: Option<Session>,
     messages: Vec<Message>,
@@ -64,6 +66,7 @@ impl Workbench {
             project: None,
             sessions: Vec::new(),
             board: None,
+            images: Images::default(),
             stage: Stage::Script,
             session: None,
             messages: Vec::new(),
@@ -223,6 +226,7 @@ impl Workbench {
                     Ok(Ok(board)) => {
                         let sessions = board.sessions.clone();
                         this.board = Some(board);
+                        this.prefetch(cx);
                         let first = sessions.first().map(|session| session.key.clone());
                         this.sessions = sessions;
                         match first {
@@ -340,6 +344,44 @@ impl Workbench {
         .detach();
     }
 
+    /// 读取工作台里还没缓存的预览图：资产的当前版本与镜头的采用视频封面
+    fn prefetch(&mut self, cx: &mut Context<Self>) {
+        let Some(board) = self.board.as_ref() else { return };
+
+        let paths: Vec<String> = board
+            .assets
+            .iter()
+            .filter_map(|asset| board.asset_image(asset))
+            .chain(board.shots.iter().filter_map(|shot| board.shot_image(shot)))
+            .map(str::to_owned)
+            .collect();
+
+        self.images.forget_failed();
+
+        for path in paths {
+            if !self.images.claim(&path) {
+                continue;
+            }
+
+            let client = self.client.clone();
+            let key = path.clone();
+
+            cx.spawn(async move |this, cx| {
+                let result = shotpoet_core::spawn(async move { client.bytes(&key).await }).await;
+                let image = match result {
+                    Ok(Ok((bytes, content_type))) => images::decode(bytes, content_type.as_deref()),
+                    _ => None,
+                };
+
+                let _ = this.update(cx, |this, cx| {
+                    this.images.finish(&path, image);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
+
     /// 项目版本变化时重新读取工作台
     fn check_board(&mut self, cx: &mut Context<Self>) {
         let (Some(project), Some(board)) = (self.project.clone(), self.board.as_ref()) else { return };
@@ -365,6 +407,7 @@ impl Workbench {
 
                 if let Ok(Ok(Some(board))) = result {
                     this.board = Some(board);
+                    this.prefetch(cx);
                     cx.notify();
                 }
             });
@@ -656,7 +699,7 @@ impl Render for Workbench {
             .min_w_0()
             .bg(rgb(0xf1eee7))
             .child(div().h_flex().justify_center().py_3().child(tabs))
-            .child(div().flex_1().min_h_0().flex().justify_center().px_6().pb_6().child(canvas::stage_card(self.stage, self.board.as_ref())));
+            .child(div().flex_1().min_h_0().flex().justify_center().px_6().pb_6().child(canvas::stage_card(self.stage, self.board.as_ref(), &self.images)));
 
         div()
             .h_flex()
