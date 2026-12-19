@@ -26,6 +26,18 @@ pub struct PromptState {
     pub count: usize,
     pub enlarged: bool,
     pub dialog_editing: bool,
+    /// 输入 `@` 时的资产选择：是否在放大编辑的弹窗里、`@` 的位置、光标处与已输入的筛选文字
+    pub mention: Option<Mention>,
+    pub highlight: usize,
+    dismissed: Option<usize>,
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Mention {
+    pub dialog: bool,
+    pub from: usize,
+    pub to: usize,
+    pub query: String,
 }
 
 /// 提示词转为编辑器内容：`@[资产标识]` 换成资产引用的行内胶囊，文字是资产名称
@@ -74,6 +86,38 @@ pub fn serialize_prompt(content: &InputContent) -> String {
     out
 }
 
+/// 给包着编辑器的元素挂上 `@` 选择的按键接管
+fn mention_keys(element: Stateful<Div>, cx: &mut Context<SegmentBlock>) -> Stateful<Div> {
+    use gpui_kit::component::input::{Enter, Escape, IndentInline, MoveDown, MoveUp};
+
+    element
+        .capture_action(cx.listener(|this, _: &MoveDown, window, cx| {
+            if this.mention_key("down", window, cx) {
+                cx.stop_propagation();
+            }
+        }))
+        .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
+            if this.mention_key("up", window, cx) {
+                cx.stop_propagation();
+            }
+        }))
+        .capture_action(cx.listener(|this, _: &Enter, window, cx| {
+            if this.mention_key("enter", window, cx) {
+                cx.stop_propagation();
+            }
+        }))
+        .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
+            if this.mention_key("tab", window, cx) {
+                cx.stop_propagation();
+            }
+        }))
+        .capture_action(cx.listener(|this, _: &Escape, window, cx| {
+            if this.mention_key("escape", window, cx) {
+                cx.stop_propagation();
+            }
+        }))
+}
+
 fn signature(assets: &[Asset]) -> String {
     assets.iter().map(|asset| format!("{}:{}", asset.key, asset.name)).collect::<Vec<_>>().join("|")
 }
@@ -96,7 +140,7 @@ impl PromptState {
 
         for (state, dialog_view) in [(editor.clone(), false), (dialog.clone(), true)] {
             cx.subscribe_in(&state, window, move |this, state, event: &InputEvent, window, cx| match event {
-                InputEvent::Change => this.prompt_changed(state, cx),
+                InputEvent::Change => this.prompt_changed(state, dialog_view, window, cx),
                 InputEvent::Blur => this.prompt_blurred(state, dialog_view, window, cx),
                 InputEvent::PressEnter { secondary: true, .. } => window.blur(cx),
                 _ => {}
@@ -104,7 +148,7 @@ impl PromptState {
             .detach();
         }
 
-        Self { editor, dialog, history: vec![prompt.clone()], index: 0, seen: prompt.clone(), saved: prompt, signature: signature(&assets), count, enlarged: false, dialog_editing: false }
+        Self { editor, dialog, history: vec![prompt.clone()], index: 0, seen: prompt.clone(), saved: prompt, signature: signature(&assets), count, enlarged: false, dialog_editing: false, mention: None, highlight: 0, dismissed: None }
     }
 
     pub fn focus_end(&mut self, window: &mut Window, cx: &mut Context<SegmentBlock>) {
@@ -117,9 +161,181 @@ impl SegmentBlock {
         self.store.read(cx).board.as_ref().map(|board| board.assets.clone()).unwrap_or_default()
     }
 
-    fn prompt_changed(&mut self, state: &Entity<TextareaState>, cx: &mut Context<Self>) {
+    fn prompt_changed(&mut self, state: &Entity<TextareaState>, dialog: bool, _window: &mut Window, cx: &mut Context<Self>) {
         self.prompt.count = state.read(cx).content().text().chars().count();
+        self.detect_mention(state, dialog, cx);
         cx.notify();
+    }
+
+    /// 光标前紧挨着 `@` 与不含空白的筛选文字时打开资产选择；`@` 不跨过资产引用
+    fn detect_mention(&mut self, state: &Entity<TextareaState>, dialog: bool, cx: &mut Context<Self>) {
+        let state = state.read(cx);
+        let content = state.content();
+        let text = content.text().to_string();
+        let cursor = state.cursor().min(text.len());
+        let tokens: Vec<std::ops::Range<usize>> = content.tokens().iter().map(|span| span.range()).collect();
+        let mut found = None;
+        let mut count = 0;
+
+        for (index, ch) in text[..cursor].char_indices().rev() {
+            if tokens.iter().any(|range| index >= range.start && index < range.end) || ch.is_whitespace() {
+                break;
+            }
+
+            count += 1;
+
+            if ch == '@' {
+                found = Some(index);
+                break;
+            }
+
+            if count > 41 {
+                break;
+            }
+        }
+
+        let next = found.map(|from| Mention { dialog, from, to: cursor, query: text[from + 1..cursor].to_owned() });
+
+        if self.prompt.dismissed == next.as_ref().map(|mention| mention.from) && next.is_some() {
+            return;
+        }
+
+        if next.is_none() {
+            self.prompt.dismissed = None;
+        }
+
+        if self.prompt.mention != next {
+            self.prompt.highlight = 0;
+            self.prompt.mention = next;
+        }
+    }
+
+    /// 选中资产：把 `@` 与筛选文字换成资产引用的胶囊，其后补一个空格
+    fn insert_mention(&mut self, asset: &Asset, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mention) = self.prompt.mention.take() else { return };
+        let editor = if mention.dialog { self.prompt.dialog.clone() } else { self.prompt.editor.clone() };
+        let token = InlineToken::new(asset.key.clone(), asset.name.clone());
+
+        editor.update(cx, |state, cx| {
+            if state.replace_range_with_token(mention.from..mention.to, token, window, cx).is_ok() {
+                state.insert(" ", window, cx);
+            }
+        });
+        cx.notify();
+    }
+
+    fn mention_items(&self, assets: &[Asset]) -> Vec<Asset> {
+        let Some(mention) = &self.prompt.mention else { return Vec::new() };
+        let query = mention.query.trim().to_lowercase();
+
+        assets.iter().filter(|asset| query.is_empty() || asset.name.to_lowercase().contains(&query) || t(asset_kind_label(&asset.kind)).to_lowercase().contains(&query)).cloned().collect()
+    }
+
+    /// `@` 选择打开时接管上下键、回车、Tab 与 Esc；返回是否已处理
+    fn mention_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.prompt.mention.is_none() {
+            return false;
+        }
+
+        let assets = self.board_assets(cx);
+        let items = self.mention_items(&assets);
+
+        match key {
+            "down" | "up" if !items.is_empty() => {
+                let step = if key == "down" { 1 } else { items.len() - 1 };
+
+                self.prompt.highlight = (self.prompt.highlight + step) % items.len();
+                cx.notify();
+
+                true
+            }
+            "enter" | "tab" if !items.is_empty() => {
+                let asset = items[self.prompt.highlight.min(items.len() - 1)].clone();
+
+                self.insert_mention(&asset, window, cx);
+
+                true
+            }
+            "escape" => {
+                self.prompt.dismissed = self.prompt.mention.as_ref().map(|mention| mention.from);
+                self.prompt.mention = None;
+                cx.notify();
+
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// `@` 选择面板：停靠在光标处
+    fn mention_popup(&mut self, window: &mut Window, p: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let mention = self.prompt.mention.clone()?;
+        let (assets, images, board) = {
+            let store = self.store.read(cx);
+            let board = store.board.as_ref()?;
+
+            (board.assets.clone(), store.images.clone(), board.clone())
+        };
+        let editor = if mention.dialog { self.prompt.dialog.clone() } else { self.prompt.editor.clone() };
+
+        if !editor.read(cx).focus_handle(cx).is_focused(window) {
+            return None;
+        }
+
+        let bounds = editor.read(cx).cursor_layout().map(|(bounds, _)| bounds).unwrap_or_default();
+        let items = self.mention_items(&assets);
+        let active = self.prompt.highlight.min(items.len().saturating_sub(1));
+        let rows: Vec<AnyElement> = items
+            .iter()
+            .enumerate()
+            .map(|(index, asset)| {
+                let image = board.asset_image(asset).and_then(|path| images.get(path)).and_then(|thumb| match thumb {
+                    Thumb::Ready(image) => Some(ImageSource::Image(image)),
+                    _ => None,
+                });
+                let picked = asset.clone();
+
+                div()
+                    .id(SharedString::from(format!("mention-{}", asset.key)))
+                    .h(px(40.))
+                    .flex_none()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(8.))
+                    .rounded(px(12.))
+                    .cursor_pointer()
+                    .when(index == active, |el| el.bg(p.surface_hover))
+                    .child(
+                        div().w(px(24.)).h(px(24.)).flex_none().flex().items_center().justify_center().rounded(px(8.)).overflow_hidden().bg(p.surface_hover).map(|el| match image {
+                            Some(source) => el.child(img(source).size_full().object_fit(ObjectFit::Cover)),
+                            None => el.child(icon(asset_kind_icon(&asset.kind), 12, p.tertiary)),
+                        }),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().t_body().text_color(p.primary).child(asset.name.clone()))
+                    .child(div().flex_none().t_caption().text_color(p.tertiary).child(t(asset_kind_label(&asset.kind))))
+                    .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                        if this.prompt.highlight != index {
+                            this.prompt.highlight = index;
+                            cx.notify();
+                        }
+                    }))
+                    .on_click(cx.listener(move |this, _, window, cx| this.insert_mention(&picked, window, cx)))
+                    .into_any_element()
+            })
+            .collect();
+        let empty = rows.is_empty();
+        let empty_text = t(if assets.is_empty() { "agent.storyboard.noAssets" } else { "agent.storyboard.noMatches" });
+
+        Some(
+            deferred(
+                anchored().position(point(bounds.left(), bounds.bottom() + px(6.))).position_mode(AnchoredPositionMode::Window).snap_to_window_with_margin(px(16.)).child(
+                    popup_box(p).id("mention-popup").w(px(256.)).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(div().id("mention-list").v_flex().max_h(px(240.)).overflow_y_scroll().children(rows).when(empty, |el| el.child(div().px(px(8.)).py(px(6.)).t_caption().text_color(p.tertiary).child(empty_text)))),
+                ),
+            )
+            .with_priority(4)
+            .into_any_element(),
+        )
     }
 
     fn prompt_blurred(&mut self, state: &Entity<TextareaState>, dialog: bool, _window: &mut Window, cx: &mut Context<Self>) {
@@ -365,10 +581,11 @@ impl SegmentBlock {
                     .v_flex()
                     .flex_1()
                     .min_h_0()
-                    .child(div().h(px(231.)).flex_none().px(px(16.)).child(Textarea::new(&self.prompt.editor).appearance(false).bordered(false).p(px(0.)).h(px(231.)).token(chip)))
+                    .child(mention_keys(div().id("prompt-editor"), cx).h(px(231.)).flex_none().px(px(16.)).child(Textarea::new(&self.prompt.editor).appearance(false).bordered(false).p(px(0.)).h(px(231.)).token(chip)))
                     .child(counter(count, p)),
             )
             .child(self.reference_subject(shot, &assets, &images, &board, p, cx))
+            .children(self.mention_popup(window, p, cx).filter(|_| !self.prompt.mention.as_ref().is_some_and(|mention| mention.dialog)))
             .into_any_element()
     }
 
@@ -443,8 +660,7 @@ impl SegmentBlock {
                     .child(div().truncate().t_caption().text_color(p.disabled).opacity(if editing { 0. } else { 1. }).child(t("agent.storyboard.promptHint"))),
             )
             .child(
-                div()
-                    .id("enlarged-body")
+                mention_keys(div().id("enlarged-body"), cx)
                     .flex_1()
                     .min_h_0()
                     .px(px(24.))
@@ -460,7 +676,8 @@ impl SegmentBlock {
                     .child(Textarea::new(&self.prompt.dialog).appearance(false).bordered(false).p(px(0.)).readonly(readonly).h(px(height - 60. - 40. - 28. - 32. - 24. - 97.)).token(chip)),
             )
             .child(counter(self.prompt.count, p))
-            .child(self.reference_subject(shot, &assets, &images, &board, p, cx));
+            .child(self.reference_subject(shot, &assets, &images, &board, p, cx))
+            .children(self.mention_popup(window, p, cx).filter(|_| self.prompt.mention.as_ref().is_some_and(|mention| mention.dialog)));
 
         Some(modal_layer(window, Some(p.overlay_image), close, dialog).into_any_element())
     }
@@ -575,7 +792,7 @@ impl SegmentBlock {
                         .bg(if self.menu == Some(BlockMenu::Reference) { p.surface_pressed } else { p.surface_hover })
                         .cursor_pointer()
                         .hover(|el| el.bg(p.surface_pressed))
-                        .tip(t("agent.storyboard.addReference"), p)
+                        .when(self.menu != Some(BlockMenu::Reference), |el| el.tip(t("agent.storyboard.addReference"), p))
                         .child(icon("plus", 16, p.secondary))
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(BlockMenu::Reference, cx))),
                 )

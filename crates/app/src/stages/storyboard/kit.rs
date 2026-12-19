@@ -169,7 +169,7 @@ pub fn modal_layer(window: &Window, backdrop: Option<Rgba>, close: impl Fn(&mut 
     .with_priority(2)
 }
 
-/// 触发元素下方（或上方）弹出的浮层：左对齐或右对齐触发元素，点击外部时调用 `close`
+/// 触发元素下方（或上方）弹出的浮层：放在触发元素（`relative`）里，左对齐或右对齐触发元素，点击外部时调用 `close`
 pub fn dropdown(side_top: bool, align_end: bool, trigger_height: f32, close: impl Fn(&mut Window, &mut App) + 'static, content: impl IntoElement) -> impl IntoElement {
     let anchor = match (side_top, align_end) {
         (false, false) => Anchor::TopLeft,
@@ -177,15 +177,16 @@ pub fn dropdown(side_top: bool, align_end: bool, trigger_height: f32, close: imp
         (true, false) => Anchor::BottomLeft,
         (true, true) => Anchor::BottomRight,
     };
-    let x = if align_end { px(0.) } else { px(0.) };
-    let origin = match (side_top, align_end) {
-        (false, false) => point(x, px(trigger_height + 4.)),
-        (false, true) => point(px(0.), px(trigger_height + 4.)),
-        (true, false) => point(px(0.), px(-4.)),
-        (true, true) => point(px(0.), px(-4.)),
-    };
 
-    deferred(anchored().anchor(anchor).position(origin).position_mode(AnchoredPositionMode::Local).snap_to_window_with_margin(px(16.)).child(div().on_mouse_down_out(move |_, window, cx| close(window, cx)).child(content))).with_priority(1)
+    div()
+        .absolute()
+        .w(px(0.))
+        .h(px(0.))
+        .when(align_end, |el| el.right_0())
+        .when(!align_end, |el| el.left_0())
+        .when(side_top, |el| el.top(px(-4.)))
+        .when(!side_top, |el| el.top(px(trigger_height + 4.)))
+        .child(deferred(anchored().anchor(anchor).position(point(px(0.), px(0.))).position_mode(AnchoredPositionMode::Local).snap_to_window_with_margin(px(16.)).child(div().on_mouse_down_out(move |_, window, cx| close(window, cx)).child(content))).with_priority(1))
 }
 
 /// 生成中的不定型进度环：20 的 `accent` 弧线旋转

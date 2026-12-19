@@ -203,7 +203,7 @@ impl StoryboardStage {
         let Some(bounds) = self.scroll.bounds_for_item(index + 2) else { return cx.notify() };
         let viewport = self.scroll.bounds();
         let offset = self.scroll.offset();
-        let content_y = bounds.origin.y - viewport.origin.y - offset.y;
+        let content_y = bounds.origin.y - viewport.origin.y;
         let max = self.scroll.max_offset().y;
         let target = (content_y - px(Self::STRIP_HEIGHT)).max(px(0.)).min(max);
 
@@ -256,7 +256,7 @@ impl StoryboardStage {
 
         for (index, shot) in shots.iter().enumerate() {
             let Some(bounds) = self.scroll.bounds_for_item(index + 2) else { continue };
-            let content_y = bounds.origin.y - viewport.origin.y - offset.y;
+            let content_y = bounds.origin.y - viewport.origin.y;
 
             if content_y <= line {
                 active = Some(shot.key.clone());

@@ -181,7 +181,7 @@ def handle(method, path, query, body, state):
         ws['episodes'].sort(key=lambda e: order.index(e['key']))
         renumber(ws['episodes'])
         bump(ws)
-        return 200, {}
+        return 200, None
 
     match = re.fullmatch(r'/api/agent/episodes/([^/]+)', path)
     if match and method == 'DELETE':
@@ -190,7 +190,7 @@ def handle(method, path, query, body, state):
         ws['shots'] = [s for s in ws['shots'] if s['episode'] != key]
         renumber(ws['episodes'])
         bump(ws)
-        return 200, {}
+        return 200, None
 
     match = re.fullmatch(r'/api/agent/episodes/([^/]+)/shots', path)
     if match and method == 'POST':
@@ -214,7 +214,7 @@ def handle(method, path, query, body, state):
                 s['episode'] = match.group(1)
                 s['number'] = order.index(s['key']) + 1
         bump(ws)
-        return 200, {}
+        return 200, None
 
     match = re.fullmatch(r'/api/agent/shots/([^/]+)', path)
     if match:
@@ -226,14 +226,14 @@ def handle(method, path, query, body, state):
                 return 400, {'message': 'Prompt too long'}
             target.update({k: v for k, v in body.items() if k in ('name', 'prompt', 'assets', 'seconds')})
             bump(ws)
-            return 200, {}
+            return 200, None
         if method == 'DELETE':
             if any(m['adopted'] for m in target['media']) and not state.get('sb_force_delete'):
                 return 409, {'message': 'The segment has an adopted video'}
             ws['shots'].remove(target)
             renumber(episode_shots(ws, target['episode']))
             bump(ws)
-            return 200, {}
+            return 200, None
 
     match = re.fullmatch(r'/api/agent/shots/([^/]+)/settings', path)
     if match and method == 'PATCH':
@@ -241,7 +241,7 @@ def handle(method, path, query, body, state):
         if target is not None:
             target.update({k: v for k, v in body.items() if k in ('videoModel', 'resolution')})
             bump(ws)
-        return 200, {}
+        return 200, None
 
     match = re.fullmatch(r'/api/agent/shots/([^/]+)/media/([^/]+)/adopt', path)
     if match and method == 'PUT':
@@ -251,7 +251,7 @@ def handle(method, path, query, body, state):
                 if m['kind'] == 'video':
                     m['adopted'] = m['key'] == match.group(2)
             bump(ws)
-        return 200, {}
+        return 200, None
 
     match = re.fullmatch(r'/api/agent/shots/([^/]+)/media', path)
     if match and method == 'POST':

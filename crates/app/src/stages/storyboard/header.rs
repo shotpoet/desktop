@@ -20,11 +20,9 @@ pub fn pill(id: impl Into<ElementId>, open: bool, p: Palette) -> Stateful<Div> {
     div().id(id).h_flex().flex_none().items_center().rounded_full().t_body().cursor_pointer().text_color(p.primary).when(open, |el| el.bg(p.alpha1)).hover(|el| el.bg(p.alpha1))
 }
 
-/// 模型图标：厂商图标读到前与没有图标时为首字
-pub fn model_icon(model: &Model, p: Palette) -> impl IntoElement {
-    let initial = model.name.chars().next().map(|c| c.to_string()).unwrap_or_default();
-
-    div().w(px(20.)).h(px(20.)).flex_none().flex().items_center().justify_center().rounded(px(6.)).bg(p.surface_hover).t_caption_strong().text_color(p.secondary).child(initial)
+/// 模型图标：没有厂商图标时为通用的视频图标
+pub fn model_icon(_model: &Model, p: Palette) -> impl IntoElement {
+    icon("type-video", 20, p.primary)
 }
 
 impl StoryboardStage {
@@ -84,7 +82,7 @@ impl StoryboardStage {
                     .pl(px(12.))
                     .pr(px(8.))
                     .gap(px(4.))
-                    .tip(t("agent.storyboard.scope"), p)
+                    .when(self.menu != Some(MenuId::Scope), |el| el.tip(t("agent.storyboard.scope"), p))
                     .child(div().max_w(px(160.)).truncate().child(scope_label))
                     .child(icon("chevron-down", 16, p.secondary))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(MenuId::Scope, cx))),
@@ -147,7 +145,7 @@ impl StoryboardStage {
                     .pl(px(8.))
                     .pr(px(12.))
                     .gap(px(6.))
-                    .tip(t("agent.storyboard.model"), p)
+                    .when(self.menu != Some(MenuId::Model), |el| el.tip(t("agent.storyboard.model"), p))
                     .child(match model {
                         Some(model) => model_icon(model, p).into_any_element(),
                         None => icon("sliders", 20, p.primary).into_any_element(),
@@ -187,7 +185,7 @@ impl StoryboardStage {
                     .pl(px(8.))
                     .pr(px(12.))
                     .gap(px(6.))
-                    .tip(t("agent.storyboard.settings"), p)
+                    .when(self.menu != Some(MenuId::Params), |el| el.tip(t("agent.storyboard.settings"), p))
                     .child(icon("sliders", 20, p.primary))
                     .child(div().child(project.ratio.clone()))
                     .child(div().text_color(p.tertiary).child("·"))

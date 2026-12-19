@@ -206,7 +206,7 @@ impl SegmentBlock {
                     .cursor_pointer()
                     .when(self.menu == Some(BlockMenu::Ask), |el| el.bg(p.alpha1))
                     .hover(|el| el.bg(p.alpha1))
-                    .tip(t("agent.workspace.askAgent"), p)
+                    .when(self.menu != Some(BlockMenu::Ask), |el| el.tip(t("agent.workspace.askAgent"), p))
                     .child(icon("nav-agent", 16, p.secondary))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.toggle_menu(BlockMenu::Ask, cx);

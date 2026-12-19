@@ -259,8 +259,8 @@ impl StoryboardStage {
                         .on_click(cx.listener(move |this, _, _, cx| this.jump(&key, true, cx))),
                 )
                 .child(div().absolute().inset_0().rounded(px(6.)).opacity(if selected { 1. } else { 0. }).shadow(vec![
-                    BoxShadow { color: p.accent.into(), offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(1.), inset: true },
                     BoxShadow { color: p.surface.into(), offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(2.), inset: true },
+                    BoxShadow { color: p.accent.into(), offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(1.), inset: true },
                 ]))
                 .child(div().absolute().top_0().left_0().w(px(32.)).h(px(32.)).flex().items_center().pl(px(0.)).opacity(0.).group_hover(group.clone(), |el| el.opacity(1.)).child(icon("grip", 16, if covered { p.on_image } else { p.tertiary })))
                 .child(

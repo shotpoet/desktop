@@ -228,7 +228,7 @@ impl SegmentBlock {
                         .pr(px(6.))
                         .gap(px(4.))
                         .text_color(p.secondary)
-                        .tip(t("agent.storyboard.versions"), p)
+                        .when(self.menu != Some(BlockMenu::Versions), |el| el.tip(t("agent.storyboard.versions"), p))
                         .child(t_with("agent.storyboard.version", &[("number", current_version.to_string())]))
                         .child(icon("chevron-down", 16, p.secondary))
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(BlockMenu::Versions, cx))),
@@ -344,7 +344,7 @@ impl SegmentBlock {
         let more = div()
             .relative()
             .flex_none()
-            .child(button_class("video-more", "menu", true).when(self.menu == Some(BlockMenu::More), |el| el.bg(p.alpha1)).tip(t("agent.storyboard.more"), p).on_click(cx.listener(|this, _, _, cx| this.toggle_menu(BlockMenu::More, cx))))
+            .child(button_class("video-more", "menu", true).when(self.menu == Some(BlockMenu::More), |el| el.bg(p.alpha1)).when(self.menu != Some(BlockMenu::More), |el| el.tip(t("agent.storyboard.more"), p)).on_click(cx.listener(|this, _, _, cx| this.toggle_menu(BlockMenu::More, cx))))
             .when(self.menu == Some(BlockMenu::More), |el| el.child(dropdown(false, true, 32., close, popup_box(p).w(px(224.)).children(more_rows))));
 
         // 底部：模型与参数
@@ -424,7 +424,7 @@ impl SegmentBlock {
                                 .gap(px(6.))
                                 .pl(px(8.))
                                 .pr(px(10.))
-                                .tip(t("agent.storyboard.model"), p)
+                                .when(!model_menu_open, |el| el.tip(t("agent.storyboard.model"), p))
                                 .child(match model {
                                     Some(model) => model_icon(model, p).into_any_element(),
                                     None => icon("sliders", 20, p.primary).into_any_element(),
@@ -444,7 +444,7 @@ impl SegmentBlock {
                                 .gap(px(6.))
                                 .pl(px(8.))
                                 .pr(px(10.))
-                                .tip(t("agent.storyboard.settings"), p)
+                                .when(!params_menu_open, |el| el.tip(t("agent.storyboard.settings"), p))
                                 .child(icon("sliders", 20, p.primary))
                                 .child(ratio.clone())
                                 .child(div().text_color(p.tertiary).child("·"))
