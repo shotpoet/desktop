@@ -20,6 +20,9 @@ pub enum Error {
     /// 站点返回的错误信息，可能为空
     #[error("{0}")]
     Server(String),
+    /// 非 2xx 响应：状态码与站点给出的原因
+    #[error("{message}")]
+    Status { status: u16, message: String },
     #[error("network error: {0}")]
     Network(#[from] reqwest::Error),
     #[error("secure storage error: {0}")]
@@ -139,6 +142,53 @@ impl Client {
         }
 
         self.forget()
+    }
+
+    /// 构造带登录会话的请求，路径相对平台站点；没有保存会话时返回 `Unauthorized`
+    pub fn request(&self, method: reqwest::Method, path: &str) -> Result<reqwest::RequestBuilder, Error> {
+        let cookie = self.cookie().ok_or(Error::Unauthorized)?;
+
+        Ok(self.http.request(method, self.url(path)).header(header::COOKIE, cookie))
+    }
+
+    /// 发送请求并解析 JSON 响应：401 清除本机保存的令牌并返回 `Unauthorized`，其他非 2xx 返回 `Status`，204 按 `null` 解析
+    pub async fn json<T: serde::de::DeserializeOwned>(&self, request: reqwest::RequestBuilder) -> Result<T, Error> {
+        let response = request.send().await?;
+        let status = response.status();
+
+        if status == StatusCode::UNAUTHORIZED {
+            self.forget()?;
+            return Err(Error::Unauthorized);
+        }
+
+        if !status.is_success() {
+            #[derive(Deserialize)]
+            struct Body {
+                message: Option<String>,
+                error: Option<String>,
+            }
+
+            let body = response.json::<Body>().await.ok();
+            let message = body.and_then(|body| body.message.or(body.error)).unwrap_or_else(|| status.canonical_reason().unwrap_or_default().to_owned());
+
+            return Err(Error::Status { status: status.as_u16(), message });
+        }
+
+        if status == StatusCode::NO_CONTENT {
+            return Ok(serde_json::from_value(serde_json::Value::Null).map_err(|error| Error::Server(error.to_string()))?);
+        }
+
+        Ok(response.json().await?)
+    }
+
+    /// 读取接口的 JSON：`GET path`
+    pub async fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, Error> {
+        self.json(self.request(reqwest::Method::GET, path)?).await
+    }
+
+    /// 提交 JSON 并读取响应：`POST path`
+    pub async fn post<B: Serialize + ?Sized, T: serde::de::DeserializeOwned>(&self, path: &str, body: &B) -> Result<T, Error> {
+        self.json(self.request(reqwest::Method::POST, path)?.json(body)).await
     }
 
     fn forget(&self) -> Result<(), Error> {
