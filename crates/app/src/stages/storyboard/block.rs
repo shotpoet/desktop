@@ -18,6 +18,9 @@ use crate::store::AppStore;
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
 
+/// 各详情块最近一次的高度，宿主据此给没渲染的段落留出等高的占位
+pub type Heights = std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, f32>>>;
+
 /// 详情块里的下拉与弹层
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BlockMenu {
@@ -48,16 +51,17 @@ pub struct SegmentBlock {
     pub(super) audio: std::collections::HashMap<String, bool>,
     pub(super) probing: std::collections::HashSet<String>,
     pub(super) video_measure: super::fit::Measure,
+    heights: Heights,
 }
 
 impl SegmentBlock {
-    pub fn new(key: String, store: Entity<AppStore>, host: WeakEntity<StoryboardStage>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(key: String, store: Entity<AppStore>, host: WeakEntity<StoryboardStage>, heights: Heights, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
 
         let ask_input = cx.new(|cx| TextareaState::new(window, cx).placeholder(t("agent.workspace.askPlaceholder")));
         let prompt = PromptState::new(&key, &store, window, cx);
 
-        Self { key, store, host, wide: false, menu: None, closed: None, name_input: None, name_cancelled: false, ask_input, prompt, player: None, picking: false, flash: None, focus_handle: cx.focus_handle(), audio: Default::default(), probing: Default::default(), video_measure: Default::default() }
+        Self { key, store, host, wide: false, menu: None, closed: None, name_input: None, name_cancelled: false, ask_input, prompt, player: None, picking: false, flash: None, focus_handle: cx.focus_handle(), audio: Default::default(), probing: Default::default(), video_measure: Default::default(), heights }
     }
 
     /// 宿主给出的布局：块宽不足 760 时两个面板上下排列；新加的段落挂上后聚焦它的提示词
@@ -370,6 +374,12 @@ impl Render for SegmentBlock {
                     .child(video_panel),
             )
             .children(enlarged)
+            .child({
+                let heights = self.heights.clone();
+                let key = self.key.clone();
+
+                canvas(move |bounds, _, _| { heights.borrow_mut().insert(key.clone(), f32::from(bounds.size.height)); }, |_, _, _, _| {}).absolute().size_full()
+            })
             .when_some(self.flash, |el, at| {
                 let fade = 1.0 - (at.elapsed().as_secs_f32() / 0.6).min(1.0);
 

@@ -40,7 +40,7 @@ def seed():
         'script': {'body': '# 故事板验证', 'worldview': ''},
         'episodes': [{'key': 'e1', 'number': 1, 'title': '雨夜', 'synopsis': ''}, {'key': 'e2', 'number': 2, 'title': '霓虹街区的最后一班夜车与它的乘客', 'synopsis': '', 'ratio': '9:16'}, {'key': 'e3', 'number': 3, 'title': '', 'synopsis': ''}],
         'shots': [
-            shot('s1', 'e1', 1, '城市夜景', 5, '雨夜城市全景，缓慢推进，霓虹倒映在积水中。\n\n@[a1] 撑伞走过 @[a2]，"这雨什么时候停？"', ['a1', 'a2'],
+            shot('s1', 'e1', 1, '城市夜景', 5, '场景：\n雨夜城市全景，缓慢推进，霓虹倒映在积水中。\n\n@[a1] 撑伞走过 @[a2]，"这雨什么时候停？" She says "Is it over?" and leaves.\n\n风格：\n电影感，冷色调。', ['a1', 'a2'],
                  medias=[media('m1', 1, 'gv1', adopted=True), media('m2', 2, 'gv2')]),
             shot('s2', 'e1', 2, '人物背影', 4, '林夏撑伞走过街口，背影。', ['a1'], medias=[media('m3', 1, 'gv1', status='pending')]),
             shot('s3', 'e1', 3, '街口失败', 6, '霓虹招牌特写。', [], medias=[media('m4', 1, 'gv1', status='failed', error='Upstream generation failed')]),
@@ -68,16 +68,16 @@ def seed():
     }
 
 
-def model(model_id, name, ratios, resolutions, reference=True, sound='optional'):
+def model(model_id, name, ratios, resolutions, reference=True, sound='optional', icon=None):
     capabilities = {'ratios': ratios, 'resolutions': resolutions, 'durations': [3, 4, 5, 6, 8, 10], 'maxReferences': 7, 'sound': sound}
-    return {'id': model_id, 'kind': 'video', 'name': name, 'icon': None, 'description': '', 'new': False, 'subscription': False, 'freeCredits': False, 'freeCategories': [], 'freeTiers': {}, 'default': False,
+    return {'id': model_id, 'kind': 'video', 'name': name, 'icon': icon, 'description': '', 'new': False, 'subscription': False, 'freeCredits': False, 'freeCategories': [], 'freeTiers': {}, 'default': False,
             'pricing': {r: 2 for r in resolutions}, 'inputPricing': {}, 'durationPricing': {}, 'referencePricing': {}, 'variablePrice': False, 'capabilities': capabilities,
             'capabilitiesByInput': {'reference': capabilities} if reference else {'text': capabilities}, 'imageToImage': False}
 
 
 MODELS = [
-    model('kling', 'Kling 2.6', ['16:9', '9:16', '1:1'], ['720p', '1080p']),
-    model('seedance', 'Seedance 1.5', ['16:9', '9:16', '4:3', '3:4'], ['480p', '720p', '1080p', '2K'], sound='on'),
+    model('kling', 'Kling 2.6', ['16:9', '9:16', '1:1'], ['720p', '1080p'], icon={'url': '/api/files/icon-mono.svg', 'mono': True}),
+    model('seedance', 'Seedance 1.5', ['16:9', '9:16', '4:3', '3:4'], ['480p', '720p', '1080p', '2K'], sound='on', icon={'url': '/api/files/icon-color.svg', 'mono': False}),
     model('veo', 'Veo 3', ['16:9', '9:16'], ['720p', '1080p'], reference=False),
     model('silent', 'Silent Model', ['16:9', '1:1'], ['720p'], sound='off'),
 ]

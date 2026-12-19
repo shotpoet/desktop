@@ -7,6 +7,7 @@ pub mod dialog;
 pub mod field;
 pub mod menu;
 pub mod popup;
+pub mod model_icon;
 pub mod segmented;
 pub mod slider;
 pub mod spinner;

@@ -692,3 +692,37 @@ mod tests {
         assert_eq!(failure_text(&Error::Server("boom".into()), "fallback"), translate_server("boom"));
     }
 }
+
+impl AppStore {
+    /// 读取视频模型的厂商图标：单色图标按当前深浅色着色后各存一份
+    pub fn ensure_model_icons(&mut self, dark: bool, color: Rgba, cx: &mut Context<Self>) {
+        let wanted: Vec<(String, String, bool)> = self.storyboard.models.iter().filter_map(|model| model.icon.as_ref()).filter(|icon| !icon.url.is_empty()).map(|icon| (icon.url.clone(), crate::ui::model_icon::cache_key(&icon.url, icon.mono, dark), icon.mono)).collect();
+
+        for (url, key, mono) in wanted {
+            if !self.images.claim(&key) {
+                continue;
+            }
+
+            let client = self.client.clone();
+            let fetch = url.clone();
+
+            cx.spawn(async move |this, cx| {
+                let result = shotpoet_core::spawn(async move { client.bytes(&fetch).await }).await;
+                let image = match result {
+                    Ok(Ok((bytes, content_type))) => {
+                        let bytes = if mono { crate::ui::model_icon::tint(&bytes, color) } else { bytes };
+
+                        if bytes.windows(4).take(256).any(|window| window == b"<svg") { Some(std::sync::Arc::new(Image::from_bytes(ImageFormat::Svg, bytes))) } else { images::decode(bytes, content_type.as_deref()) }
+                    }
+                    _ => None,
+                };
+
+                let _ = this.update(cx, |this, cx| {
+                    this.images.finish(&key, image);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
+}
