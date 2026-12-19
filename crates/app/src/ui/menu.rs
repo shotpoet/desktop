@@ -152,7 +152,7 @@ impl Render for MenuView {
                     let view = cx.entity().downgrade();
 
                     children.push(
-                        row(("menu-item", index), p, false)
+                        row(("menu-item", index), p, item.checked == Some(true))
                             .when(item.disabled, |row| row.cursor_default().text_color(p.disabled))
                             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                                 if *hovered && this.open.is_some() {
@@ -202,7 +202,7 @@ impl Render for MenuView {
         let nested = self.open.as_ref().map(|(index, view, _)| {
             let target = self.rows[*index].get();
 
-            deferred(anchored().anchor(Anchor::TopLeft).attach(target, Anchor::TopRight).offset(point(px(-4.), px(-8.))).child(div().occlude().child(view.clone()))).with_priority(3)
+            deferred(anchored().anchor(Anchor::TopLeft).attach(target, Anchor::TopRight).offset(point(px(-4.), px(-8.))).child(div().occlude().child(view.clone()))).with_priority(21)
         });
         let _ = window;
 

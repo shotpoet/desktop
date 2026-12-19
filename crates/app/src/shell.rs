@@ -7,7 +7,7 @@ use gpui_kit::*;
 use crate::i18n::t;
 use crate::store::AppStore;
 use crate::theme::{Palette, ThemeExt, Typography};
-use crate::ui::{TRAFFIC_LIGHTS, account_name, compact_credits, icon};
+use crate::ui::{TRAFFIC_LIGHTS, icon};
 use crate::workspace::WorkspaceView;
 
 /// 侧栏宽度：`w-62`
@@ -18,7 +18,6 @@ struct Snapshot {
     projects: Vec<shotpoet_core::agent::Project>,
     sessions: Vec<shotpoet_core::agent::Session>,
     session: Option<shotpoet_core::agent::Session>,
-    account: shotpoet_core::api::Account,
     project: Option<String>,
 }
 
@@ -32,9 +31,9 @@ pub enum Page {
 pub struct Shell {
     store: Entity<AppStore>,
     workspace: Entity<WorkspaceView>,
+    footer: Entity<crate::account::Footer>,
     page: Page,
     collapsed: bool,
-    sign_out: Box<dyn Fn(&mut App)>,
 }
 
 impl Shell {
@@ -43,7 +42,10 @@ impl Shell {
 
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
 
-        Self { store, workspace, page: Page::Projects, collapsed: false, sign_out: Box::new(sign_out) }
+        let sign_out: std::rc::Rc<dyn Fn(&mut App)> = std::rc::Rc::new(sign_out);
+        let footer = cx.new(|cx| crate::account::Footer::new(store.clone(), sign_out, cx));
+
+        Self { store, workspace, footer, page: Page::Projects, collapsed: false }
     }
 
     pub fn store(&self) -> &Entity<AppStore> {
@@ -52,23 +54,27 @@ impl Shell {
 
     fn open_project(&mut self, key: &str, cx: &mut Context<Self>) {
         self.page = Page::Workspace;
+        self.footer.update(cx, |footer, cx| footer.set_in_project(true, cx));
         self.store.update(cx, |store, cx| store.select_project(key, cx));
         cx.notify();
     }
 
     fn new_project(&mut self, cx: &mut Context<Self>) {
         self.page = Page::Projects;
+        self.footer.update(cx, |footer, cx| footer.set_in_project(false, cx));
         cx.notify();
     }
 
     fn create_project(&mut self, cx: &mut Context<Self>) {
         self.page = Page::Workspace;
+        self.footer.update(cx, |footer, cx| footer.set_in_project(true, cx));
         self.store.update(cx, |store, cx| store.create_project(cx));
         cx.notify();
     }
 
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.collapsed = !self.collapsed;
+        crate::ui::toast::set_inset(cx, if self.collapsed { 0. } else { SIDEBAR_WIDTH });
         cx.notify();
     }
 
@@ -80,7 +86,6 @@ impl Shell {
                 projects: source.projects.clone(),
                 sessions: source.sessions.clone(),
                 session: source.session.clone(),
-                account: source.account.clone(),
                 project: source.project.clone(),
             }
         };
@@ -139,9 +144,6 @@ impl Shell {
         }).collect::<Vec<_>>();
         let _ = row;
 
-        let account = store.account.clone();
-        let name = account_name(&account.name, &account.email);
-        let initial = name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
         let new_active = self.page == Page::Projects;
 
         div()
@@ -200,50 +202,7 @@ impl Shell {
                             .child(div().mt(px(16.)).mb(px(4.)).px(px(8.)).t_caption().text_color(p.tertiary).child(t("desktop.sidebar.projects")))
                             .children(projects),
                     )
-                    .child(
-                        div()
-                            .h_flex()
-                            .flex_none()
-                            .items_center()
-                            .gap(px(4.))
-                            .p(px(8.))
-                            .border_t_1()
-                            .border_color(p.alpha1)
-                            .child(
-                                div()
-                                    .id("account")
-                                    .flex_1()
-                                    .min_w_0()
-                                    .h(px(44.))
-                                    .h_flex()
-                                    .items_center()
-                                    .gap(px(8.))
-                                    .px(px(8.))
-                                    .rounded(px(8.))
-                                    .cursor_pointer()
-                                    .hover(|item| item.bg(p.alpha1))
-                                    .child(div().size(px(28.)).flex_none().rounded_full().bg(p.tertiary).flex().items_center().justify_center().t_body().text_color(p.surface).child(initial))
-                                    .child(div().flex_1().min_w_0().truncate().t_body().text_color(p.primary).child(name))
-                                    .on_click(cx.listener(|this, _, _, cx| (this.sign_out)(cx))),
-                            )
-                            .child(
-                                div()
-                                    .id("credits")
-                                    .h(px(32.))
-                                    .flex_none()
-                                    .h_flex()
-                                    .items_center()
-                                    .gap(px(4.))
-                                    .px(px(8.))
-                                    .rounded_full()
-                                    .t_caption_strong()
-                                    .text_color(p.secondary)
-                                    .cursor_pointer()
-                                    .hover(|item| item.bg(p.alpha1))
-                                    .child(icon("credit-solid", 16, p.accent))
-                                    .child(compact_credits(account.credits)),
-                            ),
-                    ),
+                    .child(self.footer.clone()),
             )
     }
 
@@ -318,5 +277,6 @@ impl Render for Shell {
                 Page::Projects => self.projects_page(p, cx).into_any_element(),
                 Page::Workspace => self.workspace.clone().into_any_element(),
             }))
+            .child(crate::ui::overlays(cx))
     }
 }

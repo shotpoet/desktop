@@ -12,6 +12,7 @@ use shotpoet_runner::runner::Runner;
 use crate::images::{self, Images};
 
 mod account;
+pub use account::{AccountState, Load, message};
 mod assets;
 mod chat;
 mod editing;
@@ -50,6 +51,7 @@ pub struct AppStore {
     epoch: u64,
     pub follow: bool,
     pub error: Option<String>,
+    pub acct: AccountState,
 }
 
 /// 存储向视图发出的事件
@@ -79,11 +81,13 @@ impl AppStore {
             epoch: 0,
             follow: true,
             error: None,
+            acct: AccountState::default(),
         };
 
         this.load_projects(cx);
         this.poll(cx);
         this.start_local(cx);
+        this.start_account(cx);
 
         this
     }

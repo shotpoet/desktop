@@ -71,5 +71,15 @@ pub fn popup(window: &Window, target: Bounds<Pixels>, place: Place, child: impl 
                 .child(anchored().anchor(anchor).attach(target, corner).offset(offset).child(div().occlude().child(child))),
         ),
     )
-    .with_priority(2)
+    .with_priority(20)
+}
+
+/// 列表行的触发元素位置：按行的键取，没有时新建
+#[derive(Clone, Default)]
+pub struct CellMap(Rc<std::cell::RefCell<std::collections::HashMap<String, BoundsCell>>>);
+
+impl CellMap {
+    pub fn get(&self, key: &str) -> BoundsCell {
+        self.0.borrow_mut().entry(key.to_owned()).or_default().clone()
+    }
 }

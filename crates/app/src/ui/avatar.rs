@@ -24,5 +24,5 @@ pub fn avatar(size: f32, name: &str, image: Option<Arc<Image>>, tone: Tone, p: P
         base.t_body()
     };
 
-    base.child(initial).children(image.map(|image| img(image).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover)))
+    base.child(initial).children(image.map(|image| img(image).rounded_full().absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover)))
 }

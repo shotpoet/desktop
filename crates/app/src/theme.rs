@@ -129,11 +129,80 @@ pub struct Theme(pub Palette);
 
 impl Global for Theme {}
 
+/// 用户选择的主题：浅色、深色或跟随系统，保存在用户数据目录的 `theme` 文件
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Preference {
+    Light,
+    Dark,
+    System,
+}
+
+impl Preference {
+    pub const ALL: [Preference; 3] = [Preference::Light, Preference::Dark, Preference::System];
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Preference::Light => "light",
+            Preference::Dark => "dark",
+            Preference::System => "system",
+        }
+    }
+
+    /// 菜单里的图标
+    pub fn icon(self) -> &'static str {
+        match self {
+            Preference::Light => "theme-light",
+            Preference::Dark => "theme-dark",
+            Preference::System => "theme-system",
+        }
+    }
+
+    fn from_code(code: &str) -> Self {
+        match code.trim() {
+            "light" => Preference::Light,
+            "dark" => Preference::Dark,
+            _ => Preference::System,
+        }
+    }
+}
+
+static PREFERENCE: std::sync::Mutex<Option<Preference>> = std::sync::Mutex::new(None);
+
+fn preference_file() -> Option<std::path::PathBuf> {
+    Some(directories::ProjectDirs::from("ai", "shotpoet", "ShotPoet")?.data_dir().join("theme"))
+}
+
+/// 当前保存的主题选择，没有保存时跟随系统
+pub fn preference() -> Preference {
+    let mut cached = PREFERENCE.lock().unwrap();
+
+    *cached.get_or_insert_with(|| preference_file().and_then(|file| std::fs::read_to_string(file).ok()).map_or(Preference::System, |code| Preference::from_code(&code)))
+}
+
+/// 切换主题并保存选择，深浅色立即生效
+pub fn set_preference(preference: Preference, appearance: WindowAppearance, cx: &mut App) {
+    *PREFERENCE.lock().unwrap() = Some(preference);
+
+    if let Some(file) = preference_file() {
+        let _ = std::fs::create_dir_all(file.parent().unwrap_or(&file));
+        let _ = std::fs::write(file, preference.code());
+    }
+
+    cx.set_global(Theme::of(appearance));
+    sync_components(cx);
+    cx.refresh_windows();
+}
+
 impl Theme {
+    /// 按用户的主题选择取色板，跟随系统时按窗口外观
     pub fn of(appearance: WindowAppearance) -> Self {
-        Theme(match appearance {
-            WindowAppearance::Dark | WindowAppearance::VibrantDark => Palette::DARK,
-            _ => Palette::LIGHT,
+        Theme(match preference() {
+            Preference::Light => Palette::LIGHT,
+            Preference::Dark => Palette::DARK,
+            Preference::System => match appearance {
+                WindowAppearance::Dark | WindowAppearance::VibrantDark => Palette::DARK,
+                _ => Palette::LIGHT,
+            },
         })
     }
 }

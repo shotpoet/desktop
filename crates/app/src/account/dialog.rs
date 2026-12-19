@@ -1,0 +1,233 @@
+//! 账户管理弹窗：900 x 600，左侧 220 宽的导航，右侧为当前分页
+
+use std::rc::Rc;
+
+use gpui_kit::base::StyledExt as _;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::billing::BillingPanel;
+use super::channels::ChannelsPanel;
+use super::folder::FolderPanel;
+use super::mcp::McpPanel;
+use super::profile::ProfilePanel;
+use super::referral::ReferralPanel;
+use super::usage::UsagePanel;
+use crate::i18n::t;
+use crate::store::AppStore;
+use crate::theme::{ThemeExt, Typography};
+use crate::ui::icon;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tab {
+    Profile,
+    Usage,
+    Billing,
+    Referral,
+    Mcp,
+    Folder,
+    Channels,
+}
+
+impl Tab {
+    pub const ALL: [Tab; 7] = [Tab::Profile, Tab::Usage, Tab::Billing, Tab::Referral, Tab::Mcp, Tab::Folder, Tab::Channels];
+
+    /// 语言包 `account.tabs` 中的键
+    pub fn key(self) -> &'static str {
+        match self {
+            Tab::Profile => "profile",
+            Tab::Usage => "usage",
+            Tab::Billing => "billing",
+            Tab::Referral => "referral",
+            Tab::Mcp => "mcp",
+            Tab::Folder => "folder",
+            Tab::Channels => "channels",
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Tab::Profile => "profile",
+            Tab::Usage => "usage",
+            Tab::Billing => "billing",
+            Tab::Referral => "referral",
+            Tab::Mcp => "cube",
+            Tab::Folder => "download",
+            Tab::Channels => "layers",
+        }
+    }
+}
+
+pub enum DialogEvent {
+    Close,
+}
+
+impl EventEmitter<DialogEvent> for AccountDialog {}
+
+pub struct AccountDialog {
+    store: Entity<AppStore>,
+    tab: Tab,
+    focus: FocusHandle,
+    profile: Entity<ProfilePanel>,
+    usage: Entity<UsagePanel>,
+    billing: Entity<BillingPanel>,
+    referral: Entity<ReferralPanel>,
+    mcp: Entity<McpPanel>,
+    folder: Entity<FolderPanel>,
+    channels: Entity<ChannelsPanel>,
+}
+
+impl AccountDialog {
+    pub fn new(store: Entity<AppStore>, tab: Tab, sign_out: Rc<dyn Fn(&mut App)>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        cx.observe(&store, |_, _, cx| cx.notify()).detach();
+
+        let mut this = Self {
+            tab,
+            focus: cx.focus_handle(),
+            profile: cx.new(|cx| ProfilePanel::new(store.clone(), sign_out, window, cx)),
+            usage: cx.new(|cx| UsagePanel::new(store.clone(), window, cx)),
+            billing: cx.new(|cx| BillingPanel::new(store.clone(), cx)),
+            referral: cx.new(|cx| ReferralPanel::new(store.clone(), window, cx)),
+            mcp: cx.new(|cx| McpPanel::new(store.clone(), window, cx)),
+            folder: cx.new(|cx| FolderPanel::new(store.clone(), cx)),
+            channels: cx.new(|cx| ChannelsPanel::new(store.clone(), window, cx)),
+            store,
+        };
+
+        this.enter(tab, cx);
+        window.focus(&this.focus, cx);
+
+        this
+    }
+
+    pub fn select(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.tab = tab;
+        self.enter(tab, cx);
+        cx.notify();
+    }
+
+    /// 进入分页时读取它的数据
+    fn enter(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.store.update(cx, |store, cx| match tab {
+            Tab::Profile => {
+                store.load_profile(cx);
+                store.load_devices(cx);
+            }
+            Tab::Usage => {
+                store.load_lots(cx);
+                store.load_models(cx);
+            }
+            Tab::Billing => store.load_orders(1, cx),
+            Tab::Referral => store.load_referral(1, cx),
+            Tab::Mcp => store.load_tokens(cx),
+            Tab::Folder => store.load_recent_roots(cx),
+            Tab::Channels => {
+                store.load_channels(cx);
+                store.load_models(cx);
+            }
+        });
+
+        match tab {
+            Tab::Usage => self.usage.update(cx, |panel, cx| panel.reset(cx)),
+            Tab::Billing => self.billing.update(cx, |panel, _| panel.reset()),
+            Tab::Referral => self.referral.update(cx, |panel, _| panel.reset()),
+            _ => {}
+        }
+    }
+
+    /// 邀请页只对开放了 MCP 内测功能的账户显示 MCP 分页
+    fn visible(&self, cx: &App) -> Vec<Tab> {
+        let mcp = self.store.read(cx).acct.profile.as_ref().is_some_and(|profile| profile.features.iter().any(|feature| feature == "mcp"));
+
+        Tab::ALL.into_iter().filter(|tab| *tab != Tab::Mcp || mcp).collect()
+    }
+}
+
+impl Render for AccountDialog {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = cx.theme();
+        let size = window.viewport_size();
+        let width = 900f32.min(f32::from(size.width) - 32.);
+        let height = 600f32.min(f32::from(size.height) - 32.);
+        let tabs = self.visible(cx);
+        let current = self.tab;
+
+        let nav = div()
+            .v_flex()
+            .w(px(220.))
+            .flex_none()
+            .h_full()
+            .px(px(16.))
+            .pt(px(24.))
+            .bg(p.background)
+            .rounded_tl(px(20.))
+            .rounded_bl(px(20.))
+            .child(div().px(px(8.)).t_caption().text_color(p.tertiary).child(t("account.title")))
+            .child(div().mt(px(8.)).v_flex().gap(px(4.)).children(tabs.into_iter().map(|tab| {
+                div()
+                    .id(("account-tab", tab as usize))
+                    .h(px(36.))
+                    .h_flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(8.))
+                    .rounded(px(12.))
+                    .t_body()
+                    .text_color(p.primary)
+                    .cursor_pointer()
+                    .when(tab == current, |item| item.bg(p.surface_pressed))
+                    .when(tab != current, |item| item.hover(|item| item.bg(p.surface_hover)))
+                    .child(icon(tab.icon(), 20, p.primary))
+                    .child(div().truncate().child(t(&format!("account.tabs.{}", tab.key()))))
+                    .on_click(cx.listener(move |this, _, _, cx| this.select(tab, cx)))
+            })));
+
+        let content = match self.tab {
+            Tab::Profile => self.profile.clone().into_any_element(),
+            Tab::Usage => self.usage.clone().into_any_element(),
+            Tab::Billing => self.billing.clone().into_any_element(),
+            Tab::Referral => self.referral.clone().into_any_element(),
+            Tab::Mcp => self.mcp.clone().into_any_element(),
+            Tab::Folder => self.folder.clone().into_any_element(),
+            Tab::Channels => self.channels.clone().into_any_element(),
+        };
+
+        div()
+            .id("account-dialog")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    cx.emit(DialogEvent::Close);
+                }
+            }))
+            .relative()
+            .w(px(width))
+            .h(px(height))
+            .h_flex()
+            .overflow_hidden()
+            .rounded(px(20.))
+            .bg(p.surface)
+            .shadow(p.dialog())
+            .text_color(p.primary)
+            .child(nav)
+            .child(div().relative().flex_1().min_w_0().h_full().child(content))
+            .child(
+                div()
+                    .id("account-close")
+                    .absolute()
+                    .top(px(12.))
+                    .right(px(12.))
+                    .size(px(36.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(p.surface)
+                    .shadow(p.popover())
+                    .cursor_pointer()
+                    .hover(|button| button.bg(p.surface_hover))
+                    .child(icon("close", 20, p.primary))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::Close))),
+            )
+    }
+}

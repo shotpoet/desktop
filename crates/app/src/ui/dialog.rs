@@ -3,7 +3,6 @@
 use std::rc::Rc;
 
 use gpui_kit::base::StyledExt as _;
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::i18n::t;
@@ -105,4 +104,26 @@ impl Render for Confirms {
         })
         .into_any_element()
     }
+}
+
+/// 触发按钮下方的确认弹层内容：宽 288，标题、说明与取消、确认两个按钮；确认按钮为危险色，进行中时淡化
+pub fn popover_confirm(p: crate::theme::Palette, title: impl Into<SharedString>, text: impl Into<SharedString>, ok: impl Into<SharedString>, pending: bool, on_cancel: impl Fn(&mut Window, &mut App) + 'static, on_ok: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
+    div()
+        .w(px(288.))
+        .p(px(16.))
+        .rounded(px(20.))
+        .bg(p.surface)
+        .shadow(p.popover())
+        .text_color(p.primary)
+        .child(div().t_body_strong().child(title.into()))
+        .child(div().mt(px(4.)).t_caption().text_color(p.secondary).child(text.into()))
+        .child(
+            div()
+                .mt(px(16.))
+                .h_flex()
+                .justify_end()
+                .gap(px(8.))
+                .child(button::outline("popover-cancel", t("common.cancel")).on_click(move |_, window, cx| on_cancel(window, cx)))
+                .child(button::danger("popover-ok", ok).busy(pending).on_click(move |_, window, cx| on_ok(window, cx))),
+        )
 }

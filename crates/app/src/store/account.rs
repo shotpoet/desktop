@@ -1,4 +1,719 @@
-//! 存储的「account」部分：本区域的状态与云端动作，写成 `impl AppStore` 的方法
+//! 存储的「account」部分：账户资料、积分用量、账单、邀请、MCP、本地文件夹、自带渠道与更新提示的状态与云端动作，写成 `impl AppStore` 的方法
 
-#[allow(unused_imports)]
+use std::{collections::BTreeMap, future::Future, path::PathBuf};
+
+use shotpoet_core::{
+    agent::CreditSummary,
+    api::{
+        account::{Device, Profile, ProfileChange},
+        billing::{CreditLots, LogFilter, LogPage, OrderPage},
+        channels::{Channel, ChannelInput, OwnModel, OwnModelInput, Provider},
+        mcp::{AuthorizedApp, Grant, Limits},
+        models::Model,
+        referral::Referral,
+        site::SupportLinks,
+    },
+    credentials::{Entry, Params},
+    update::{Outcome, Release, Updater},
+};
+use shotpoet_runner::runner::{ChannelParams, Runner};
+
 use super::*;
+use crate::i18n::{t, t_with, translate_server};
+use crate::ui::toast;
+
+/// 一块数据的读取状态
+#[derive(Clone, Default)]
+pub enum Load<T> {
+    #[default]
+    Idle,
+    Loading,
+    Ready(T),
+    Failed(String),
+}
+
+impl<T> Load<T> {
+    pub fn ready(&self) -> Option<&T> {
+        match self {
+            Load::Ready(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    pub fn failed(&self) -> bool {
+        matches!(self, Load::Failed(_))
+    }
+}
+
+/// 账户区域的状态
+#[derive(Default)]
+pub struct AccountState {
+    pub profile: Option<Profile>,
+    pub avatar: Option<std::sync::Arc<Image>>,
+    avatar_path: String,
+    pub support: Option<SupportLinks>,
+    pub update: Option<Release>,
+    pub models: Vec<Model>,
+    pub lots: Load<CreditLots>,
+    pub logs: Load<LogPage>,
+    pub orders: Load<OrderPage>,
+    pub referral: Load<Referral>,
+    pub devices: Load<Vec<Device>>,
+    pub tokens: Load<Vec<Grant>>,
+    pub apps: Load<Vec<AuthorizedApp>>,
+    pub channels: Load<Vec<Channel>>,
+    pub providers: Load<Vec<Provider>>,
+    pub own_models: Load<Vec<OwnModel>>,
+    /// 本机已保存凭证的渠道
+    pub saved: BTreeMap<String, Entry>,
+    /// 系统钥匙串是否可用
+    pub secure: bool,
+    pub recent_roots: Vec<PathBuf>,
+    pub project_credits: Load<CreditSummary>,
+    /// 更换本地文件夹被拒绝：有本地任务在执行
+    pub folder_busy: bool,
+}
+
+/// 服务端的错误原因，换成当前语言
+pub fn message(error: &Error) -> String {
+    translate_server(&error.to_string())
+}
+
+type Reply<T> = Result<T, String>;
+
+impl AppStore {
+    /// 在运行时里执行 `future`，完成后回到界面线程调用 `done`
+    fn task<T, F>(&mut self, cx: &mut Context<Self>, future: F, done: impl FnOnce(&mut Self, Result<T, Error>, &mut Context<Self>) + 'static)
+    where
+        T: Send + 'static,
+        F: Future<Output = Result<T, Error>> + Send + 'static,
+    {
+        cx.spawn(async move |this, cx| {
+            if let Ok(result) = shotpoet_core::spawn(future).await {
+                let _ = this.update(cx, |this, cx| done(this, result, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// 启动时读取账户资料、帮助链接、模型目录与新版本
+    pub fn start_account(&mut self, cx: &mut Context<Self>) {
+        self.load_profile(cx);
+        self.load_models(cx);
+        self.check_update(cx);
+
+        let client = self.client.clone();
+        self.task(cx, async move { client.support_links().await }, |this, result, cx| {
+            if let Ok(links) = result {
+                this.acct.support = Some(links);
+                cx.notify();
+            }
+        });
+    }
+
+    pub fn load_models(&mut self, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+
+        self.task(cx, async move { client.models().await }, |this, result, cx| {
+            if let Ok(models) = result {
+                this.acct.models = models;
+                cx.notify();
+            }
+        });
+    }
+
+    pub fn model(&self, id: &str) -> Option<&Model> {
+        self.acct.models.iter().find(|model| model.id == id)
+    }
+
+    /// 检查新版本，之后每小时再检查一次
+    pub fn check_update(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| loop {
+            let outcome = shotpoet_core::spawn(async { Updater::new().check_current().await }).await;
+            let alive = this.update(cx, |this, cx| {
+                if let Ok(Ok(outcome)) = outcome {
+                    this.acct.update = match outcome {
+                        Outcome::Available(release) => Some(release),
+                        Outcome::UpToDate { .. } => None,
+                    };
+                    cx.notify();
+                }
+            });
+            if alive.is_err() {
+                break;
+            }
+
+            cx.background_executor().timer(Duration::from_secs(3600)).await;
+        })
+        .detach();
+    }
+
+    /// 读取账户资料并同步侧栏的名称与积分，头像变化时重新读取头像
+    pub fn load_profile(&mut self, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+
+        self.task(cx, async move { client.profile().await }, |this, result, cx| {
+            if let Ok(profile) = result {
+                this.apply_profile(profile, cx);
+            }
+        });
+    }
+
+    fn apply_profile(&mut self, profile: Profile, cx: &mut Context<Self>) {
+        self.account.name = profile.name.clone();
+        self.account.credits = profile.credits;
+
+        let path = profile.avatar_path().unwrap_or_default();
+        let changed = path != self.acct.avatar_path;
+        self.acct.profile = Some(profile);
+        cx.notify();
+
+        if !changed {
+            return;
+        }
+
+        self.acct.avatar_path = path.clone();
+        self.acct.avatar = None;
+        if path.is_empty() {
+            return;
+        }
+
+        let client = self.client.clone();
+        let key = path.clone();
+        self.task(cx, async move { client.bytes(&key).await }, move |this, result, cx| {
+            if this.acct.avatar_path == path
+                && let Ok((bytes, content_type)) = result
+            {
+                this.acct.avatar = images::decode(bytes, content_type.as_deref());
+                cx.notify();
+            }
+        });
+    }
+
+    /// 修改用户名，失败时提示原因
+    pub fn set_name(&mut self, name: String, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let change = ProfileChange { name: Some(name), ..Default::default() };
+
+        self.task(cx, async move { client.update_profile(&change).await }, |this, result, cx| match result {
+            Ok(profile) => this.apply_profile(profile, cx),
+            Err(error) => toast::error(cx, message(&error)),
+        });
+    }
+
+    /// 界面语言切换后记到账户上，之后的通知邮件用这种语言
+    pub fn save_language(&mut self, code: &str, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let change = ProfileChange { language: Some(code.to_owned()), ..Default::default() };
+
+        self.task(cx, async move { client.update_profile(&change).await }, |_, _, _| {});
+        let _ = cx;
+    }
+
+    pub fn set_newsletter(&mut self, subscribed: bool, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+
+        self.task(cx, async move { client.set_newsletter(subscribed).await }, |this, result, cx| match result {
+            Ok(profile) => this.apply_profile(profile, cx),
+            Err(error) => toast::error(cx, message(&error)),
+        });
+    }
+
+    /// 选择图片上传为头像
+    pub fn change_avatar(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
+
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            let extension = path.extension().and_then(|value| value.to_str()).unwrap_or_default().to_lowercase();
+
+            let _ = this.update(cx, |this, cx| {
+                if !["png", "jpg", "jpeg", "webp"].contains(&extension.as_str()) {
+                    return;
+                }
+                if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > 10 << 20) {
+                    toast::error(cx, t("errors.account.avatarTooLarge"));
+                    return;
+                }
+
+                let client = this.client.clone();
+                let file = shotpoet_core::api::library::UploadFile::path(&path);
+
+                this.task(cx, async move { client.upload_avatar(&file).await }, |this, result, cx| match result {
+                    Ok(profile) => this.apply_profile(profile, cx),
+                    Err(error) => toast::error(cx, message(&error)),
+                });
+            });
+        })
+        .detach();
+    }
+
+    /// 解除第三方账户的关联
+    pub fn unlink(&mut self, method: &'static str, label: &'static str, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+
+        self.task(cx, async move { client.unlink_connection(method).await }, move |this, result, cx| match result {
+            Ok(profile) => {
+                this.apply_profile(profile, cx);
+                toast::show(cx, t_with("account.profile.disconnected", &[("provider", label.to_owned())]), true);
+            }
+            Err(error) => toast::error(cx, message(&error)),
+        });
+    }
+
+    pub fn load_devices(&mut self, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+
+        self.task(cx, async move { client.devices().await }, |this, result, cx| {
+            this.acct.devices = match result {
+                Ok(devices) => Load::Ready(devices),
+                Err(error) => Load::Failed(message(&error)),
+            };
+            cx.notify();
+        });
+    }
+
+    /// 踢出一台设备，成功后从列表移除
+    pub fn remove_device(&mut self, device: Device, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let key = device.key.clone();
+
+        self.task(cx, async move { client.remove_device(&device).await }, move |this, result, cx| match result {
+            Ok(()) => {
+                if let Load::Ready(devices) = &mut this.acct.devices {
+                    devices.retain(|item| item.key != key);
+                }
+                cx.notify();
+            }
+            Err(_) => toast::error(cx, t("account.profile.removeFailed")),
+        });
+    }
+
+    /// 踢出全部设备，成功后调用 `signed_out` 回到登录页
+    pub fn remove_all_devices(&mut self, signed_out: impl FnOnce(&mut App) + 'static, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+
+        self.task(cx, async move { client.remove_all_devices().await }, move |_, result, cx| match result {
+            Ok(()) => signed_out(cx),
+            Err(_) => toast::error(cx, t("account.profile.removeAllFailed")),
+        });
+    }
+
+    pub fn load_lots(&mut self, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+
+        self.task(cx, async move { client.credit_lots().await }, |this, result, cx| {
+            this.acct.lots = match result {
+                Ok(lots) => Load::Ready(lots),
+                Err(error) => Load::Failed(message(&error)),
+            };
+            cx.notify();
+        });
+    }
+
+    /// 读取一页积分流水，读取期间保留上一页
+    pub fn load_logs(&mut self, page: u32, filter: LogFilter, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+
+        if !matches!(self.acct.logs, Load::Ready(_)) {
+            self.acct.logs = Load::Loading;
+        }
+
+        self.task(cx, async move { client.credit_logs(page, &filter).await }, |this, result, cx| {
+            match result {
+                Ok(page) => this.acct.logs = Load::Ready(page),
+                Err(error) if !matches!(this.acct.logs, Load::Ready(_)) => this.acct.logs = Load::Failed(message(&error)),
+                Err(error) => toast::error(cx, message(&error)),
+            }
+            cx.notify();
+        });
+    }
+
+    /// 兑换礼品卡：成功后更新余额，`done` 收到结果
+    pub fn redeem(&mut self, code: String, done: impl FnOnce(Reply<()>, &mut App) + 'static, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+
+        self.task(cx, async move { client.redeem_gift(code.trim()).await }, move |this, result, cx| match result {
+            Ok(redeemed) => {
+                this.account.credits = redeemed.balance;
+                this.load_profile(cx);
+                this.load_lots(cx);
+                done(Ok(()), cx);
+            }
+            Err(error) => done(Err(message(&error)), cx),
+        });
+    }
+
+    /// 导出筛选条件下的全部流水，`done` 收到流水
+    pub fn export_logs(&mut self, filter: LogFilter, done: impl FnOnce(Reply<Vec<shotpoet_core::api::billing::CreditLog>>, &mut App) + 'static, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+
+        self.task(cx, async move { client.export_credit_logs(&filter).await }, move |_, result, cx| done(result.map_err(|error| message(&error)), cx));
+    }
+
+    pub fn load_orders(&mut self, page: u32, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+
+        if !matches!(self.acct.orders, Load::Ready(_)) {
+            self.acct.orders = Load::Loading;
+        }
+
+        self.task(cx, async move { client.orders(page).await }, |this, result, cx| {
+            match result {
+                Ok(page) => this.acct.orders = Load::Ready(page),
+                Err(error) if !matches!(this.acct.orders, Load::Ready(_)) => this.acct.orders = Load::Failed(message(&error)),
+                Err(error) => toast::error(cx, message(&error)),
+            }
+            cx.notify();
+        });
+    }
+
+    /// 下载发票的内容，`done` 收到文件内容
+    pub fn invoice(&mut self, payment_id: String, done: impl FnOnce(Reply<Vec<u8>>, &mut App) + 'static, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+
+        self.task(cx, async move { client.invoice(&payment_id).await }, move |_, result, cx| done(result.map(|(bytes, _)| bytes).map_err(|error| message(&error)), cx));
+    }
+
+    pub fn load_referral(&mut self, page: u32, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+
+        if !matches!(self.acct.referral, Load::Ready(_)) {
+            self.acct.referral = Load::Loading;
+        }
+
+        self.task(cx, async move { client.referral(page).await }, |this, result, cx| {
+            match result {
+                Ok(referral) => this.acct.referral = Load::Ready(referral),
+                Err(error) if !matches!(this.acct.referral, Load::Ready(_)) => this.acct.referral = Load::Failed(message(&error)),
+                Err(error) => toast::error(cx, message(&error)),
+            }
+            cx.notify();
+        });
+    }
+
+    /// 保存自定义邀请码，`done` 收到结果
+    pub fn save_invite_code(&mut self, code: String, done: impl FnOnce(Reply<String>, &mut App) + 'static, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+
+        self.task(cx, async move { client.set_invite_code(&code).await }, move |this, result, cx| match result {
+            Ok(saved) => {
+                if let Load::Ready(referral) = &mut this.acct.referral {
+                    referral.code = saved.clone();
+                }
+                cx.notify();
+                done(Ok(saved), cx);
+            }
+            Err(error) => done(Err(message(&error)), cx),
+        });
+    }
+
+    pub fn load_tokens(&mut self, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+
+        self.task(cx, async move { client.mcp_tokens().await }, |this, result, cx| {
+            this.acct.tokens = match result {
+                Ok(tokens) => Load::Ready(tokens),
+                Err(error) => Load::Failed(message(&error)),
+            };
+            cx.notify();
+        });
+
+        let client = self.client.clone();
+
+        self.task(cx, async move { client.mcp_apps().await }, |this, result, cx| {
+            this.acct.apps = match result {
+                Ok(apps) => Load::Ready(apps),
+                Err(error) => Load::Failed(message(&error)),
+            };
+            cx.notify();
+        });
+    }
+
+    /// 创建个人访问令牌，`done` 收到令牌原文
+    pub fn create_token(&mut self, name: String, done: impl FnOnce(Reply<String>, &mut App) + 'static, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+
+        self.task(cx, async move { client.create_mcp_token(&name, false).await }, move |this, result, cx| match result {
+            Ok(created) => {
+                this.load_tokens(cx);
+                done(Ok(created.token), cx);
+            }
+            Err(error) => done(Err(message(&error)), cx),
+        });
+    }
+
+    /// 撤销令牌或应用授权，成功后从列表移除
+    pub fn revoke(&mut self, key: String, app: bool, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let target = key.clone();
+
+        self.task(
+            cx,
+            async move {
+                if app { client.revoke_mcp_app(&target).await } else { client.revoke_mcp_token(&target).await }
+            },
+            move |this, result, cx| match result {
+                Ok(()) => {
+                    if let Load::Ready(tokens) = &mut this.acct.tokens {
+                        tokens.retain(|item| item.key != key);
+                    }
+                    if let Load::Ready(apps) = &mut this.acct.apps {
+                        apps.retain(|item| item.grant.key != key);
+                    }
+                    toast::show(cx, t("account.mcp.revoked"), true);
+                    cx.notify();
+                }
+                Err(_) => toast::error(cx, t("account.mcp.revokeFailed")),
+            },
+        );
+    }
+
+    /// 保存授权的积分上限，`done` 收到结果
+    pub fn set_limits(&mut self, key: String, limits: Limits, done: impl FnOnce(Reply<()>, &mut App) + 'static, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+
+        self.task(cx, async move { client.set_mcp_limits(&key, limits).await }, move |this, result, cx| match result {
+            Ok(_) => {
+                this.load_tokens(cx);
+                toast::show(cx, t("account.mcp.limitsSaved"), true);
+                done(Ok(()), cx);
+            }
+            Err(error) => done(Err(message(&error)), cx),
+        });
+    }
+
+    /// 读取本机的凭证状态与钥匙串可用性，以及云端的渠道、供应商与自定义模型
+    pub fn load_channels(&mut self, cx: &mut Context<Self>) {
+        self.refresh_saved(cx);
+
+        let client = self.client.clone();
+        self.task(cx, async move { client.channels().await }, |this, result, cx| {
+            this.acct.channels = match result {
+                Ok(channels) => Load::Ready(channels),
+                Err(error) => Load::Failed(message(&error)),
+            };
+            cx.notify();
+        });
+
+        let client = self.client.clone();
+        self.task(cx, async move { client.channel_providers().await }, |this, result, cx| {
+            this.acct.providers = match result {
+                Ok(providers) => Load::Ready(providers),
+                Err(error) => Load::Failed(message(&error)),
+            };
+            cx.notify();
+        });
+
+        let client = self.client.clone();
+        self.task(cx, async move { client.own_models().await }, |this, result, cx| {
+            this.acct.own_models = match result {
+                Ok(models) => Load::Ready(models),
+                Err(error) => Load::Failed(message(&error)),
+            };
+            cx.notify();
+        });
+    }
+
+    pub fn refresh_saved(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let loaded = shotpoet_core::spawn(async { (Store::open().list().unwrap_or_default(), shotpoet_core::vault::get("availability-probe").is_ok()) }).await;
+            if let Ok((saved, secure)) = loaded {
+                let _ = this.update(cx, |this, cx| {
+                    this.acct.saved = saved;
+                    this.acct.secure = secure;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// 切换渠道的启用状态
+    pub fn toggle_channel(&mut self, channel: Channel, enabled: bool, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let input = ChannelInput::toggled(&channel, enabled);
+        let key = channel.key.clone();
+
+        self.task(cx, async move { client.update_channel(&key, &input).await }, |this, result, cx| match result {
+            Ok(_) => this.load_channels(cx),
+            Err(error) => {
+                toast::error(cx, message(&error));
+                this.load_channels(cx);
+            }
+        });
+    }
+
+    pub fn toggle_own_model(&mut self, model: OwnModel, enabled: bool, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let input = OwnModelInput::toggled(&model, enabled);
+        let key = model.key.clone();
+
+        self.task(cx, async move { client.update_own_model(&key, &input).await }, |this, result, cx| {
+            if let Err(error) = result {
+                toast::error(cx, message(&error));
+            }
+            this.load_channels(cx);
+        });
+    }
+
+    /// 新建或修改渠道：能查余额的供应商先在本机检查 API Key，再保存云端的元数据，最后把凭证存进钥匙串；`done` 收到结果
+    pub fn save_channel(&mut self, existing: Option<String>, input: ChannelInput, api_key: String, check: bool, done: impl FnOnce(Reply<()>, &mut App) + 'static, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+
+        self.task(
+            cx,
+            async move {
+                if check && !api_key.is_empty() {
+                    let params = ChannelParams { provider: input.provider.clone(), base_url: input.base_url.clone(), api_key: api_key.clone() };
+                    if let Err(error) = Runner::new(env!("CARGO_PKG_VERSION")).check(params).await {
+                        return Ok(Err(t_with("account.channels.checkFailed", &[("error", error)])));
+                    }
+                }
+
+                let record = match &existing {
+                    Some(key) => client.update_channel(key, &input).await?,
+                    None => client.create_channel(&input).await?,
+                };
+
+                if !api_key.is_empty() {
+                    let params = Params { api_key: Some(api_key), workflow: None, provider: record.provider.clone(), base_url: record.base_url.clone() };
+                    if let Err(error) = Store::open().save(&record.key, params) {
+                        return Ok(Err(t_with("account.channels.keySaveFailed", &[("error", error.to_string())])));
+                    }
+                }
+
+                Ok(Ok(()))
+            },
+            move |this, result, cx| {
+                this.load_channels(cx);
+                match result {
+                    Ok(Ok(())) => done(Ok(()), cx),
+                    Ok(Err(text)) => done(Err(text), cx),
+                    Err(error) => done(Err(message(&error)), cx),
+                }
+            },
+        );
+    }
+
+    /// 新建或修改自定义模型；ComfyUI 另存工作流
+    pub fn save_own_model(&mut self, existing: Option<String>, input: OwnModelInput, api_key: Option<String>, workflow: Option<String>, save_credentials: bool, done: impl FnOnce(Reply<()>, &mut App) + 'static, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+
+        self.task(
+            cx,
+            async move {
+                let record = match &existing {
+                    Some(key) => client.update_own_model(key, &input).await?,
+                    None => client.create_own_model(&input).await?,
+                };
+
+                if save_credentials {
+                    let params = Params { api_key, workflow, provider: record.provider.clone(), base_url: record.base_url.clone() };
+                    if let Err(error) = Store::open().save(&record.key, params) {
+                        return Ok(Err(t_with("account.channels.keySaveFailed", &[("error", error.to_string())])));
+                    }
+                }
+
+                Ok(Ok(()))
+            },
+            move |this, result, cx| {
+                this.load_channels(cx);
+                match result {
+                    Ok(Ok(())) => done(Ok(()), cx),
+                    Ok(Err(text)) => done(Err(text), cx),
+                    Err(error) => done(Err(message(&error)), cx),
+                }
+            },
+        );
+    }
+
+    /// 删除渠道或自定义模型：云端的记录与本机的凭证
+    pub fn delete_channel(&mut self, key: String, own: bool, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+
+        self.task(
+            cx,
+            async move {
+                if own { client.delete_own_model(&key).await? } else { client.delete_channel(&key).await? }
+                let _ = Store::open().remove(&key);
+
+                Ok(())
+            },
+            move |this, result, cx| match result {
+                Ok(()) => {
+                    toast::show(cx, t(if own { "account.ownModels.deleted" } else { "account.channels.deleted" }), true);
+                    this.load_channels(cx);
+                }
+                Err(_) => toast::error(cx, t("account.channels.deleteFailed")),
+            },
+        );
+    }
+
+    /// 读取最近用过的根目录
+    pub fn load_recent_roots(&mut self, cx: &mut Context<Self>) {
+        let Some(local) = self.local.clone() else { return };
+
+        cx.spawn(async move |this, cx| {
+            let roots = shotpoet_core::spawn(async move { local.workspace.recent_roots().await.unwrap_or_default() }).await;
+            if let Ok(roots) = roots {
+                let _ = this.update(cx, |this, cx| {
+                    this.acct.recent_roots = roots;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// 改用最近用过的根目录
+    pub fn use_root(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let Some(local) = self.local.clone() else { return };
+
+        cx.spawn(async move |this, cx| {
+            let target = local.clone();
+            let result = shotpoet_core::spawn(async move {
+                let busy = target.tasks.busy();
+                let chosen = target.workspace.choose(path, busy).await;
+                if matches!(chosen, Ok(Chosen::Root(_))) {
+                    target.tasks.claim_now();
+                    target.saver.now();
+                }
+
+                chosen
+            })
+            .await;
+
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(Ok(Chosen::Root(root))) => {
+                        this.root = Some(root);
+                        this.acct.folder_busy = false;
+                    }
+                    Ok(Ok(Chosen::Busy)) => this.acct.folder_busy = true,
+                    Ok(Err(error)) => toast::error(cx, error.to_string()),
+                    Err(_) => {}
+                }
+                this.load_recent_roots(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// 项目的积分汇总，打开积分抽屉时读取
+    pub fn load_project_credits(&mut self, project: String, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        self.acct.project_credits = Load::Loading;
+        cx.notify();
+
+        self.task(cx, async move { client.project_credits(&project).await }, |this, result, cx| {
+            this.acct.project_credits = match result {
+                Ok(summary) => Load::Ready(summary),
+                Err(error) => Load::Failed(message(&error)),
+            };
+            cx.notify();
+        });
+    }
+}
