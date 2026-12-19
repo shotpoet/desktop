@@ -1,1 +1,108 @@
-//! dialog：占位，由需要它的区域实现
+//! 对话框：`modal` 是居中的弹窗外壳（遮罩淡出内容、点击遮罩关闭），`confirm` 是确认框（宽 420）
+
+use std::rc::Rc;
+
+use gpui_kit::base::StyledExt as _;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use crate::i18n::t;
+use crate::theme::{ThemeExt, Typography};
+use crate::ui::button;
+
+/// 在窗口中居中显示 `panel`，窗口较小时四周各留 16；点击遮罩时调用 `on_dismiss`
+pub fn modal(window: &Window, p: crate::theme::Palette, panel: impl IntoElement, on_dismiss: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
+    let size = window.viewport_size();
+
+    deferred(
+        anchored().position(point(px(0.), px(0.))).anchor(Anchor::TopLeft).child(
+            div()
+                .id("modal-backdrop")
+                .w(size.width)
+                .h(size.height)
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(p.overlay_image)
+                .occlude()
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| on_dismiss(window, cx))
+                .child(div().id("modal-panel").occlude().child(panel)),
+        ),
+    )
+    .with_priority(10)
+}
+
+pub struct Confirm {
+    pub title: SharedString,
+    pub text: SharedString,
+    pub ok: SharedString,
+    pub danger: bool,
+    pub on_ok: Rc<dyn Fn(&mut Window, &mut App)>,
+}
+
+pub struct Confirms {
+    current: Option<Confirm>,
+}
+
+struct Host(Entity<Confirms>);
+
+impl Global for Host {}
+
+pub fn host(cx: &mut App) -> Entity<Confirms> {
+    if let Some(host) = cx.try_global::<Host>() {
+        return host.0.clone();
+    }
+
+    let entity = cx.new(|_| Confirms { current: None });
+    cx.set_global(Host(entity.clone()));
+
+    entity
+}
+
+/// 打开确认框：确认按钮在 `danger` 时为危险色，确认后调用 `on_ok` 并关闭
+pub fn confirm(cx: &mut App, request: Confirm) {
+    let host = host(cx);
+
+    host.update(cx, |confirms, cx| {
+        confirms.current = Some(request);
+        cx.notify();
+    });
+}
+
+impl Render for Confirms {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(request) = &self.current else { return div().into_any_element() };
+        let p = cx.theme();
+        let width = f32::from(window.viewport_size().width);
+        let close = cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.current = None;
+            cx.notify();
+        });
+        let on_ok = request.on_ok.clone();
+        let ok = cx.listener(move |this, _: &ClickEvent, window, cx| {
+            this.current = None;
+            on_ok(window, cx);
+            cx.notify();
+        });
+        let ok_button = if request.danger { button::danger("confirm-ok", request.ok.clone()) } else { button::dark("confirm-ok", request.ok.clone()) };
+        let panel = div()
+            .w(px(420f32.min(width - 32.)))
+            .p(px(32.))
+            .rounded(px(20.))
+            .bg(p.surface)
+            .shadow(p.dialog())
+            .text_color(p.primary)
+            .child(div().t_title().child(request.title.clone()))
+            .child(div().mt(px(12.)).t_body().text_color(p.secondary).child(request.text.clone()))
+            .child(div().mt(px(32.)).h_flex().justify_end().gap(px(8.)).child(button::outline("confirm-cancel", t("common.cancel")).on_click(close)).child(ok_button.on_click(ok)));
+        let view = cx.entity().downgrade();
+
+        modal(window, p, panel, move |_, cx| {
+            let _ = view.update(cx, |this, cx| {
+                this.current = None;
+                cx.notify();
+            });
+        })
+        .into_any_element()
+    }
+}
