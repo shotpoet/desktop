@@ -6350,6 +6350,7 @@ dependencies = [
  "gpui-kit",
  "serde_json",
  "shotpoet-core",
+ "shotpoet-editor",
  "shotpoet-local",
  "shotpoet-runner",
 ]
@@ -6366,6 +6367,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "shotpoet-editor",
  "thiserror 2.0.21",
  "tokio",
  "url",

@@ -14,16 +14,18 @@ pub enum Stage {
     Script,
     Assets,
     Storyboard,
+    Editing,
 }
 
 impl Stage {
-    pub const ALL: [Stage; 3] = [Stage::Script, Stage::Assets, Stage::Storyboard];
+    pub const ALL: [Stage; 4] = [Stage::Script, Stage::Assets, Stage::Storyboard, Stage::Editing];
 
     pub fn label(self) -> &'static str {
         match self {
             Stage::Script => "剧本",
             Stage::Assets => "资产",
             Stage::Storyboard => "故事板",
+            Stage::Editing => "剪辑",
         }
     }
 
@@ -196,7 +198,13 @@ pub fn stage_card(stage: Stage, workspace: Option<&Workspace>, images: &Images) 
         Stage::Script => script(workspace),
         Stage::Assets => assets(workspace, images),
         Stage::Storyboard => storyboard(workspace, images),
+        Stage::Editing => empty(""),
     };
 
+    card(stage, stage.label(), body).into_any_element()
+}
+
+/// 带标题栏的阶段卡片，内容由调用方给出
+pub fn framed(stage: Stage, body: AnyElement) -> AnyElement {
     card(stage, stage.label(), body).into_any_element()
 }

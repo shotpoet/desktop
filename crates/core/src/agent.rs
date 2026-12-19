@@ -3,6 +3,8 @@
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
+use shotpoet_editor::{Edit, Export, Item, SourceInfo, SourceKind};
+
 use crate::api::{Client, Error};
 
 /// Agent 项目，只取列表与侧栏用到的字段
@@ -189,9 +191,14 @@ pub struct Output {
     #[serde(default)]
     pub image: Option<String>,
     #[serde(default)]
+    pub file: Option<String>,
+    #[serde(default)]
     pub width: i64,
     #[serde(default)]
     pub height: i64,
+    /// 产物的时长（秒），视频与音频才有
+    #[serde(default)]
+    pub duration: f64,
     #[serde(default, rename = "deletedAt")]
     pub deleted_at: Option<String>,
 }
@@ -200,6 +207,9 @@ pub struct Output {
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Generation {
     pub key: String,
+    /// 请求生成的视频时长（秒）
+    #[serde(default)]
+    pub duration: f64,
     #[serde(default, deserialize_with = "nullable")]
     pub outputs: Vec<Output>,
 }
@@ -253,6 +263,10 @@ pub struct Workspace {
     #[serde(default, deserialize_with = "nullable")]
     pub uploads: Vec<Upload>,
     #[serde(default, deserialize_with = "nullable")]
+    pub edits: Vec<Edit>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub exports: Vec<Export>,
+    #[serde(default, deserialize_with = "nullable")]
     pub sessions: Vec<Session>,
     #[serde(default)]
     pub credits: i64,
@@ -268,6 +282,28 @@ impl Workspace {
         };
 
         (output.deleted_at.is_none()).then_some(output)
+    }
+
+    /// 剪辑片段的素材信息：段落媒体按标识在镜头里找，上传文件按产物标识找；文字片段与找不到的素材为 `None`。
+    /// 时长取产物自己的时长，没有时取生成请求的时长；`src` 为预览图地址
+    pub fn source_of(&self, item: &Item) -> Option<SourceInfo> {
+        let (generation, output) = if let Some(key) = item.media.as_deref() {
+            let media = self.shots.iter().flat_map(|shot| shot.media.iter()).find(|media| media.key == key)?;
+            let generation = media.generation.as_deref().and_then(|generation| self.generations.iter().find(|item| item.key == generation));
+            (generation, self.output(media.generation.as_deref(), media.output, media.upload.as_deref())?)
+        } else {
+            let name = item.upload.as_deref()?;
+            (None, &self.uploads.iter().find(|upload| upload.output.id == name)?.output)
+        };
+
+        let kind = match output.kind.as_str() {
+            "image" => SourceKind::Image,
+            "audio" => SourceKind::Audio,
+            _ => SourceKind::Video,
+        };
+        let duration = if output.duration > 0.0 { output.duration } else { generation.map_or(0.0, |generation| generation.duration) };
+
+        Some(SourceInfo { kind, src: output.image.clone().or_else(|| output.file.clone()).unwrap_or_default(), duration, width: output.width.max(0) as u32, height: output.height.max(0) as u32 })
     }
 
     /// 资产当前版本的预览图地址，当前版本找不到时取最后一个版本

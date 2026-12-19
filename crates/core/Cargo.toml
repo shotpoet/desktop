@@ -6,6 +6,7 @@ publish.workspace = true
 
 [dependencies]
 base64 = '0.22'
+shotpoet-editor = { path = '../editor' }
 directories = '6'
 keyring = { version = '3', features = ['apple-native', 'windows-native', 'sync-secret-service'] }
 rand = '0.9'

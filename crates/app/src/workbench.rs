@@ -38,7 +38,9 @@ pub struct Workbench {
     projects: Vec<Project>,
     project: Option<String>,
     sessions: Vec<Session>,
-    board: Option<Board>,
+    pub(crate) board: Option<Board>,
+    pub(crate) edit: Option<String>,
+    pub(crate) sources: std::collections::HashMap<String, shotpoet_editor::SourceInfo>,
     images: Images,
     stage: Stage,
     session: Option<Session>,
@@ -66,6 +68,8 @@ impl Workbench {
             project: None,
             sessions: Vec::new(),
             board: None,
+            edit: None,
+            sources: std::collections::HashMap::new(),
             images: Images::default(),
             stage: Stage::Script,
             session: None,
@@ -226,6 +230,7 @@ impl Workbench {
                     Ok(Ok(board)) => {
                         let sessions = board.sessions.clone();
                         this.board = Some(board);
+                        this.rebuild_sources();
                         this.prefetch(cx);
                         let first = sessions.first().map(|session| session.key.clone());
                         this.sessions = sessions;
@@ -344,6 +349,21 @@ impl Workbench {
         .detach();
     }
 
+    /// 重算剪辑片段的素材信息，布局按它得出片段的时长
+    fn rebuild_sources(&mut self) {
+        self.sources.clear();
+
+        let Some(board) = self.board.as_ref() else { return };
+
+        for track in board.edits.iter().flat_map(|edit| edit.timeline.tracks.iter()) {
+            for item in &track.items {
+                if let Some(source) = board.source_of(item) {
+                    self.sources.insert(item.key.clone(), source);
+                }
+            }
+        }
+    }
+
     /// 读取工作台里还没缓存的预览图：资产的当前版本与镜头的采用视频封面
     fn prefetch(&mut self, cx: &mut Context<Self>) {
         let Some(board) = self.board.as_ref() else { return };
@@ -407,6 +427,7 @@ impl Workbench {
 
                 if let Ok(Ok(Some(board))) = result {
                     this.board = Some(board);
+                    this.rebuild_sources();
                     this.prefetch(cx);
                     cx.notify();
                 }
@@ -699,7 +720,7 @@ impl Render for Workbench {
             .min_w_0()
             .bg(rgb(0xf1eee7))
             .child(div().h_flex().justify_center().py_3().child(tabs))
-            .child(div().flex_1().min_h_0().flex().justify_center().px_6().pb_6().child(canvas::stage_card(self.stage, self.board.as_ref(), &self.images)));
+            .child(div().flex_1().min_h_0().flex().justify_center().px_6().pb_6().child(if self.stage == Stage::Editing { canvas::framed(Stage::Editing, self.editing_body(cx)) } else { canvas::stage_card(self.stage, self.board.as_ref(), &self.images) }));
 
         div()
             .h_flex()
