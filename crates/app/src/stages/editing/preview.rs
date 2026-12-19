@@ -199,6 +199,9 @@ struct Gesture {
 pub struct PreviewView {
     store: Entity<AppStore>,
     timeline: Timeline,
+    /// 剪辑方案的时间线；播放成片版本时 `timeline` 换成这个版本的单个片段
+    base: Timeline,
+    version: Option<String>,
     ratio: f64,
     resolution: String,
     engine: Option<Engine>,
@@ -233,6 +236,8 @@ impl PreviewView {
         Self {
             store,
             timeline: Timeline::default(),
+            base: Timeline::default(),
+            version: None,
             ratio: 16.0 / 9.0,
             resolution: "1080p".to_owned(),
             engine: None,
@@ -261,6 +266,15 @@ impl PreviewView {
 
         self.resolution = resolution.to_owned();
 
+        if self.version.is_some() {
+            self.base = timeline.clone();
+            self.ratio = ratio;
+
+            return;
+        }
+
+        self.base = timeline.clone();
+
         if &self.timeline == timeline && (self.ratio - ratio).abs() < 1e-9 && (self.engine.is_some() || self.loading || self.timeline.tracks.is_empty()) {
             return;
         }
@@ -273,6 +287,23 @@ impl PreviewView {
         if rebuild {
             self.reload(cx);
         }
+    }
+
+    /// 播放成片版本（资源库里的文件名），`None` 回到剪辑方案的预览
+    pub fn set_version(&mut self, upload: Option<String>, cx: &mut Context<Self>) {
+        if self.version == upload {
+            return;
+        }
+
+        self.selected = None;
+        self.timeline = match &upload {
+            Some(id) => Timeline {
+                tracks: vec![shotpoet_editor::Track { key: "version".into(), kind: TrackKind::Video, main: Some(true), muted: None, hidden: None, locked: None, subtitles: None, intro: None, outro: None, items: vec![Item { key: "version".into(), upload: Some(id.clone()), ..Default::default() }] }],
+            },
+            None => self.base.clone(),
+        };
+        self.version = upload;
+        self.reload(cx);
     }
 
     /// 选中的片段（描边框）

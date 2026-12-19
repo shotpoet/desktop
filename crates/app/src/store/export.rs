@@ -74,8 +74,18 @@ pub struct Notice {
     pub ok: bool,
 }
 
+/// 导出中心打包完成
+#[derive(Clone, Debug)]
+pub enum ZipEvent {
+    Done,
+}
+
+impl EventEmitter<ZipEvent> for AppStore {}
+
 #[derive(Default)]
 pub struct ExportHub {
+    /// 打包进度：已完成与总数
+    pub zip: Option<(usize, usize)>,
     pub preview: PreviewState,
     pub volume: f32,
     pub muted: bool,
@@ -176,9 +186,14 @@ pub fn export_check(board: &Board, scope: &str, timeline: &Timeline) -> (Vec<Mis
 }
 
 fn media_output<'a>(board: &'a Board, media: &shotpoet_core::agent::Media) -> Option<&'a shotpoet_core::agent::Output> {
-    let output = match media.generation.as_deref() {
-        Some(generation) => board.generations.iter().find(|item| item.key == generation)?.outputs.get(media.output.unwrap_or(0).max(0) as usize)?,
-        None => &board.uploads.iter().find(|item| Some(item.output.id.as_str()) == media.upload.as_deref())?.output,
+    output_of(board, media.generation.as_deref(), media.output, media.upload.as_deref())
+}
+
+/// 版本或镜头媒体指向的产物：来自生成时按序号取，来自上传时按产物标识取；已删除的为 `None`
+pub fn output_of<'a>(board: &'a Board, generation: Option<&str>, index: Option<i64>, upload: Option<&str>) -> Option<&'a shotpoet_core::agent::Output> {
+    let output = match generation {
+        Some(generation) => board.generations.iter().find(|item| item.key == generation)?.outputs.get(index.unwrap_or(0).max(0) as usize)?,
+        None => &board.uploads.iter().find(|item| Some(item.output.id.as_str()) == upload)?.output,
     };
 
     output.deleted_at.is_none().then_some(output)
@@ -212,12 +227,17 @@ pub fn material_of(board: &Board, item: &Item) -> Option<Material> {
         }
     };
 
+    material_of_output(output)
+}
+
+/// 产物的原文件：视频取 `video`，其次 `file`，图片再其次取预览图
+pub fn material_of_output(output: &shotpoet_core::agent::Output) -> Option<Material> {
     let kind = match output.kind.as_str() {
         "image" => SourceKind::Image,
         "audio" => SourceKind::Audio,
         _ => SourceKind::Video,
     };
-    let file = if kind == SourceKind::Image { output.file.clone().or_else(|| output.image.clone()) } else { output.file.clone() }?;
+    let file = if kind == SourceKind::Image { output.file.clone().or_else(|| output.image.clone()) } else { output.video.clone().or_else(|| output.file.clone()) }?;
 
     Some(Material { id: output.id.clone(), file, kind })
 }
@@ -882,5 +902,255 @@ impl AppStore {
     /// 时间线的总时长（秒），按工作台里的素材信息推算
     pub fn timeline_seconds(&self, timeline: &Timeline) -> f64 {
         layout_timeline(timeline, |item| self.sources.get(&item.key)).duration
+    }
+}
+
+// ---------- 导出中心：打包 ----------
+
+/// 打包的一个文件：素材文件（本机或云端）或现成的内容
+pub struct ZipFile {
+    pub name: String,
+    pub material: Option<Material>,
+    pub bytes: Option<Vec<u8>>,
+}
+
+const CRC_POLY: u32 = 0xedb8_8320;
+
+fn crc32(data: &[u8]) -> u32 {
+    let table: Vec<u32> = (0..256u32)
+        .map(|index| {
+            let mut value = index;
+
+            for _ in 0..8 {
+                value = if value & 1 == 1 { CRC_POLY ^ (value >> 1) } else { value >> 1 };
+            }
+
+            value
+        })
+        .collect();
+    let mut crc = 0xffff_ffffu32;
+
+    for byte in data {
+        crc = table[((crc ^ u32::from(*byte)) & 0xff) as usize] ^ (crc >> 8);
+    }
+
+    crc ^ 0xffff_ffff
+}
+
+/// DOS 格式的现在的时间与日期
+fn dos_now() -> (u16, u16) {
+    let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_secs());
+    let (days, rest) = (seconds / 86400, seconds % 86400);
+    let (hour, minute, second) = (rest / 3600, rest % 3600 / 60, rest % 60);
+    // 公历日期（UTC）
+    let z = days as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { year + 1 } else { year };
+
+    (((hour << 11) | (minute << 5) | (second / 2)) as u16, ((((year - 1980).max(0) as u64) << 9) | ((month as u64) << 5) | day as u64) as u16)
+}
+
+/// 不压缩的 ZIP：逐个文件写入，文件名用 UTF-8
+struct ZipWriter {
+    file: std::io::BufWriter<std::fs::File>,
+    central: Vec<u8>,
+    offset: u32,
+    count: u16,
+    time: (u16, u16),
+}
+
+impl ZipWriter {
+    fn create(path: &Path) -> std::io::Result<Self> {
+        Ok(Self { file: std::io::BufWriter::new(std::fs::File::create(path)?), central: Vec::new(), offset: 0, count: 0, time: dos_now() })
+    }
+
+    fn add(&mut self, name: &str, data: &[u8]) -> std::io::Result<()> {
+        use std::io::Write;
+
+        let crc = crc32(data);
+        let (time, day) = self.time;
+        let size = data.len() as u32;
+        let mut local = Vec::with_capacity(30 + name.len());
+
+        local.extend([0x50, 0x4b, 0x03, 0x04]);
+        local.extend(20u16.to_le_bytes());
+        local.extend(0x0800u16.to_le_bytes());
+        local.extend(0u16.to_le_bytes());
+        local.extend(time.to_le_bytes());
+        local.extend(day.to_le_bytes());
+        local.extend(crc.to_le_bytes());
+        local.extend(size.to_le_bytes());
+        local.extend(size.to_le_bytes());
+        local.extend((name.len() as u16).to_le_bytes());
+        local.extend(0u16.to_le_bytes());
+        local.extend(name.as_bytes());
+
+        self.file.write_all(&local)?;
+        self.file.write_all(data)?;
+
+        self.central.extend([0x50, 0x4b, 0x01, 0x02]);
+        self.central.extend(20u16.to_le_bytes());
+        self.central.extend(20u16.to_le_bytes());
+        self.central.extend(0x0800u16.to_le_bytes());
+        self.central.extend(0u16.to_le_bytes());
+        self.central.extend(time.to_le_bytes());
+        self.central.extend(day.to_le_bytes());
+        self.central.extend(crc.to_le_bytes());
+        self.central.extend(size.to_le_bytes());
+        self.central.extend(size.to_le_bytes());
+        self.central.extend((name.len() as u16).to_le_bytes());
+        self.central.extend([0u8; 12]);
+        self.central.extend(self.offset.to_le_bytes());
+        self.central.extend(name.as_bytes());
+
+        self.offset += local.len() as u32 + size;
+        self.count += 1;
+
+        Ok(())
+    }
+
+    fn finish(mut self) -> std::io::Result<()> {
+        use std::io::Write;
+
+        self.file.write_all(&self.central)?;
+
+        let mut end = Vec::with_capacity(22);
+
+        end.extend([0x50, 0x4b, 0x05, 0x06]);
+        end.extend([0u8; 4]);
+        end.extend(self.count.to_le_bytes());
+        end.extend(self.count.to_le_bytes());
+        end.extend((self.central.len() as u32).to_le_bytes());
+        end.extend(self.offset.to_le_bytes());
+        end.extend(0u16.to_le_bytes());
+
+        self.file.write_all(&end)?;
+        self.file.flush()
+    }
+}
+
+impl AppStore {
+    /// 读取还没缓存的预览图（站内路径）
+    pub fn fetch_images(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
+        for path in paths {
+            if !self.images.claim(&path) {
+                continue;
+            }
+
+            let client = self.client.clone();
+            let key = path.clone();
+
+            cx.spawn(async move |this, cx| {
+                let result = shotpoet_core::spawn(async move { client.bytes(&key).await }).await;
+                let image = match result {
+                    Ok(Ok((bytes, content_type))) => crate::images::decode(bytes, content_type.as_deref()),
+                    _ => None,
+                };
+
+                let _ = this.update(cx, |this, cx| {
+                    this.images.finish(&path, image);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
+
+    /// 把一组文件打包成下载目录里的 `<name>.zip`，完成后在文件管理器中显示并提示
+    pub fn export_zip(&mut self, name: String, files: Vec<ZipFile>, cx: &mut Context<Self>) {
+        if self.export.zip.is_some() {
+            return;
+        }
+
+        let Some(materials) = self.materials() else { return };
+        let total = files.len();
+        let shared = Arc::new(Mutex::new(0usize));
+        let progress = shared.clone();
+
+        self.export.zip = Some((0, total));
+        cx.notify();
+
+        let handle = shotpoet_core::spawn(async move {
+            let directory = downloads().ok_or(())?;
+
+            std::fs::create_dir_all(&directory).map_err(|_| ())?;
+
+            let mut target = directory.join(format!("{name}.zip"));
+            let mut sequence = 1;
+
+            while target.exists() {
+                sequence += 1;
+                target = directory.join(format!("{name} ({sequence}).zip"));
+            }
+
+            let mut writer = ZipWriter::create(&target).map_err(|_| ())?;
+
+            for file in files {
+                let data = match (file.bytes, file.material) {
+                    (Some(bytes), _) => bytes,
+                    (None, Some(material)) => {
+                        let path = materials.file_of(&material).await.ok_or(())?;
+
+                        std::fs::read(path).map_err(|_| ())?
+                    }
+                    _ => return Err(()),
+                };
+
+                writer.add(&file.name, &data).map_err(|_| ())?;
+                *progress.lock().unwrap() += 1;
+            }
+
+            writer.finish().map_err(|_| ())?;
+
+            Ok::<PathBuf, ()>(target)
+        });
+
+        cx.spawn(async move |this, cx| {
+            let mut handle = handle;
+            let result = loop {
+                let tick = cx.background_executor().timer(Duration::from_millis(120));
+
+                match select(&mut handle, tick).await {
+                    Either::Left((result, _)) => break result,
+                    Either::Right(_) => {
+                        let done = *shared.lock().unwrap();
+
+                        if this.update(cx, |this, cx| {
+                            if this.export.zip.is_some() {
+                                this.export.zip = Some((done, total));
+                                cx.notify();
+                            }
+                        })
+                        .is_err()
+                        {
+                            return;
+                        }
+                    }
+                }
+            };
+
+            let _ = this.update(cx, |this, cx| {
+                this.export.zip = None;
+
+                match result {
+                    Ok(Ok(path)) => {
+                        cx.reveal_path(&path);
+                        this.notify_export(t_with("agent.export.done", &[("count", total.to_string())]), true, cx);
+                        cx.emit(ZipEvent::Done);
+                    }
+                    _ => this.notify_export(t("agent.export.failedToast"), false, cx),
+                }
+
+                cx.notify();
+            });
+        })
+        .detach();
     }
 }

@@ -4,13 +4,21 @@ use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use shotpoet_core::agent::Workspace as Board;
-use shotpoet_editor::{Edit, Item, Track, TrackKind, layout_timeline};
+use shotpoet_editor::{Edit, Item, Timeline, Track, TrackKind, layout_timeline};
 
 use crate::stages::{Stage, card, empty};
 
+pub mod export;
+pub mod export_center;
+pub mod export_versions;
 pub mod preview;
 mod preview_overlay;
 use crate::store::{AppStore, edit_format};
+use crate::theme::{ThemeExt, Typography};
+use crate::ui::icon;
+use export::{ExportDialog, ExportDialogEvent};
+use export_center::{ExportCenter, ExportCenterEvent};
+use export_versions::{VersionMenu, VersionMenuEvent};
 use preview::PreviewView;
 
 /// 时间轴的缩放：每秒占的像素
@@ -68,6 +76,7 @@ fn block_color(kind: TrackKind) -> Rgba {
 impl EditingStage {
     /// 剪辑阶段的卡片内容
     fn body(&self, cx: &mut Context<Self>) -> AnyElement {
+        let palette = cx.theme();
         let (board, sources) = {
             let store = self.store.read(cx);
             (store.board.clone(), store.sources.clone())
@@ -84,6 +93,8 @@ impl EditingStage {
         let format = edit_format(board, &edit.episode);
 
         self.preview.update(cx, |preview, cx| preview.set_timeline(&edit.timeline, format.ratio, &format.resolution, cx));
+
+        self.versions.update(cx, |versions, cx| versions.set_edit(&edit.key, cx));
 
         let plans = board.edits.iter().map(|plan| {
             let key = plan.key.clone();
@@ -174,7 +185,36 @@ impl EditingStage {
         div()
             .v_flex()
             .gap_4()
-            .child(div().h_flex().flex_wrap().gap_2().children(plans))
+            .child(
+                div().h_flex().flex_wrap().gap_2().items_center().children(plans).child(self.versions.clone()).child(div().flex_1()).child(
+                    div().id("export-center-open").h(px(32.)).px(px(12.)).h_flex().items_center().rounded_full().t_body_strong().cursor_pointer().child(crate::i18n::t("agent.export.title")).on_click(cx.listener(|this, _, window, cx| this.open_center(window, cx))),
+                ).child(
+                    div()
+                        .id("export-open")
+                        .h(px(32.))
+                        .px(px(12.))
+                        .h_flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .rounded_full()
+                        .t_body_strong()
+                        .bg(palette.primary)
+                        .text_color(palette.inverse)
+                        .cursor_pointer()
+                        .when(layout.duration <= 0.0, |button| button.opacity(0.48))
+                        .child(icon("download", 20, palette.inverse))
+                        .child(crate::i18n::t("agent.editing.export"))
+                        .on_click({
+                            let (key, episode, timeline, duration) = (edit.key.clone(), edit.episode.clone(), edit.timeline.clone(), layout.duration);
+
+                            cx.listener(move |this, _, window, cx| {
+                                if duration > 0.0 {
+                                    this.open_export(&key, &episode, &timeline, window, cx);
+                                }
+                            })
+                        }),
+                ),
+            )
             .child(div().h(px(380.)).flex_none().child(self.preview.clone()))
             .child(div().text_sm().opacity(0.6).child(format!("总时长 {}", clock(layout.duration))))
             .child(
@@ -195,6 +235,9 @@ pub struct EditingStage {
     store: Entity<AppStore>,
     edit: Option<String>,
     preview: Entity<PreviewView>,
+    dialog: Option<Entity<ExportDialog>>,
+    versions: Entity<VersionMenu>,
+    center: Option<Entity<ExportCenter>>,
 }
 
 impl EditingStage {
@@ -203,15 +246,63 @@ impl EditingStage {
 
         let preview = cx.new(|cx| PreviewView::new(store.clone(), cx));
 
-        Self { store, edit: None, preview }
+        let versions = cx.new(|cx| VersionMenu::new(store.clone(), "", cx));
+
+        cx.subscribe(&versions, |this, _, event: &VersionMenuEvent, cx| {
+            let VersionMenuEvent::Choose(version) = event;
+
+            this.store.update(cx, |store, cx| store.pause_preview(cx));
+            this.preview.update(cx, |preview, cx| preview.set_version(version.as_ref().and_then(|export| export.upload.clone()), cx));
+        })
+        .detach();
+
+        Self { store, edit: None, preview, dialog: None, versions, center: None }
+    }
+}
+
+impl EditingStage {
+    /// 打开当前方案的导出对话框：先暂停预览
+    fn open_export(&mut self, edit: &str, episode: &str, timeline: &Timeline, window: &mut Window, cx: &mut Context<Self>) {
+        self.store.update(cx, |store, cx| store.pause_preview(cx));
+
+        let dialog = cx.new(|cx| ExportDialog::new(self.store.clone(), edit, episode, timeline.clone(), cx));
+
+        cx.subscribe(&dialog, |this, _, _: &ExportDialogEvent, cx| {
+            this.dialog = None;
+            cx.notify();
+        })
+        .detach();
+        dialog.update(cx, |dialog, cx| dialog.focus(window, cx));
+
+        self.dialog = Some(dialog);
+        cx.notify();
+    }
+}
+
+impl EditingStage {
+    fn open_center(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let center = cx.new(|cx| ExportCenter::new(self.store.clone(), cx));
+
+        cx.subscribe(&center, |this, _, _: &ExportCenterEvent, cx| {
+            this.center = None;
+            cx.notify();
+        })
+        .detach();
+        center.update(cx, |center, cx| center.focus(window, cx));
+
+        self.center = Some(center);
+        cx.notify();
     }
 }
 
 impl Render for EditingStage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = cx.theme();
         let loaded = self.store.read(cx).board.is_some();
         let body = if loaded { self.body(cx) } else { empty(&crate::i18n::t("common.loading")) };
 
-        card(Stage::Editing, crate::i18n::t(Stage::Editing.label_key()), body)
+        let notice = export::notice(window, self.store.read(cx), palette);
+
+        div().size_full().child(card(Stage::Editing, crate::i18n::t(Stage::Editing.label_key()), body)).children(self.dialog.clone()).children(self.center.clone()).children(notice)
     }
 }
