@@ -198,7 +198,7 @@ impl Render for ProfilePanel {
                     .items_center()
                     .gap(px(16.))
                     .child(div().flex_1().min_w_0().child(div().t_body_strong().child(t("account.profile.newsletter"))).child(div().mt(px(8.)).t_caption().text_color(p.tertiary).child(t("account.profile.newsletterHint"))))
-                    .child(switch::switch("newsletter", newsletter, cx, move |next, _, cx| store.update(cx, |store, cx| store.set_newsletter(next, cx)))),
+                    .child(switch::switch("newsletter", newsletter, window, cx, move |next, _, cx| store.update(cx, |store, cx| store.set_newsletter(next, cx)))),
             )
         };
 
@@ -300,7 +300,7 @@ impl Render for ProfilePanel {
                 },
             );
 
-            popup(window, target, Place::new(Side::Below, Align::End, 8.), card, move |_, cx| {
+            popup(window, cx, target, Place::new(Side::Below, Align::End, 8.), card, move |_, cx| {
                 let _ = dismiss.update(cx, |this, cx| {
                     this.confirm = None;
                     cx.notify();

@@ -111,7 +111,8 @@ impl Render for Toasts {
                     .t_body()
                     .text_color(p.primary)
                     .when(self.success, |toast| toast.child(icon("check", 16, p.success)))
-                    .child(self.message.clone()),
+                    .child(self.message.clone())
+                    .with_animation(("toast-fade", self.serial as usize), Animation::new(std::time::Duration::from_millis(200)).with_easing(crate::ui::motion::ease_out), |element, t| element.opacity(t)),
             )
             .into_any_element()
     }

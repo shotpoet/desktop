@@ -8,7 +8,7 @@ use crate::i18n::{t, t_with};
 use crate::store::{AppStore, Load};
 use crate::theme::{Palette, Typography};
 
-pub fn view(store: &Entity<AppStore>, p: Palette, cx: &App) -> impl IntoElement {
+pub fn view(store: &Entity<AppStore>, p: Palette, cx: &App) -> AnyElement {
     let state = store.read(cx).acct.project_credits.clone();
     let count = |key: &str, count: i64, credits: i64| t_with(key, &[("count", count.to_string()), ("credits", group(credits))]);
 
@@ -63,7 +63,7 @@ pub fn view(store: &Entity<AppStore>, p: Palette, cx: &App) -> impl IntoElement 
             .into_any_element(),
     };
 
-    div().w(px(300.)).p(px(16.)).rounded(px(16.)).bg(p.surface).shadow(p.popover()).text_color(p.primary).child(div().t_body_strong().child(t("agent.credits.title"))).child(body)
+    div().w(px(300.)).p(px(16.)).rounded(px(16.)).bg(p.surface).shadow(p.popover()).text_color(p.primary).child(div().t_body_strong().child(t("agent.credits.title"))).child(body).into_any_element()
 }
 
 trait RowLine: Styled + Sized {

@@ -47,6 +47,7 @@ pub struct ChannelsPanel {
     busy: bool,
     error: String,
     holders: std::cell::RefCell<std::collections::HashMap<EntityId, String>>,
+    focus_pending: Option<Entity<InputState>>,
 }
 
 pub fn key_label(state: KeyState) -> &'static str {
@@ -99,6 +100,7 @@ impl ChannelsPanel {
             busy: false,
             error: String::new(),
             holders: Default::default(),
+            focus_pending: None,
         }
     }
 
@@ -125,6 +127,7 @@ impl ChannelsPanel {
         self.upstream.update(cx, |input, cx| input.set_value(upstream, window, cx));
         self.api_key.update(cx, |input, cx| input.set_value("", window, cx));
         self.form = Some(Form { existing, provider: initial, model });
+        self.focus_pending = Some(self.name.clone());
         self.error.clear();
         self.menu = None;
         self.open = Some(Open::Form);
@@ -399,7 +402,7 @@ impl Render for ChannelsPanel {
                             div().w_full().pr(px(16.)).h_flex().gap(px(8.)).child(div().truncate().flex_shrink_0().max_w(px(160.)).child(channel.name.clone())).child(div().truncate().text_color(p.tertiary).child(provider_name(&channel.provider, &providers))).into_any_element(),
                             div().w_full().min_w_0().pr(px(16.)).h_flex().items_center().gap(px(6.)).child(model_icon(self.store.read(cx).model(&channel.model), &self.store.read(cx).images, p)).child(div().min_w_0().truncate().child(model)).into_any_element(),
                             div().truncate().pr(px(16.)).text_color(if state == KeyState::Saved { p.secondary } else { p.warning }).child(t(&format!("account.channels.keys.{}", key_label(state)))).into_any_element(),
-                            div().child(switch::switch(SharedString::from(format!("channel-on-{}", channel.key)), enabled, cx, move |next, _, cx| store.update(cx, |store, cx| store.toggle_channel(toggle_channel.clone(), next, cx)))).into_any_element(),
+                            div().child(switch::switch(SharedString::from(format!("channel-on-{}", channel.key)), enabled, window, cx, move |next, _, cx| store.update(cx, |store, cx| store.toggle_channel(toggle_channel.clone(), next, cx)))).into_any_element(),
                             div()
                                 .w_full()
                                 .h_flex()
@@ -448,11 +451,11 @@ impl Render for ChannelsPanel {
 
                 card.map(|card| {
                     div()
-                        .child(popup(window, anchor, Place::new(Side::Below, Align::End, 8.), card, move |_, cx| {
+                        .child(popup(window, cx, anchor, Place::new(Side::Below, Align::End, 8.), card, move |_, cx| {
                             let _ = dismiss.update(cx, |this, cx| this.close(cx));
                         }))
                         .children(menu.map(|view| {
-                            popup(window, target, Place::new(Side::Below, Align::Start, 4.).menu(), view, move |_, cx| {
+                            popup(window, cx, target, Place::new(Side::Below, Align::Start, 4.).menu(), view, move |_, cx| {
                                 let _ = back.update(cx, |this, cx| {
                                     this.menu = None;
                                     this.open = Some(Open::Form);
@@ -484,12 +487,16 @@ impl Render for ChannelsPanel {
                     },
                 );
 
-                popup(window, self.cells.get(&format!("delete-{key}")).get(), Place::new(Side::Below, Align::End, 8.), card, move |_, cx| {
+                popup(window, cx, self.cells.get(&format!("delete-{key}")).get(), Place::new(Side::Below, Align::End, 8.), card, move |_, cx| {
                     let _ = dismiss.update(cx, |this, cx| this.close(cx));
                 })
                 .into_any_element()
             }),
         };
+
+        if let Some(input) = self.focus_pending.take() {
+            input.update(cx, |input, cx| input.focus(window, cx));
+        }
 
         panel("channels-panel").child(device).child(section).child(self.own.clone()).children(overlay)
     }

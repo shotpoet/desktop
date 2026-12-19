@@ -34,6 +34,7 @@ pub struct McpPanel {
     created: Option<String>,
     busy: bool,
     error: String,
+    focus_pending: Option<Entity<InputState>>,
 }
 
 fn digits(window: &mut Window, input: &Entity<InputState>, cx: &mut Context<McpPanel>) {
@@ -69,7 +70,7 @@ impl McpPanel {
             .detach();
         }
 
-        Self { store, open: None, cells: CellMap::default(), name, call_limit, daily_limit, server, created: None, busy: false, error: String::new() }
+        Self { store, open: None, cells: CellMap::default(), name, call_limit, daily_limit, server, created: None, busy: false, error: String::new(), focus_pending: None }
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
@@ -84,8 +85,8 @@ impl McpPanel {
         self.open = Some(Open::Create);
         self.name.update(cx, |input, cx| {
             input.set_value("", window, cx);
-            input.focus(window, cx);
         });
+        self.focus_pending = Some(self.name.clone());
         cx.notify();
     }
 
@@ -131,6 +132,7 @@ impl McpPanel {
         self.open = Some(Open::Limits(grant.key.clone()));
         self.call_limit.update(cx, |input, cx| input.set_value(grant.call_limit.map(|value| value.to_string()).unwrap_or_default(), window, cx));
         self.daily_limit.update(cx, |input, cx| input.set_value(grant.daily_limit.map(|value| value.to_string()).unwrap_or_default(), window, cx));
+        self.focus_pending = Some(self.call_limit.clone());
         cx.notify();
     }
 
@@ -361,7 +363,7 @@ impl Render for McpPanel {
                         }).into_any_element(),
                     ]);
 
-                    popup(window, create_cell.get(), Place::new(Side::Below, Align::End, 8.), card, close).into_any_element()
+                    popup(window, cx, create_cell.get(), Place::new(Side::Below, Align::End, 8.), card, close).into_any_element()
                 }
                 Open::Limits(key) => {
                     let grant = tokens.ready().and_then(|list| list.iter().find(|grant| grant.key == key).cloned()).or_else(|| apps.ready().and_then(|list| list.iter().find(|app| app.grant.key == key).map(|app| app.grant.clone())));
@@ -381,7 +383,7 @@ impl Render for McpPanel {
                         }).into_any_element(),
                     ]);
 
-                    popup(window, self.cells.get(&format!("limits-{key}")).get(), Place::new(Side::Below, Align::End, 8.), card, close).into_any_element()
+                    popup(window, cx, self.cells.get(&format!("limits-{key}")).get(), Place::new(Side::Below, Align::End, 8.), card, close).into_any_element()
                 }
                 Open::Revoke { key, app, name } => {
                     let (cancel, accept) = (weak.clone(), weak.clone());
@@ -404,10 +406,14 @@ impl Render for McpPanel {
                         },
                     );
 
-                    popup(window, target, Place::new(Side::Below, Align::End, 8.), card, close).into_any_element()
+                    popup(window, cx, target, Place::new(Side::Below, Align::End, 8.), card, close).into_any_element()
                 }
             }
         });
+
+        if let Some(input) = self.focus_pending.take() {
+            input.update(cx, |input, cx| input.focus(window, cx));
+        }
 
         panel("mcp-panel").child(intro).child(tokens_section).child(apps_section).children(overlay)
     }

@@ -9,7 +9,7 @@ use gpui_kit::*;
 
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
-use crate::ui::popup::{Align, BoundsCell, Place, Side, popup};
+use crate::ui::popup::{Align, BoundsCell, Place, Placed, Side, popup};
 
 pub type Action = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -77,6 +77,8 @@ pub enum Entry {
 
 pub enum MenuEvent {
     Dismiss,
+    /// 子菜单按左方向键，回到父菜单
+    Back,
 }
 
 impl EventEmitter<MenuEvent> for MenuView {}
@@ -88,13 +90,17 @@ pub struct MenuView {
     open: Option<(usize, Entity<MenuView>, Subscription)>,
     rows: Vec<BoundsCell>,
     max_height: Option<f32>,
+    focus: Option<FocusHandle>,
+    /// 键盘或指针高亮的项
+    highlight: Option<usize>,
+    nested: bool,
 }
 
 impl MenuView {
     pub fn new(entries: Vec<Entry>, width: f32) -> Self {
         let rows = entries.iter().map(|_| BoundsCell::default()).collect();
 
-        Self { entries, width, open: None, rows, max_height: None }
+        Self { entries, width, open: None, rows, max_height: None, focus: None, highlight: None, nested: false }
     }
 
     pub fn max_height(mut self, height: f32) -> Self {
@@ -109,14 +115,63 @@ impl MenuView {
         cx.notify();
     }
 
+    /// 可用方向键到达的项
+    fn selectable(&self) -> Vec<usize> {
+        self.entries.iter().enumerate().filter(|(_, entry)| matches!(entry, Entry::Submenu { .. }) || matches!(entry, Entry::Item(item) if !item.disabled)).map(|(index, _)| index).collect()
+    }
+
+    fn key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let selectable = self.selectable();
+        let position = self.highlight.and_then(|index| selectable.iter().position(|item| *item == index));
+
+        match key {
+            "escape" => cx.emit(MenuEvent::Dismiss),
+            "down" if !selectable.is_empty() => self.highlight = Some(selectable[position.map_or(0, |at| (at + 1) % selectable.len())]),
+            "up" if !selectable.is_empty() => self.highlight = Some(selectable[position.map_or(selectable.len() - 1, |at| (at + selectable.len() - 1) % selectable.len())]),
+            "home" if !selectable.is_empty() => self.highlight = Some(selectable[0]),
+            "end" if !selectable.is_empty() => self.highlight = selectable.last().copied(),
+            "left" if self.nested => cx.emit(MenuEvent::Back),
+            "right" | "enter" | "space" => match self.highlight.and_then(|index| self.entries.get(index).cloned().map(|entry| (index, entry))) {
+                Some((index, Entry::Submenu { .. })) => {
+                    self.open = None;
+                    self.open_submenu(index, cx);
+                    self.focus = None;
+                }
+                Some((_, Entry::Item(item))) if key != "right" => {
+                    if let Some(action) = &item.on_click {
+                        action(window, cx);
+                    }
+                    if item.close {
+                        cx.emit(MenuEvent::Dismiss);
+                    }
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+
+        cx.notify();
+    }
+
     fn open_submenu(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.open.as_ref().is_some_and(|(open, _, _)| *open == index) {
             return;
         }
 
         let Some(Entry::Submenu { entries, width, .. }) = self.entries.get(index) else { return };
-        let nested = cx.new(|_| MenuView::new(entries.clone(), *width));
-        let subscription = cx.subscribe(&nested, |_, _, _: &MenuEvent, cx| cx.emit(MenuEvent::Dismiss));
+        let nested = cx.new(|_| {
+            let mut menu = MenuView::new(entries.clone(), *width);
+            menu.nested = true;
+            menu
+        });
+        let subscription = cx.subscribe(&nested, |this, _, event: &MenuEvent, cx| match event {
+            MenuEvent::Dismiss => cx.emit(MenuEvent::Dismiss),
+            MenuEvent::Back => {
+                this.open = None;
+                this.focus = None;
+                cx.notify();
+            }
+        });
 
         self.open = Some((index, nested, subscription));
         cx.notify();
@@ -140,6 +195,11 @@ pub fn separator(p: Palette) -> impl IntoElement {
 impl Render for MenuView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.theme();
+        if self.focus.is_none() && self.open.is_none() {
+            let handle = cx.focus_handle();
+            window.focus(&handle, cx);
+            self.focus = Some(handle);
+        }
         let dismiss: Action = {
             let view = cx.entity().downgrade();
 
@@ -164,12 +224,16 @@ impl Render for MenuView {
                     let view = cx.entity().downgrade();
 
                     children.push(
-                        row(("menu-item", index), p, item.checked == Some(true))
+                        row(("menu-item", index), p, item.checked == Some(true) || self.highlight == Some(index))
                             .when(gap, |row| row.mt(px(1.)))
                             .when(item.disabled, |row| row.cursor_default().text_color(p.disabled))
-                            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                                if *hovered && this.open.is_some() {
-                                    this.open = None;
+                            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                                if *hovered {
+                                    this.highlight = Some(index);
+                                    if this.open.is_some() {
+                                        this.open = None;
+                                        this.focus = None;
+                                    }
                                     cx.notify();
                                 }
                             }))
@@ -196,11 +260,12 @@ impl Render for MenuView {
                     let cell = self.rows[index].clone();
 
                     children.push(
-                        row(("menu-sub", index), p, open_index == Some(index))
+                        row(("menu-sub", index), p, open_index == Some(index) || self.highlight == Some(index))
                             .when(gap, |row| row.mt(px(1.)))
                             .relative()
                             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                                 if *hovered {
+                                    this.highlight = Some(index);
                                     this.open_submenu(index, cx);
                                 }
                             }))
@@ -217,12 +282,17 @@ impl Render for MenuView {
         let nested = self.open.as_ref().map(|(index, view, _)| {
             let target = self.rows[*index].get();
 
-            deferred(anchored().anchor(Anchor::TopLeft).attach(target, Anchor::TopRight).offset(point(px(-4.), px(-8.))).child(div().occlude().child(view.clone()))).with_priority(21)
+            deferred(Placed::new(target, Place::submenu(), div().occlude().child(view.clone()))).with_priority(21)
         });
         let _ = window;
 
         div()
             .id("menu-card")
+            .when_some(self.focus.as_ref(), |card, handle| card.track_focus(handle))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                this.key(event.keystroke.key.as_str(), window, cx);
+                cx.stop_propagation();
+            }))
             .w(px(self.width))
             .when_some(self.max_height, |card, height| card.max_h(px(height)).overflow_y_scroll())
             .child(card(p).w_full().children(children))
@@ -231,8 +301,8 @@ impl Render for MenuView {
 }
 
 /// 以 `target` 为触发元素显示菜单
-pub fn show(window: &Window, view: &Entity<MenuView>, target: Bounds<Pixels>, place: Place, on_dismiss: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
-    popup(window, target, place, view.clone(), on_dismiss)
+pub fn show(window: &mut Window, cx: &mut App, view: &Entity<MenuView>, target: Bounds<Pixels>, place: Place, on_dismiss: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
+    popup(window, cx, target, place, view.clone(), on_dismiss)
 }
 
 pub const BELOW_START: Place = Place::new(Side::Below, Align::Start, 4.).menu();

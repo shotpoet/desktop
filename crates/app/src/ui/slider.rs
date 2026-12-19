@@ -57,9 +57,10 @@ impl Slider {
 }
 
 impl Render for Slider {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.theme();
-        let progress = ((self.value - self.min) / (self.max - self.min)).clamp(0., 1.) as f32;
+        let target = ((self.value - self.min) / (self.max - self.min)).clamp(0., 1.) as f32;
+        let progress = crate::ui::motion::tween(window, &format!("slider-{:?}", cx.entity_id()), target, 150, crate::ui::motion::ease_out);
         let width = f32::from(self.bounds.get().size.width).max(100.);
         let travel = width - 32.;
         let thumb_left = 18. + travel * progress;

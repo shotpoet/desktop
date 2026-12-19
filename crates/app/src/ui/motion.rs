@@ -1,0 +1,95 @@
+//! 动效：缓动曲线与按目标值过渡的数值；曲线与时长同旧客户端的 CSS（`--ease-spring`、`ease-out`、`useTween`）
+
+use std::{cell::RefCell, collections::HashMap, time::Instant};
+
+use gpui_kit::*;
+
+/// `--ease-spring` 的采样点：带轻微回弹
+const SPRING: [f32; 33] = [
+    0., 0.0275, 0.0969, 0.1913, 0.2981, 0.4079, 0.5141, 0.6123, 0.6998, 0.7756, 0.8392, 0.8914, 0.9328, 0.9648, 0.9886, 1.0055, 1.0169, 1.0238, 1.0274, 1.0284, 1.0276, 1.0256, 1.023, 1.0199, 1.0168, 1.0138, 1.011, 1.0085, 1.0064, 1.0046, 1.0031, 1.0019, 1.,
+];
+
+/// 弹簧缓动，`t` 为 0 到 1 的进度
+pub fn spring(t: f32) -> f32 {
+    let t = t.clamp(0., 1.) * (SPRING.len() - 1) as f32;
+    let index = (t as usize).min(SPRING.len() - 2);
+    let fraction = t - index as f32;
+
+    SPRING[index] + (SPRING[index + 1] - SPRING[index]) * fraction
+}
+
+/// CSS `ease-out`（`cubic-bezier(0, 0, 0.58, 1)`）
+pub fn ease_out(t: f32) -> f32 {
+    bezier(t, 0., 0., 0.58, 1.)
+}
+
+/// 三次缓出，同 `useTween`
+pub fn cubic_out(t: f32) -> f32 {
+    1. - (1. - t.clamp(0., 1.)).powi(3)
+}
+
+fn bezier(x: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
+    let x = x.clamp(0., 1.);
+    let curve = |a: f32, b: f32, t: f32| 3. * a * (1. - t) * (1. - t) * t + 3. * b * (1. - t) * t * t + t * t * t;
+    let (mut low, mut high) = (0f32, 1f32);
+
+    for _ in 0..24 {
+        let mid = (low + high) / 2.;
+        if curve(x1, x2, mid) < x { low = mid } else { high = mid }
+    }
+
+    curve(y1, y2, (low + high) / 2.)
+}
+
+struct Track {
+    from: f32,
+    to: f32,
+    start: Instant,
+}
+
+thread_local! {
+    static TRACKS: RefCell<HashMap<String, Track>> = RefCell::new(HashMap::new());
+}
+
+/// 当前过渡到 `target` 的数值：第一次见到某个 `key` 时直接取目标值；目标变化时从当前值起在 `milliseconds` 内按 `ease` 过渡，期间持续请求重绘
+pub fn tween(window: &mut Window, key: &str, target: f32, milliseconds: u64, ease: fn(f32) -> f32) -> f32 {
+    TRACKS.with(|tracks| {
+        let mut tracks = tracks.borrow_mut();
+        let now = Instant::now();
+        let track = tracks.entry(key.to_owned()).or_insert(Track { from: target, to: target, start: now - std::time::Duration::from_secs(60) });
+        let progress = |track: &Track| (now.duration_since(track.start).as_secs_f32() * 1000. / milliseconds as f32).min(1.);
+        let value = |track: &Track| track.from + (track.to - track.from) * ease(progress(track));
+
+        if (track.to - target).abs() > f32::EPSILON {
+            track.from = value(track);
+            track.to = target;
+            track.start = now;
+        }
+
+        if progress(track) < 1. {
+            window.request_animation_frame();
+        }
+
+        value(track)
+    })
+}
+
+/// 整数的过渡（积分余额）：500ms 三次缓出，四舍五入
+pub fn tween_int(window: &mut Window, key: &str, target: i64) -> i64 {
+    tween(window, key, target as f32, 500, cubic_out).round() as i64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[::core::prelude::v1::test]
+    fn curves_start_at_zero_and_end_at_one() {
+        for ease in [spring, ease_out, cubic_out] {
+            assert!(ease(0.).abs() < 1e-3);
+            assert!((ease(1.) - 1.).abs() < 1e-3);
+        }
+        assert!(spring(0.5) > 0.9);
+        assert!(ease_out(0.5) > 0.5);
+    }
+}

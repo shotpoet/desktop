@@ -91,7 +91,7 @@ fn trim(value: f64, point: char) -> String {
 mod tests {
     use super::*;
 
-    #[test]
+    #[::core::prelude::v1::test]
     fn grouping_decimals_and_compact_follow_the_language() {
         assert_eq!(integer_in(Language::En, 1234), "1,234");
         assert_eq!(integer_in(Language::Es, 1234), "1234");

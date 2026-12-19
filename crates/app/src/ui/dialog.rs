@@ -10,7 +10,7 @@ use crate::theme::{ThemeExt, Typography};
 use crate::ui::button;
 
 /// 在窗口中居中显示 `panel`，窗口较小时四周各留 16；点击遮罩时调用 `on_dismiss`
-pub fn modal(window: &Window, p: crate::theme::Palette, panel: impl IntoElement, on_dismiss: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
+pub fn modal(window: &Window, p: crate::theme::Palette, panel: impl IntoElement, on_dismiss: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
     let size = window.viewport_size();
 
     deferred(
@@ -25,10 +25,12 @@ pub fn modal(window: &Window, p: crate::theme::Palette, panel: impl IntoElement,
                 .bg(p.overlay_image)
                 .occlude()
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| on_dismiss(window, cx))
-                .child(div().id("modal-panel").occlude().child(panel)),
+                .child(div().id("modal-panel").occlude().child(panel))
+                .with_animation("modal-fade", Animation::new(std::time::Duration::from_millis(150)).with_easing(crate::ui::motion::ease_out), |element, t| element.opacity(t)),
         ),
     )
     .with_priority(10)
+    .into_any_element()
 }
 
 pub struct Confirm {

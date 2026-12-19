@@ -98,6 +98,8 @@ pub struct UsagePanel {
     code: Entity<InputState>,
     redeem_busy: bool,
     redeem_error: String,
+    /// 弹层出现后要聚焦的输入框
+    focus_pending: Option<Entity<InputState>>,
 }
 
 impl UsagePanel {
@@ -128,6 +130,7 @@ impl UsagePanel {
             code,
             redeem_busy: false,
             redeem_error: String::new(),
+            focus_pending: None,
         }
     }
 
@@ -235,8 +238,8 @@ impl UsagePanel {
         self.redeem_error.clear();
         self.code.update(cx, |input, cx| {
             input.set_value("", window, cx);
-            input.focus(window, cx);
         });
+        self.focus_pending = Some(self.code.clone());
         cx.notify();
     }
 
@@ -371,7 +374,7 @@ impl Render for UsagePanel {
                     .items_center()
                     .justify_between()
                     .gap(px(16.))
-                    .child(div().h_flex().items_center().gap(px(8.)).text_size(px(28.)).line_height(px(36.)).font_weight(FontWeight::MEDIUM).tabular().child(icon("credit-solid", 16, p.primary)).child(group(credits)))
+                    .child(div().h_flex().items_center().gap(px(8.)).text_size(px(28.)).line_height(px(36.)).font_weight(FontWeight::MEDIUM).tabular().child(icon("credit-solid", 16, p.primary)).child(group(crate::ui::motion::tween_int(window, "usage-credits", credits))))
                     .child(
                         div()
                             .h_flex()
@@ -513,7 +516,7 @@ impl Render for UsagePanel {
                 let (target, place) = if self.open == Some(Open::Kind) { (self.kind_cell.get(), Place::new(Side::Below, Align::Start, 4.).menu()) } else { (self.period_cell.get(), Place::new(Side::Below, Align::End, 4.).menu()) };
                 let me = weak.clone();
 
-                popup(window, target, place, view.clone(), move |_, cx| {
+                popup(window, cx, target, place, view.clone(), move |_, cx| {
                     let _ = me.update(cx, |this, cx| this.close(cx));
                 })
                 .into_any_element()
@@ -549,7 +552,7 @@ impl Render for UsagePanel {
                     );
 
                 Some(
-                    popup(window, self.redeem_cell.get(), Place::new(Side::Below, Align::End, 8.), card, move |_, cx| {
+                    popup(window, cx, self.redeem_cell.get(), Place::new(Side::Below, Align::End, 8.), card, move |_, cx| {
                         let _ = dismiss.update(cx, |this, cx| {
                             if !this.redeem_busy {
                                 this.close(cx);
@@ -565,7 +568,7 @@ impl Render for UsagePanel {
                 let card = scope_card(lot, &models, p);
 
                 Some(
-                    popup(window, self.scope_cells.get(&index.to_string()).get(), Place::new(Side::Below, Align::Start, 4.), card, move |_, cx| {
+                    popup(window, cx, self.scope_cells.get(&index.to_string()).get(), Place::new(Side::Below, Align::Start, 4.), card, move |_, cx| {
                         let _ = me.update(cx, |this, cx| this.close(cx));
                     })
                     .into_any_element(),
@@ -573,6 +576,10 @@ impl Render for UsagePanel {
             }),
             None => None,
         };
+
+        if let Some(input) = self.focus_pending.take() {
+            input.update(cx, |input, cx| input.focus(window, cx));
+        }
 
         panel("usage-panel").child(top).children(lots_block).child(history_head).child(table).children(pager).children(overlay)
     }
@@ -737,5 +744,49 @@ fn tier_label(key: &str) -> String {
             format!("{resolution} · {quality}")
         }
         None => key.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[::core::prelude::v1::test]
+    fn csv_cells_quote_and_neutralise_formulas() {
+        assert_eq!(csv_cell("plain"), "plain");
+        assert_eq!(csv_cell("a,b"), "\"a,b\"");
+        assert_eq!(csv_cell("say \"hi\""), "\"say \"\"hi\"\"\"");
+        assert_eq!(csv_cell("=SUM(A1)"), "'=SUM(A1)");
+        assert_eq!(csv_cell("-5"), "'-5");
+    }
+
+    #[::core::prelude::v1::test]
+    fn log_detail_prefers_the_title_then_fixed_descriptions() {
+        assert_eq!(log_detail("charge", "Night scene", false), "Night scene");
+        assert_eq!(log_detail("daily", "", false), t("account.usage.details.daily"));
+        assert_eq!(log_detail("charge", "", true), t("account.usage.details.transcription"));
+        assert_eq!(log_detail("refund", "", true), t("account.usage.details.transcriptionRefund"));
+        assert_eq!(log_detail("unknown", "", false), "");
+    }
+
+    #[::core::prelude::v1::test]
+    fn periods_cover_whole_days_and_months() {
+        assert!(Period::All.range().is_none());
+
+        for period in [Period::Days7, Period::Days30, Period::Days90, Period::ThisMonth, Period::LastMonth] {
+            let (from, to) = period.range().unwrap();
+            assert!(from < to, "{from} < {to}");
+        }
+
+        let (from, to) = Period::ThisMonth.range().unwrap();
+        let local = |value: &str| chrono::DateTime::parse_from_rfc3339(value).unwrap().with_timezone(&Local);
+        assert_eq!(local(&from).day(), 1);
+        assert_eq!(local(&to).day(), 1);
+    }
+
+    #[::core::prelude::v1::test]
+    fn tier_labels_name_the_quality() {
+        assert_eq!(tier_label("2K"), "2K");
+        assert_eq!(tier_label("2K:high"), "2K · High");
     }
 }

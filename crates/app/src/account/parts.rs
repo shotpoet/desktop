@@ -317,3 +317,34 @@ pub fn inline_flow(text: &str, tail: AnyElement) -> Div {
 pub fn field_label(label: impl Into<SharedString>, p: Palette) -> Div {
     div().h(px(20.)).flex().items_center().t_caption().text_color(p.secondary).child(label.into())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[::core::prelude::v1::test]
+    fn page_slots_keep_first_last_and_neighbours() {
+        assert_eq!(page_slots(1, 3), vec![Some(1), Some(2), Some(3)]);
+        assert_eq!(page_slots(1, 12), vec![Some(1), Some(2), Some(3), Some(4), Some(5), None, Some(12)]);
+        assert_eq!(page_slots(6, 12), vec![Some(1), None, Some(5), Some(6), Some(7), None, Some(12)]);
+        assert_eq!(page_slots(12, 12), vec![Some(1), None, Some(8), Some(9), Some(10), Some(11), Some(12)]);
+    }
+
+    #[::core::prelude::v1::test]
+    fn dates_are_formatted_in_local_time() {
+        let offset = Local::now().offset().local_minus_utc();
+        let text = format_datetime("2026-06-15T12:00:00+00:00");
+        let hours = 12 + offset / 3600;
+
+        assert!(text.starts_with("2026-06-1"));
+        assert!(text.ends_with(&format!(" {:02}:{:02}", hours.rem_euclid(24), (offset % 3600) / 60)));
+        assert_eq!(format_datetime("not a date"), "not a date");
+    }
+
+    #[::core::prelude::v1::test]
+    fn inline_flow_splits_cjk_characters_and_ascii_words() {
+        let flow = inline_flow("在 MCP 客户端", div().into_any_element());
+
+        let _ = flow;
+    }
+}

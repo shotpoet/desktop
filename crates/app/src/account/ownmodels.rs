@@ -114,6 +114,7 @@ pub struct OwnModelsSection {
     /// 选定工作流后填入的工作流名称，下次绘制时写入输入框
     pending_name: Option<String>,
     holders: std::cell::RefCell<std::collections::HashMap<EntityId, String>>,
+    focus_pending: Option<Entity<InputState>>,
 }
 
 impl OwnModelsSection {
@@ -146,7 +147,7 @@ impl OwnModelsSection {
         })
         .detach();
 
-        Self { store, open: None, form: None, menu: None, cells: CellMap::default(), kind_cell: BoundsCell::default(), name, base_url, upstream, api_key, durations, max_references, busy: false, error: String::new(), pending_name: None, holders: Default::default() }
+        Self { store, open: None, form: None, menu: None, cells: CellMap::default(), kind_cell: BoundsCell::default(), name, base_url, upstream, api_key, durations, max_references, busy: false, error: String::new(), pending_name: None, holders: Default::default(), focus_pending: None }
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
@@ -176,6 +177,7 @@ impl OwnModelsSection {
         self.durations.update(cx, |input, cx| input.set_value(durations, window, cx));
         self.max_references.update(cx, |input, cx| input.set_value(references.to_string(), window, cx));
         self.form = Some(Form { existing, provider, modes, ratios, resolutions, sound, workflow: None });
+        self.focus_pending = Some(self.name.clone());
         self.error.clear();
         self.menu = None;
         self.open = Some(Open::Form);
@@ -495,7 +497,7 @@ impl Render for OwnModelsSection {
                             div().w_full().pr(px(16.)).h_flex().gap(px(8.)).child(div().truncate().flex_shrink_0().max_w(px(160.)).child(model.name.clone())).child(div().truncate().text_color(p.tertiary).child(t(&format!("account.ownModels.providers.{}", model.provider)))).into_any_element(),
                             div().truncate().pr(px(16.)).text_color(p.secondary).child(model.upstream_model.clone()).into_any_element(),
                             div().truncate().pr(px(16.)).text_color(if state == KeyState::Saved { p.secondary } else { p.warning }).child(t(&format!("account.channels.keys.{}", key_label(state)))).into_any_element(),
-                            div().child(switch::switch(SharedString::from(format!("model-on-{}", model.key)), model.enabled, cx, move |next, _, cx| store.update(cx, |store, cx| store.toggle_own_model(toggle_model.clone(), next, cx)))).into_any_element(),
+                            div().child(switch::switch(SharedString::from(format!("model-on-{}", model.key)), model.enabled, window, cx, move |next, _, cx| store.update(cx, |store, cx| store.toggle_own_model(toggle_model.clone(), next, cx)))).into_any_element(),
                             div()
                                 .w_full()
                                 .h_flex()
@@ -542,11 +544,11 @@ impl Render for OwnModelsSection {
 
                 self.form_card(window, p, cx).map(|card| {
                     div()
-                        .child(popup(window, anchor, Place::new(Side::Below, Align::End, 8.), card, move |_, cx| {
+                        .child(popup(window, cx, anchor, Place::new(Side::Below, Align::End, 8.), card, move |_, cx| {
                             let _ = dismiss.update(cx, |this, cx| this.close(cx));
                         }))
                         .children(menu.map(|view| {
-                            popup(window, target, Place::new(Side::Below, Align::Start, 4.).menu(), view, move |_, cx| {
+                            popup(window, cx, target, Place::new(Side::Below, Align::Start, 4.).menu(), view, move |_, cx| {
                                 let _ = back.update(cx, |this, cx| {
                                     this.menu = None;
                                     this.open = Some(Open::Form);
@@ -578,12 +580,16 @@ impl Render for OwnModelsSection {
                     },
                 );
 
-                popup(window, self.cells.get(&format!("delete-{key}")).get(), Place::new(Side::Below, Align::End, 8.), card, move |_, cx| {
+                popup(window, cx, self.cells.get(&format!("delete-{key}")).get(), Place::new(Side::Below, Align::End, 8.), card, move |_, cx| {
                     let _ = dismiss.update(cx, |this, cx| this.close(cx));
                 })
                 .into_any_element()
             }),
         };
+
+        if let Some(input) = self.focus_pending.take() {
+            input.update(cx, |input, cx| input.focus(window, cx));
+        }
 
         div().child(section).children(overlay)
     }
@@ -592,4 +598,29 @@ impl Render for OwnModelsSection {
 #[allow(dead_code)]
 fn unused(_: &str) -> String {
     translate_server("")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[::core::prelude::v1::test]
+    fn workflows_must_be_api_exports_with_a_prompt() {
+        let text_only = r#"{"1":{"class_type":"KSampler","inputs":{"text":"{{prompt}}"}}}"#;
+        let with_image = r#"{"1":{"class_type":"LoadImage","inputs":{"image":"{{image}}"}},"2":{"class_type":"CLIPTextEncode","inputs":{"text":"{{prompt}}"}}}"#;
+
+        assert_eq!(read_workflow("a.json".into(), text_only.into()).unwrap().mode, "text");
+        assert_eq!(read_workflow("b.json".into(), with_image.into()).unwrap().mode, "image");
+        assert_eq!(read_workflow("c.json".into(), "not json".into()).err(), Some("account.ownModels.workflowInvalid"));
+        assert_eq!(read_workflow("d.json".into(), r#"{"1":{"inputs":{}}}"#.into()).err(), Some("account.ownModels.workflowInvalid"));
+        assert_eq!(read_workflow("e.json".into(), r#"{"1":{"class_type":"X"}}"#.into()).err(), Some("account.ownModels.workflowPrompt"));
+    }
+
+    #[::core::prelude::v1::test]
+    fn provider_defaults_exist_for_every_kind() {
+        assert_eq!(kind_of("comfyui").workflow, true);
+        assert_eq!(kind_of("kling").key_format, true);
+        assert_eq!(kind_of("nope").value, "ark");
+        assert!(KINDS.iter().all(|kind| !kind.modes.is_empty()));
+    }
 }

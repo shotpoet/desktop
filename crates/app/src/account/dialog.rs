@@ -146,6 +146,10 @@ impl AccountDialog {
 impl Render for AccountDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.theme();
+        // 弹层关闭后焦点回到对话框，Esc 才能关闭它
+        if !self.focus.contains_focused(window, cx) {
+            window.focus(&self.focus, cx);
+        }
         let size = window.viewport_size();
         let width = 900f32.min(f32::from(size.width) - 32.);
         let height = 600f32.min(f32::from(size.height) - 32.);
@@ -210,7 +214,7 @@ impl Render for AccountDialog {
             .shadow(p.dialog())
             .text_color(p.primary)
             .child(nav)
-            .child(div().relative().flex_1().min_w_0().h_full().child(content))
+            .child(div().relative().flex_1().min_w_0().h_full().child(div().size_full().child(content).with_animation(("tab-fade", self.tab as usize), Animation::new(std::time::Duration::from_millis(150)).with_easing(crate::ui::motion::ease_out), |element, t| element.opacity(t))))
             .child(
                 div()
                     .id("account-close")
