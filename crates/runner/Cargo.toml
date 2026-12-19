@@ -1,0 +1,30 @@
+[package]
+name = 'shotpoet-runner'
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+shotpoet-core = { path = '../core' }
+base64 = '0.22'
+bytes = '1'
+ffmpeg-next = '9.1.0'
+futures = '0.3'
+hex = '0.4'
+hmac = '0.12'
+image = { version = '0.25', default-features = false, features = ['png', 'jpeg', 'webp', 'gif'] }
+percent-encoding = '2'
+rand = '0.9'
+regex = '1'
+reqwest = { version = '0.12', default-features = false, features = ['json', 'rustls-tls', 'multipart', 'stream'] }
+serde = { version = '1', features = ['derive'] }
+serde_json = '1'
+sha2 = '0.10'
+thiserror = '2'
+time = { version = '0.3', features = ['serde', 'parsing', 'formatting', 'macros'] }
+tokio = { version = '1', features = ['rt-multi-thread', 'macros', 'time', 'sync', 'fs'] }
+tokio-util = '0.7'
+url = '2'
+
+[dev-dependencies]
+tokio = { version = '1', features = ['rt-multi-thread', 'macros', 'time', 'sync', 'fs', 'net', 'io-util'] }
