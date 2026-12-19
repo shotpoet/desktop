@@ -143,7 +143,7 @@ impl Render for LibraryPicker {
                     .content_start()
                     .gap(px(4.))
                     .overflow_y_scroll()
-                    .on_scroll_wheel(cx.listener(|this, _: &ScrollEvent, _, cx| {
+                    .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
                         let remaining = this.scroll.max_offset().y + this.scroll.offset().y;
                         if remaining < px(240.) {
                             this.count += PAGE;

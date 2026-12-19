@@ -3,7 +3,6 @@
 
 use std::rc::Rc;
 
-use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState, SelectAll};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;

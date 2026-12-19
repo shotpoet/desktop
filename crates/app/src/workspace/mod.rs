@@ -425,7 +425,7 @@ impl WorkspaceView {
             .min_h_0()
             .overflow_hidden()
             .bg(if fullscreen { p.surface } else { p.background })
-            .on_scroll_wheel(cx.listener(|this, event: &ScrollEvent, window, cx| {
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                 if Fullscreen::get(cx) {
                     return;
                 }
