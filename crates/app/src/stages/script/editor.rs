@@ -1205,7 +1205,7 @@ impl Render for Editor {
 impl Editor {
     /// 把输入法给出的范围设为选区；与现有选区相同时保持原样，避免清掉待用的样式
     fn select_utf16(&mut self, range: &Range<usize>) {
-        let (a, b) = (self.model.from_utf16(range.start), self.model.from_utf16(range.end));
+        let (a, b) = (self.model.pos_at_utf16(range.start), self.model.pos_at_utf16(range.end));
 
         if (a, b) != self.model.ordered() {
             self.model.set_selection(a, b);
@@ -1281,8 +1281,8 @@ impl EntityInputHandler for Editor {
         self.marked = if text.is_empty() { None } else { Some(start..start + length) };
 
         if let Some(selected) = selected {
-            let a = self.model.from_utf16(start + selected.start);
-            let b = self.model.from_utf16(start + selected.end);
+            let a = self.model.pos_at_utf16(start + selected.start);
+            let b = self.model.pos_at_utf16(start + selected.end);
             self.model.set_selection(a, b);
         }
 
@@ -1296,7 +1296,7 @@ impl EntityInputHandler for Editor {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let pos = self.model.from_utf16(range.start);
+        let pos = self.model.pos_at_utf16(range.start);
         let (point, line) = self.caret_point(pos)?;
 
         Some(Bounds { origin: point, size: size(px(1.), line) })

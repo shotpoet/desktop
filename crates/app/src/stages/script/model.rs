@@ -94,8 +94,7 @@ impl Model {
         let (a, b) = self.ordered();
         let mut out = String::new();
 
-        for index in a.block..=b.block {
-            let block = &self.doc.blocks[index];
+        for (index, block) in self.doc.blocks.iter().enumerate().take(b.block + 1).skip(a.block) {
             let from = if index == a.block { a.off } else { 0 };
             let to = if index == b.block { b.off } else { block.len() };
 
@@ -113,8 +112,8 @@ impl Model {
         let (a, b) = self.ordered();
         let mut blocks = Vec::new();
 
-        for index in a.block..=b.block {
-            let mut block = self.doc.blocks[index].clone();
+        for (index, block) in self.doc.blocks.iter().enumerate().take(b.block + 1).skip(a.block) {
+            let mut block = block.clone();
             let from = if index == a.block { a.off } else { 0 };
             let to = if index == b.block { b.off } else { block.len() };
 
@@ -197,10 +196,10 @@ impl Model {
         let structural = (a.block..=b.block).any(|index| self.doc.blocks[index].is_cell());
 
         if structural {
-            for index in a.block..=b.block {
+            for (index, block) in self.doc.blocks.iter_mut().enumerate().take(b.block + 1).skip(a.block) {
                 let from = if index == a.block { a.off } else { 0 };
-                let to = if index == b.block { b.off } else { self.doc.blocks[index].len() };
-                self.doc.blocks[index].text.drain(from..to);
+                let to = if index == b.block { b.off } else { block.len() };
+                block.text.drain(from..to);
             }
 
             // 没有被选到一部分的整行规则线也一并删除
@@ -520,8 +519,7 @@ impl Model {
         let (a, b) = self.ordered();
         let mut any = false;
 
-        for index in a.block..=b.block {
-            let block = &self.doc.blocks[index];
+        for (index, block) in self.doc.blocks.iter().enumerate().take(b.block + 1).skip(a.block) {
             let from = if index == a.block { a.off } else { 0 };
             let to = if index == b.block { b.off } else { block.len() };
 
@@ -547,9 +545,7 @@ impl Model {
         self.checkpoint(Step::Other);
         let (a, b) = self.ordered();
 
-        for index in a.block..=b.block {
-            let block = &mut self.doc.blocks[index];
-
+        for (index, block) in self.doc.blocks.iter_mut().enumerate().take(b.block + 1).skip(a.block) {
             if matches!(block.kind, Kind::Code(_)) {
                 continue;
             }
@@ -926,7 +922,7 @@ impl Model {
         total
     }
 
-    pub fn from_utf16(&self, offset: usize) -> Pos {
+    pub fn pos_at_utf16(&self, offset: usize) -> Pos {
         let mut rest = offset;
 
         for (index, block) in self.doc.blocks.iter().enumerate() {
@@ -1188,6 +1184,6 @@ mod tests {
     fn utf16_round_trip() {
         let m = model("a😀b\n\nc");
         let pos = Pos { block: 0, off: 2 };
-        assert_eq!(m.from_utf16(m.to_utf16(pos)), pos);
+        assert_eq!(m.pos_at_utf16(m.to_utf16(pos)), pos);
     }
 }
