@@ -93,12 +93,14 @@ pub struct CreditSummary {
 impl Client {
     /// 各模型近期从发起到完成的平均耗时（毫秒），没有记录的模型为 0
     pub async fn model_durations(&self, models: &[&str]) -> Result<BTreeMap<String, i64>, Error> {
-        let mut serializer = url::form_urlencoded::Serializer::new(String::new());
-        for model in models {
-            serializer.append_pair("model", model);
-        }
+        let query = {
+            let mut serializer = url::form_urlencoded::Serializer::new(String::new());
+            for model in models {
+                serializer.append_pair("model", model);
+            }
 
-        let query = serializer.finish();
+            serializer.finish()
+        };
         let path = if query.is_empty() { "/api/agent/durations".to_owned() } else { format!("/api/agent/durations?{query}") };
 
         Ok(self.get::<Option<BTreeMap<String, i64>>>(&path).await?.unwrap_or_default())

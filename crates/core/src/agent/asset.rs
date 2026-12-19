@@ -164,3 +164,56 @@ impl Client {
         self.patch(&format!("/api/agent/assets/{asset}/versions/{number}"), &serde_json::json!({ "prompt": prompt })).await
     }
 }
+
+/// 资源库里能作为资产版本的图片：`id` 是产物标识，`url` 是原文件地址，`preview` 是预览图地址
+#[derive(Clone, Debug)]
+pub struct LibraryImage {
+    pub id: String,
+    pub url: String,
+    pub preview: Option<String>,
+    pub name: String,
+    pub created_at: String,
+}
+
+#[derive(Deserialize)]
+struct LibraryGeneration {
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default, rename = "createdAt")]
+    created_at: String,
+    #[serde(default, deserialize_with = "nullable")]
+    outputs: Vec<crate::api::library::Output>,
+}
+
+impl Client {
+    /// 资源库中生成完成的图片与上传的图片，新的在前
+    pub async fn library_images(&self) -> Result<Vec<LibraryImage>, Error> {
+        let generations = self.get::<Option<Vec<LibraryGeneration>>>("/api/generations").await?.unwrap_or_default();
+        let uploads = self.uploads().await?;
+        let mut images = Vec::new();
+
+        for generation in generations.iter().filter(|generation| generation.kind == "image") {
+            for output in &generation.outputs {
+                if let Some(url) = output.file.clone().or_else(|| output.image.clone()) {
+                    let name = if output.title.is_empty() { if generation.title.is_empty() { output.id.clone() } else { generation.title.clone() } } else { output.title.clone() };
+
+                    images.push(LibraryImage { id: output.id.clone(), url, preview: output.image.clone(), name, created_at: generation.created_at.clone() });
+                }
+            }
+        }
+
+        for upload in uploads.iter().filter(|upload| upload.output.kind == crate::api::library::MediaKind::Image) {
+            if let Some(url) = upload.output.file.clone().or_else(|| upload.output.image.clone()) {
+                let name = if upload.output.title.is_empty() { upload.output.id.clone() } else { upload.output.title.clone() };
+
+                images.push(LibraryImage { id: upload.output.id.clone(), url, preview: upload.output.image.clone(), name, created_at: upload.created_at.clone() });
+            }
+        }
+
+        images.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+
+        Ok(images)
+    }
+}

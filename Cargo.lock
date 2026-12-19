@@ -7083,6 +7083,7 @@ dependencies = [
  "futures",
  "gpui-kit",
  "image",
+ "libc",
  "reqwest",
  "rust-embed",
  "serde",
@@ -7095,6 +7096,7 @@ dependencies = [
  "shotpoet-runner",
  "smallvec",
  "sys-locale",
+ "time",
  "tokio",
  "url",
 ]

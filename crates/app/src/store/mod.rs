@@ -16,7 +16,7 @@ pub use export::*;
 
 mod account;
 pub use account::{AccountState, Load, message};
-mod assets;
+pub mod assets;
 mod chat;
 mod editing;
 mod export;
@@ -58,6 +58,7 @@ pub struct AppStore {
     pub error: Option<String>,
     pub start: start::StartState,
     pub acct: AccountState,
+    pub assets: assets::AssetsState,
 }
 
 /// 存储向视图发出的事件
@@ -95,6 +96,7 @@ impl AppStore {
             error: None,
             start: Default::default(),
             acct: AccountState::default(),
+            assets: Default::default(),
         };
 
         this.load_projects(cx);

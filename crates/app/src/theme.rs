@@ -213,7 +213,14 @@ pub trait ThemeExt {
 
 impl ThemeExt for App {
     fn theme(&self) -> Palette {
-        self.try_global::<Theme>().map_or(Palette::LIGHT, |theme| theme.0)
+        let base = self.try_global::<Theme>().map_or(Palette::LIGHT, |theme| theme.0);
+
+        // 界面驱动的 `appearance` 命令只切换组件库的明暗模式，品牌色板随之取对应的一套
+        match (base.dark, gpui_kit::component::Theme::global(self).is_dark()) {
+            (false, true) => Palette::DARK,
+            (true, false) => Palette::LIGHT,
+            _ => base,
+        }
     }
 }
 
