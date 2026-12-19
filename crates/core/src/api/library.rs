@@ -85,6 +85,23 @@ pub struct Upload {
     pub output: Output,
 }
 
+/// 资源库里的一次生成：只取选图用到的字段，`kind` 为 `image` 或 `video`
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct LibraryGeneration {
+    #[serde(default)]
+    pub key: String,
+    #[serde(default)]
+    pub kind: MediaKind,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default, rename = "createdAt")]
+    pub created_at: String,
+    #[serde(default)]
+    pub duration: i64,
+    #[serde(default, deserialize_with = "nullable")]
+    pub outputs: Vec<Output>,
+}
+
 /// 合集：`key` 是接口使用的标识，改名后不变，`slug` 是资源库地址中的短语，随名称更新；
 /// 新建与修改的响应不含 `names`，读取为空列表
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -270,6 +287,11 @@ impl Client {
     }
 
     /// 收藏或取消收藏资产（生成结果或上传文件，按名称）
+    /// 最近的生成记录，新的在前，资源库选图用；`limit` 为条数上限
+    pub async fn library_generations(&self, limit: u32) -> Result<Vec<LibraryGeneration>, Error> {
+        Ok(self.get::<Option<Vec<LibraryGeneration>>>(&format!("/api/generations?limit={limit}")).await?.unwrap_or_default())
+    }
+
     pub async fn set_favorite(&self, name: &str, favorite: bool) -> Result<(), Error> {
         self.put::<_, IgnoredAny>(&asset_path(name, "/favorite"), &Favorite { favorite }).await.map(drop)
     }

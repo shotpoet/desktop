@@ -2,6 +2,7 @@
 
 pub mod composer;
 pub mod dialogs;
+pub mod library_picker;
 pub mod models;
 pub mod nav;
 pub mod project_menu;

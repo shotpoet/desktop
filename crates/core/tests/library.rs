@@ -122,3 +122,22 @@ async fn share_links() {
     assert_eq!(mock.last().json(), json!({ "allowDownload": true }));
     client.revoke_share("up_1").await.unwrap();
 }
+
+#[tokio::test]
+async fn lists_recent_generations_for_the_picker() {
+    let mock = Mock::start(|request| match request.route() {
+        "/api/generations" => Canned::ok(json!([
+            { "key": "g1", "kind": "image", "title": "Night", "createdAt": "2026-12-18T08:00:00Z", "outputs": [{ "id": "o1", "kind": "image", "status": "succeeded", "image": "/api/files/a", "file": "/api/files/a" }] },
+            { "key": "g2", "kind": "video", "title": "", "createdAt": "2026-12-17T08:00:00Z", "duration": 5, "outputs": null }
+        ])),
+        _ => Canned::json(404, json!({})),
+    })
+    .await;
+
+    let generations = mock.client().library_generations(60).await.unwrap();
+
+    assert_eq!(generations.len(), 2);
+    assert_eq!(generations[0].outputs[0].file.as_deref(), Some("/api/files/a"));
+    assert_eq!((generations[1].kind, generations[1].duration, generations[1].outputs.len()), (MediaKind::Video, 5, 0));
+    assert_eq!(mock.last().path, "/api/generations?limit=60");
+}

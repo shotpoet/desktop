@@ -132,6 +132,11 @@ def handle(method, path, query, body, state):
             state['frame_share'] = None
             return 200, {}
 
+    if path == '/api/uploads' and method == 'GET':
+        return 200, [{'title': 'ref', 'kind': 'image', 'createdAt': '2026-12-16T08:00:00Z', 'output': dict(B, id='u1', kind='image')}]
+    if path == '/api/generations' and method == 'GET':
+        return 200, [{'key': 'g1', 'kind': 'image', 'title': '夜景', 'createdAt': '2026-12-18T08:00:00Z', 'outputs': [dict(A, id='o1'), dict(C, id='o2')]}]
+
     if path == '/api/models' and method == 'GET':
         return 200, MODELS
     if path == '/api/agent/styles' and method == 'GET':
