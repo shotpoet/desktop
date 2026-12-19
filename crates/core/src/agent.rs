@@ -1,6 +1,6 @@
 //! 平台 Agent 接口：项目、对话与消息，数据形状与站点 `internal/agent/serialize.go` 一致
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::api::{Client, Error};
@@ -72,10 +72,140 @@ pub struct Page {
     pub has_more: bool,
 }
 
-#[derive(Deserialize)]
-struct Workspace {
+/// 接口里的空列表可能序列化为 `null`
+fn nullable<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(Option::<Vec<T>>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+/// 项目详情：画面规格、模型与剧本版本
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct ProjectDetail {
     #[serde(default)]
-    sessions: Vec<Session>,
+    pub key: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub ratio: String,
+    #[serde(default)]
+    pub resolution: String,
+    #[serde(default, rename = "scriptVersion")]
+    pub script_version: i64,
+    #[serde(default, rename = "scriptConfirmedVersion")]
+    pub script_confirmed_version: i64,
+    #[serde(default)]
+    pub version: i64,
+    #[serde(default, rename = "storyboardStale")]
+    pub storyboard_stale: bool,
+}
+
+/// 剧本：`body` 为 Markdown 正文，`worldview` 为世界观文档的 Markdown 正文
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Script {
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub worldview: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Episode {
+    pub key: String,
+    #[serde(default)]
+    pub number: i64,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub synopsis: String,
+}
+
+/// 镜头的一个版本（图片或视频）：`status` 为 `pending`、`ready`、`failed`、`missing`
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Media {
+    pub key: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub number: i64,
+    #[serde(default)]
+    pub generation: Option<String>,
+    #[serde(default)]
+    pub output: Option<i64>,
+    #[serde(default)]
+    pub adopted: bool,
+    #[serde(default)]
+    pub status: String,
+}
+
+/// 故事板的段落：`status` 为 `planned` 或 `skipped`
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Shot {
+    pub key: String,
+    #[serde(default)]
+    pub episode: String,
+    #[serde(default)]
+    pub number: i64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub seconds: f64,
+    #[serde(default)]
+    pub prompt: String,
+    #[serde(default, deserialize_with = "nullable")]
+    pub assets: Vec<String>,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default, deserialize_with = "nullable")]
+    pub media: Vec<Media>,
+}
+
+/// 资产：`kind` 为 `character`、`scene`、`prop`
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Asset {
+    pub key: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default, deserialize_with = "nullable")]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub style: String,
+    #[serde(default)]
+    pub medium: String,
+    #[serde(default)]
+    pub layout: String,
+    #[serde(default)]
+    pub current: i64,
+}
+
+/// 工作台的内容：只取画布上用到的部分
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Workspace {
+    #[serde(default)]
+    pub project: ProjectDetail,
+    #[serde(default)]
+    pub script: Option<Script>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub episodes: Vec<Episode>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub shots: Vec<Shot>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub assets: Vec<Asset>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub sessions: Vec<Session>,
+    #[serde(default)]
+    pub credits: i64,
+}
+
+#[derive(Deserialize)]
+struct Version {
+    version: i64,
 }
 
 #[derive(Serialize)]
@@ -103,11 +233,16 @@ impl Client {
         self.post("/api/agent/projects", &Body { name }).await
     }
 
-    /// 项目的对话列表，取自工作台
-    pub async fn sessions(&self, project: &str) -> Result<Vec<Session>, Error> {
-        let workspace: Workspace = self.get(&format!("/api/agent/projects/{project}")).await?;
+    /// 读取项目的工作台
+    pub async fn workspace(&self, project: &str) -> Result<Workspace, Error> {
+        self.get(&format!("/api/agent/projects/{project}")).await
+    }
 
-        Ok(workspace.sessions)
+    /// 项目的当前版本号，工作台内容变化时加一，界面据此决定是否重新读取
+    pub async fn project_version(&self, project: &str) -> Result<i64, Error> {
+        let version: Version = self.get(&format!("/api/agent/projects/{project}/version")).await?;
+
+        Ok(version.version)
     }
 
     pub async fn create_session(&self, project: &str, title: &str) -> Result<Session, Error> {

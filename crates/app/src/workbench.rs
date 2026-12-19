@@ -8,12 +8,14 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::Value;
 use shotpoet_core::{
-    agent::{Message, Project, Session},
+    agent::{Message, Project, Session, Workspace as Board},
     api::{Account, Client, Error},
     credentials::Store,
 };
 use shotpoet_local::{Chosen, Saver, TaskLoop, TaskStatus, Waiting, Workspace};
 use shotpoet_runner::runner::Runner;
+
+use crate::canvas::{self, Stage};
 
 /// 最近一页的消息数
 const PAGE: u32 = 50;
@@ -35,6 +37,8 @@ pub struct Workbench {
     projects: Vec<Project>,
     project: Option<String>,
     sessions: Vec<Session>,
+    board: Option<Board>,
+    stage: Stage,
     session: Option<Session>,
     messages: Vec<Message>,
     composer: Entity<TextareaState>,
@@ -59,6 +63,8 @@ impl Workbench {
             projects: Vec::new(),
             project: None,
             sessions: Vec::new(),
+            board: None,
+            stage: Stage::Script,
             session: None,
             messages: Vec::new(),
             composer,
@@ -198,6 +204,7 @@ impl Workbench {
         let epoch = self.epoch;
         self.project = Some(key.to_owned());
         self.sessions.clear();
+        self.board = None;
         self.session = None;
         self.messages.clear();
         cx.notify();
@@ -206,14 +213,16 @@ impl Workbench {
         let project = key.to_owned();
 
         cx.spawn(async move |this, cx| {
-            let result = shotpoet_core::spawn(async move { client.sessions(&project).await }).await;
+            let result = shotpoet_core::spawn(async move { client.workspace(&project).await }).await;
             let _ = this.update(cx, |this, cx| {
                 if this.epoch != epoch {
                     return;
                 }
 
                 match result {
-                    Ok(Ok(sessions)) => {
+                    Ok(Ok(board)) => {
+                        let sessions = board.sessions.clone();
+                        this.board = Some(board);
                         let first = sessions.first().map(|session| session.key.clone());
                         this.sessions = sessions;
                         match first {
@@ -322,10 +331,43 @@ impl Workbench {
                     let epoch = this.epoch;
                     this.fetch(epoch, after, cx);
                 }
+                this.check_board(cx);
             });
             if alive.is_err() {
                 break;
             }
+        })
+        .detach();
+    }
+
+    /// 项目版本变化时重新读取工作台
+    fn check_board(&mut self, cx: &mut Context<Self>) {
+        let (Some(project), Some(board)) = (self.project.clone(), self.board.as_ref()) else { return };
+        let known = board.project.version;
+        let epoch = self.epoch;
+        let client = self.client.clone();
+
+        cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move {
+                let version = client.project_version(&project).await?;
+                if version == known {
+                    return Ok(None);
+                }
+
+                client.workspace(&project).await.map(Some)
+            })
+            .await;
+
+            let _ = this.update(cx, |this, cx| {
+                if this.epoch != epoch {
+                    return;
+                }
+
+                if let Ok(Ok(Some(board))) = result {
+                    this.board = Some(board);
+                    cx.notify();
+                }
+            });
         })
         .detach();
     }
@@ -391,7 +433,7 @@ fn message_view(message: &Message) -> AnyElement {
             let body = TextView::markdown(("message", message.seq as usize), message.text().unwrap_or_default().to_owned());
             let row = div().h_flex().w_full().when(user, |row| row.justify_end());
 
-            row.child(div().max_w(px(640.)).px_3().py_2().rounded(px(10.)).when(user, |bubble| bubble.bg(rgb(0xf1eee7))).child(body)).into_any_element()
+            row.child(div().max_w(relative(0.92)).px_3().py_2().rounded(px(10.)).when(user, |bubble| bubble.bg(rgb(0xf1eee7))).child(body)).into_any_element()
         }
         "thought" => div().text_sm().opacity(0.55).child(message.text().unwrap_or_default().to_owned()).into_any_element(),
         "operation" | "event" => div().w_full().flex().justify_center().text_xs().opacity(0.6).child(message.text().unwrap_or_default().to_owned()).into_any_element(),
@@ -564,6 +606,7 @@ impl Render for Workbench {
                         .track_scroll(&self.scroll)
                         .v_flex()
                         .flex_1()
+                        .min_w_0()
                         .gap_3()
                         .p_4()
                         .overflow_y_scroll()
@@ -589,6 +632,37 @@ impl Render for Workbench {
             div().flex_1().flex().items_center().justify_center().opacity(0.6).child(if self.project.is_some() { "新建或选择一个对话" } else { "选择或新建一个项目" })
         };
 
-        div().h_flex().size_full().child(sidebar).child(main)
+        let tabs = div().h_flex().gap_1().children(Stage::ALL.into_iter().map(|stage| {
+            let active = self.stage == stage;
+
+            div()
+                .id(SharedString::from(format!("stage-{}", stage.label())))
+                .px_3()
+                .py_1()
+                .rounded(px(8.))
+                .cursor_pointer()
+                .when(active, |tab| tab.bg(rgb(0xe8e4da)))
+                .child(stage.label())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.stage = stage;
+                    cx.notify();
+                }))
+        }));
+
+        let canvas = div()
+            .v_flex()
+            .flex_1()
+            .h_full()
+            .min_w_0()
+            .bg(rgb(0xf1eee7))
+            .child(div().h_flex().justify_center().py_3().child(tabs))
+            .child(div().flex_1().min_h_0().flex().justify_center().px_6().pb_6().child(canvas::stage_card(self.stage, self.board.as_ref())));
+
+        div()
+            .h_flex()
+            .size_full()
+            .child(sidebar)
+            .child(main.w(px(420.)).flex_none().flex_basis(px(420.)))
+            .child(if self.project.is_some() { canvas.into_any_element() } else { div().into_any_element() })
     }
 }
