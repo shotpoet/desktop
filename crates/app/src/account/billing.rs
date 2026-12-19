@@ -5,7 +5,7 @@ use gpui_kit::*;
 use super::parts::*;
 use crate::i18n::t;
 use crate::store::{AppStore, Load};
-use crate::theme::ThemeExt;
+use crate::theme::{ThemeExt, Typography};
 
 pub struct BillingPanel {
     store: Entity<AppStore>,
@@ -75,9 +75,9 @@ impl Render for BillingPanel {
                     table = table.child(table_row(
                         &cols,
                         vec![
-                            div().child(format_datetime(order.paid_at.as_deref().unwrap_or(&order.created_at))).into_any_element(),
+                            div().tabular().child(format_datetime(order.paid_at.as_deref().unwrap_or(&order.created_at))).into_any_element(),
                             div().truncate().child(t(&format!("account.billing.types.{kind}"))).into_any_element(),
-                            div().child(format!("{}.{:02} USD", group(order.price / 100), order.price.abs() % 100)).into_any_element(),
+                            div().tabular().child(format!("{} USD", crate::ui::number::decimal(order.price as f64 / 100., 2))).into_any_element(),
                             status_pill(t(&format!("account.billing.status.{}", if order.status == "paid" { "paid" } else { "refunded" })), p).into_any_element(),
                             invoice,
                         ],

@@ -14,6 +14,7 @@ use crate::store::{AppStore, Load};
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::menu::{Entry, Item, MenuEvent, MenuView};
 use crate::ui::popup::{Align, BoundsCell, CellMap, Place, Side, popup};
+use crate::ui::model_icon::model_icon;
 use crate::ui::{button, dialog, field, switch, toast};
 
 #[derive(Clone, PartialEq)]
@@ -168,6 +169,8 @@ impl ChannelsPanel {
                     let (me, id) = (me.clone(), entry.id.clone());
                     let name = store.read(cx).model(&entry.id).map_or_else(|| entry.id.clone(), |model| model.name.clone());
 
+                    let (image, model) = (store.read(cx).images.clone(), store.read(cx).model(&entry.id).cloned());
+
                     Entry::Item(Item::new(name, move |_, cx| {
                         let _ = me.update(cx, |this, cx| {
                             if let Some(form) = &mut this.form {
@@ -175,7 +178,7 @@ impl ChannelsPanel {
                             }
                             cx.notify();
                         });
-                    }).checked(entry.id == form.model))
+                    }).leading(move |p| model_icon(model.as_ref(), &image, p)).checked(entry.id == form.model))
                 })
                 .collect();
 
@@ -295,7 +298,7 @@ impl ChannelsPanel {
                     ))
                     .child(labeled(
                         t("account.channels.model"),
-                        div().relative().child(self.model_cell.track()).child(select_trigger("select-model", if entry.is_some() { model_name(&form.model) } else { t("account.channels.noModels") }, models.is_empty(), p).on_click(move |_, _, cx| {
+                        div().relative().child(self.model_cell.track()).child(select_trigger("select-model", if entry.is_some() { model_name(&form.model) } else { t("account.channels.noModels") }, models.is_empty(), p).when(entry.is_some(), |trigger| trigger.child(div().absolute().left(px(16.)).top(px(8.)).child(model_icon(self.store.read(cx).model(&form.model), &self.store.read(cx).images, p))).pl(px(42.))).on_click(move |_, _, cx| {
                             let _ = b.update(cx, |this, cx| this.open_select(Open::Model, cx));
                         })),
                         p,
@@ -394,7 +397,7 @@ impl Render for ChannelsPanel {
                         &cols,
                         vec![
                             div().w_full().pr(px(16.)).h_flex().gap(px(8.)).child(div().truncate().flex_shrink_0().max_w(px(160.)).child(channel.name.clone())).child(div().truncate().text_color(p.tertiary).child(provider_name(&channel.provider, &providers))).into_any_element(),
-                            div().truncate().pr(px(16.)).child(model).into_any_element(),
+                            div().w_full().min_w_0().pr(px(16.)).h_flex().items_center().gap(px(6.)).child(model_icon(self.store.read(cx).model(&channel.model), &self.store.read(cx).images, p)).child(div().min_w_0().truncate().child(model)).into_any_element(),
                             div().truncate().pr(px(16.)).text_color(if state == KeyState::Saved { p.secondary } else { p.warning }).child(t(&format!("account.channels.keys.{}", key_label(state)))).into_any_element(),
                             div().child(switch::switch(SharedString::from(format!("channel-on-{}", channel.key)), enabled, cx, move |next, _, cx| store.update(cx, |store, cx| store.toggle_channel(toggle_channel.clone(), next, cx)))).into_any_element(),
                             div()
@@ -449,7 +452,7 @@ impl Render for ChannelsPanel {
                             let _ = dismiss.update(cx, |this, cx| this.close(cx));
                         }))
                         .children(menu.map(|view| {
-                            popup(window, target, Place::new(Side::Below, Align::Start, 4.), view, move |_, cx| {
+                            popup(window, target, Place::new(Side::Below, Align::Start, 4.).menu(), view, move |_, cx| {
                                 let _ = back.update(cx, |this, cx| {
                                     this.menu = None;
                                     this.open = Some(Open::Form);

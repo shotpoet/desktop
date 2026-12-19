@@ -17,6 +17,8 @@ pub type Action = Rc<dyn Fn(&mut Window, &mut App)>;
 #[derive(Clone)]
 pub struct Item {
     pub icon: Option<&'static str>,
+    /// 图标位置的自定义内容，如模型的厂商图标
+    pub leading: Option<Rc<dyn Fn(Palette) -> AnyElement>>,
     pub label: SharedString,
     pub trail: Option<SharedString>,
     pub checked: Option<bool>,
@@ -27,11 +29,16 @@ pub struct Item {
 
 impl Item {
     pub fn new(label: impl Into<SharedString>, on_click: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        Self { icon: None, label: label.into(), trail: None, checked: None, close: true, disabled: false, on_click: Some(Rc::new(on_click)) }
+        Self { icon: None, leading: None, label: label.into(), trail: None, checked: None, close: true, disabled: false, on_click: Some(Rc::new(on_click)) }
     }
 
     pub fn icon(mut self, name: &'static str) -> Self {
         self.icon = Some(name);
+        self
+    }
+
+    pub fn leading(mut self, build: impl Fn(Palette) -> AnyElement + 'static) -> Self {
+        self.leading = Some(Rc::new(build));
         self
     }
 
@@ -142,8 +149,13 @@ impl Render for MenuView {
         };
         let open_index = self.open.as_ref().map(|(index, _, _)| *index);
         let mut children: Vec<AnyElement> = Vec::new();
+        // 菜单项之间相隔 1px，首项与分隔线后的项不留间距
+        let mut spaced = false;
 
         for (index, entry) in self.entries.iter().enumerate() {
+            let gap = spaced;
+            spaced = !matches!(entry, Entry::Separator);
+
             match entry {
                 Entry::Separator => children.push(separator(p).into_any_element()),
                 Entry::Custom(build) => children.push(build(window, cx, dismiss.clone())),
@@ -153,6 +165,7 @@ impl Render for MenuView {
 
                     children.push(
                         row(("menu-item", index), p, item.checked == Some(true))
+                            .when(gap, |row| row.mt(px(1.)))
                             .when(item.disabled, |row| row.cursor_default().text_color(p.disabled))
                             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                                 if *hovered && this.open.is_some() {
@@ -161,6 +174,7 @@ impl Render for MenuView {
                                 }
                             }))
                             .when_some(item.icon, |row, name| row.child(icon(name, 20, if item.disabled { p.disabled } else { p.primary })))
+                            .children(item.leading.as_ref().map(|build| build(p)))
                             .child(div().flex_1().min_w_0().truncate().child(item.label.clone()))
                             .when_some(item.trail.clone(), |row, text| row.child(div().t_caption().text_color(p.secondary).child(text)))
                             .when(item.checked == Some(true), |row| row.child(icon("check", 16, p.accent)))
@@ -183,6 +197,7 @@ impl Render for MenuView {
 
                     children.push(
                         row(("menu-sub", index), p, open_index == Some(index))
+                            .when(gap, |row| row.mt(px(1.)))
                             .relative()
                             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                                 if *hovered {
@@ -220,5 +235,5 @@ pub fn show(window: &Window, view: &Entity<MenuView>, target: Bounds<Pixels>, pl
     popup(window, target, place, view.clone(), on_dismiss)
 }
 
-pub const BELOW_START: Place = Place::new(Side::Below, Align::Start, 4.);
-pub const BELOW_END: Place = Place::new(Side::Below, Align::End, 4.);
+pub const BELOW_START: Place = Place::new(Side::Below, Align::Start, 4.).menu();
+pub const BELOW_END: Place = Place::new(Side::Below, Align::End, 4.).menu();

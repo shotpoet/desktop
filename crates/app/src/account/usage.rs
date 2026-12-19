@@ -371,7 +371,7 @@ impl Render for UsagePanel {
                     .items_center()
                     .justify_between()
                     .gap(px(16.))
-                    .child(div().h_flex().items_center().gap(px(8.)).text_size(px(28.)).line_height(px(36.)).font_weight(FontWeight::MEDIUM).child(icon("credit-solid", 16, p.primary)).child(group(credits)))
+                    .child(div().h_flex().items_center().gap(px(8.)).text_size(px(28.)).line_height(px(36.)).font_weight(FontWeight::MEDIUM).tabular().child(icon("credit-solid", 16, p.primary)).child(group(credits)))
                     .child(
                         div()
                             .h_flex()
@@ -390,6 +390,7 @@ impl Render for UsagePanel {
             let summary = div()
                 .mt(px(16.))
                 .t_body()
+                .tabular()
                 .text_color(p.secondary)
                 .when(lots.frozen > 0, |block| block.child(div().mb(px(16.)).t_caption().child(t_with("account.usage.onHold", &[("available", group(lots.available)), ("frozen", group(lots.frozen))]))))
                 .child(div().h_flex().flex_wrap().gap_x(px(16.)).gap_y(px(8.)).t_caption().text_color(p.secondary).children([("account.usage.general", lots.general), ("account.usage.free", lots.restricted)].map(|(label, value)| {
@@ -452,7 +453,7 @@ impl Render for UsagePanel {
             &cols,
             vec![
                 div().child(t("account.usage.detail")).into_any_element(),
-                div().relative().child(self.kind_cell.track()).child(filter_trigger("kind-filter", kind_label, self.open == Some(Open::Kind), p).on_click(cx.listener(|this, _, _, cx| this.open_kind_menu(cx)))).into_any_element(),
+                div().child(filter_trigger("kind-filter", kind_label, self.open == Some(Open::Kind), &self.kind_cell, p).on_click(cx.listener(|this, _, _, cx| this.open_kind_menu(cx)))).into_any_element(),
                 div().child(t("common.date")).into_any_element(),
                 div().child(t("account.usage.change")).into_any_element(),
             ],
@@ -475,8 +476,9 @@ impl Render for UsagePanel {
                         vec![
                             div().w_full().pr(px(16.)).child(div().truncate().child(log_detail(&item.kind, &item.title, item.transcription))).children((!model.is_empty()).then(|| div().truncate().text_color(p.tertiary).child(model))).into_any_element(),
                             div().truncate().pr(px(16.)).child(if known { t(&format!("account.usage.kinds.{}", item.kind)) } else { String::new() }).into_any_element(),
-                            div().child(format_datetime(&item.created_at)).into_any_element(),
+                            div().tabular().child(format_datetime(&item.created_at)).into_any_element(),
                             div()
+                                .tabular()
                                 .child(div().text_color(if positive { p.accent } else { p.primary }).child(if positive { format!("+{}", group(item.amount)) } else { group(item.amount) }))
                                 .children((item.kind == "charge" && item.refunded > 0).then(|| div().whitespace_nowrap().text_color(p.tertiary).child(t_with("account.usage.net", &[("amount", group(item.amount + item.refunded))]))))
                                 .into_any_element(),
@@ -508,7 +510,7 @@ impl Render for UsagePanel {
         // 弹层：筛选菜单、兑换与免费积分的适用模型
         let overlay = match self.open {
             Some(Open::Kind) | Some(Open::Period) => self.menu.as_ref().map(|(view, _)| {
-                let (target, place) = if self.open == Some(Open::Kind) { (self.kind_cell.get(), Place::new(Side::Below, Align::Start, 4.)) } else { (self.period_cell.get(), Place::new(Side::Below, Align::End, 4.)) };
+                let (target, place) = if self.open == Some(Open::Kind) { (self.kind_cell.get(), Place::new(Side::Below, Align::Start, 4.).menu()) } else { (self.period_cell.get(), Place::new(Side::Below, Align::End, 4.).menu()) };
                 let me = weak.clone();
 
                 popup(window, target, place, view.clone(), move |_, cx| {
@@ -603,7 +605,7 @@ impl UsagePanel {
                     vec![
                         div().truncate().pr(px(16.)).child(t("account.usage.lots.other")).into_any_element(),
                         div().truncate().pr(px(16.)).child(t("account.usage.lots.allModels")).into_any_element(),
-                        div().truncate().pr(px(16.)).child(group(amount)).into_any_element(),
+                        div().truncate().pr(px(16.)).tabular().child(group(amount)).into_any_element(),
                         div().text_color(p.tertiary).child("—").into_any_element(),
                         div().truncate().child(never.clone()).into_any_element(),
                     ],
@@ -618,9 +620,9 @@ impl UsagePanel {
                         vec![
                             div().h_flex().items_center().gap(px(8.)).pr(px(16.)).child(div().truncate().child(source)).children(lot.frozen.then(|| status_pill(t("account.usage.lots.frozen"), p))).into_any_element(),
                             div().w_full().pr(px(16.)).child(scope).into_any_element(),
-                            div().truncate().pr(px(16.)).child(format!("{} / {}", group(lot.credits), group(lot.granted))).into_any_element(),
-                            div().truncate().child(format_date(&lot.created_at)).into_any_element(),
-                            div().truncate().child(lot.expires_at.as_deref().map_or_else(|| never.clone(), format_date)).into_any_element(),
+                            div().truncate().pr(px(16.)).tabular().child(format!("{} / {}", group(lot.credits), group(lot.granted))).into_any_element(),
+                            div().truncate().tabular().child(format_date(&lot.created_at)).into_any_element(),
+                            div().truncate().tabular().child(lot.expires_at.as_deref().map_or_else(|| never.clone(), format_date)).into_any_element(),
                         ],
                         p,
                     )
@@ -683,11 +685,9 @@ impl UsagePanel {
         let cell = self.scope_cells.get(&index.to_string());
 
         div()
-            .relative()
             .flex()
             .min_w_0()
-            .child(cell.track())
-            .child(filter_trigger(("scope", index), summary, open, p).text_color(p.primary).on_click(cx.listener(move |this, _, _, cx| {
+            .child(filter_trigger(("scope", index), summary, open, &cell, p).text_color(p.primary).on_click(cx.listener(move |this, _, _, cx| {
                 this.menu = None;
                 this.open = if this.open == Some(Open::Scope(index)) { None } else { Some(Open::Scope(index)) };
                 cx.notify();

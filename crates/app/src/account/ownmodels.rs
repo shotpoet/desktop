@@ -404,7 +404,7 @@ impl OwnModelsSection {
             let on = form.modes.clone();
             let options = defaults.modes.iter().map(|mode| ((*mode).to_owned(), t(&format!("account.ownModels.modeNames.{mode}")), on.iter().any(|item| item == mode))).collect();
 
-            body = body.child(div().mt(px(12.)).child(div().t_caption().text_color(p.secondary).child(t("account.ownModels.modes"))).child(chips("mode-chip", options, callback(cx, |this: &mut Self, value: String, _, cx| {
+            body = body.child(div().mt(px(12.)).child(field_label(t("account.ownModels.modes"), p)).child(chips("mode-chip", options, callback(cx, |this: &mut Self, value: String, _, cx| {
                 if let Some(form) = &mut this.form {
                     Self::toggle_chip(&mut form.modes, value);
                 }
@@ -428,13 +428,13 @@ impl OwnModelsSection {
         });
 
         body = body
-            .child(div().mt(px(12.)).child(div().t_caption().text_color(p.secondary).child(t("account.ownModels.ratios"))).child(chips("ratio-chip", ratios, callback(cx, |this: &mut Self, value: String, _, cx| {
+            .child(div().mt(px(12.)).child(field_label(t("account.ownModels.ratios"), p)).child(chips("ratio-chip", ratios, callback(cx, |this: &mut Self, value: String, _, cx| {
                 if let Some(form) = &mut this.form {
                     Self::toggle_chip(&mut form.ratios, value);
                 }
                 cx.notify();
             }), p)))
-            .child(div().mt(px(12.)).child(div().t_caption().text_color(p.secondary).child(t("account.ownModels.resolutions"))).child(chips("resolution-chip", resolutions, callback(cx, |this: &mut Self, value: String, _, cx| {
+            .child(div().mt(px(12.)).child(field_label(t("account.ownModels.resolutions"), p)).child(chips("resolution-chip", resolutions, callback(cx, |this: &mut Self, value: String, _, cx| {
                 if let Some(form) = &mut this.form {
                     Self::toggle_chip(&mut form.resolutions, value);
                 }
@@ -454,7 +454,7 @@ impl OwnModelsSection {
             }).into_any_element(),
         ];
 
-        Some(div().id("own-form").max_h(px(f32::from(window.viewport_size().height) - 48.)).overflow_y_scroll().rounded(px(20.)).child(form_card(p, 416., title, body.into_any_element(), &self.error, buttons)).into_any_element())
+        Some(div().id("own-form").max_h(px(f32::from(window.viewport_size().height) - 32.)).overflow_y_scroll().rounded(px(20.)).child(form_card(p, 416., title, body.into_any_element(), &self.error, buttons)).into_any_element())
     }
 }
 
@@ -546,7 +546,7 @@ impl Render for OwnModelsSection {
                             let _ = dismiss.update(cx, |this, cx| this.close(cx));
                         }))
                         .children(menu.map(|view| {
-                            popup(window, target, Place::new(Side::Below, Align::Start, 4.), view, move |_, cx| {
+                            popup(window, target, Place::new(Side::Below, Align::Start, 4.).menu(), view, move |_, cx| {
                                 let _ = back.update(cx, |this, cx| {
                                     this.menu = None;
                                     this.open = Some(Open::Form);

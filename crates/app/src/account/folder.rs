@@ -62,7 +62,7 @@ impl Render for FolderPanel {
             })
             .child(
                 div().mt(px(24.)).v_flex().gap(px(8.)).t_caption().text_color(p.tertiary).children(["account.folder.saving", "account.folder.reading", "account.folder.local"].map(|key| {
-                    div().h_flex().items_start().gap(px(8.)).child(div().w(px(12.)).flex_none().child("•")).child(div().flex_1().child(t(key)))
+                    div().h_flex().items_start().gap(px(8.)).child(div().w(px(12.)).flex_none().child("•")).child(div().flex_1().min_w_0().child(t(key)))
                 })),
             )
     }

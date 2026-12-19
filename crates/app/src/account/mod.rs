@@ -169,7 +169,6 @@ impl Footer {
 
                 div()
                     .mt(px(1.))
-                    .mb(px(1.))
                     .v_flex()
                     .gap(px(8.))
                     .p(px(8.))
@@ -185,7 +184,7 @@ impl Footer {
                             .cursor_pointer()
                             .t_caption_strong()
                             .child(div().flex_1().child(t("nav.credit")))
-                            .child(div().mr(px(2.)).t_caption().text_color(p.secondary).child(credits))
+                            .child(div().mr(px(2.)).t_caption().tabular().text_color(p.secondary).child(credits))
                             .child(icon("chevron-right", 16, p.tertiary))
                             .on_click(move |_, window, cx| {
                                 usage(window, cx);
@@ -343,7 +342,7 @@ impl Render for Footer {
         let menu = self.menu.as_ref().map(|(view, _)| {
             let me = cx.entity().downgrade();
 
-            popup(window, self.account_cell.get(), Place::new(Side::Right, Align::End, 8.), view.clone(), move |_, cx| {
+            popup(window, self.account_cell.get(), Place::new(Side::Right, Align::End, 8.).menu(), view.clone(), move |_, cx| {
                 let _ = me.update(cx, |footer, cx| footer.close_menu(cx));
             })
         });
@@ -414,6 +413,7 @@ impl Render for Footer {
                             .px(px(8.))
                             .rounded_full()
                             .t_caption_strong()
+                            .tabular()
                             .text_color(p.secondary)
                             .cursor_pointer()
                             .hover(|item| item.bg(p.alpha1))

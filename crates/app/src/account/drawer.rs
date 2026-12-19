@@ -27,7 +27,7 @@ pub fn view(store: &Entity<AppStore>, p: Palette, cx: &App) -> impl IntoElement 
             rows.push((t("agent.credits.regenerations"), count("agent.credits.times", summary.regenerations.count, summary.regenerations.credits)));
             if summary.local.count > 0 {
                 let key = if summary.local.partial { "agent.credits.localCostPartial" } else { "agent.credits.localCost" };
-                rows.push((t("agent.credits.local"), t_with(key, &[("count", summary.local.count.to_string()), ("cost", format!("${:.2}", summary.local.cost))])));
+                rows.push((t("agent.credits.local"), t_with(key, &[("count", summary.local.count.to_string()), ("cost", crate::ui::number::usd(summary.local.cost))])));
             }
 
             div()

@@ -123,6 +123,9 @@ fn shadow(x: f32, y: f32, blur: f32, spread: f32, color: u32) -> BoxShadow {
     BoxShadow { color: rgba(color).into(), offset: point(px(x), px(y)), blur_radius: px(blur), spread_radius: px(spread), inset: false }
 }
 
+/// 界面字体：同旧客户端的 `--font-sans` 首选项，没有时回退到系统字体
+pub const FONT: &str = "SF Pro Text";
+
 /// 全局主题：深浅色跟随系统
 #[derive(Clone, Copy)]
 pub struct Theme(pub Palette);
@@ -261,6 +264,11 @@ pub trait Typography: Styled + Sized {
 
     fn t_tag(self) -> Self {
         self.text_size(px(11.)).line_height(px(12.)).font_weight(FontWeight::NORMAL)
+    }
+
+    /// 等宽数字：`tabular-nums`
+    fn tabular(self) -> Self {
+        self.font_features(FontFeatures(std::sync::Arc::new(vec![("tnum".to_owned(), 1)])))
     }
 
     fn t_label(self) -> Self {

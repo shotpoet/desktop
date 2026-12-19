@@ -10,6 +10,7 @@ use gpui_kit::*;
 use crate::i18n::t;
 use crate::theme::{Palette, Typography};
 use crate::ui::icon;
+use crate::ui::popup::BoundsCell;
 
 pub type Callback<A> = Rc<dyn Fn(A, &mut Window, &mut App)>;
 
@@ -165,19 +166,9 @@ pub fn pagination(page: u32, total: i64, page_size: i64, on_change: Callback<u32
     )
 }
 
-/// 千分位写法，如 12,345
+/// 千分位写法，按当前界面语言
 pub fn group(value: i64) -> String {
-    let digits = value.abs().to_string();
-    let mut out = String::new();
-
-    for (index, ch) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-
-    if value < 0 { format!("-{out}") } else { out }
+    crate::ui::number::integer(value)
 }
 
 fn local(iso: &str) -> Option<DateTime<Local>> {
@@ -223,7 +214,7 @@ pub fn save_file(cx: &mut App, name: &str, bytes: Vec<u8>) {
 }
 
 /// 表头里带下拉箭头的筛选按钮：高 24、圆角 8、悬停与展开时有底色
-pub fn filter_trigger(id: impl Into<ElementId>, label: impl Into<SharedString>, open: bool, p: Palette) -> Stateful<Div> {
+pub fn filter_trigger(id: impl Into<ElementId>, label: impl Into<SharedString>, open: bool, cell: &BoundsCell, p: Palette) -> Stateful<Div> {
     div()
         .id(id)
         .relative()
@@ -239,19 +230,21 @@ pub fn filter_trigger(id: impl Into<ElementId>, label: impl Into<SharedString>, 
         .cursor_pointer()
         .when(open, |trigger| trigger.bg(p.surface_hover))
         .hover(|trigger| trigger.bg(p.surface_hover))
+        .child(cell.track())
         .child(div().min_w_0().truncate().child(label.into()))
         .child(icon("chevron-down", 16, p.secondary))
 }
 
 /// 表单里的一项：说明文字在上，内容在下
 pub fn labeled(label: impl Into<SharedString>, child: impl IntoElement, p: Palette) -> Div {
-    div().mt(px(12.)).child(div().t_caption().text_color(p.secondary).child(label.into())).child(div().mt(px(4.)).child(child))
+    div().mt(px(12.)).child(field_label(label, p)).child(div().mt(px(4.)).child(child))
 }
 
 /// 下拉选择框的触发按钮：高 36 的胶囊，右侧为下拉箭头
 pub fn select_trigger(id: impl Into<ElementId>, text: impl Into<SharedString>, disabled: bool, p: Palette) -> Stateful<Div> {
     div()
         .id(id)
+        .relative()
         .w_full()
         .h(px(36.))
         .px(px(16.))
@@ -277,7 +270,7 @@ pub fn chips(id: &'static str, options: Vec<(String, String, bool)>, on_toggle: 
         div()
             .id((id, index))
             .h(px(28.))
-            .px(px(12.))
+            .px(px(if on { 12. } else { 11. }))
             .flex()
             .items_center()
             .rounded_full()
@@ -293,4 +286,34 @@ pub fn chips(id: &'static str, options: Vec<(String, String, bool)>, on_toggle: 
 /// 表头的各列文字：键为空的列不显示文字
 pub fn header_labels(keys: &[&str]) -> Vec<AnyElement> {
     keys.iter().map(|key| div().child(if key.is_empty() { String::new() } else { t(key) }).into_any_element()).collect()
+}
+
+/// 行内排版：文字按英文词与单个字符拆开自动换行，末尾接一个行内元素（如链接）
+pub fn inline_flow(text: &str, tail: AnyElement) -> Div {
+    let mut tokens: Vec<String> = Vec::new();
+    let mut word = String::new();
+
+    for ch in text.chars() {
+        if ch.is_ascii() && ch != ' ' {
+            word.push(ch);
+        } else if ch == ' ' {
+            word.push(ch);
+            tokens.push(std::mem::take(&mut word));
+        } else {
+            if !word.is_empty() {
+                tokens.push(std::mem::take(&mut word));
+            }
+            tokens.push(ch.to_string());
+        }
+    }
+    if !word.is_empty() {
+        tokens.push(word);
+    }
+
+    div().w_full().h_flex().flex_wrap().children(tokens.into_iter().map(|token| div().flex_none().child(token))).child(div().flex_none().child(" ")).child(tail)
+}
+
+/// 表单项的说明文字：行高 20，文字居中
+pub fn field_label(label: impl Into<SharedString>, p: Palette) -> Div {
+    div().h(px(20.)).flex().items_center().t_caption().text_color(p.secondary).child(label.into())
 }

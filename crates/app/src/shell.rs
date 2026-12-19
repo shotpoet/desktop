@@ -272,6 +272,7 @@ impl Render for Shell {
             .size_full()
             .bg(p.background)
             .text_color(p.primary)
+            .font_family(crate::theme::FONT)
             .child(self.sidebar(p, cx))
             .child(div().relative().flex_1().min_w_0().h_full().child(match self.page {
                 Page::Projects => self.projects_page(p, cx).into_any_element(),

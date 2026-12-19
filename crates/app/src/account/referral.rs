@@ -133,7 +133,7 @@ impl Render for ReferralPanel {
         let link = format!("{}/invite/{}", site.as_str().trim_end_matches('/'), data.code);
         let rules = if data.enabled {
             [
-                t_with("account.referral.rules.payment", &[("count", data.delay_days.to_string()), ("amount", format!("US${}.{:02}", group(data.minimum_payment / 100), data.minimum_payment % 100)), ("credits", group(data.reward))]),
+                t_with("account.referral.rules.payment", &[("count", data.delay_days.to_string()), ("amount", format!("US${}", crate::ui::number::decimal(data.minimum_payment as f64 / 100., 2))), ("credits", group(data.reward))]),
                 t("account.referral.rules.models"),
                 if data.valid_days > 0 { t_with("account.referral.rules.expiry", &[("count", data.valid_days.to_string())]) } else { String::new() },
                 t_with("account.referral.rules.limit", &[("count", data.monthly_limit.to_string())]),
@@ -192,12 +192,12 @@ impl Render for ReferralPanel {
                     &cols,
                     vec![
                         div().truncate().pr(px(16.)).child(invitee.email.clone()).into_any_element(),
-                        div().child(format_datetime(&invitee.joined_at)).into_any_element(),
+                        div().tabular().child(format_datetime(&invitee.joined_at)).into_any_element(),
                         div()
                             .child(div().flex().child(status_pill(t(&format!("account.referral.status.{status}")), p)))
                             .children((invitee.status == "pending").then(|| invitee.due_at.as_deref().map(|due| div().mt(px(4.)).text_color(p.tertiary).child(format_date(due)))).flatten())
                             .into_any_element(),
-                        div().child(if invitee.reward > 0 && invitee.status != "revoked" { format!("+{}", group(invitee.reward)) } else { "-".to_owned() }).into_any_element(),
+                        div().tabular().child(if invitee.reward > 0 && invitee.status != "revoked" { format!("+{}", group(invitee.reward)) } else { "-".to_owned() }).into_any_element(),
                     ],
                     p,
                 ));
