@@ -215,7 +215,7 @@ impl StartPage {
                         }
                     }
                 }))
-                .child(Input::new(&state).appearance(false).bordered(false).aria_label(t("agent.projects.name")))
+                .child(div().mx(px(-10.)).h(px(20.)).flex().items_center().child(div().h(px(32.)).flex_none().w_full().child(Input::new(&state).appearance(false).bordered(false).aria_label(t("agent.projects.name")))))
                 .into_any_element(),
             None => div()
                 .id(SharedString::from(format!("rename-{}", project.key)))

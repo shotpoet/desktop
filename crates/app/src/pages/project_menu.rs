@@ -172,7 +172,7 @@ impl Render for ProjectMenu {
                         cx.notify();
                     }
                 }))
-                .child(Input::new(state).appearance(false).bordered(false).aria_label(t("agent.projects.name")))
+                .child(div().mx(px(-10.)).flex_1().child(Input::new(state).appearance(false).bordered(false).aria_label(t("agent.projects.name"))))
                 .into_any_element(),
             None => div()
                 .relative()
