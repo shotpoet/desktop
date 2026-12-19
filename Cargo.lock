@@ -7054,6 +7054,7 @@ dependencies = [
  "shotpoet-local",
  "shotpoet-runner",
  "sys-locale",
+ "url",
 ]
 
 [[package]]

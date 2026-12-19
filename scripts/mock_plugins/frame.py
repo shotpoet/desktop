@@ -67,6 +67,10 @@ def projects(state):
 def handle(method, path, query, body, state):
     items = projects(state)
 
+    if path == '/api/_frame/fail':
+        state['frame_fail'] = bool((query.get('on') or ['0'])[0] == '1')
+        return 200, {}
+
     if path == '/api/agent/projects':
         if method == 'GET':
             if state.get('frame_fail'):
