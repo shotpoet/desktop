@@ -302,4 +302,12 @@ pub struct Export {
     pub resolution: Option<String>,
     #[serde(default)]
     pub fps: Option<f64>,
+    /// 成片在资源库里的文件名
+    #[serde(default)]
+    pub upload: Option<String>,
+    /// 成片的下载文件名
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default, rename = "createdAt")]
+    pub created_at: String,
 }

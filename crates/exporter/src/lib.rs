@@ -9,7 +9,7 @@ pub mod graph;
 mod options;
 mod run;
 mod source;
-mod text;
+pub mod text;
 mod tools;
 
 pub use error::ExportError;

@@ -98,7 +98,9 @@ class H(BaseHTTPRequestHandler):
         if u.path in ('/api/features','/api/enhancement','/api/store','/api/analytics'): return self.js(200, {})
         self.js(404, {})
     def do_POST(self):
-        n = int(self.headers.get('Content-Length',0)); body = json.loads(self.rfile.read(n) or b'{}')
+        n = int(self.headers.get('Content-Length',0)); raw = self.rfile.read(n)
+        try: body = json.loads(raw or b'{}')
+        except Exception: body = {'_raw': raw}  # 非 JSON（multipart 等）原样交给插件
         if self.path == '/api/desktop/session':
             d = base64.urlsafe_b64encode(hashlib.sha256(body['verifier'].encode()).digest()).rstrip(b'=').decode()
             if body['code'] == 'good-code' and d == auth['challenge']:

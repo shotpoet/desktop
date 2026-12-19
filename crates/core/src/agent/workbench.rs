@@ -222,6 +222,12 @@ pub struct Output {
     pub image: Option<String>,
     #[serde(default)]
     pub file: Option<String>,
+    /// 视频产物的原文件
+    #[serde(default)]
+    pub video: Option<String>,
+    /// 原文件的大小（字节），未知时为 0
+    #[serde(default, rename = "storageBytes")]
+    pub storage_bytes: i64,
     #[serde(default)]
     pub width: i64,
     #[serde(default)]
