@@ -760,31 +760,6 @@ impl AppStore {
         self.reload_board(cx);
     }
 
-    /// 重新读取工作台（导出后云端多了版本与资源库文件）
-    pub fn reload_board(&mut self, cx: &mut Context<Self>) {
-        let Some(project) = self.project.clone() else { return };
-        let epoch = self.epoch;
-        let client = self.client.clone();
-
-        cx.spawn(async move |this, cx| {
-            let result = shotpoet_core::spawn(async move { client.workspace(&project).await }).await;
-
-            let _ = this.update(cx, |this, cx| {
-                if this.epoch != epoch {
-                    return;
-                }
-
-                if let Ok(Ok(board)) = result {
-                    this.board = Some(board);
-                    this.rebuild_sources();
-                    this.prefetch(cx);
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-
     /// 停止导出
     pub fn cancel_export(&mut self, cx: &mut Context<Self>) {
         if let Some(job) = self.export.job.as_ref().filter(|job| job.busy()) {

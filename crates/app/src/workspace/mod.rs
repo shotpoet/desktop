@@ -111,7 +111,7 @@ impl WorkspaceView {
             )
         });
 
-        let script = cx.new(|cx| ScriptStage::new(store.clone(), cx));
+        let script = cx.new(|cx| ScriptStage::new(store.clone(), window, cx));
         let assets = cx.new(|cx| AssetsStage::new(store.clone(), cx));
         let storyboard = cx.new(|cx| StoryboardStage::new(store.clone(), cx));
         let editing = cx.new(|cx| EditingStage::new(store.clone(), cx));

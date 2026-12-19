@@ -20,7 +20,7 @@ pub mod assets;
 mod chat;
 mod editing;
 mod export;
-mod script;
+pub mod script;
 pub mod start;
 mod storyboard;
 

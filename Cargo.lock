@@ -7084,6 +7084,7 @@ dependencies = [
  "gpui-kit",
  "image",
  "libc",
+ "markdown",
  "reqwest",
  "rust-embed",
  "serde",
