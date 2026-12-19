@@ -52,11 +52,6 @@ impl Frame {
 
         Some(sum as f64 / count.max(1) as f64)
     }
-
-    /// 同一块像素数据（按引用比较）
-    pub(crate) fn same_data(&self, other: &Frame) -> bool {
-        Arc::ptr_eq(&self.data, &other.data)
-    }
 }
 
 /// 解码时的输出尺寸；画面按显示方向（已应用旋转元数据）计算，保持宽高比时不放大（`Height` 与 `Exact` 除外）
