@@ -32,6 +32,9 @@ jobs:
   check:
     name: Run Clippy and tests (${{ matrix.name }})
     runs-on: ${{ matrix.runner }}
+    env:
+      # 播放时钟测试独占运行，避免与其他测试同时转码
+      RUST_TEST_THREADS: '1'
     timeout-minutes: 90
     strategy:
       fail-fast: false

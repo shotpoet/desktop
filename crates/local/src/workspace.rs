@@ -1162,10 +1162,11 @@ mod tests {
         assert_eq!(workspace.index(&root).await.unwrap().assets["a"], "p/images/a.png");
 
         // 内容一直在变的锁不会被接管，等满时限后报错
+        std::fs::write(&lock, "busy-0").unwrap();
         let holder = tokio::spawn({
             let lock = lock.clone();
             async move {
-                for round in 0..40 {
+                for round in 1..40 {
                     let _ = std::fs::write(&lock, format!("busy-{round}"));
                     tokio::time::sleep(Duration::from_millis(25)).await;
                 }
