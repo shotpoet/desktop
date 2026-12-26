@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ inputs.build_only && github.ref || 'publish' }}
+  group: release-${{ inputs.build_only && github.sha || 'publish' }}
   cancel-in-progress: false
 
 env:
