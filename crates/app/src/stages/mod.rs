@@ -1,13 +1,30 @@
 //! 画布的阶段：剧本、资产、故事板、剪辑，每个阶段是一个独立的视图；阶段卡片的外框与共用部件在本文件
 
+use chrono::{DateTime, Datelike, Local};
 use gpui_kit::*;
 
+use crate::i18n::{Language, language};
 use crate::images::{Images, Thumb};
 
 pub mod assets;
 pub mod editing;
 pub mod script;
 pub mod storyboard;
+
+/// 剧本与资产版本的本地时间，月日与时分按界面语言排列
+fn version_time(iso: &str) -> Option<String> {
+    let local = DateTime::parse_from_rfc3339(iso).ok()?.with_timezone(&Local);
+
+    Some(match language() {
+        Language::ZhCn | Language::ZhTw | Language::Ja => local.format("%-m月%-d日 %H:%M").to_string(),
+        Language::En => local.format("%b %-d, %I:%M %p").to_string(),
+        Language::Es => {
+            const MONTHS: [&str; 12] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"];
+
+            format!("{} {}, {}", local.day(), MONTHS[local.month0() as usize], local.format("%H:%M"))
+        }
+    })
+}
 
 /// 画布的阶段
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

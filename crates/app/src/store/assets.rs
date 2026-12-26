@@ -237,15 +237,6 @@ pub fn parse_millis(value: &str) -> Option<i64> {
     Some((parsed.unix_timestamp_nanos() / 1_000_000) as i64)
 }
 
-/// 本地时区的月、日、时、分
-pub fn local_clock(millis: i64) -> Option<(i32, i32, i32, i32)> {
-    let seconds = (millis / 1000) as libc::time_t;
-    let mut parts: libc::tm = unsafe { std::mem::zeroed() };
-    let done = unsafe { libc::localtime_r(&seconds, &mut parts) };
-
-    (!done.is_null()).then_some((parts.tm_mon + 1, parts.tm_mday, parts.tm_hour, parts.tm_min))
-}
-
 /// 没有平均耗时记录时的估算
 const FALLBACK_MS: f64 = 60_000.0;
 

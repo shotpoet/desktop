@@ -18,7 +18,6 @@ directories = '6'
 url = '2'
 serde = { version = '1', features = ['derive'] }
 markdown = '1'
-libc = '0.2'
 rust-embed = '8'
 sys-locale = '0.3'
 anyhow = '1'

@@ -16,7 +16,6 @@ use crate::store::{AppStore, script::failure_text};
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
 
-mod date;
 mod doc;
 mod editor;
 mod export;
@@ -760,7 +759,7 @@ impl ScriptStage {
                 for item in versions {
                     let number = item.number;
                     let author = t(&format!("agent.script.author.{}", item.author));
-                    let time = date::short(&item.created_at);
+                    let time = super::version_time(&item.created_at).unwrap_or_else(|| item.created_at.clone());
                     let line = t_with("agent.script.versionLine", &[("number", number.to_string()), ("author", author), ("time", time)]);
 
                     list = list.child(

@@ -6,35 +6,11 @@ use shotpoet_core::agent::{Asset, Version};
 use super::cover::ring_spinner;
 use super::kit::{menu_item, popup};
 use super::{AssetsStage, OpenRequest};
-use crate::i18n::{Language, language, t_with};
+use crate::i18n::t_with;
 use crate::images::Thumb;
-use crate::store::{
-    AppStore,
-    assets::{local_clock, parse_millis},
-};
+use crate::store::{AppStore, assets::parse_millis};
 use crate::theme::{Palette, Typography};
 use crate::ui::icon;
-
-/// 月日与时分，按界面语言排版
-pub fn format_date(value: &str) -> String {
-    let Some((month, day, hour, minute)) = parse_millis(value).and_then(local_clock) else { return String::new() };
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    const MESES: [&str; 12] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"];
-    fn name<'a>(names: &[&'a str; 12], month: i32) -> &'a str {
-        names[(month as usize - 1).min(11)]
-    }
-
-    match language() {
-        Language::ZhCn | Language::ZhTw | Language::Ja => format!("{month}月{day}日 {hour:02}:{minute:02}"),
-        Language::Es => format!("{day} {}, {hour:02}:{minute:02}", name(&MESES, month)),
-        Language::En => format!(
-            "{} {day}, {:02}:{minute:02} {}",
-            name(&MONTHS, month),
-            if hour % 12 == 0 { 12 } else { hour % 12 },
-            if hour < 12 { "AM" } else { "PM" }
-        ),
-    }
-}
 
 /// 版本的小缩略图：生成中与失败时为图标
 pub fn version_thumb(store: &AppStore, p: Palette, version: &Version, size: f32, rounded: f32) -> Div {
@@ -98,7 +74,13 @@ impl AssetsStage {
                             .truncate()
                             .child(t_with("agent.assets.historyLine", &[("name", asset.name.clone()), ("number", number.to_string())])),
                     )
-                    .child(div().flex_none().t_caption().text_color(p.tertiary).child(format_date(&version.created_at)))
+                    .child(
+                        div()
+                            .flex_none()
+                            .t_caption()
+                            .text_color(p.tertiary)
+                            .child(crate::stages::version_time(&version.created_at).unwrap_or_default()),
+                    )
                     .on_click(move |_, window, cx| {
                         this.update(cx, |this, cx| {
                             this.history = false;

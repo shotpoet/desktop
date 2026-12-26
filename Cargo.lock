@@ -7109,7 +7109,6 @@ dependencies = [
  "gpui-kit",
  "image",
  "interprocess",
- "libc",
  "markdown",
  "rand 0.9.5",
  "regex",
