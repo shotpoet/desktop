@@ -11,7 +11,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -72,7 +72,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config clang libclang-dev xz-utils fonts-dejavu-core fonts-noto-cjk \
-            dbus gnome-keyring libasound2-dev libdbus-1-dev libfontconfig-dev libfreetype-dev libssl-dev libvulkan-dev \
+            dbus gnome-keyring pulseaudio pulseaudio-utils libasound2-plugins libasound2-dev \
+            libdbus-1-dev libfontconfig-dev libfreetype-dev libssl-dev libvulkan-dev \
             libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libxcb-xkb-dev
       - name: Install FFmpeg (macOS)
         if: runner.os == 'macOS'
@@ -131,13 +132,18 @@ jobs:
 
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Run tests with a temporary keyring (Linux)
+      - name: Run tests with a temporary keyring and audio output (Linux)
         if: runner.os == 'Linux'
         shell: dbus-run-session -- bash -eo pipefail {0}
         run: |
           XDG_RUNTIME_DIR="$(mktemp -d)"
           export XDG_RUNTIME_DIR
           openssl rand -hex 32 | gnome-keyring-daemon --unlock --components=secrets
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=shotpoet rate=48000 channels=2
+          pactl set-default-sink shotpoet
+          export ALSA_CONFIG_PATH="$XDG_RUNTIME_DIR/asound.conf"
+          printf 'pcm.!default { type pulse }\n' > "$ALSA_CONFIG_PATH"
           cargo test --workspace --locked
       - name: Run tests
         if: runner.os != 'Linux'

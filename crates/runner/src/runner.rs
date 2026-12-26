@@ -1197,10 +1197,13 @@ mod tests {
 
         assert_eq!(download(&address, 1 << 20).await.unwrap(), png(4, 4));
         assert_eq!(download(&address, 10).await.unwrap_err().to_string(), "reference file is too large");
-        assert_eq!(
-            download("file:///definitely/missing/file.png", 10).await.unwrap_err().to_string(),
-            "open file.png: no such file or directory"
-        );
+
+        let missing = directory.join("missing.png");
+        let address = url::Url::from_file_path(&missing).unwrap();
+        let error = fs::File::open(&missing).unwrap_err();
+
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+        assert_eq!(download(address.as_str(), 10).await.unwrap_err().to_string(), format!("open missing.png: {}", os_message(&error)));
     }
 
     #[tokio::test]
