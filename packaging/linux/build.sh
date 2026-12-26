@@ -3,7 +3,7 @@
 # 用法：packaging/linux/build.sh [--arch x64|arm64]（默认取本机架构，需要在对应架构的机器上构建）；产物在 packaging/dist/linux-<架构>/。
 # 安装目录布局（deb 装在 /opt/ShotPoet，AppImage 内为 usr/）：bin/{shotpoet,ffmpeg,ffprobe}、lib/*.so*，可执行文件的 rpath 为 $ORIGIN/../lib。
 # 环境变量：SKIP_BUILD=1 复用已有的 release 构建；FFMPEG_DIR 指定 ffmpeg 目录（默认 packaging/ffmpeg/out/linux-<架构>，不存在时调用 fetch.sh 准备）；
-#           APPIMAGETOOL 指定 appimagetool 的路径（默认从 GitHub 下载到 packaging/dist/cache）。
+#           `APPIMAGETOOL` 指定 `appimagetool` 的路径（默认从 GitHub 下载到 `packaging/dist/cache`）
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -34,7 +34,7 @@ if [[ ! -x "$ffmpeg_dir/bin/ffmpeg" ]]; then
 fi
 
 if [[ -z "${SKIP_BUILD:-}" ]]; then
-  (cd "$root" && PKG_CONFIG_PATH="$ffmpeg_dir/lib/pkgconfig" RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-rpath,\$ORIGIN/../lib" cargo build --release --locked -p shotpoet)
+  (cd "$root" && PKG_CONFIG_PATH="$ffmpeg_dir/lib/pkgconfig" RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,--disable-new-dtags,-rpath,\$ORIGIN/../lib" cargo build --release --locked -p shotpoet)
 fi
 
 rm -rf "$dist"

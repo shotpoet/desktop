@@ -98,13 +98,13 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then
             base="ffmpeg-$BTBN_BUILD-win64-gpl-$BTBN_SERIES"
             archive="$base.zip"
-            sha256=b626f16e52fa370bd65dea03f2dd1e92bd25dc576d284416a7cdad56f2a11522
+            sha256=9eed0a1d7afe36f2ecb44c03104a545c62ef87cc017f7d862ea18bffe0204a14
             tar="${SYSTEMROOT:-C:/Windows}/System32/tar.exe"
             exe=.exe
           else
             base="ffmpeg-$BTBN_BUILD-linux64-gpl-$BTBN_SERIES"
             archive="$base.tar.xz"
-            sha256=9932eca5825b9d43d00e653fe17f249c3aa6730ff8e0c3dfb17273de10f7e66b
+            sha256=1baa4ab43583a6c9882e7c7e61ed3bf16f8f09254c9a4265d616c30fe1fdf173
             tar=tar
             exe=''
           fi

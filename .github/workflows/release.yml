@@ -1,6 +1,5 @@
-name: Release
+name: Release desktop client
 
-# 推送 `v*` 标签时发布到 `shotpoet/desktop-releases`；手动运行可选择只打包，不创建发布也不上传
 on:
   push:
     tags:
@@ -8,60 +7,83 @@ on:
   workflow_dispatch:
     inputs:
       build_only:
-        description: 'Package all platforms without creating a release or uploading files'
+        description: '仅打包并校验附件，不创建或公开 Release'
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.build_only && github.ref || 'publish' }}
   cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: '0'
+  GH_REPO: shotpoet/desktop-releases
 
 jobs:
-  # 先建好草稿并核对标签与版本号，打包任务完成后再统一上传、公开
   prepare:
-    name: Create draft release
-    if: ${{ !inputs.build_only }}
+    name: Prepare release
+    if: ${{ !github.event.deleted }}
     runs-on: ubuntu-24.04
     outputs:
-      tag: ${{ steps.draft.outputs.tag }}
+      tag: ${{ steps.version.outputs.tag }}
     steps:
-      - name: Checkout code
+      - name: Check out code
         uses: actions/checkout@v7.0.1
-      - name: Create draft release
-        id: draft
+        with:
+          persist-credentials: false
+      - name: Check version and release notes
+        id: version
         env:
-          REF: ${{ github.ref }}
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
-          GH_REPO: shotpoet/desktop-releases
+          BUILD_ONLY: ${{ inputs.build_only }}
         run: |
-          version=$(sed -n "/^\[workspace.package\]/,/^\[/{s/^version *= *.\(.*\).$/\1/p;}" Cargo.toml)
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
           tag="v$version"
-          if [[ "$REF" == refs/tags/* && "$REF" != "refs/tags/$tag" ]]; then
-            echo "标签 ${REF#refs/tags/} 与 Cargo.toml 的版本 $tag 不一致" >&2
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::安装包版本号需要使用三段数字，当前值为 $version"
             exit 1
           fi
-          # 同一版本的草稿重新生成，已发布的版本不覆盖
-          if draft=$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null); then
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "$tag" ]]; then
+            echo "::error::标签 $GITHUB_REF_NAME 与 Cargo.toml 中的版本 $tag 不一致"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          notes="packaging/notes/$tag.md"
+          if [[ -f "$notes" ]] && grep -Eq '^- [^[:space:]]' "$notes"; then
+            echo "## $tag" >> "$GITHUB_STEP_SUMMARY"
+            cat "$notes" >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "$BUILD_ONLY" != true ]]; then
+            echo "::error::请在 $notes 中按功能列出本版更新内容"
+            exit 1
+          fi
+
+      - name: Create or update draft release
+        if: ${{ !inputs.build_only }}
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::error::请配置对 $GH_REPO 有内容写入权限的 RELEASES_TOKEN"
+            exit 1
+          fi
+          notes="packaging/notes/$TAG.md"
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
             if [[ "$draft" != true ]]; then
-              echo "$tag 已经发布" >&2
+              echo "::error::$TAG 已经发布"
               exit 1
             fi
-            gh release delete "$tag" --yes
+            gh release edit "$TAG" --notes-file "$notes"
+          else
+            gh release create "$TAG" --target master --title "$TAG" --notes-file "$notes" --draft
           fi
-          gh release create "$tag" --target master --title "$tag" --notes '' --draft
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build ${{ matrix.name }}
     needs: prepare
-    if: ${{ !cancelled() && (inputs.build_only || needs.prepare.result == 'success') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     strategy:
@@ -83,7 +105,6 @@ jobs:
             platform: windows
             arch: x64
             ffmpeg: windows-x64
-          # 用较旧的系统构建，生成的包能在更多发行版上运行
           - name: Linux x64
             runner: ubuntu-22.04
             platform: linux
@@ -94,23 +115,16 @@ jobs:
             platform: linux
             arch: arm64
             ffmpeg: linux-arm64
-    env:
-      CODESIGN_IDENTITY: ${{ secrets.CODESIGN_IDENTITY }}
-      APPLE_ID: ${{ secrets.APPLE_ID }}
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-      APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
-      APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
-      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-      WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
-      WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
     steps:
-      - name: Checkout code
+      - name: Check out code
         uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - name: Install Rust toolchain
         shell: bash
         run: rustup show
-      - name: Cache cargo
-        uses: actions/cache@v4
+      - name: Cache Cargo dependencies
+        uses: actions/cache@v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
@@ -120,8 +134,8 @@ jobs:
           key: cargo-${{ matrix.ffmpeg }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             cargo-${{ matrix.ffmpeg }}-
-      - name: Cache ffmpeg
-        uses: actions/cache@v4
+      - name: Cache FFmpeg
+        uses: actions/cache@v6.1.0
         with:
           path: packaging/ffmpeg/out
           key: ffmpeg-${{ matrix.ffmpeg }}-${{ hashFiles('packaging/ffmpeg/versions.env', 'packaging/ffmpeg/*.sh') }}
@@ -145,8 +159,12 @@ jobs:
           "LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Import the signing certificate (macOS)
-        if: matrix.platform == 'macos' && env.APPLE_CERTIFICATE_P12_BASE64 != ''
+        if: matrix.platform == 'macos'
+        env:
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
         run: |
+          [[ -n "$APPLE_CERTIFICATE_P12_BASE64" ]] || exit 0
           keychain="$RUNNER_TEMP/signing.keychain-db"
           password="$(uuidgen)"
           echo "$APPLE_CERTIFICATE_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
@@ -158,12 +176,17 @@ jobs:
           security list-keychains -d user -s "$keychain" login.keychain-db
           rm "$RUNNER_TEMP/certificate.p12"
 
-      - name: Prepare ffmpeg
+      - name: Prepare FFmpeg
         shell: bash
         run: packaging/ffmpeg/fetch.sh ${{ matrix.ffmpeg }}
 
       - name: Package (macOS)
         if: matrix.platform == 'macos'
+        env:
+          CODESIGN_IDENTITY: ${{ secrets.CODESIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: packaging/macos/build.sh --arch ${{ matrix.arch }}
       - name: Package (Linux)
         if: matrix.platform == 'linux'
@@ -171,10 +194,13 @@ jobs:
       - name: Package (Windows)
         if: matrix.platform == 'windows'
         shell: pwsh
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: packaging/windows/build.ps1
 
       - name: Upload packages
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: packages-${{ matrix.ffmpeg }}
           path: |
@@ -184,44 +210,78 @@ jobs:
             packaging/dist/${{ matrix.platform }}-${{ matrix.arch }}/*.AppImage
             packaging/dist/${{ matrix.platform }}-${{ matrix.arch }}/*.deb
           if-no-files-found: error
+          compression-level: 0
           retention-days: 14
 
-  # 五个包都构建成功后才上传并公开，客户端不会读到缺平台的版本
   publish:
-    name: Publish release
+    name: Verify packages and publish release
     needs: [prepare, build]
-    if: startsWith(github.ref, 'refs/tags/') && !inputs.build_only
     runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
     steps:
       - name: Download packages
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8.0.2
         with:
           pattern: packages-*
           path: packages
           merge-multiple: true
-      - name: Write checksums and update metadata
-        env:
-          TAG: ${{ needs.prepare.outputs.tag }}
+      - name: Verify packages and write update metadata
+        working-directory: packages
+        shell: python3 {0}
         run: |
-          cd packages
-          sha256sum -- * > SHA256SUMS.txt
-          # latest.json：版本与各安装包的大小、SHA-256，供不经 GitHub 接口的场景读取
-          jq -Rn --arg tag "$TAG" '
-            [inputs | capture("^(?<sha256>[0-9a-f]{64})  (?<name>.+)$")] as $files
-            | {version: ($tag | ltrimstr("v")), tag: $tag, files: $files}' SHA256SUMS.txt > latest.json
-          # 补上大小
-          jq --argjson sizes "$(for f in $(ls | grep -v -e SHA256SUMS.txt -e latest.json); do printf '{"%s":%s}\n' "$f" "$(stat -c %s "$f")"; done | jq -s add)" \
-            '.files |= map(. + {size: $sizes[.name]})' latest.json > latest.tmp && mv latest.tmp latest.json
-          ls -la
-      - name: Upload to the release
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+
+          tag = os.environ['TAG']
+          version = tag.removeprefix('v')
+          expected = {f'ShotPoet-Setup-{version}.exe'}
+          for suffix, arch in [('', 'amd64'), ('-arm64', 'arm64')]:
+              base = f'ShotPoet-{version}{suffix}'
+              expected.update([f'{base}.dmg', f'{base}-mac.zip', f'{base}.AppImage', f'shotpoet_{version}_{arch}.deb'])
+
+          names = {p.name for p in Path('.').iterdir()}
+          if names != expected:
+              raise SystemExit(f'安装包缺失或名称不符，差异为 {sorted(expected ^ names)}')
+
+          files = []
+          for name in sorted(names):
+              path = Path(name)
+              if not path.is_file() or not path.stat().st_size:
+                  raise SystemExit(f'安装包为空或无效，文件名为 {name}')
+              with path.open('rb') as fp:
+                  digest = hashlib.file_digest(fp, 'sha256').hexdigest()
+              files.append({'name': name, 'size': path.stat().st_size, 'sha256': digest})
+
+          Path('SHA256SUMS.txt').write_text(''.join(f"{f['sha256']}  {f['name']}\n" for f in files))
+          Path('latest.json').write_text(json.dumps({'version': version, 'tag': tag, 'files': files}, indent=2) + '\n')
+
+      - name: Save update metadata
+        if: inputs.build_only
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: update-metadata
+          path: |
+            packages/SHA256SUMS.txt
+            packages/latest.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload and verify release assets
+        if: ${{ !inputs.build_only }}
+        working-directory: packages
         env:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
-          GH_REPO: shotpoet/desktop-releases
-          TAG: ${{ needs.prepare.outputs.tag }}
-        run: gh release upload "$TAG" packages/* --clobber
+        run: |
+          [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == true ]]
+          gh release upload "$TAG" ./* --clobber
+          sha256sum -- * | LC_ALL=C sort > "$RUNNER_TEMP/expected"
+          gh release view "$TAG" --json assets --jq '.assets[] | "\(.digest | ltrimstr("sha256:"))  \(.name)"' \
+            | LC_ALL=C sort > "$RUNNER_TEMP/uploaded"
+          diff -u "$RUNNER_TEMP/expected" "$RUNNER_TEMP/uploaded"
       - name: Publish release
+        if: ${{ !inputs.build_only }}
         env:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
-          GH_REPO: shotpoet/desktop-releases
-          TAG: ${{ needs.prepare.outputs.tag }}
         run: gh release edit "$TAG" --draft=false --latest

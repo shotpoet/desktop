@@ -14,7 +14,7 @@
 
 ## 打包与发布
 
-- 版本号只在根 `Cargo.toml` 的 `workspace.package.version`；发版时改版本、提交，再打标签 `v<版本>` 推送，`release.yml` 构建并发布。应用标识 `ai.shotpoet.desktop`，协议 `shotpoet://`。
+- 版本号只在根 `Cargo.toml` 的 `workspace.package.version`。发版时更新版本与 `Cargo.lock`，在 `packaging/notes/v<版本>.md` 按功能分组，用中文列表写明用户可见的变化、修复和安装注意事项。提交后推送 `v<版本>` 标签，`release.yml` 把该文件写入 GitHub Release 正文。应用标识 `ai.shotpoet.desktop`，协议 `shotpoet://`。
 - 发行包由 `packaging/` 下的脚本生成，产物在 `packaging/dist/<平台>-<架构>/`，文件名与 `core::update::Asset::classify` 的识别规则一致：
   - macOS：`packaging/macos/build.sh [--arch arm64|x64]` 生成 `ShotPoet.app`、`ShotPoet-<版本>[-arm64].dmg`、`ShotPoet-<版本>[-arm64]-mac.zip`。`CODESIGN_IDENTITY` 未设置或为 `-` 时 ad-hoc 签名（不启用 hardened runtime，不公证）；设置真实身份后启用 hardened runtime，并在提供 `NOTARY_PROFILE` 或 `APPLE_ID`、`APPLE_TEAM_ID`、`APPLE_APP_PASSWORD` 时公证并装订。`scripts/dev-bundle.sh` 只用于开发的最小包。
   - Windows：`packaging/windows/build.ps1` 生成 `ShotPoet-Setup-<版本>.exe`（NSIS，仅 x64，按用户安装到 `%LOCALAPPDATA%\Programs\ShotPoet`，安装时写 `HKCU\Software\Classes\shotpoet` 协议项）。选 NSIS 而不是 WiX：更新流程需要自定义静默参数（`/S /UPDATE /PID=<进程号>`，等应用退出后覆盖安装并重启），NSIS 一个脚本即可做到并产出 `.exe`；WiX 产出 `.msi`，更新检查与旧客户端的 `.exe` 命名都要改。设置 `WINDOWS_CERT_PFX_BASE64` 与 `WINDOWS_CERT_PASSWORD` 时用 `signtool` 签名。
@@ -24,6 +24,6 @@
 - 单实例与链接转交在 `crates/app/src/platform/single_instance.rs`：第一个实例持有锁文件并监听本地套接字，后启动的实例把命令行转交后退出，套接字与锁按数据目录区分。调试构建默认不启用，设 `SHOTPOET_SINGLE_INSTANCE=1` 开启。macOS 的链接走 `open-url`。
 - 更新的非界面部分在 `crates/core/src/update_install.rs`：`plan` 选安装包与方式，`Downloader::download` 带进度、取消与断点续传并校验大小与 SHA-256，`install` 启动脱离当前进程的安装步骤，调用后界面应立即退出应用；macOS 只用 `open_release_page` 打开发布页。发布工作流同时上传 `SHA256SUMS.txt`。
 - 格式：根目录 `rustfmt.toml`（edition 2024、`max_width = 140`、`use_small_heuristics = "Max"`），提交前 `cargo fmt --all`。
-- 工作流：`ci.yml` 在推送 `master` 与 PR 时运行 clippy 与测试（三平台）和格式检查；`release.yml` 在推送 `v*` 标签或手动运行时，先在 `shotpoet/desktop-releases` 建草稿，再用五个矩阵任务（macOS arm64 与 x64、Windows x64、Linux x64 与 arm64）构建，全部成功后上传安装包、`SHA256SUMS.txt`、`latest.json` 并公开。手动运行勾选 `build_only` 只打包。runner 标签用 GitHub 托管的，需要改成自托管时改 `runs-on`。
+- 工作流：`ci.yml` 在推送 `master` 与 PR 时运行 clippy 与测试（三平台）和格式检查；`release.yml` 在推送 `v*` 标签或手动运行时，先在 `shotpoet/desktop-releases` 建草稿，再用五个矩阵任务（macOS arm64 与 x64、Windows x64、Linux x64 与 arm64）构建，全部成功后上传 9 个安装包、`SHA256SUMS.txt` 与 `latest.json`，核对附件名称和 SHA-256 后公开。手动运行默认勾选 `build_only`，只打包并校验，取消勾选后正式发布。runner 标签用 GitHub 托管的，需要改成自托管时改 `runs-on`。
 - 仓库机密（Settings → Secrets）：`RELEASES_TOKEN`（对 `shotpoet/desktop-releases` 有 contents 写权限的令牌，必需）；macOS 签名与公证（可选，缺省时 ad-hoc）：`CODESIGN_IDENTITY`、`APPLE_CERTIFICATE_P12_BASE64`、`APPLE_CERTIFICATE_PASSWORD`、`APPLE_ID`、`APPLE_TEAM_ID`、`APPLE_APP_PASSWORD`；Windows 签名（可选）：`WINDOWS_CERT_PFX_BASE64`、`WINDOWS_CERT_PASSWORD`。
 - 手动步骤：申请 Developer ID 证书与 Windows 代码签名证书并写入机密；发版后检查草稿已公开且 `releases/latest` 指向新版本；Windows 与 Linux 的安装包、静默更新需要在对应系统上装一次验证。

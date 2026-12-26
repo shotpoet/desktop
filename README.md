@@ -51,3 +51,11 @@ cargo test --workspace --locked
 ```
 
 安装包由 [macOS](packaging/macos/build.sh)、[Windows](packaging/windows/build.ps1) 和 [Linux](packaging/linux/build.sh) 各自的脚本生成。构建参数与产物路径见[发布工作流](.github/workflows/release.yml)。
+
+## 发布桌面客户端
+
+1. 在 `Cargo.toml` 的 `workspace.package.version` 设置版本号，运行 `cargo check -p shotpoet` 更新 `Cargo.lock`。
+2. 参照 [v0.7.0 的更新日志](packaging/notes/v0.7.0.md)，在 `packaging/notes/v<版本>.md` 按功能分组，用 `- ` 列出用户能看到的变化、问题修复和安装注意事项。文件内容会显示在 GitHub Release 正文中。
+3. 提交并推送后，给该提交打上 `v<版本>` 标签并推送标签。[发布工作流](https://github.com/shotpoet/desktop-native/actions/workflows/release.yml) 在 [desktop-releases](https://github.com/shotpoet/desktop-releases/releases) 创建草稿或复用同版本草稿，校验 9 个安装包和 2 份清单后公开。已发布的版本不会被覆盖。
+
+手动运行默认勾选 `build_only`，安装包和校验清单保留在 Actions 中 14 天。取消勾选会发布所选提交对应的版本。正式发布需要仓库机密 `RELEASES_TOKEN`，令牌对 `shotpoet/desktop-releases` 需要 `Contents` 读写权限。
