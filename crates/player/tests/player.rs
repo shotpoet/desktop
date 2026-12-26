@@ -61,15 +61,22 @@ fn play_one_second(audio: bool) {
 
     player.on_state(move |state| log.lock().unwrap().push(state.clone()));
 
+    player.play();
+
+    // 音频时钟推进后再开始统计一秒内的播放进度和帧数
+    if audio {
+        assert!(wait_for(Duration::from_secs(3), || player.position() >= 0.2), "音频时钟未启动，统计为 {:?}", player.stats());
+    }
+
+    let start = player.position();
     let frames = count_frames(&player);
 
-    player.play();
     thread::sleep(Duration::from_secs(1));
 
-    let position = player.position();
+    let progress = player.position() - start;
     let received = frames.load(Ordering::Relaxed);
 
-    assert!((0.8..=1.3).contains(&position), "播放 1 秒后位置 {position}");
+    assert!((0.8..=1.3).contains(&progress), "播放 1 秒后前进了 {progress} 秒");
     assert!(received >= 22, "播放 1 秒收到 {received} 帧，统计为 {:?}", player.stats());
     assert_eq!(player.uses_audio_clock(), audio, "时钟来源");
 
@@ -84,7 +91,7 @@ fn play_one_second(audio: bool) {
 
     let stats = player.stats();
 
-    assert!(stats.frames_shown >= 22 && stats.played_seconds > 0.8, "{stats:?}");
+    assert!(stats.frames_shown >= 22 && stats.played_seconds - start > 0.8, "{stats:?}");
 }
 
 #[test]
