@@ -20,7 +20,7 @@ pub(in crate::canvas) fn matches_role(source: &Value, role: &str, result: &Value
     }
 }
 
-fn source_text(node: &Value) -> Option<String> {
+pub(in crate::canvas) fn source_text(node: &Value) -> Option<String> {
     if node["kind"] == "text" {
         return node["text"].as_str().map(str::to_owned);
     }

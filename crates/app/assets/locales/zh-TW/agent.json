@@ -520,6 +520,7 @@
     "exportCodec": "目前的瀏覽器無法編碼 {resolution} 影片，請選擇更低的解析度",
     "exportTooLong": "以 {resolution} 匯出會超過 95 MB，請選擇更低的解析度或縮短時長",
     "exported": "已匯出 {name}",
+    "exportUploadFailed": "{name} 已匯出，上傳失敗。可從磁碟資源庫或下載目錄手動新增至畫布。",
     "exportedManual": "已匯出 {name}，成片檔案需要手動處理：{path}",
     "showTrack": "顯示軌道",
     "hideTrack": "隱藏軌道",

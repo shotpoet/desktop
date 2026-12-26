@@ -298,7 +298,7 @@ impl Timeline {
 }
 
 /// 一个剪辑方案：`episode` 为所属集，合集方案为空；`revision` 是方案的版本，每次保存时间线或改名加一
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Edit {
     pub key: String,
     #[serde(default)]

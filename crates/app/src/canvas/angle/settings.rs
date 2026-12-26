@@ -26,9 +26,14 @@ fn normalize(draft: &mut Value, models: &[Model]) {
     params::normalize(draft, &json!([{"role":"ref"}]), models);
 }
 
-pub(super) fn reference_draft(node: &Value, models: &[Model]) -> Value {
+pub(super) fn reference_draft(node: &Value, models: &[Model], previous: &Value) -> Value {
     let generation = &node["generation"];
-    let mut draft = json!({"kind":"image","model":generation["model"],"ratio":"16:9","resolution":"","quality":"","outputs":1,"prompt":[]});
+    let model = [&generation["model"], &previous["model"]]
+        .into_iter()
+        .find_map(|id| models.iter().find(|m| m.id == *id))
+        .or_else(|| models.first());
+    let mut draft = json!({"kind":"image","model":model.map(|m|&m.id),"ratio":"16:9",
+        "resolution":previous["resolution"],"quality":previous["quality"],"outputs":1,"prompt":[]});
     normalize(&mut draft, models);
     if let Some(model) = models.iter().find(|m| m.id == draft["model"]) {
         let caps = model.capabilities_of(Some(InputMode::Image));

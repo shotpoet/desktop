@@ -170,5 +170,32 @@
     "reset": "Reset"
   },
   "memberCapShort": "Monthly limit reached",
-  "promptCount": "{length} / {max} characters"
+  "promptCount": "{length} / {max} characters",
+  "script": {
+    "editShots": "Edit shots",
+    "saveFailed": "Couldn't save the script",
+    "title": "Title",
+    "style": "Style",
+    "columns": {
+      "source": "Source",
+      "name": "Name",
+      "prompt": "Description",
+      "action": "Action",
+      "size": "Shot size",
+      "camera": "Camera",
+      "light": "Light",
+      "image": "First frame",
+      "video": "Motion",
+      "dialogue": "Dialogue"
+    },
+    "addShot": "Add shot",
+    "addCharacter": "Add character",
+    "addScene": "Add scene",
+    "moveUp": "Move up",
+    "moveDown": "Move down",
+    "insertBelow": "Insert below",
+    "noScene": "No scene",
+    "noCharacters": "None",
+    "separator": ", "
+  }
 }

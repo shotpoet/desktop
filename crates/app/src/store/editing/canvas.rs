@@ -10,6 +10,7 @@ const MAX_TRACKS: usize = 10;
 #[derive(Default)]
 pub(super) struct Cuts {
     read: u64,
+    pub(super) file: Option<local::LocalFile>,
     pub(super) pending: HashMap<String, String>,
     pub(super) written: HashSet<String>,
 }
@@ -42,6 +43,7 @@ impl AppStore {
 
     pub(super) fn load_canvas_cuts(&mut self, board: String, cx: &mut Context<Self>) {
         let client = self.client.clone();
+        let file = self.editing.cuts.file.clone();
         let epoch = self.epoch;
         self.editing.cuts.read += 1;
         let read = self.editing.cuts.read;
@@ -50,7 +52,11 @@ impl AppStore {
         cx.notify();
 
         cx.spawn(async move |this, cx| {
-            let result = shotpoet_core::spawn(async move { client.canvas_edits(&board).await }).await;
+            let result =
+                shotpoet_core::spawn(
+                    async move { if let Some(file) = file { file.list().await } else { client.canvas_edits(&board).await } },
+                )
+                .await;
             let _ = this.update(cx, |this, cx| {
                 if this.epoch != epoch || this.editing.cuts.read != read {
                     return;
@@ -147,6 +153,7 @@ impl AppStore {
             return false;
         }
         let retry_after = match error {
+            Error::Server(_) if self.local_cuts() => None,
             Error::Network(_) | Error::Status { status: 500..=599, .. } => None,
             Error::RateLimited { retry_after, .. } => *retry_after,
             _ => return false,
@@ -181,7 +188,7 @@ impl AppStore {
     }
 
     pub fn rough_cut(&mut self, prompt: String, seconds: u32, dialogue: bool, cx: &mut Context<Self>) {
-        if self.canvas_board.is_none() || self.editing.roughing || self.rough_footage().0 == 0 {
+        if self.local_cuts() || self.canvas_board.is_none() || self.editing.roughing || self.rough_footage().0 == 0 {
             return;
         }
         self.ensure_canvas_edit(

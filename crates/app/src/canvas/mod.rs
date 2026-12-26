@@ -37,6 +37,7 @@ mod manage;
 mod media;
 mod panels;
 mod pieces;
+mod posters;
 mod surface;
 mod sync;
 mod title;
@@ -141,6 +142,7 @@ pub struct Canvas {
     copy: library::CopyState,
     director: Option<director::Studio>,
     director_job: Option<director::output::Job>,
+    video_posters: posters::Posters,
     director_thumbs: std::cell::RefCell<HashMap<String, (Value, std::sync::Arc<RenderImage>)>>,
 }
 
@@ -228,6 +230,7 @@ impl Canvas {
             copy: Default::default(),
             director: None,
             director_job: None,
+            video_posters: Default::default(),
             director_thumbs: Default::default(),
         };
         if this.owner() {
@@ -602,6 +605,9 @@ impl Render for Canvas {
         if self.director.is_some() {
             return self.director_view(window, cx);
         }
+        if let Some(table) = self.script_view(window, cx) {
+            return table;
+        }
         self.sync_follow(window);
         let mut area = div()
             .relative()
@@ -631,6 +637,7 @@ impl Render for Canvas {
                     d.child(button::outline("board-retry", t("common.retry")).on_click(cx.listener(|this, _, _, cx| this.load(true, cx))))
                 });
         } else if !self.studio.active() && !self.cut.full() {
+            self.load_video_poster(cx);
             area = area.child(self.surface(p, cx)).child(self.toolbar(p, cx)).child(self.controls(p, cx));
             if self.minimap {
                 area = area.child(self.map_view(p, cx));

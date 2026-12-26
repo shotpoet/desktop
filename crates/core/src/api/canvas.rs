@@ -10,6 +10,7 @@ use crate::agent::nullable;
 
 pub mod erase;
 mod shared;
+mod snapshot_writes;
 
 pub const LAYOUT_VERSION: u8 = 2;
 
@@ -42,6 +43,8 @@ pub struct Delta {
 /// 节点与草稿按类型携带不同的字段，读写时保留完整参数
 #[derive(Deserialize)]
 pub struct Content {
+    /// 未提供增量游标的站点只支持完整快照
+    #[serde(default)]
     pub at: i64,
     #[serde(default)]
     pub access: Option<String>,
@@ -74,6 +77,10 @@ impl MemberView {
 
 impl Client {
     pub async fn canvas_snapshot(&self, client: &str, slug: &str, team: Option<&str>) -> Result<Snapshot, Error> {
+        self.canvas_snapshot_for(client, slug, team, "").await
+    }
+
+    pub async fn canvas_snapshot_for(&self, client: &str, slug: &str, team: Option<&str>, member: &str) -> Result<Snapshot, Error> {
         if self.is_canvas_guest() {
             let request = self.request(Method::GET, "/api/canvas/board")?.header("X-Canvas-Client", client);
             return self.json(request).await;
@@ -85,7 +92,8 @@ impl Client {
         }
         let mut snapshot: Snapshot = self.json(request).await?;
         let board = &mut snapshot.board;
-        if let Some(tag) = board["memberTag"].as_str().filter(|s| !s.is_empty()) {
+        let tag = board["memberTag"].as_str().filter(|s| !s.is_empty()).or_else(|| team.map(|_| member));
+        if let Some(tag) = tag {
             let scope = format!("{}\n{}\n{}\n{}\n{}", self.site(), team.unwrap_or_default(), board["key"], tag, board["layoutVersion"]);
             let file = crate::paths::data_dir().join("canvas-views").join(format!("{:x}.json", Sha256::digest(scope)));
             board["viewport"] = tokio::fs::read(&file)

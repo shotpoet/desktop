@@ -4,11 +4,22 @@ use super::inspector::sources::{matches_role, primary_input};
 use super::*;
 use shotpoet_core::api::models::{InputMode, Kind};
 
+pub(super) fn custom_title(n: &Value) -> Option<&str> {
+    [
+        &n["name"],
+        &n["upload"]["generation"]["title"],
+        &n["upload"]["title"],
+        &output(n)["title"],
+        &n["script"]["title"],
+        &n["generation"]["title"],
+    ]
+    .into_iter()
+    .find_map(|v| v.as_str().filter(|text| !text.is_empty()))
+}
+
 pub(super) fn title(n: &Value) -> String {
-    for v in [&n["name"], &n["upload"]["title"], &n["script"]["title"], &n["generation"]["title"]] {
-        if let Some(s) = v.as_str().filter(|s| !s.is_empty()) {
-            return s.to_owned();
-        }
+    if let Some(name) = custom_title(n) {
+        return name.to_owned();
     }
     let base = match media(n) {
         "text" => "canvas.text.new",
@@ -78,15 +89,45 @@ impl Canvas {
     }
 
     pub(super) fn create(&mut self, kind: &str, role: Option<&str>, cx: &mut Context<Self>) {
-        if self.read_only {
+        if self.read_only || (!self.realtime() && !matches!(kind, "image" | "video")) {
             return;
         }
         let mut inputs: Vec<_> = self.sources.iter().filter_map(|id| self.node(id)).filter(|n| media(n) != "tool").map(input).collect();
         let main = self.main_source();
         let mut body = json!({});
         if matches!(kind, "text" | "script") {
+            if let Some(source) = main {
+                if !self.owner() {
+                    return;
+                }
+                let mut link = input(source);
+                if media(source) == "video" && source["kind"] != "asset" {
+                    link["role"] = json!("ref")
+                }
+                inputs = vec![link];
+            }
             body["kind"] = json!(kind);
-            body["text"] = json!("");
+            body["key"] = json!(new_key());
+            if kind == "script" || inputs.is_empty() {
+                body["text"] = json!("");
+            }
+            if inputs.is_empty() {
+                self.inspector.focus_new = body["key"].as_str().map(str::to_owned)
+            }
+            let follow = if kind == "text" && !inputs.is_empty() {
+                Some("describe")
+            } else if inputs.first().is_some_and(|i| i["role"] == "prompt") {
+                Some("breakdown")
+            } else {
+                None
+            };
+            body["inputs"] = json!(inputs);
+            let id = body["key"].as_str().unwrap_or_default().to_owned();
+            self.place(body, cx);
+            if let Some(action) = follow {
+                self.send(Method::POST, format!("/api/canvas/nodes/{id}/{action}"), json!({"language":crate::i18n::language().code()}), cx);
+            }
+            return;
         } else {
             body["kind"] = json!("draft");
             let mut draft = self.default_draft(kind, cx);
@@ -322,6 +363,9 @@ impl Canvas {
     }
 
     pub(super) fn bypass(&mut self, cx: &mut Context<Self>) {
+        if !self.realtime() {
+            return;
+        }
         let drafts = self.selected.iter().filter_map(|id| self.node(id)).filter(|n| n["kind"] == "draft");
         let skip = drafts.clone().any(|n| n["bypass"] != true);
         let changes: Vec<_> = drafts
@@ -374,6 +418,9 @@ impl Canvas {
     }
 
     pub(super) fn frame(&mut self, cx: &mut Context<Self>) {
+        if !self.realtime() {
+            return;
+        }
         let rect = self.extent(true).map(Rect::around).unwrap_or_else(|| {
             let (x, y) = self.center();
             let (x, y) = self.world(x, y);
@@ -526,6 +573,11 @@ impl Canvas {
             return;
         }
         let command = mods.platform || mods.control;
+        if command && !mods.shift && k == "f" && self.panel == Some(Panel::Nodes) && self.manage.list.quick {
+            self.quick_find(window, cx);
+            cx.stop_propagation();
+            return;
+        }
         if !self.focus.is_focused(window) || self.inspector_focused(window, cx) || (self.drag.is_some() && k != "escape") {
             return;
         }
@@ -534,7 +586,11 @@ impl Canvas {
         {
             return;
         }
-        if k == "enter"
+        if mods.shift && !matches!((command, k), (true, "g" | "z") | (false, "?" | "/" | "f")) {
+            return;
+        }
+        if !command
+            && k == "enter"
             && let [id] = self.selected.as_slice()
             && self.node(id).is_some_and(|n| n["kind"] == "tool")
         {
@@ -561,7 +617,7 @@ impl Canvas {
             (true, "v") if !self.read_only => self.paste(cx),
             (true, "g") => self.group(mods.shift, cx),
             (true, "a") => self.select_all(cx),
-            (true, "f") => self.open_panel(Panel::Nodes, window, cx),
+            (true, "f") => self.quick_find(window, cx),
             (true, "0") | (false, "f") if !mods.shift => {
                 if command {
                     self.fit(false)
@@ -572,7 +628,18 @@ impl Canvas {
             }
             (true, "1") => self.zoom(self.center(), 1., cx),
             (false, "enter") => self.focus_inspector(window, cx),
-            (true, "enter") => self.generate_selected(cx),
+            (true, "enter")
+                if self.owner()
+                    && self.selected.last().and_then(|id| self.node(id)).is_some_and(|n| n["kind"] == "draft" && n["bypass"] != true) =>
+            {
+                if self.selected.len() > 1 {
+                    let id = self.selected.last().unwrap().clone();
+                    self.select(vec![id], cx);
+                    self.focus_inspector(window, cx);
+                    self.focus.focus(window, cx);
+                }
+                self.generate_selected(cx)
+            }
             (false, "left" | "right" | "up" | "down") if self.auto => self.follow(k, cx),
             (false, "b") => self.bypass(cx),
             (false, "c") => self.toggle_comments(cx),
@@ -580,7 +647,7 @@ impl Canvas {
             (false, "m") => self.minimap = !self.minimap,
             (false, "f") if mods.shift => self.frame(cx),
             (false, "space") => self.space = true,
-            (false, "?" | "/") => self.open_panel(Panel::Help, window, cx),
+            (false, "?") | (false, "/") if k == "?" || mods.shift => self.open_panel(Panel::Help, window, cx),
             (false, "backspace" | "delete") if !self.selected.is_empty() => self.panel = Some(Panel::Remove),
             (false, "tab") | (true, "l") if !self.selected.is_empty() => self.continue_from(cx),
             _ => return,

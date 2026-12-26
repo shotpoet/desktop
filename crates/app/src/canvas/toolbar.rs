@@ -80,6 +80,9 @@ impl Canvas {
         let (width, height) = self.toolbar_area();
         let w = (width - EDGE * 2.).clamp(120., 320.);
         let h = (height - EDGE - TOP).clamp(100., if panel == Panel::Dock { 208. } else { 520. });
+        if panel == Panel::Nodes && self.manage.list.quick {
+            return Rect { x: (width - w) / 2., y: TOP, w, h };
+        }
         if let Some((x, y)) = self.anchor {
             return Rect { x, y, w, h };
         }
@@ -150,7 +153,10 @@ impl Canvas {
             (Panel::Nodes, "board-nodes", "view-list", "canvas.header.list"),
             (Panel::Groups, "board-groups", "layers", "canvas.header.groups"),
         ] {
-            if (self.read_only && panel != Panel::Nodes) || (!self.owner() && matches!(panel, Panel::Library | Panel::Templates)) {
+            if (panel == Panel::Templates && !self.realtime())
+                || (self.read_only && panel != Panel::Nodes)
+                || (!self.owner() && matches!(panel, Panel::Library | Panel::Templates))
+            {
                 continue;
             }
             items.push(
@@ -160,11 +166,13 @@ impl Canvas {
                     .on_click(cx.listener(move |this, _, window, cx| this.open_panel(panel, window, cx))),
             );
         }
-        if !self.read_only {
+        if !self.read_only && self.realtime() {
             items.push(
                 tool("board-create-frame", "group", "canvas.menu.newFrame", false, p)
                     .on_click(cx.listener(|this, _, _, cx| this.frame(cx))),
             );
+        }
+        if !self.read_only {
             items.push(
                 tool("board-group-selected", "layers", "canvas.header.group", false, p)
                     .on_click(cx.listener(|this, _, _, cx| this.group(false, cx))),
@@ -174,6 +182,8 @@ impl Canvas {
                     .when(!self.auto, |b| b.on_click(cx.listener(|this, _, _, cx| this.tidy("all", cx))))
                     .when(self.auto, |b| b.opacity(0.45).cursor_default()),
             );
+        }
+        if !self.read_only && self.realtime() {
             items.push(
                 tool("board-comment", "chat-plus", "canvas.comments.add", false, p)
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_comments(cx))),

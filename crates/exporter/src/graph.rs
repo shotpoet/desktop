@@ -376,7 +376,10 @@ impl Builder<'_> {
         let fps = self.params.fps;
         let mut label = self.step(
             &picture,
-            &format!("format=yuv420p,fps={fps},tpad=stop_mode=clone:stop_duration=0.5,trim=duration={},setpts=PTS-STARTPTS", num(length)),
+            &format!(
+                "format=yuv420p,setsar=1,fps={fps},tpad=stop_mode=clone:stop_duration=0.5,trim=duration={},setpts=PTS-STARTPTS",
+                num(length)
+            ),
         );
 
         if index == 0 {

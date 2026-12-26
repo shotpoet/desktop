@@ -127,7 +127,7 @@ impl CanvasIndex {
     }
 }
 
-// 仅同步导演台和视频素材的下游产物，普通上传由成员按需保存
+// 同步从导演台和图片、视频节点导出的素材，普通上传由成员按需保存
 fn derived_item(node: &Value, sources: &HashMap<&str, &Value>, project: &str, since: i64) -> Option<Download> {
     if node["kind"] != "asset" {
         return None;
@@ -141,7 +141,9 @@ fn derived_item(node: &Value, sources: &HashMap<&str, &Value>, project: &str, si
     let from_media = node["inputs"].as_array()?.iter().any(|input| {
         let Some(source) = input["node"].as_str().and_then(|key| sources.get(key)) else { return false };
         let index = input["index"].as_u64().unwrap_or(0) as usize;
-        source["kind"] == "tool" || source["upload"]["kind"] == "video" || source["generation"]["outputs"][index]["kind"] == "video"
+        source["kind"] == "tool"
+            || matches!(source["upload"]["kind"].as_str(), Some("image" | "video"))
+            || matches!(source["generation"]["outputs"][index]["kind"].as_str(), Some("image" | "video"))
     });
     if !from_media {
         return None;

@@ -31,6 +31,10 @@ impl Canvas {
         format!("/api/canvas/boards/{}/{part}", self.board)
     }
 
+    pub(super) fn realtime(&self) -> bool {
+        self.at > 0
+    }
+
     pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
         self.load(false, cx);
     }
@@ -45,6 +49,7 @@ impl Canvas {
         self.at = 0;
         self.room = Default::default();
         self.viewer = None;
+        self.video_posters = Default::default();
         self.member_view = None;
         self.watch = None;
         self.viewport_dirty = false;
@@ -85,14 +90,15 @@ impl Canvas {
         let id = self.client_key.clone();
         let slug = self.slug.clone();
         let team = self.store.read(cx).account.workspace.as_ref().map(|team| team.key.clone());
+        let member = self.store.read(cx).account.email.clone();
         let board = self.board.clone();
         let since = self.at;
         let revision = self.revision;
         let initial = board.is_empty();
         cx.spawn(async move |this, cx| {
             let reply = shotpoet_core::spawn(async move {
-                if full || board.is_empty() {
-                    client.canvas_snapshot(&id, &slug, team.as_deref()).await.map(Read::Snapshot)
+                if full || board.is_empty() || since == 0 {
+                    client.canvas_snapshot_for(&id, &slug, team.as_deref(), &member).await.map(Read::Snapshot)
                 } else {
                     client.canvas_delta(&id, &board, since).await.map(Read::Delta)
                 }
@@ -138,9 +144,28 @@ impl Canvas {
             self.failed = true;
             return;
         }
-        self.name = snapshot.project["name"].as_str().unwrap_or_default().to_owned();
-        self.title.project = key(&snapshot.project).to_owned();
         self.title.linked = serde_json::from_value(snapshot.project["agent"].clone()).ok();
+        let name = snapshot.project["name"].as_str().unwrap_or_default();
+        if !first
+            && !self.realtime()
+            && snapshot.content.at == 0
+            && !self.failed
+            && !self.guest
+            && self.name == name
+            && self.auto == (snapshot.board["mode"] == "auto")
+            && snapshot.content.access.is_none()
+            && !self.read_only
+            && snapshot.content.frames.is_empty()
+            && self.frames.is_empty()
+            && self.store.read(cx).account.workspace.is_some()
+            && self.nodes == snapshot.content.nodes
+            && self.groups == snapshot.content.groups
+        {
+            self.poll_snapshot(cx);
+            return;
+        }
+        self.name = name.to_owned();
+        self.title.project = key(&snapshot.project).to_owned();
         self.board = board.to_owned();
         self.member_view = snapshot.member_view;
         self.room.member_tag = snapshot.board["memberTag"].as_str().unwrap_or_default().to_owned();
@@ -201,7 +226,11 @@ impl Canvas {
             if !self.selected.is_empty() || !viewport.is_object() {
                 self.fit(!self.selected.is_empty());
             }
+        }
+        if self.realtime() {
             self.join_room(cx);
+        } else if self.store.read(cx).account.workspace.is_some() {
+            self.poll_snapshot(cx);
         }
     }
 
@@ -258,6 +287,7 @@ impl Canvas {
     }
 
     fn sync_media(&mut self, cx: &mut Context<Self>) {
+        self.video_posters.retain(&self.nodes);
         self.sync_clips(cx);
         let paths = self.nodes.iter().filter_map(preview).map(str::to_owned).collect();
         self.store.update(cx, |store, cx| store.ensure_images(paths, cx));
@@ -432,9 +462,15 @@ impl Canvas {
         cx.notify();
         let client = self.store.read(cx).client.clone();
         let id = self.client_key.clone();
+        let realtime = self.realtime();
+        let slug = self.slug.clone();
         cx.spawn(async move |this, cx| {
             let (command, result) = match shotpoet_core::spawn(async move {
-                let result = client.canvas_write(&id, command.method.clone(), &command.path, &command.body).await;
+                let result = if realtime {
+                    client.canvas_write(&id, command.method.clone(), &command.path, &command.body).await
+                } else {
+                    client.snapshot_write(&id, &slug, command.method.clone(), &command.path, &command.body).await
+                };
                 (command, result)
             })
             .await
@@ -670,7 +706,7 @@ impl Canvas {
             let id = if batch { key(change) } else { path.rsplit('/').next()? };
             let node = self.node(id)?;
             let mut patch = json!({"key":id});
-            for field in ["scene", "name", "order", "text", "frame", "bypass", "draft", "inputs", "x", "y"] {
+            for field in ["scene", "script", "name", "order", "text", "frame", "bypass", "draft", "inputs", "x", "y"] {
                 if change.get(field).is_none() {
                     continue;
                 }
@@ -685,7 +721,8 @@ impl Canvas {
                     node[field].clone()
                 };
             }
-            for (field, expected) in [("text", "expectText"), ("name", "expectName"), ("frame", "expectFrame")] {
+            for (field, expected) in [("text", "expectText"), ("name", "expectName"), ("frame", "expectFrame"), ("script", "expectScript")]
+            {
                 if let Some(value) = change.get(field) {
                     patch[expected] = value.clone();
                 }

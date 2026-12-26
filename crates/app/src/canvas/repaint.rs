@@ -2,6 +2,7 @@
 
 mod controls;
 mod layer;
+mod picture;
 mod raster;
 
 use std::sync::Arc;
@@ -16,6 +17,7 @@ use crate::{
     ui::popup::BoundsCell,
 };
 use layer::Drag;
+pub(super) use picture::{Picture, image_file, inspect};
 pub(super) use raster::Prepare;
 use raster::{Dot, Preview, Step};
 
@@ -79,7 +81,7 @@ impl Mode {
 }
 
 #[derive(Clone, Copy)]
-struct Frame {
+pub(in crate::canvas) struct Frame {
     x: f32,
     y: f32,
     w: f32,
@@ -118,6 +120,7 @@ pub(super) struct Repaint {
     stale: Vec<Arc<RenderImage>>,
 
     frame: Frame,
+    grid: picture::Grid,
     ratio: &'static str,
     bounds: BoundsCell,
     slider: BoundsCell,
@@ -129,6 +132,7 @@ pub(super) struct Repaint {
 pub(super) struct Retry;
 impl EventEmitter<Retry> for Repaint {}
 impl EventEmitter<Submit> for Repaint {}
+impl EventEmitter<Picture> for Repaint {}
 
 impl Repaint {
     pub(super) fn new(tool: &str, output: &Value, quote: &Value, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -174,10 +178,11 @@ impl Repaint {
             spot: None,
             steps: vec![],
             undone: vec![],
-            preview: (!extending).then(|| Preview::new(aspect, p.accent, p.on_image)),
+            preview: matches!(tool, "inpaint" | "erase").then(|| Preview::new(aspect, p.accent, p.on_image)),
             image: None,
             stale: vec![],
             frame: Frame::centered(1., 1.),
+            grid: picture::Grid::even(2, 2),
             ratio: "free",
             bounds: BoundsCell::default(),
             slider: BoundsCell::default(),
@@ -190,6 +195,19 @@ impl Repaint {
     pub(super) fn frame(&self) -> (f32, f32, f32, f32) {
         let Frame { x, y, w, h } = self.frame;
         (x, y, w, h)
+    }
+
+    pub(super) fn canvas_size(&self) -> (u32, u32) {
+        self.size
+    }
+
+    pub(super) fn set_picture(&mut self, data: picture::Info) {
+        self.size = data.size;
+        if !self.grid.edited
+            && let Some(grid) = data.grid
+        {
+            self.grid = grid;
+        }
     }
 
     pub(super) fn focused(&self, window: &Window, cx: &App) -> bool {
@@ -282,18 +300,27 @@ impl Repaint {
     }
 
     fn disabled(&self, cx: &App) -> bool {
-        self.original != Some(true)
-            || self.busy
-            || self.drag.is_some()
-            || self.source.is_empty()
-            || self.note().is_some()
-            || self.price().1 == 0
-            || (self.tool == "inpaint" && self.prompt.read(cx).value().trim().is_empty())
+        if self.original != Some(true) || self.busy || self.drag.is_some() || self.source.is_empty() {
+            return true;
+        }
+        match self.tool.as_str() {
+            "crop" => self.frame.w >= 1. && self.frame.h >= 1.,
+            "split" => self.grid.total() < 2 || self.grid.chosen().is_empty(),
+            _ => self.note().is_some() || self.price().1 == 0 || (self.tool == "inpaint" && self.prompt.read(cx).value().trim().is_empty()),
+        }
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) {
         if self.disabled(cx) {
             return;
+        }
+        self.busy = true;
+        cx.notify();
+        if self.tool == "crop" {
+            return cx.emit(Picture::Crop(self.frame));
+        }
+        if self.tool == "split" {
+            return cx.emit(Picture::Split(self.grid.chosen()));
         }
         let r = &self.resolutions[self.resolution];
         let (quality, price) = self.price();
@@ -303,8 +330,6 @@ impl Repaint {
         });
         let prepare =
             Prepare { size: self.size, steps: self.steps.clone(), outpaint: (self.tool == "outpaint").then_some((self.frame, r.pixels)) };
-        self.busy = true;
         cx.emit(Submit { body, prepare });
-        cx.notify();
     }
 }

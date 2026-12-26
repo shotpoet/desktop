@@ -17,6 +17,7 @@ use crate::i18n::{t, t_with, translate_server};
 
 mod canvas;
 mod erase;
+mod local;
 mod speech;
 
 /// 撤销与重做至多保留的步数
@@ -383,6 +384,7 @@ impl AppStore {
         saver.dirty = false;
         saver.generation += 1;
 
+        let file = self.editing.cuts.file.clone();
         let canvas = self.canvas_board.is_some();
         let client_key = if edit.key.is_empty() {
             saver.client_key.get_or_insert_with(shotpoet_core::api::canvas::new_key).clone()
@@ -396,6 +398,15 @@ impl AppStore {
 
         cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move {
+                if let Some(file) = file {
+                    let mut edit = edit;
+                    if edit.key.is_empty() {
+                        edit.key = client_key;
+                        edit.name = name;
+                    }
+                    edit.timeline = timeline;
+                    return file.save(edit).await;
+                }
                 let client = client.edit_api(canvas);
                 if edit.key.is_empty() {
                     let input = EditCreate { episode: edit.episode.clone(), name, timeline: Some(timeline), client_key };
@@ -580,6 +591,7 @@ impl AppStore {
 
     /// 新建方案：给出时间线时用它（复制），否则用默认内容；还没保存过的默认方案先存下来
     pub fn create_cut(&mut self, name: Option<String>, timeline: Option<Timeline>, cx: &mut Context<Self>) {
+        let file = self.editing.cuts.file.clone();
         let canvas = self.canvas_board.is_some();
         if canvas && self.current_edit_needs_save() {
             self.ensure_canvas_edit(move |this, _, cx| this.create_cut(name, timeline, cx), cx);
@@ -599,6 +611,11 @@ impl AppStore {
 
         cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move {
+                if let Some(file) = file {
+                    let edit =
+                        Edit { key: new_key(), episode: scope, name, timeline: timeline.unwrap_or_else(empty_timeline), revision: None };
+                    return file.save(edit).await.map_err(local::as_api);
+                }
                 let client = client.edit_api(canvas);
                 // 默认方案还没保存过时先新建它，再新建这一套
                 if let Some(default) = default
@@ -652,6 +669,7 @@ impl AppStore {
             return;
         }
 
+        let file = self.editing.cuts.file.clone();
         let canvas = self.canvas_board.is_some();
         if canvas && self.current_edit_needs_save() {
             self.ensure_canvas_edit(move |this, _, cx| this.rename_cut(name, cx), cx);
@@ -682,6 +700,11 @@ impl AppStore {
 
         cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move {
+                if let Some(file) = file {
+                    let mut edit = edit;
+                    edit.name = name;
+                    return file.save(edit).await.map_err(local::as_api);
+                }
                 let client = client.edit_api(canvas);
                 if edit.key.is_empty() {
                     let input = EditCreate {
@@ -748,6 +771,9 @@ impl AppStore {
                         }
                         if let Ok(Err(error)) = error {
                             this.failure(&error, "agent.editing.renameCutFailed", cx);
+                            if this.local_cuts() && matches!(error, Error::Status { status: 409, .. }) {
+                                this.edit_reload_board(cx);
+                            }
                         } else {
                             this.notify_editing(t("agent.editing.renameCutFailed"), false, cx);
                         }
@@ -766,6 +792,7 @@ impl AppStore {
             return;
         }
 
+        let file = self.editing.cuts.file.clone();
         let canvas = self.canvas_board.is_some();
         if canvas && self.current_edit_needs_save() {
             self.ensure_canvas_edit(|this, _, cx| this.delete_cut(cx), cx);
@@ -778,7 +805,11 @@ impl AppStore {
 
         cx.spawn(async move |this, cx| {
             let key = edit.key.clone();
-            let result = shotpoet_core::spawn(async move { client.edit_api(canvas).delete_edit(&key).await }).await;
+            let revision = edit.revision;
+            let result = shotpoet_core::spawn(async move {
+                if let Some(file) = file { file.delete(key, revision).await } else { client.edit_api(canvas).delete_edit(&key).await }
+            })
+            .await;
 
             let _ = this.update(cx, |this, cx| {
                 if this.epoch != epoch {
@@ -799,7 +830,12 @@ impl AppStore {
                         this.editing_reset_view(cx);
                         this.edit_reload_board(cx);
                     }
-                    Ok(Err(error)) => this.failure(&error, "agent.editing.deleteCutFailed", cx),
+                    Ok(Err(error)) => {
+                        this.failure(&error, "agent.editing.deleteCutFailed", cx);
+                        if this.local_cuts() && matches!(error, Error::Status { status: 409, .. }) {
+                            this.edit_reload_board(cx);
+                        }
+                    }
                     Err(_) => {}
                 }
             });
@@ -1167,6 +1203,9 @@ impl AppStore {
 
     /// 读取语音识别的报价（进入剪辑台时一次）
     pub fn load_quote(&mut self, cx: &mut Context<Self>) {
+        if self.local_cuts() {
+            return;
+        }
         if self.canvas_board.is_some() && self.editing.erase_quote.is_none() {
             self.load_erase_quote(cx);
         }

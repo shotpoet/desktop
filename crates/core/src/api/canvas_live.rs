@@ -59,6 +59,10 @@ pub enum Signal {
     Connected,
     #[serde(skip)]
     Disconnected,
+    #[serde(skip)]
+    SessionExpired,
+    #[serde(skip)]
+    Denied,
     #[serde(other)]
     Other,
 }
@@ -139,6 +143,14 @@ impl Room {
                     loop {
                         let delay = match room.listen(&sender).await {
                             Ok(()) => 2,
+                            Err(Error::Unauthorized) => {
+                                let _ = sender.send(Signal::SessionExpired).await;
+                                break;
+                            }
+                            Err(Error::Status { status: 403 | 404, .. }) => {
+                                let _ = sender.send(Signal::Denied).await;
+                                break;
+                            }
                             Err(Error::RateLimited { retry_after, .. }) => retry_after.unwrap_or(60).max(1),
                             Err(_) => 5,
                         };
@@ -159,9 +171,24 @@ impl Room {
         let mut response = response?;
         if !response.status().is_success() {
             let status = response.status();
+            if status == reqwest::StatusCode::UNAUTHORIZED {
+                self.client.forget()?;
+                return Err(Error::Unauthorized);
+            }
             let headers = response.headers().clone();
-            let reply = super::Reply { status, headers, body: response.bytes().await?.to_vec() };
+            let body = if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+                tokio::time::timeout(Duration::from_secs(5), response.bytes()).await.ok().and_then(Result::ok).unwrap_or_default().to_vec()
+            } else {
+                Vec::new()
+            };
+            let reply = super::Reply { status, headers, body };
             return Err(reply.failure());
+        }
+        let content_type = response.headers().get(reqwest::header::CONTENT_TYPE).and_then(|value| value.to_str().ok());
+        if !content_type
+            .is_some_and(|value| value.split(';').next().is_some_and(|mime| mime.trim().eq_ignore_ascii_case("text/event-stream")))
+        {
+            return Err(Error::Server("expected an event stream".to_owned()));
         }
 
         if sender.send(Signal::Connected).await.is_err() {

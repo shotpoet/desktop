@@ -76,6 +76,8 @@ impl Canvas {
                 }
                 if event.click_count >= 2 && self.node(&id).is_some_and(|n| n["kind"] == "tool") {
                     self.open_director(id, cx);
+                } else if event.click_count >= 2 && !self.read_only && self.node(&id).is_some_and(|n| n["script"].is_object()) {
+                    self.open_script(window, cx);
                 } else if event.click_count >= 2
                     && let Some(node) = self.node(&id)
                     && !output(node).is_null()
@@ -91,6 +93,8 @@ impl Canvas {
                         .filter_map(|k| Some((k.clone(), *self.boxes.get(k)?)))
                         .collect();
                     self.drag = Some(Drag::Move { start: world, original, copy: event.modifiers.alt, frame: None });
+                } else if self.selected.len() == 1 {
+                    self.bring_into_view();
                 }
             }
         } else if event.button == MouseButton::Right || event.click_count >= 2 {
@@ -319,6 +323,8 @@ impl Canvas {
             img(image).object_fit(ObjectFit::Contain).size_full().into_any_element()
         } else if let Some(image) = preview(n).and_then(|path| self.store.read(cx).image(path)) {
             img(image).object_fit(ObjectFit::Contain).size_full().into_any_element()
+        } else if let Some(poster) = self.video_posters.get(n) {
+            img(poster.image.clone()).object_fit(ObjectFit::Contain).size_full().into_any_element()
         } else if out["status"] == "failed" {
             cover("retry", "canvas.list.status.failed", p).into_any_element()
         } else if matches!(out["status"].as_str(), Some("pending" | "running" | "queued")) {
@@ -339,6 +345,7 @@ impl Canvas {
                     "text" => "canvas.text.empty",
                     "script" => "canvas.script.empty",
                     "audio" => "common.audio",
+                    "video" if out["status"] == "succeeded" => "common.video",
                     _ => "canvas.node.waiting",
                 },
                 p,

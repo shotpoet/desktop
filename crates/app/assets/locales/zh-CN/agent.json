@@ -520,6 +520,7 @@
     "exportCodec": "当前浏览器不能编码 {resolution} 视频，请选择更低的分辨率",
     "exportTooLong": "按 {resolution} 导出会超过 95 MB，请选择更低的分辨率或缩短时长",
     "exported": "已导出 {name}",
+    "exportUploadFailed": "{name} 已导出，上传失败。可从磁盘资源库或下载目录手动添加到画布。",
     "exportedManual": "已导出 {name}，成片文件需要手动处理：{path}",
     "showTrack": "显示轨道",
     "hideTrack": "隐藏轨道",

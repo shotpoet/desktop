@@ -170,5 +170,32 @@
     "reset": "Restablecer"
   },
   "memberCapShort": "Límite mensual alcanzado",
-  "promptCount": "{length} / {max} caracteres"
+  "promptCount": "{length} / {max} caracteres",
+  "script": {
+    "editShots": "Editar planos",
+    "saveFailed": "No se pudo guardar el guion",
+    "title": "Título",
+    "style": "Estilo",
+    "columns": {
+      "source": "Tiempo original",
+      "name": "Nombre",
+      "prompt": "Descripción",
+      "action": "Acción",
+      "size": "Tipo de plano",
+      "camera": "Cámara",
+      "light": "Luz",
+      "image": "Primer fotograma",
+      "video": "Movimiento",
+      "dialogue": "Diálogo"
+    },
+    "addShot": "Añadir plano",
+    "addCharacter": "Añadir personaje",
+    "addScene": "Añadir escena",
+    "moveUp": "Subir",
+    "moveDown": "Bajar",
+    "insertBelow": "Insertar debajo",
+    "noScene": "Sin escena",
+    "noCharacters": "Ninguno",
+    "separator": ", "
+  }
 }

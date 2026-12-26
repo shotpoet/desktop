@@ -160,5 +160,32 @@
     "reset": "リセット"
   },
   "memberCapShort": "今月の上限に達しました",
-  "promptCount": "{length} / {max} 文字"
+  "promptCount": "{length} / {max} 文字",
+  "script": {
+    "editShots": "ショットを編集",
+    "saveFailed": "脚本を保存できませんでした",
+    "title": "タイトル",
+    "style": "スタイル",
+    "columns": {
+      "source": "元動画の時間",
+      "name": "名前",
+      "prompt": "設定",
+      "action": "内容",
+      "size": "ショットサイズ",
+      "camera": "カメラワーク",
+      "light": "光",
+      "image": "最初のフレーム",
+      "video": "動き",
+      "dialogue": "セリフ"
+    },
+    "addShot": "ショットを追加",
+    "addCharacter": "キャラクターを追加",
+    "addScene": "シーンを追加",
+    "moveUp": "上へ移動",
+    "moveDown": "下へ移動",
+    "insertBelow": "下に挿入",
+    "noScene": "シーンなし",
+    "noCharacters": "なし",
+    "separator": "、"
+  }
 }

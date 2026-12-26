@@ -45,8 +45,8 @@ impl Canvas {
             match n["kind"].as_str() {
                 Some("text" | "script") => {
                     item["text"] = fields["text"].clone();
-                    if !template && n["script"].is_object() {
-                        item["script"] = n["script"].clone();
+                    if !template && fields["script"].is_object() {
+                        item["script"] = fields["script"].clone();
                     }
                 }
                 Some("tool") if !template && n["scene"].is_object() => {

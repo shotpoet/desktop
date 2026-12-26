@@ -71,7 +71,9 @@ impl Canvas {
         let mut trigger = action("canvas-share", "share", "canvas.share.title", p).relative().child(panel.target.track()).on_click(
             cx.listener(|this, _, _, cx| {
                 this.room.sharing.open = true;
-                this.request_link(Link::Read, cx);
+                if this.realtime() {
+                    this.request_link(Link::Read, cx);
+                }
                 cx.notify();
             }),
         );
@@ -112,8 +114,11 @@ impl Canvas {
                 .child(button::outline("canvas-copy-team", t("canvasLink.copyTeam")).icon("copy").fill().on_click(move |_, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(url.to_string()));
                     toast::show(cx, t("menu.linkCopied"), true);
-                }))
-                .child(div().border_t_1().border_color(p.border).pt(px(12.)).t_body_strong().child(t("canvasLink.guestLink")));
+                }));
+            if !self.realtime() {
+                return body.into_any_element();
+            }
+            body = body.child(div().border_t_1().border_color(p.border).pt(px(12.)).t_body_strong().child(t("canvasLink.guestLink")));
         }
         if panel.failed {
             return body

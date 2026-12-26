@@ -1,6 +1,9 @@
 //! 画布原生图片编辑。选区按节点、源文件和工具保留，镜头和画笔共用原图视口
 
 use super::*;
+use crate::ui::{menu, popup::BoundsCell};
+use media::Original;
+use repaint::Picture;
 use std::sync::Arc;
 
 #[derive(Hash, PartialEq, Eq, Clone)]
@@ -19,6 +22,7 @@ enum Editor {
 #[derive(Default)]
 pub(super) struct Studio {
     quote: Value,
+    camera_settings: Value,
     active: Option<Target>,
     editors: HashMap<Target, Editor>,
     image: Option<Arc<Image>>,
@@ -46,6 +50,8 @@ impl Studio {
 
 fn label(mode: &str) -> &'static str {
     match mode {
+        "crop" => "canvas.picture.crop",
+        "split" => "canvas.picture.split",
         "angle" => "canvas.camera.angle",
         "light" => "canvas.camera.light",
         "erase" => "common.refine.erase",
@@ -93,16 +99,72 @@ impl Canvas {
                     .on_click(cx.listener(move |this, _, window, cx| this.open_photo(mode, window, cx))),
             );
         }
-        Some(tools.into_any_element())
+        let anchor = BoundsCell::default();
+        let id = key(node).to_owned();
+        let asset = out["id"].clone();
+        Some(
+            tools
+                .child(tool("picture-more", "more", "common.more", false, p).child(anchor.track()).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        if !this.owner() || this.fetching {
+                            return;
+                        }
+                        let mut entries = vec![];
+                        for (op, action) in [
+                            ("crop", None),
+                            ("split", None),
+                            ("turnLeft", Some(Picture::Left)),
+                            ("turnRight", Some(Picture::Right)),
+                            ("flipHorizontal", Some(Picture::Horizontal)),
+                            ("flipVertical", Some(Picture::Vertical)),
+                        ] {
+                            if op == "turnLeft" {
+                                entries.push(menu::Entry::Separator);
+                            }
+                            let target = cx.entity().downgrade();
+                            let id = id.clone();
+                            let asset = asset.clone();
+                            entries.push(menu::Entry::Item(menu::Item::new(t(&format!("canvas.picture.{op}")), move |window, cx| {
+                                let _ = target.update(cx, |this, cx| {
+                                    let Some(node) = this.selected.first().filter(|key| **key == id).and_then(|key| this.node(key)) else {
+                                        return;
+                                    };
+                                    if !this.owner() || output(node)["id"] != asset {
+                                        toast::error(cx, t("canvas.history.conflict"));
+                                        return;
+                                    }
+                                    if let Some(action) = &action {
+                                        this.transform_picture(action.clone(), None, cx);
+                                    } else {
+                                        this.open_photo(op, window, cx);
+                                    }
+                                });
+                            })));
+                        }
+                        let menu = cx.new(|_| menu::MenuView::new(entries, 210.));
+                        let sub = cx.subscribe(&menu, |this, _, _, cx| {
+                            this.inspector.menu = None;
+                            cx.notify();
+                        });
+                        this.inspector.menu = Some((anchor.get(), menu, sub));
+                        cx.notify();
+                    },
+                )))
+                .into_any_element(),
+        )
     }
 
     fn open_photo(&mut self, mode: &'static str, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.owner() || self.studio.saving || self.studio.active() {
+        if !self.owner() || self.fetching || self.studio.saving || self.studio.active() {
             return;
         }
         let Some(node) = self.selected.first().and_then(|id| self.node(id)).cloned() else { return };
         let out = output(&node);
         let Some(file) = out["id"].as_str() else { return };
+        let Some(original) = Original::picture(&node) else {
+            toast::error(cx, t("canvas.picture.failed"));
+            return;
+        };
         let target = Target { node: key(&node).to_owned(), file: file.to_owned(), tool: mode };
         self.flush_inspector(cx);
         self.pause_cut(cx);
@@ -116,18 +178,27 @@ impl Canvas {
         self.studio.image = image.clone();
         let client = store.client.clone();
         let workspace = store.local.as_ref().map(|local| local.workspace.clone());
-        let path = out["file"].as_str().or_else(|| out["image"].as_str()).unwrap_or_default().to_owned();
         if !self.studio.editors.contains_key(&target) {
             let editor = if matches!(mode, "angle" | "light") {
                 let models = store.acct.models.clone();
                 let icons = store.images.clone();
-                let camera = cx.new(|cx| angle::Camera::new(mode == "light", &node, &models, image, window, cx).with_icons(icons));
+                let camera = cx.new(|cx| {
+                    angle::Camera::new(mode == "light", &node, &models, &self.studio.camera_settings, image, window, cx).with_icons(icons)
+                });
                 cx.subscribe(&camera, |this, _, event: &angle::Reshoot, cx| this.reshoot(event, cx)).detach();
-                cx.observe(&camera, |_, _, cx| cx.notify()).detach();
+                cx.observe(&camera, |this, camera, cx| {
+                    let draft = &camera.read(cx).draft;
+                    if draft != &this.studio.camera_settings {
+                        this.studio.camera_settings = draft.clone();
+                    }
+                    cx.notify();
+                })
+                .detach();
                 Editor::Camera(camera)
             } else {
                 let paint = cx.new(|cx| repaint::Repaint::new(mode, out, &self.studio.quote, window, cx));
                 cx.subscribe(&paint, |this, paint, event: &repaint::Submit, cx| this.refine(paint, event, cx)).detach();
+                cx.subscribe(&paint, |this, paint, event: &Picture, cx| this.transform_picture(event.clone(), Some(paint), cx)).detach();
                 cx.subscribe_in(&paint, window, move |this, _, _: &repaint::Retry, window, cx| {
                     this.close_photo(false, cx);
                     this.open_photo(mode, window, cx);
@@ -142,26 +213,27 @@ impl Canvas {
             paint.update(cx, |s, cx| s.set_original(None, cx));
         }
         cx.spawn(async move |this, cx| {
-            let id = target.file.clone();
             let result = shotpoet_core::spawn(async move {
-                if let Some(workspace) = workspace
-                    && let Ok(Some(path)) = workspace.locate(&id, None).await
-                    && let Ok(data) = std::fs::read(path)
-                    && let Some(image) = crate::images::decode(data, None)
-                {
-                    return Some(image);
+                let image = original.load(&client, workspace).await?;
+                if matches!(mode, "crop" | "split") {
+                    let (image, info) = tokio::task::spawn_blocking(move || repaint::inspect(image, mode == "split")).await.ok()?.ok()?;
+                    return Some((image, Some(info)));
                 }
-                let (data, kind) = client.bytes(&path).await.ok()?;
-                crate::images::decode(data, kind.as_deref())
+                Some((image, None))
             })
             .await;
             let _ = this.update(cx, |this, cx| {
                 if this.studio.active.as_ref() != Some(&target) {
                     return;
                 }
-                if let Ok(Some(image)) = result {
+                if let Ok(Some((image, info))) = result {
                     if let Some(Editor::Paint(paint)) = this.studio.editor() {
-                        paint.update(cx, |s, cx| s.set_original(Some(true), cx));
+                        paint.update(cx, |s, cx| {
+                            if let Some(info) = info {
+                                s.set_picture(info);
+                            }
+                            s.set_original(Some(true), cx)
+                        });
                     }
                     if let Some(Editor::Camera(camera)) = this.studio.editor()
                         && this.studio.image.is_none()
@@ -203,7 +275,17 @@ impl Canvas {
             self.studio.reset();
         }
         let nodes = &self.nodes;
-        self.studio.editors.retain(|target, _| nodes.iter().any(|n| key(n) == target.node));
+        let owner = self.owner();
+        self.studio.editors.retain(|target, _| {
+            owner
+                && nodes.iter().any(|n| {
+                    key(n) == target.node
+                        && (output(n)["id"] == target.file
+                            || array(&n["generation"]["outputs"])
+                                .iter()
+                                .any(|item| item["id"] == target.file && item["deletedAt"].is_null()))
+                })
+        });
     }
 
     fn refine(&mut self, paint: Entity<repaint::Repaint>, event: &repaint::Submit, cx: &mut Context<Self>) {
@@ -228,12 +310,19 @@ impl Canvas {
         let client = self.store.read(cx).client.clone();
         cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move {
-                let files = prepare.files(&image.bytes).map_err(|_| Error::Server(t("canvas.picture.failed")))?;
+                let files = tokio::task::spawn_blocking(move || prepare.files(&image.bytes))
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .ok_or_else(|| Error::Server(t("canvas.picture.failed")))?;
                 client.canvas_refine(&body, &files).await
             })
             .await;
             let _ = this.update(cx, |this, cx| {
                 this.studio.saving = false;
+                if !this.owner() {
+                    return;
+                }
                 if let Ok(Ok(ref reply)) = result
                     && let Some(id) = reply["generation"]["key"].as_str()
                 {
@@ -304,7 +393,7 @@ impl Canvas {
                 return;
             }
             let m = event.keystroke.modifiers;
-            if key == "z" && (m.platform || m.control) {
+            if key == "z" && (m.platform || m.control) && !m.alt {
                 paint.update(cx, |editor, cx| editor.undo(m.shift, cx));
             }
         }
@@ -323,13 +412,18 @@ impl Canvas {
         let editor = self.studio.editor()?;
         let node = self.node(&target.node)?;
         let out = output(node);
-        let (w, h) = (num(&out["width"]).max(1.), num(&out["height"]).max(1.));
+        let (mut w, mut h) = (num(&out["width"]).max(1.), num(&out["height"]).max(1.));
         let p = cx.theme();
         let (layer, content, body_height, frame) = match editor {
             Editor::Paint(paint) => {
                 let layer = paint.update(cx, |editor, cx| editor.layer(cx));
                 let state = paint.read(cx);
-                (Some(layer), div().px(px(16.)).child(paint.clone()), state.height(), state.frame())
+                let frame = if target.tool == "outpaint" { state.frame() } else { (0., 0., 1., 1.) };
+                if matches!(target.tool, "crop" | "split") {
+                    let size = state.canvas_size();
+                    (w, h) = (size.0.max(1) as f32, size.1.max(1) as f32);
+                }
+                (Some(layer), div().px(px(16.)).child(paint.clone()), state.height(), frame)
             }
             Editor::Camera(camera) => (None, div().child(camera.clone()), camera.read(cx).height(), (0., 0., 1., 1.)),
         };
@@ -502,5 +596,97 @@ impl Canvas {
                 .when(blocked, |d| d.child(div().absolute().inset_0().occlude().cursor(CursorStyle::Arrow)))
                 .into_any_element(),
         )
+    }
+}
+
+impl Canvas {
+    fn transform_picture(&mut self, action: Picture, paint: Option<Entity<repaint::Repaint>>, cx: &mut Context<Self>) {
+        let original = if let Some(editor) = paint.as_ref() {
+            self.studio
+                .active
+                .as_ref()
+                .filter(|_| matches!(self.studio.editor(), Some(Editor::Paint(current)) if current == *editor))
+                .and_then(|target| self.node(&target.node).filter(|node| output(node)["id"] == target.file))
+        } else {
+            self.selected.first().and_then(|id| self.node(id))
+        }
+        .and_then(Original::picture);
+        let Some(original) = original.filter(|_| self.owner() && !self.fetching && !self.studio.saving) else {
+            if let Some(editor) = paint {
+                editor.update(cx, |paint, cx| paint.reset_busy(cx));
+            }
+            toast::error(cx, t("canvas.history.conflict"));
+            return;
+        };
+        self.flush_inspector(cx);
+        self.fetching = true;
+        self.studio.saving = paint.is_some();
+        let image = paint.as_ref().and_then(|_| self.studio.image.clone());
+        let source = original.clone();
+        let workspace = self.store.read(cx).local.as_ref().map(|local| local.workspace.clone());
+        let client = self.client(cx);
+        let reader = client.clone();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let files = shotpoet_core::spawn(async move {
+                let image = match image {
+                    Some(image) => image,
+                    None => source.load(&reader, workspace).await?,
+                };
+                tokio::task::spawn_blocking(move || action.files(&image.bytes, &source.name)).await.ok()?.ok()
+            })
+            .await;
+            let mut assets = vec![];
+            let mut error = None;
+            match files {
+                Ok(Some(files)) if this.update(cx, |this, _| original.present(this)).unwrap_or(false) => {
+                    let results = shotpoet_core::spawn(async move {
+                        use futures::{StreamExt, stream};
+                        stream::iter(files)
+                            .map(|file| {
+                                let client = client.clone();
+                                async move { client.upload(&file).await }
+                            })
+                            .buffered(3)
+                            .collect::<Vec<_>>()
+                            .await
+                    })
+                    .await;
+                    if let Ok(results) = results {
+                        for result in results {
+                            match result {
+                                Ok(upload) => assets.push(upload),
+                                Err(e) => {
+                                    error.get_or_insert_with(|| translate_server(&e.to_string()));
+                                }
+                            }
+                        }
+                    } else {
+                        error = Some(t("canvas.addTo.failed"));
+                    }
+                }
+                Ok(Some(_)) => error = Some(t("canvas.history.conflict")),
+                _ => error = Some(t("canvas.picture.failed")),
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.fetching = false;
+                this.studio.saving = false;
+                if let Some(editor) = paint {
+                    editor.update(cx, |paint, cx| paint.reset_busy(cx));
+                    if !assets.is_empty() && matches!(this.studio.editor(), Some(Editor::Paint(current)) if current == editor) {
+                        this.close_photo(true, cx);
+                    }
+                }
+                if let Some(message) = error {
+                    toast::error(cx, message);
+                }
+                this.add_extracted(original, assets, cx);
+                if this.closing {
+                    this.close(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 }

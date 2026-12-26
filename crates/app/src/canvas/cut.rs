@@ -27,20 +27,30 @@ impl Cut {
     }
 }
 
-fn clip(node: &Value) -> Option<Material> {
+fn clip(node: &Value, posters: &super::posters::Posters) -> Option<Material> {
     let out = output(node);
     let id = out["id"].as_str().filter(|id| !id.is_empty())?;
-    if out["status"] != "succeeded" || !out["deletedAt"].is_null() {
+    if out["status"] != "succeeded" || !out["deletedAt"].is_null() || out["pending"] == true {
         return None;
     }
-    let kind = match media(node) {
+    let kind = match out["kind"].as_str().filter(|s| !s.is_empty()).unwrap_or_else(|| media(node)) {
         "video" => MaterialKind::Video,
         "image" => MaterialKind::Image,
         "audio" => MaterialKind::Audio,
         _ => return None,
     };
+    let file = out["file"].as_str().filter(|s| !s.is_empty());
+    let alternate = match kind {
+        MaterialKind::Image => out["image"].as_str(),
+        MaterialKind::Video => out["video"].as_str(),
+        MaterialKind::Audio | MaterialKind::Text => None,
+    };
+    if file.is_none() && (node["kind"] == "asset" || alternate.is_none_or(str::is_empty)) {
+        return None;
+    }
     let index = array(&node["generation"]["outputs"]).iter().position(|o| o["id"] == id).unwrap_or(0);
-    let version = array(&node["versions"]).iter().position(|v| v == &node["generation"]["key"]).unwrap_or(0) + 1;
+    let generation = &node["generation"];
+    let version = array(&node["versions"]).iter().position(|v| v == &generation["key"] || v == &generation["id"]).unwrap_or(0) + 1;
     let image = kind == MaterialKind::Image;
     let item = Item {
         upload: Some(id.to_owned()),
@@ -54,7 +64,12 @@ fn clip(node: &Value) -> Option<Material> {
     let seconds = if image {
         0.
     } else {
-        out["duration"].as_f64().filter(|v| *v > 0.).or_else(|| node["generation"]["duration"].as_f64()).unwrap_or_default()
+        out["duration"]
+            .as_f64()
+            .filter(|v| *v > 0.)
+            .or_else(|| posters.get(node).map(|v| v.seconds))
+            .or_else(|| node["generation"]["duration"].as_f64())
+            .unwrap_or_default()
     };
     Some(Material { kind, item, seconds })
 }
@@ -71,8 +86,14 @@ fn uploads(record: &Value, outputs: &[Value]) -> impl Iterator<Item = Upload> {
         if out.duration <= 0. {
             out.duration = record["duration"].as_f64().unwrap_or_default();
         }
-        if out.file.is_none() {
-            out.file = out.video.clone().or_else(|| out.image.clone());
+        let file = out.file.take().filter(|s| !s.is_empty());
+        out.file = match out.kind.as_str() {
+            "video" => out.video.clone().filter(|s| !s.is_empty()).or(file),
+            "image" => file.or_else(|| out.image.clone()),
+            _ => file,
+        };
+        if out.file.as_deref().is_none_or(str::is_empty) {
+            return None;
         }
         Some(Upload { title: record["title"].as_str().unwrap_or_default().to_owned(), output: out })
     })
@@ -108,7 +129,7 @@ impl Canvas {
             .iter()
             .filter(|node| frame.map_or_else(|| self.selected.iter().any(|id| id == key(node)), |id| node["frame"] == id))
             .filter_map(|node| {
-                let material = clip(node)?;
+                let material = clip(node, &self.video_posters)?;
                 let bounds = self.boxes.get(key(node)).copied().unwrap_or_else(|| Rect::from_node(node));
                 Some((node, bounds, material))
             })
@@ -169,7 +190,7 @@ impl Canvas {
 
     pub(super) fn sync_clips(&mut self, cx: &mut Context<Self>) {
         if !self.owner() {
-            self.set_cut_view(CutView::Closed, cx);
+            self.cut = Cut::default();
             return;
         }
         let Some(store) = &self.cut.store else { return };
@@ -185,7 +206,7 @@ impl Canvas {
             }
         }
         store.update(cx, |store, cx| {
-            store.canvas_clips = self.nodes.iter().filter_map(clip).collect();
+            store.canvas_clips = self.nodes.iter().filter_map(|n| clip(n, &self.video_posters)).collect();
             if let Some(board) = store.board.as_mut() {
                 board.project.name = self.name.clone();
             }
@@ -194,7 +215,10 @@ impl Canvas {
     }
 
     fn init_cut(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let session = self.store.read(cx).for_canvas(self.board.clone(), self.name.clone());
+        let mut session = self.store.read(cx).for_canvas(self.board.clone(), self.name.clone());
+        if !self.realtime() {
+            session.use_local_cuts();
+        }
         let store = cx.new(|_| session);
         let stage = cx.new(|cx| EditingStage::new(store.clone(), window, cx));
         cx.subscribe_in(&stage, window, |this, _, event: &CutView, window, cx| {
@@ -206,7 +230,10 @@ impl Canvas {
         .detach();
         cx.subscribe(&store, |this, _, _: &SessionExpired, cx| this.store.update(cx, |_, cx| cx.emit(SessionExpired))).detach();
         cx.subscribe(&store, |this, _, _: &crate::store::CutCharged, cx| this.store.update(cx, |s, cx| s.load_profile(cx))).detach();
-        cx.subscribe(&store, |this, _, film: &CanvasFilm, cx| {
+        cx.subscribe(&store, |this, sender, film: &CanvasFilm, cx| {
+            if !this.owner() || this.cut.store.as_ref() != Some(&sender) {
+                return;
+            }
             this.set_cut_view(CutView::Dock, cx);
             this.cut.published = Some(film.clone());
             this.anchor = None;
@@ -239,7 +266,10 @@ impl Canvas {
             else {
                 return;
             };
-            let _ = this.update(cx, |_, cx| {
+            let _ = this.update(cx, |this, cx| {
+                if !this.owner() || this.cut.store.as_ref() != Some(&store) {
+                    return;
+                }
                 store
                     .update(cx, |store, cx| merge_sources(store, records.iter().flat_map(|g| uploads(g, array(&g["outputs"]))), false, cx));
             });

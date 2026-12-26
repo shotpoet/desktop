@@ -528,6 +528,7 @@
     "exportCodec": "This browser can't encode {resolution} video. Choose a lower resolution",
     "exportTooLong": "At {resolution} the video would be over 95 MB. Choose a lower resolution or shorten the cut",
     "exported": "Exported {name}",
+    "exportUploadFailed": "Exported {name}. Upload failed. Add it to the canvas from your disk library or Downloads.",
     "exportedManual": "Exported {name}. Handle the video file manually: {path}",
     "showTrack": "Show track",
     "hideTrack": "Hide track",

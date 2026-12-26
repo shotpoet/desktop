@@ -51,6 +51,9 @@ pub(super) fn preview(node: &Value) -> Option<&str> {
 }
 
 pub(super) fn prompt(node: &Value) -> String {
+    if node["kind"] == "script" && node["script"].is_object() {
+        return super::inspector::script::summary(&node["script"]);
+    }
     if let Some(text) = node["text"].as_str() {
         return text.to_owned();
     }
@@ -96,9 +99,7 @@ impl Rect {
         let kind = media(node);
         let (w, h) = match kind {
             "text" | "script" => {
-                let lines: f32 = node["text"]
-                    .as_str()
-                    .unwrap_or_default()
+                let lines: f32 = prompt(node)
                     .split('\n')
                     .map(|row| {
                         let units: f32 = row.chars().map(|c| if c > '\u{2e7f}' { 1. } else { 0.52 }).sum();

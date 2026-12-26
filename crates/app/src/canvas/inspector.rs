@@ -26,6 +26,7 @@ mod panel;
 pub(super) mod params;
 pub(super) mod prompt;
 mod run;
+pub(super) mod script;
 pub(super) mod sources;
 
 fn string(value: &Value) -> &str {
@@ -35,8 +36,10 @@ fn string(value: &Value) -> &str {
 #[derive(Default)]
 pub(super) struct Inspector {
     active: Option<Edit>,
+    sheet: Option<script::Sheet>,
+    pub(super) focus_new: Option<String>,
     timer: Option<Task<()>>,
-    menu: Option<(Bounds<Pixels>, Entity<MenuView>, Subscription)>,
+    pub(super) menu: Option<(Bounds<Pixels>, Entity<MenuView>, Subscription)>,
     held: HashMap<String, (Value, Option<SaveError>)>,
     audio: Option<Vec<Value>>,
     video: Option<Vec<Value>>,
@@ -67,6 +70,9 @@ struct Edit {
 
 pub(super) fn fields(node: &Value) -> Value {
     let mut value = json!({"name":string(&node["name"]),"text":string(&node["text"]),"inputs":array(&node["inputs"])});
+    if node["kind"] == "script" && node["script"].is_object() {
+        value["script"] = node["script"].clone();
+    }
     if node["kind"] == "generation" {
         value["draft"] = params::from_record(&node["generation"]);
     } else if node["kind"] == "draft" {
@@ -87,6 +93,7 @@ impl Edit {
     fn dirty(&self) -> bool {
         self.value["name"] != self.base["name"]
             || self.value["text"] != self.base["text"]
+            || self.value["script"] != self.base["script"]
             || (self.kind == "draft" && self.value != self.base)
     }
 
@@ -100,6 +107,10 @@ impl Edit {
             patch["draft"] = self.value["draft"].clone();
             patch["inputs"] = self.value["inputs"].clone();
             patch["expect"] = json!({"draft":self.base["draft"],"inputs":self.base["inputs"]});
+        }
+        if self.base["script"] != self.value["script"] {
+            patch["script"] = self.value["script"].clone();
+            patch["expectScript"] = self.base["script"].clone();
         }
         if self.base["text"] != self.value["text"] {
             patch["text"] = self.value["text"].clone();
@@ -214,7 +225,7 @@ impl Canvas {
                     edit.value["name"] = json!(input.read(cx).value().to_string());
                     this.schedule_save(cx);
                 }
-                InputEvent::PressEnter { .. } => window.blur(cx),
+                InputEvent::PressEnter { .. } => this.focus.focus(window, cx),
                 InputEvent::Blur => this.schedule_save(cx),
                 _ => {}
             }
@@ -301,7 +312,7 @@ impl Canvas {
             return;
         }
         for item in array(&body["nodes"]) {
-            if item["draft"].is_null() && item["text"].is_null() && item["name"].is_null() {
+            if item["draft"].is_null() && item["text"].is_null() && item["name"].is_null() && item["script"].is_null() {
                 continue;
             }
             let key = string(&item["key"]);
@@ -311,7 +322,7 @@ impl Canvas {
                 self.inspector.timer = None;
             } else if let Some(node) = self.nodes.iter().find(|node| node["key"] == key) {
                 let mut local = fields(node);
-                for key in ["name", "text", "draft", "inputs"] {
+                for key in ["name", "text", "draft", "inputs", "script"] {
                     if !item[key].is_null() {
                         local[key] = item[key].clone();
                     }
@@ -322,7 +333,7 @@ impl Canvas {
         cx.notify();
     }
 
-    fn save_and_send(&mut self, method: Method, action: &str, body: Value, cx: &mut Context<Self>) {
+    pub(super) fn save_and_send(&mut self, method: Method, action: &str, body: Value, cx: &mut Context<Self>) {
         let Some(edit) = self.inspector.active.as_ref() else { return };
         if self.busy || !self.owner() || edit.save_error.is_some() {
             return;
@@ -343,6 +354,9 @@ impl Canvas {
             return;
         };
         if edit.kind == "script" {
+            if string(&edit.value["text"]).trim().is_empty() && array(&node["inputs"]).is_empty() {
+                return;
+            }
             self.save_and_send(Method::POST, "breakdown", json!({"language":language().code(),"dialogue":edit.dialogue}), cx);
             return;
         }
@@ -360,7 +374,14 @@ impl Canvas {
         }
         let price = self.unit_price(edit, cx);
         let draft = &edit.value["draft"];
-        if edit.modified() && draft["audio"].is_null() && draft["videoEdit"].is_null() {
+        if !self.realtime() && edit.kind == "draft" {
+            let mut member = json!({"node":edit.key});
+            if let Some(price) = price {
+                member["maxUnitCredits"] = json!(price);
+            }
+            self.flush_inspector(cx);
+            self.send(Method::POST, self.endpoint("runs"), json!({"members":[member]}), cx);
+        } else if (!self.realtime() || edit.modified()) && draft["audio"].is_null() && draft["videoEdit"].is_null() {
             let body = params::version_payload(node, draft, price, &self.client_key);
             self.flush_inspector(cx);
             self.send(Method::POST, "/api/generations".to_owned(), body, cx);

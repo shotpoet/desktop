@@ -178,6 +178,7 @@ impl EditingStage {
         let store = self.store.read(cx);
         let timeline = store.current_timeline();
         let ready = store.editing.cuts_ready;
+        let local = store.local_cuts();
         let changes = store.replacements(&timeline);
 
         let count = changes.len();
@@ -207,9 +208,9 @@ impl EditingStage {
                     },
                     cx,
                 )))
-                .child(self.rough_button(p, cx));
+                .when(!local, |bar| bar.child(self.rough_button(p, cx)));
         }
-        if full && ready {
+        if full && ready && !local {
             bar = bar.children(self.erase_button(p, cx));
         }
         if count > 0 {

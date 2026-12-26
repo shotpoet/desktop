@@ -520,6 +520,7 @@
     "exportCodec": "このブラウザでは {resolution} の動画をエンコードできません。解像度を下げてください",
     "exportTooLong": "{resolution} では 95 MB を超えます。解像度を下げるか、長さを短くしてください",
     "exported": "{name} を書き出しました",
+    "exportUploadFailed": "{name} を書き出しましたが、アップロードできませんでした。ディスクライブラリまたはダウンロードからキャンバスに追加できます。",
     "exportedManual": "{name} を書き出しました。動画ファイルは手動で処理してください：{path}",
     "showTrack": "トラックを表示",
     "hideTrack": "トラックを非表示",

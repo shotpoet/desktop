@@ -160,5 +160,32 @@
     "reset": "還原"
   },
   "memberCapShort": "本月額度已用完",
-  "promptCount": "{length} / {max} 個字元"
+  "promptCount": "{length} / {max} 個字元",
+  "script": {
+    "editShots": "編輯分鏡",
+    "saveFailed": "無法儲存腳本",
+    "title": "標題",
+    "style": "風格",
+    "columns": {
+      "source": "原片時間",
+      "name": "名稱",
+      "prompt": "設定",
+      "action": "內容",
+      "size": "景別",
+      "camera": "運鏡",
+      "light": "光影",
+      "image": "首幀畫面",
+      "video": "動作與鏡頭",
+      "dialogue": "台詞"
+    },
+    "addShot": "新增分鏡",
+    "addCharacter": "新增角色",
+    "addScene": "新增場景",
+    "moveUp": "上移",
+    "moveDown": "下移",
+    "insertBelow": "在下方插入",
+    "noScene": "無場景",
+    "noCharacters": "無",
+    "separator": "、"
+  }
 }

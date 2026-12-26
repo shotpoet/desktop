@@ -28,12 +28,15 @@ fn script_title(part: &Value, index: usize) -> String {
 }
 
 impl Canvas {
-    fn conflict(&self, edit: &Edit, cx: &Context<Self>) -> Div {
+    pub(super) fn conflict(&self, edit: &Edit, cx: &Context<Self>) -> Div {
         let p = cx.theme();
         let is_text = matches!(edit.kind.as_str(), "text" | "script");
         let (warning, save, discard) = match (edit.save_error, is_text) {
             (Some(SaveError::Conflict), true) => ("canvas.text.clashText", "canvas.text.clashMine", "canvas.text.clashTheirs"),
             (Some(SaveError::Conflict), false) => ("canvasInspector.clashDraft", "canvasInspector.keepMine", "canvasInspector.keepTheirs"),
+            (Some(SaveError::Failed), _) if edit.kind == "script" => {
+                ("composer.script.saveFailed", "common.retry", "canvas.composer.discard")
+            }
             _ => (if is_text { "canvas.text.saveFailed" } else { "canvas.draft.saveFailed" }, "common.retry", "canvas.composer.discard"),
         };
         section()
@@ -95,7 +98,7 @@ impl Canvas {
         })
     }
 
-    fn script_expansion(&self, script: &Value, edit: &Edit, cx: &Context<Self>) -> Div {
+    pub(super) fn script_expansion(&self, script: &Value, edit: &Edit, cx: &Context<Self>) -> Div {
         let p = cx.theme();
         let mut block = section().child(div().t_body_strong().child(t("canvas.script.expand")));
         let mut expansion = json!({"stills":edit.media!="clips","clips":edit.media!="stills","image":self.default_draft("image",cx),"video":self.default_draft("video",cx)});
@@ -158,7 +161,11 @@ impl Canvas {
             .child(
                 button::dark("canvas-expand-script", t_with("canvas.script.add", &[("count", count.to_string())]))
                     .disabled(count == 0 || count > 100 || self.busy || edit.save_error.is_some())
-                    .on_click(cx.listener(move |this, _, _, cx| this.save_and_send(Method::POST, "expand", expansion.clone(), cx))),
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.inspector.sheet = None;
+                        this.focus.focus(window, cx);
+                        this.save_and_send(Method::POST, "expand", expansion.clone(), cx);
+                    })),
             )
     }
 
@@ -166,8 +173,8 @@ impl Canvas {
         let blank = string(&edit.value["text"]).trim().is_empty();
         let disabled = self.busy || edit.save_error.is_some();
         if edit.kind == "script" {
-            let video = array(&node["inputs"]).iter().any(|i| i["role"] == "video");
-            let script = &node["script"];
+            let video = self.script_video(node);
+            let script = &edit.value["script"];
             let action = match (video, script.is_object()) {
                 (true, true) => "canvas.script.fromVideoAgain",
                 (true, false) => "canvas.script.fromVideo",
@@ -175,10 +182,13 @@ impl Canvas {
                 (false, false) => "canvas.script.breakdown",
             };
             return section()
-                .when(video, |b| b.child(self.pick("dialogue", t("canvas.script.dialogue"), &json!(edit.dialogue), toggle(), cx)))
+                .when(video, |b| {
+                    b.child(self.pick("dialogue", t("canvas.script.dialogue"), &json!(edit.dialogue), toggle(), cx))
+                        .when(edit.dialogue, |b| b.child(label(t("canvas.script.dialogueNote"), cx.theme())))
+                })
                 .child(
                     button::primary("canvas-breakdown", t(action))
-                        .disabled(disabled || (blank && !video))
+                        .disabled(disabled || (blank && array(&node["inputs"]).is_empty()))
                         .on_click(cx.listener(|this, _, _, cx| this.generate_selected(cx))),
                 )
                 .when(script.is_object(), |b| b.child(self.script_expansion(script, edit, cx)));
@@ -254,6 +264,18 @@ impl Canvas {
             )
     }
 
+    pub(super) fn inspector_popup(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.inspector.menu.as_ref().map(|(bounds, view, _)| {
+            let target = cx.entity().downgrade();
+            menu::show(window, cx, view, *bounds, Place::new(Side::Below, Align::End, 4.).menu(), move |_, cx| {
+                let _ = target.update(cx, |this, cx| {
+                    this.inspector.menu = None;
+                    cx.notify();
+                });
+            })
+        })
+    }
+
     pub(in crate::canvas) fn inspector(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(node) = self.selected.first().and_then(|id| self.node(id)).cloned() else { return div().into_any_element() };
         let p = cx.theme();
@@ -262,6 +284,10 @@ impl Canvas {
             self.fetch_fixed_models(kind, cx);
         }
         self.bind_editor(&node, window, cx);
+        if self.inspector.focus_new.as_ref().is_some_and(|id| node["key"] == *id) {
+            self.inspector.focus_new = None;
+            self.focus_inspector(window, cx);
+        }
         let library = self.library_control(&node, cx);
         let edit = self.inspector.active.as_ref().unwrap();
         let textual = matches!(edit.kind.as_str(), "text" | "script");
@@ -363,7 +389,13 @@ impl Canvas {
             body = body.child(self.pick("chosen", t("canvas.results.title"), &node["chosen"], choices, cx));
         }
         if self.read_only || locked || tool(&node) || edit.kind == "asset" || (edit.kind == "generation" && !self.owner()) {
-            let text = if textual { string(&node["text"]).to_owned() } else { super::super::layout::prompt(&node) };
+            let text = if textual && node["script"].is_object() {
+                script::summary(&node["script"])
+            } else if textual {
+                string(&node["text"]).to_owned()
+            } else {
+                super::super::layout::prompt(&node)
+            };
             if !text.is_empty() {
                 body = body.child(div().flex_none().t_body().child(text));
             }
@@ -384,7 +416,9 @@ impl Canvas {
                 body = body.children(self.operation_control(edit, cx));
             }
             if (textual || generation) && draft["audio"]["operation"] != "separate" {
-                let label_text = if edit.kind == "script" {
+                let label_text = if edit.kind == "script" && self.script_video(&node) {
+                    "canvas.script.notes"
+                } else if edit.kind == "script" {
                     "canvas.script.edit"
                 } else if textual {
                     "canvas.text.edit"
@@ -397,21 +431,20 @@ impl Canvas {
                         .child(Textarea::new(&edit.editor).h(px(if textual { 176. } else { 108. })).token(token_chip)),
                 );
             }
+            if edit.value["script"].is_object() {
+                body = body.child(
+                    button::outline("edit-script", t("composer.script.editShots"))
+                        .icon("agent-storyboard")
+                        .on_click(cx.listener(|this, _, window, cx| this.open_script(window, cx))),
+                );
+            }
             if textual && self.owner() {
                 body = body.child(self.text_actions(&node, edit, cx));
             } else if generation {
                 body = body.child(if fixed { self.fixed_controls(edit, cx) } else { self.visual_controls(edit, cx) });
             }
         }
-        let popup = self.inspector.menu.as_ref().map(|(bounds, view, _)| {
-            let target = cx.entity().downgrade();
-            menu::show(window, cx, view, *bounds, Place::new(Side::Below, Align::End, 4.).menu(), move |_, cx| {
-                let _ = target.update(cx, |this, cx| {
-                    this.inspector.menu = None;
-                    cx.notify();
-                });
-            })
-        });
+        let popup = self.inspector_popup(window, cx);
         div()
             .id("canvas-inspector")
             .w(px(310.))

@@ -510,6 +510,7 @@ impl gpui_kit::EventEmitter<CanvasFilm> for AppStore {}
 
 struct Pipeline {
     canvas: bool,
+    local_canvas: bool,
     materials: Materials,
     client: Arc<Client>,
     destination: Option<(Arc<Workspace>, String)>,
@@ -628,7 +629,8 @@ async fn publish(
     };
 
     if context.canvas {
-        return canvas::publish(context, request, shared, output, video()?).await;
+        let bytes = if context.local_canvas { None } else { Some(video()?) };
+        return canvas::publish(context, request, shared, output, bytes).await;
     }
     if let Some((workspace, library)) = &context.destination {
         set(shared, ExportPhase::Saving);
@@ -768,6 +770,7 @@ impl AppStore {
         let root = self.root.clone();
         let client = self.client.clone();
         let canvas = self.canvas_board.is_some();
+        let local_canvas = self.local_cuts();
         let epoch = self.epoch;
 
         self.export.job = Some(ExportJob { phase: ExportPhase::Preparing { done: 0, total: 0 }, cancel: cancel.clone() });
@@ -784,7 +787,7 @@ impl AppStore {
             } else {
                 None
             };
-            run(Pipeline { canvas, materials, client, destination }, request, progress, cancel).await
+            run(Pipeline { canvas, local_canvas, materials, client, destination }, request, progress, cancel).await
         });
 
         cx.spawn(async move |this, cx| {
@@ -850,6 +853,8 @@ impl AppStore {
                     true,
                     cx,
                 );
+            } else if record.error.is_some() {
+                self.notify_export(t_with("agent.editing.exportUploadFailed", &[("name", name.clone())]), false, cx);
             }
             if let Some(upload) = record.upload {
                 cx.emit(CanvasFilm { upload, name });

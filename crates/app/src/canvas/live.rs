@@ -8,6 +8,7 @@ use std::{
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use shotpoet_core::api::Error;
 use shotpoet_core::api::canvas_live::{Peer, Room as Connection, RoomView, Signal};
 use tokio::sync::watch;
 
@@ -24,6 +25,7 @@ const PRESENCE_GAP: Duration = Duration::from_millis(120);
 
 #[derive(Default, PartialEq)]
 struct Cursor {
+    local: Option<XY>,
     point: Option<XY>,
     nodes: Vec<String>,
     view: Option<RoomView>,
@@ -35,8 +37,9 @@ pub(super) struct Room {
     stream: Option<Task<()>>,
     heartbeat: Option<Task<()>>,
     pull: Option<Task<()>>,
-    failures: u8,
+    retry_full: Option<bool>,
     outgoing: Option<watch::Sender<Cursor>>,
+    sending: Option<Task<()>>,
     pub(super) member_tag: String,
     peers: BTreeMap<String, members::Participant>,
     members: members::Members,
@@ -47,22 +50,16 @@ pub(super) struct Room {
 }
 
 impl Canvas {
+    pub(super) fn poll_snapshot(&mut self, cx: &mut Context<Self>) {
+        self.pull_live(Duration::from_secs(4), true, cx);
+    }
+
     pub(super) fn join_room(&mut self, cx: &mut Context<Self>) {
         if self.board.is_empty() || self.room.connection.is_some() {
             return;
         }
-        let connection = Connection::new(self.client(cx), &self.board, &self.client_key);
-        self.room.connection = Some(connection.clone());
-        let mut events = connection.events();
-
+        self.room.connection = Some(Connection::new(self.client(cx), &self.board, &self.client_key));
         self.update_live_access(cx);
-        self.room.stream = Some(cx.spawn(async move |this, cx| {
-            while let Some(signal) = events.recv().await {
-                if this.update(cx, |this, cx| this.hear(signal, cx)).is_err() {
-                    return;
-                }
-            }
-        }));
         self.room.heartbeat = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(25)).await;
@@ -84,33 +81,62 @@ impl Canvas {
     }
 
     pub(super) fn update_live_access(&mut self, cx: &mut Context<Self>) {
-        self.room.failures = 0;
-        if self.read_only {
-            self.room.outgoing = None;
-            self.room.comments = Default::default();
-            self.room.sharing.open = false;
+        let Some(connection) = self.room.connection.clone() else { return };
+        if self.room.stream.is_some() && self.read_only == self.room.outgoing.is_none() {
             return;
         }
-        let Some(connection) = self.room.connection.clone() else { return };
-        if self.room.outgoing.is_some() {
+        // 服务端在订阅时决定是否接收成员与评论事件，权限变化后重新加入
+        self.room.online = None;
+        self.room.peers.clear();
+        self.room.members = Default::default();
+        let mut events = connection.events();
+        self.room.stream = Some(cx.spawn(async move |this, cx| {
+            while let Some(signal) = events.recv().await {
+                if this.update(cx, |this, cx| this.hear(signal, cx)).is_err() {
+                    return;
+                }
+            }
+        }));
+        if self.read_only {
+            self.room.outgoing = None;
+            self.room.sending = None;
+            self.room.comments = Default::default();
+            self.room.sharing.open = false;
             return;
         }
         // 连续移动只传最后一个位置，同一时间只发一个请求
         let (outgoing, mut updates) = watch::channel(Cursor::default());
         self.room.outgoing = Some(outgoing);
-        shotpoet_core::spawn(async move {
-            while updates.changed().await.is_ok() && updates.has_changed().is_ok() {
+        self.room.sending = Some(cx.spawn(async move |this, cx| {
+            while updates.changed().await.is_ok() {
                 let (point, nodes, view) = {
                     let current = updates.borrow_and_update();
                     (current.point, current.nodes.clone(), current.view)
                 };
-                let _ = connection.presence_with_view(point, &nodes, view).await;
-                tokio::time::sleep(PRESENCE_GAP).await;
+                let room = connection.clone();
+                let reply = shotpoet_core::spawn(async move { room.presence_with_view(point, &nodes, view).await }).await;
+                let gap = match reply {
+                    Ok(Err(err @ (Error::Unauthorized | Error::Status { status: 403 | 404, .. }))) => {
+                        let _ = this.update(cx, |this, cx| this.check_room_access(&err, cx));
+                        Duration::from_secs(4)
+                    }
+                    Ok(Err(Error::RateLimited { retry_after, .. })) => Duration::from_secs(retry_after.unwrap_or(60).max(1)),
+                    _ => PRESENCE_GAP,
+                };
+                cx.background_executor().timer(gap).await;
             }
-        });
-        if self.room.online == Some(true) {
-            self.reload_comments(cx);
-            self.announce(true);
+        }));
+    }
+
+    fn check_room_access(&mut self, error: &Error, cx: &mut Context<Self>) {
+        match error {
+            Error::Unauthorized => {
+                self.deny_access(cx);
+                self.store.update(cx, |_, cx| cx.emit(crate::store::SessionExpired));
+            }
+            // 评论可能单独被删除，分享链接也可能降为只读，按画布权限决定能否继续访问
+            Error::Status { status: 403 | 404, .. } => self.catch_up(cx),
+            _ => {}
         }
     }
 
@@ -123,24 +149,32 @@ impl Canvas {
             cx.background_executor().timer(delay).await;
             let _ = this.update(cx, |this, cx| {
                 this.room.pull = None;
-                this.refresh_cuts(cx);
+                this.room.retry_full = None;
+                if this.realtime() {
+                    this.refresh_cuts(cx);
+                }
                 this.load(full, cx);
             });
         }));
     }
 
-    pub(super) fn retry_live(&mut self, full: bool, err: shotpoet_core::api::Error, cx: &mut Context<Self>) {
-        use shotpoet_core::api::Error;
-        let delay = match err {
-            Error::RateLimited { retry_after, .. } => retry_after.unwrap_or(60).max(1),
-            Error::Network(_) | Error::Decode(_) | Error::Status { status: 408 | 500.., .. } => {
-                let seconds = 4 << self.room.failures;
-                self.room.failures = (self.room.failures + 1).min(4);
-                seconds
-            }
+    /// 重连时立即补齐中断期间的变更，限流期间沿用服务端指定的等候时间
+    fn catch_up(&mut self, cx: &mut Context<Self>) {
+        let retry = self.room.retry_full.take();
+        if retry.is_some() {
+            self.room.pull = None;
+        }
+        self.pull_live(PRESENCE_GAP, retry.unwrap_or(false), cx);
+    }
+
+    pub(super) fn retry_live(&mut self, full: bool, err: Error, cx: &mut Context<Self>) {
+        let (delay, retry) = match err {
+            Error::RateLimited { retry_after, .. } => (retry_after.unwrap_or(60).max(1), None),
+            Error::Network(_) | Error::Decode(_) | Error::Status { status: 408 | 500.., .. } => (4, Some(full)),
             _ => return,
         };
         self.room.pull = None;
+        self.room.retry_full = retry;
         self.pull_live(Duration::from_secs(delay), full, cx);
     }
 
@@ -149,19 +183,22 @@ impl Canvas {
         match signal {
             Signal::Connected | Signal::Sync => {
                 self.room.online = Some(true);
-                self.pull_live(PRESENCE_GAP, false, cx);
+                self.catch_up(cx);
                 self.reload_comments(cx);
                 self.announce(true);
             }
             Signal::Disconnected => {
                 self.room.online = Some(false);
                 self.room.peers.clear();
+                self.room.members = Default::default();
                 self.pull_live(PRESENCE_GAP, false, cx);
             }
+            Signal::Denied => self.deny_access(cx),
+            Signal::SessionExpired => self.check_room_access(&Error::Unauthorized, cx),
             Signal::Change => return self.pull_live(PRESENCE_GAP, false, cx),
             Signal::Comments => return self.reload_comments(cx),
             Signal::Join { client, presence } | Signal::Presence { client, presence } => {
-                if client == self.client_key {
+                if self.read_only || client == self.client_key {
                     return;
                 }
                 let peer = members::Participant::received(presence, self.room.peers.get(&client));
@@ -204,9 +241,12 @@ impl Canvas {
             RoomView { x, y, width: width / self.scale, height: height / self.scale }
         });
         sender.send_if_modified(|cursor| {
-            if !force && cursor.point == point && cursor.nodes == selection && cursor.view == view {
+            // 跟随时镜头移动不代表本机指针移动
+            let unchanged = if self.room.members.following.is_some() { cursor.local == self.room.point } else { cursor.point == point };
+            if !force && unchanged && cursor.nodes == selection && cursor.view == view {
                 return false;
             }
+            cursor.local = self.room.point;
             cursor.point = point;
             cursor.view = view;
             cursor.nodes.clear();
@@ -247,12 +287,11 @@ impl Canvas {
                     .tooltip(tooltip::text(t("canvasLive.reconnect"))),
             );
         }
-        row = row.children(self.member_button(window, cx));
-        if !self.read_only {
-            row = row.child(self.comment_button(cx));
-            if self.owner() {
-                row = row.child(self.share_button(window, cx));
-            }
+        if self.realtime() && !self.read_only {
+            row = row.children(self.member_button(window, cx)).child(self.comment_button(cx));
+        }
+        if self.owner() && (self.realtime() || self.store.read(cx).account.workspace.is_some()) {
+            row = row.child(self.share_button(window, cx));
         }
         row.into_any_element()
     }
@@ -262,6 +301,7 @@ impl Canvas {
         let p = cx.theme();
         let mut layer = div().absolute().inset_0().overflow_hidden();
         let now = Instant::now();
+        let reduce_motion = cx.reduce_motion();
         for (client, participant) in self.other_members() {
             let peer = &participant.peer;
             let color = user_color(&peer.name, p);
@@ -285,8 +325,9 @@ impl Canvas {
                     );
                 }
             }
-            if let Some((x, y)) = participant.point(now) {
-                if participant.moving(now) {
+            let point = if reduce_motion { peer.x.zip(peer.y) } else { participant.point(now) };
+            if let Some((x, y)) = point {
+                if !reduce_motion && participant.moving(now) {
                     window.request_animation_frame();
                 }
                 let (left, top) = self.screen(x, y);

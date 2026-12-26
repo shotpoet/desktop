@@ -1,6 +1,7 @@
 //! 画布成片发布到资源库，优先把文件保存在用户选中的工作目录
 
-use super::{Done, ExportPhase, ExportRecord, ExportRequest, Failure, Path, Pipeline, Shared, downloads, set, with_path};
+use super::{Done, ExportPhase, ExportRecord, ExportRequest, Failure, Path, Pipeline, Shared, downloads, set};
+use shotpoet_core::api::library::UploadFile;
 use std::io::ErrorKind;
 use tokio::fs;
 
@@ -9,14 +10,27 @@ pub(super) async fn publish(
     request: &ExportRequest,
     shared: &Shared,
     output: &Path,
-    video: Vec<u8>,
+    video: Option<Vec<u8>>,
 ) -> Result<Done, Failure> {
     set(shared, ExportPhase::Uploading);
-    let upload = context.client.upload_canvas_export(&request.edit, video, &request.timeline).await.map_err(|e| with_path(&e, output))?;
-
+    let local_name = shotpoet_local::workspace::export_name(&request.project, 1);
+    let published = if let Some(video) = video {
+        context.client.upload_canvas_export(&request.edit, video, &request.timeline).await
+    } else {
+        let mut file = UploadFile::path(output).with_mime("video/mp4");
+        file.name = local_name.clone();
+        context.client.upload(&file).await
+    };
+    // 本机成片的归档不依赖云端发布成功
+    let (id, name, created_at, upload, error) = match published {
+        Ok(media) => {
+            let id = media.output.id;
+            let name = if media.title.trim().is_empty() { local_name } else { media.title };
+            (id.clone(), name, media.created_at, Some(id), None)
+        }
+        Err(e) => (format!("desktop-{}", super::client_key()), local_name, Default::default(), None, Some(e.to_string())),
+    };
     set(shared, ExportPhase::Saving);
-    let id = upload.output.id;
-    let name = if upload.title.trim().is_empty() { format!("{}.mp4", request.project) } else { upload.title };
     let manual = if let Some((workspace, library)) = &context.destination {
         workspace.queue_export(library, output, &id, &request.project, &name).await.err().map(|_| output.to_owned())
     } else {
@@ -25,9 +39,10 @@ pub(super) async fn publish(
     let record = ExportRecord {
         edit: Some(request.edit.clone()),
         name: name.clone(),
-        upload: Some(id),
+        upload,
+        error,
         title: Some(name),
-        created_at: upload.created_at,
+        created_at,
         status: "done".into(),
         resolution: Some(request.resolution.clone()),
         fps: Some(request.fps.into()),

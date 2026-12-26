@@ -122,7 +122,7 @@ pub(super) struct Camera {
     sliders: [(FocusHandle, BoundsCell); 4],
     models: Vec<Model>,
     icons: Images,
-    draft: Value,
+    pub(super) draft: Value,
     search: Entity<InputState>,
     menu: Option<Menu>,
     model_button: BoundsCell,
@@ -134,6 +134,7 @@ impl Camera {
         light: bool,
         node: &Value,
         models: &[Model],
+        previous: &Value,
         image: Option<Arc<Image>>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -164,7 +165,7 @@ impl Camera {
             camera_rows: 3,
             drag: None,
             sliders: std::array::from_fn(|_| (cx.focus_handle().tab_stop(true), BoundsCell::default())),
-            draft: settings::reference_draft(node, &models),
+            draft: settings::reference_draft(node, &models, previous),
             models,
             icons: Images::default(),
             search,
@@ -386,7 +387,7 @@ impl Render for Camera {
 
 impl Canvas {
     pub(super) fn reshoot(&mut self, event: &Reshoot, cx: &mut Context<Self>) {
-        if self.busy || self.read_only || self.board.is_empty() || !self.reshoot_pending.is_empty() || event.prompts.is_empty() {
+        if self.busy || !self.owner() || self.board.is_empty() || !self.reshoot_pending.is_empty() || event.prompts.is_empty() {
             return;
         }
         let Some(source) = self.nodes.iter().find(|n| {
@@ -394,12 +395,14 @@ impl Canvas {
                 && n["generation"]["key"] == event.version
                 && output_index(n) == event.index
                 && output(n)["id"] == event.image_id
+                && output(n)["status"] == "succeeded"
+                && output(n)["deletedAt"].is_null()
         }) else {
             toast::error(cx, t("canvas.run.reason.changed"));
             return;
         };
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as i64;
-        let order = self.nodes.iter().filter_map(|n| n["order"].as_i64()).fold(now, |next, v| next.max(v + 1));
+        let order = self.nodes.iter().filter_map(|n| n["order"].as_i64()).fold(now, |next, v| next.max(v.saturating_add(1)));
         let inputs = json!([{"node":event.source,"role":"ref","index":event.index}]);
         let free = |node: &Value| node["x"].is_number() && node["y"].is_number();
         let mut placed = self.nodes.iter().filter(|n| free(n)).map(Rect::from_node).collect::<Vec<_>>();
@@ -407,7 +410,7 @@ impl Canvas {
         let mut nodes = Vec::with_capacity(event.prompts.len());
         for (i, prompt) in event.prompts.iter().enumerate() {
             let mut node = json!({"key":new_key(),"kind":"draft","draft":event.draft,"inputs":inputs,
-                "chosen":0,"x":null,"y":null,"order":order+i as i64,"createdAt":now+i as i64});
+                "chosen":0,"x":null,"y":null,"order":order.saturating_add(i as i64),"createdAt":now+i as i64});
             node["draft"]["prompt"] = json!([prompt]);
             if source["frame"].as_str().is_some_and(|s| !s.is_empty()) {
                 node["frame"] = source["frame"].clone();

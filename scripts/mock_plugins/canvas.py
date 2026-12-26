@@ -238,6 +238,47 @@ def add_node(db, data, values):
     return item
 
 
+def script_action(db, data, item, part, body):
+    links = item.get('inputs', [])
+    source = find(data['nodes'], links[0]['node']) if links else None
+    story = item.get('text') or (source or {}).get('text') or '雨夜的车站'
+    if part == 'describe':
+        item['text'] = '站台灯照亮雨中的行人，镜头从远景推近。'
+    elif part == 'write':
+        item['text'] = story + '，水面泛起涟漪。' if body['action'] == 'expand' else story.strip().rstrip('。') + '。'
+    elif part == 'breakdown':
+        item['script'] = {
+            'title': story.splitlines()[0][:24], 'style': '夜景，冷色调',
+            'characters': [{'id': 'c1', 'name': '旅客', 'prompt': '穿长风衣的旅客'}],
+            'scenes': [{'id': 'l1', 'name': '车站', 'prompt': '夜雨中的车站'}],
+            'shots': [{'id': 's1', 'characters': ['c1'], 'scene': 'l1', 'seconds': 5, 'action': story,
+                       'image': '@[c1] 走向 @[l1]', 'video': '缓慢推近', 'dialogue': ''}],
+        }
+    elif part == 'expand':
+        created, frames = [], []
+        for col, group in enumerate(('characters', 'scenes', 'shots')):
+            rows = [row for row in item['script'][group] if row['id'] in body[group]]
+            if not rows:
+                continue
+            frame = dict(key=f'f{time.time_ns()}', x=col * 1560, y=800, w=1480, h=len(rows) * 480,
+                         title=body['titles'][col], locked=False, collapsed=False, color=col)
+            frames.append(frame)
+            for i, row in enumerate(rows):
+                still, video = group != 'shots' or body['stills'], group == 'shots' and body['clips']
+                refs = []
+                for media in (['image'] if still else []) + (['video'] if video else []):
+                    draft = dict(body[media], prompt=[row.get(media) or row.get('prompt') or row.get('action') or ''])
+                    if media == 'video':
+                        draft['duration'] = row['seconds']
+                    child = add_node(db, data, dict(kind='draft', draft=draft, frame=frame['key'], inputs=refs,
+                                                    x=frame['x'] + 48 + 720 * len(refs), y=880 + 480 * i))
+                    created.append(child)
+                    refs = [{'role': 'start', 'node': child['key'], 'index': 0}]
+        data['frames'].extend(frames)
+        return {'nodes': created, 'frames': frames}
+    return item
+
+
 def patch_nodes(data, body):
     changes = []
     for field in ('nodes', 'frames'):
@@ -247,7 +288,7 @@ def patch_nodes(data, body):
                 return 404, {}
             if any(item.get(k) != v for k, v in patch.get('expect', {}).items()):
                 return 409, {}
-            for before, field_name in [('expectScene', 'scene'), ('expectText', 'text'), ('expectName', 'name'), ('expectFrame', 'frame')]:
+            for before, field_name in [('expectScript', 'script'), ('expectScene', 'scene'), ('expectText', 'text'), ('expectName', 'name'), ('expectFrame', 'frame')]:
                 if before in patch and patch[before] != item.get(field_name, ''):
                     return 409, {}
             if any(item.get(k) != v for k, v in patch.get('expectPosition', {}).items()):
@@ -634,6 +675,10 @@ def handle_http(method, path, query, body, state, headers):
             if collection == 'groups' and 'expectName' in body:
                 if item['name'] != body.pop('expectName'):
                     return 409, {}
+            if collection == 'nodes' and method == 'POST' and part in ('describe', 'write', 'breakdown', 'expand'):
+                result = script_action(db, data, item, part, body)
+                publish(data, client)
+                return 200, result
             if part == 'launch':
                 result = launch(db, data['nodes'], item, body.get('draft'))
                 publish(data, client)

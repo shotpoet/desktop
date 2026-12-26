@@ -6,6 +6,7 @@ use crate::ui::dialog;
 
 #[derive(Default)]
 pub(super) struct Manage {
+    pub(super) list: panels::List,
     pub(super) frame: String,
     pub(super) solo: Option<String>,
     pub(super) hide_ungrouped: bool,

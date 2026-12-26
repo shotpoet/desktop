@@ -176,7 +176,7 @@ impl Studio {
 
 impl Canvas {
     pub(super) fn new_director(&mut self, cx: &mut Context<Self>) {
-        if !self.read_only {
+        if !self.read_only && self.realtime() {
             self.place(json!({"kind":"tool","scene":scene::initial(),"inputs":[]}), cx);
         }
     }

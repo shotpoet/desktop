@@ -179,6 +179,7 @@ impl Canvas {
                             .node(key(&expected))
                             .is_some_and(|n| output(n)["id"] == output(&expected)["id"] && media(n) == kind && replaceable(n)) =>
                     {
+                        this.save_uploaded(&item, cx);
                         this.replace_content(key(&expected), item.output.id, cx);
                     }
                     Ok(Err(e)) => toast::error(cx, translate_server(&e.to_string())),
@@ -248,5 +249,123 @@ impl Canvas {
             toast::show(cx, t("canvas.node.replaceDropped"), false);
         }
         self.relayout();
+    }
+}
+
+/// 对来源的引用固定到所选输出。异步处理期间节点可能换过版本或被替换
+#[derive(Clone)]
+pub(super) struct Original {
+    node: String,
+    output: String,
+    index: usize,
+    pub(super) name: String,
+    url: String,
+}
+
+impl Original {
+    fn video(node: &Value) -> Option<Self> {
+        Self::new(node, output(node)["video"].as_str()?)
+    }
+
+    pub(super) fn picture(node: &Value) -> Option<Self> {
+        let out = output(node);
+        if media(node) != "image" {
+            return None;
+        }
+        Self::new(node, out["file"].as_str().or_else(|| out["image"].as_str())?)
+    }
+
+    fn new(node: &Value, url: &str) -> Option<Self> {
+        if !ready(node) || !url.starts_with("/api/") {
+            return None;
+        }
+        let out = output(node);
+        let index = array(&node["generation"]["outputs"]).iter().position(|item| std::ptr::eq(item, out)).unwrap_or(0);
+        Some(Self { node: key(node).to_owned(), output: out["id"].as_str()?.to_owned(), index, name: basename(node), url: url.to_owned() })
+    }
+
+    pub(super) fn present(&self, canvas: &Canvas) -> bool {
+        canvas.owner()
+            && canvas.node(&self.node).is_some_and(|node| {
+                let out = if node["kind"] == "asset" { output(node) } else { &node["generation"]["outputs"][self.index] };
+                out["id"] == self.output && out["status"] == "succeeded" && out["deletedAt"].is_null()
+            })
+    }
+
+    pub(super) async fn load(
+        &self,
+        client: &shotpoet_core::api::Client,
+        workspace: Option<std::sync::Arc<shotpoet_local::Workspace>>,
+    ) -> Option<std::sync::Arc<Image>> {
+        if let Some(workspace) = workspace
+            && let Ok(Some(path)) = workspace.locate(&self.output, None).await
+            && let Ok(data) = tokio::fs::read(path).await
+            && let Some(image) = crate::images::decode(data, None)
+        {
+            return Some(image);
+        }
+        let (data, kind) = client.bytes(&self.url).await.ok()?;
+        crate::images::decode(data, kind.as_deref())
+    }
+}
+
+impl Canvas {
+    fn save_uploaded(&self, upload: &Upload, cx: &App) {
+        use shotpoet_core::api::library::MediaKind;
+        if !self.owner() {
+            return;
+        }
+        let store = self.store.read(cx);
+        if let (Some(local), Some(root), Some(file)) = (&store.local, &store.root, &upload.output.file) {
+            let kind = match upload.kind {
+                MediaKind::Audio => "audio",
+                MediaKind::Video => "video",
+                MediaKind::Image => "image",
+            };
+            local.saver.save_copy(root.clone(), self.name.clone(), upload.output.id.clone(), kind.to_owned(), file.clone());
+        }
+    }
+
+    pub(super) fn add_extracted(&mut self, original: Original, assets: Vec<Upload>, cx: &mut Context<Self>) {
+        if !self.owner() || assets.is_empty() {
+            return;
+        }
+        for asset in &assets {
+            self.save_uploaded(asset, cx);
+        }
+        if !original.present(self) {
+            toast::error(cx, t("canvas.history.conflict"));
+            return;
+        }
+        let Some(source) = self.node(&original.node) else { return };
+        let role = if source["kind"] == "asset" && output(source)["video"].is_string() { "video" } else { "ref" };
+        let frame = source["frame"].as_str().filter(|s| !s.is_empty());
+        let origin = self.boxes.get(&original.node).copied().unwrap_or_else(|| Rect::from_node(source));
+        let mut placed: Vec<_> = self.boxes.values().copied().collect();
+        let mut order = self.nodes.iter().filter_map(|n| n["order"].as_i64()).max().unwrap_or_default();
+        let mut nodes = Vec::with_capacity(assets.len());
+        for asset in assets {
+            order = order.saturating_add(1);
+            let mut node = json!({"key":new_key(),"kind":"asset","asset":asset.output.id,"order":order,
+                "inputs":[{"node":original.node,"role":role,"index":original.index}]});
+            if let Some(frame) = frame {
+                node["frame"] = json!(frame);
+            }
+            if !self.auto {
+                let mut rect = Rect::from_node(&json!({"kind":"asset","upload":{"kind":asset.kind,"output":{
+                    "width":asset.output.width,"height":asset.output.height
+                }}}));
+                rect.x = snap(origin.x + origin.w + 160.);
+                rect.y = snap(origin.y);
+                while let Some(previous) = placed.iter().find(|r| r.overlaps(rect.around())) {
+                    rect.y = snap(previous.y + previous.h + 100.);
+                }
+                node["x"] = json!(rect.x);
+                node["y"] = json!(rect.y);
+                placed.push(rect);
+            }
+            nodes.push(node);
+        }
+        self.send(Method::POST, self.endpoint("nodes/batch"), json!({"nodes":nodes,"frames":[],"layoutVersion":LAYOUT_VERSION}), cx);
     }
 }

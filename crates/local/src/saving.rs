@@ -214,6 +214,7 @@ impl Saver {
     /// 原生画布已知的生成可直接归类，原件仍按工作区和选库时间从生成记录中获取
     pub fn observe_canvas(&self, name: &str, nodes: &[serde_json::Value]) {
         let mut generations = HashMap::new();
+        let mut pending = Vec::new();
         for node in nodes {
             if node["kind"] != "generation" {
                 continue;
@@ -223,13 +224,21 @@ impl Saver {
                 generations.entry(id.to_owned()).or_insert(0);
             }
             if let Some(id) = current["key"].as_str().filter(|id| valid_asset(id)) {
-                let ready = current["outputs"].as_array().into_iter().flatten().filter(|o| o["status"] == "succeeded").count();
+                let outputs = current["outputs"].as_array().into_iter().flatten();
+                if outputs.clone().any(|o| matches!(o["status"].as_str(), Some("pending" | "running" | "queued"))) {
+                    pending.push(id);
+                }
+                let ready = outputs.filter(|o| o["status"] == "succeeded").count();
                 generations.insert(id.to_owned(), ready);
             }
         }
 
         let mut canvas = self.control.canvas.lock().unwrap();
         if canvas.0 != name || canvas.1 != generations {
+            // 排队时成员记录里还没有生成标识，画布收到进度后在本机登记归属
+            if !pending.is_empty() {
+                self.control.canvas_results.lock().unwrap().extend(pending.into_iter().map(|id| (id.to_owned(), name.to_owned())));
+            }
             *canvas = (name.to_owned(), generations);
             self.now();
         }
@@ -302,7 +311,7 @@ fn parse_millis(text: &str) -> Option<i64> {
 
 /// 站内地址加上 `direct=1`：经云端校验后直接跳转到存储的临时地址。只接受以单个 `/` 开头的站内路径，
 /// 其他写法（含完整地址）不请求，避免把登录会话带到别的站点
-fn direct_path(file: &str) -> Option<String> {
+pub fn direct_path(file: &str) -> Option<String> {
     if !file.starts_with("/api/files/") || file.contains('\\') {
         return None;
     }
@@ -577,7 +586,7 @@ impl<C: Cloud> Engine<C> {
             }
         }
 
-        // 其他设备渲染的场景和提取的视频片段不在生成记录里
+        // 其他设备从导演台、图片和视频导出的素材不在生成记录里
         if canvas.is_none() && self.workspace.has_scope() && scan.canvas.due() {
             canvas = Some(scan.canvas.refresh(&*self.cloud, since, self.team.as_deref()).await);
         }

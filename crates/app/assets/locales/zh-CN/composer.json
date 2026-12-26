@@ -160,5 +160,32 @@
     "reset": "恢复"
   },
   "memberCapShort": "本月额度已用完",
-  "promptCount": "{length} / {max} 个字符"
+  "promptCount": "{length} / {max} 个字符",
+  "script": {
+    "editShots": "编辑分镜",
+    "saveFailed": "无法保存脚本",
+    "title": "标题",
+    "style": "风格",
+    "columns": {
+      "source": "原片时间",
+      "name": "名称",
+      "prompt": "设定",
+      "action": "内容",
+      "size": "景别",
+      "camera": "运镜",
+      "light": "光影",
+      "image": "首帧画面",
+      "video": "动作与镜头",
+      "dialogue": "台词"
+    },
+    "addShot": "添加分镜",
+    "addCharacter": "添加角色",
+    "addScene": "添加场景",
+    "moveUp": "上移",
+    "moveDown": "下移",
+    "insertBelow": "在下方插入",
+    "noScene": "无场景",
+    "noCharacters": "无",
+    "separator": "、"
+  }
 }

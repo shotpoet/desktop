@@ -124,13 +124,13 @@ impl Preview {
 const PICTURE_LIMIT: usize = 20 << 20;
 const EDGE: f32 = 4096.;
 
-fn png(image: &RgbaImage) -> Result<Vec<u8>> {
+pub(super) fn png(image: &RgbaImage) -> Result<Vec<u8>> {
     let mut data = Vec::new();
     PngEncoder::new(&mut data).write_image(image, image.width(), image.height(), image::ExtendedColorType::Rgba8)?;
     Ok(data)
 }
 
-fn picture(mut image: RgbaImage, white_background: bool) -> Result<UploadFile> {
+pub(super) fn picture(mut image: RgbaImage, white_background: bool) -> Result<UploadFile> {
     let data = png(&image)?;
     if data.len() <= PICTURE_LIMIT {
         return Ok(UploadFile::bytes("picture", data).with_mime("image/png"));

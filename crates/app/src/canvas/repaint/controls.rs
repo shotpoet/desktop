@@ -23,6 +23,12 @@ const RATIOS: [(&str, f32); 7] =
 
 impl Repaint {
     pub(in crate::canvas) fn height(&self) -> f32 {
+        if self.tool == "crop" {
+            return FIELD + FOOTER + 2. * GAP;
+        }
+        if self.tool == "split" {
+            return FIELD + FOOTER + 3. * GAP + 24.;
+        }
         let top = if self.tool == "outpaint" {
             FIELD
         } else if self.mode.freehand() {
@@ -167,17 +173,51 @@ impl Repaint {
                 this.ratio = ratio;
                 match ratio {
                     "free" => {}
+                    "original" if this.tool == "crop" => this.frame = Frame::centered(1., 1.),
                     "original" => this.frame = Frame::centered(1.5, 1.5),
                     _ => {
                         if let Some((_, target)) = RATIOS.iter().find(|(key, _)| *key == ratio) {
                             let wide = target / this.aspect();
-                            this.frame = Frame::centered(wide.max(1.), wide.recip().max(1.));
+                            this.frame = if this.tool == "crop" {
+                                Frame::centered(wide.min(1.), wide.recip().min(1.))
+                            } else {
+                                Frame::centered(wide.max(1.), wide.recip().max(1.))
+                            };
                         }
                     }
                 }
                 cx.notify();
             });
         })
+    }
+
+    fn slices(&self, cx: &Context<Self>) -> Div {
+        let p = cx.theme();
+        let mut row = div().h_flex().h(px(FIELD)).items_center().gap(px(24.));
+        let cols = self.grid.columns.len() + 1;
+        let rows = self.grid.rows.len() + 1;
+        for (vertical, n, key) in [(true, cols, "columns"), (false, rows, "rows")] {
+            let mut group = div().h_flex().items_center().gap(px(4.)).t_body().child(t(&format!("canvas.picture.{key}")));
+            for (plus, glyph, label) in [(false, "minus", "canvas.picture.fewer"), (true, "plus", "canvas.picture.more")] {
+                let enabled = !self.busy && if plus { n < 5 } else { n > 1 };
+                let id = ("picture-count", usize::from(vertical) * 2 + usize::from(plus));
+                group =
+                    group.child(tool(id, glyph, label, false, p).when(!enabled, |b| b.opacity(0.4).cursor_default()).when(enabled, |b| {
+                        b.on_click(cx.listener(move |this, _, _, cx| {
+                            let n = if plus { n + 1 } else { n - 1 };
+                            let (x, y) = if vertical { (n, rows) } else { (cols, n) };
+                            this.grid = super::picture::Grid::even(x, y);
+                            this.grid.edited = true;
+                            cx.notify();
+                        }))
+                    }));
+                if !plus {
+                    group = group.child(div().w(px(20.)).text_center().tabular().child(n.to_string()));
+                }
+            }
+            row = row.child(group);
+        }
+        row
     }
 
     fn settings(&self, cx: &Context<Self>) -> Div {
@@ -229,13 +269,27 @@ impl Repaint {
             );
         } else if self.original.is_none() {
             info = info.child(t("canvas.addTo.loading"));
+        } else if self.tool == "crop" {
+            let (w, h) = self.size;
+            info = info.child(format!(
+                "{} × {}",
+                (self.frame.w * w as f32).round().max(1.) as u32,
+                (self.frame.h * h as f32).round().max(1.) as u32
+            ));
+        } else if self.tool == "split" {
+            info = info.t_caption().child(t("canvas.picture.splitHint"));
         } else if let Some(note) = self.note() {
             info = info.child(note);
         } else if credits > 0 {
             info = info.child(icon("credit-solid", 16, p.secondary)).child(t_with("common.erase.cost", &[("count", credits.to_string())]));
         }
+        let label = match self.tool.as_str() {
+            "crop" => t("canvas.picture.crop"),
+            "split" => t_with("canvas.picture.splitInto", &[("count", self.grid.chosen().len().to_string())]),
+            _ => t("common.refine.confirm"),
+        };
         div().h_flex().items_center().gap(px(8.)).h(px(FOOTER)).child(info).child(
-            button::dark("repaint-submit", t("common.refine.confirm"))
+            button::dark("repaint-submit", label)
                 .disabled(self.disabled(cx))
                 .busy(self.busy)
                 .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
@@ -250,6 +304,12 @@ impl Render for Repaint {
         }
         let p = cx.theme();
         let mut body = div().id("repaint-controls").track_focus(&self.focus).v_flex().w_full().gap(px(GAP)).pb(px(GAP));
+        if self.tool == "crop" {
+            return body.child(self.ratios(cx)).child(self.footer(cx));
+        }
+        if self.tool == "split" {
+            return body.child(self.slices(cx)).child(self.footer(cx));
+        }
         if self.tool == "outpaint" {
             body = body.child(self.ratios(cx));
         } else {

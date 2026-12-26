@@ -1,0 +1,575 @@
+//! 脚本分镜表。表格与节点检查器共用编辑内容、保存队列和协作冲突处理
+
+use super::*;
+use crate::canvas::{
+    layout::{key, media, num},
+    surface::tool,
+};
+use crate::workspace::chrome;
+
+const SHOTS: &str = "shots";
+const SCENES: &str = "scenes";
+const PEOPLE: &str = "characters";
+const MAX_SHOTS: usize = 60;
+const MAX_ELEMENTS: usize = 20;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Cell {
+    group: &'static str,
+    row: usize,
+    field: &'static str,
+}
+
+pub(super) struct Sheet {
+    node: String,
+    tab: &'static str,
+    input: Option<(Cell, Entity<TextareaState>)>,
+    before: Vec<Value>,
+    after: Vec<Value>,
+    writing: Option<Cell>,
+    expansion: bool,
+}
+
+fn text(label: &str) -> String {
+    t(&format!("composer.script.{label}"))
+}
+fn id(item: &Value) -> &str {
+    string(&item["id"])
+}
+
+fn mentions(script: &Value, value: &str, save: bool) -> String {
+    let elements = || array(&script[PEOPLE]).iter().chain(array(&script[SCENES]));
+    let mut out = String::new();
+    let mut rest = value;
+    while let Some((start, tail)) = rest.split_once("@[") {
+        let Some((token, end)) = tail.split_once(']') else { break };
+        out.push_str(start);
+        out.push_str("@[");
+        let mapped = if save {
+            if token.is_empty() || elements().any(|e| id(e) == token) { None } else { elements().find(|e| e["name"] == token).map(id) }
+        } else {
+            elements().find(|e| id(e) == token).map(|e| string(&e["name"])).filter(|name| {
+                !name.is_empty()
+                    && !name.contains(['[', ']'])
+                    && elements().find(|e| e["name"] == *name).is_some_and(|e| id(e) == token)
+                    && !elements().any(|e| id(e) == *name)
+            })
+        };
+        out.push_str(mapped.unwrap_or(token));
+        out.push(']');
+        rest = end;
+    }
+    out.push_str(rest);
+    out
+}
+
+fn time(shot: &Value) -> String {
+    if num(&shot["end"]) <= 0. {
+        return String::new();
+    }
+    let stamp = |v: f32| format!("{}:{:04.1}", (v / 60.) as usize, v % 60.);
+    format!("{}–{}", stamp(num(&shot["start"])), stamp(num(&shot["end"])))
+}
+
+pub(in crate::canvas) fn summary(script: &Value) -> String {
+    let counts = [PEOPLE, SCENES, SHOTS]
+        .map(|field| t_with(&format!("canvas.script.count.{field}"), &[("count", array(&script[field]).len().to_string())]));
+    let mut lines = vec![string(&script["title"]).to_owned(), string(&script["style"]).to_owned(), counts.join(" · ")];
+    for (i, shot) in array(&script[SHOTS]).iter().enumerate() {
+        let action = string(&shot["action"]);
+        let body = if action.is_empty() { mentions(script, string(&shot["image"]), false) } else { action.to_owned() };
+        lines.push(format!("{}. {}", i + 1, body));
+        let notes = [time(shot), string(&shot["size"]).into(), string(&shot["camera"]).into(), string(&shot["light"]).into()];
+        if !notes[0].is_empty() {
+            lines.push(notes.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · "))
+        }
+    }
+    lines.join("\n").trim().to_owned()
+}
+
+fn add(script: &mut Value, group: &str, index: usize) {
+    let Some(rows) = script[group].as_array_mut() else { return };
+    let prefix = match group {
+        PEOPLE => "c",
+        SCENES => "l",
+        _ => "s",
+    };
+    let n = rows.iter().filter_map(|item| id(item).strip_prefix(prefix)?.parse::<u64>().ok()).max().unwrap_or(0).saturating_add(1);
+    let key = format!("{prefix}{n}");
+    if group == SHOTS {
+        if rows.len() >= MAX_SHOTS || index > rows.len() {
+            return;
+        }
+        let scene = index.checked_sub(1).map(|i| string(&rows[i]["scene"])).unwrap_or("");
+        let row = json!({"id":key,"characters":[],"scene":scene,"seconds":5,"action":"","image":"","video":"","dialogue":""});
+        rows.insert(index, row);
+    } else if rows.len() < MAX_ELEMENTS {
+        rows.push(json!({"id":key,"name":"","prompt":""}));
+    }
+}
+
+fn remove(script: &mut Value, group: &str, index: usize) {
+    let Some(rows) = script[group].as_array_mut() else { return };
+    if index >= rows.len() || (group == SHOTS && rows.len() == 1) {
+        return;
+    }
+    let removed = rows.remove(index);
+    if group == SHOTS {
+        return;
+    }
+    let previous = id(&removed);
+    if let Some(shots) = script[SHOTS].as_array_mut() {
+        for shot in shots {
+            if shot["scene"] == previous {
+                shot["scene"] = json!("");
+            }
+            if let Some(cast) = shot[PEOPLE].as_array_mut() {
+                cast.retain(|n| n != previous)
+            }
+            shot["image"] = json!(string(&shot["image"]).replace(&format!("@[{previous}]"), string(&removed["name"])));
+        }
+    }
+}
+
+fn assign(script: &mut Value, row: usize, group: &str, value: &str) {
+    if group == SCENES {
+        let old = string(&script[SHOTS][row]["scene"]);
+        let new = if value.is_empty() {
+            array(&script[SCENES]).iter().find(|e| id(e) == old).map(|e| string(&e["name"])).unwrap_or_default().to_owned()
+        } else {
+            format!("@[{value}]")
+        };
+        if !old.is_empty() {
+            let image = string(&script[SHOTS][row]["image"]).replace(&format!("@[{old}]"), &new);
+            script[SHOTS][row]["image"] = json!(image);
+        }
+        script[SHOTS][row]["scene"] = json!(value);
+    } else if let Some(cast) = script[SHOTS][row][PEOPLE].as_array_mut() {
+        if cast.iter().any(|n| n == value) { cast.retain(|n| n != value) } else { cast.push(json!(value)) }
+    }
+}
+
+impl Canvas {
+    pub(in crate::canvas) fn script_video(&self, node: &Value) -> bool {
+        node["kind"] == "script"
+            && array(&node["inputs"]).iter().any(|i| self.node(string(&i["node"])).is_some_and(|source| media(source) == "video"))
+    }
+
+    pub(in crate::canvas) fn open_script(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only || self.selected.len() != 1 {
+            return;
+        }
+        let Some(node) = self.node(&self.selected[0]).filter(|node| node["script"].is_object()).cloned() else { return };
+        self.bind_editor(&node, window, cx);
+        self.pause_cut(cx);
+        self.panel = None;
+        self.inspector.sheet = Some(Sheet {
+            node: key(&node).to_owned(),
+            tab: SHOTS,
+            input: None,
+            before: vec![],
+            after: vec![],
+            writing: None,
+            expansion: false,
+        });
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn end_script(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.flush_inspector(cx);
+        self.inspector.sheet = None;
+        self.inspector.menu = None;
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn edit_script(&mut self, cell: Option<Cell>, cx: &mut Context<Self>, change: impl FnOnce(&mut Value)) {
+        if self.read_only {
+            return;
+        }
+        let Some(sheet) = &mut self.inspector.sheet else { return };
+        let Some(edit) = self.inspector.active.as_mut().filter(|e| e.key == sheet.node) else { return };
+        let doc = &mut edit.value["script"];
+        let before = doc.clone();
+        change(doc);
+        if *doc == before {
+            return;
+        }
+        if cell.is_none() || sheet.writing != cell {
+            if sheet.before.len() >= 80 {
+                sheet.before.remove(0);
+            }
+            sheet.before.push(before);
+        }
+        if cell.is_none() {
+            sheet.input = None
+        }
+        sheet.after.clear();
+        sheet.writing = cell;
+        self.schedule_save(cx);
+    }
+
+    fn step_script(&mut self, undo: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sheet) = &mut self.inspector.sheet else { return };
+        let Some(edit) = self.inspector.active.as_mut() else { return };
+        let (from, to) = if undo { (&mut sheet.before, &mut sheet.after) } else { (&mut sheet.after, &mut sheet.before) };
+        if let Some(value) = from.pop() {
+            to.push(std::mem::replace(&mut edit.value["script"], value));
+            sheet.writing = None;
+            sheet.input = None;
+            self.focus.focus(window, cx);
+            self.schedule_save(cx);
+        }
+    }
+
+    fn start_cell(&mut self, cell: Cell, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sheet) = &mut self.inspector.sheet else { return };
+        let Some(edit) = &self.inspector.active else { return };
+        let value = cell.read(&edit.value["script"]);
+        let input = cx.new(|cx| TextareaState::new(window, cx));
+        input.update(cx, |state, cx| {
+            state.set_value(value, window, cx);
+            state.focus(window, cx);
+        });
+        sheet.input = Some((cell, input.clone()));
+        sheet.writing = None;
+        cx.subscribe(&input, move |this, field, event: &InputEvent, cx| {
+            if this.inspector.sheet.as_ref().and_then(|s| s.input.as_ref()).is_none_or(|(_, i)| *i != field) {
+                return;
+            }
+            if matches!(event, InputEvent::Change) {
+                let value = field.read(cx).value().to_string();
+                this.edit_script(Some(cell), cx, |doc| {
+                    let value = if cell.field == "image" { mentions(doc, &value, true) } else { value };
+                    if cell.group.is_empty() {
+                        doc[cell.field] = json!(value)
+                    } else if let Some(record) = doc[cell.group].get_mut(cell.row) {
+                        record[cell.field] = json!(value)
+                    }
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn add_script_row(&mut self, group: &'static str, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.edit_script(None, cx, |doc| add(doc, group, index));
+        self.start_cell(Cell { group, row: index, field: if group == SHOTS { "action" } else { "name" } }, window, cx);
+    }
+}
+
+impl Cell {
+    fn read(self, doc: &Value) -> String {
+        let value = string(if self.group.is_empty() { &doc[self.field] } else { &doc[self.group][self.row][self.field] });
+        if self.field == "image" { mentions(doc, value, false) } else { value.to_owned() }
+    }
+
+    fn render(self, doc: &Value, sheet: &Sheet, w: f32, cx: &Context<Canvas>) -> Div {
+        let p = cx.theme();
+        let h = if self.group.is_empty() { 48. } else { 86. };
+        let block = div().w(px(w)).h(px(h)).flex_none().p(px(3.));
+        if let Some((_, input)) = sheet.input.as_ref().filter(|(cell, _)| *cell == self) {
+            return block.child(Textarea::new(input).h(px(h - 6.)));
+        }
+        let value = self.read(doc);
+        block.child(
+            div()
+                .id(SharedString::from(format!("script-{}-{}-{}", self.group, self.row, self.field)))
+                .size_full()
+                .p(px(6.))
+                .rounded(px(7.))
+                .t_small()
+                .overflow_hidden()
+                .cursor_text()
+                .hover(|d| d.bg(p.surface_hover))
+                .child(value)
+                .on_click(cx.listener(move |this, _, window, cx| this.start_cell(self, window, cx))),
+        )
+    }
+}
+
+fn tags(doc: &Value, row: usize, group: &'static str, w: f32, cx: &Context<Canvas>) -> Div {
+    let p = cx.theme();
+    let shot = &doc[SHOTS][row];
+    let mut list = div().id((group, row)).w_full().h_full().overflow_y_scroll().h_flex().items_start().flex_wrap().gap(px(4.));
+    let none = (group == SCENES).then(|| json!({"id":"","name":text("noScene")}));
+    for (i, entry) in none.iter().chain(array(&doc[group])).enumerate() {
+        let value = id(entry).to_owned();
+        let label = string(&entry["name"]);
+        let on = if group == SCENES { string(&shot["scene"]) == value } else { array(&shot[PEOPLE]).contains(&entry["id"]) };
+        list = list.child(
+            div()
+                .id(("script-option", i))
+                .px(px(6.))
+                .py(px(4.))
+                .rounded(px(7.))
+                .t_caption()
+                .cursor_pointer()
+                .bg(if on { p.alpha2 } else { p.alpha1 })
+                .text_color(if on { p.accent } else { p.secondary })
+                .child(if label.is_empty() { value.clone() } else { label.to_owned() })
+                .on_click(cx.listener(move |this, _, _, cx| this.edit_script(None, cx, |doc| assign(doc, row, group, &value)))),
+        );
+    }
+    div().p(px(6.)).w(px(w)).h(px(86.)).flex_none().child(list)
+}
+
+fn row_tools(group: &'static str, i: usize, n: usize, cx: &Context<Canvas>) -> Div {
+    let mut row = div().h_flex().items_center().flex_none().w(px(if group == SHOTS { 144. } else { 48. }));
+    for (action, icon, label, enabled) in [
+        ("up", "chevron-up", "composer.script.moveUp", group == SHOTS && i > 0),
+        ("down", "chevron-down", "composer.script.moveDown", group == SHOTS && i + 1 < n),
+        ("insert", "plus", "composer.script.insertBelow", group == SHOTS && n < MAX_SHOTS),
+        ("delete", "delete", "common.delete", group != SHOTS || n > 1),
+    ] {
+        if enabled {
+            row = row.child(tool((action, i), icon, label, false, cx.theme()).on_click(cx.listener(move |this, _, window, cx| {
+                if action == "insert" {
+                    this.add_script_row(group, i + 1, window, cx);
+                } else {
+                    this.edit_script(None, cx, |doc| {
+                        if action == "delete" {
+                            remove(doc, group, i)
+                        } else if let Some(shots) = doc[SHOTS].as_array_mut() {
+                            shots.swap(i, if action == "up" { i - 1 } else { i + 1 })
+                        }
+                    });
+                }
+            })));
+        }
+    }
+    row
+}
+
+fn table(sheet: &Sheet, doc: &Value, cx: &Context<Canvas>) -> impl IntoElement {
+    let p = cx.theme();
+    let group = sheet.tab;
+    let values = array(&doc[group]);
+    let watched = values.iter().any(|v| num(&v["end"]) > 0. || ["size", "camera", "light"].iter().any(|k| !string(&v[*k]).is_empty()));
+    let mut columns = vec![("#", 48.)];
+    if group == SHOTS {
+        columns.push(("seconds", 110.));
+        if watched {
+            columns.push(("source", 130.))
+        }
+        columns.extend([(SCENES, 139.), (PEOPLE, 152.), ("action", 193.)]);
+        if watched {
+            columns.extend([("size", 110.), ("camera", 150.), ("light", 150.)])
+        }
+        columns.extend([("image", 306.), ("video", 260.), ("dialogue", 212.)]);
+    } else {
+        columns.extend([("name", 202.), ("prompt", 582.), (SHOTS, 96.)]);
+    }
+    let width = columns.iter().map(|(_, w)| *w).sum::<f32>() + if group == SHOTS { 144. } else { 48. };
+    let mut header = div().h_flex().w(px(width)).flex_none().border_b_1().border_color(p.border).bg(p.surface);
+    for &(field, w) in &columns {
+        let name = match field {
+            "#" => "#".to_owned(),
+            "seconds" => t("common.duration"),
+            PEOPLE | SCENES | SHOTS => t(&format!("canvas.script.{field}")),
+            _ => text(&format!("columns.{field}")),
+        };
+        header = header.child(div().w(px(w)).p(px(8.)).t_caption().text_color(p.secondary).child(name));
+    }
+    let mut rows = div().id(group).w(px(width)).v_flex().min_h_0().overflow_y_scroll();
+    for (i, record) in values.iter().enumerate() {
+        let mut row = div().h_flex().items_center().flex_none().border_b_1().border_color(p.border);
+        for &(field, w) in &columns {
+            let cell = match field {
+                SCENES | PEOPLE => tags(doc, i, field, w, cx),
+                "#" | "source" | SHOTS => {
+                    let title = match field {
+                        "#" => format!("{:02}", i + 1),
+                        "source" => time(record),
+                        _ => array(&doc[SHOTS])
+                            .iter()
+                            .filter(|shot| shot["scene"] == record["id"] || array(&shot[PEOPLE]).contains(&record["id"]))
+                            .count()
+                            .to_string(),
+                    };
+                    div().w(px(w)).flex_none().p(px(8.)).t_caption().text_color(p.secondary).child(title)
+                }
+                "seconds" => {
+                    let seconds = record["seconds"].as_i64().unwrap_or(5);
+                    let adjust = |op: &'static str, icon: &str, delta: i64| {
+                        tool((op, i), icon, "common.duration", false, p).on_click(cx.listener(move |this, _, _, cx| {
+                            this.edit_script(None, cx, |d| d[SHOTS][i]["seconds"] = json!((seconds + delta).clamp(2, 15)))
+                        }))
+                    };
+                    div()
+                        .w(px(w))
+                        .flex_none()
+                        .h_flex()
+                        .items_center()
+                        .child(adjust("shorter", "minus", -1))
+                        .child(div().flex_1().text_center().t_small().child(format!("{seconds} s")))
+                        .child(adjust("longer", "plus", 1))
+                }
+                _ => Cell { group, row: i, field }.render(doc, sheet, w, cx),
+            };
+            row = row.child(cell);
+        }
+        rows = rows.child(row.child(row_tools(group, i, values.len(), cx)));
+    }
+    div()
+        .id("script-columns")
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .overflow_x_scroll()
+        .child(div().w(px(width)).h_full().v_flex().child(header).child(rows))
+}
+
+impl Canvas {
+    pub(in crate::canvas) fn script_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let node = self.inspector.sheet.as_ref()?.node.clone();
+        let Some(node) = self.node(&node).filter(|n| !self.read_only && n["script"].is_object()).cloned() else {
+            self.inspector.sheet = None;
+            return None;
+        };
+        if let Some(sheet) = &mut self.inspector.sheet
+            && !self.busy
+            && self.inspector.active.as_ref().is_none_or(|e| e.base["script"] != node["script"] && !e.dirty() && e.save_error.is_none())
+        {
+            sheet.before.clear();
+            sheet.after.clear();
+            sheet.input = None;
+        }
+        self.bind_editor(&node, window, cx);
+        let sheet = self.inspector.sheet.as_ref()?;
+        let edit = self.inspector.active.as_ref()?;
+        let doc = &edit.value["script"];
+        let p = cx.theme();
+        let mut header = div()
+            .h_flex()
+            .items_center()
+            .h(px(chrome::TITLE_BAR))
+            .px(px(12.))
+            .gap(px(8.))
+            .flex_none()
+            .child(chrome::traffic_lights())
+            .child(div().t_body_strong().child(text("editShots")));
+        for undo in [true, false] {
+            let (glyph, label, disabled) = if undo {
+                ("undo", "canvas.history.undo", sheet.before.is_empty())
+            } else {
+                ("redo", "canvas.history.redo", sheet.after.is_empty())
+            };
+            header = header.child(
+                tool(glyph, glyph, label, false, p)
+                    .when(disabled, |d| d.opacity(0.36))
+                    .when(!disabled, |d| d.on_click(cx.listener(move |this, _, window, cx| this.step_script(undo, window, cx)))),
+            );
+        }
+        header = header.child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag));
+        if self.owner() {
+            header = header.child(
+                button::outline("script-expand", t("canvas.script.expand")).small().disabled(edit.save_error.is_some()).on_click(
+                    cx.listener(|this, _, window, cx| {
+                        this.focus.focus(window, cx);
+                        this.flush_inspector(cx);
+                        if let Some(sheet) = &mut this.inspector.sheet {
+                            sheet.input = None;
+                            sheet.expansion = !sheet.expansion;
+                            cx.notify();
+                        }
+                    }),
+                ),
+            );
+        }
+        header = header
+            .child(
+                tool("close-script", "close", "common.close", false, p)
+                    .on_click(cx.listener(|this, _, window, cx| this.end_script(window, cx))),
+            )
+            .child(chrome::window_controls());
+        let mut actions =
+            div().h_flex().items_center().flex_wrap().gap(px(7.)).px(px(12.)).py(px(8.)).flex_none().border_b_1().border_color(p.border);
+        for group in [SHOTS, PEOPLE, SCENES] {
+            let label = format!("{} {}", t(&format!("canvas.script.{group}")), array(&doc[group]).len());
+            actions = actions.child(
+                div()
+                    .id(SharedString::from(format!("script-tab-{group}")))
+                    .p(px(8.))
+                    .t_small()
+                    .rounded(px(9.))
+                    .cursor_pointer()
+                    .when(sheet.tab == group, |d| d.bg(p.alpha2).text_color(p.accent))
+                    .hover(|d| d.bg(p.surface_hover))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.focus.focus(window, cx);
+                        if let Some(sheet) = &mut this.inspector.sheet {
+                            sheet.tab = group;
+                            sheet.input = None;
+                            cx.notify();
+                        }
+                    })),
+            );
+        }
+        for (field, w) in [("title", 196.), ("style", 304.)] {
+            actions = actions
+                .child(div().t_caption().text_color(p.secondary).child(text(field)))
+                .child(Cell { field, group: "", row: 0 }.render(doc, sheet, w, cx).rounded(px(8.)).bg(p.alpha1));
+        }
+        let group = sheet.tab;
+        let count = array(&doc[group]).len();
+        let add = match group {
+            PEOPLE => "addCharacter",
+            SCENES => "addScene",
+            _ => "addShot",
+        };
+        actions = actions.child(
+            button::outline("add-script-row", text(add))
+                .small()
+                .icon("plus")
+                .disabled(count >= if group == SHOTS { MAX_SHOTS } else { MAX_ELEMENTS })
+                .on_click(cx.listener(move |this, _, window, cx| this.add_script_row(group, count, window, cx))),
+        );
+        let mut body = div().size_full().v_flex().bg(p.surface).text_color(p.primary).track_focus(&self.focus).child(header).child(actions);
+        if edit.save_error.is_some() {
+            body = body.child(self.conflict(edit, cx))
+        }
+        let mut content = div().flex_1().min_h_0().h_flex().child(div().h_full().min_w_0().flex_1().v_flex().child(table(sheet, doc, cx)));
+        if sheet.expansion && self.owner() {
+            content = content.child(
+                div()
+                    .id("script-parts")
+                    .w(px(306.))
+                    .flex_none()
+                    .h_full()
+                    .overflow_y_scroll()
+                    .p(px(14.))
+                    .border_l_1()
+                    .border_color(p.border)
+                    .child(self.script_expansion(doc, edit, cx)),
+            );
+        }
+        let popup = self.inspector_popup(window, cx);
+        Some(
+            body.child(content)
+                .children(popup)
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    let key = &event.keystroke;
+                    if key.key == "escape" {
+                        if let Some(sheet) = &mut this.inspector.sheet
+                            && sheet.input.take().is_some()
+                        {
+                            this.focus.focus(window, cx);
+                            cx.notify();
+                        } else {
+                            this.end_script(window, cx)
+                        }
+                    } else if key.key == "z" && (key.modifiers.platform || key.modifiers.control) && !key.modifiers.alt {
+                        this.step_script(!key.modifiers.shift, window, cx);
+                    } else {
+                        return;
+                    }
+                    cx.stop_propagation();
+                }))
+                .into_any_element(),
+        )
+    }
+}

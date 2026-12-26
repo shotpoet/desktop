@@ -16,9 +16,9 @@ pub(super) struct Comments {
     pub(super) listing: Option<bool>,
     target: BoundsCell,
     items: Vec<Comment>,
-    revision: u64,
-    shown: u64,
-    saving: bool,
+    reading: Option<Task<()>>,
+    pending: bool,
+    saving: Option<Task<()>>,
 }
 
 pub(super) struct Thread {
@@ -29,9 +29,17 @@ pub(super) struct Thread {
     scroll: ScrollHandle,
 }
 
+impl Thread {
+    fn finish_edit(&mut self, window: &mut Window, cx: &mut Context<Canvas>) {
+        self.editing = None;
+        self.input.update(cx, |editor, cx| editor.focus(window, cx));
+        cx.notify();
+    }
+}
+
 impl Canvas {
     pub(in crate::canvas) fn toggle_comments(&mut self, cx: &mut Context<Self>) {
-        if self.read_only {
+        if self.read_only || !self.realtime() {
             return;
         }
         self.panel = None;
@@ -49,26 +57,37 @@ impl Canvas {
             return;
         }
         let Some(connection) = self.room.connection.clone() else { return };
-        self.room.comments.revision += 1;
-        let revision = self.room.comments.revision;
-        cx.spawn(async move |this, cx| {
+        // 每次返回整份讨论列表，读取期间到达的通知只排一次后续读取
+        let state = &mut self.room.comments;
+        if state.reading.is_some() {
+            state.pending = true;
+            return;
+        }
+        state.reading = Some(cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move { connection.comments().await }).await;
             let _ = this.update(cx, |this, cx| {
                 let state = &mut this.room.comments;
-                if state.shown >= revision || this.read_only {
+                state.reading = None;
+                if this.read_only {
                     return;
                 }
+                let pending = std::mem::take(&mut state.pending);
                 let Ok(Ok(items)) = result else {
-                    if state.revision == revision && (state.active || state.thread.is_some() || state.listing.is_some()) {
+                    if !pending && (state.active || state.thread.is_some() || state.listing.is_some()) {
                         toast::error(cx, t("canvas.comments.failed"));
+                    }
+                    if let Ok(Err(err @ (Error::Unauthorized | Error::Status { status: 403 | 404, .. }))) = result {
+                        this.check_room_access(&err, cx);
+                    } else if pending {
+                        this.reload_comments(cx);
                     }
                     return;
                 };
-                state.shown = revision;
                 if let Some(thread) = &mut state.thread
                     && let Some(key) = &thread.parent
                 {
                     if let Some(item) = items.iter().find(|item| item.key == *key) {
+                        thread.spot = item.spot.clone();
                         if state.items.iter().find(|entry| entry.key == *key).is_none_or(|old| old.replies.len() != item.replies.len()) {
                             thread.scroll.scroll_to_bottom();
                         }
@@ -82,10 +101,12 @@ impl Canvas {
                     }
                 }
                 state.items = items;
+                if pending {
+                    this.reload_comments(cx);
+                }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     fn spot_at(&self, position: Point<Pixels>) -> Spot {
@@ -125,7 +146,9 @@ impl Canvas {
         let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 5).submit_on_enter(true).placeholder(t(label)));
         input.update(cx, |editor, cx| {
             if let Some(text) = text {
+                let end = text.len();
                 editor.set_value(text, window, cx);
+                editor.set_selected_range(end..end, cx);
             }
             editor.focus(window, cx);
         });
@@ -139,7 +162,7 @@ impl Canvas {
     }
 
     fn open_thread(&mut self, spot: Spot, parent: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        if self.room.comments.saving || self.read_only {
+        if self.room.comments.saving.is_some() || self.read_only {
             return;
         }
         self.room.comments.listing = None;
@@ -151,8 +174,8 @@ impl Canvas {
         cx.notify();
     }
 
-    fn submit_comment(&mut self, input: &Entity<TextareaState>, window: &Window, cx: &mut Context<Self>) {
-        let Some(thread) = &self.room.comments.thread else { return };
+    fn submit_comment(&mut self, input: &Entity<TextareaState>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(thread) = &mut self.room.comments.thread else { return };
         let editor = input.read(cx);
         let text = editor.value().trim().to_owned();
         if text.is_empty() || text.chars().count() > 2000 || editor.is_composing() {
@@ -161,6 +184,17 @@ impl Canvas {
         let change = if let Some((key, edit)) = &thread.editing
             && input == edit
         {
+            if self
+                .room
+                .comments
+                .items
+                .iter()
+                .flat_map(|item| std::iter::once(item).chain(&item.replies))
+                .any(|item| item.key == *key && item.text == text)
+            {
+                thread.finish_edit(window, cx);
+                return;
+            }
             Discussion::Edit(key.clone(), text)
         } else if input != &thread.input {
             return;
@@ -175,7 +209,7 @@ impl Canvas {
     fn change_comment(&mut self, change: Discussion, window: &Window, cx: &mut Context<Self>) {
         let Some(connection) = self.room.connection.clone() else { return };
         let state = &mut self.room.comments;
-        if self.read_only || state.saving {
+        if self.read_only || state.saving.is_some() {
             return;
         }
         let close = match &change {
@@ -185,13 +219,11 @@ impl Canvas {
         };
         let edit = matches!(change, Discussion::Edit(..));
         let reply = matches!(change, Discussion::Reply(..));
-        state.saving = true;
-        cx.notify();
-        cx.spawn_in(window, async move |this, cx| {
+        state.saving = Some(cx.spawn_in(window, async move |this, cx| {
             let result = shotpoet_core::spawn(async move { connection.discuss(change).await }).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 let state = &mut this.room.comments;
-                state.saving = false;
+                state.saving = None;
                 if this.read_only {
                     return;
                 }
@@ -200,8 +232,7 @@ impl Canvas {
                         state.thread = None;
                         this.focus.focus(window, cx);
                     } else if edit && let Some(thread) = &mut state.thread {
-                        thread.editing = None;
-                        thread.input.update(cx, |editor, cx| editor.focus(window, cx));
+                        thread.finish_edit(window, cx);
                     } else if reply && let Some(thread) = &mut state.thread {
                         thread.input.update(cx, |editor, cx| {
                             editor.set_value(String::new(), window, cx);
@@ -210,12 +241,18 @@ impl Canvas {
                     }
                     this.reload_comments(cx);
                 } else {
+                    if let Ok(Err(ref error)) = result {
+                        this.check_room_access(error, cx);
+                        if matches!(error, Error::Status { status: 403 | 404, .. }) {
+                            this.reload_comments(cx);
+                        }
+                    }
                     toast::error(cx, t("canvas.comments.failed"));
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
+        cx.notify();
     }
 
     pub(super) fn comment_layer(&mut self, mut layer: Div, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -311,7 +348,7 @@ impl Canvas {
                         .child(icon("plus", 16, p.inverse)),
                 );
             }
-            let width = (self.size.0 - 24.).clamp(120., 320.);
+            let width = (self.size.0 - self.inspector_width() - 24.).clamp(120., 320.);
             let right = (self.size.0 - self.inspector_width() - width - 12.).max(12.);
             let height = if root.is_some() { 410. } else { 164. };
             let center = ((right + 12.) / 2., (self.size.1 - height) / 2.);
@@ -406,7 +443,7 @@ impl Canvas {
 
     fn comment_composer(&self, input: &Entity<TextareaState>, edit: bool, cx: &Context<Self>) -> Div {
         let p = cx.theme();
-        let saving = self.room.comments.saving;
+        let saving = self.room.comments.saving.is_some();
         let length = input.read(cx).value().trim().chars().count();
         let ready = (1..=2000).contains(&length) && !saving;
         let input = input.clone();
@@ -447,14 +484,12 @@ impl Canvas {
             .h(px(28.))
             .child(div().flex_1().min_w_0().t_body_strong().truncate().child(name.clone()))
             .child(div().t_caption().text_color(p.tertiary).child(comment_time(item)));
-        if item.deletable && !self.room.comments.saving {
+        if item.deletable && self.room.comments.saving.is_none() {
             if editing.is_some() {
                 heading = heading.child(action("comment-cancel-edit", "close", "common.cancel", p).on_click(cx.listener(
                     |this, _, window, cx| {
                         if let Some(thread) = &mut this.room.comments.thread {
-                            thread.editing = None;
-                            thread.input.update(cx, |editor, cx| editor.focus(window, cx));
-                            cx.notify();
+                            thread.finish_edit(window, cx);
                         }
                     },
                 )));

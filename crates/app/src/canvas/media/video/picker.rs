@@ -17,7 +17,6 @@ struct Range {
 
 #[derive(Clone, Copy)]
 enum Drag {
-    Time,
     Start(usize),
     End(usize),
     Move(usize, f64),
@@ -33,6 +32,7 @@ pub(super) struct Picker {
     playing: Option<usize>,
     frames: Vec<Arc<RenderImage>>,
     strip: BoundsCell,
+    handles: [[FocusHandle; 2]; LIMIT],
     drag: Option<Drag>,
     pub(super) saving: bool,
 }
@@ -54,6 +54,7 @@ impl Picker {
             playing: None,
             frames: vec![],
             strip: BoundsCell::default(),
+            handles: std::array::from_fn(|_| std::array::from_fn(|_| cx.focus_handle().tab_stop(true))),
             drag: None,
             saving: false,
         };
@@ -88,6 +89,8 @@ impl Picker {
         if duration > 0. && (self.duration != duration || !self.initialized) {
             self.initialized = true;
             self.duration = duration;
+            self.drag = None;
+            self.playing = None;
             self.segments.clear();
             if duration >= MIN {
                 self.segments.push(Range { start: 0., end: duration.min(5.) });
@@ -128,35 +131,47 @@ impl Picker {
         (f64::from(f32::from(x - bounds.left())) / f64::from(f32::from(bounds.size.width).max(1.))).clamp(0., 1.) * self.duration
     }
 
-    fn scrub(&mut self, x: Pixels, cx: &mut Context<Self>) {
-        let Some(drag) = self.drag else { return };
-        let mut at = (self.at(x) * 10.).round() / 10.;
-        if let Drag::Start(i) | Drag::End(i) | Drag::Move(i, _) = drag {
-            let before = if i == 0 { 0. } else { self.segments[i - 1].end };
-            let after = self.segments.get(i + 1).map_or(self.duration, |s| s.start);
-            let Some(s) = self.segments.get_mut(i) else { return };
-            match drag {
-                Drag::Start(_) => {
-                    s.start = at.max(before.max(s.end - MAX)).min(s.end - MIN);
-                    at = s.start;
-                }
-                Drag::End(_) => {
-                    s.end = at.min(after.min(s.start + MAX)).max(s.start + MIN);
-                    at = s.end - 0.001;
-                }
-                Drag::Move(_, offset) => {
-                    let length = s.end - s.start;
-                    s.start = ((at - offset) * 10.).round() / 10.;
-                    s.start = s.start.max(before).min(after - length);
-                    s.end = s.start + length;
-                    at = s.start;
-                }
-                _ => {}
-            }
-        }
+    fn seek(&mut self, at: f64, cx: &mut Context<Self>) {
         self.playing = None;
         self.player.update(cx, |p, cx| p.preview_at(at.min(self.duration), false, cx));
         cx.notify();
+    }
+
+    fn change(&mut self, drag: Drag, time: f64, cx: &mut Context<Self>) {
+        let (Drag::Start(i) | Drag::End(i) | Drag::Move(i, _)) = drag;
+        if i >= self.segments.len() {
+            return;
+        }
+        let before = if i == 0 { 0. } else { self.segments[i - 1].end };
+        let after = self.segments.get(i + 1).map_or(self.duration, |s| s.start);
+        let s = &mut self.segments[i];
+        let round = |time: f64| (time * 10.).round() / 10.;
+        let tidy = |time: f64| (time * 1000.).round() / 1000.;
+        let fit = |length: f64, room: f64| round(length).max(MIN).min((room.min(MAX) * 10. + 1e-6).floor() / 10.);
+        let preview = match drag {
+            Drag::Start(_) => {
+                s.start = tidy(s.end - fit(s.end - time, s.end - before));
+                s.start
+            }
+            Drag::End(_) => {
+                let room = after - s.start;
+                s.end = if room <= MAX && after - time < 0.1 { after } else { tidy(s.start + fit(time - s.start, room)) };
+                (s.end - 0.05).max(s.start)
+            }
+            Drag::Move(_, offset) => {
+                let length = s.end - s.start;
+                s.start = tidy(round(time - offset).max(before).min(after - length));
+                s.end = tidy(s.start + length);
+                s.start
+            }
+        };
+        self.seek(preview, cx);
+    }
+
+    fn scrub(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        if let Some(drag) = self.drag {
+            self.change(drag, self.at(x), cx);
+        }
     }
 
     fn capture_drag(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -167,7 +182,14 @@ impl Picker {
                 let moved = entity.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture && moved.read(cx).drag.is_some() {
-                        moved.update(cx, |this, cx| this.scrub(event.position.x, cx));
+                        moved.update(cx, |this, cx| {
+                            if event.pressed_button == Some(MouseButton::Left) {
+                                this.scrub(event.position.x, cx);
+                            } else {
+                                this.drag = None;
+                                cx.notify();
+                            }
+                        });
                         cx.stop_propagation();
                     }
                 });
@@ -175,8 +197,8 @@ impl Picker {
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture && event.button == MouseButton::Left && done.read(cx).drag.is_some() {
                         done.update(cx, |this, cx| {
-                            this.scrub(event.position.x, cx);
                             this.drag = None;
+                            cx.notify();
                         });
                         cx.stop_propagation();
                     }
@@ -187,14 +209,16 @@ impl Picker {
         .size_0()
     }
 
-    fn vacant(&self) -> Option<(usize, Range)> {
+    fn vacant(&self, at: Option<f64>) -> Option<(usize, Range)> {
         if self.segments.len() >= LIMIT {
             return None;
         }
         let mut start = 0.;
         for (i, end) in self.segments.iter().map(|s| s.start).chain([self.duration]).enumerate() {
-            if end - start >= MIN {
-                return Some((i, Range { start, end: end.min(start + 5.) }));
+            let time = at.unwrap_or(start);
+            if time >= start && time <= end && end - start >= MIN - 1e-6 {
+                let start = ((time * 10.).round() / 10.).max(start).min(end - MIN);
+                return Some((i, Range { start, end: ((start + MIN) * 1000.).round() / 1000. }));
             }
             if let Some(item) = self.segments.get(i) {
                 start = item.end;
@@ -226,9 +250,12 @@ impl Picker {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                    if !this.saving {
-                        this.drag = Some(Drag::Time);
-                        this.scrub(event.position.x, cx);
+                    if !this.saving
+                        && let Some((i, range)) = this.vacant(Some(this.at(event.position.x)))
+                    {
+                        this.segments.insert(i, range);
+                        this.drag = Some(Drag::End(i));
+                        this.seek(range.start, cx);
                     }
                 }),
             );
@@ -250,15 +277,26 @@ impl Picker {
                     cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                         if !this.saving {
                             this.drag = Some(Drag::Move(i, this.at(event.position.x) - this.segments[i].start));
-                            this.scrub(event.position.x, cx);
+                            this.seek(this.segments[i].start, cx);
                         }
                         cx.stop_propagation();
                     }),
                 );
             for start in [true, false] {
+                let kind = if start { "start" } else { "end" };
+                let at = if start { s.start } else { s.end };
+                let side = usize::from(!start);
+                let drag = if start { Drag::Start(i) } else { Drag::End(i) };
                 range = range.child(
                     div()
                         .id(("extract-handle", i * 2 + usize::from(start)))
+                        .track_focus(&self.handles[i][side])
+                        .role(Role::Slider)
+                        .aria_label(t_with(&format!("canvas.videoEdit.segments.{kind}"), &[("number", (i + 1).to_string())]))
+                        .aria_numeric_value(at)
+                        .aria_min_numeric_value(0.)
+                        .aria_max_numeric_value(self.duration)
+                        .focus_visible(|style| style.border_2().border_color(p.on_image))
                         .absolute()
                         .top_0()
                         .bottom_0()
@@ -270,14 +308,28 @@ impl Picker {
                         .cursor(CursorStyle::ResizeLeftRight)
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                                 if !this.saving {
-                                    this.drag = Some(if start { Drag::Start(i) } else { Drag::End(i) });
-                                    this.scrub(event.position.x, cx);
+                                    this.handles[i][side].focus(window, cx);
+                                    this.drag = Some(drag);
+                                    this.seek(if start { at } else { at - 0.05 }, cx);
                                 }
                                 cx.stop_propagation();
                             }),
-                        ),
+                        )
+                        .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
+                            if this.saving {
+                                return;
+                            }
+                            let step = if e.keystroke.modifiers.shift { 0.5 } else { 0.1 };
+                            let next = match e.keystroke.key.as_str() {
+                                "left" | "down" => at - step,
+                                "right" | "up" => at + step,
+                                _ => return,
+                            };
+                            this.change(drag, next, cx);
+                            cx.stop_propagation();
+                        })),
                 );
             }
             strip = strip.child(range);
@@ -297,25 +349,30 @@ impl Picker {
                     .child(div().t_caption().child(format!("{} – {}", time(s.start, 1), time(s.end, 1))))
                     .child(tool(("remove-extract", i), "close", "common.delete", false, p).on_click(cx.listener(move |this, _, _, cx| {
                         if !this.saving && i < this.segments.len() {
-                            this.playing = None;
                             this.segments.remove(i);
-                            cx.notify();
+                            let time = this.segments.get(i).map_or(this.player.read(cx).transport().0, |s| s.start);
+                            this.seek(time, cx);
                         }
                     }))),
             );
         }
-        if let Some((i, range)) = self.vacant() {
-            actions = actions.child(tool("extract-more", "plus", "canvas.extract.clip", false, p).on_click(cx.listener(
+        if let Some((i, range)) = self.vacant(None) {
+            actions = actions.child(tool("extract-more", "plus", "canvas.videoEdit.segments.add", false, p).on_click(cx.listener(
                 move |this, _, _, cx| {
                     if !this.saving {
-                        this.playing = None;
                         this.segments.insert(i, range);
-                        this.player.update(cx, |p, cx| p.preview_at(range.start, false, cx));
-                        cx.notify();
+                        this.seek(range.start, cx);
                     }
                 },
             )));
         }
+        let total = self.segments.iter().map(|s| s.end - s.start).sum::<f64>();
+        actions = actions.child(div().flex_1()).child(
+            div()
+                .t_caption()
+                .text_color(p.secondary)
+                .child(t_with("canvas.videoEdit.segments.total", &[("seconds", format!("{total:.1}"))])),
+        );
         let hint = if self.duration > 0. && self.duration < MIN { "canvas.extract.tooShort" } else { "canvas.extract.hint" };
         let previewing = self.playing.is_some();
         let disabled = self.segments.is_empty() || self.saving;

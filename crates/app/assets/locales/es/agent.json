@@ -528,6 +528,7 @@
     "exportCodec": "Este navegador no puede codificar video en {resolution}. Elige una resolución menor",
     "exportTooLong": "En {resolution} el video superaría los 95 MB. Elige una resolución menor o acorta el montaje",
     "exported": "Se exportó {name}",
+    "exportUploadFailed": "Se exportó {name}, pero falló la subida. Añádelo al lienzo desde la biblioteca de disco o Descargas.",
     "exportedManual": "Se exportó {name}. Gestiona el archivo de video manualmente: {path}",
     "showTrack": "Mostrar pista",
     "hideTrack": "Ocultar pista",

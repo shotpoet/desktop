@@ -39,6 +39,7 @@ pub(super) struct Members {
     pub(super) following: Option<String>,
     target: BoundsCell,
     glide: Option<Glide>,
+    reduce_motion: bool,
 }
 
 struct Glide {
@@ -92,7 +93,8 @@ impl Canvas {
         }
         let to = (camera, scale);
         let from = (self.camera, self.scale);
-        if from == to {
+        if from == to || self.room.members.reduce_motion {
+            (self.camera, self.scale) = to;
             self.room.members.glide = None;
             return;
         }
@@ -218,6 +220,7 @@ impl Canvas {
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.room.members.open = false;
                                     this.save_viewport(cx);
+                                    this.room.members.reduce_motion = cx.reduce_motion();
                                     this.room.members.following = Some(client.clone());
                                     this.focus.focus(window, cx);
                                     this.announce(false);

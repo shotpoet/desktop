@@ -13,10 +13,14 @@ use crate::store::AppStore;
 use crate::theme::{ThemeExt, Typography};
 use crate::ui::{button, dialog, field};
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod smb;
+
 pub struct FolderPanel {
     store: Entity<AppStore>,
     address: Entity<InputState>,
     connecting: bool,
+    resolving: Option<Task<()>>,
 }
 
 impl FolderPanel {
@@ -27,19 +31,20 @@ impl FolderPanel {
         cx.subscribe_in(&address, window, |this, _, event: &InputEvent, _, cx| match event {
             InputEvent::PressEnter { .. } => this.connect(cx),
             InputEvent::Change => {
+                this.resolving = None;
                 this.connecting = false;
                 cx.notify();
             }
             _ => {}
         })
         .detach();
-        Self { store, address, connecting: false }
+        Self { store, address, connecting: false, resolving: None }
     }
 
     fn connect(&mut self, cx: &mut Context<Self>) {
         let value = self.address.read(cx).value();
         let input = value.trim();
-        if input.is_empty() || self.store.read(cx).acct.choosing {
+        if input.is_empty() || self.store.read(cx).acct.choosing || self.resolving.is_some() {
             return;
         }
         let path = PathBuf::from(input);
@@ -66,7 +71,12 @@ impl FolderPanel {
                     return;
                 }
             }
-            #[cfg(not(windows))]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            if let Some(share) = smb::Share::parse(input) {
+                self.resolve_share(share, url, cx);
+                return;
+            }
+            #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
             {
                 cx.open_url(url.as_str());
                 self.connecting = true;
@@ -82,6 +92,39 @@ impl FolderPanel {
             cx.notify();
         });
     }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    fn resolve_share(&mut self, share: smb::Share, url: url::Url, cx: &mut Context<Self>) {
+        let Some(workspace) = self.store.read(cx).local.as_ref().map(|local| local.workspace.clone()) else { return };
+        self.connecting = false;
+        self.store.update(cx, |store, cx| {
+            store.acct.folder_error = None;
+            cx.notify();
+        });
+        self.resolving = Some(cx.spawn(async move |this, cx| {
+            let result = cx.background_executor().spawn(async move { share.directory() }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.resolving = None;
+                cx.notify();
+                let store = this.store.read(cx);
+                if store.acct.choosing || store.local.as_ref().is_none_or(|local| !std::sync::Arc::ptr_eq(&local.workspace, &workspace)) {
+                    return;
+                }
+                match result {
+                    Ok(Some(path)) => this.store.update(cx, |store, cx| store.use_root(path, cx)),
+                    Ok(None) => {
+                        cx.open_url(url.as_str());
+                        this.connecting = true;
+                    }
+                    Err(()) => this.store.update(cx, |store, cx| {
+                        store.acct.folder_error = Some(t("account.folder.invalid"));
+                        cx.notify();
+                    }),
+                }
+            });
+        }));
+        cx.notify();
+    }
 }
 
 impl Render for FolderPanel {
@@ -90,7 +133,7 @@ impl Render for FolderPanel {
         let state = self.store.read(cx);
         let root = state.root.clone();
         let busy = state.acct.folder_busy;
-        let disabled = state.local.is_none() || state.acct.choosing;
+        let disabled = state.local.is_none() || state.acct.choosing || self.resolving.is_some();
         let error = state.acct.folder_error.clone();
         let others: Vec<_> = state.acct.recent_roots.iter().filter(|path| Some(*path) != root.as_ref()).cloned().collect();
         let team = state.account.workspace.as_ref();
@@ -132,6 +175,7 @@ impl Render for FolderPanel {
         });
 
         let connect = button::outline("use-address", t("account.folder.connect"))
+            .busy(self.resolving.is_some())
             .disabled(disabled || self.address.read(cx).value().trim().is_empty())
             .on_click(cx.listener(|this, _, _, cx| this.connect(cx)));
 
