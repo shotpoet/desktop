@@ -64,8 +64,10 @@ pub enum StoreEvent {
     ScrollToBottom,
     /// 向上翻页读到了更早的消息
     OlderLoaded,
-    /// 发送失败，输入框据此放回内容
-    SendFailed(u64),
+    /// 离开或切换项目时清空草稿
+    ProjectChanged,
+    /// 当前对话发送失败，输入框恢复草稿
+    SendFailed(Box<chat::Draft>),
     /// 回退后把被删的用户消息放回输入框
     Restore(Box<shotpoet_core::agent::TextContent>),
     /// 编辑重发完成
@@ -227,17 +229,29 @@ impl AppStore {
         .detach();
     }
 
-    pub fn select_project(&mut self, key: &str, cx: &mut Context<Self>) {
-        self.epoch += 1;
-        let epoch = self.epoch;
-        self.project = Some(key.to_owned());
+    fn reset_project(&mut self, project: Option<&str>, cx: &mut Context<Self>) {
+        if self.project.as_deref() != project {
+            self.chat.toasts.clear();
+            self.storyboard.focus = None;
+            self.storyboard.notice = None;
+            self.storyboard.quotes = None;
+            self.storyboard.syncing = false;
+            self.storyboard.uploading.clear();
+            self.storyboard.launching.clear();
+            cx.emit(StoreEvent::ProjectChanged);
+        }
+
+        self.project = project.map(str::to_owned);
         self.sessions.clear();
         self.board = None;
         self.editing = editing::EditingState::default();
-        self.session = None;
-        self.messages.clear();
+        self.reset_session();
         cx.notify();
+    }
 
+    pub fn select_project(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.reset_project(Some(key), cx);
+        let epoch = self.epoch;
         let client = self.client.clone();
         let project = key.to_owned();
 

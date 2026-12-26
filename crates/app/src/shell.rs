@@ -86,7 +86,7 @@ impl Shell {
         self.page = Page::Projects;
         self.footer.update(cx, |footer, cx| footer.set_in_project(false, cx));
         self.store.update(cx, |store, cx| {
-            store.clear_project();
+            store.clear_project(cx);
             store.reload_projects(cx);
         });
         cx.notify();

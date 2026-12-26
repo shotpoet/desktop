@@ -235,7 +235,7 @@ impl AppStore {
                 Ok(Ok(())) => {
                     this.projects.retain(|item| item.key != key);
                     if this.project.as_deref() == Some(key.as_str()) {
-                        this.clear_project();
+                        this.clear_project(cx);
                     }
                     cx.notify();
                     done(true, cx);
@@ -251,13 +251,8 @@ impl AppStore {
     }
 
     /// 离开项目：清空当前项目、对话与工作台
-    pub fn clear_project(&mut self) {
-        self.epoch += 1;
-        self.project = None;
-        self.sessions.clear();
-        self.board = None;
-        self.session = None;
-        self.messages.clear();
+    pub fn clear_project(&mut self, cx: &mut Context<Self>) {
+        self.reset_project(None, cx);
     }
 
     /// 在项目里新建对话：已打开的项目直接切到新对话，其他项目打开工作台（对话按最近更新排列，新对话排在最前）
@@ -271,17 +266,23 @@ impl AppStore {
 
         let client = self.client.clone();
         let key = key.to_owned();
+        let epoch = self.epoch;
 
         cx.spawn(async move |this, cx| {
             let target = key.clone();
             let result = shotpoet_core::spawn(async move { client.create_session(&target, "").await }).await;
-            let _ = this.update(cx, |this, cx| match result {
-                Ok(Ok(_)) => {
-                    this.select_project(&key, cx);
-                    done((), cx);
+            let _ = this.update(cx, |this, cx| {
+                if this.epoch != epoch {
+                    return;
                 }
-                Ok(Err(error)) => this.toast(error_text(&error, "agent.chat.createFailed"), cx),
-                Err(_) => {}
+                match result {
+                    Ok(Ok(_)) => {
+                        this.select_project(&key, cx);
+                        done((), cx);
+                    }
+                    Ok(Err(error)) => this.toast(error_text(&error, "agent.chat.createFailed"), cx),
+                    Err(_) => {}
+                }
             });
         })
         .detach();

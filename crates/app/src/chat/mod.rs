@@ -372,6 +372,11 @@ impl Render for ChatPanel {
         if self.last_session != snap.session.as_ref().map(|session| session.key.clone()) {
             self.last_session = snap.session.as_ref().map(|session| session.key.clone());
             self.editing = None;
+            self.confirm = None;
+            self.rename = None;
+            self.typing.clear();
+            self.cards = CardUi::default();
+            self.folds.clear();
             self.following = true;
             self.popup = None;
         }

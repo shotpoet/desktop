@@ -171,12 +171,6 @@ impl ChatState {
         self.seq
     }
 
-    pub fn next_token(&mut self) -> u64 {
-        self.next_id()
-    }
-}
-
-impl ChatState {
     /// 排进队列：重新排队后允许再次自动发出
     pub fn queue_push(&mut self, session: &str, item: Queued) {
         self.stalled.remove(session);
@@ -349,18 +343,26 @@ impl AppStore {
         .detach();
     }
 
-    pub fn select_session(&mut self, key: &str, cx: &mut Context<Self>) {
+    pub(super) fn reset_session(&mut self) {
         self.epoch += 1;
-        let epoch = self.epoch;
-        self.session = self.sessions.iter().find(|session| session.key == key).cloned();
+        self.session = None;
         self.messages.clear();
         self.chat.local.clear();
+        self.chat.previews.clear();
+        self.chat.aliases.clear();
         self.chat.has_more = false;
         self.chat.loading_older = false;
+        self.chat.busy = false;
+        self.chat.stopping = false;
         self.follow = true;
+    }
+
+    pub fn select_session(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.reset_session();
+        self.session = self.sessions.iter().find(|session| session.key == key).cloned();
         cx.notify();
 
-        self.fetch(epoch, 0, cx);
+        self.fetch(self.epoch, 0, cx);
     }
 
     pub fn rename_session(&mut self, key: &str, title: &str, cx: &mut Context<Self>) {
@@ -423,12 +425,7 @@ impl AppStore {
                     if this.session.as_ref().is_some_and(|item| item.key == session) {
                         match this.sessions.first().map(|item| item.key.clone()) {
                             Some(next) => this.select_session(&next, cx),
-                            None => {
-                                this.epoch += 1;
-                                this.session = None;
-                                this.messages.clear();
-                                this.chat.local.clear();
-                            }
+                            None => this.reset_session(),
                         }
                     }
                     cx.notify();
@@ -447,6 +444,7 @@ impl AppStore {
         if self.chat.stopping {
             return;
         }
+        let epoch = self.epoch;
         self.chat.stopping = true;
 
         let client = self.client.clone();
@@ -454,6 +452,9 @@ impl AppStore {
         cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move { client.stop_session(&session).await }).await;
             let _ = this.update(cx, |this, cx| {
+                if this.epoch != epoch {
+                    return;
+                }
                 this.chat.stopping = false;
 
                 match result {
@@ -643,13 +644,8 @@ impl AppStore {
             let Some(item) = self.chat.queue_take_first(&key) else { continue };
 
             self.chat.dispatching.insert(key.clone());
-            self.send_queued(key, item, cx);
+            self.deliver_to(Some(key), item.input.clone(), None, Some(item), cx);
         }
-    }
-
-    fn send_queued(&mut self, session: String, item: Queued, cx: &mut Context<Self>) {
-        self.deliver_to(Some(session.clone()), item.input.clone(), item.draft.files.clone(), 0, Some(item), cx);
-        self.chat.dispatching.remove(&session);
     }
 
     /// 排进队列
@@ -671,7 +667,7 @@ impl AppStore {
     /// 立即发出排队的一条（插话）
     pub fn send_queued_now(&mut self, session: &str, id: u64, cx: &mut Context<Self>) {
         if let Some(item) = self.dequeue(session, id, cx) {
-            self.deliver_to(Some(session.to_owned()), item.input, item.draft.files, 0, None, cx);
+            self.deliver_to(Some(session.to_owned()), item.input, Some(item.draft), None, cx);
         }
     }
 
@@ -682,23 +678,21 @@ impl AppStore {
             return;
         }
 
-        self.deliver(MessageInput { text, ..Default::default() }, Vec::new(), 0, cx);
+        self.deliver(MessageInput { text, ..Default::default() }, None, cx);
     }
 
-    /// 发送一条用户消息：先在列表里乐观插入，请求成功后换成服务端的消息，失败时移除并提示；
-    /// 没有对话时先新建对话并切到它；`token` 非零时失败后发出 `SendFailed(token)`，输入框据此放回内容
-    pub fn deliver(&mut self, input: MessageInput, files: Vec<Attached>, token: u64, cx: &mut Context<Self>) {
+    /// 发送时先显示本地消息。只有原对话仍在前台时，发送失败才恢复草稿
+    pub fn deliver(&mut self, input: MessageInput, draft: Option<Draft>, cx: &mut Context<Self>) {
         let target = self.session.as_ref().map(|session| session.key.clone());
 
-        self.deliver_to(target, input, files, token, None, cx);
+        self.deliver_to(target, input, draft, None, cx);
     }
 
     fn deliver_to(
         &mut self,
         target: Option<String>,
         input: MessageInput,
-        files: Vec<Attached>,
-        token: u64,
+        draft: Option<Draft>,
         requeue: Option<Queued>,
         cx: &mut Context<Self>,
     ) {
@@ -706,15 +700,16 @@ impl AppStore {
         let project = self.project.clone();
         let epoch = self.epoch;
         let id = self.chat.next_id();
+        let files =
+            draft.as_ref().or_else(|| requeue.as_ref().map(|item| &item.draft)).map(|draft| draft.files.clone()).unwrap_or_default();
 
-        // 乐观消息只在目标是当前对话时显示
-        let current = self.session.as_ref().map(|session| session.key.clone());
-        let visible = target.is_none() || target == current;
-
+        let visible = target.as_deref() == self.session.as_ref().map(|session| session.key.as_str());
+        let mut placeholders = Vec::new();
         if visible {
-            let placeholders: Vec<String> = files.iter().enumerate().map(|(index, _)| format!("local:{id}:{index}")).collect();
-            for (name, file) in placeholders.iter().zip(&files) {
+            for (index, file) in files.iter().enumerate() {
+                let name = format!("local:{id}:{index}");
                 self.chat.previews.insert(name.clone(), file.image.clone());
+                placeholders.push(name);
             }
 
             let mut content = serde_json::json!({ "text": input.text, "local": true });
@@ -747,18 +742,19 @@ impl AppStore {
             cx.notify();
         }
 
-        let failed_session = target.clone();
         let status = target
             .as_ref()
             .and_then(|key| self.sessions.iter().find(|session| &session.key == key))
             .map(|session| (session.status.clone(), session.step.clone()));
 
         cx.spawn(async move |this, cx| {
+            let destination = target.clone();
+            let project_key = project.clone();
             let result = shotpoet_core::spawn(async move {
-                let session = match target {
+                let session = match destination {
                     Some(key) => key,
                     None => {
-                        let project = project.ok_or_else(|| Error::Server(String::new()))?;
+                        let project = project_key.ok_or_else(|| Error::Server(String::new()))?;
                         client.create_session(&project, "").await?.key
                     }
                 };
@@ -770,79 +766,124 @@ impl AppStore {
 
                 Ok::<_, Error>((session, message))
             })
-            .await;
+            .await
+            .unwrap_or_else(|_| Err(Error::Server(String::new())));
 
-            let _ = this.update(cx, |this, cx| match result {
-                Ok(Ok((session, message))) => {
-                    let running = status.as_ref().is_some_and(|(status, _)| status == "running");
+            let _ = this.update(cx, |this, cx| {
+                if requeue.is_some()
+                    && let Some(key) = &target
+                {
+                    this.chat.dispatching.remove(key);
+                }
+                for name in placeholders {
+                    this.chat.previews.remove(&name);
+                }
+                this.chat.local.retain(|local| local.id != id);
 
-                    if this.epoch == epoch || this.session.as_ref().is_some_and(|item| item.key == session) {
-                        this.chat.aliases.insert(message.seq, format!("local-{id}"));
-                    }
-
-                    // 新建的对话先出现在列表里
-                    if !this.sessions.iter().any(|item| item.key == session) {
-                        let created = Session {
-                            key: session.clone(),
-                            title: String::new(),
-                            status: "running".into(),
-                            step: String::new(),
-                            pending: false,
-                            updated_at: String::new(),
-                            rewinds: 0,
-                        };
-                        this.sessions.insert(0, created);
-                    }
-
-                    if this.session.as_ref().is_none_or(|item| item.key != session) && visible {
-                        this.chat.local.retain(|local| local.id != id);
-                        this.select_session(&session, cx);
+                let active = visible && this.epoch == epoch;
+                let (session, message) = match result {
+                    Ok(sent) => sent,
+                    Err(error) => {
+                        if let (Some(item), Some(key)) = (requeue, target) {
+                            this.chat.queue_requeue(&key, item);
+                        }
+                        if active && let Some(draft) = draft {
+                            cx.emit(StoreEvent::SendFailed(Box::new(draft)));
+                        }
+                        if this.project == project {
+                            this.chat_toast(failure_text(&error, &t("agent.composer.sendFailed")), false, cx);
+                        }
                         return;
                     }
+                };
 
-                    if this.session.as_ref().is_some_and(|item| item.key == session) {
-                        if !this.messages.iter().any(|item| item.seq == message.seq) {
-                            this.messages.push(message.clone());
-                            this.messages.sort_by_key(|item| item.seq);
-                        }
-                        this.chat.local.retain(|local| local.id != id);
+                if this.project != project {
+                    return;
+                }
+                // 只有本次发送新建的对话可以加入列表，切换后保留当前选择
+                if target.is_none() && !this.sessions.iter().any(|item| item.key == session) {
+                    let created = Session {
+                        key: session.clone(),
+                        title: String::new(),
+                        status: "running".into(),
+                        step: String::new(),
+                        pending: false,
+                        updated_at: String::new(),
+                        rewinds: 0,
+                    };
+                    this.sessions.insert(0, created);
+                }
+                if active && target.is_none() {
+                    this.select_session(&session, cx);
+                    return;
+                }
+
+                let current = this.session.as_ref().is_some_and(|item| item.key == session);
+                if current {
+                    if active {
+                        this.chat.aliases.insert(message.seq, format!("local-{id}"));
                     }
-
-                    if running {
-                        if let Some((status, step)) = status {
-                            let entry = this.chat.read_next.entry(session.clone()).or_insert_with(|| ReadNext {
-                                seqs: Vec::new(),
-                                status: status.clone(),
-                                step: step.clone(),
-                            });
-                            if entry.status != status || entry.step != step {
-                                *entry = ReadNext { seqs: Vec::new(), status, step };
-                            }
-                            entry.seqs.push(message.seq);
-                        }
-                    } else if let Some(entry) = this.sessions.iter_mut().find(|item| item.key == session) {
-                        entry.status = "running".into();
-                        if let Some(current) = this.session.as_mut().filter(|item| item.key == session) {
-                            current.status = "running".into();
-                        }
+                    if !this.messages.iter().any(|item| item.seq == message.seq) {
+                        this.messages.push(message.clone());
+                        this.messages.sort_by_key(|item| item.seq);
                     }
+                }
 
+                let running = status.as_ref().is_some_and(|(status, _)| status == "running");
+                if running {
+                    if let Some((status, step)) = status {
+                        let entry = this.chat.read_next.entry(session.clone()).or_insert_with(|| ReadNext {
+                            seqs: Vec::new(),
+                            status: status.clone(),
+                            step: step.clone(),
+                        });
+                        if entry.status != status || entry.step != step {
+                            *entry = ReadNext { seqs: Vec::new(), status, step };
+                        }
+                        entry.seqs.push(message.seq);
+                    }
+                } else if let Some(entry) = this.sessions.iter_mut().find(|item| item.key == session) {
+                    entry.status = "running".into();
+                    if let Some(current) = this.session.as_mut().filter(|item| item.key == session) {
+                        current.status = "running".into();
+                    }
+                }
+
+                if current {
                     this.chat_load_library(cx);
-                    cx.emit(StoreEvent::ScrollToBottom);
-                    cx.notify();
+                    if active {
+                        cx.emit(StoreEvent::ScrollToBottom);
+                    }
                     this.poke(cx);
                 }
-                Ok(Err(error)) => {
-                    this.chat.local.retain(|local| local.id != id);
-                    if token != 0 {
-                        cx.emit(StoreEvent::SendFailed(token));
-                    }
-                    if let (Some(item), Some(key)) = (requeue, failed_session) {
-                        this.chat.queue_requeue(&key, item);
-                    }
-                    this.chat_toast(failure_text(&error, &t("agent.composer.sendFailed")), false, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// 回退、重发与卡片操作只更新发起请求时的对话
+    fn chat_action<T: Send + 'static>(
+        &mut self,
+        cx: &mut Context<Self>,
+        request: impl Future<Output = T> + Send + 'static,
+        apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    ) {
+        let epoch = self.epoch;
+        self.chat.busy = true;
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(request).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.epoch != epoch {
+                    return;
                 }
-                Err(_) => {}
+                this.chat.busy = false;
+                if let Ok(result) = result {
+                    apply(this, result, cx);
+                }
+                cx.notify();
             });
         })
         .detach();
@@ -853,31 +894,17 @@ impl AppStore {
         let Some(session) = self.session.as_ref().map(|session| session.key.clone()) else { return };
         let client = self.client.clone();
 
-        self.chat.busy = true;
-        cx.notify();
-
-        cx.spawn(async move |this, cx| {
-            let target = session.clone();
-            let result = shotpoet_core::spawn(async move { client.rewind_session(&target, seq).await }).await;
-            let _ = this.update(cx, |this, cx| {
-                this.chat.busy = false;
-
-                match result {
-                    Ok(Ok(rewound)) => {
-                        this.messages.retain(|message| message.seq < seq);
-                        this.apply_session(rewound.session);
-                        let content: TextContent = serde_json::from_value(rewound.message.content).unwrap_or_default();
-                        cx.emit(StoreEvent::Restore(Box::new(content)));
-                        this.reload_messages(cx);
-                        this.force_board(cx);
-                    }
-                    Ok(Err(error)) => this.chat_toast(failure_text(&error, &t("agent.chat.rewindFailed")), false, cx),
-                    Err(_) => {}
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        self.chat_action(cx, async move { client.rewind_session(&session, seq).await }, move |this, result, cx| match result {
+            Ok(rewound) => {
+                this.messages.retain(|message| message.seq < seq);
+                this.apply_session(rewound.session);
+                let content: TextContent = serde_json::from_value(rewound.message.content).unwrap_or_default();
+                cx.emit(StoreEvent::Restore(Box::new(content)));
+                this.reload_messages(cx);
+                this.force_board(cx);
+            }
+            Err(error) => this.chat_toast(failure_text(&error, &t("agent.chat.rewindFailed")), false, cx),
+        });
     }
 
     /// 替换一条用户消息重新发出：重试时原样，编辑后换成新的文字；一次请求完成回退与发送
@@ -897,37 +924,24 @@ impl AppStore {
         };
         let client = self.client.clone();
 
-        self.chat.busy = true;
-        cx.notify();
-
-        cx.spawn(async move |this, cx| {
-            let target = session.clone();
-            let result = shotpoet_core::spawn(async move { client.post_message(&target, &input, Vec::new()).await }).await;
-            let _ = this.update(cx, |this, cx| {
-                this.chat.busy = false;
-
-                match result {
-                    Ok(Ok(_)) => {
-                        this.messages.retain(|message| message.seq < seq);
-                        if let Some(entry) = this.sessions.iter_mut().find(|item| item.key == session) {
-                            entry.status = "running".into();
-                            entry.rewinds += 1;
-                        }
-                        if let Some(current) = this.session.as_mut().filter(|item| item.key == session) {
-                            current.status = "running".into();
-                        }
-                        this.follow = true;
-                        this.reload_messages(cx);
-                        this.force_board(cx);
-                        cx.emit(StoreEvent::ReplaceDone);
-                    }
-                    Ok(Err(error)) => this.chat_toast(failure_text(&error, &t("agent.composer.sendFailed")), false, cx),
-                    Err(_) => {}
+        let target = session.clone();
+        self.chat_action(cx, async move { client.post_message(&target, &input, Vec::new()).await }, move |this, result, cx| match result {
+            Ok(_) => {
+                this.messages.retain(|message| message.seq < seq);
+                if let Some(entry) = this.sessions.iter_mut().find(|item| item.key == session) {
+                    entry.status = "running".into();
+                    entry.rewinds += 1;
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+                if let Some(current) = this.session.as_mut().filter(|item| item.key == session) {
+                    current.status = "running".into();
+                }
+                this.follow = true;
+                this.reload_messages(cx);
+                this.force_board(cx);
+                cx.emit(StoreEvent::ReplaceDone);
+            }
+            Err(error) => this.chat_toast(failure_text(&error, &t("agent.composer.sendFailed")), false, cx),
+        });
     }
 
     /// 画布被回退或改动后重新读取工作台
@@ -966,84 +980,54 @@ impl AppStore {
         cx: &mut Context<Self>,
     ) {
         let client = self.client.clone();
-        self.chat.busy = true;
-        cx.notify();
-
-        cx.spawn(async move |this, cx| {
-            let result = shotpoet_core::spawn(async move { client.answer_question(&card, &answers, &defaulted).await }).await;
-            let _ = this.update(cx, |this, cx| {
-                this.chat.busy = false;
-                match result {
-                    Ok(Ok(content)) => {
-                        this.put_card(seq, &content);
-                        this.poke(cx);
-                    }
-                    Ok(Err(error)) => this.chat_toast(failure_text(&error, &t("agent.cards.answerFailed")), false, cx),
-                    Err(_) => {}
+        self.chat_action(
+            cx,
+            async move { client.answer_question(&card, &answers, &defaulted).await },
+            move |this, result, cx| match result {
+                Ok(content) => {
+                    this.put_card(seq, &content);
+                    this.poke(cx);
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+                Err(error) => this.chat_toast(failure_text(&error, &t("agent.cards.answerFailed")), false, cx),
+            },
+        );
     }
 
     /// 回应确认卡：确认，或要求修改并附原因
     pub fn respond_confirmation(&mut self, seq: i64, card: String, confirm: bool, reason: String, cx: &mut Context<Self>) {
         let client = self.client.clone();
-        self.chat.busy = true;
-        cx.notify();
-
-        cx.spawn(async move |this, cx| {
-            let result = shotpoet_core::spawn(async move { client.respond_confirmation(&card, confirm, &reason).await }).await;
-            let _ = this.update(cx, |this, cx| {
-                this.chat.busy = false;
-                match result {
-                    Ok(Ok(content)) => {
-                        this.put_card(seq, &content);
-                        this.poke(cx);
-                    }
-                    Ok(Err(error)) => this.chat_toast(failure_text(&error, &t("agent.cards.respondFailed")), false, cx),
-                    Err(_) => {}
+        self.chat_action(
+            cx,
+            async move { client.respond_confirmation(&card, confirm, &reason).await },
+            move |this, result, cx| match result {
+                Ok(content) => {
+                    this.put_card(seq, &content);
+                    this.poke(cx);
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+                Err(error) => this.chat_toast(failure_text(&error, &t("agent.cards.respondFailed")), false, cx),
+            },
+        );
     }
 
     /// 确认结果组卡里采用的媒体
     pub fn confirm_results(&mut self, seq: i64, card: String, adopted: Vec<String>, cx: &mut Context<Self>) {
         let client = self.client.clone();
-        self.chat.busy = true;
-        cx.notify();
-
-        cx.spawn(async move |this, cx| {
-            let result = shotpoet_core::spawn(async move { client.confirm_results(&card, &adopted).await }).await;
-            let _ = this.update(cx, |this, cx| {
-                this.chat.busy = false;
-                match result {
-                    Ok(Ok(content)) => {
-                        this.put_card(seq, &content);
-                        this.poke(cx);
-                        this.force_board(cx);
-                    }
-                    Ok(Err(error)) => this.chat_toast(failure_text(&error, &t("agent.cards.adoptFailed")), false, cx),
-                    Err(_) => {}
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        self.chat_action(cx, async move { client.confirm_results(&card, &adopted).await }, move |this, result, cx| match result {
+            Ok(content) => {
+                this.put_card(seq, &content);
+                this.poke(cx);
+                this.force_board(cx);
+            }
+            Err(error) => this.chat_toast(failure_text(&error, &t("agent.cards.adoptFailed")), false, cx),
+        });
     }
 
     /// 计划卡上的操作：返回的计划卡替换原计划卡；积分重算不一致时换上服务端带回的计划卡，用户按新价格再点一次
     pub fn plan_action(&mut self, plan: String, op: PlanOp, fallback: &'static str, cx: &mut Context<Self>) {
         let client = self.client.clone();
-        self.chat.busy = true;
-        cx.notify();
-
-        cx.spawn(async move |this, cx| {
-            let result = shotpoet_core::spawn(async move {
+        self.chat_action(
+            cx,
+            async move {
                 match op {
                     PlanOp::Run { selected, expected } => client.run_plan(&plan, &selected, expected).await,
                     PlanOp::Decline { reason } => client.decline_plan(&plan, &reason).await,
@@ -1054,29 +1038,21 @@ impl AppStore {
                     }
                     PlanOp::Skip { item } => client.skip_plan_item(&plan, &item).await,
                 }
-            })
-            .await;
-
-            let _ = this.update(cx, |this, cx| {
-                this.chat.busy = false;
-                match result {
-                    Ok(Ok(content)) => {
-                        this.put_plan(&content);
-                        this.poke(cx);
-                    }
-                    Ok(Err(PlanError::Changed { message, plan })) => {
-                        this.put_plan(&plan);
-                        let text = if message.is_empty() { t("agent.cards.planChanged") } else { translate_server(&message) };
-                        this.chat_toast(text, false, cx);
-                        cx.emit(StoreEvent::PlanChanged);
-                    }
-                    Ok(Err(PlanError::Api(error))) => this.chat_toast(failure_text(&error, &t(fallback)), false, cx),
-                    Err(_) => {}
+            },
+            move |this, result, cx| match result {
+                Ok(content) => {
+                    this.put_plan(&content);
+                    this.poke(cx);
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+                Err(PlanError::Changed { message, plan }) => {
+                    this.put_plan(&plan);
+                    let text = if message.is_empty() { t("agent.cards.planChanged") } else { translate_server(&message) };
+                    this.chat_toast(text, false, cx);
+                    cx.emit(StoreEvent::PlanChanged);
+                }
+                Err(PlanError::Api(error)) => this.chat_toast(failure_text(&error, &t(fallback)), false, cx),
+            },
+        );
     }
 
     /// 保存项目的图片与视频模型：先改本地，失败时还原并提示
@@ -1095,9 +1071,12 @@ impl AppStore {
         let client = self.client.clone();
 
         cx.spawn(async move |this, cx| {
-            let result = shotpoet_core::spawn(async move { client.update_project(&project, &patch).await }).await;
+            let target = project.clone();
+            let result = shotpoet_core::spawn(async move { client.update_project(&target, &patch).await }).await;
             let _ = this.update(cx, |this, cx| {
-                if let Ok(Err(error)) = result {
+                if this.project.as_ref() == Some(&project)
+                    && let Ok(Err(error)) = result
+                {
                     if let Some(board) = this.board.as_mut() {
                         board.project.image_model = before.0;
                         board.project.video_model = before.1;

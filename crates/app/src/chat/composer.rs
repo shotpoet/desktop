@@ -63,8 +63,6 @@ pub struct Composer {
     model_kind: Kind,
     skills_open: bool,
     picker: Option<Picker>,
-    /// 发送中的内容快照，失败时放回输入框
-    pending: Vec<(u64, Draft)>,
     /// Agent 工作时可以停止
     stoppable: bool,
     queueable: bool,
@@ -85,7 +83,13 @@ impl Composer {
                 _ => {}
             }),
             cx.subscribe_in(&store, window, |this, _, event: &StoreEvent, window, cx| match event {
-                StoreEvent::SendFailed(token) => this.restore_failed(*token, window, cx),
+                StoreEvent::ProjectChanged => {
+                    this.results = None;
+                    this.skills_open = false;
+                    this.model_open = false;
+                    this.clear(window, cx);
+                }
+                StoreEvent::SendFailed(draft) => this.restore_failed((**draft).clone(), window, cx),
                 StoreEvent::Restore(content) => this.restore_content((**content).clone(), window, cx),
                 _ => {}
             }),
@@ -116,7 +120,6 @@ impl Composer {
             model_kind: Kind::Image,
             skills_open: false,
             picker: None,
-            pending: Vec::new(),
             stoppable: false,
             queueable: false,
             _subscriptions: subscriptions,
@@ -161,10 +164,6 @@ impl Composer {
     pub fn fill(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.editor.update(cx, |editor, cx| editor.set_value(text.to_owned(), window, cx));
         self.focus(window, cx);
-    }
-
-    fn text(&self, cx: &App) -> String {
-        self.editor.read(cx).value().to_string()
     }
 
     fn snapshot(&self, cx: &App) -> Draft {
@@ -220,11 +219,9 @@ impl Composer {
         let input = self.message(cx);
         let draft = self.snapshot(cx);
         let had_results = self.results.is_some();
-        let token = self.store.update(cx, |store, _| store.chat.next_token());
 
-        self.pending.push((token, draft.clone()));
         self.clear(window, cx);
-        self.store.update(cx, |store, cx| store.deliver(input, draft.files, token, cx));
+        self.store.update(cx, |store, cx| store.deliver(input, Some(draft), cx));
 
         if had_results {
             cx.emit(ComposerEvent::ResultsSent);
@@ -240,11 +237,8 @@ impl Composer {
     }
 
     /// 发送失败：输入框已有新内容时保留新内容，否则放回发出的内容
-    fn restore_failed(&mut self, token: u64, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(index) = self.pending.iter().position(|(item, _)| *item == token) else { return };
-        let (_, draft) = self.pending.remove(index);
-
-        if self.text(cx).is_empty() {
+    fn restore_failed(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.ready(cx) {
             self.apply(draft, window, cx);
         } else {
             let known: Vec<u64> = self.attachments.iter().map(|item| item.id).collect();
@@ -496,6 +490,7 @@ impl Composer {
     // ---------- 本机文件 ----------
 
     pub fn pick_files(&mut self, cx: &mut Context<Self>) {
+        let project = self.store.read(cx).project.clone();
         let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
 
         cx.spawn(async move |this, cx| {
@@ -516,7 +511,11 @@ impl Composer {
             .await
             .unwrap_or_default();
 
-            let _ = this.update(cx, |this, cx| this.add_files(files, cx));
+            let _ = this.update(cx, |this, cx| {
+                if this.store.read(cx).project == project {
+                    this.add_files(files, cx);
+                }
+            });
         })
         .detach();
     }
