@@ -7206,6 +7206,7 @@ version = "0.7.0"
 dependencies = [
  "cpal",
  "ffmpeg-next",
+ "libc",
  "serde_json",
  "shotpoet-editor",
  "thiserror 2.0.21",

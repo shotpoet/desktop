@@ -140,7 +140,7 @@ jobs:
           export XDG_RUNTIME_DIR
           openssl rand -hex 32 | gnome-keyring-daemon --unlock --components=secrets
           pulseaudio --start --exit-idle-time=-1
-          pactl load-module module-null-sink sink_name=shotpoet rate=48000 channels=2
+          pactl load-module module-null-sink sink_name=shotpoet rate=48000 channels=2 norewinds=1
           pactl set-default-sink shotpoet
           export ALSA_CONFIG_PATH="$XDG_RUNTIME_DIR/asound.conf"
           printf 'pcm.!default { type pulse }\n' > "$ALSA_CONFIG_PATH"

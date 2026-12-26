@@ -522,7 +522,42 @@ impl Drop for Player {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn frame_timer() -> Option<std::os::fd::OwnedFd> {
+    use std::os::fd::{FromRawFd as _, OwnedFd};
+
+    // 成功时返回独立的队列描述符，归渲染线程持有
+    let fd = unsafe { libc::kqueue() };
+
+    (fd >= 0).then(|| unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+/// 播放期间使用精确定时器，暂停时仍由条件变量唤醒
+#[cfg(target_os = "macos")]
+fn wait_for_frame(timer: &std::os::fd::OwnedFd, delay: Duration) {
+    use std::os::fd::AsRawFd as _;
+
+    let event = libc::kevent {
+        ident: 1,
+        filter: libc::EVFILT_TIMER,
+        flags: libc::EV_ADD | libc::EV_ONESHOT,
+        fflags: libc::NOTE_NSECONDS | libc::NOTE_CRITICAL,
+        data: delay.as_nanos() as isize,
+        udata: std::ptr::null_mut(),
+    };
+    let mut result = event;
+
+    // 队列只在渲染线程内使用，输入和输出各有一个事件
+    let count = unsafe { libc::kevent(timer.as_raw_fd(), &event, 1, &mut result, 1, std::ptr::null()) };
+
+    if count != 1 || result.flags & libc::EV_ERROR != 0 {
+        thread::sleep(delay);
+    }
+}
+
 fn render_main(shared: Arc<Shared>, mut compositor: Compositor, fps: f64) {
+    #[cfg(target_os = "macos")]
+    let timer = frame_timer();
     let has_video = shared.sequence.has_video();
     // 按帧率的两倍轮询，帧没变时不重画也不推送，画面最多晚半帧
     let period = Duration::from_secs_f64(1.0 / (fps * 2.0).clamp(10.0, 240.0));
@@ -593,7 +628,14 @@ fn render_main(shared: Arc<Shared>, mut compositor: Compositor, fps: f64) {
 
             let ctl = shared.ctl.lock().unwrap();
 
-            if ctl.playing && !ctl.closed && !ctl.refresh {
+            if ctl.playing && !ctl.closed && !ctl.refresh && next > now {
+                #[cfg(target_os = "macos")]
+                if let Some(timer) = &timer {
+                    drop(ctl);
+                    wait_for_frame(timer, next - now);
+                    continue;
+                }
+
                 let _ = shared.cv.wait_timeout(ctl, next - now).unwrap();
             }
         } else {
