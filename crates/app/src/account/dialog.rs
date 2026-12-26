@@ -89,7 +89,7 @@ impl AccountDialog {
             billing: cx.new(|cx| BillingPanel::new(store.clone(), cx)),
             referral: cx.new(|cx| ReferralPanel::new(store.clone(), window, cx)),
             mcp: cx.new(|cx| McpPanel::new(store.clone(), window, cx)),
-            folder: cx.new(|cx| FolderPanel::new(store.clone(), cx)),
+            folder: cx.new(|cx| FolderPanel::new(store.clone(), window, cx)),
             channels: cx.new(|cx| ChannelsPanel::new(store.clone(), window, cx)),
             store,
         };

@@ -36,6 +36,29 @@ async fn reads_the_profile() {
 }
 
 #[tokio::test]
+async fn switches_between_team_and_personal_workspaces() {
+    let mock = Mock::start(|request| match (request.method.as_str(), request.route()) {
+        ("GET", "/api/teams") => Canned::ok(json!([{ "key": "t1", "name": "Team", "role": "member" }])),
+        ("PUT", "/api/workspace") if request.json()["team"] == "removed" => Canned::empty(403),
+        ("PUT", "/api/workspace") => Canned::empty(204),
+        _ => Canned::empty(404),
+    })
+    .await;
+    let old = mock.client();
+    let teams = old.teams().await.unwrap();
+    assert_eq!(teams[0].name, "Team");
+
+    let client = old.transfer_session();
+    assert!(matches!(old.teams().await, Err(Error::Unauthorized)));
+    client.switch_workspace(&teams[0].key).await.unwrap();
+    assert_eq!(mock.last().header("cookie"), Some("sp_session=test-token"));
+    assert_eq!(mock.last().json(), json!({ "team": "t1" }));
+    assert!(matches!(client.switch_workspace("removed").await, Err(Error::Status { status: 403, .. })));
+    client.switch_workspace("").await.unwrap();
+    assert_eq!(mock.last().json(), json!({ "team": "" }));
+}
+
+#[tokio::test]
 async fn updates_the_profile_with_the_old_request_bodies() {
     let mock = Mock::start(|request| match request.route() {
         "/api/account/avatar" if !request.has_field("avatar") => Canned::json(400, json!({ "message": "Choose an image" })),

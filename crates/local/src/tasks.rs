@@ -19,14 +19,19 @@ use shotpoet_runner::{
     localrun::{self, LOCAL_PREFIX, PROTOCOL},
     runner::{BoundChannel, CANCELED, Event, ExecuteError, ExecuteParams, ExecuteResult, KEY_NOT_SAVED, KEY_UNREADABLE, Runner},
 };
-use tokio::sync::{Notify, OnceCell, watch};
+use tokio::{
+    fs,
+    io::AsyncWriteExt as _,
+    sync::{Notify, OnceCell, watch},
+};
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use crate::{
     cloud::{Cloud, CloudError, Credentials, FormParts},
     device,
-    workspace::{Workspace, folder_name, kind_folder},
+    fsutil::{publish_file, random_hex},
+    workspace::{Workspace, kind_folder, valid_asset},
 };
 
 /// 认领与回报的时间参数
@@ -148,6 +153,18 @@ pub struct TaskLoop {
 }
 
 impl TaskLoop {
+    /// 团队会话不认领本地任务
+    pub fn inactive() -> Self {
+        let control = Arc::new(Control {
+            notify: Notify::new(),
+            cancel: CancellationToken::new(),
+            running: Mutex::new(HashMap::new()),
+            status: watch::channel(TaskStatus::default()).0,
+        });
+
+        Self { control }
+    }
+
     /// 开始认领任务，执行器的受理通知转给云端；`version` 为客户端版本，认领时报给云端
     pub fn start<C: Cloud, S: Credentials>(
         cloud: Arc<C>,
@@ -167,12 +184,7 @@ impl TaskLoop {
         version: impl Into<String>,
         timing: TaskTiming,
     ) -> Self {
-        let control = Arc::new(Control {
-            notify: Notify::new(),
-            cancel: CancellationToken::new(),
-            running: Mutex::new(HashMap::new()),
-            status: watch::channel(TaskStatus::default()).0,
-        });
+        let tasks = Self::inactive();
         let engine = Arc::new(Engine {
             cloud,
             store,
@@ -180,14 +192,14 @@ impl TaskLoop {
             workspace,
             version: version.into(),
             timing,
-            control: control.clone(),
+            control: tasks.control.clone(),
             device: OnceCell::new(),
             credentials_ok: AtomicBool::new(false),
         });
 
         crate::spawn(engine.run_loop());
 
-        Self { control }
+        tasks
     }
 
     /// 立即认领一次：登录、选定根目录或保存凭证后不等下一次定时认领，客户端随即登记在线，之后发起的生成才会交给本机
@@ -334,19 +346,21 @@ impl<C: Cloud, S: Credentials> Engine<C, S> {
         let rejected: Vec<&String> =
             saved.iter().filter(|(_, entry)| entry.rejected).map(|(channel, _)| channel).take(MAX_CHANNELS).collect();
 
-        // 根目录的工作区标识：共用同一根目录的设备报同一个，云端据此把引用本机文件的任务交给能读到这些文件的设备；读写不了工作区标识时不带
-        let workspace_id = self.workspace.id(&root).await.ok();
+        // 共用资源库的设备上报同一个标识，挂载点断开或换盘时暂停认领
+        let workspace_id = match self.workspace.verify(&root).await {
+            Ok(id) => id,
+            Err(error) => return failed(error.to_string()),
+        };
         let device = match self.device().await {
             Ok(device) => device,
             Err(error) => return failed(error.to_string()),
         };
         let limit = self.timing.max_running.saturating_sub(self.control.running.lock().unwrap().len());
 
-        let mut body = json!({ "device": device, "version": self.version, "protocol": PROTOCOL, "limit": limit, "channels": channels });
-
-        if let Some(workspace_id) = workspace_id {
-            body["workspace"] = json!(workspace_id);
-        }
+        let mut body = json!({
+            "device": device, "version": self.version, "protocol": PROTOCOL,
+            "limit": limit, "channels": channels, "workspace": workspace_id,
+        });
 
         if !rejected.is_empty() {
             body["rejected"] = json!(rejected);
@@ -380,7 +394,7 @@ impl<C: Cloud, S: Credentials> Engine<C, S> {
             }
 
             self.control.publish(None);
-            crate::spawn(self.clone().execute(task, root.clone(), entry));
+            crate::spawn(self.clone().execute(task, root.clone(), workspace_id.clone(), entry));
         }
 
         (timing.claim, None)
@@ -403,12 +417,20 @@ impl<C: Cloud, S: Credentials> Engine<C, S> {
     /// 执行一项任务：取出本机凭证与保存时的渠道地址，定时续租，执行器比对地址后执行，完成后登记产物并回报结果；用户在云端取消后停止执行，不再回报；
     /// 执行器超时、写盘失败时，上游任务已登记到云端的不回报失败，停止续租，租约到期后云端重新派发，按上游任务接着取结果。
     /// `root` 为认领时的根目录，产物写入与登记都用它；参考文件先在它里面找，再依次找之前用过的根目录
-    async fn execute(self: Arc<Self>, task: localrun::Task, root: PathBuf, entry: Arc<Running>) {
+    async fn execute(self: Arc<Self>, task: localrun::Task, root: PathBuf, workspace_id: String, entry: Arc<Running>) {
+        let cancel = self.control.cancel.child_token();
         let _finish = Finish {
             control: self.control.clone(),
             key: task.key.clone(),
-            renewal: crate::spawn(self.clone().renew_loop(task.key.clone())),
+            renewal: crate::spawn(self.clone().renew_loop(task.key.clone(), cancel.clone())),
         };
+
+        if cancel.is_cancelled() || self.verify_library(&root, &workspace_id).await.is_err() {
+            return;
+        }
+        if !valid_asset(&task.asset) {
+            return self.finish(&task, failed("Invalid asset id")).await;
+        }
 
         let channel = task.payload.channel.key.clone();
         let saved = {
@@ -424,7 +446,8 @@ impl<C: Cloud, S: Credentials> Engine<C, S> {
             Err(_) => return self.finish(&task, failed(KEY_UNREADABLE)).await,
         };
 
-        let directory = root.join(folder_name(&task.project)).join(kind_folder(&task.payload.kind));
+        // 生成先写入本机，同一资源库重新认领时可直接复用未转存的产物
+        let pending = self.workspace.data_dir().join("pending").join(&workspace_id).join(kind_folder(&task.payload.kind));
 
         // 查找参考文件与复用已写好的产物时依次查找的根目录：认领时的根目录在前，其后为之前用过的根目录
         let mut roots = vec![root.clone()];
@@ -433,6 +456,9 @@ impl<C: Cloud, S: Credentials> Engine<C, S> {
         let files = match local_files(&self.workspace, &task.files, &roots).await {
             Ok(files) => files,
             Err(MissingReference(message)) => {
+                if self.verify_library(&root, &workspace_id).await.is_err() {
+                    return;
+                }
                 let mut result = failed(message);
                 result.result.missing = true;
 
@@ -440,6 +466,9 @@ impl<C: Cloud, S: Credentials> Engine<C, S> {
             }
         };
 
+        if cancel.is_cancelled() {
+            return;
+        }
         let (events, mut received) = tokio::sync::mpsc::unbounded_channel::<Event>();
         let forwarder = {
             let engine = self.clone();
@@ -462,14 +491,14 @@ impl<C: Cloud, S: Credentials> Engine<C, S> {
             api_key: saved.api_key.clone(),
             workflow: saved.workflow.unwrap_or_default(),
             bound: BoundChannel { provider: saved.provider, base_url: saved.base_url },
-            directory,
+            directory: pending.clone(),
             roots,
         };
 
         let mut call = Box::pin(self.runner.execute(params, Some(events)));
         let outcome = tokio::select! {
             outcome = &mut call => outcome,
-            _ = self.control.cancel.cancelled() => {
+            _ = cancel.cancelled() => {
                 self.runner.cancel(&key);
                 call.await
             }
@@ -495,28 +524,91 @@ impl<C: Cloud, S: Credentials> Engine<C, S> {
             let _ = tokio::task::spawn_blocking(move || store.reject(&channel, &api_key)).await;
         }
 
-        // 写在本机的产物文件，回报被云端接受后删掉它旁边的记录文件
-        let output = result.file.clone();
-
-        // 视频的尺寸、帧率、时长、封面与抽帧由执行器写盘后解析，读不出画面时按失败回报、文件仍留在本机，同样登记
-        if let Some(file) = &output
+        // 资源库断线时保留本机产物并续租，只重试转存与登记
+        if let Some(source) = &result.file
             && (result.result.succeeded || kind == "video")
-            && let Err(error) = self.workspace.register(&asset, file, Some(&root)).await
         {
-            // 原因不带本机路径
-            let reason = match &error {
-                crate::Error::Io(error) => error.kind().to_string(),
-                other => other.to_string(),
-            };
-
-            result = failed(format!("The file was saved but couldn't be added to this device's file index: {reason}"));
+            let staged = source.parent() == Some(pending.as_path());
+            let mut attempt = 0;
+            loop {
+                if cancel.is_cancelled() {
+                    return;
+                }
+                match self.save_output(&task, &root, &workspace_id, source, staged).await {
+                    Ok(file) => {
+                        if staged {
+                            let _ = fs::remove_file(source).await;
+                            let _ = fs::remove_file(record_file(source, &asset)).await;
+                        }
+                        result.file = Some(file);
+                        break;
+                    }
+                    Err(error) => self.control.publish(Some(Some(Waiting::Failed(error.to_string())))),
+                }
+                tokio::select! {
+                    _ = cancel.cancelled() => return,
+                    _ = tokio::time::sleep(self.retry_delay(attempt)) => {}
+                }
+                attempt += 1;
+            }
         }
 
-        let accepted = self.report(&key, &result).await;
+        let accepted = !cancel.is_cancelled() && self.report(&key, &result).await;
 
-        if accepted && let Some(output) = output {
-            let _ = tokio::fs::remove_file(record_file(&output, &asset)).await;
+        if accepted
+            && let Some(output) = result.file
+            && self.verify_library(&root, &workspace_id).await.is_ok()
+        {
+            let _ = fs::remove_file(record_file(&output, &asset)).await;
         }
+    }
+
+    /// 任务绑定认领时的资源库
+    async fn verify_library(&self, root: &Path, id: &str) -> crate::Result<()> {
+        if self.workspace.verify(root).await? != id {
+            return Err(crate::Error::Unavailable);
+        }
+        Ok(())
+    }
+
+    /// 已在库内的产物只登记，本机暂存的产物和记录文件按项目及类型归档
+    async fn save_output(&self, task: &localrun::Task, root: &Path, id: &str, source: &Path, staged: bool) -> crate::Result<PathBuf> {
+        self.verify_library(root, id).await?;
+        let target = if staged {
+            let folder = self.workspace.output_dir(root, &task.project, &task.payload.kind).await?;
+            let file = folder.join(source.file_name().ok_or(crate::Error::Outside)?);
+            let record = record_file(source, &task.asset);
+            if fs::try_exists(&record).await? {
+                self.copy_output(root, id, &record, &record_file(&file, &task.asset)).await?;
+            }
+            self.copy_output(root, id, source, &file).await?;
+            file
+        } else {
+            source.to_owned()
+        };
+        self.workspace.register(&task.asset, &target, Some(root)).await?;
+        Ok(target)
+    }
+
+    /// 每次转存独占一个临时文件，传输结束再次核对资源库
+    async fn copy_output(&self, root: &Path, id: &str, source: &Path, target: &Path) -> crate::Result<()> {
+        let temporary = target.with_file_name(format!(".{}.part", random_hex(12)));
+        let mut input = fs::File::open(source).await?;
+        let mut output = fs::File::create_new(&temporary).await?;
+        let copied = async {
+            tokio::io::copy(&mut input, &mut output).await?;
+            output.flush().await?;
+            output.sync_all().await?;
+            drop(output);
+            self.verify_library(root, id).await?;
+            publish_file(&temporary, target).await?;
+            Ok(())
+        }
+        .await;
+        if copied.is_err() {
+            let _ = fs::remove_file(&temporary).await;
+        }
+        copied
     }
 
     async fn finish(&self, task: &localrun::Task, result: ExecuteResult) {
@@ -524,7 +616,7 @@ impl<C: Cloud, S: Credentials> Engine<C, S> {
     }
 
     /// 续租：每隔 `renew` 向云端续一次租约，用户已在云端取消时让执行器停止；失败时等下一次，租约过期前网络恢复即可
-    async fn renew_loop(self: Arc<Self>, key: String) {
+    async fn renew_loop(self: Arc<Self>, key: String, cancel: CancellationToken) {
         let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + self.timing.renew, self.timing.renew);
 
         loop {
@@ -538,7 +630,8 @@ impl<C: Cloud, S: Credentials> Engine<C, S> {
             if let Ok(value) = self.cloud.post(&local_tasks(&format!("{key}/renew")), &json!({ "device": device })).await
                 && serde_json::from_value::<Renewed>(value).is_ok_and(|renewed| renewed.canceled)
             {
-                self.runner.cancel(&key);
+                cancel.cancel();
+                return;
             }
         }
     }

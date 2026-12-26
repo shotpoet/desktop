@@ -19,7 +19,7 @@ use crate::ui::icon;
 use crate::ui::model_icon::model_icon;
 
 impl SegmentBlock {
-    fn version_status(&self, board: &shotpoet_core::agent::Workspace, media: &Media) -> Option<String> {
+    fn version_status(&self, board: &shotpoet_core::agent::Workspace, media: &Media, paths: &LocalPaths) -> Option<String> {
         if media.status == "pending" {
             return Some(t("agent.storyboard.versionGenerating"));
         }
@@ -28,7 +28,7 @@ impl SegmentBlock {
             return Some(t("agent.storyboard.versionFailed"));
         }
 
-        if media.status == "missing" || media_missing(board, media) {
+        if media.status == "missing" || media_missing(board, media, paths) {
             return Some(t("agent.storyboard.versionUnavailable"));
         }
 
@@ -48,7 +48,7 @@ impl SegmentBlock {
 
     pub(super) fn render_video(&mut self, shot: &Shot, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = cx.theme();
-        let (board, index, models, quote, quotes_known, launching, uploading, images) = {
+        let (board, index, models, quote, quotes_known, launching, uploading, images, paths) = {
             let store = self.store.read(cx);
             let Some(full) = store.board.as_ref() else { return div().into_any_element() };
             let model_id = shot_model(full, shot);
@@ -62,6 +62,7 @@ impl SegmentBlock {
                 store.storyboard.launching.contains(&shot.key),
                 store.storyboard.uploading.contains(&shot.key),
                 store.images.clone(),
+                store.assets.paths.clone(),
             )
         };
         let project: &ProjectDetail = &board.project;
@@ -72,7 +73,7 @@ impl SegmentBlock {
         let state = video_state(shot, &index);
         let videos = shot_videos(shot);
         let adopted = videos.iter().rev().find(|media| media.adopted && media.status == "ready").copied();
-        let adopted_view = adopted.and_then(|media| media_view(&board, media));
+        let adopted_view = adopted.and_then(|media| media_view(&board, media, &paths));
         let state_media = match &state {
             VideoState::Video(media) | VideoState::Candidate(media) => Some(media.clone()),
             _ => None,
@@ -81,7 +82,7 @@ impl SegmentBlock {
             VideoState::Generating | VideoState::Failed(_) => videos.last().map(|media| (*media).clone()),
             _ => None,
         });
-        let view = state_media.as_ref().and_then(|media| media_view(&board, media));
+        let view = state_media.as_ref().and_then(|media| media_view(&board, media, &paths));
         let silent_model = quote.as_ref().is_some_and(|quote| quote.error.as_deref().is_none_or(str::is_empty) && !quote.sound);
         let generating = matches!(state, VideoState::Generating) || launching;
         let sound = state_media.as_ref().and_then(|media| media_sound(&board, media));
@@ -254,7 +255,7 @@ impl SegmentBlock {
 
         let current_version = shown.as_ref().or(adopted).or(videos.last().copied()).map_or(1, |media| media.number);
         let candidate = match &state {
-            VideoState::Candidate(media) if self.version_status(&board, media).is_none() => Some(media.key.clone()),
+            VideoState::Candidate(media) if self.version_status(&board, media, &paths).is_none() => Some(media.key.clone()),
             _ => None,
         };
         let button_class = |id: &'static str, name: &'static str, enabled: bool| {
@@ -278,12 +279,12 @@ impl SegmentBlock {
             let rows: Vec<AnyElement> = videos
                 .iter()
                 .map(|media| {
-                    let status = self.version_status(&board, media);
+                    let status = self.version_status(&board, media, &paths);
                     let key = media.key.clone();
                     let shot_key = shot_key.clone();
                     let disabled = status.is_some();
                     let trail = status.or_else(|| {
-                        (media_sound(&board, media) == Some(false) && media_view(&board, media).is_some())
+                        (media_sound(&board, media) == Some(false) && media_view(&board, media, &paths).is_some())
                             .then(|| t("agent.storyboard.silent"))
                     });
 
@@ -356,13 +357,13 @@ impl SegmentBlock {
         let download = button_class("download", "download", adopted_view.is_some()).tip(t("agent.storyboard.download"), p).on_click(
             cx.listener(move |this, _, _, cx| {
                 if let Some(view) = download_view.clone() {
-                    this.store.update(cx, |store, cx| store.download_file(view.src, view.name, cx));
+                    this.store.update(cx, |store, cx| store.download_file(view.src, view.name, view.local, cx));
                 }
             }),
         );
 
         // 更多菜单：上传视频、从资源库选择、在文件夹中显示、删除段落
-        let reveal_path = view.as_ref().filter(|view| view.local && std::path::Path::new(&view.src).exists()).map(|view| view.src.clone());
+        let reveal_path = view.as_ref().filter(|view| view.local).map(|view| view.src.clone());
         let more_rows: Vec<AnyElement> = {
             let mut rows: Vec<AnyElement> = Vec::new();
             let upload_key = shot.key.clone();

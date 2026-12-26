@@ -24,6 +24,13 @@ where
     Ok(Option::deserialize(deserializer)?.unwrap_or_default())
 }
 
+/// 当前账户加入的团队
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct Team {
+    pub key: String,
+    pub name: String,
+}
+
 /// 会话所在的团队工作区，个人工作区时没有；有它时积分与免费积分是团队账户的
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Workspace {
@@ -137,6 +144,17 @@ struct Newsletter {
 }
 
 impl Client {
+    pub async fn teams(&self) -> Result<Vec<Team>, Error> {
+        let teams: Option<Vec<Team>> = self.get("/api/teams").await?;
+
+        Ok(teams.unwrap_or_default())
+    }
+
+    /// 切换当前会话的工作区，空字符串表示个人工作区
+    pub async fn switch_workspace(&self, team: &str) -> Result<(), Error> {
+        self.put::<_, IgnoredAny>("/api/workspace", &serde_json::json!({ "team": team })).await.map(drop)
+    }
+
     /// 读取当前账户的完整资料；会话失效时清除本机保存的令牌
     pub async fn profile(&self) -> Result<Profile, Error> {
         self.get("/api/session").await

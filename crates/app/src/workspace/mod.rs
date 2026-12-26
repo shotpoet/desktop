@@ -316,6 +316,10 @@ impl WorkspaceView {
                 .tooltip(crate::ui::tooltip::text(label))
         };
 
+        let store = self.store.read(cx);
+        let (status, warning) = store.library_status();
+        let library = if store.root.is_none() { t("account.folder.title") } else { status.clone() };
+
         div()
             .absolute()
             .right(px(16.))
@@ -328,6 +332,24 @@ impl WorkspaceView {
             .rounded_full()
             .bg(p.background)
             .occlude()
+            .child(
+                div()
+                    .id("workspace-library")
+                    .h(px(28.))
+                    .h_flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .px(px(8.))
+                    .rounded_full()
+                    .cursor_pointer()
+                    .hover(|el| el.bg(p.alpha1))
+                    .t_caption()
+                    .text_color(if warning { p.warning } else { p.secondary })
+                    .child(icon("nav-library", 16, if warning { p.warning } else { p.tertiary }))
+                    .child(div().max_w(px(126.)).truncate().child(library))
+                    .tooltip(crate::ui::tooltip::text(status))
+                    .on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |_, cx| cx.emit(crate::store::OpenLibrary)))),
+            )
             .child(button("view-fit", "map", t("agent.workspace.fit")).on_click(cx.listener(|this, _, _, cx| this.recenter(cx))))
             .child(
                 div()

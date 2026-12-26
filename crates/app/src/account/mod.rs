@@ -5,6 +5,7 @@ use std::rc::Rc;
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use shotpoet_core::api::account::Team;
 
 use crate::i18n::{self, Language, t};
 use crate::store::AppStore;
@@ -33,9 +34,15 @@ enum Request {
     Dialog(Tab),
 }
 
+pub(crate) struct SwitchWorkspace(pub String);
+
+impl EventEmitter<SwitchWorkspace> for AppStore {}
+
 pub struct Footer {
     store: Entity<AppStore>,
     sign_out: Rc<dyn Fn(&mut App)>,
+    teams: Vec<Team>,
+    loading_teams: bool,
     /// 当前页面是项目的工作台：积分入口打开项目的积分抽屉，否则打开账户的用量
     in_project: bool,
     account_cell: BoundsCell,
@@ -49,10 +56,13 @@ pub struct Footer {
 impl Footer {
     pub fn new(store: Entity<AppStore>, sign_out: Rc<dyn Fn(&mut App)>, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&store, |this, _, _: &crate::store::OpenLibrary, cx| this.request(Request::Dialog(Tab::Folder), cx)).detach();
 
-        Self {
+        let mut footer = Self {
             store,
             sign_out,
+            teams: Vec::new(),
+            loading_teams: false,
             in_project: false,
             account_cell: BoundsCell::default(),
             pill_cell: BoundsCell::default(),
@@ -60,7 +70,9 @@ impl Footer {
             drawer: false,
             dialog: None,
             request: None,
-        }
+        };
+        footer.load_teams(cx);
+        footer
     }
 
     pub fn set_in_project(&mut self, in_project: bool, cx: &mut Context<Self>) {
@@ -88,13 +100,76 @@ impl Footer {
 
         self.drawer = false;
         self.store.update(cx, |store, cx| store.load_profile(cx));
+        self.load_teams(cx);
+        self.show_menu(cx);
+    }
 
+    fn show_menu(&mut self, cx: &mut Context<Self>) {
         let entries = self.menu_entries(cx);
         let view = cx.new(|_| MenuView::new(entries, 288.));
         let subscription = cx.subscribe(&view, |this, _, _: &MenuEvent, cx| this.close_menu(cx));
 
         self.menu = Some((view, subscription));
         cx.notify();
+    }
+
+    fn load_teams(&mut self, cx: &mut Context<Self>) {
+        if self.loading_teams {
+            return;
+        }
+
+        self.loading_teams = true;
+        let client = self.store.read(cx).client.clone();
+
+        cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move { client.teams().await }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.loading_teams = false;
+                if let Ok(Ok(teams)) = result
+                    && teams != this.teams
+                {
+                    this.teams = teams;
+                    if this.menu.is_some() {
+                        this.show_menu(cx);
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn workspace_menu(&self, cx: &App) -> Option<Entry> {
+        let current = self.store.read(cx).account.workspace.as_ref();
+        if self.teams.is_empty() && current.is_none() {
+            return None;
+        }
+
+        let item = |key: &str, name: String, icon: &'static str| {
+            let checked = current.map_or("", |workspace| workspace.key.as_str()) == key;
+            let store = self.store.clone();
+            let key = key.to_owned();
+
+            Entry::Item(
+                Item::new(name, move |_, cx| {
+                    if !checked {
+                        store.update(cx, |_, cx| cx.emit(SwitchWorkspace(key.clone())));
+                    }
+                })
+                .icon(icon)
+                .checked(checked),
+            )
+        };
+        let personal = t("team.personal");
+        let mut entries = vec![item("", personal.clone(), "profile")];
+        entries.extend(self.teams.iter().map(|team| item(&team.key, team.name.clone(), "group")));
+
+        Some(Entry::Submenu {
+            icon: Some("group"),
+            label: current.map_or(personal, |workspace| workspace.name.clone()).into(),
+            trail: Some(t("team.workspace").into()),
+            width: 224.,
+            entries,
+        })
     }
 
     /// 积分胶囊：在项目里打开项目的积分抽屉，否则打开账户的用量
@@ -257,10 +332,9 @@ impl Footer {
 
         let sign_out = self.sign_out.clone();
 
-        vec![
-            header,
-            credit,
-            Entry::Item(Item::new(t("nav.manageAccount"), open_tab(Tab::Profile)).icon("account")),
+        let mut entries = vec![header, credit, Entry::Item(Item::new(t("nav.manageAccount"), open_tab(Tab::Profile)).icon("account"))];
+        entries.extend(self.workspace_menu(cx));
+        entries.extend([
             Entry::Item(Item::new(t("nav.folder"), open_tab(Tab::Folder)).icon("download")),
             Entry::Item(Item::new(t("nav.channels"), open_tab(Tab::Channels)).icon("layers")),
             Entry::Submenu { icon: Some("theme"), label: t("common.theme").into(), trail: None, width: 196., entries: themes },
@@ -274,7 +348,9 @@ impl Footer {
             },
             Entry::Separator,
             Entry::Item(Item::new(t("nav.logOut"), move |_, cx| sign_out(cx)).icon("logout")),
-        ]
+        ]);
+
+        entries
     }
 
     fn open_dialog(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
@@ -342,10 +418,15 @@ impl Render for Footer {
         }
 
         let p = cx.theme();
-        let (name, credits, image) = {
+        let (name, credits, image, team) = {
             let store = self.store.read(cx);
 
-            (account_name(&store.account.name, &store.account.email), store.account.credits, store.acct.avatar.clone())
+            (
+                account_name(&store.account.name, &store.account.email),
+                store.account.credits,
+                store.acct.avatar.clone(),
+                store.account.workspace.as_ref().map(|workspace| workspace.name.clone()),
+            )
         };
         let menu_open = self.menu.is_some();
         let notice = self.update_notice(p, cx);
@@ -409,7 +490,16 @@ impl Render for Footer {
                             .hover(|item| item.bg(p.alpha1))
                             .child(self.account_cell.track())
                             .child(avatar(28., &name, image, Tone::Tertiary, p))
-                            .child(div().flex_1().min_w_0().truncate().t_body().text_color(p.primary).child(name))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .v_flex()
+                                    .child(div().truncate().t_body().text_color(p.primary).child(name))
+                                    .when_some(team, |column, name| {
+                                        column.child(div().truncate().t_caption().text_color(p.secondary).child(name))
+                                    }),
+                            )
                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.toggle_menu(cx))),
                     )
                     .child(

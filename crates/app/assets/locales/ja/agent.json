@@ -380,6 +380,12 @@
     "insertSegment": "ここにセグメントを挿入",
     "reorderFailed": "セグメントを移動できませんでした",
     "segmentName": "セグメント名",
+    "sendToCanvas": "キャンバスに送る",
+    "sentToCanvas": {
+      "other": "{name} に {count} 件のノードを追加しました"
+    },
+    "openCanvas": "キャンバスを開く",
+    "sendToCanvasFailed": "キャンバスに送れませんでした",
     "saveFailed": "セグメントを保存できませんでした",
     "prompt": "プロンプト",
     "promptPlaceholder": "このセグメントの内容を入力。@ でアセットを参照",

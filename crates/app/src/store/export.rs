@@ -252,7 +252,9 @@ pub fn material_of(board: &Board, item: &Item) -> Option<Material> {
 
 /// 产物的原文件：视频取 `video`，其次 `file`，图片再其次取预览图
 pub fn material_of_output(output: &shotpoet_core::agent::Output) -> Option<Material> {
-    let file = if output.kind == "image" {
+    let file = if output.location.as_deref() == Some("local") {
+        Some(String::new())
+    } else if output.kind == "image" {
         output.file.clone().or_else(|| output.image.clone())
     } else {
         output.video.clone().or_else(|| output.file.clone())
@@ -313,9 +315,11 @@ impl Materials {
     pub async fn file_of(&self, material: &Material) -> Option<PathBuf> {
         if let Some(workspace) = &self.workspace
             && let Ok(Some(path)) = workspace.locate(&material.id, None).await
-            && path.is_file()
         {
             return Some(path);
+        }
+        if material.file.is_empty() {
+            return None;
         }
 
         let extension = Path::new(material.file.split('?').next().unwrap_or_default())
@@ -383,6 +387,7 @@ fn reqwest_get() -> reqwest::Method {
 /// 导出失败的原因，已转成界面文案；`Cancelled` 为用户停止
 enum Failure {
     Cancelled,
+    LibraryWrite(PathBuf),
     Message(String),
 }
 
@@ -530,7 +535,11 @@ async fn run(context: Pipeline, request: ExportRequest, shared: Shared, cancel: 
     }
 
     // 渲染
-    let directory = cache_dir().join("exports");
+    let directory = if let Some(workspace) = context.workspace.as_ref().filter(|_| context.local) {
+        workspace.data_dir().join("exports")
+    } else {
+        cache_dir().join("exports")
+    };
 
     std::fs::create_dir_all(&directory).map_err(|_| Failure::Message(t("agent.editing.exportFailed")))?;
 
@@ -570,7 +579,9 @@ async fn run(context: Pipeline, request: ExportRequest, shared: Shared, cancel: 
     }
 
     let result = publish(&context, &request, &shared, &tools, &output, &report.width, &report.height).await;
-    let _ = std::fs::remove_file(&output);
+    if !matches!(result, Err(Failure::LibraryWrite(_))) {
+        let _ = std::fs::remove_file(&output);
+    }
 
     result
 }
@@ -597,8 +608,7 @@ async fn publish(
         let poster = poster.ok_or_else(|| Failure::Message(t("agent.editing.exportFailed")))?;
 
         // 先把成片写入项目目录，再向云端登记；云端拒绝登记时删掉刚写的文件，结果仍未知时留着
-        let token =
-            workspace.stage_export(&request.project, &video).await.map_err(|_| Failure::Message(t("agent.editing.exportWriteFailed")))?;
+        let token = workspace.stage_export(&request.project, &video).await.map_err(|_| Failure::LibraryWrite(output.to_owned()))?;
         let input = LocalExportRecord {
             timeline: request.timeline.clone(),
             resolution: request.resolution.clone(),
@@ -769,16 +779,16 @@ impl AppStore {
                     this.export.job = None;
                     cx.notify();
                 }
-                Ok(Err(Failure::Message(message))) => {
+                failure => {
                     if let Some(job) = this.export.job.as_mut() {
+                        let message = match failure {
+                            Ok(Err(Failure::Message(message))) => message,
+                            Ok(Err(Failure::LibraryWrite(path))) => {
+                                t_with("account.folder.exportFailed", &[("path", path.display().to_string())])
+                            }
+                            _ => t_with("agent.editing.exportFailed", &[("resolution", resolution.clone())]),
+                        };
                         job.phase = ExportPhase::Failed(message);
-                    }
-
-                    cx.notify();
-                }
-                Err(_) => {
-                    if let Some(job) = this.export.job.as_mut() {
-                        job.phase = ExportPhase::Failed(t_with("agent.editing.exportFailed", &[("resolution", resolution.clone())]));
                     }
 
                     cx.notify();

@@ -129,6 +129,10 @@ pub fn edit_id(edit: &Edit) -> String {
 }
 
 impl AppStore {
+    pub(crate) fn has_pending_edits(&self) -> bool {
+        !self.editing.held.is_empty()
+    }
+
     /// 当前范围：集的标识，合集为空；没有选过时取第一集
     pub fn editing_scope(&self) -> String {
         let Some(board) = self.board.as_ref() else { return String::new() };

@@ -85,7 +85,9 @@ pub struct AssetsState {
     pub missing: HashSet<String>,
     /// 原文件在云端、本机文件夹里有保存副本的产物标识
     pub copies: HashSet<String>,
+    pub paths: Arc<HashMap<String, std::path::PathBuf>>,
     checked: String,
+    check_id: u64,
     pub relocating: HashSet<String>,
     pub toast: Option<Toast>,
     toast_id: u64,
@@ -385,7 +387,12 @@ impl AppStore {
         }
     }
 
-    /// 检查本机产物的文件还在不在：工作台或工作目录变化时检查一次
+    pub(super) fn refresh_library(&mut self, cx: &mut Context<Self>) {
+        self.assets.checked.clear();
+        self.check_local_files(cx);
+    }
+
+    /// 工作台、资源库或共享索引变化时在后台读取文件位置
     pub fn check_local_files(&mut self, cx: &mut Context<Self>) {
         let (Some(local), Some(board)) = (self.local.clone(), self.board.as_ref()) else { return };
         let outputs: Vec<&Output> = board
@@ -398,7 +405,7 @@ impl AppStore {
             outputs.iter().filter(|output| output.location.as_deref() == Some("local")).map(|output| output.id.clone()).collect();
         let mut clouds: Vec<String> = outputs
             .iter()
-            .filter(|output| output.location.as_deref() != Some("local") && output.cloud_file.is_some())
+            .filter(|output| output.location.as_deref() != Some("local") && (output.cloud_file.is_some() || output.file.is_some()))
             .map(|output| output.id.clone())
             .collect();
 
@@ -414,33 +421,46 @@ impl AppStore {
         }
 
         self.assets.checked = key;
-
+        self.assets.check_id += 1;
+        let check_id = self.assets.check_id;
         if ids.is_empty() && clouds.is_empty() {
             self.assets.missing.clear();
             self.assets.copies.clear();
+            self.assets.paths = Default::default();
             return;
         }
 
         cx.spawn(async move |this, cx| {
             let workspace = local.workspace.clone();
             let found = shotpoet_core::spawn(async move {
-                let missing = workspace.missing(&ids).await?;
-                let absent = workspace.missing(&clouds).await?;
-                let copies: Vec<String> = clouds.into_iter().filter(|id| !absent.contains(id)).collect();
-
-                Ok::<_, shotpoet_local::Error>((missing, copies))
+                let mut paths = HashMap::new();
+                if let Ok(Some(root)) = workspace.root().await
+                    && workspace.verify(&root).await.is_ok()
+                {
+                    for id in ids.iter().chain(&clouds) {
+                        if let Ok(Some(path)) = workspace.locate(id, Some(&root)).await {
+                            paths.insert(id.clone(), path);
+                        }
+                    }
+                }
+                let missing: HashSet<_> = ids.into_iter().filter(|id| !paths.contains_key(id)).collect();
+                let copies: HashSet<_> = clouds.into_iter().filter(|id| paths.contains_key(id)).collect();
+                (paths, missing, copies)
             })
             .await;
             let _ = this.update(cx, |this, cx| {
-                if let Ok(Ok((list, copies))) = found {
-                    let restored: Vec<String> = this.assets.missing.iter().filter(|id| !list.contains(id)).cloned().collect();
-                    let added: Vec<String> = copies.iter().filter(|id| !this.assets.copies.contains(*id)).cloned().collect();
-
-                    this.assets.missing = list.into_iter().collect();
-                    this.assets.copies = copies.into_iter().collect();
+                if this.assets.check_id != check_id {
+                    return;
+                }
+                if let Ok((paths, list, copies)) = found {
+                    let changed: Vec<String> =
+                        paths.iter().filter(|(id, path)| this.assets.paths.get(*id) != Some(*path)).map(|(id, _)| id.clone()).collect();
+                    this.assets.paths = Arc::new(paths);
+                    this.assets.missing = list;
+                    this.assets.copies = copies;
 
                     // 找回的文件与新保存的副本重新读取
-                    for id in restored.into_iter().chain(added) {
+                    for id in changed {
                         this.reload_local_image(&id, cx);
                     }
                     this.sync_version_images(cx);

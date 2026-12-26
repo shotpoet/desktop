@@ -8,9 +8,10 @@ use std::path::PathBuf;
 use shotpoet_core::agent::MediaSource;
 use shotpoet_core::agent::{CanvasSend, Mention, MessageInput, ProjectPatch, SegmentQuote, ShotContentPatch, ShotSettings};
 use shotpoet_core::api::models::Model;
+use url::Url;
 
 use super::*;
-use crate::i18n::{t, translate_server};
+use crate::i18n::{t, t_with, translate_server};
 use crate::stages::storyboard::logic;
 
 /// 故事板的状态
@@ -24,6 +25,8 @@ pub struct StoryboardState {
     quote_id: u64,
     /// 正在发起生成的段落
     pub launching: HashSet<String>,
+    /// 正在发送到画布的段落
+    pub sending_to_canvas: HashSet<String>,
     /// 资源库里的视频（从资源库选择视频时用），没读到时为空
     pub library: Option<Vec<LibraryVideo>>,
     /// 同步按钮正在发送
@@ -52,6 +55,23 @@ pub fn failure_text(error: &Error, fallback: &str) -> String {
         Error::Server(message) if !message.is_empty() => translate_server(message),
         _ => fallback.to_owned(),
     }
+}
+
+/// 使用当前站点的画布地址，只选中这次发送的节点
+fn canvas_url(site: &Url, sent: &CanvasSend) -> Option<Url> {
+    let slug = &sent.project.slug;
+    if !matches!(site.scheme(), "https" | "http")
+        || slug.is_empty()
+        || !slug.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        return None;
+    }
+
+    let mut url = site.join(&format!("/canvas/{slug}")).ok()?;
+    if !sent.nodes.is_empty() {
+        url.query_pairs_mut().append_pair("select", &sent.nodes.join(","));
+    }
+    Some(url)
 }
 
 impl AppStore {
@@ -558,24 +578,46 @@ impl AppStore {
         );
     }
 
-    /// 把段落发送到项目关联的画布项目，没有关联时由站点新建；界面尚未接入
-    #[allow(dead_code)]
-    pub fn send_to_canvas(
-        &mut self,
-        shots: Vec<String>,
-        done: impl FnOnce(Option<CanvasSend>, &mut AppStore, &mut Context<AppStore>) + 'static,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(project) = self.project.clone() else { return };
+    /// 发送当前段落及其引用的素材，站点返回关联画布与选中的节点
+    pub fn send_to_canvas(&mut self, shot: &str, done: impl FnOnce(Url, &mut App) + 'static, cx: &mut Context<Self>) {
+        let Some(board) = &self.board else { return };
+        let project = board.project.key.clone();
+        if self.project.as_ref() != Some(&project)
+            || !board.shots.iter().any(|item| item.key == shot)
+            || !self.storyboard.sending_to_canvas.insert(shot.to_owned())
+        {
+            return;
+        }
+        cx.notify();
+
+        let key = shot.to_owned();
+        let shots = [key.clone()];
+        let target = project.clone();
         let client = self.client.clone();
 
-        self.run(cx, async move { client.send_segments_to_canvas(&project, &shots).await }, move |this, result, cx| match result {
-            Ok(sent) => done(Some(sent), this, cx),
-            Err(error) => {
-                this.toast(failure_text(&error, &t("agent.storyboard.generateFailed")), cx);
-                done(None, this, cx);
-            }
-        });
+        cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move { client.send_segments_to_canvas(&target, &shots).await }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.storyboard.sending_to_canvas.remove(&key);
+                cx.notify();
+                if this.project.as_ref() != Some(&project) {
+                    return;
+                }
+
+                let failure = t("agent.storyboard.sendToCanvasFailed");
+                let sent = match result {
+                    Ok(Ok(sent)) => sent,
+                    Ok(Err(error)) => return this.toast(failure_text(&error, &failure), cx),
+                    Err(_) => return this.toast(failure, cx),
+                };
+                let Some(url) = canvas_url(this.client.site(), &sent) else { return this.toast(failure, cx) };
+                let label = if sent.created > 0 { "agent.storyboard.sentToCanvas" } else { "canvas.alreadyAdded" };
+                let message = t_with(label, &[("name", sent.project.name), ("count", sent.created.to_string())]);
+                crate::ui::toast::show(cx, message, true);
+                cx.defer(move |cx| done(url, cx));
+            });
+        })
+        .detach();
     }
 
     /// 请 Agent 按最新的剧本更新故事板
@@ -640,7 +682,7 @@ impl AppStore {
 
 impl AppStore {
     /// 把站内文件另存到用户选的位置
-    pub fn download_file(&mut self, path: String, name: String, cx: &mut Context<Self>) {
+    pub fn download_file(&mut self, path: String, name: String, local: bool, cx: &mut Context<Self>) {
         let dir = directories::UserDirs::new()
             .and_then(|dirs| dirs.download_dir().map(|dir| dir.to_path_buf()))
             .unwrap_or_else(std::env::temp_dir);
@@ -650,7 +692,7 @@ impl AppStore {
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(target))) = chosen.await else { return };
             let result = shotpoet_core::spawn(async move {
-                if path.starts_with('/') && !std::path::Path::new(&path).exists() {
+                if !local {
                     let (bytes, _) = client.bytes(&path).await?;
 
                     std::fs::write(&target, bytes)?;
@@ -773,9 +815,25 @@ impl AppStore {
 
 #[cfg(test)]
 mod tests {
-    use super::failure_text;
+    use super::{CanvasSend, Url, canvas_url, failure_text};
     use crate::i18n::translate_server;
     use shotpoet_core::api::Error;
+
+    #[test]
+    fn canvas_link_targets_only_the_current_site_and_sent_nodes() {
+        let site = Url::parse("https://site.invalid:8443").unwrap();
+        let mut sent = CanvasSend::default();
+        sent.project.slug = "rain".into();
+        sent.nodes = vec!["n1".into(), "n2".into()];
+
+        let url = canvas_url(&site, &sent).unwrap();
+        assert_eq!(url.origin(), site.origin());
+        assert_eq!(url.path(), "/canvas/rain");
+        assert_eq!(url.query_pairs().collect::<Vec<_>>(), [("select".into(), "n1,n2".into())]);
+
+        sent.project.slug = "//other.invalid".into();
+        assert!(canvas_url(&site, &sent).is_none());
+    }
 
     #[test]
     fn failure_text_prefers_the_site_reason() {

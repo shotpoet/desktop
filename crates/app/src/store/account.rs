@@ -72,6 +72,8 @@ pub struct AccountState {
     pub project_credits: Load<CreditSummary>,
     /// 更换本地文件夹被拒绝：有本地任务在执行
     pub folder_busy: bool,
+    pub choosing: bool,
+    pub folder_error: Option<String>,
 }
 
 /// 服务端的错误原因，换成当前语言
@@ -737,18 +739,55 @@ impl AppStore {
         .detach();
     }
 
-    /// 改用最近用过的根目录
+    pub fn library_status(&self) -> (String, bool) {
+        let sync = &self.sync;
+        if self.root.is_none() {
+            (t("account.folder.choose"), false)
+        } else if sync.offline {
+            (t("account.folder.offline"), true)
+        } else if sync.unavailable {
+            (t("account.folder.unavailable"), true)
+        } else if sync.failed > 0 {
+            (t_with("account.folder.failed", &[("count", sync.failed.to_string())]), true)
+        } else if sync.pending > 0 || !self.tasks.running.is_empty() {
+            let count = sync.pending + self.tasks.running.len();
+            (t_with("account.folder.pending", &[("count", count.to_string())]), false)
+        } else {
+            (t("account.folder.ready"), false)
+        }
+    }
+
+    pub fn sync_library(&mut self, cx: &mut Context<Self>) {
+        self.acct.folder_error = None;
+        self.acct.folder_busy = false;
+        if let Some(local) = &self.local {
+            local.saver.rescan();
+            local.tasks.claim_now();
+        }
+        self.refresh_library(cx);
+        cx.notify();
+    }
+
+    /// 选择系统目录或最近用过的资源库
     pub fn use_root(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let Some(local) = self.local.clone() else { return };
 
+        if self.acct.choosing {
+            return;
+        }
+        let exporting = self.export.job.as_ref().is_some_and(|job| job.busy());
+        self.acct.choosing = true;
+        self.acct.folder_error = None;
+        self.acct.folder_busy = false;
+        cx.notify();
         cx.spawn(async move |this, cx| {
-            let target = local.clone();
             let result = shotpoet_core::spawn(async move {
-                let busy = target.tasks.busy();
+                let target = local;
+                let busy = exporting || target.tasks.busy() || target.saver.status().pending != 0;
                 let chosen = target.workspace.choose(path, busy).await;
                 if matches!(chosen, Ok(Chosen::Root(_))) {
                     target.tasks.claim_now();
-                    target.saver.now();
+                    target.saver.rescan();
                 }
 
                 chosen
@@ -756,14 +795,14 @@ impl AppStore {
             .await;
 
             let _ = this.update(cx, |this, cx| {
+                this.acct.choosing = false;
                 match result {
                     Ok(Ok(Chosen::Root(root))) => {
                         this.root = Some(root);
-                        this.acct.folder_busy = false;
+                        this.refresh_library(cx);
                     }
                     Ok(Ok(Chosen::Busy)) => this.acct.folder_busy = true,
-                    Ok(Err(error)) => toast::error(cx, error.to_string()),
-                    Err(_) => {}
+                    _ => this.acct.folder_error = Some(t("account.folder.invalid")),
                 }
                 this.load_recent_roots(cx);
                 cx.notify();

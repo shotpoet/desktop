@@ -1,11 +1,14 @@
-//! 云端产物保存到本地文件夹：选定了根目录时每隔几秒读取最近的生成，把 Agent 项目里已完成、原文件在云端的产物下载到
+//! 云端产物保存到本地文件夹：选定了根目录时每隔几秒读取最近的生成，把 Agent 和画布项目里已完成、原文件在云端的产物下载到
 //! `<根目录>/<项目名>/images`、`videos` 或 `audio`，文件名为资产标识，下载完成后登记；根目录里已登记、文件还在的不再下载。
 //! 只保存选定根目录之后发起的生成；界面经 `Workspace::missing` 得知哪些产物在本机，改读本机文件
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -19,8 +22,11 @@ use url::Url;
 
 use crate::{
     cloud::{Cloud, CloudError},
-    workspace::{Workspace, folder_name, kind_folder},
+    fsutil::{publish_file, random_hex},
+    workspace::{Workspace, valid_asset},
 };
+
+mod canvas;
 
 /// 时间参数
 #[derive(Clone, Debug)]
@@ -57,6 +63,8 @@ fn fallback_extension(kind: &str) -> &'static str {
 /// 接口返回的生成：`agent` 为所属的 Agent 项目，没有时不是 Agent 项目里的生成；产物的 `file` 为云端原文件的站内地址，原文件在本机的产物没有
 #[derive(Deserialize)]
 struct Generation {
+    #[serde(default)]
+    key: String,
     #[serde(default)]
     kind: String,
     #[serde(default, rename = "createdAt")]
@@ -103,12 +111,18 @@ pub struct SaverStatus {
     pub pending: usize,
     /// 下载失败、等待重试的产物数
     pub failed: usize,
+    /// 资源库未挂载或标识不符
+    pub offline: bool,
+    /// 云端同步接口不可用
+    pub unavailable: bool,
 }
 
 #[derive(Default)]
 struct State {
     /// 当前根目录里已有文件的产物：换了根目录后清空，重新查找
-    known_root: Option<PathBuf>,
+    known_root: Option<(PathBuf, String)>,
+    offline: bool,
+    unavailable: bool,
     saved: HashSet<String>,
     queue: VecDeque<Download>,
     /// 等待下载与正在下载的产物，按资产标识
@@ -116,12 +130,16 @@ struct State {
     downloading: HashSet<String>,
     /// 下载失败的产物可以再试的时刻
     failed: HashMap<String, Instant>,
+    /// 站点限制原件下载频率时整批暂停
+    limited_until: Option<Instant>,
 }
 
 struct Control {
     notify: Notify,
+    rescan: AtomicBool,
     cancel: CancellationToken,
     status: watch::Sender<SaverStatus>,
+    index: watch::Sender<String>,
 }
 
 /// 云端产物下载的句柄，可以随意克隆
@@ -137,9 +155,18 @@ impl Saver {
     }
 
     pub fn start_with<C: Cloud>(cloud: Arc<C>, workspace: Arc<Workspace>, timing: SaverTiming) -> Self {
-        let control =
-            Arc::new(Control { notify: Notify::new(), cancel: CancellationToken::new(), status: watch::channel(SaverStatus::default()).0 });
-        let engine = Arc::new(Engine { cloud, workspace, timing, control: control.clone(), state: Mutex::new(State::default()) });
+        Self::start_scoped(cloud, workspace, timing, None)
+    }
+
+    pub fn start_scoped<C: Cloud>(cloud: Arc<C>, workspace: Arc<Workspace>, timing: SaverTiming, team: Option<String>) -> Self {
+        let control = Arc::new(Control {
+            notify: Notify::new(),
+            cancel: CancellationToken::new(),
+            rescan: AtomicBool::new(false),
+            status: watch::channel(SaverStatus::default()).0,
+            index: watch::channel(String::new()).0,
+        });
+        let engine = Arc::new(Engine { cloud, workspace, timing, team, control: control.clone(), state: Mutex::new(State::default()) });
 
         // 启动后立即读取一次
         control.notify.notify_one();
@@ -153,13 +180,24 @@ impl Saver {
         self.control.notify.notify_one();
     }
 
-    /// 在应用退出时停止读取，下载中途退出留下的临时文件在下次下载同一产物时覆盖
+    /// 从选库时间重新核对已保存的副本，立即重试失败项
+    pub fn rescan(&self) {
+        self.control.rescan.store(true, Ordering::Relaxed);
+        self.now();
+    }
+
+    /// 停止读取与下载
     pub fn stop(&self) {
         self.control.cancel.cancel();
     }
 
     pub fn status(&self) -> SaverStatus {
         self.control.status.borrow().clone()
+    }
+
+    /// 共享目录中其他设备登记或移除资产时刷新工作台
+    pub fn index_changes(&self) -> watch::Receiver<String> {
+        self.control.index.subscribe()
     }
 
     pub fn subscribe(&self) -> watch::Receiver<SaverStatus> {
@@ -169,6 +207,7 @@ impl Saver {
 
 struct Engine<C> {
     cloud: Arc<C>,
+    team: Option<String>,
     workspace: Arc<Workspace>,
     timing: SaverTiming,
     control: Arc<Control>,
@@ -185,11 +224,14 @@ fn parse_millis(text: &str) -> Option<i64> {
 /// 站内地址加上 `direct=1`：经云端校验后直接跳转到存储的临时地址。只接受以单个 `/` 开头的站内路径，
 /// 其他写法（含完整地址）不请求，避免把登录会话带到别的站点
 fn direct_path(file: &str) -> Option<String> {
-    if !file.starts_with('/') || file.starts_with("//") {
+    if !file.starts_with("/api/files/") || file.contains('\\') {
         return None;
     }
 
     let url = Url::parse("http://site.invalid").ok()?.join(file).ok()?;
+    if !url.path().starts_with("/api/files/") {
+        return None;
+    }
     let pairs: Vec<(String, String)> =
         url.query_pairs().filter(|(name, _)| name != "direct").map(|(name, value)| (name.into_owned(), value.into_owned())).collect();
     let mut direct = url.clone();
@@ -199,18 +241,28 @@ fn direct_path(file: &str) -> Option<String> {
     Some(format!("{}?{}", direct.path(), direct.query().unwrap_or_default()))
 }
 
+/// 常规轮询只翻到上次读过的记录，未完成或未落盘的生成继续跟踪
+#[derive(Default)]
+struct Scan {
+    since: i64,
+    canvas: canvas::CanvasIndex,
+}
+
 impl<C: Cloud> Engine<C> {
     async fn run_loop(self: Arc<Self>) {
         let mut delay = self.timing.poll;
-
+        let mut scan = Scan::default();
         loop {
             tokio::select! {
                 _ = self.control.cancel.cancelled() => return,
                 _ = self.control.notify.notified() => {}
                 _ = tokio::time::sleep(delay) => {}
             }
-
-            delay = self.poll().await;
+            tokio::select! {
+                _ = self.control.cancel.cancelled() => return,
+                next = self.poll(&mut scan) => delay = next,
+            }
+            self.publish();
         }
     }
 
@@ -218,10 +270,10 @@ impl<C: Cloud> Engine<C> {
         let state = self.state.lock().unwrap();
         let status = SaverStatus {
             pending: state.queued.len() + state.downloading.len(),
-            failed: state.failed.values().filter(|&&retry| retry > Instant::now()).count(),
+            failed: state.failed.len(),
+            offline: state.offline,
+            unavailable: state.unavailable,
         };
-
-        drop(state);
         self.control.status.send_if_modified(|current| {
             let changed = *current != status;
             *current = status;
@@ -229,169 +281,249 @@ impl<C: Cloud> Engine<C> {
         });
     }
 
-    /// 读取一次最近的生成并把新的产物排进下载队列，返回下一次读取前的等待时间
-    async fn poll(self: &Arc<Self>) -> Duration {
+    async fn poll(self: &Arc<Self>, scan: &mut Scan) -> Duration {
         let Ok(Some(root)) = self.workspace.root().await else { return self.timing.idle };
+        let Ok(id) = self.workspace.verify(&root).await else {
+            let mut state = self.state.lock().unwrap();
+            state.offline = true;
+            state.queue.clear();
+            state.queued.clear();
+            return self.timing.poll;
+        };
 
+        let stamp = Workspace::stamp_of(&root).await;
+        self.control.index.send_if_modified(|previous| {
+            if *previous == stamp {
+                return false;
+            }
+            *previous = stamp;
+            true
+        });
+        let key = (root.clone(), id);
         {
             let mut state = self.state.lock().unwrap();
-
-            if state.known_root.as_ref() != Some(&root) {
-                state.known_root = Some(root.clone());
+            let rescan = self.control.rescan.swap(false, Ordering::Relaxed);
+            if state.known_root.as_ref() != Some(&key) || state.offline || rescan {
+                *scan = Scan::default();
+                state.known_root = Some(key);
+                state.offline = false;
                 state.saved.clear();
+                state.queue.clear();
+                state.queued.clear();
+                state.failed.clear();
+            }
+        }
+
+        let Ok(since) = self.workspace.saving_since().await else { return self.timing.idle };
+        let result = self.scan(&root, since, scan).await;
+        {
+            let mut state = self.state.lock().unwrap();
+            state.unavailable = result.is_err();
+            if matches!(result, Err(CloudError::Status { status: 401 | 403 | 409, .. })) {
                 state.queue.clear();
                 state.queued.clear();
             }
         }
+        if result.is_ok() {
+            self.pump();
+        }
+        match result {
+            Err(CloudError::Status { .. }) => self.timing.idle,
+            _ => self.timing.poll,
+        }
+    }
 
-        let Ok(since) = self.workspace.saving_since().await else { return self.timing.poll };
+    async fn scan(self: &Arc<Self>, root: &Path, since: i64, scan: &mut Scan) -> Result<(), CloudError> {
+        let boundary = scan.since.max(since);
+        let mut newest = boundary;
+        let mut pending = i64::MAX;
+        let mut cursors = HashSet::new();
+        let mut path = format!("/api/generations?limit={RECENT_LIMIT}");
+        let mut canvas = None;
+        let mut obsolete: HashSet<_> = self.state.lock().unwrap().failed.keys().cloned().collect();
 
-        let list = match self.cloud.get(&format!("/api/generations?limit={RECENT_LIMIT}")).await {
-            Ok(list) => list,
-            // 未登录或读取被拒绝时放慢，网络错误按正常间隔重试
-            Err(CloudError::Status { .. }) => return self.timing.idle,
-            Err(CloudError::Network(_)) => return self.timing.poll,
-        };
+        loop {
+            let data = self.cloud.get(&path).await?;
+            let generations: Vec<Generation> = serde_json::from_value(data).map_err(|e| CloudError::Network(e.to_string()))?;
+            let Some(first) = generations.first() else { break };
 
-        let Ok(generations) = serde_json::from_value::<Vec<Generation>>(list) else { return self.timing.poll };
-
-        for generation in generations {
-            let Some(agent) = &generation.agent else { continue };
-
-            if !parse_millis(&generation.created_at).is_some_and(|created| created >= since) {
-                continue;
+            // 团队权限撤销时站点会把会话切回个人工作区
+            if let Some(team) = &self.team {
+                let scope = self.cloud.get("/api/workspace").await?;
+                if scope["key"].as_str() != Some(team) {
+                    return Err(CloudError::Status { status: 409, message: "workspace changed".to_owned() });
+                }
             }
 
-            for output in &generation.outputs {
-                let asset = &output.id;
-                let Some(file) = output
-                    .file
-                    .as_ref()
-                    .filter(|_| output.status.as_deref() == Some("succeeded") && output.deleted_at.as_deref().is_none_or(str::is_empty))
-                else {
-                    continue;
-                };
+            let oldest = parse_millis(&first.created_at).unwrap_or_default();
+            let more =
+                generations.len() >= RECENT_LIMIT && oldest >= boundary && valid_asset(&first.key) && cursors.insert(first.key.clone());
+            path = format!("/api/generations?limit={RECENT_LIMIT}&before={}", first.key);
 
-                let skip = {
-                    let state = self.state.lock().unwrap();
-
-                    state.saved.contains(asset)
-                        || state.queued.contains(asset)
-                        || state.downloading.contains(asset)
-                        || state.failed.get(asset).is_some_and(|&retry| retry > Instant::now())
-                };
-
-                if skip {
-                    continue;
+            for generation in generations.into_iter().rev() {
+                let Some(created) = parse_millis(&generation.created_at).filter(|&created| created >= since) else { continue };
+                newest = newest.max(created);
+                if generation.outputs.iter().any(|out| matches!(out.status.as_deref(), Some("pending" | "running"))) {
+                    pending = pending.min(created);
                 }
 
-                if matches!(self.workspace.locate(asset, Some(&root)).await, Ok(Some(_))) {
-                    self.state.lock().unwrap().saved.insert(asset.clone());
-                    continue;
+                for output in generation.outputs {
+                    let Some(file) = output.file.filter(|_| {
+                        output.status.as_deref() == Some("succeeded") && output.deleted_at.as_deref().is_none_or(str::is_empty)
+                    }) else {
+                        continue;
+                    };
+                    let asset = output.id;
+                    if !valid_asset(&asset) || self.state.lock().unwrap().saved.contains(&asset) {
+                        continue;
+                    }
+
+                    obsolete.remove(&asset);
+                    let project = match &generation.agent {
+                        Some(agent) => &agent.name,
+                        None if !generation.key.is_empty() => {
+                            if canvas.is_none() {
+                                canvas = Some(scan.canvas.refresh(&*self.cloud, since).await);
+                            }
+                            let Some(project) = scan.canvas.project(&generation.key) else { continue };
+                            project
+                        }
+                        None => continue,
+                    };
+                    {
+                        let state = self.state.lock().unwrap();
+                        if state.queued.contains(&asset)
+                            || state.downloading.contains(&asset)
+                            || state.failed.get(&asset).is_some_and(|&retry| retry > Instant::now())
+                        {
+                            pending = pending.min(created);
+                            continue;
+                        }
+                    }
+                    if matches!(self.workspace.locate(&asset, Some(root)).await, Ok(Some(_))) {
+                        let mut state = self.state.lock().unwrap();
+                        state.failed.remove(&asset);
+                        state.saved.insert(asset);
+                        continue;
+                    }
+
+                    pending = pending.min(created);
+                    let mut state = self.state.lock().unwrap();
+                    state.failed.remove(&asset);
+                    state.queued.insert(asset.clone());
+                    state.queue.push_back(Download {
+                        asset,
+                        kind: output.kind.unwrap_or_else(|| generation.kind.clone()),
+                        project: project.to_owned(),
+                        file,
+                        root: root.to_owned(),
+                    });
+                    drop(state);
+                    self.pump();
                 }
-
-                let item = Download {
-                    asset: asset.clone(),
-                    kind: output.kind.clone().unwrap_or_else(|| generation.kind.clone()),
-                    project: agent.name.clone(),
-                    file: file.clone(),
-                    root: root.clone(),
-                };
-                let mut state = self.state.lock().unwrap();
-
-                state.queued.insert(asset.clone());
-                state.queue.push_back(item);
+            }
+            if !more {
+                break;
             }
         }
 
-        self.pump();
-
-        self.timing.poll
+        if let Some(result) = canvas {
+            result?;
+        }
+        if !scan.canvas.has_more() {
+            scan.since = newest.min(pending);
+            self.state.lock().unwrap().failed.retain(|id, _| !obsolete.contains(id));
+        }
+        Ok(())
     }
 
-    /// 从等待下载的产物里依次开始下载，同时至多 `MAX_DOWNLOADS` 个，每下载完一个接着开始下一个
     fn pump(self: &Arc<Self>) {
-        loop {
+        while !self.control.cancel.is_cancelled() {
             let item = {
                 let mut state = self.state.lock().unwrap();
-
-                if state.downloading.len() >= MAX_DOWNLOADS {
+                if state.offline
+                    || state.downloading.len() >= MAX_DOWNLOADS
+                    || state.limited_until.is_some_and(|until| until > Instant::now())
+                {
                     break;
                 }
-
                 let Some(item) = state.queue.pop_front() else { break };
-
                 state.queued.remove(&item.asset);
                 state.downloading.insert(item.asset.clone());
-
                 item
             };
-
+            self.publish();
             let engine = self.clone();
-
             crate::spawn(async move {
-                engine.download(item.clone()).await;
-                engine.state.lock().unwrap().downloading.remove(&item.asset);
+                let saved = engine.download(&item).await;
+                {
+                    let mut state = engine.state.lock().unwrap();
+                    state.downloading.remove(&item.asset);
+                    if state.known_root.as_ref().is_some_and(|(root, _)| root == &item.root) {
+                        if saved.is_ok() {
+                            state.saved.insert(item.asset);
+                        } else {
+                            let retry = state
+                                .limited_until
+                                .filter(|&until| until > Instant::now())
+                                .unwrap_or_else(|| Instant::now() + engine.timing.retry);
+                            state.failed.insert(item.asset, retry);
+                        }
+                    }
+                }
                 engine.pump();
             });
         }
-
         self.publish();
     }
 
-    /// 下载一项产物：经云端校验后跳转到存储的临时地址，先写临时文件再改名，最后登记；失败时删除临时文件，隔一段时间再试
-    async fn download(&self, item: Download) {
-        let folder = item.root.join(folder_name(&item.project)).join(kind_folder(&item.kind));
-        let extension = direct_path(&item.file)
-            .and_then(|path| {
-                Path::new(path.split('?').next().unwrap_or_default())
-                    .extension()
-                    .map(|extension| format!(".{}", extension.to_string_lossy().to_lowercase()))
-            })
+    /// 多台设备各用独立的临时文件，完整写入后才发布并登记
+    async fn download(&self, item: &Download) -> Result<(), ()> {
+        let path = direct_path(&item.file).ok_or(())?;
+        let folder = self.workspace.output_dir(&item.root, &item.project, &item.kind).await.map_err(|_| ())?;
+        let extension = Path::new(path.split('?').next().unwrap_or_default())
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .filter(|ext| (1..=10).contains(&ext.len()) && ext.bytes().all(|b| b.is_ascii_alphanumeric()))
+            .map(|ext| format!(".{}", ext.to_ascii_lowercase()))
             .unwrap_or_else(|| fallback_extension(&item.kind).to_owned());
         let target = folder.join(format!("{}{extension}", item.asset));
-        let mut temporary = target.clone().into_os_string();
-        temporary.push(".part");
-        let temporary = PathBuf::from(temporary);
-
-        let saved = self.fetch(&item, &folder, &target, &temporary).await;
-
-        {
-            let mut state = self.state.lock().unwrap();
-
-            if saved.is_ok() {
-                state.failed.remove(&item.asset);
-
-                if state.known_root.as_ref() == Some(&item.root) {
-                    state.saved.insert(item.asset.clone());
-                }
-            } else {
-                state.failed.insert(item.asset.clone(), Instant::now() + self.timing.retry);
-            }
+        let temporary = folder.join(format!(".{}.{}.part", item.asset, random_hex(12)));
+        let result = tokio::select! {
+            _ = self.control.cancel.cancelled() => Err(()),
+            result = self.fetch(item, &path, &target, &temporary) => result,
+        };
+        if result.is_err() {
+            let _ = tokio::fs::remove_file(temporary).await;
         }
-
-        if saved.is_err() {
-            let _ = tokio::fs::remove_file(&temporary).await;
-        }
+        result
     }
 
-    async fn fetch(&self, item: &Download, folder: &Path, target: &Path, temporary: &Path) -> Result<(), String> {
-        let path = direct_path(&item.file).ok_or_else(|| "the file address is not a site path".to_owned())?;
-        let mut response = self.cloud.download(&path).await.map_err(|error| error.to_string())?;
-
-        tokio::fs::create_dir_all(folder).await.map_err(|error| error.to_string())?;
-
-        let mut file = tokio::fs::File::create(temporary).await.map_err(|error| error.to_string())?;
-
-        while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
-            file.write_all(&chunk).await.map_err(|error| error.to_string())?;
+    async fn fetch(&self, item: &Download, path: &str, target: &Path, temporary: &Path) -> Result<(), ()> {
+        if self.workspace.locate(&item.asset, Some(&item.root)).await.ok().flatten().is_some() {
+            return Ok(());
         }
-
-        file.flush().await.map_err(|error| error.to_string())?;
+        let mut response = self.cloud.download(path).await.map_err(|error| {
+            if error.status() == Some(429) {
+                self.state.lock().unwrap().limited_until = Some(Instant::now() + Duration::from_secs(60));
+            }
+        })?;
+        let mut file = tokio::fs::File::create_new(temporary).await.map_err(|_| ())?;
+        let mut size = 0;
+        while let Some(chunk) = response.chunk().await.map_err(|_| ())? {
+            file.write_all(&chunk).await.map_err(|_| ())?;
+            size += chunk.len();
+        }
+        if size == 0 {
+            return Err(());
+        }
+        file.flush().await.map_err(|_| ())?;
+        file.sync_all().await.map_err(|_| ())?;
         drop(file);
 
-        tokio::fs::rename(temporary, target).await.map_err(|error| error.to_string())?;
-        self.workspace.register(&item.asset, target, Some(&item.root)).await.map_err(|error| error.to_string())
+        self.workspace.verify(&item.root).await.map_err(|_| ())?;
+        publish_file(temporary, target).await.map_err(|_| ())?;
+        self.workspace.register(&item.asset, target, Some(&item.root)).await.map_err(|_| ())
     }
 }
 

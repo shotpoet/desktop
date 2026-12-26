@@ -1,0 +1,7 @@
+{
+  "workspace": "工作区",
+  "personal": "个人",
+  "switching": "正在切换工作区",
+  "switchFailed": "切换工作区失败，请重试",
+  "busy": "任务或文件操作尚未完成，请稍后切换工作区"
+}

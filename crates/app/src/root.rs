@@ -8,14 +8,18 @@ use shotpoet_core::{
     auth::Pending,
 };
 
+use crate::account::SwitchWorkspace;
+use crate::i18n::t;
 use crate::login::{self, LoginAction, LoginState};
 use crate::shell::Shell;
 use crate::store::{AppStore, SessionExpired};
-use crate::theme::{Theme, ThemeExt};
+use crate::theme::{Theme, ThemeExt, Typography};
+use crate::ui::toast;
 
 enum Status {
     /// 正在读取本机保存的会话
     Loading,
+    Switching,
     SignedOut(LoginState),
     SignedIn(Account),
 }
@@ -57,21 +61,37 @@ impl Root {
 
         if this.client.has_session() {
             this.status = Status::Loading;
-            this.restore(cx);
+            this.restore(None, cx);
         }
 
         this
     }
 
-    /// 用本机保存的会话读取账户，失效时回到未登录
-    fn restore(&mut self, cx: &mut Context<Self>) {
+    /// 以当前会话重新读取账户，切换工作区失败时也按服务端的实际工作区重建界面
+    fn restore(&mut self, team: Option<String>, cx: &mut Context<Self>) {
         let client = self.client.clone();
 
         cx.spawn(async move |this, cx| {
-            let result = shotpoet_core::spawn(async move { client.account().await }).await;
+            let result = shotpoet_core::spawn(async move {
+                let failed = match team.as_deref() {
+                    Some(key) => client.switch_workspace(key).await.is_err(),
+                    None => false,
+                };
+                let account = client.account().await?;
+                let actual = account.workspace.as_ref().map_or("", |workspace| workspace.key.as_str());
+                let mismatch = team.as_deref().is_some_and(|key| key != actual);
+
+                Ok((account, failed || mismatch))
+            })
+            .await;
             let _ = this.update(cx, |this, cx| {
                 this.status = match result {
-                    Ok(Ok(account)) => Status::SignedIn(account),
+                    Ok(Ok((account, failed))) => {
+                        if failed {
+                            toast::error(cx, t("team.switchFailed"));
+                        }
+                        Status::SignedIn(account)
+                    }
                     Ok(Err(api::Error::Unauthorized)) | Err(_) => Status::SignedOut(LoginState::Idle),
                     Ok(Err(error)) => Status::SignedOut(LoginState::Failed(error.to_string())),
                 };
@@ -79,6 +99,41 @@ impl Root {
             });
         })
         .detach();
+    }
+
+    fn switch_workspace(&mut self, source: Entity<AppStore>, team: &str, cx: &mut Context<Self>) {
+        let store = source.read(cx);
+        if !matches!(self.status, Status::SignedIn(_)) || !Arc::ptr_eq(&store.client, &self.client) {
+            return;
+        }
+
+        let busy = store.local.as_ref().is_some_and(|local| local.tasks.busy() || local.saver.status().pending > 0)
+            || store.acct.choosing
+            || store.export.job.as_ref().is_some_and(|job| job.busy())
+            || store.export.zip.is_some()
+            || store.has_pending_edits()
+            || store.editing.uploading > 0
+            || !store.storyboard.uploading.is_empty()
+            || !store.storyboard.sending_to_canvas.is_empty()
+            || !store.assets.relocating.is_empty()
+            || store.start.creating
+            || store.start.sending
+            || store.chat.busy
+            || !store.chat.local.is_empty();
+        if busy {
+            toast::error(cx, t("team.busy"));
+            return;
+        }
+
+        if let Some(local) = &store.local {
+            local.saver.stop();
+            local.tasks.stop();
+        }
+        self.status = Status::Switching;
+        self.shell = None;
+        self.client = Arc::new(self.client.transfer_session());
+        self.restore(Some(team.to_owned()), cx);
+        cx.notify();
     }
 
     fn sign_in(&mut self, cx: &mut Context<Self>) {
@@ -165,7 +220,13 @@ impl Render for Root {
                     let account = account.clone();
                     let store = cx.new(|cx| AppStore::new(client, account, cx));
                     // 会话失效：回到登录页
-                    cx.subscribe(&store, |this: &mut Root, _, _: &SessionExpired, cx| this.sign_out(cx)).detach();
+                    cx.subscribe(&store, |this, source, _: &SessionExpired, cx| {
+                        if Arc::ptr_eq(&source.read(cx).client, &this.client) {
+                            this.sign_out(cx);
+                        }
+                    })
+                    .detach();
+                    cx.subscribe(&store, |this, source, event: &SwitchWorkspace, cx| this.switch_workspace(source, &event.0, cx)).detach();
                     let created = cx.new(|cx| Shell::new(store, sign_out, window, cx));
                     self.shell = Some(created.clone());
                     created
@@ -179,6 +240,16 @@ impl Render for Root {
 
         match &self.status {
             Status::Loading => div().size_full().bg(p.background).into_any_element(),
+            Status::Switching => div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(p.background)
+                .t_body()
+                .text_color(p.secondary)
+                .child(t("team.switching"))
+                .into_any_element(),
             Status::SignedOut(state) => login::view(
                 state,
                 |this: &mut Root, action, cx| match action {

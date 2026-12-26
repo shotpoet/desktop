@@ -26,6 +26,7 @@ pub async fn id(data_dir: &Path) -> Result<String> {
     }
 
     let device = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(rand::random::<[u8; 18]>());
+    tokio::fs::create_dir_all(data_dir).await?;
     write_json(&file, &Saved { device: Some(device.clone()) }).await?;
 
     Ok(device)

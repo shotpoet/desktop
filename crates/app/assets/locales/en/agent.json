@@ -383,6 +383,13 @@
     "insertSegment": "Insert a segment",
     "reorderFailed": "Couldn't move the segment",
     "segmentName": "Segment name",
+    "sendToCanvas": "Send to Canvas",
+    "sentToCanvas": {
+      "one": "Added {count} node to {name}",
+      "other": "Added {count} nodes to {name}"
+    },
+    "openCanvas": "Open canvas",
+    "sendToCanvasFailed": "Couldn't send to the canvas",
     "saveFailed": "Couldn't save the segment",
     "prompt": "Prompt",
     "promptPlaceholder": "Describe this segment. Type @ to reference an asset",

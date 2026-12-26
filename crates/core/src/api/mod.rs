@@ -58,6 +58,8 @@ pub struct Account {
     pub name: String,
     #[serde(default)]
     pub credits: i64,
+    #[serde(default)]
+    pub workspace: Option<account::Workspace>,
 }
 
 #[derive(Serialize)]
@@ -188,6 +190,16 @@ impl Client {
     /// 是否保存着登录会话，不核对是否仍然有效
     pub fn has_session(&self) -> bool {
         self.token.lock().unwrap().is_some()
+    }
+
+    /// 将会话移交给新客户端，旧工作区的后台任务无法再发起带会话的请求
+    pub fn transfer_session(&self) -> Self {
+        Self {
+            http: self.http.clone(),
+            site: self.site.clone(),
+            token: Mutex::new(self.token.lock().unwrap().take()),
+            persist: self.persist,
+        }
     }
 
     /// 站内路径的完整地址与带登录会话的请求头，供播放器等直接读取站内文件的组件使用；没有保存会话时请求头为空
@@ -354,9 +366,7 @@ impl Client {
 
     /// 清除本机的登录会话
     fn forget(&self) -> Result<(), Error> {
-        *self.token.lock().unwrap() = None;
-
-        if self.persist {
+        if self.token.lock().unwrap().take().is_some() && self.persist {
             session_file::remove()?;
         }
 

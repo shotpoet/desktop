@@ -1,4 +1,4 @@
-//! 段落的详情块：块头（名称、时长、问 Agent、删除）与 Prompt、Video 两个面板
+//! 段落详情块的标题栏、提示词与视频面板
 
 use std::time::Instant;
 
@@ -42,6 +42,7 @@ pub struct SegmentBlock {
     name_input: Option<Entity<InputState>>,
     name_cancelled: bool,
     ask_input: Entity<TextareaState>,
+    canvas_url: Option<url::Url>,
     pub(super) prompt: PromptState,
     pub(super) player: Option<(String, Entity<ShotPlayer>)>,
     pub(super) picking: bool,
@@ -78,6 +79,7 @@ impl SegmentBlock {
             name_input: None,
             name_cancelled: false,
             ask_input,
+            canvas_url: None,
             prompt,
             player: None,
             picking: false,
@@ -239,6 +241,60 @@ impl SegmentBlock {
         }
     }
 
+    fn send_to_canvas(&self, cx: &mut Context<Self>) {
+        let block = cx.entity().downgrade();
+        let linked = move |url, cx: &mut App| {
+            let _ = block.update(cx, |block, cx| {
+                block.canvas_url = Some(url);
+                cx.notify();
+            });
+        };
+
+        self.store.update(cx, |store, cx| store.send_to_canvas(&self.key, linked, cx));
+    }
+
+    fn canvas_actions(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let sending = self.store.read(cx).storyboard.sending_to_canvas.contains(&self.key);
+
+        div()
+            .h_flex()
+            .flex_none()
+            .items_center()
+            .when_some(self.canvas_url.clone(), |row, url| {
+                row.child(
+                    div()
+                        .id("open-canvas")
+                        .h(px(24.))
+                        .px(px(8.))
+                        .rounded_full()
+                        .h_flex()
+                        .items_center()
+                        .t_caption()
+                        .text_color(p.accent)
+                        .cursor_pointer()
+                        .hover(|el| el.bg(p.alpha1))
+                        .child(t("agent.storyboard.openCanvas"))
+                        .on_click(move |_, _, cx| cx.open_url(url.as_str())),
+                )
+            })
+            .child(
+                div()
+                    .id("send-to-canvas")
+                    .size(px(24.))
+                    .h_flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .tip(t("agent.storyboard.sendToCanvas"), p)
+                    .child(icon("nav-canvas", 16, p.secondary))
+                    .when(sending, |el| el.opacity(0.6))
+                    .when(!sending, |el| {
+                        el.cursor_pointer().hover(|el| el.bg(p.alpha1)).on_click(cx.listener(|this, _, _, cx| this.send_to_canvas(cx)))
+                    }),
+            )
+            .into_any_element()
+    }
+
     fn ask_popover(&mut self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let key = self.key.clone();
         let input = self.ask_input.clone();
@@ -320,6 +376,7 @@ impl Render for SegmentBlock {
         }
 
         let name = self.name_field(&shot, p, cx);
+        let canvas_actions = self.canvas_actions(p, cx);
         let ask = self.ask_popover(p, cx);
         let prompt_panel = self.render_prompt(&shot, window, cx);
         let video_panel = self.render_video(&shot, window, cx);
@@ -364,6 +421,7 @@ impl Render for SegmentBlock {
                     .child(name)
                     .child(div().ml(px(8.)).px(px(6.)).flex_none().t_caption().text_color(p.tertiary).child(duration_label(shot.seconds)))
                     .child(div().min_w(px(8.)).flex_1())
+                    .child(canvas_actions)
                     .child(ask)
                     .child(
                         div()

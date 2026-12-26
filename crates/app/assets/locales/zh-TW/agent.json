@@ -380,6 +380,12 @@
     "insertSegment": "在此插入段落",
     "reorderFailed": "無法移動段落",
     "segmentName": "段落名稱",
+    "sendToCanvas": "傳送到畫布",
+    "sentToCanvas": {
+      "other": "已傳送到 {name}，新增 {count} 個節點"
+    },
+    "openCanvas": "開啟畫布",
+    "sendToCanvasFailed": "無法傳送到畫布",
     "saveFailed": "無法儲存段落",
     "prompt": "提示詞",
     "promptPlaceholder": "描述這個段落，輸入 @ 引用資產",

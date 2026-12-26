@@ -19,12 +19,7 @@ fn fast() -> TaskTiming {
 
 /// 不启动认领循环的执行引擎，直接调用回报与续租
 fn engine(mock: &Mock, timing: TaskTiming) -> Arc<Engine<HttpCloud, MemoryCredentials>> {
-    let control = Arc::new(Control {
-        notify: Notify::new(),
-        cancel: CancellationToken::new(),
-        running: Mutex::new(HashMap::new()),
-        status: watch::channel(TaskStatus::default()).0,
-    });
+    let control = TaskLoop::inactive().control;
 
     Arc::new(Engine {
         cloud: HttpCloud::new(mock),
@@ -315,6 +310,48 @@ async fn loop_claims_executes_and_reports() {
     let after = mock.requests(CLAIM).len();
     tokio::time::sleep(Duration::from_millis(150)).await;
     assert_eq!(mock.requests(CLAIM).len(), after);
+}
+
+#[tokio::test]
+async fn resumes_staged_output_after_the_same_library_reconnects() {
+    let (workspace, root) = selected_workspace("tasks-offline").await;
+    let id = workspace.verify(&root).await.unwrap();
+    let pending = workspace.data_dir().join("pending").join(&id).join("images/asset1.png");
+    let marker = root.join(".shotpoet/workspace");
+    let project = root.join("My_ Proj");
+    write_png(&pending);
+    std::fs::write(record_file(&pending, "asset1"), r#"{"draftId":"saved"}"#).unwrap();
+
+    // 挂载点对应其他资源库时暂停认领
+    std::fs::write(&marker, "another").unwrap();
+    let mock = Mock::start(|request, n| match request.path.as_str() {
+        CLAIM if n == 0 => Reply::Json(200, TASK),
+        CLAIM => Reply::Json(200, r#"{"tasks":[]}"#),
+        _ => Reply::Json(200, "{}"),
+    })
+    .await;
+    let tasks = start(&mock, MemoryCredentials::with(&[("c1", false)]), workspace.clone());
+    wait_until(|| matches!(tasks.status().waiting, Some(Waiting::Failed(_)))).await;
+    assert!(mock.requests(CLAIM).is_empty());
+    assert!(!project.exists());
+
+    // 已认领时项目目录暂时不可写，产物留在本机并继续续租
+    std::fs::write(&project, "blocked").unwrap();
+    std::fs::write(&marker, id).unwrap();
+    tasks.claim_now();
+    mock.wait("/api/agent/local-tasks/t1/renew", 1).await;
+    assert!(mock.requests(RESULT).is_empty());
+    assert!(pending.exists());
+    std::fs::remove_file(&project).unwrap();
+
+    let reports = mock.wait(RESULT, 1).await;
+    let result: Value = serde_json::from_str(&reports[0].field("result").unwrap()).unwrap();
+    assert_eq!(result["result"]["draftId"], "saved");
+    assert_eq!(result["result"]["succeeded"], true);
+    wait_until(|| !tasks.busy()).await;
+    assert!(!pending.exists());
+    assert_eq!(workspace.locate("asset1", None).await.unwrap(), Some(crate::fsutil::normalize(&project.join("images/asset1.png"))));
+    tasks.stop();
 }
 
 #[tokio::test]

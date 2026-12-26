@@ -383,33 +383,35 @@ pub struct MediaView {
 }
 
 fn file_name(path: &str) -> String {
-    path.rsplit('/').next().unwrap_or(path).to_owned()
+    path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned()
 }
 
-fn local_missing(output: &Output) -> bool {
-    output.location.as_deref() == Some("local") && output.file.as_deref().is_none_or(|path| !std::path::Path::new(path).exists())
+pub type LocalPaths = std::collections::HashMap<String, std::path::PathBuf>;
+
+fn local_missing(output: &Output, paths: &LocalPaths) -> bool {
+    output.location.as_deref() == Some("local") && !paths.contains_key(&output.id)
 }
 
 /// 媒体是否为本机文件且找不到了
-pub fn media_missing(board: &Workspace, media: &Media) -> bool {
-    media.status == "missing" || board.media_output(media).is_some_and(local_missing)
+pub fn media_missing(board: &Workspace, media: &Media, paths: &LocalPaths) -> bool {
+    media.status == "missing" || board.media_output(media).is_some_and(|output| local_missing(output, paths))
 }
 
-pub fn media_view(board: &Workspace, media: &Media) -> Option<MediaView> {
+pub fn media_view(board: &Workspace, media: &Media, paths: &LocalPaths) -> Option<MediaView> {
     if media.status != "ready" {
         return None;
     }
 
     let output = board.media_output(media)?;
-
-    if local_missing(output) {
+    if local_missing(output, paths) {
         return None;
     }
 
-    let local = output.location.as_deref() == Some("local");
+    let path = paths.get(&output.id).map(|path| path.to_string_lossy().into_owned());
+    let local = path.is_some();
 
     if media.kind == "video" {
-        let src = output.video.clone().or_else(|| output.file.clone())?;
+        let src = path.or_else(|| output.video.clone()).or_else(|| output.file.clone())?;
         let generation = media.generation.as_deref().and_then(|key| board.generations.iter().find(|item| item.key == key));
         let name = file_name(&src);
 
@@ -423,7 +425,7 @@ pub fn media_view(board: &Workspace, media: &Media) -> Option<MediaView> {
         });
     }
 
-    let src = output.image.clone().or_else(|| output.file.clone())?;
+    let src = path.or_else(|| output.image.clone()).or_else(|| output.file.clone())?;
 
     Some(MediaView { video: false, name: file_name(&src), src, poster: None, local, duration: None })
 }

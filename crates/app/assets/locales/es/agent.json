@@ -383,6 +383,13 @@
     "insertSegment": "Insertar un segmento",
     "reorderFailed": "No se pudo mover el segmento",
     "segmentName": "Nombre del segmento",
+    "sendToCanvas": "Enviar al lienzo",
+    "sentToCanvas": {
+      "one": "Se añadió {count} nodo a {name}",
+      "other": "Se añadieron {count} nodos a {name}"
+    },
+    "openCanvas": "Abrir lienzo",
+    "sendToCanvasFailed": "No se pudo enviar al lienzo",
     "saveFailed": "No se pudo guardar el segmento",
     "prompt": "Prompt",
     "promptPlaceholder": "Describe este segmento. Escribe @ para citar un recurso",

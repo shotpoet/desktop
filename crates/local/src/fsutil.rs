@@ -6,7 +6,10 @@ use std::{
 };
 
 use serde::{Serialize, de::DeserializeOwned};
-use tokio::{fs, io::AsyncWriteExt as _};
+use tokio::{
+    fs,
+    io::{AsyncReadExt as _, AsyncWriteExt as _},
+};
 
 use crate::error::Result;
 
@@ -26,17 +29,12 @@ pub async fn read_json<T: DeserializeOwned>(file: &Path, fallback: T) -> Result<
 
 /// 先写临时文件再改名，写入中途退出不会留下半个文件
 pub async fn write_text(file: &Path, text: &str) -> Result<()> {
-    if let Some(parent) = file.parent() {
-        fs::create_dir_all(parent).await?;
-    }
-
     let mut name = file.as_os_str().to_owned();
     name.push(format!(".{}.tmp", random_hex(4)));
     let temporary = PathBuf::from(name);
 
-    if let Err(error) = fs::write(&temporary, text).await {
-        let _ = fs::remove_file(&temporary).await;
-        return Err(error.into());
+    if !create_file(&temporary, text).await? {
+        return Err(std::io::Error::from(ErrorKind::AlreadyExists).into());
     }
 
     if let Err(error) = fs::rename(&temporary, file).await {
@@ -45,6 +43,36 @@ pub async fn write_text(file: &Path, text: &str) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// 发布写完的原件，保留已有的同名文件
+pub async fn publish_file(temporary: &Path, target: &Path) -> std::io::Result<()> {
+    match fs::symlink_metadata(target).await {
+        Err(error) if error.kind() == ErrorKind::NotFound => fs::rename(temporary, target).await,
+        Err(error) => Err(error),
+        Ok(meta) if meta.is_file() && meta.len() == fs::metadata(temporary).await?.len() && same_contents(target, temporary).await? => {
+            fs::remove_file(temporary).await
+        }
+        Ok(_) => Err(ErrorKind::AlreadyExists.into()),
+    }
+}
+
+/// 另一台设备可能已写入同名文件，内容一致时才复用并补登记
+async fn same_contents(target: &Path, temporary: &Path) -> std::io::Result<bool> {
+    let mut existing = fs::File::open(target).await?;
+    let mut downloaded = fs::File::open(temporary).await?;
+    let mut left = vec![0; 64 * 1024];
+    let mut right = vec![0; left.len()];
+    loop {
+        let n = existing.read(&mut left).await?;
+        if n == 0 {
+            return Ok(downloaded.read(&mut right).await? == 0);
+        }
+        downloaded.read_exact(&mut right[..n]).await?;
+        if left[..n] != right[..n] {
+            return Ok(false);
+        }
+    }
 }
 
 /// 按 `write_text` 写入缩进两格的 JSON

@@ -5,6 +5,8 @@ use std::io;
 pub enum Error {
     #[error("workspace is not selected")]
     NotSelected,
+    #[error("the selected library is unavailable or has changed")]
+    Unavailable,
     #[error("invalid asset id")]
     InvalidAsset,
     #[error("file is outside the workspace")]

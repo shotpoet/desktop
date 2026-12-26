@@ -6,7 +6,7 @@ use shotpoet_core::{
     api::{Account, Client, Error},
     credentials::Store,
 };
-use shotpoet_local::{Chosen, Saver, TaskLoop, TaskStatus, Workspace};
+use shotpoet_local::{Chosen, Saver, SaverStatus, TaskLoop, TaskStatus, Workspace};
 use shotpoet_runner::runner::Runner;
 
 use crate::i18n::{t, translate_server};
@@ -31,6 +31,17 @@ pub struct Local {
     pub saver: Saver,
 }
 
+impl Drop for Local {
+    fn drop(&mut self) {
+        self.tasks.stop();
+        self.saver.stop();
+    }
+}
+
+/// 从工作台打开资源库设置
+pub struct OpenLibrary;
+impl EventEmitter<OpenLibrary> for AppStore {}
+
 pub struct AppStore {
     pub client: Arc<Client>,
     pub account: Account,
@@ -45,6 +56,7 @@ pub struct AppStore {
     pub local: Option<Arc<Local>>,
     pub root: Option<std::path::PathBuf>,
     pub tasks: TaskStatus,
+    pub sync: SaverStatus,
     pub export: ExportHub,
     /// 切换项目或对话时加一，丢弃之前发出的请求结果
     epoch: u64,
@@ -99,6 +111,7 @@ impl AppStore {
             local: None,
             root: None,
             tasks: TaskStatus::default(),
+            sync: SaverStatus::default(),
             export: ExportHub::new(),
             epoch: 0,
             follow: true,
@@ -127,16 +140,31 @@ impl AppStore {
         cx.notify();
     }
 
-    /// 启动本地任务：认领循环、云端产物下载与工作目录，状态变化时刷新界面
+    /// 每个站点、账号与工作区分别记录所选资源库
     pub fn start_local(&mut self, cx: &mut Context<Self>) {
-        let client = self.client.clone();
+        use sha2::{Digest, Sha256};
 
+        let client = self.client.clone();
+        let team = self.account.workspace.as_ref().map(|team| team.key.clone());
+        let scope = format!("{}\n{}\n{}", client.site(), self.account.email, team.as_deref().unwrap_or(""));
+        let data = shotpoet_core::paths::data_dir();
+        let directory = data.join("libraries").join(format!("{:x}", Sha256::digest(scope)));
         cx.spawn(async move |this, cx| {
             let started = shotpoet_core::spawn(async move {
-                let workspace = Arc::new(Workspace::open());
-                let runner = Arc::new(Runner::new(env!("CARGO_PKG_VERSION")));
-                let tasks = TaskLoop::start(client.clone(), Arc::new(Store::open()), runner, workspace.clone(), env!("CARGO_PKG_VERSION"));
-                let saver = Saver::start(client, workspace.clone());
+                // 首次打开个人工作区时接管本机已有的目录设置
+                let legacy = data.join("settings.json");
+                let settings = directory.join("settings.json");
+                if team.is_none() && legacy.is_file() && !settings.exists() && std::fs::create_dir_all(&directory).is_ok() {
+                    let _ = std::fs::rename(legacy, settings);
+                }
+                let workspace = Arc::new(Workspace::at(directory));
+                let tasks = if team.is_some() {
+                    TaskLoop::inactive()
+                } else {
+                    let runner = Arc::new(Runner::new(env!("CARGO_PKG_VERSION")));
+                    TaskLoop::start(client.clone(), Arc::new(Store::open()), runner, workspace.clone(), env!("CARGO_PKG_VERSION"))
+                };
+                let saver = Saver::start_scoped(client, workspace.clone(), Default::default(), team);
                 let root = workspace.root().await.ok().flatten();
 
                 (Arc::new(Local { workspace, tasks, saver }), root)
@@ -145,18 +173,44 @@ impl AppStore {
 
             let Ok((local, root)) = started else { return };
             let mut status = local.tasks.subscribe();
-            let _ = this.update(cx, |this, cx| {
-                this.root = root;
-                this.tasks = status.borrow().clone();
-                this.local = Some(local);
-                cx.notify();
-            });
+            let mut sync = local.saver.subscribe();
+            let mut index = local.saver.index_changes();
+            if this
+                .update(cx, |this, cx| {
+                    this.root = root;
+                    this.tasks = status.borrow().clone();
+                    this.sync = sync.borrow().clone();
+                    this.local = Some(local);
+                    this.refresh_library(cx);
+                    cx.notify();
+                })
+                .is_err()
+            {
+                return;
+            }
 
-            while status.changed().await.is_ok() {
-                let current = status.borrow().clone();
+            loop {
+                let (changed, indexed) = tokio::select! {
+                    result = status.changed() => (result, false),
+                    result = sync.changed() => (result, false),
+                    result = index.changed() => (result, true),
+                };
+                if changed.is_err() {
+                    break;
+                }
+                let tasks = status.borrow_and_update().clone();
+                let current = sync.borrow_and_update().clone();
                 if this
                     .update(cx, |this, cx| {
-                        this.tasks = current;
+                        let refresh = (this.sync.pending > 0 && current.pending == 0)
+                            || this.sync.offline != current.offline
+                            || this.tasks.running.len() > tasks.running.len()
+                            || indexed;
+                        this.tasks = tasks;
+                        this.sync = current;
+                        if refresh {
+                            this.refresh_library(cx);
+                        }
                         cx.notify();
                     })
                     .is_err()
@@ -168,38 +222,23 @@ impl AppStore {
         .detach();
     }
 
-    /// 选择工作目录：有本地任务在执行时不更换
     pub fn choose_root(&mut self, cx: &mut Context<Self>) {
-        let Some(local) = self.local.clone() else { return };
-        let picked =
-            cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("选择".into()) });
+        if self.local.is_none() || self.acct.choosing {
+            return;
+        }
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(t("account.folder.choose").into()),
+        });
 
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = picked.await else { return };
-            let Some(path) = paths.into_iter().next() else { return };
-
-            let target = local.clone();
-            let result = shotpoet_core::spawn(async move {
-                let busy = target.tasks.busy();
-                let chosen = target.workspace.choose(path, busy).await;
-                if matches!(chosen, Ok(Chosen::Root(_))) {
-                    target.tasks.claim_now();
-                    target.saver.now();
-                }
-
-                chosen
-            })
-            .await;
-
-            let _ = this.update(cx, |this, cx| {
-                match result {
-                    Ok(Ok(Chosen::Root(root))) => this.root = Some(root),
-                    Ok(Ok(Chosen::Busy)) => this.error = Some("有本地任务在执行，暂时不能更换目录".to_owned()),
-                    Ok(Err(error)) => this.error = Some(error.to_string()),
-                    Err(_) => {}
-                }
-                cx.notify();
-            });
+            if let Ok(Ok(Some(paths))) = picked.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                let _ = this.update(cx, |this, cx| this.use_root(path, cx));
+            }
         })
         .detach();
     }

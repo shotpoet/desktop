@@ -37,6 +37,7 @@ impl From<api::Error> for CloudError {
     fn from(error: api::Error) -> Self {
         match error {
             api::Error::Status { status, message } => Self::Status { status, message },
+            api::Error::RateLimited { message, .. } => Self::Status { status: 429, message },
             api::Error::Unauthorized => Self::Status { status: 401, message: error.to_string() },
             other => Self::Network(other.to_string()),
         }

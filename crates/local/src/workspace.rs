@@ -107,6 +107,8 @@ impl FileKind {
 struct Settings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     root: Option<PathBuf>,
+    #[serde(default, rename = "libraryId", skip_serializing_if = "Option::is_none")]
+    library_id: Option<String>,
     #[serde(default, rename = "recentRoots", skip_serializing_if = "Option::is_none")]
     recent_roots: Option<Vec<PathBuf>>,
     #[serde(default, rename = "keptExports", skip_serializing_if = "Option::is_none")]
@@ -205,7 +207,7 @@ impl Workspace {
         Ok(read(guard.as_ref().expect("settings loaded")))
     }
 
-    /// 改设置并写盘；写盘失败时内存里的修改保留，与旧客户端一致
+    /// 设置写盘成功后才切换内存里的资源库
     async fn change_settings<R>(&self, change: impl FnOnce(&mut Settings) -> R) -> Result<R> {
         let mut guard = self.settings.lock().await;
 
@@ -213,10 +215,12 @@ impl Workspace {
             *guard = Some(read_json(&self.settings_file(), Settings::default()).await?);
         }
 
-        let settings = guard.as_mut().expect("settings loaded");
-        let result = change(settings);
+        let mut settings = guard.as_ref().expect("settings loaded").clone();
+        let result = change(&mut settings);
 
-        write_json(&self.settings_file(), settings).await?;
+        fs::create_dir_all(&self.data_dir).await?;
+        write_json(&self.settings_file(), &settings).await?;
+        *guard = Some(settings);
 
         Ok(result)
     }
@@ -233,6 +237,30 @@ impl Workspace {
             return Ok(Chosen::Busy);
         }
 
+        if !selected.is_absolute() || !fs::metadata(&selected).await?.is_dir() {
+            return Err(Error::Unavailable);
+        }
+
+        let previous = self
+            .read_settings(|s| {
+                s.root.as_ref() == Some(&selected) && s.library_id.is_some()
+                    || s.recent_roots.as_ref().is_some_and(|roots| roots.contains(&selected))
+            })
+            .await?;
+        if previous && Self::read_workspace(&selected).await?.is_none() {
+            return Err(Error::Unavailable);
+        }
+        let meta = child_dir(&selected, ".shotpoet").await?;
+        let assets = child_dir(&meta, "assets").await?;
+        for folder in [&selected, &assets] {
+            let probe = folder.join(format!(".{}.tmp", random_hex(12)));
+            if !create_file(&probe, "shotpoet").await? {
+                return Err(Error::Unavailable);
+            }
+            fs::remove_file(probe).await?;
+        }
+        let id = self.id(&selected).await?;
+
         self.change_settings(|settings| {
             let mut recent: Vec<PathBuf> = Vec::new();
 
@@ -245,11 +273,45 @@ impl Workspace {
             recent.truncate(MAX_RECENT_ROOTS);
             settings.root = Some(selected.clone());
             settings.recent_roots = Some(recent);
-            settings.saving_since = Some(now_millis());
+            if settings.library_id.as_ref() != Some(&id) {
+                settings.saving_since = Some(now_millis());
+            }
+            settings.library_id = Some(id);
         })
         .await?;
 
         Ok(Chosen::Root(selected))
+    }
+
+    /// 后台只核对已经选定的库，不在挂载点创建目录或重新生成标识
+    pub async fn verify(&self, directory: &Path) -> Result<String> {
+        let (root, expected) = self.read_settings(|s| (s.root.clone(), s.library_id.clone())).await?;
+        if root.as_deref() != Some(directory) {
+            return Err(Error::Unavailable);
+        }
+        let id = Self::read_workspace(directory).await?.ok_or(Error::Unavailable)?;
+        match expected {
+            Some(expected) if expected != id => return Err(Error::Unavailable),
+            Some(_) => {}
+            None => {
+                self.change_settings(|settings| {
+                    if settings.root.as_deref() != Some(directory) || settings.library_id.as_ref().is_some_and(|known| known != &id) {
+                        return Err(Error::Unavailable);
+                    }
+                    settings.library_id = Some(id.clone());
+                    Ok(())
+                })
+                .await??;
+            }
+        }
+        Ok(id)
+    }
+
+    /// 项目下的分类目录，仅在选定的资源库内逐级创建
+    pub async fn output_dir(&self, root: &Path, project: &str, kind: &str) -> Result<PathBuf> {
+        self.verify(root).await?;
+        let folder = child_dir(root, &folder_name(project)).await?;
+        child_dir(&folder, kind_folder(kind)).await
     }
 
     /// 保存云端产物的起点（Unix 毫秒）：选定根目录时记为当时；没有记下时（之前选定的根目录）记为第一次读取的时刻
@@ -287,7 +349,7 @@ impl Workspace {
     }
 
     /// 索引文件的修改时间与大小，没有或读不了时为空字符串
-    async fn stamp_of(directory: &Path) -> String {
+    pub(crate) async fn stamp_of(directory: &Path) -> String {
         match fs::metadata(Self::index_file(directory)).await {
             Ok(info) => {
                 let modified =
@@ -339,10 +401,6 @@ impl Workspace {
         let token = random_hex(12);
         let deadline = Instant::now() + self.timing.timeout;
         let mut holder: Option<(String, Instant)> = None;
-
-        if let Some(parent) = file.parent() {
-            fs::create_dir_all(parent).await?;
-        }
 
         loop {
             if create_file(&file, &token).await? {
@@ -430,9 +488,7 @@ impl Workspace {
         let known = self.index(directory).await.ok().and_then(|index| index.workspace.clone());
         let workspace = known.filter(|known| valid_workspace(known)).unwrap_or_else(|| random_hex(12));
 
-        if let Some(parent) = file.parent() {
-            fs::create_dir_all(parent).await?;
-        }
+        child_dir(directory, ".shotpoet").await?;
 
         if create_file(&file, &workspace).await? {
             return Ok(workspace);
@@ -479,6 +535,11 @@ impl Workspace {
         };
 
         let relative = inside(&directory, file).ok_or(Error::Outside)?;
+        if self.root().await?.as_deref() == Some(&directory) {
+            self.verify(&directory).await?;
+        }
+        let meta = child_dir(&directory, ".shotpoet").await?;
+        child_dir(&meta, "assets").await?;
         let entry = relative.components().map(|part| part.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/");
 
         write_text(&Self::asset_file(&directory, asset), &entry).await?;
@@ -513,7 +574,12 @@ impl Workspace {
                 match pinned {
                     Some(directory) => directory,
                     None => match self.root().await? {
-                        Some(root) => root,
+                        Some(root) => {
+                            if self.verify(&root).await.is_err() {
+                                return Ok(None);
+                            }
+                            root
+                        }
                         None => return Ok(None),
                     },
                 }
@@ -573,9 +639,8 @@ impl Workspace {
         if inside(&directory, picked).is_none() {
             let extension =
                 picked.extension().map(|extension| format!(".{}", extension.to_string_lossy().to_lowercase())).unwrap_or_default();
-            let target = directory.join(folder_name(project)).join(kind_folder(kind.name())).join(format!("{asset}{extension}"));
+            let target = self.output_dir(&directory, project, kind.name()).await?.join(format!("{asset}{extension}"));
 
-            fs::create_dir_all(target.parent().expect("a parent folder")).await?;
             fs::copy(picked, &target).await?;
             file = target;
         }
@@ -598,9 +663,7 @@ impl Workspace {
     /// 之后向云端登记导出：登记成功经 `commit_export` 改为正式的文件名，云端拒绝登记时经 `discard_export` 删除，登记结果未知时留在原处
     pub async fn stage_export(&self, project: &str, data: &[u8]) -> Result<String> {
         let directory = self.root().await?.ok_or(Error::NotSelected)?;
-        let folder = directory.join(folder_name(project)).join("exports");
-
-        fs::create_dir_all(&folder).await?;
+        let folder = self.output_dir(&directory, project, "export").await?;
 
         let token = random_hex(12);
         let file = folder.join(format!(".{token}.mp4"));
@@ -620,6 +683,11 @@ impl Workspace {
     pub async fn commit_export(&self, token: &str, asset: &str, name: &str) -> Result<Committed> {
         let file = self.staged.lock().unwrap().remove(token).ok_or(Error::NotStaged)?;
         let folder = file.parent().expect("a parent folder").to_path_buf();
+        let root = folder.parent().and_then(Path::parent).ok_or(Error::Outside)?;
+        if self.verify(root).await.is_err() {
+            self.change_settings(|settings| settings.kept_exports.get_or_insert_with(Vec::new).push(file.clone())).await?;
+            return Ok(Committed { file, manual: true });
+        }
         let mut target = file.clone();
 
         for sequence in 1..1000 {
@@ -757,6 +825,20 @@ impl Workspace {
     }
 }
 
+/// 共享目录内的每一级都必须是实目录，不能跟随指向库外的链接
+async fn child_dir(parent: &Path, name: &str) -> Result<PathBuf> {
+    let path = parent.join(name);
+    if let Err(error) = fs::create_dir(&path).await {
+        if error.kind() != ErrorKind::AlreadyExists {
+            return Err(error.into());
+        }
+        if !fs::symlink_metadata(&path).await?.is_dir() {
+            return Err(Error::Outside);
+        }
+    }
+    Ok(path)
+}
+
 fn now_millis() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|span| span.as_millis() as i64).unwrap_or(0)
 }
@@ -770,7 +852,9 @@ async fn existing(directory: &Path, relative: &str) -> Option<PathBuf> {
     let file = normalize(&directory.join(relative));
     inside(directory, &file)?;
 
-    fs::metadata(&file).await.ok().filter(|info| info.is_file()).map(|_| file)
+    let real = fs::canonicalize(&file).await.ok()?;
+    inside(&fs::canonicalize(directory).await.ok()?, &real)?;
+    fs::metadata(&real).await.ok().filter(|info| info.is_file()).map(|_| file)
 }
 
 /// Windows 文件名不能含的字符与控制字符
@@ -807,7 +891,16 @@ pub fn folder_name(project: &str) -> String {
 
     let name = sliced.trim_matches(is_space).trim_end_matches(['.', ' ']);
 
-    if name.is_empty() { "ShotPoet".to_owned() } else { name.to_owned() }
+    if name.is_empty() {
+        return "ShotPoet".to_owned();
+    }
+    let stem = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || matches!(stem.as_bytes(), [b'C', b'O', b'M', b'1'..=b'9'] | [b'L', b'P', b'T', b'1'..=b'9'])
+    {
+        return format!("_{name}");
+    }
+    name.to_owned()
 }
 
 /// 按 UTF-8 字节截断文字，不拆开多字节字符
@@ -845,6 +938,7 @@ pub fn kind_folder(kind: &str) -> &'static str {
     match kind {
         "video" => "videos",
         "audio" => "audio",
+        "export" => "exports",
         _ => "images",
     }
 }
@@ -960,7 +1054,7 @@ mod tests {
     async fn choose_keeps_recent_roots() {
         let data = scratch("choose-data");
         let workspace = Workspace::at(data.clone());
-        let roots: Vec<PathBuf> = (0..5).map(|index| PathBuf::from(format!("/roots/{index}"))).collect();
+        let roots: Vec<PathBuf> = (0..5).map(|index| scratch(&format!("choose-root-{index}"))).collect();
 
         assert_eq!(workspace.root().await.unwrap(), None);
         assert_eq!(workspace.choose(roots[0].clone(), true).await.unwrap(), Chosen::Busy);
@@ -977,6 +1071,30 @@ mod tests {
         assert_eq!(reloaded.root().await.unwrap(), Some(roots[2].clone()));
         assert_eq!(reloaded.recent_roots().await.unwrap(), vec![roots[4].clone(), roots[3].clone(), roots[1].clone()]);
         assert!(reloaded.saving_since().await.unwrap() > 0);
+    }
+
+    #[tokio::test]
+    async fn disconnected_library_does_not_become_a_local_directory() {
+        let (workspace, root, data) = selected("mount").await;
+        let id = workspace.verify(&root).await.unwrap();
+        let since = workspace.saving_since().await.unwrap();
+        let disconnected = root.with_extension("offline");
+        fs::rename(&root, &disconnected).await.unwrap();
+        assert!(workspace.choose(root.clone(), false).await.is_err());
+        assert!(workspace.stage_export("project", b"clip").await.is_err());
+        assert!(!root.exists());
+
+        let workspace = Workspace::at(data);
+        fs::create_dir(&root).await.unwrap();
+        assert!(workspace.output_dir(&root, "project", "image").await.is_err());
+        assert!(!root.join(".shotpoet").exists());
+        put(&root, ".shotpoet/workspace");
+        assert!(workspace.verify(&root).await.is_err());
+        fs::remove_dir_all(&root).await.unwrap();
+        fs::rename(&disconnected, &root).await.unwrap();
+        assert_eq!(workspace.verify(&root).await.unwrap(), id);
+        workspace.choose(root, false).await.unwrap();
+        assert_eq!(workspace.saving_since().await.unwrap(), since);
     }
 
     #[tokio::test]

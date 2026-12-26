@@ -110,6 +110,20 @@ async fn failed_downloads_are_retried_later_without_leftovers() {
 }
 
 #[tokio::test]
+async fn rate_limit_pauses_the_whole_download_queue() {
+    let (workspace, _) = selected("saving-limited").await;
+    let mock =
+        Mock::start(|request, _| if request.path.starts_with(LIST) { Reply::Json(200, GENERATIONS) } else { Reply::Json(429, "{}") }).await;
+    let saver = Saver::start_with(HttpCloud::new(&mock), workspace, fast());
+
+    wait_until(|| saver.status().failed > 0 && saver.status().pending > 0).await;
+    tokio::time::sleep(fast().retry * 2).await;
+    assert!(mock.requests("/api/files").len() <= MAX_DOWNLOADS);
+    assert!(saver.status().pending > 0);
+    saver.stop();
+}
+
+#[tokio::test]
 async fn existing_local_files_are_not_downloaded_and_foreign_addresses_are_refused() {
     let (workspace, root) = selected("saving-skip").await;
     let list = r#"[{"kind":"image","createdAt":"2099-01-01T00:00:00Z","agent":{"key":"a","name":"P"},"outputs":[
@@ -148,4 +162,45 @@ async fn polling_slows_down_without_a_root_or_a_session() {
     assert_eq!(mock.requests(LIST).len(), 1);
 
     saver.stop();
+}
+
+#[tokio::test]
+async fn team_sync_resumes_after_reconnect_and_finds_older_canvas_versions() {
+    let (workspace, root) = selected("sync-team").await;
+    let offline = root.with_extension("offline");
+    tokio::fs::rename(&root, &offline).await.unwrap();
+    let latest: Vec<_> =
+        (0..RECENT_LIMIT).map(|i| serde_json::json!({"key": format!("g{i}"), "createdAt":"2099-01-02T00:00:00Z","outputs":[]})).collect();
+    let mock = Mock::start(move |request, _| match request.path.as_str() {
+        "/api/workspace" => Reply::Json(200, r#"{"key":"team1"}"#),
+        "/api/generations?limit=100" => Reply::Bytes(200, serde_json::to_vec(&latest).unwrap()),
+        "/api/generations?limit=100&before=g0" => Reply::Json(
+            200,
+            r#"[
+            {"key":"old","member":{"self":false},"kind":"audio","createdAt":"2099-01-01T00:00:00Z","outputs":[
+                {"id":"sound","status":"succeeded","file":"/api/files/sound.mp3"},
+                {"id":"../escape","status":"succeeded","file":"/api/files/invalid.png"}
+            ]}
+        ]"#,
+        ),
+        "/api/canvas/projects" => Reply::Json(200, r#"[{"slug":"board","name":"Film","updatedAt":4070908800000}]"#),
+        "/api/canvas/projects/board" => Reply::Json(200, r#"{"nodes":[{"kind":"generation","versions":["old","new"]}]}"#),
+        "/api/files/sound.mp3?direct=1" => Reply::Bytes(200, b"audio".to_vec()),
+        _ => Reply::Json(404, "{}"),
+    })
+    .await;
+    let cloud = HttpCloud::new(&mock);
+    let saver = Saver::start_scoped(cloud.clone(), workspace.clone(), fast(), Some("team1".to_owned()));
+    wait_until(|| saver.status().offline).await;
+    assert!(!root.exists());
+    tokio::fs::rename(&offline, &root).await.unwrap();
+    wait_until(|| root.join(".shotpoet/assets/sound").exists()).await;
+    assert_eq!(tokio::fs::read(root.join("Film/audio/sound.mp3")).await.unwrap(), b"audio");
+    assert_eq!(mock.requests("/api/files/").len(), 1);
+    saver.stop();
+
+    let other = Saver::start_scoped(cloud, workspace, fast(), Some("team2".to_owned()));
+    wait_until(|| other.status().unavailable).await;
+    assert_eq!(mock.requests("/api/files/").len(), 1);
+    other.stop();
 }

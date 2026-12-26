@@ -4,7 +4,7 @@
 use std::{
     collections::HashMap,
     fs,
-    io::Read as _,
+    io::{self, Read as _, Write as _},
     path::{Path, PathBuf},
     sync::Mutex,
     time::{Duration, Instant},
@@ -118,7 +118,7 @@ impl BoundChannel {
 }
 
 /// 一次执行：云端下发的任务、从本机凭证中取出的 API Key、ComfyUI 的工作流与保存凭证时的渠道地址，以及产物要写入的目录；
-/// `roots` 是复用已写好的产物时依次查找的根目录，第一项为产物目录所在的根目录，其后为之前用过的根目录；ComfyUI 的 API Key 可以为空
+/// `roots` 是复用已写好的产物时依次查找的根目录，第一项为当前资源库，其后为之前用过的根目录；ComfyUI 的 API Key 可以为空
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct ExecuteParams {
     pub task: localrun::Task,
@@ -642,16 +642,11 @@ fn write_output(directory: &Path, name: &str, kind: &str, data: &[u8], saved: &O
     fs::create_dir_all(directory).map_err(|error| WriteOutputError::Write(io_failure("mkdir", directory, &error)))?;
 
     let file = directory.join(format!("{name}{extension}"));
-    let temporary = directory.join(format!("{name}{extension}.part"));
     let record = record_path(directory, name);
 
-    let written = write_record(&record, saved).and_then(|()| fs::write(&temporary, data)).and_then(|()| fs::rename(&temporary, &file));
+    let written = write_record(&record, saved).and_then(|()| write_atomic(&file, |output| output.write_all(data)));
 
-    // 写到一半或改名失败时删掉临时文件与记录文件
     if let Err(error) = written {
-        let _ = fs::remove_file(&temporary);
-        let _ = fs::remove_file(&record);
-
         return Err(WriteOutputError::Write(io_failure("write", &file, &error)));
     }
 
@@ -664,11 +659,25 @@ fn record_path(directory: &Path, name: &str) -> PathBuf {
 }
 
 fn write_record(file: &Path, saved: &OutputRecord) -> std::io::Result<()> {
-    fs::write(file, serde_json::to_vec(saved).map_err(std::io::Error::other)?)
+    let data = serde_json::to_vec(saved).map_err(io::Error::other)?;
+    write_atomic(file, |output| output.write_all(&data))
+}
+
+/// 各次写入使用独立的临时文件，完整写盘后改名
+fn write_atomic(file: &Path, write: impl FnOnce(&mut fs::File) -> io::Result<()>) -> io::Result<()> {
+    let temporary = file.with_file_name(format!(".shotpoet-{:016x}.part", rand::random::<u64>()));
+    let mut output = fs::File::create_new(&temporary)?;
+    let written = write(&mut output).and_then(|()| output.sync_all());
+    drop(output);
+    let result = written.and_then(|()| fs::rename(&temporary, file));
+    if result.is_err() {
+        let _ = fs::remove_file(temporary);
+    }
+    result
 }
 
 /// 找以产物标识命名的产物文件：先找产物目录，再依次找各根目录下各项目的同类目录（共用根目录的其他设备写入的、项目改名前写在原目录的、换根目录前写在原根目录的）；
-/// `roots` 的第一项为产物目录所在的根目录，返回的第二项表示文件在其后的根目录里
+/// `roots` 的第一项为当前资源库，返回的第二项表示文件在其后的根目录里
 fn existing_output(directory: &Path, roots: &[PathBuf], name: &str) -> (Option<PathBuf>, bool) {
     if let Some(file) = output_in(directory, name) {
         return (Some(file), false);
@@ -699,7 +708,7 @@ fn output_under(root: &Path, directory: &Path, name: &str) -> Option<PathBuf> {
 
         let folder = project.path().join(kind);
 
-        if clean(&folder) == clean(directory) {
+        if clean(&folder) == clean(directory) || !fs::symlink_metadata(&folder).is_ok_and(|meta| meta.is_dir()) {
             continue;
         }
 
@@ -775,23 +784,20 @@ fn read_record(file: &Path) -> OutputRecord {
     fs::read(record_path(directory, &name)).ok().and_then(|encoded| serde_json::from_slice(&encoded).ok()).unwrap_or_default()
 }
 
-/// 把之前用过的根目录里的产物文件连同记录文件复制到产物目录，产物先复制到临时文件再改名；失败时删掉临时文件与记录文件，错误不带本机路径
+/// 把之前用过的根目录里的产物文件连同记录文件复制到产物目录，错误不带本机路径
 fn import_output(source: &Path, directory: &Path, name: &str) -> Result<PathBuf, FileError> {
     fs::create_dir_all(directory).map_err(|error| FileError::new("mkdir", directory, &error))?;
 
     let extension = source.extension().map(|extension| format!(".{}", extension.to_string_lossy())).unwrap_or_default();
     let file = directory.join(format!("{name}{extension}"));
-    let temporary = directory.join(format!("{name}{extension}.part"));
     let record = record_path(directory, name);
 
-    let copied = write_record(&record, &read_record(source))
-        .and_then(|()| fs::copy(source, &temporary).map(|_| ()))
-        .and_then(|()| fs::rename(&temporary, &file));
+    let copied = write_record(&record, &read_record(source)).and_then(|()| {
+        let mut input = fs::File::open(source)?;
+        write_atomic(&file, |output| io::copy(&mut input, output).map(|_| ()))
+    });
 
     if let Err(error) = copied {
-        let _ = fs::remove_file(&temporary);
-        let _ = fs::remove_file(&record);
-
         return Err(FileError::new("copy", &file, &error));
     }
 
@@ -804,7 +810,7 @@ fn prepare_directory(directory: &Path) -> Result<(), FileError> {
 
     let probe = directory.join(format!(".shotpoet-{:016x}.part", rand::random::<u64>()));
 
-    fs::File::create(&probe).map_err(|error| FileError::new("open", &probe, &error))?;
+    fs::File::create_new(&probe).map_err(|error| FileError::new("open", &probe, &error))?;
     fs::remove_file(&probe).map_err(|error| FileError::new("remove", &probe, &error))?;
 
     Ok(())

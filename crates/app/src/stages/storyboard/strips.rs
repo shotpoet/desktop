@@ -287,7 +287,7 @@ impl StoryboardStage {
                 VideoState::Video(media) | VideoState::Candidate(media) if !generating => Some(media.clone()),
                 _ => None,
             };
-            let view = media.as_ref().and_then(|media| board.and_then(|board| media_view(board, media)));
+            let view = media.as_ref().and_then(|media| board.and_then(|board| media_view(board, media, &store.assets.paths)));
             let poster = view.as_ref().and_then(|view| view.poster.clone());
             let image = poster.as_deref().and_then(|path| images.get(path)).and_then(|thumb| match thumb {
                 Thumb::Ready(image) => Some(ImageSource::Image(image)),

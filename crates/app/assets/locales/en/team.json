@@ -1,0 +1,7 @@
+{
+  "workspace": "Workspace",
+  "personal": "Personal",
+  "switching": "Switching workspaces",
+  "switchFailed": "Couldn’t switch workspaces. Try again.",
+  "busy": "Wait for active tasks and file operations to finish before switching workspaces."
+}
