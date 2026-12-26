@@ -4,20 +4,22 @@
 //! 之后启动的实例把命令行参数发给第一个实例并退出。第一个实例收到后把参数里的 `shotpoet://` 链接交给界面并请求激活窗口。
 //! 套接字与锁按数据目录区分，`--user-data-dir` 不同的实例互不干扰。进程退出时锁由系统释放，不会留下过期的占用。
 //!
-//! 协议：客户端发一行 JSON `{"v":1,"args":[…]}`，服务端处理后回一行 `ok`。
+//! 协议：客户端发一行 JSON `{"v":1,"args":[…]}`，服务端处理后回一行 `ok`
 
 use std::{
     fs::{File, OpenOptions, TryLockError},
     io::{BufRead as _, BufReader, Read as _, Write as _},
     path::{Path, PathBuf},
-    sync::{Arc, mpsc},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
     time::{Duration, Instant},
 };
 
-use interprocess::local_socket::{
-    GenericFilePath, GenericNamespaced, ListenerOptions, Name, Stream, ToFsName as _, ToNsName as _, prelude::*,
-};
+use interprocess::local_socket::{GenericNamespaced, ListenerOptions, Name, Stream, ToNsName as _, prelude::*};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use shotpoet_core::auth;
@@ -38,16 +40,26 @@ pub enum Startup {
     Forwarded,
 }
 
-/// 第一个实例持有的资源：锁文件与监听用的套接字文件
+/// 第一个实例在释放文件锁前关闭监听
 pub struct Guard {
     _lock: File,
-    socket: Option<PathBuf>,
+    listener: Option<ListenerThread>,
+}
+
+struct ListenerThread {
+    name: Name<'static>,
+    stopping: Arc<AtomicBool>,
+    handle: thread::JoinHandle<()>,
 }
 
 impl Drop for Guard {
     fn drop(&mut self) {
-        if let Some(path) = &self.socket {
-            let _ = std::fs::remove_file(path);
+        let Some(listener) = self.listener.take() else { return };
+
+        listener.stopping.store(true, Ordering::Release);
+        // 用本地连接唤醒阻塞在 `accept` 的线程
+        if let Ok(_wake) = Stream::connect(listener.name) {
+            let _ = listener.handle.join();
         }
     }
 }
@@ -63,15 +75,11 @@ fn acquire_with_key(key: &str, arguments: &[String], on_message: impl Fn(Message
 
     let Ok(lock) = OpenOptions::new().create(true).truncate(false).write(true).open(&lock_path) else {
         // 锁文件不可用时不做单实例限制
-        return Startup::Primary(Guard { _lock: tempfile_fallback(), socket: None });
+        return Startup::Primary(Guard { _lock: tempfile_fallback(), listener: None });
     };
 
     match lock.try_lock() {
-        Ok(()) => match listen(&id, Arc::new(on_message)) {
-            Ok(socket) => Startup::Primary(Guard { _lock: lock, socket }),
-            // 监听失败时仍作为实例运行，只是收不到转交
-            Err(_) => Startup::Primary(Guard { _lock: lock, socket: None }),
-        },
+        Ok(()) => Startup::Primary(Guard { _lock: lock, listener: listen(&id, Arc::new(on_message)).ok() }),
         Err(TryLockError::WouldBlock) => {
             // 第一个实例可能刚拿到锁、还没开始监听，等一会儿再放弃
             let deadline = Instant::now() + Duration::from_secs(3);
@@ -84,7 +92,7 @@ fn acquire_with_key(key: &str, arguments: &[String], on_message: impl Fn(Message
                 thread::sleep(Duration::from_millis(100));
             }
         }
-        Err(TryLockError::Error(_)) => Startup::Primary(Guard { _lock: lock, socket: None }),
+        Err(TryLockError::Error(_)) => Startup::Primary(Guard { _lock: lock, listener: None }),
     }
 }
 
@@ -103,32 +111,27 @@ fn identity(key: &str) -> String {
     digest.iter().take(8).map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// 套接字名：支持命名空间的平台（Windows、Linux）用命名空间名，否则用临时目录下的文件；返回套接字文件路径（有的话）
-fn endpoint(id: &str) -> std::io::Result<(Name<'static>, Option<PathBuf>)> {
-    let name = format!("shotpoet-{id}.sock");
-
-    if GenericNamespaced::is_supported() {
-        Ok((name.to_ns_name::<GenericNamespaced>()?, None))
-    } else {
-        let path = std::env::temp_dir().join(name);
-
-        Ok((path.clone().to_fs_name::<GenericFilePath>()?, Some(path)))
-    }
+fn endpoint(id: &str) -> std::io::Result<Name<'static>> {
+    format!("shotpoet-{id}.sock").to_ns_name::<GenericNamespaced>()
 }
 
-fn listen(id: &str, on_message: Arc<dyn Fn(Message) + Send + Sync>) -> std::io::Result<Option<PathBuf>> {
-    let (name, socket) = endpoint(id)?;
-    // 已经持有锁，说明旧的套接字文件是过期的
-    let listener = ListenerOptions::new().name(name).try_overwrite(true).create_sync()?;
-
-    thread::Builder::new().name("shotpoet-instance".into()).spawn(move || {
-        for connection in listener.incoming().flatten() {
+fn listen(id: &str, on_message: Arc<dyn Fn(Message) + Send + Sync>) -> std::io::Result<ListenerThread> {
+    let name = endpoint(id)?;
+    let listener = ListenerOptions::new().name(name.clone()).try_overwrite(true).create_sync()?;
+    let stopping = Arc::new(AtomicBool::new(false));
+    let stop = stopping.clone();
+    let handle = thread::Builder::new().name("shotpoet-instance".into()).spawn(move || {
+        for connection in listener.incoming() {
+            if stop.load(Ordering::Acquire) {
+                break;
+            }
+            let Ok(connection) = connection else { continue };
             let on_message = on_message.clone();
             let _ = thread::Builder::new().name("shotpoet-instance-client".into()).spawn(move || serve(connection, on_message.as_ref()));
         }
     })?;
 
-    Ok(socket)
+    Ok(ListenerThread { name, stopping, handle })
 }
 
 fn serve(connection: Stream, on_message: &dyn Fn(Message)) {
@@ -168,8 +171,7 @@ fn parse(line: &str) -> Vec<Message> {
 }
 
 fn forward(id: &str, arguments: &[String]) -> std::io::Result<()> {
-    let (name, _) = endpoint(id)?;
-    let mut stream = Stream::connect(name)?;
+    let mut stream = Stream::connect(endpoint(id)?)?;
     let request = json!({ "v": 1, "args": arguments });
 
     stream.write_all(format!("{request}\n").as_bytes())?;
