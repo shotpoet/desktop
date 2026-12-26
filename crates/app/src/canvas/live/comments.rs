@@ -5,21 +5,26 @@ use shotpoet_core::api::canvas_live::{Comment, Discussion, Spot};
 
 use super::*;
 use crate::i18n::t_with;
-use crate::ui::toast;
+use crate::ui::{popup::BoundsCell, toast};
+
+mod list;
 
 #[derive(Default)]
 pub(super) struct Comments {
     pub(super) active: bool,
     pub(super) thread: Option<Thread>,
+    pub(super) listing: Option<bool>,
+    target: BoundsCell,
     items: Vec<Comment>,
     revision: u64,
+    shown: u64,
     saving: bool,
 }
 
 pub(super) struct Thread {
     spot: Spot,
     parent: Option<String>,
-    editing: Option<String>,
+    editing: Option<(String, Entity<TextareaState>)>,
     input: Entity<TextareaState>,
     scroll: ScrollHandle,
 }
@@ -30,6 +35,7 @@ impl Canvas {
             return;
         }
         self.panel = None;
+        self.room.comments.listing = None;
         self.room.comments.active = !self.room.comments.active;
         self.room.comments.thread = None;
         if self.room.comments.active {
@@ -49,20 +55,28 @@ impl Canvas {
             let result = shotpoet_core::spawn(async move { connection.comments().await }).await;
             let _ = this.update(cx, |this, cx| {
                 let state = &mut this.room.comments;
-                if state.revision != revision || this.read_only {
+                if state.shown >= revision || this.read_only {
                     return;
                 }
                 let Ok(Ok(items)) = result else {
-                    if state.active || state.thread.is_some() {
+                    if state.revision == revision && (state.active || state.thread.is_some() || state.listing.is_some()) {
                         toast::error(cx, t("canvas.comments.failed"));
                     }
                     return;
                 };
-                if let Some(thread) = &state.thread
+                state.shown = revision;
+                if let Some(thread) = &mut state.thread
                     && let Some(key) = &thread.parent
                 {
-                    if items.iter().any(|item| item.key == *key) {
-                        thread.scroll.scroll_to_bottom();
+                    if let Some(item) = items.iter().find(|item| item.key == *key) {
+                        if state.items.iter().find(|entry| entry.key == *key).is_none_or(|old| old.replies.len() != item.replies.len()) {
+                            thread.scroll.scroll_to_bottom();
+                        }
+                        if let Some((edit, _)) = &thread.editing
+                            && !std::iter::once(item).chain(&item.replies).any(|entry| entry.key == *edit && entry.mine && entry.deletable)
+                        {
+                            thread.editing = None;
+                        }
                     } else {
                         state.thread = None;
                     }
@@ -99,34 +113,57 @@ impl Canvas {
         Some(self.screen(x + spot.x * w, y + spot.y * h))
     }
 
-    fn open_thread(&mut self, spot: Spot, parent: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        if self.room.comments.saving {
-            return;
-        }
-        let placeholder = t(if parent.is_some() { "canvas.comments.reply" } else { "canvas.comments.placeholder" });
-        let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 5).submit_on_enter(true).placeholder(placeholder));
-        input.update(cx, |editor, cx| editor.focus(window, cx));
-        cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
-            InputEvent::PressEnter { shift: false, .. } => this.submit_comment(window, cx),
+    fn locate_comment(&self, spot: &Spot) -> Option<XY> {
+        self.comment_position(spot).or_else(|| {
+            let frame = self.node(&spot.node)?["frame"].as_str()?;
+            let rect = self.frame_boxes.get(frame)?;
+            Some(self.screen(rect.x + rect.w / 2., rect.y + rect.h / 2.))
+        })
+    }
+
+    fn comment_input(label: &str, text: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Entity<TextareaState> {
+        let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 5).submit_on_enter(true).placeholder(t(label)));
+        input.update(cx, |editor, cx| {
+            if let Some(text) = text {
+                editor.set_value(text, window, cx);
+            }
+            editor.focus(window, cx);
+        });
+        cx.subscribe_in(&input, window, |this, input, event: &InputEvent, window, cx| match event {
+            InputEvent::PressEnter { shift: false, .. } => this.submit_comment(input, window, cx),
             InputEvent::Change => cx.notify(),
             _ => {}
         })
         .detach();
+        input
+    }
+
+    fn open_thread(&mut self, spot: Spot, parent: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.room.comments.saving || self.read_only {
+            return;
+        }
+        self.room.comments.listing = None;
+        let label = if parent.is_some() { "canvas.comments.reply" } else { "canvas.comments.placeholder" };
+        let input = Self::comment_input(label, None, window, cx);
         let scroll = ScrollHandle::new();
         scroll.scroll_to_bottom();
         self.room.comments.thread = Some(Thread { spot, parent, editing: None, input, scroll });
         cx.notify();
     }
 
-    fn submit_comment(&mut self, window: &Window, cx: &mut Context<Self>) {
+    fn submit_comment(&mut self, input: &Entity<TextareaState>, window: &Window, cx: &mut Context<Self>) {
         let Some(thread) = &self.room.comments.thread else { return };
-        let editor = thread.input.read(cx);
+        let editor = input.read(cx);
         let text = editor.value().trim().to_owned();
         if text.is_empty() || text.chars().count() > 2000 || editor.is_composing() {
             return;
         }
-        let change = if let Some(key) = &thread.editing {
+        let change = if let Some((key, edit)) = &thread.editing
+            && input == edit
+        {
             Discussion::Edit(key.clone(), text)
+        } else if input != &thread.input {
+            return;
         } else if let Some(key) = &thread.parent {
             Discussion::Reply(key.clone(), text)
         } else {
@@ -146,7 +183,8 @@ impl Canvas {
             Discussion::Delete(key) => state.thread.as_ref().and_then(|it| it.parent.as_ref()) == Some(key),
             _ => false,
         };
-        let clear = matches!(change, Discussion::Edit(..) | Discussion::Reply(..));
+        let edit = matches!(change, Discussion::Edit(..));
+        let reply = matches!(change, Discussion::Reply(..));
         state.saving = true;
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
@@ -154,12 +192,17 @@ impl Canvas {
             let _ = this.update_in(cx, |this, window, cx| {
                 let state = &mut this.room.comments;
                 state.saving = false;
+                if this.read_only {
+                    return;
+                }
                 if let Ok(Ok(())) = result {
                     if close {
                         state.thread = None;
                         this.focus.focus(window, cx);
-                    } else if clear && let Some(thread) = &mut state.thread {
+                    } else if edit && let Some(thread) = &mut state.thread {
                         thread.editing = None;
+                        thread.input.update(cx, |editor, cx| editor.focus(window, cx));
+                    } else if reply && let Some(thread) = &mut state.thread {
                         thread.input.update(cx, |editor, cx| {
                             editor.set_value(String::new(), window, cx);
                             editor.focus(window, cx);
@@ -175,7 +218,14 @@ impl Canvas {
         .detach();
     }
 
-    pub(super) fn comment_layer(&self, mut layer: Div, _: &mut Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn comment_layer(&mut self, mut layer: Div, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        if self.room.comments.thread.as_ref().is_some_and(|thread| {
+            let key = &thread.spot.node;
+            !key.is_empty() && self.node(key).is_none_or(|_| thread.parent.is_none() && !self.boxes.contains_key(key))
+        }) {
+            self.room.comments.thread = None;
+            self.focus.focus(window, cx);
+        }
         let state = &self.room.comments;
         let p = cx.theme();
         if state.active {
@@ -183,6 +233,7 @@ impl Canvas {
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
+                    this.stop_following(cx);
                     this.open_thread(this.spot_at(event.position), None, window, cx);
                 }),
             ));
@@ -223,8 +274,10 @@ impl Canvas {
                         MouseButton::Left,
                         cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
+                            this.stop_following(cx);
                             if active {
                                 this.room.comments.thread = None;
+                                this.focus.focus(window, cx);
                                 cx.notify();
                             } else {
                                 this.open_thread(spot.clone(), Some(key.clone()), window, cx);
@@ -233,11 +286,15 @@ impl Canvas {
                     ),
             );
         }
-        if let Some(thread) = &state.thread
-            && let Some((x, y)) = self.comment_position(&thread.spot)
-        {
+        if let Some(resolved) = state.listing {
+            layer = layer.child(self.comment_list(resolved, cx));
+        }
+        if let Some(thread) = &state.thread {
+            let at = self.locate_comment(&thread.spot);
             let root = thread.parent.as_ref().and_then(|key| state.items.iter().find(|item| item.key == *key));
-            if root.is_none() {
+            if root.is_none()
+                && let Some((x, y)) = at
+            {
                 layer = layer.child(
                     div()
                         .absolute()
@@ -254,13 +311,22 @@ impl Canvas {
                         .child(icon("plus", 16, p.inverse)),
                 );
             }
-            let right = (self.size.0 - self.inspector_width() - 332.).max(12.);
-            let left = if x + 40. > right { x - 328. } else { x + 40. };
-            let height = if root.is_some() { 390. } else { 156. };
-            let top = if y + height > self.size.1 { y - height } else { y };
+            let width = (self.size.0 - 24.).clamp(120., 320.);
+            let right = (self.size.0 - self.inspector_width() - width - 12.).max(12.);
+            let height = if root.is_some() { 410. } else { 164. };
+            let center = ((right + 12.) / 2., (self.size.1 - height) / 2.);
+            let (left, top) = match at {
+                Some((x, y)) if x + 40. <= right => (x + 40., y - 32.),
+                Some((x, y)) if x - width >= 20. => (x - width - 8., y - 32.),
+                Some((_, y)) => (center.0, if y + 8. + height <= self.size.1 - 12. { y + 8. } else { y - 40. - height }),
+                None => center,
+            };
             layer = layer.child(
                 self.comment_panel(thread, root, cx)
                     .absolute()
+                    .w(px(width))
+                    .max_h(px((self.size.1 - 24.).max(100.)))
+                    .overflow_y_scroll()
                     .left(px(left.clamp(12., right)))
                     .top(px(top.clamp(12., (self.size.1 - height - 12.).max(12.)))),
             );
@@ -272,7 +338,6 @@ impl Canvas {
         let p = cx.theme();
         let mut panel = div()
             .id("comment-panel")
-            .w(px(320.))
             .v_flex()
             .rounded(px(16.))
             .shadow(p.popover())
@@ -298,126 +363,140 @@ impl Canvas {
             let key = item.key.clone();
             let done = item.resolved;
             let (name, label) = if done { ("retry", "canvas.comments.reopen") } else { ("check", "canvas.comments.resolve") };
-            panel = panel
-                .child(
-                    div()
-                        .h_flex()
-                        .items_center()
-                        .gap(px(4.))
-                        .h(px(44.))
-                        .pl(px(16.))
-                        .pr(px(8.))
-                        .border_b_1()
-                        .border_color(p.border)
-                        .child(div().flex_1().t_body_strong().child(t("canvas.comments.title")))
-                        .child(action("comment-resolve", name, label, p).on_click(cx.listener(move |this, _, window, cx| {
-                            this.change_comment(Discussion::Resolve(key.clone(), !done), window, cx);
-                        })))
-                        .child(action("comment-close", "close", "common.close", p).on_click(cx.listener(|this, _, window, cx| {
-                            this.dismiss_live(cx);
-                            this.focus.focus(window, cx);
-                        }))),
-                )
-                .child(
-                    div().id("comment-list").max_h(px(220.)).overflow_y_scroll().track_scroll(&thread.scroll).child(
-                        div()
-                            .p(px(14.))
-                            .v_flex()
-                            .gap(px(12.))
-                            .children(std::iter::once(item).chain(&item.replies).map(|entry| self.comment_message(entry, p, cx))),
-                    ),
-                );
-        }
-        let saving = self.room.comments.saving;
-        let text = thread.input.read(cx).value();
-        let length = text.trim().chars().count();
-        let ready = (1..=2000).contains(&length) && !saving;
-        let mut compose = div().p(px(12.)).when(root.is_some(), |el| el.border_t_1().border_color(p.border));
-        if thread.editing.is_some() {
-            compose = compose.child(
-                div().h_flex().items_center().mb(px(6.)).child(div().flex_1().t_caption().child(t("canvas.comments.edit"))).child(
-                    action("comment-cancel-edit", "close", "common.cancel", p).on_click(cx.listener(|this, _, window, cx| {
-                        if let Some(thread) = &mut this.room.comments.thread {
-                            thread.editing = None;
-                            thread.input.update(cx, |editor, cx| editor.set_value(String::new(), window, cx));
-                            cx.notify();
-                        }
-                    })),
-                ),
-            );
-        }
-        panel.child(
-            compose.child(
-                div()
-                    .h_flex()
-                    .items_end()
-                    .p(px(6.))
-                    .rounded(px(12.))
-                    .bg(p.surface_hover)
-                    .child(div().flex_1().min_w_0().child(Textarea::new(&thread.input).appearance(false).bordered(false).disabled(saving)))
-                    .when(length > 2000, |el| el.child(div().t_caption().text_color(p.warning).child(format!("{length}/2000"))))
+            panel =
+                panel
                     .child(
                         div()
-                            .id("comment-send")
-                            .size(px(28.))
-                            .flex_none()
-                            .flex()
+                            .h_flex()
                             .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .bg(p.primary)
-                            .child(icon("arrow-up", 16, p.surface))
-                            .tooltip(tooltip::text(t("canvas.comments.send")))
-                            .when(!ready, |el| el.opacity(0.3))
-                            .when(ready, |el| {
-                                el.cursor_pointer().on_click(cx.listener(|this, _, window, cx| this.submit_comment(window, cx)))
-                            }),
-                    ),
-            ),
+                            .gap(px(4.))
+                            .h(px(44.))
+                            .pl(px(16.))
+                            .pr(px(8.))
+                            .border_b_1()
+                            .border_color(p.border)
+                            .child(div().flex_1().min_w_0().truncate().t_body_strong().child(t("canvas.comments.title")))
+                            .when(!item.spot.node.is_empty() && !self.boxes.contains_key(&item.spot.node), |el| {
+                                el.child(div().t_caption().text_color(p.tertiary).truncate().child(t("canvas.comments.hidden")))
+                            })
+                            .child(action("comment-resolve", name, label, p).on_click(cx.listener(move |this, _, window, cx| {
+                                this.change_comment(Discussion::Resolve(key.clone(), !done), window, cx);
+                            })))
+                            .child(action("comment-close", "close", "common.close", p).on_click(cx.listener(|this, _, window, cx| {
+                                this.dismiss_live(cx);
+                                this.focus.focus(window, cx);
+                            }))),
+                    )
+                    .child(
+                        div().id("comment-list").max_h(px(240.)).overflow_y_scroll().track_scroll(&thread.scroll).child(
+                            div().p(px(14.)).v_flex().gap(px(12.)).children(
+                                std::iter::once(item).chain(&item.replies).map(|entry| self.comment_message(entry, thread, p, cx)),
+                            ),
+                        ),
+                    );
+        }
+        panel.child(
+            div().flex_none().p(px(12.)).when(root.is_some(), |el| el.border_t_1().border_color(p.border)).child(self.comment_composer(
+                &thread.input,
+                false,
+                cx,
+            )),
         )
     }
 
-    fn comment_message(&self, item: &Comment, p: Palette, cx: &mut Context<Self>) -> Div {
-        let time = chrono::DateTime::from_timestamp_millis(item.created_at)
-            .map(|date| date.with_timezone(&chrono::Local).format("%m/%d %H:%M").to_string())
-            .unwrap_or_default();
+    fn comment_composer(&self, input: &Entity<TextareaState>, edit: bool, cx: &Context<Self>) -> Div {
+        let p = cx.theme();
+        let saving = self.room.comments.saving;
+        let length = input.read(cx).value().trim().chars().count();
+        let ready = (1..=2000).contains(&length) && !saving;
+        let input = input.clone();
+        div()
+            .h_flex()
+            .items_end()
+            .p(px(6.))
+            .rounded(px(12.))
+            .bg(p.surface_hover)
+            .child(div().flex_1().min_w_0().child(Textarea::new(&input).appearance(false).bordered(false).disabled(saving)))
+            .when(length > 2000, |el| el.child(div().t_caption().text_color(p.warning).child(format!("{length}/2000"))))
+            .child(
+                div()
+                    .id(if edit { "comment-edit-send" } else { "comment-send" })
+                    .size(px(28.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(p.primary)
+                    .child(icon("arrow-up", 16, p.surface))
+                    .tooltip(tooltip::text(t("canvas.comments.send")))
+                    .when(!ready, |el| el.opacity(0.3))
+                    .when(ready, |el| {
+                        el.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| this.submit_comment(&input, window, cx)))
+                    }),
+            )
+    }
+
+    fn comment_message(&self, item: &Comment, thread: &Thread, p: Palette, cx: &Context<Self>) -> Div {
         let name = author(item);
+        let editing = thread.editing.as_ref().filter(|(key, _)| key == &item.key);
         let mut heading = div()
             .h_flex()
             .items_center()
             .gap(px(6.))
             .h(px(28.))
             .child(div().flex_1().min_w_0().t_body_strong().truncate().child(name.clone()))
-            .child(div().t_caption().text_color(p.tertiary).child(time));
-        if item.mine && !self.room.comments.saving {
-            let edit = item.key.clone();
-            let remove = item.key.clone();
-            let text = item.text.clone();
-            heading =
-                heading
-                    .child(action(SharedString::from(format!("comment-edit-{edit}")), "edit", "canvas.comments.edit", p).on_click(
-                        cx.listener(move |this, _, window, cx| {
-                            if let Some(thread) = &mut this.room.comments.thread {
-                                thread.editing = Some(edit.clone());
-                                thread.input.update(cx, |editor, cx| {
-                                    editor.set_value(text.clone(), window, cx);
-                                    editor.focus(window, cx);
-                                });
-                                cx.notify();
-                            }
-                        }),
-                    ))
-                    .child(action(SharedString::from(format!("comment-delete-{remove}")), "delete", "canvas.comments.delete", p).on_click(
+            .child(div().t_caption().text_color(p.tertiary).child(comment_time(item)));
+        if item.deletable && !self.room.comments.saving {
+            if editing.is_some() {
+                heading = heading.child(action("comment-cancel-edit", "close", "common.cancel", p).on_click(cx.listener(
+                    |this, _, window, cx| {
+                        if let Some(thread) = &mut this.room.comments.thread {
+                            thread.editing = None;
+                            thread.input.update(cx, |editor, cx| editor.focus(window, cx));
+                            cx.notify();
+                        }
+                    },
+                )));
+            } else {
+                if item.mine && thread.editing.is_none() {
+                    let edit = item.key.clone();
+                    let text = item.text.clone();
+                    heading = heading.child(
+                        action(SharedString::from(format!("comment-edit-{edit}")), "edit", "canvas.comments.edit", p).on_click(
+                            cx.listener(move |this, _, window, cx| {
+                                if let Some(thread) = &mut this.room.comments.thread {
+                                    let input = Self::comment_input("canvas.comments.edit", Some(text.clone()), window, cx);
+                                    thread.editing = Some((edit.clone(), input));
+                                    cx.notify();
+                                }
+                            }),
+                        ),
+                    );
+                }
+                let remove = item.key.clone();
+                heading = heading.child(
+                    action(SharedString::from(format!("comment-delete-{remove}")), "delete", "canvas.comments.delete", p).on_click(
                         cx.listener(move |this, _, window, cx| this.change_comment(Discussion::Delete(remove.clone()), window, cx)),
-                    ));
+                    ),
+                );
+            }
         }
+        let body =
+            if let Some((_, input)) = editing { self.comment_composer(input, true, cx) } else { div().t_body().child(item.text.clone()) };
         div()
             .h_flex()
             .items_start()
             .gap(px(8.))
             .child(initial(&name, user_color(&item.author, p), p))
-            .child(div().v_flex().flex_1().min_w_0().child(heading).child(div().t_body().child(item.text.clone())))
+            .child(div().v_flex().flex_1().min_w_0().child(heading).child(body))
     }
+}
+
+fn comment_time(item: &Comment) -> String {
+    chrono::DateTime::from_timestamp_millis(item.created_at)
+        .map(|date| date.with_timezone(&chrono::Local).format("%m/%d %H:%M").to_string())
+        .unwrap_or_default()
 }
 
 fn author(comment: &Comment) -> String {

@@ -1,6 +1,11 @@
 //! 分享链接的权限、复制与撤销
 
-use shotpoet_core::api::canvas_live::{Access, Link, Share};
+use crate::i18n::t_with;
+use crate::store::SessionExpired;
+use shotpoet_core::api::{
+    Error,
+    canvas_live::{Access, Link, Share},
+};
 
 use super::*;
 use crate::ui::{
@@ -23,10 +28,10 @@ pub(super) struct Sharing {
 impl Canvas {
     fn request_link(&mut self, action: Link, cx: &mut Context<Self>) {
         let Some(room) = self.room.connection.clone() else { return };
-        let panel = &mut self.room.sharing;
-        if self.read_only || panel.busy {
+        if !self.owner() || self.room.sharing.busy {
             return;
         }
+        let panel = &mut self.room.sharing;
         panel.busy = true;
         panel.failed = false;
         if matches!(action, Link::Read) {
@@ -37,6 +42,9 @@ impl Canvas {
         cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move { room.link(action).await }).await;
             let _ = this.update(cx, |this, cx| {
+                if !this.owner() {
+                    return;
+                }
                 let panel = &mut this.room.sharing;
                 panel.busy = false;
                 match result {
@@ -47,6 +55,7 @@ impl Canvas {
                             toast::show(cx, t("share.revoked"), true);
                         }
                     }
+                    Ok(Err(Error::Unauthorized)) => this.store.update(cx, |_, cx| cx.emit(SessionExpired)),
                     _ if matches!(action, Link::Read) => panel.failed = true,
                     _ => toast::error(cx, t("share.failed")),
                 }
@@ -93,6 +102,19 @@ impl Canvas {
             .text_color(p.primary)
             .shadow(p.popover())
             .child(div().t_body_strong().child(t("canvas.share.title")));
+        let store = self.store.read(cx);
+        if let Some(team) = &store.account.workspace {
+            let mut url = store.client.site().clone();
+            url.set_path(&format!("/canvas/{}", self.slug));
+            url.query_pairs_mut().clear().append_pair("team", &team.key);
+            body = body
+                .child(div().t_caption().text_color(p.tertiary).child(t_with("canvasLink.teamShared", &[("team", team.name.clone())])))
+                .child(button::outline("canvas-copy-team", t("canvasLink.copyTeam")).icon("copy").fill().on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(url.to_string()));
+                    toast::show(cx, t("menu.linkCopied"), true);
+                }))
+                .child(div().border_t_1().border_color(p.border).pt(px(12.)).t_body_strong().child(t("canvasLink.guestLink")));
+        }
         if panel.failed {
             return body
                 .child(
@@ -131,7 +153,7 @@ impl Canvas {
             "canvas.share.viewHint"
         })));
         if let Some(share) = &panel.link {
-            let mut url = self.store.read(cx).client.site().clone();
+            let mut url = store.client.site().clone();
             url.set_path(&format!("/c/{}", share.token));
             let link = url.to_string();
             body = body

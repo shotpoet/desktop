@@ -1,0 +1,13 @@
+{
+  "copyTeam": "Copy team link",
+  "guestLink": "Guest link",
+  "switchTeam": "Switch to the {team} workspace to open this canvas?",
+  "teamDenied": "Only members of this team can open this canvas",
+  "teamShared": "Shared by everyone in {team}",
+  "switchTo": "Switch to this team",
+  "workspaceHint": "Switch to this team to create with its credits and open its library.",
+  "open": "Open canvas link",
+  "placeholder": "Paste a team or guest link",
+  "invalid": "Enter a canvas link from this site",
+  "go": "Open"
+}

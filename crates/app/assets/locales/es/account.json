@@ -232,6 +232,17 @@
     "editLimits": "Editar los límites de créditos de {name}"
   },
   "folder": {
+    "scopeError": "La carpeta pertenece a otro espacio de trabajo. Elige otra biblioteca.",
+    "limited": "Límite de descargas alcanzado. La sincronización se reanudará automáticamente.",
+    "scanning": "Comprobando el historial de generaciones",
+    "history": "Generaciones anteriores",
+    "included": "La sincronización incluye las generaciones anteriores.",
+    "historyHint": "Descarga los originales que faltan de todos los proyectos de Agent y lienzos de este espacio. Puede requerir mucho espacio en disco.",
+    "backfill": "Sincronizar historial",
+    "saveFile": "Guardar original en biblioteca de disco",
+    "savingFile": "Guardando el original",
+    "queued": "Original añadido a la cola",
+    "disconnected": "Biblioteca de disco desconectada",
     "exportFailed": "No se pudo escribir en la biblioteca. El vídeo se guardó en {path}.",
     "title": "Biblioteca en disco",
     "location": "Ubicación",

@@ -48,7 +48,7 @@ impl Assistant {
 
 impl Canvas {
     fn init_assistant(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.assistant.input.is_some() || self.board.is_empty() || self.read_only {
+        if self.assistant.input.is_some() || self.board.is_empty() || !self.owner() {
             return;
         }
         let input =
@@ -65,7 +65,7 @@ impl Canvas {
             loop {
                 cx.background_executor().timer(delay).await;
                 let Ok(active) = this.update(cx, |this, cx| {
-                    if !this.chat_open || this.read_only {
+                    if !this.chat_open || !this.owner() {
                         return false;
                     }
                     if !this.assistant.current.is_empty() {
@@ -101,7 +101,7 @@ impl Canvas {
     }
 
     fn read_conversations(&mut self, cx: &mut Context<Self>) {
-        if self.read_only || self.assistant.saving {
+        if !self.owner() || self.assistant.saving {
             return;
         }
         let client = self.store.read(cx).client.clone();
@@ -133,8 +133,11 @@ impl Canvas {
     }
 
     fn poll_assistant(&mut self, older: bool, cx: &mut Context<Self>) {
+        if !self.owner() {
+            return;
+        }
         let state = &mut self.assistant;
-        if state.current.is_empty() || state.saving || state.loading || state.older || self.read_only {
+        if state.current.is_empty() || state.saving || state.loading || state.older {
             return;
         }
         let session = state.current.clone();
@@ -336,9 +339,12 @@ enum ChatReply {
 
 impl Canvas {
     fn assistant_action(&mut self, action: ChatAction, window: &Window, cx: &mut Context<Self>) {
+        if !self.owner() {
+            return;
+        }
         let path = self.endpoint("sessions");
         let chat = &mut self.assistant;
-        if chat.saving || self.read_only || (chat.current.is_empty() && chat.loading) {
+        if chat.saving || (chat.current.is_empty() && chat.loading) {
             return;
         }
         let session = chat.current.clone();

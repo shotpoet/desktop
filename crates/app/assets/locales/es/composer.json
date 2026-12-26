@@ -98,6 +98,14 @@
     "maxAudios": {
       "one": "Añade hasta {count} audio de referencia",
       "other": "Añade hasta {count} audios de referencia"
+    },
+    "audioTooShort": {
+      "one": "Cada audio de referencia debe durar al menos {count} segundo",
+      "other": "Cada audio de referencia debe durar al menos {count} segundos"
+    },
+    "audioTooLong": {
+      "one": "El audio de referencia puede durar como máximo {count} segundo en total",
+      "other": "El audio de referencia puede durar como máximo {count} segundos en total"
     }
   },
   "files": {
@@ -160,5 +168,7 @@
   "slot": {
     "next": "Siguiente hueco",
     "reset": "Restablecer"
-  }
+  },
+  "memberCapShort": "Límite mensual alcanzado",
+  "promptCount": "{length} / {max} caracteres"
 }

@@ -378,7 +378,8 @@ impl AppStore {
         }
     }
 
-    pub(super) fn refresh_library(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn refresh_library(&mut self, cx: &mut Context<Self>) {
+        self.library_revision += 1;
         self.assets.checked.clear();
         self.check_local_files(cx);
     }

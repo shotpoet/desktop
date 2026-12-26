@@ -15,7 +15,7 @@ use crate::theme::{ThemeExt, Typography};
 use crate::ui::icon;
 
 /// 画面转成 GPUI 的 BGRA 图片，在后台线程里完成
-fn render_image(frame: &Frame) -> Arc<RenderImage> {
+pub(crate) fn render_image(frame: &Frame) -> Arc<RenderImage> {
     let mut data = frame.rgba().to_vec();
 
     for pixel in data.as_chunks_mut::<4>().0 {
@@ -48,6 +48,7 @@ pub struct ShotPlayer {
     measure: Measure,
     bar: Measure,
     ticking: bool,
+    preview: Option<(f64, bool)>,
 }
 
 impl ShotPlayer {
@@ -73,6 +74,7 @@ impl ShotPlayer {
             measure: Measure::default(),
             bar: Measure::default(),
             ticking: false,
+            preview: None,
         };
 
         // 没有封面的视频（上传的文件）显示第一帧
@@ -144,10 +146,15 @@ impl ShotPlayer {
                         player.set_volume(this.volume);
                         player.set_muted(this.muted);
                         this.duration = player.duration();
-                        player.play();
-                        this.player = Some(Arc::new(player));
-                        this.playing = true;
-                        this.start_ticking(cx);
+                        if let Some((time, play)) = this.preview.take() {
+                            this.player = Some(Arc::new(player));
+                            this.preview_at(time, play, cx);
+                        } else {
+                            player.play();
+                            this.player = Some(Arc::new(player));
+                            this.playing = true;
+                            this.start_ticking(cx);
+                        }
                     }
                     Err(_) => this.failed = true,
                 }
@@ -156,6 +163,38 @@ impl ShotPlayer {
             });
         })
         .detach();
+    }
+
+    pub(crate) fn transport(&self) -> (f64, f64, bool) {
+        (self.seeking.unwrap_or(self.position), self.duration, self.playing)
+    }
+
+    /// 预览指定时刻，暂停时等待对应的画面解码完成
+    pub(crate) fn preview_at(&mut self, time: f64, play: bool, cx: &mut Context<Self>) {
+        self.position = time;
+        let Some(player) = &self.player else {
+            self.preview = Some((time, play));
+            self.open(cx);
+            return;
+        };
+        let mut frames = player.frames();
+        if !play {
+            player.pause();
+        }
+        player.seek(time);
+        self.playing = play;
+        if play {
+            player.play();
+        } else {
+            cx.spawn(async move |this, cx| {
+                if frames.changed().await.is_ok() {
+                    let _ = this.update(cx, |this, cx| this.start_ticking(cx));
+                }
+            })
+            .detach();
+        }
+        self.start_ticking(cx);
+        cx.notify();
     }
 
     /// 播放期间按帧率轮询播放器的位置与画面

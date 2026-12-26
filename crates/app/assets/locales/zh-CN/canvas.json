@@ -1,4 +1,18 @@
 {
+  "extract": {
+    "title": "截取",
+    "clip": "截取片段",
+    "audio": "分离音频",
+    "play": "播放选中的片段",
+    "pause": "暂停",
+    "hint": "至多选 {count} 段，每段 {min} 至 {max} 秒，各存为一个视频并加入画布",
+    "tooShort": "这段视频不足 {min} 秒",
+    "save": {
+      "other": "保存 {count} 个片段"
+    },
+    "clipName": "{name} {start}–{end}",
+    "audioName": "{name} 音频"
+  },
   "projects": {
     "title": "画布",
     "new": "新建项目",
@@ -853,7 +867,19 @@
     "turnaroundPrompt": "{side}视图：参考图中的主体，用作角色设定图。全身完整入镜，自然站立，平视，浅灰色纯色背景，光线均匀。长相、发型、体型、服装与配饰都与参考图一致，只画一个主体。",
     "lightPrompt": "为参考图重新布光。主光方向：主体的{side}，水平 {yaw}°，高度 {pitch}°；亮度：{brightness}；色温：约 {temperature}K 的{tone}；光质：{quality}。阴影、高光与反射都与新的主光一致。构图、机位、人物的长相与动作、服装、物体和背景保持不变。"
   },
+  "room": {
+    "people": "在线成员",
+    "follow": "跟随视角",
+    "following": "正在跟随 {name}",
+    "stop": "停止跟随"
+  },
   "comments": {
+    "list": "评论列表",
+    "unresolved": "未解决",
+    "resolved": "已解决",
+    "noOpen": "暂无未解决的评论",
+    "noResolved": "暂无已解决的评论",
+    "hidden": "节点已隐藏",
     "title": "评论",
     "add": "添加评论",
     "open": "打开 {name} 的评论",
@@ -878,5 +904,130 @@
     "revoke": "撤销链接",
     "signIn": "登录后可编辑",
     "ownerOnly": "只有画布的所有者可以添加文件或生成结果"
+  },
+  "director": {
+    "target": "目标点",
+    "conflict": "场景已被其他成员修改或删除",
+    "fork": "另存为新节点",
+    "label": "3D 导演台",
+    "new": "新建 3D 导演台",
+    "open": "打开导演台",
+    "createFailed": "无法新建 3D 导演台",
+    "saveFailed": "无法保存 3D 导演台",
+    "itemsMax": {
+      "other": "一个导演台最多 {count} 个对象"
+    },
+    "figure": "人物",
+    "camera": "机位",
+    "kinds": {
+      "box": "方块",
+      "cylinder": "圆柱",
+      "sphere": "球体",
+      "cone": "圆锥"
+    },
+    "add": "添加",
+    "objects": "对象",
+    "cameras": "机位",
+    "addCamera": "添加机位",
+    "free": "自由视角",
+    "handle": "把手",
+    "handles": {
+      "translate": "移动",
+      "rotate": "旋转",
+      "scale": "缩放"
+    },
+    "play": "播放运镜",
+    "stop": "停止",
+    "secondsValue": {
+      "other": "{count} 秒"
+    },
+    "name": "名称",
+    "color": "颜色",
+    "colors": {
+      "red": "红色",
+      "blue": "蓝色",
+      "yellow": "黄色",
+      "green": "绿色",
+      "purple": "紫色",
+      "orange": "橙色",
+      "cyan": "青色",
+      "pink": "粉色",
+      "gray": "灰色"
+    },
+    "colorJoin": "、",
+    "character": "对应的角色图片",
+    "chooseImage": "从画布选择图片",
+    "changeImage": "更换图片",
+    "noImages": "画布上还没有图片",
+    "position": "位置",
+    "rotation": "旋转",
+    "height": "身高",
+    "size": "大小",
+    "pose": "姿态",
+    "poses": {
+      "stand": "站立",
+      "walk": "行走",
+      "run": "奔跑",
+      "sit": "坐",
+      "kneel": "单膝跪",
+      "crouch": "蹲",
+      "lie": "平躺",
+      "wave": "挥手",
+      "point": "指向前方",
+      "fight": "格斗"
+    },
+    "joint": "关节",
+    "joints": {
+      "head": "头",
+      "spine": "胸",
+      "hips": "髋",
+      "shoulderL": "左肩",
+      "elbowL": "左肘",
+      "shoulderR": "右肩",
+      "elbowR": "右肘",
+      "hipL": "左胯",
+      "kneeL": "左膝",
+      "hipR": "右胯",
+      "kneeR": "右膝"
+    },
+    "axes": {
+      "bend": "前后弯曲",
+      "twist": "扭转",
+      "tilt": "左右倾斜"
+    },
+    "lens": "焦距",
+    "keys": "关键帧",
+    "keyName": "关键帧 {number}",
+    "addKey": "以当前画面添加关键帧",
+    "removeKey": "删除关键帧",
+    "move": "运镜",
+    "moves": {
+      "push": "推近",
+      "pull": "拉远",
+      "left": "左移",
+      "right": "右移",
+      "rise": "升高",
+      "fall": "降低",
+      "orbitLeft": "向左环绕",
+      "orbitRight": "向右环绕"
+    },
+    "render": "渲染",
+    "renderTitle": "渲染「{name}」",
+    "renderCount": {
+      "other": "渲染 {count} 项"
+    },
+    "rendering": "正在渲染……",
+    "renderFailed": "渲染失败",
+    "outputs": {
+      "color": "彩色素模图",
+      "depth": "深度图",
+      "skeleton": "骨架图",
+      "video": "运镜视频"
+    },
+    "videoNeedsKeys": "添加第二个关键帧后可以渲染视频",
+    "drafts": "用结果新建草稿",
+    "imagePrompt": "{image} 是用 3D 素模搭建的构图示意。按它的机位、透视、构图，以及人物的站位、朝向与姿势生成画面。素模和体块换成真实的人物、物体与环境，不保留它们的颜色与材质。",
+    "videoPrompt": "{video} 是用 3D 素模预演的镜头。按它的运镜轨迹、速度、构图，以及人物的站位、朝向与起始姿势生成视频。素模和体块换成真实的人物、物体与环境，不保留它们的颜色与材质。",
+    "characterPrompt": "{color}素模对应 {image} 中的角色，长相、发型与服装都与图中一致。"
   }
 }

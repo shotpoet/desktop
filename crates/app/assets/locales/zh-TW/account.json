@@ -229,6 +229,17 @@
     "editLimits": "修改 {name} 的點數上限"
   },
   "folder": {
+    "scopeError": "此目錄屬於其他工作區，請選擇獨立的資源庫。",
+    "limited": "下載頻率已達上限，稍後自動繼續。",
+    "scanning": "正在核對生成記錄",
+    "history": "歷史生成結果",
+    "included": "同步範圍包含選擇資源庫前的生成結果。",
+    "historyHint": "下載目前工作區所有 Agent 與畫布專案缺少的歷史原檔，可能佔用較多空間。",
+    "backfill": "補存歷史",
+    "saveFile": "儲存原檔到磁碟資源庫",
+    "savingFile": "正在儲存原檔",
+    "queued": "原檔已加入同步佇列",
+    "disconnected": "磁碟資源庫未連線",
     "exportFailed": "無法寫入資源庫，成片已保留在 {path}。",
     "title": "磁碟資源庫",
     "location": "儲存位置",

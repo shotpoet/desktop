@@ -69,6 +69,24 @@ class H(BaseHTTPRequestHandler):
     def authed(self):
         if f'sp_session={TOKEN}' in (self.headers.get('Cookie') or ''): return True
         self.js(401, {'message': 'unauthorized'}); return False
+    def media(self, path):
+        import os
+        f = os.path.join(HERE, 'mock_files', os.path.basename(path))
+        media = STATE.get('media', {})
+        if path in media or os.path.exists(f):
+            d = media[path] if path in media else open(f, 'rb').read()
+            total = len(d); rng = self.headers.get('Range'); code = 200; extra = None
+            if rng and rng.startswith('bytes='):
+                a, _, b = rng[6:].partition('-'); start = int(a) if a else 0; end = int(b) if b else total - 1; end = min(end, total - 1)
+                d = d[start:end + 1]; code = 206; extra = f'bytes {start}-{end}/{total}'
+            ctype = 'video/mp4' if f.endswith('.mp4') else 'application/octet-stream'
+            self.send_response(code); self.send_header('Content-Type',ctype); self.send_header('Accept-Ranges','bytes'); self.send_header('Content-Length',str(len(d)))
+            if extra: self.send_header('Content-Range', extra)
+            self.end_headers()
+            try: self.wfile.write(d)
+            except Exception: pass
+            sys.stderr.write('MOCK FILE ' + path + '\n'); return
+        sys.stderr.write('MOCK FILE-MISSING ' + path + '\n'); return self.js(404, {})
     def do_GET(self):
         u = urlparse(self.path); q = parse_qs(u.query)
         self._req = ('GET', u.path, q)
@@ -76,25 +94,10 @@ class H(BaseHTTPRequestHandler):
             auth['challenge'] = q['challenge'][0]
             sys.stderr.write(f"MOCK AUTHORIZE state={q['state'][0]}\n")
             self.send_response(200); self.send_header('Content-Type','text/html'); self.end_headers(); self.wfile.write(b'ok'); return
-        if u.path not in PUBLIC_GET and not self.authed(): return
+        if u.path not in PUBLIC_GET and not u.path.startswith('/api/canvas/shared/') and not self.authed(): return
         plugin = plugin_reply('GET', u.path, q, None, self.headers)
         if plugin is not None: return self.js(plugin[0], plugin[1])
-        if u.path.startswith('/api/files/'):
-            import os
-            f = os.path.join(HERE, 'mock_files', os.path.basename(u.path))
-            if os.path.exists(f):
-                d = open(f,'rb').read(); total = len(d); rng = self.headers.get('Range'); code = 200; extra = None
-                if rng and rng.startswith('bytes='):
-                    a, _, b = rng[6:].partition('-'); start = int(a) if a else 0; end = int(b) if b else total - 1; end = min(end, total - 1)
-                    d = d[start:end + 1]; code = 206; extra = f'bytes {start}-{end}/{total}'
-                ctype = 'video/mp4' if f.endswith('.mp4') else 'application/octet-stream'
-                self.send_response(code); self.send_header('Content-Type',ctype); self.send_header('Accept-Ranges','bytes'); self.send_header('Content-Length',str(len(d)))
-                if extra: self.send_header('Content-Range', extra)
-                self.end_headers()
-                try: self.wfile.write(d)
-                except Exception: pass
-                sys.stderr.write('MOCK FILE ' + u.path + '\n'); return
-            sys.stderr.write('MOCK FILE-MISSING ' + u.path + '\n'); return self.js(404, {})
+        if u.path.startswith('/api/files/'): return self.media(u.path)
         if u.path == '/api/session': return self.js(200, {'id':7,'email':'test@example.com','name':'测试用户','credits':120,'role':'user','newsletter':False,'connections':{},'creator':False,'features':['agent','mcp'],'permissions':{},'grants':[]})
         if u.path == '/api/agent/projects': return self.js(200, [{'key':'p1','name':'夜景短片','ratio':'16:9','resolution':'1080p','assets':4,'updatedAt':''},{'key':'p2','name':'未命名项目'}])
         if u.path == '/api/agent/projects/p1/version': return self.js(200, {'version':5,'credits':120})

@@ -1,11 +1,12 @@
 //! 独立画布的原生编辑器。每次打开创建一个视图、一个协作房间和一条有序写入队列
 mod angle;
 mod cut;
+mod director;
 mod photo;
 mod repaint;
 
 use crate::i18n::{t, t_with, translate_server};
-use crate::store::{AppStore, OpenLibrary, SessionExpired};
+use crate::store::{AppStore, OpenCanvas, OpenLibrary, SessionExpired};
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::{self, button, icon, toast};
 use crate::workspace::chrome;
@@ -30,15 +31,29 @@ mod assistant;
 mod edit;
 mod inspector;
 mod layout;
+mod library;
 mod live;
+mod manage;
+mod media;
 mod panels;
 mod pieces;
 mod surface;
 mod sync;
+mod title;
+mod toolbar;
 use layout::{HEAD, Rect, XY, array, key, media, num, output, preview, prompt, snap};
 use sync::{Command, Direction};
 
-pub struct CloseCanvas;
+actions!(canvas_edit, [ContinueFrom]);
+
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new("tab", ContinueFrom, Some("CanvasSelected"))]);
+}
+
+pub struct SignInForCanvas;
+impl EventEmitter<SignInForCanvas> for Canvas {}
+
+pub struct CloseCanvas(pub Option<String>);
 impl EventEmitter<CloseCanvas> for Canvas {}
 
 #[derive(Clone, Copy, PartialEq)]
@@ -47,10 +62,13 @@ enum Panel {
     Selection,
     Nodes,
     Groups,
+    Frame,
     Library,
+    Replace,
     Help,
     Remove,
     Templates,
+    Dock,
     Mode,
 }
 
@@ -64,9 +82,14 @@ enum Drag {
 pub struct Canvas {
     store: Entity<AppStore>,
     slug: String,
+    requested_asset: Option<String>,
+    guest: bool,
+    sign_in: bool,
+    denied: bool,
     client_key: String,
     board: String,
     name: String,
+    title: title::Title,
     nodes: Vec<Value>,
     groups: Vec<Value>,
     frames: Vec<Value>,
@@ -97,6 +120,8 @@ pub struct Canvas {
     space: bool,
     drag: Option<Drag>,
     panel: Option<Panel>,
+    tools: toolbar::Toolbar,
+    manage: manage::Manage,
     anchor: Option<XY>,
     sources: Vec<String>,
     minimap: bool,
@@ -113,10 +138,15 @@ pub struct Canvas {
     cut: cut::Cut,
     inspector: inspector::Inspector,
     room: live::Room,
+    copy: library::CopyState,
+    director: Option<director::Studio>,
+    director_job: Option<director::output::Job>,
+    director_thumbs: std::cell::RefCell<HashMap<String, (Value, std::sync::Arc<RenderImage>)>>,
 }
 
 impl Canvas {
-    pub fn new(store: Entity<AppStore>, slug: String, selected: Vec<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(store: Entity<AppStore>, target: &OpenCanvas, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let guest = store.read(cx).client.is_canvas_guest();
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         cx.observe(&store, |this, _, cx| {
@@ -138,16 +168,21 @@ impl Canvas {
         let viewport = window.viewport_size();
         let mut this = Self {
             store,
-            slug,
-            selected,
+            slug: target.slug.clone(),
+            requested_asset: target.asset.clone(),
+            guest,
+            sign_in: false,
+            denied: false,
+            selected: target.selected.clone(),
             client_key: new_key(),
             board: String::new(),
             name: String::new(),
+            title: Default::default(),
             nodes: vec![],
             groups: vec![],
             frames: vec![],
             at: 0,
-            read_only: false,
+            read_only: guest,
             busy: false,
             loading: false,
             failed: false,
@@ -172,6 +207,8 @@ impl Canvas {
             space: false,
             drag: None,
             panel: None,
+            tools: toolbar::Toolbar::load(),
+            manage: Default::default(),
             anchor: None,
             sources: vec![],
             minimap: false,
@@ -188,10 +225,24 @@ impl Canvas {
             cut: Default::default(),
             inspector: Default::default(),
             room: Default::default(),
+            copy: Default::default(),
+            director: None,
+            director_job: None,
+            director_thumbs: Default::default(),
         };
-        this.fetch_refinement(cx);
+        if this.owner() {
+            this.fetch_refinement(cx);
+        }
         this.load(true, cx);
         this
+    }
+
+    fn owner(&self) -> bool {
+        !self.guest && !self.read_only
+    }
+
+    fn client(&self, cx: &App) -> std::sync::Arc<shotpoet_core::api::Client> {
+        self.store.read(cx).client.clone()
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
@@ -209,6 +260,7 @@ impl Canvas {
         } else if self.unsaved_edits() {
             self.closing = false;
             let target = cx.entity().downgrade();
+            let agent = self.title.open_agent.take();
             ui::dialog::confirm(
                 cx,
                 ui::dialog::Confirm {
@@ -217,12 +269,12 @@ impl Canvas {
                     ok: t("canvas.composer.discard").into(),
                     danger: true,
                     on_ok: Rc::new(move |_, cx| {
-                        let _ = target.update(cx, |_, cx| cx.emit(CloseCanvas));
+                        let _ = target.update(cx, |_, cx| cx.emit(CloseCanvas(agent.clone())));
                     }),
                 },
             );
         } else {
-            cx.emit(CloseCanvas);
+            cx.emit(CloseCanvas(self.title.open_agent.take()));
         }
     }
 
@@ -252,8 +304,11 @@ impl Canvas {
     }
 
     fn relayout(&mut self) {
-        let visible = layout::visible(&self.nodes, &self.groups, &self.frames);
-        self.boxes = layout::arrange(&visible, self.auto);
+        if self.manage.solo.as_deref().is_some_and(|id| id != "ungrouped" && !self.groups.iter().any(|g| key(g) == id)) {
+            self.manage.solo = None;
+        }
+        let visible = layout::visible(&self.nodes, &self.groups, &self.frames, self.manage.solo.as_deref(), self.manage.hide_ungrouped);
+        self.boxes = layout::arrange(&self.nodes, &visible, self.auto);
         self.frame_boxes.clear();
         for f in &self.frames {
             let mut r = Rect { x: num(&f["x"]), y: num(&f["y"]), w: num(&f["w"]), h: num(&f["h"]) };
@@ -330,9 +385,12 @@ impl Canvas {
             .border_b_1()
             .border_color(p.border)
             .child(chrome::traffic_lights())
-            .child(tool("board-close", "chevron-left", "common.back", false, p).on_click(cx.listener(|this, _, _, cx| this.close(cx))))
+            .child(tool("board-close", "chevron-left", "common.back", false, p).on_click(cx.listener(|this, _, _, cx| {
+                this.title.open_agent = None;
+                this.close(cx);
+            })))
             .child(icon("nav-canvas", 18, p.secondary))
-            .child(div().max_w(px(210.)).t_body_strong().truncate().child(self.name.clone()))
+            .child(self.board_title(p, cx))
             .children(scope.map(|name| {
                 div()
                     .max_w(px(120.))
@@ -346,7 +404,17 @@ impl Canvas {
                     .child(name)
             }))
             .child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag));
-        if ready {
+        if ready && self.guest {
+            let access = if self.read_only { "canvas.share.view" } else { "canvas.share.edit" };
+            header = header.child(div().t_caption().text_color(p.secondary).child(t(access))).when(self.sign_in, |d| {
+                d.child(
+                    button::primary("canvas-guest-sign-in", t("canvas.share.signIn"))
+                        .small()
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(SignInForCanvas))),
+                )
+            });
+        }
+        if ready && !self.read_only {
             let status = if warning { p.warning } else { p.secondary };
             let mode = if self.auto { "canvas.header.auto" } else { "canvas.header.free" };
             header = header
@@ -362,37 +430,38 @@ impl Canvas {
                     button::outline("board-mode", t(mode))
                         .small()
                         .icon(if self.auto { "layout-auto" } else { "layout-free" })
-                        .disabled(self.read_only)
                         .on_click(cx.listener(|this, _, window, cx| this.open_panel(Panel::Mode, window, cx))),
                 )
-                .when(!self.read_only, |d| {
+                .when(self.owner(), |d| {
                     d.child(
                         tool("board-cut", "agent-editing", "canvas.cut.title", self.cut.open(), p)
                             .on_click(cx.listener(|this, _, window, cx| this.toggle_cut(false, window, cx))),
                     )
+                    .child(self.run_control(cx))
+                    .child(div().h(px(20.)).w(px(1.)).mx(px(4.)).bg(p.border))
+                    .child(
+                        div()
+                            .id("board-library")
+                            .h_flex()
+                            .h(px(32.))
+                            .px(px(8.))
+                            .gap(px(6.))
+                            .items_center()
+                            .cursor_pointer()
+                            .rounded(px(10.))
+                            .hover(|d| d.bg(p.alpha1))
+                            .text_color(status)
+                            .t_caption()
+                            .child(icon(if store.sync.pending > 0 || store.sync.scanning { "sync" } else { "download" }, 16, status))
+                            .when(self.size.0 > 1060., |d| d.child(t("nav.folder")))
+                            .when(store.sync.pending > 0, |d| d.child(store.sync.pending.to_string()))
+                            .when(warning, |d| d.child(div().size(px(6.)).rounded_full().bg(p.warning)))
+                            .tooltip(ui::tooltip::text(sync))
+                            .on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |_, cx| cx.emit(OpenLibrary)))),
+                    )
                 })
-                .child(self.run_control(cx))
-                .child(div().h(px(20.)).w(px(1.)).mx(px(4.)).bg(p.border))
-                .child(
-                    div()
-                        .id("board-library")
-                        .h_flex()
-                        .h(px(32.))
-                        .px(px(8.))
-                        .gap(px(6.))
-                        .items_center()
-                        .cursor_pointer()
-                        .rounded(px(10.))
-                        .hover(|d| d.bg(p.alpha1))
-                        .text_color(status)
-                        .t_caption()
-                        .child(icon(if self.busy || self.fetching { "sync" } else { "download" }, 16, status))
-                        .when(self.size.0 > 1060., |d| d.child(t("nav.folder")))
-                        .tooltip(ui::tooltip::text(sync))
-                        .on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |_, cx| cx.emit(OpenLibrary)))),
-                )
                 .child(self.live_toolbar(window, cx))
-                .when(!self.read_only, |d| {
+                .when(self.owner(), |d| {
                     d.child(tool("board-agent", "nav-agent", "nav.agent", self.chat_open, p).on_click(cx.listener(|this, _, _, cx| {
                         this.chat_open = !this.chat_open;
                         cx.notify();
@@ -402,55 +471,11 @@ impl Canvas {
         header.child(chrome::window_controls()).into_any_element()
     }
 
-    fn toolbar(&self, p: Palette, cx: &Context<Self>) -> AnyElement {
-        let mut bar = div()
-            .id("board-tools")
-            .absolute()
-            .left(px(16.))
-            .top(px(((self.size.1 - 340.) / 2.).max(12.)))
-            .p(px(5.))
-            .rounded(px(16.))
-            .v_flex()
-            .gap(px(3.))
-            .occlude()
-            .bg(p.surface)
-            .shadow(p.popover())
-            .child(tool("board-select", "cursor", "canvas.header.select", !self.hand, p).on_click(cx.listener(|this, _, _, cx| {
-                this.hand = false;
-                cx.notify();
-            })))
-            .child(tool("board-hand", "hand", "canvas.header.hand", self.hand, p).on_click(cx.listener(|this, _, _, cx| {
-                this.hand = true;
-                cx.notify();
-            })));
-        for (panel, id, glyph, label) in [
-            (Panel::Add, "board-add", "plus", "canvas.menu.newNode"),
-            (Panel::Library, "board-files", "nav-library", "nav.library"),
-            (Panel::Templates, "board-templates", "cube", "canvas.templates.title"),
-            (Panel::Nodes, "board-nodes", "layers", "canvas.header.list"),
-            (Panel::Groups, "board-groups", "group", "canvas.header.groups"),
-        ] {
-            if self.read_only && panel != Panel::Nodes {
-                continue;
-            }
-            bar = bar.child(
-                tool(id, glyph, label, self.panel == Some(panel), p)
-                    .on_click(cx.listener(move |this, _, window, cx| this.open_panel(panel, window, cx))),
-            );
-        }
-        bar.child(tool("board-tidy", "tidy", "canvas.header.tidy", false, p).on_click(cx.listener(|this, _, _, cx| this.tidy("all", cx))))
-            .child(
-                tool("board-help", "keyboard", "canvas.shortcuts.title", false, p)
-                    .on_click(cx.listener(|this, _, window, cx| this.open_panel(Panel::Help, window, cx))),
-            )
-            .into_any_element()
-    }
-
     fn controls(&self, p: Palette, cx: &Context<Self>) -> AnyElement {
         let mut hud = div()
             .id("board-view")
             .absolute()
-            .bottom(px(16.))
+            .bottom(px(if self.tools.pinned("bottom") { 68. } else { 16. }))
             .right(px(self.inspector_width() + 16.))
             .h_flex()
             .items_center()
@@ -460,7 +485,7 @@ impl Canvas {
             .shadow(p.tile())
             .occlude();
         if !self.selected.is_empty() && !self.read_only {
-            let count = self.clips().len();
+            let count = if self.owner() { self.clips().len() } else { 0 };
             hud = hud
                 .when(count > 0, |d| {
                     d.child(
@@ -478,10 +503,12 @@ impl Canvas {
                     tool("board-continue", "plus", "canvas.menu.continue", false, p)
                         .on_click(cx.listener(|this, _, _, cx| this.add_menu(this.selected.clone(), None, cx))),
                 )
-                .child(
-                    tool("board-more", "more", "canvas.tools.title", false, p)
-                        .on_click(cx.listener(|this, _, window, cx| this.open_panel(Panel::Selection, window, cx))),
-                )
+                .child(tool("board-more", "more", "canvas.tools.title", false, p).on_click(cx.listener(
+                    |this, event: &ClickEvent, window, cx| {
+                        this.open_panel(Panel::Selection, window, cx);
+                        this.anchor = this.panel.map(|_| this.local(event.position()));
+                    },
+                )))
                 .child(div().mx(px(4.)).w(px(1.)).h(px(16.)).bg(p.border));
         }
         hud.child(tool("board-map", "map", "canvas.minimap.title", self.minimap, p).on_click(cx.listener(|this, _, _, cx| {
@@ -530,7 +557,7 @@ impl Canvas {
                 .h(px((r.h * scale).max(2.)))
         };
         let left = self.size.0 - self.inspector_width() - 206.;
-        let top = self.size.1 - 196.;
+        let top = self.size.1 - if self.tools.pinned("bottom") { 248. } else { 196. };
         div()
             .id("board-minimap")
             .absolute()
@@ -572,7 +599,20 @@ impl Render for Canvas {
         if bounds.width > px(0.) {
             self.size = (bounds.width.into(), bounds.height.into());
         }
-        let mut area = div().relative().flex_1().min_w_0().h_full().overflow_hidden();
+        if self.director.is_some() {
+            return self.director_view(window, cx);
+        }
+        self.sync_follow(window);
+        let mut area = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_hidden()
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.stop_following(cx)))
+            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| this.move_tools(e, cx)))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.release_tools(cx)))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.release_tools(cx)));
         if self.board.is_empty() || (self.failed && self.nodes.is_empty()) {
             area = area
                 .flex()
@@ -580,7 +620,13 @@ impl Render for Canvas {
                 .justify_center()
                 .gap(px(16.))
                 .t_body()
-                .child(t(if self.failed { "canvas.board.loadFailed" } else { "canvas.addTo.loading" }))
+                .child(t(if self.denied && self.guest {
+                    "share.page.gone"
+                } else if self.failed {
+                    "canvas.board.loadFailed"
+                } else {
+                    "canvas.addTo.loading"
+                }))
                 .when(self.failed, |d| {
                     d.child(button::outline("board-retry", t("common.retry")).on_click(cx.listener(|this, _, _, cx| this.load(true, cx))))
                 });
@@ -626,7 +672,7 @@ impl Render for Canvas {
             }
         }
         let mut content = div().h_flex().flex_1().min_h_0();
-        if self.chat_open && !self.read_only && !self.studio.active() && !self.cut.full() {
+        if self.chat_open && self.owner() && !self.studio.active() && !self.cut.full() {
             content = content.child(self.assistant_panel(window, cx));
         }
         let canvas = div()
@@ -638,11 +684,24 @@ impl Render for Canvas {
             .v_flex()
             .bg(p.background)
             .text_color(p.primary)
-            .track_focus(&self.focus);
+            .track_focus(&self.focus)
+            .when(
+                self.focus.is_focused(window)
+                    && !self.selected.is_empty()
+                    && !self.read_only
+                    && !self.planning()
+                    && !self.studio.active()
+                    && !self.cut.full()
+                    && self.viewer.is_none()
+                    && self.panel.is_none()
+                    && self.drag.is_none(),
+                |el| el.key_context("CanvasSelected").on_action(cx.listener(|this, _: &ContinueFrom, _, cx| this.continue_from(cx))),
+            );
 
         #[cfg(target_os = "macos")]
         let canvas = canvas.when(
             self.focus.is_focused(window)
+                && !self.planning()
                 && !self.inspector_focused(window, cx)
                 && self.viewer.is_none()
                 && !self.studio.active()
@@ -651,21 +710,19 @@ impl Render for Canvas {
             |canvas| {
                 use gpui_kit::base::input;
 
-                canvas
-                    .on_action(cx.listener(|this, _: &input::SelectAll, _, cx| this.select(this.boxes.keys().cloned().collect(), cx)))
-                    .when(!self.read_only, |canvas| {
-                        canvas
-                            .when(!self.selected.is_empty(), |el| {
-                                el.on_action(cx.listener(|this, _: &input::Copy, _, cx| this.copy_selection(cx)))
-                            })
-                            .on_action(cx.listener(|this, _: &input::Paste, _, cx| this.paste(cx)))
-                            .when(!self.busy && !self.undo.is_empty(), |el| {
-                                el.on_action(cx.listener(|this, _: &input::Undo, _, cx| this.history(true, cx)))
-                            })
-                            .when(!self.busy && !self.redo.is_empty(), |el| {
-                                el.on_action(cx.listener(|this, _: &input::Redo, _, cx| this.history(false, cx)))
-                            })
-                    })
+                canvas.on_action(cx.listener(|this, _: &input::SelectAll, _, cx| this.select_all(cx))).when(!self.read_only, |canvas| {
+                    canvas
+                        .when(!self.selected.is_empty(), |el| {
+                            el.on_action(cx.listener(|this, _: &input::Copy, _, cx| this.copy_selection(cx)))
+                        })
+                        .on_action(cx.listener(|this, _: &input::Paste, _, cx| this.paste(cx)))
+                        .when(!self.busy && !self.undo.is_empty(), |el| {
+                            el.on_action(cx.listener(|this, _: &input::Undo, _, cx| this.history(true, cx)))
+                        })
+                        .when(!self.busy && !self.redo.is_empty(), |el| {
+                            el.on_action(cx.listener(|this, _: &input::Redo, _, cx| this.history(false, cx)))
+                        })
+                })
             },
         );
 
@@ -680,6 +737,11 @@ impl Render for Canvas {
                 }
                 if event.keystroke.key == "escape" {
                     if this.viewer.take().is_some() {
+                        cx.notify();
+                        return;
+                    }
+                    if this.manage.rename.take().is_some() {
+                        this.focus.focus(window, cx);
                         cx.notify();
                         return;
                     }
@@ -702,5 +764,8 @@ impl Render for Canvas {
             .when(!self.cut.full() && !self.studio.active(), |d| d.child(self.topbar(window, cx)).child(content.child(area)))
             .when(!self.studio.active(), |d| d.children(self.cut_view(window, cx)).children(self.resize_cut(cx)))
             .children(self.photo_view(window, cx))
+            .children(self.run_dialog(window, cx))
+            .children(self.director_progress(cx))
+            .into_any_element()
     }
 }

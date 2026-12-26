@@ -232,6 +232,17 @@
     "editLimits": "Edit credit limits of {name}"
   },
   "folder": {
+    "scopeError": "This folder belongs to another workspace. Select a separate library.",
+    "limited": "Download limit reached. Sync will resume automatically.",
+    "scanning": "Checking generation history",
+    "history": "Earlier generations",
+    "included": "Sync includes earlier generations.",
+    "historyHint": "Download missing originals from all Agent and canvas projects in this workspace. This may use substantial disk space.",
+    "backfill": "Sync history",
+    "saveFile": "Save original to disk library",
+    "savingFile": "Saving original",
+    "queued": "Original queued for sync",
+    "disconnected": "Disk library disconnected",
     "exportFailed": "Could not write to the library. The export is at {path}.",
     "title": "Disk library",
     "location": "Save location",

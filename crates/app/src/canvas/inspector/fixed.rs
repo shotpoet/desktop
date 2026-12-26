@@ -18,7 +18,12 @@ fn bounded(value: &Value, default: i64, min: &Value, max: &Value) -> Value {
 }
 
 impl Canvas {
-    pub(super) fn fetch_fixed_models(&mut self, kind: &str, cx: &mut Context<Self>) {
+    pub(in crate::canvas) fn operation_available(&self, op: &str, video: bool) -> bool {
+        let models = if video { &self.inspector.video } else { &self.inspector.audio };
+        models.as_ref().is_some_and(|items| items.iter().any(|m| m["operation"] == op))
+    }
+
+    pub(in crate::canvas) fn fetch_fixed_models(&mut self, kind: &str, cx: &mut Context<Self>) {
         let audio = kind == "audio";
         let loaded = if audio { self.inspector.audio.is_some() } else { self.inspector.video.is_some() };
         if self.inspector.fetching || loaded {
@@ -53,7 +58,7 @@ impl Canvas {
         .detach();
     }
 
-    pub(super) fn normalize_draft(&self, value: &mut Value, cx: &App) {
+    pub(in crate::canvas) fn normalize_draft(&self, value: &mut Value, cx: &App) {
         let inputs = value["inputs"].clone();
         let draft = &mut value["draft"];
         if draft["audio"].is_object() {
@@ -108,10 +113,6 @@ impl Canvas {
         }
     }
 
-    pub(in crate::canvas) fn draft_price(&self, node: &Value, cx: &App) -> Option<i64> {
-        if node["kind"] == "draft" { self.price_of(node, cx) } else { self.price_of(&fields(node), cx) }
-    }
-
     pub(super) fn unit_price(&self, edit: &Edit, cx: &App) -> Option<i64> {
         self.price_of(&edit.value, cx)
     }
@@ -155,14 +156,8 @@ impl Canvas {
         let unit = self.price_of(value, cx)?;
         let draft = &value["draft"];
         let inputs = &value["inputs"];
-        let source_seconds = |input: &Value| {
-            let origin = self.node(string(&input["node"]))?;
-            [&origin["generation"]["duration"], &origin["draft"]["duration"], &super::super::layout::output(origin)["duration"]]
-                .into_iter()
-                .find_map(Value::as_f64)
-                .filter(|n| *n > 0.)
-        };
-        let media_seconds = || array(inputs).iter().find(|i| matches!(string(&i["role"]), "audio" | "video")).and_then(source_seconds);
+        let media_seconds =
+            || array(inputs).iter().find(|i| matches!(string(&i["role"]), "audio" | "video")).and_then(|input| self.source_seconds(input));
         let whole = |n: f64| ((n - 1e-6).ceil() as i64).max(1);
         if draft["audio"].is_object() {
             let model = self.inspector.audio.as_ref()?.iter().find(|m| m["id"] == draft["model"])?;
@@ -177,13 +172,7 @@ impl Canvas {
                     secs / 60.
                 }
                 _ => {
-                    let mut text = String::new();
-                    for i in array(inputs).iter().filter(|i| i["role"] == "prompt") {
-                        text.push_str(self.node(string(&i["node"]))?["text"].as_str()?);
-                    }
-                    for part in array(&draft["prompt"]) {
-                        text.push_str(string(part));
-                    }
+                    let text = self.prompt_text(value);
                     let style = string(&draft["audio"]["style"]).trim();
                     let extra = if model["countsStyle"] == true && !style.is_empty() { style.chars().count() + 2 } else { 0 };
                     (text.trim().chars().count() + extra) as f64 / 1000.
@@ -217,8 +206,12 @@ impl Canvas {
         if draft["kind"] == "video" {
             duration = draft["duration"].as_i64()?.max(1);
             if model.capabilities_of(Some(params::mode(draft, inputs))).video_seconds {
-                for input in array(inputs).iter().filter(|i| i["role"] == "video") {
-                    duration = duration.checked_add(whole(source_seconds(input)?))?;
+                let seconds = array(inputs)
+                    .iter()
+                    .filter(|i| i["role"] == "video")
+                    .try_fold(0., |sum, input| Some(sum + self.source_seconds(input)?))?;
+                if seconds > 0. {
+                    duration = duration.checked_add(whole(seconds))?;
                 }
             }
         }

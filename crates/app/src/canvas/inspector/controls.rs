@@ -1,7 +1,8 @@
 //! 生成参数、来源角色与引用
 
-use super::super::layout::media;
+use super::super::layout::{Rect, media};
 use super::*;
+use shotpoet_core::api::models::InputMode;
 
 pub(super) fn label(text: String, p: Palette) -> Div {
     div().flex_none().t_caption().text_color(p.secondary).child(text)
@@ -96,7 +97,7 @@ impl Canvas {
 
     fn choose_parameter(&mut self, id: &str, choice: Value, window: &mut Window, cx: &mut Context<Self>) {
         let Some(edit) = self.inspector.active.as_ref() else { return };
-        if self.read_only {
+        if self.read_only || self.in_run(&edit.key) || edit.save_error.is_some() {
             return;
         }
         match id {
@@ -126,7 +127,15 @@ impl Canvas {
         let mut value = edit.value.clone();
         let mut reset_text = false;
         let mut reset_extra = false;
-        if let Some(index) = id.strip_prefix("input-").and_then(|s| s.parse::<usize>().ok()) {
+        if let Some(index) = id.strip_prefix("result-").and_then(|s| s.parse::<usize>().ok()) {
+            if edit.kind != "draft" || value["inputs"][index].is_null() {
+                return;
+            }
+            value["inputs"][index]["index"] = choice;
+            if value["draft"]["videoEdit"].is_object() {
+                value["draft"]["videoEdit"]["authorized"] = json!(false);
+            }
+        } else if let Some(index) = id.strip_prefix("input-").and_then(|s| s.parse::<usize>().ok()) {
             let before = array(&value["inputs"]).to_vec();
             if edit.kind != "draft" || index >= before.len() {
                 return;
@@ -141,7 +150,22 @@ impl Canvas {
                         }
                     }
                 }
+                if matches!(choice.as_str(), Some("start" | "end" | "video")) && value["draft"]["kind"] == "image" {
+                    let prompt = value["draft"]["prompt"].clone();
+                    value["draft"] = self.default_draft("video", cx);
+                    value["draft"]["prompt"] = prompt;
+                }
                 value["inputs"][index]["role"] = choice;
+            }
+            if before[index]["role"] == "start"
+                && value["draft"]["kind"] == "video"
+                && let Some(next) = value["inputs"]
+                    .as_array_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .find(|i| i["role"] == "ref" && (i["node"] != before[index]["node"] || i["index"] != before[index]["index"]))
+            {
+                next["role"] = json!("start");
             }
             let next = array(&value["inputs"]).to_vec();
             prompt::remap(&mut value["draft"]["prompt"], &before, &next);
@@ -225,7 +249,11 @@ impl Canvas {
     pub(super) fn inputs_panel(&self, edit: &Edit, cx: &Context<Self>) -> Div {
         let p = cx.theme();
         let inputs = array(&edit.value["inputs"]);
-        let kind = string(&edit.value["draft"]["kind"]);
+        let draft = &edit.value["draft"];
+        let video = draft["kind"] == "video";
+        let fixed = draft["audio"].is_object() || draft["videoEdit"].is_object();
+        let default_video = self.default_draft("video", cx);
+        let model = self.store.read(cx).model(string(if video { &draft["model"] } else { &default_video["model"] }));
         let mut block = section().child(label(t("canvas.audio.sources"), p));
         for (i, input) in inputs.iter().enumerate() {
             let Some(source) = self.node(string(&input["node"])) else { continue };
@@ -245,30 +273,53 @@ impl Canvas {
                         i + 1
                     )
                 });
-            if edit.kind != "draft" || self.read_only {
+            if self.boxes.contains_key(string(&input["node"])) {
+                let id = string(&input["node"]).to_owned();
                 block = block.child(
                     div()
+                        .id(("source-link", i))
                         .h_flex()
-                        .gap(px(8.))
-                        .child(div().flex_1().min_w_0().truncate().t_small().child(name))
-                        .child(label(t(&format!("canvas.edges.menu.{}", string(&input["role"]))), p)),
+                        .gap(px(6.))
+                        .items_center()
+                        .cursor_pointer()
+                        .text_color(p.accent)
+                        .child(icon("zoom-focus", 14, p.accent))
+                        .child(div().flex_1().min_w_0().truncate().t_small().child(name.clone()))
+                        .on_click(cx.listener(move |this, _, window, cx| this.reveal(id.clone(), window, cx))),
                 );
+            }
+            if edit.kind != "draft" || self.read_only {
+                block =
+                    block.child(div().h_flex().gap(px(8.)).child(label(t(&format!("canvas.edges.menu.{}", string(&input["role"]))), p)));
                 continue;
             }
-            let choices: &[&str] = match media(source) {
-                "text" | "script" => &["prompt", "remove"],
-                "audio" => &["audio", "remove"],
-                "video" if kind == "video" => &["video", "start", "end", "ref", "remove"],
-                "video" => &["video", "remove"],
-                _ if kind == "video" => &["ref", "start", "end", "remove"],
-                _ => &["ref", "remove"],
-            };
+            let resolved = self.input_source(input).map(|(s, _)| s).unwrap_or(source);
+            let mut choices = vec![string(&input["role"])];
+            if !fixed && matches!(media(resolved), "image" | "video") {
+                let still = super::sources::matches_role(resolved, "ref", super::super::layout::output(resolved));
+                choices.clear();
+                if still && (!video || input["role"] != "start" || inputs.iter().any(|i| i["role"] == "ref")) {
+                    choices.push("ref");
+                }
+                if let Some(m) = model {
+                    if still {
+                        choices.push("start");
+                        if m.capabilities_by_input.contains_key(&InputMode::Frames) || m.capabilities.end_frame {
+                            choices.push("end");
+                        }
+                    }
+                    if media(resolved) == "video" && m.capabilities_of(Some(InputMode::Video)).max_videos > 0 {
+                        choices.push("video");
+                    }
+                }
+                if !choices.contains(&string(&input["role"])) {
+                    choices.push(string(&input["role"]));
+                }
+            }
+            choices.push("remove");
             let roles = choices.iter().map(|role| (t(&format!("canvas.edges.menu.{role}")), json!(role))).collect();
             let mut row = div().h_flex().items_center().gap(px(6.));
-            if kind != "audio"
-                && edit.value["draft"]["videoEdit"].is_null()
-                && let Some(part) = prompt::mention(inputs, i, &name)
-            {
+            if !fixed && let Some(part) = prompt::mention(inputs, i, &name) {
                 let editor = edit.editor.clone();
                 row = row.child(
                     div()
@@ -290,9 +341,75 @@ impl Canvas {
                         }),
                 );
             }
-            block =
-                block.child(row.child(div().min_w_0().flex_1().child(self.pick(&format!("input-{i}"), name, &input["role"], roles, cx))));
+            block = block.child(row.child(div().min_w_0().flex_1().child(self.pick(
+                &format!("input-{i}"),
+                if self.boxes.contains_key(string(&input["node"])) { t("canvas.menu.useAs") } else { name },
+                &input["role"],
+                roles,
+                cx,
+            ))));
+            if array(&source["generation"]["outputs"]).len() > 1 {
+                let choices = array(&source["generation"]["outputs"])
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, out)| {
+                        out["status"] == "succeeded"
+                            && out["deletedAt"].is_null()
+                            && !inputs
+                                .iter()
+                                .enumerate()
+                                .any(|(j, other)| j != i && other["node"] == input["node"] && other["index"] == *index as u64)
+                    })
+                    .map(|(index, _)| (t_with("canvas.results.use", &[("number", (index + 1).to_string())]), json!(index)))
+                    .collect();
+                block = block.child(self.pick(&format!("result-{i}"), t("canvas.results.title"), &input["index"], choices, cx));
+            }
+        }
+        if let Some(ratio) = self.frame_ratio(&edit.value, cx) {
+            block = block.child(
+                button::outline("match-first-frame", t("canvas.menu.matchFrame"))
+                    .small()
+                    .on_click(cx.listener(move |this, _, window, cx| this.choose_parameter("ratio", json!(ratio), window, cx))),
+            );
         }
         block
+    }
+
+    pub(in crate::canvas) fn frame_ratio(&self, value: &Value, cx: &App) -> Option<String> {
+        let draft = &value["draft"];
+        if draft["kind"] != "video" || draft["videoEdit"].is_object() {
+            return None;
+        }
+        let first = array(&value["inputs"]).iter().find(|i| i["role"] == "start")?;
+        let (source, result) = self.input_source(first)?;
+        let aspect = if let (Some(w), Some(h)) = (result["width"].as_f64(), result["height"].as_f64()) {
+            w / h
+        } else {
+            let rect = Rect::from_node(source);
+            (rect.w / rect.h) as f64
+        };
+        if aspect <= 0. || !aspect.is_finite() {
+            return None;
+        }
+        let caps = self.store.read(cx).model(string(&draft["model"]))?.capabilities_of(Some(params::mode(draft, &value["inputs"])));
+        let ratios = caps.ratios_by_resolution.get(string(&draft["resolution"])).unwrap_or(&caps.ratios);
+        let best = ratios
+            .iter()
+            .filter_map(|ratio| {
+                let (w, h) = ratio.split_once(':')?;
+                Some((ratio, (w.parse::<f64>().ok()? / h.parse::<f64>().ok()? / aspect).ln().abs()))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))?
+            .0;
+        (*best != draft["ratio"]).then(|| best.clone())
+    }
+
+    pub(in crate::canvas) fn match_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(edit) = self.inspector.active.as_ref().filter(|e| e.kind == "draft" && self.selected.contains(&e.key))
+            && let Some(ratio) = self.frame_ratio(&edit.value, cx)
+        {
+            self.panel = None;
+            self.choose_parameter("ratio", json!(ratio), window, cx);
+        }
     }
 }

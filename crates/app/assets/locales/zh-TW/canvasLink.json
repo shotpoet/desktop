@@ -1,0 +1,13 @@
+{
+  "copyTeam": "複製團隊連結",
+  "guestLink": "訪客連結",
+  "switchTeam": "切換至「{team}」工作區並開啟畫布？",
+  "teamDenied": "只有這個團隊的成員可以開啟此畫布",
+  "teamShared": "{team} 的全體成員共用",
+  "switchTo": "切換到這個團隊",
+  "workspaceHint": "切換到這個團隊後，使用團隊的點數創作，並可開啟團隊的資源庫。",
+  "open": "開啟畫布連結",
+  "placeholder": "貼上團隊連結或訪客連結",
+  "invalid": "請填寫本站的畫布連結",
+  "go": "開啟"
+}

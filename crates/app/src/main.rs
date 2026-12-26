@@ -101,6 +101,7 @@ fn main() {
 
     app.run(move |cx| {
         gpui_kit::init(cx);
+        canvas::bind_keys(cx);
         cx.set_global(theme::Theme::of(cx.window_appearance()));
         theme::sync_components(cx);
 

@@ -1,0 +1,12 @@
+{
+  "stand": {"shoulderL": [0, 0, 8], "shoulderR": [0, 0, -8], "elbowL": [-8, 0, 0], "elbowR": [-8, 0, 0]},
+  "walk": {"spine": [4, 0, 0], "shoulderL": [24, 0, 6], "elbowL": [-14, 0, 0], "shoulderR": [-26, 0, -6], "elbowR": [-24, 0, 0], "hipL": [-26, 0, 0], "kneeL": [8, 0, 0], "hipR": [18, 0, 0], "kneeR": [28, 0, 0]},
+  "run": {"spine": [16, 0, 0], "head": [-10, 0, 0], "shoulderL": [46, 0, 10], "elbowL": [-92, 0, 0], "shoulderR": [-48, 0, -10], "elbowR": [-92, 0, 0], "hipL": [-68, 0, 0], "kneeL": [78, 0, 0], "hipR": [24, 0, 0], "kneeR": [62, 0, 0]},
+  "sit": {"shoulderL": [-28, 0, 6], "elbowL": [-48, 0, 0], "shoulderR": [-28, 0, -6], "elbowR": [-48, 0, 0], "hipL": [-88, 0, 7], "kneeL": [88, 0, 0], "hipR": [-88, 0, -7], "kneeR": [88, 0, 0]},
+  "kneel": {"shoulderL": [-30, 0, 6], "elbowL": [-40, 0, 0], "shoulderR": [0, 0, -8], "elbowR": [-10, 0, 0], "hipL": [-90, 0, 4], "kneeL": [90, 0, 0], "kneeR": [92, 0, 0]},
+  "crouch": {"spine": [34, 0, 0], "head": [-26, 0, 0], "shoulderL": [-58, 0, 8], "elbowL": [-40, 0, 0], "shoulderR": [-58, 0, -8], "elbowR": [-40, 0, 0], "hipL": [-112, 0, 10], "kneeL": [128, 0, 0], "hipR": [-112, 0, -10], "kneeR": [128, 0, 0]},
+  "lie": {"hips": [-90, 0, 0], "shoulderL": [0, 0, 16], "shoulderR": [0, 0, -16], "hipL": [0, 0, 6], "hipR": [0, 0, -6]},
+  "wave": {"shoulderL": [0, 0, 8], "elbowL": [-8, 0, 0], "shoulderR": [0, 0, -138], "elbowR": [0, 0, -34]},
+  "point": {"shoulderL": [0, 0, 8], "elbowL": [-8, 0, 0], "shoulderR": [-86, 0, -4]},
+  "fight": {"spine": [10, -18, 0], "shoulderL": [-62, 0, 12], "elbowL": [-86, 0, 0], "shoulderR": [-44, 0, -14], "elbowR": [-112, 0, 0], "hipL": [-30, 0, 8], "kneeL": [30, 0, 0], "hipR": [18, 0, -10], "kneeR": [22, 0, 0]}
+}

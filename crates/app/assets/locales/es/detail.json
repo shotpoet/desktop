@@ -1,4 +1,17 @@
 {
+  "frame": {
+    "capture": "Capturar fotograma",
+    "current": "Capturar fotograma actual",
+    "first": "Capturar primer fotograma",
+    "last": "Capturar último fotograma",
+    "use": "Usar fotograma actual como referencia",
+    "saved": "Fotograma guardado en la Biblioteca",
+    "addedToCanvas": "Fotograma añadido al lienzo",
+    "view": "Ver en el lienzo",
+    "nameAt": "{name} {time}",
+    "nameFirst": "{name} primer fotograma",
+    "nameLast": "{name} último fotograma"
+  },
   "zoom": "Zoom",
   "zoomToFit": "Ajustar a la pantalla",
   "removeFavorite": "Quitar de favoritos",

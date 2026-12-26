@@ -8,21 +8,25 @@ use std::{
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use shotpoet_core::api::canvas_live::{Peer, Room as Connection, Signal};
+use shotpoet_core::api::canvas_live::{Peer, Room as Connection, RoomView, Signal};
 use tokio::sync::watch;
 
-use super::Canvas;
+use super::{Canvas, XY};
 use crate::i18n::t;
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::{icon, tooltip};
 
 mod comments;
+mod members;
 mod share;
+
+const PRESENCE_GAP: Duration = Duration::from_millis(120);
 
 #[derive(Default, PartialEq)]
 struct Cursor {
-    point: Option<(f32, f32)>,
+    point: Option<XY>,
     nodes: Vec<String>,
+    view: Option<RoomView>,
 }
 
 #[derive(Default)]
@@ -30,9 +34,13 @@ pub(super) struct Room {
     connection: Option<Connection>,
     stream: Option<Task<()>>,
     heartbeat: Option<Task<()>>,
+    pull: Option<Task<()>>,
+    failures: u8,
     outgoing: Option<watch::Sender<Cursor>>,
-    peers: BTreeMap<String, (Peer, Instant)>,
-    point: Option<(f32, f32)>,
+    pub(super) member_tag: String,
+    peers: BTreeMap<String, members::Participant>,
+    members: members::Members,
+    point: Option<XY>,
     online: Option<bool>,
     comments: comments::Comments,
     sharing: share::Sharing,
@@ -43,24 +51,11 @@ impl Canvas {
         if self.board.is_empty() || self.room.connection.is_some() {
             return;
         }
-        let connection = Connection::new(self.store.read(cx).client.clone(), &self.board, &self.client_key);
+        let connection = Connection::new(self.client(cx), &self.board, &self.client_key);
         self.room.connection = Some(connection.clone());
         let mut events = connection.events();
 
-        // 连续移动只传最后一个位置，同一时间只发一个请求
-        let (outgoing, mut updates) = watch::channel(Cursor::default());
-        self.room.outgoing = Some(outgoing);
-        shotpoet_core::spawn(async move {
-            while updates.changed().await.is_ok() {
-                let (point, nodes) = {
-                    let current = updates.borrow_and_update();
-                    (current.point, current.nodes.clone())
-                };
-                let _ = connection.presence(point, &nodes).await;
-                tokio::time::sleep(Duration::from_millis(120)).await;
-            }
-        });
-
+        self.update_live_access(cx);
         self.room.stream = Some(cx.spawn(async move |this, cx| {
             while let Some(signal) = events.recv().await {
                 if this.update(cx, |this, cx| this.hear(signal, cx)).is_err() {
@@ -73,7 +68,7 @@ impl Canvas {
                 cx.background_executor().timer(Duration::from_secs(25)).await;
                 let result = this.update(cx, |this, cx| {
                     let before = this.room.peers.len();
-                    this.room.peers.retain(|_, (_, at)| at.elapsed() < Duration::from_secs(70));
+                    this.room.peers.retain(|_, peer| peer.seen.elapsed() < Duration::from_secs(70));
                     if before != this.room.peers.len() {
                         cx.notify();
                     }
@@ -88,31 +83,89 @@ impl Canvas {
         }));
     }
 
+    pub(super) fn update_live_access(&mut self, cx: &mut Context<Self>) {
+        self.room.failures = 0;
+        if self.read_only {
+            self.room.outgoing = None;
+            self.room.comments = Default::default();
+            self.room.sharing.open = false;
+            return;
+        }
+        let Some(connection) = self.room.connection.clone() else { return };
+        if self.room.outgoing.is_some() {
+            return;
+        }
+        // 连续移动只传最后一个位置，同一时间只发一个请求
+        let (outgoing, mut updates) = watch::channel(Cursor::default());
+        self.room.outgoing = Some(outgoing);
+        shotpoet_core::spawn(async move {
+            while updates.changed().await.is_ok() && updates.has_changed().is_ok() {
+                let (point, nodes, view) = {
+                    let current = updates.borrow_and_update();
+                    (current.point, current.nodes.clone(), current.view)
+                };
+                let _ = connection.presence_with_view(point, &nodes, view).await;
+                tokio::time::sleep(PRESENCE_GAP).await;
+            }
+        });
+        if self.room.online == Some(true) {
+            self.reload_comments(cx);
+            self.announce(true);
+        }
+    }
+
+    /// 每个时间段只拉取一次，连续通知不会推迟已安排的读取
+    fn pull_live(&mut self, delay: Duration, full: bool, cx: &mut Context<Self>) {
+        if self.room.pull.is_some() {
+            return;
+        }
+        self.room.pull = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |this, cx| {
+                this.room.pull = None;
+                this.refresh_cuts(cx);
+                this.load(full, cx);
+            });
+        }));
+    }
+
+    pub(super) fn retry_live(&mut self, full: bool, err: shotpoet_core::api::Error, cx: &mut Context<Self>) {
+        use shotpoet_core::api::Error;
+        let delay = match err {
+            Error::RateLimited { retry_after, .. } => retry_after.unwrap_or(60).max(1),
+            Error::Network(_) | Error::Decode(_) | Error::Status { status: 408 | 500.., .. } => {
+                let seconds = 4 << self.room.failures;
+                self.room.failures = (self.room.failures + 1).min(4);
+                seconds
+            }
+            _ => return,
+        };
+        self.room.pull = None;
+        self.pull_live(Duration::from_secs(delay), full, cx);
+    }
+
     fn hear(&mut self, signal: Signal, cx: &mut Context<Self>) {
         let join = matches!(signal, Signal::Join { .. });
         match signal {
             Signal::Connected | Signal::Sync => {
                 self.room.online = Some(true);
-                self.refresh_cuts(cx);
-                self.refresh(cx);
+                self.pull_live(PRESENCE_GAP, false, cx);
                 self.reload_comments(cx);
                 self.announce(true);
             }
             Signal::Disconnected => {
                 self.room.online = Some(false);
                 self.room.peers.clear();
-                self.refresh(cx);
+                self.pull_live(PRESENCE_GAP, false, cx);
             }
-            Signal::Change => {
-                self.refresh_cuts(cx);
-                return self.refresh(cx);
-            }
+            Signal::Change => return self.pull_live(PRESENCE_GAP, false, cx),
             Signal::Comments => return self.reload_comments(cx),
             Signal::Join { client, presence } | Signal::Presence { client, presence } => {
                 if client == self.client_key {
                     return;
                 }
-                self.room.peers.insert(client, (presence, Instant::now()));
+                let peer = members::Participant::received(presence, self.room.peers.get(&client));
+                self.room.peers.insert(client, peer);
                 if join {
                     self.announce(true);
                 }
@@ -121,8 +174,7 @@ impl Canvas {
                 self.room.peers.remove(&client);
             }
             Signal::Workspace => {
-                self.read_only = true;
-                self.writes.clear();
+                self.deny_access(cx);
                 self.store.update(cx, |_, cx| cx.emit(crate::store::WorkspaceGone));
             }
             Signal::Other => return,
@@ -130,8 +182,8 @@ impl Canvas {
         cx.notify();
     }
 
-    pub(super) fn presence(&mut self, point: Option<(f32, f32)>, _: &mut Context<Self>) {
-        self.room.point = point.map(|(x, y)| (x.round(), y.round()));
+    pub(super) fn presence(&mut self, point: Option<XY>) {
+        self.room.point = point;
         self.announce(false);
     }
 
@@ -141,11 +193,22 @@ impl Canvas {
         }
         let Some(sender) = &self.room.outgoing else { return };
         let selection = &self.selected[self.selected.len().saturating_sub(20)..];
+        let point = self.room.point.map(|(x, y)| {
+            let (x, y) = self.world(x, y);
+            (x.round(), y.round())
+        });
+        // 跟随期间仅广播自己的指针与选中节点
+        let (width, height) = self.size;
+        let view = (self.room.members.following.is_none() && width > 0. && height > 0.).then(|| {
+            let (x, y) = self.world(width / 2., height / 2.);
+            RoomView { x, y, width: width / self.scale, height: height / self.scale }
+        });
         sender.send_if_modified(|cursor| {
-            if !force && cursor.point == self.room.point && cursor.nodes == selection {
+            if !force && cursor.point == point && cursor.nodes == selection && cursor.view == view {
                 return false;
             }
-            cursor.point = self.room.point;
+            cursor.point = point;
+            cursor.view = view;
             cursor.nodes.clear();
             cursor.nodes.extend_from_slice(selection);
             true
@@ -155,11 +218,16 @@ impl Canvas {
     pub(super) fn dismiss_live(&mut self, cx: &mut Context<Self>) -> bool {
         if self.room.sharing.open {
             self.room.sharing.open = false;
-        } else if self.room.comments.thread.take().is_none() {
-            if !self.room.comments.active {
+        } else if self.room.members.open {
+            self.room.members.open = false;
+        } else if self.room.comments.thread.take().is_none() && self.room.comments.listing.take().is_none() {
+            if self.room.members.following.is_some() {
+                self.stop_following(cx);
+            } else if self.room.comments.active {
+                self.room.comments.active = false;
+            } else {
                 return false;
             }
-            self.room.comments.active = false;
         }
         cx.notify();
         true
@@ -167,10 +235,6 @@ impl Canvas {
 
     pub(super) fn live_toolbar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = cx.theme();
-        let mut users = BTreeMap::new();
-        for (peer, _) in self.room.peers.values() {
-            users.insert(&peer.user, &peer.name);
-        }
         let mut row = div().h_flex().items_center().flex_none().gap(px(2.));
         if self.room.online == Some(false) {
             row = row.child(
@@ -183,36 +247,12 @@ impl Canvas {
                     .tooltip(tooltip::text(t("canvasLive.reconnect"))),
             );
         }
-        let count = users.len();
-        for (index, (id, name)) in users.iter().take(3).enumerate() {
-            row = row.child(
-                initial(name, user_color(id, p), p)
-                    .id(("canvas-peer", index))
-                    .ml(px(-5.))
-                    .border_1()
-                    .border_color(p.surface)
-                    .tooltip(tooltip::text((*name).clone())),
-            );
-        }
-        if count > 3 {
-            let names = users.values().skip(3).map(|name| name.as_str()).collect::<Vec<_>>().join(", ");
-            row = row.child(
-                div()
-                    .id("canvas-peers-more")
-                    .t_caption()
-                    .text_color(p.secondary)
-                    .child(format!("+{}", count - 3))
-                    .tooltip(tooltip::text(names)),
-            );
-        }
+        row = row.children(self.member_button(window, cx));
         if !self.read_only {
-            row = row
-                .child(
-                    action("canvas-comments", "feedback", "canvas.comments.add", p)
-                        .when(self.room.comments.active, |el| el.bg(p.surface_pressed))
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_comments(cx))),
-                )
-                .child(self.share_button(window, cx));
+            row = row.child(self.comment_button(cx));
+            if self.owner() {
+                row = row.child(self.share_button(window, cx));
+            }
         }
         row.into_any_element()
     }
@@ -221,8 +261,13 @@ impl Canvas {
         self.announce(false);
         let p = cx.theme();
         let mut layer = div().absolute().inset_0().overflow_hidden();
-        for (peer, _) in self.room.peers.values() {
-            let color = user_color(&peer.user, p);
+        let now = Instant::now();
+        for (client, participant) in self.other_members() {
+            let peer = &participant.peer;
+            let color = user_color(&peer.name, p);
+            if self.room.members.following.as_deref() == Some(client) {
+                layer = layer.child(div().absolute().inset_0().border_2().border_color(color));
+            }
             for key in &peer.nodes {
                 if let Some((x, y, w, h)) = self.node_box(key) {
                     let (left, top) = self.screen(x, y);
@@ -240,7 +285,10 @@ impl Canvas {
                     );
                 }
             }
-            if let (Some(x), Some(y)) = (peer.x, peer.y) {
+            if let Some((x, y)) = participant.point(now) {
+                if participant.moving(now) {
+                    window.request_animation_frame();
+                }
                 let (left, top) = self.screen(x, y);
                 layer = layer.child(
                     div().absolute().left(px(left - 4.)).top(px(top - 3.)).h_flex().items_start().child(icon("cursor", 20, color)).child(
@@ -268,8 +316,17 @@ impl Canvas {
 }
 
 fn user_color(id: &str, p: Palette) -> Rgba {
-    let index = id.encode_utf16().fold(0, |value, letter| (value * 31 + usize::from(letter)) % 997);
-    [p.accent, p.success, p.secondary, p.warning, p.primary][index % 5]
+    let index = id.chars().fold(0, |value, letter| (value * 31 + usize::from(letter.encode_utf16(&mut [0; 2])[0])) % 997);
+    group_color(index, p)
+}
+
+pub(super) fn group_color(index: usize, p: Palette) -> Rgba {
+    let colors = if p.dark {
+        [0xD36A53, 0x4F9AD6, 0x45B97C, 0xBD87D3, 0xDEA23C, 0x3DBABA, 0xDB7499]
+    } else {
+        [0xB84F3A, 0x2E7DB9, 0x2E9B62, 0xA66BBE, 0xC98A1E, 0x1F9E9E, 0xC4587F]
+    };
+    rgb(colors[index % colors.len()])
 }
 
 fn initial(name: &str, color: Rgba, p: Palette) -> Div {

@@ -1,4 +1,17 @@
 {
+  "frame": {
+    "capture": "截取静帧",
+    "current": "截取当前帧",
+    "first": "截取首帧",
+    "last": "截取尾帧",
+    "use": "当前帧用作参考",
+    "saved": "静帧已存入资源库",
+    "addedToCanvas": "静帧已加入画布",
+    "view": "在画布查看",
+    "nameAt": "{name} {time}",
+    "nameFirst": "{name} 首帧",
+    "nameLast": "{name} 尾帧"
+  },
   "zoom": "缩放",
   "zoomToFit": "适应窗口",
   "removeFavorite": "取消收藏",

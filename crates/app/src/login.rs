@@ -30,6 +30,7 @@ pub const RETRY_DELAY: Duration = Duration::from_secs(30);
 
 pub fn view<V: 'static>(
     state: &LoginState,
+    link: Entity<crate::pages::canvas_projects::link::LinkEntry>,
     on_action: impl Fn(&mut V, LoginAction, &mut Context<V>) + Clone + 'static,
     cx: &mut Context<V>,
 ) -> impl IntoElement {
@@ -114,6 +115,7 @@ pub fn view<V: 'static>(
                                     .on_click(cancel),
                             )
                         }),
-                ),
+                )
+                .when(!waiting, |body| body.child(div().mt(px(12.)).child(link))),
         )
 }

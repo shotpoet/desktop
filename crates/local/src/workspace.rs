@@ -12,10 +12,13 @@
 //! │   └── exports/
 //! └── .shotpoet/
 //!     ├── assets/
+//!     ├── scope.json
 //!     ├── workspace
 //!     ├── index.json
 //!     └── index.lock
 //! ```
+
+mod exports;
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -115,6 +118,24 @@ struct Settings {
     kept_exports: Option<Vec<PathBuf>>,
     #[serde(default, rename = "savingSince", skip_serializing_if = "Option::is_none")]
     saving_since: Option<i64>,
+    #[serde(default, rename = "boundScope", skip_serializing_if = "Option::is_none")]
+    bound_scope: Option<String>,
+    #[serde(default, rename = "historyLibrary", skip_serializing_if = "Option::is_none")]
+    history_library: Option<String>,
+    #[serde(default, rename = "canvasResults", skip_serializing_if = "BTreeMap::is_empty")]
+    canvas_results: BTreeMap<String, String>,
+    #[serde(default, rename = "pendingExports", skip_serializing_if = "BTreeMap::is_empty")]
+    pending_exports: BTreeMap<String, exports::PendingExport>,
+    #[serde(default, rename = "pendingCopies", skip_serializing_if = "BTreeMap::is_empty")]
+    pending_copies: BTreeMap<String, BTreeMap<String, crate::saving::Download>>,
+}
+
+/// 同一团队的设备共享资源库与首次同步时间
+#[derive(Serialize, Deserialize)]
+struct Binding {
+    scope: String,
+    library: String,
+    since: i64,
 }
 
 /// `index.json` 的内容：`workspace` 与 `.shotpoet/workspace` 一致，`assets` 为资产标识到相对路径的条目
@@ -151,6 +172,7 @@ pub struct Committed {
 
 /// 根目录与其中的资产登记，线程安全，各部分可在多个任务里并发使用
 pub struct Workspace {
+    scope: Option<String>,
     data_dir: PathBuf,
     timing: LockTiming,
     /// 设置只由本进程写入，首次使用时读入
@@ -175,8 +197,17 @@ impl Workspace {
         Self::with_timing(data_dir, LockTiming::default())
     }
 
+    pub(crate) fn has_scope(&self) -> bool {
+        self.scope.is_some()
+    }
+
+    pub fn scoped(data_dir: PathBuf, scope: String) -> Self {
+        Self { scope: Some(scope), ..Self::at(data_dir) }
+    }
+
     pub fn with_timing(data_dir: PathBuf, timing: LockTiming) -> Self {
         Self {
+            scope: None,
             data_dir,
             timing,
             settings: tokio::sync::Mutex::new(None),
@@ -251,6 +282,8 @@ impl Workspace {
             return Err(Error::Unavailable);
         }
         let meta = child_dir(&selected, ".shotpoet").await?;
+        let id = self.id(&selected).await?;
+        let since = self.bind(&selected, &id, true).await?;
         let assets = child_dir(&meta, "assets").await?;
         for folder in [&selected, &assets] {
             let probe = folder.join(format!(".{}.tmp", random_hex(12)));
@@ -259,8 +292,6 @@ impl Workspace {
             }
             fs::remove_file(probe).await?;
         }
-        let id = self.id(&selected).await?;
-
         self.change_settings(|settings| {
             let mut recent: Vec<PathBuf> = Vec::new();
 
@@ -274,37 +305,148 @@ impl Workspace {
             settings.root = Some(selected.clone());
             settings.recent_roots = Some(recent);
             if settings.library_id.as_ref() != Some(&id) {
-                settings.saving_since = Some(now_millis());
+                settings.saving_since = Some(since);
+                settings.history_library = None;
             }
             settings.library_id = Some(id);
+            settings.bound_scope.clone_from(&self.scope);
         })
         .await?;
 
         Ok(Chosen::Root(selected))
     }
 
-    /// 后台只核对已经选定的库，不在挂载点创建目录或重新生成标识
+    /// 仅在选库和接管已有配置时绑定。多台设备首次连接时共用索引锁
+    async fn bind(&self, directory: &Path, id: &str, create: bool) -> Result<i64> {
+        let Some(scope) = self.scope.as_deref() else { return Ok(now_millis()) };
+        let meta = directory.join(".shotpoet");
+        if !fs::symlink_metadata(&meta).await?.is_dir() {
+            return Err(Error::Outside);
+        }
+        let file = meta.join("scope.json");
+        let check = |binding: Binding| {
+            if binding.scope != scope {
+                Err(Error::DifferentScope)
+            } else if binding.library != id {
+                Err(Error::Unavailable)
+            } else {
+                Ok(binding.since)
+            }
+        };
+        if let Some(binding) = read_json(&file, None).await? {
+            return check(binding);
+        }
+        if !create {
+            return Err(Error::Unavailable);
+        }
+        let _turn = self.updating.lock().await;
+        let token = self.lock(directory).await?;
+        let result = async {
+            if let Some(binding) = read_json(&file, None).await? {
+                return check(binding);
+            }
+            if Self::read_workspace(directory).await?.as_deref() != Some(id) {
+                return Err(Error::Unavailable);
+            }
+            let since = self
+                .read_settings(|s| if s.library_id.as_deref() == Some(id) { s.saving_since } else { None })
+                .await?
+                .unwrap_or_else(now_millis);
+            write_json(&file, &Binding { scope: scope.to_owned(), library: id.to_owned(), since }).await?;
+            Ok(since)
+        }
+        .await;
+        Self::unlock(directory, &token).await;
+        result
+    }
+
+    /// 后台核对当前库标识与所属工作区，不在断开的挂载点上创建目录
     pub async fn verify(&self, directory: &Path) -> Result<String> {
-        let (root, expected) = self.read_settings(|s| (s.root.clone(), s.library_id.clone())).await?;
+        let (root, expected, bound) = self.read_settings(|s| (s.root.clone(), s.library_id.clone(), s.bound_scope.clone())).await?;
         if root.as_deref() != Some(directory) {
             return Err(Error::Unavailable);
         }
         let id = Self::read_workspace(directory).await?.ok_or(Error::Unavailable)?;
-        match expected {
-            Some(expected) if expected != id => return Err(Error::Unavailable),
-            Some(_) => {}
-            None => {
-                self.change_settings(|settings| {
-                    if settings.root.as_deref() != Some(directory) || settings.library_id.as_ref().is_some_and(|known| known != &id) {
-                        return Err(Error::Unavailable);
-                    }
-                    settings.library_id = Some(id.clone());
-                    Ok(())
-                })
-                .await??;
-            }
+        if expected.as_ref().is_some_and(|known| known != &id) {
+            return Err(Error::Unavailable);
+        }
+        if bound.as_ref().is_some_and(|known| Some(known) != self.scope.as_ref()) {
+            return Err(Error::DifferentScope);
+        }
+        let since = self.bind(directory, &id, bound.is_none()).await?;
+        if expected.is_none() || bound != self.scope {
+            self.change_settings(|settings| {
+                if settings.root.as_deref() != Some(directory) || settings.library_id.as_ref().is_some_and(|known| known != &id) {
+                    return Err(Error::Unavailable);
+                }
+                settings.library_id = Some(id.clone());
+                settings.bound_scope.clone_from(&self.scope);
+                settings.saving_since.get_or_insert(since);
+                Ok(())
+            })
+            .await??;
         }
         Ok(id)
+    }
+
+    /// 当前设备按库补存选定前的生成
+    pub async fn include_history(&self) -> Result<()> {
+        let root = self.root().await?.ok_or(Error::NotSelected)?;
+        let id = self.verify(&root).await?;
+        self.change_settings(|settings| {
+            if settings.library_id.as_ref() != Some(&id) {
+                return Err(Error::Unavailable);
+            }
+            settings.history_library = Some(id);
+            Ok(())
+        })
+        .await?
+    }
+
+    /// 仅保存站点文件路径，重连时从所选库标识解析实际挂载目录
+    pub(crate) async fn remember_copies(&self, root: &Path, copies: &HashMap<String, crate::saving::Download>) -> Result<()> {
+        self.change_settings(|s| {
+            let id = s.library_id.clone().filter(|_| s.root.as_deref() == Some(root)).ok_or(Error::Unavailable)?;
+            s.pending_copies.entry(id).or_default().extend(copies.clone());
+            Ok(())
+        })
+        .await?
+    }
+
+    pub(crate) async fn pending_copies(&self, root: &Path) -> Result<Vec<crate::saving::Download>> {
+        self.read_settings(|s| {
+            if s.root.as_deref() != Some(root) {
+                return vec![];
+            }
+            s.library_id.as_ref().and_then(|id| s.pending_copies.get(id)).into_iter().flat_map(|copies| copies.values().cloned()).collect()
+        })
+        .await
+    }
+
+    pub(crate) async fn finish_copy(&self, root: &Path, asset: &str) -> Result<()> {
+        self.change_settings(|s| {
+            if s.root.as_deref() == Some(root)
+                && let Some(id) = &s.library_id
+                && let Some(items) = s.pending_copies.get_mut(id)
+            {
+                items.remove(asset);
+                if items.is_empty() {
+                    s.pending_copies.remove(id);
+                }
+            }
+        })
+        .await
+    }
+
+    pub(crate) async fn canvas_results(&self) -> Result<BTreeMap<String, String>> {
+        self.read_settings(|settings| settings.canvas_results.clone()).await
+    }
+
+    pub(crate) async fn remember_results(&self, results: &HashMap<String, String>) -> Result<()> {
+        if self.read_settings(|s| results.iter().all(|(id, project)| s.canvas_results.get(id) == Some(project))).await? {
+            return Ok(());
+        }
+        self.change_settings(|s| s.canvas_results.extend(results.clone())).await
     }
 
     /// 项目下的分类目录，仅在选定的资源库内逐级创建
@@ -316,7 +458,16 @@ impl Workspace {
 
     /// 保存云端产物的起点（Unix 毫秒）：选定根目录时记为当时；没有记下时（之前选定的根目录）记为第一次读取的时刻
     pub async fn saving_since(&self) -> Result<i64> {
-        if let Some(since) = self.read_settings(|settings| settings.saving_since).await? {
+        if let Some(since) = self
+            .read_settings(|settings| {
+                if settings.library_id.is_some() && settings.library_id == settings.history_library {
+                    Some(0)
+                } else {
+                    settings.saving_since
+                }
+            })
+            .await?
+        {
             return Ok(since);
         }
 
@@ -566,6 +717,11 @@ impl Workspace {
     /// 资产在本机的绝对路径，未登记、文件缺失或路径越出根目录时返回 `None`；
     /// `directory` 为要查找的根目录，不给出时取 `pin` 记下的根目录或当前的根目录
     pub async fn locate(&self, asset: &str, directory: Option<&Path>) -> Result<Option<PathBuf>> {
+        if directory.is_none()
+            && let Some(path) = self.queued_source(asset).await?
+        {
+            return Ok(Some(path));
+        }
         let directory = match directory {
             Some(directory) => directory.to_path_buf(),
             None => {

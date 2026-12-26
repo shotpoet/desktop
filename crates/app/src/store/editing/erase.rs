@@ -47,7 +47,10 @@ impl AppStore {
                 match reply {
                     Ok(Ok(response)) => {
                         attempts = 0;
-                        let _ = this.update(cx, |this, _| {
+                        let _ = this.update(cx, |this, cx| {
+                            if key.is_empty() && this.canvas_board.is_some() {
+                                cx.emit(CutCharged);
+                            }
                             if key.is_empty()
                                 && let (Some(local), Some(board)) = (&this.local, &this.board)
                             {

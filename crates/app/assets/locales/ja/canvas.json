@@ -1,4 +1,18 @@
 {
+  "extract": {
+    "title": "取り出す",
+    "clip": "クリップを切り出す",
+    "audio": "音声を取り出す",
+    "play": "選択範囲を再生",
+    "pause": "一時停止",
+    "hint": "{min}～{max} 秒の区間を {count} つまで選べます。区間ごとに動画としてキャンバスに追加します",
+    "tooShort": "この動画は {min} 秒未満です",
+    "save": {
+      "other": "{count} 件のクリップを保存"
+    },
+    "clipName": "{name} {start}–{end}",
+    "audioName": "{name} 音声"
+  },
   "projects": {
     "title": "キャンバス",
     "new": "新規プロジェクト",
@@ -853,7 +867,19 @@
     "turnaroundPrompt": "{side}図：参考画像の被写体。キャラクター設定画として使用します。全身を画面に収め、自然に立ち、目線の高さ、薄いグレーの無地背景、均一な光。顔、髪型、体型、服装、装飾品は参考画像と同じにし、被写体は 1 人だけ描いてください。",
     "lightPrompt": "参考画像のライティングを変更してください。主光源の方向：被写体の{side}、水平 {yaw}°、高さ {pitch}°、明るさ：{brightness}、色：約 {temperature}K の{tone}、光の質：{quality}。影、ハイライト、反射は新しい主光源に合わせてください。構図、カメラ位置、人物の顔と動作、服装、物、背景は変えないでください。"
   },
+  "room": {
+    "people": "参加中のメンバー",
+    "follow": "視点を追う",
+    "following": "{name} の視点を追跡中",
+    "stop": "追跡を停止"
+  },
   "comments": {
+    "list": "コメント一覧",
+    "unresolved": "未解決",
+    "resolved": "解決済み",
+    "noOpen": "未解決のコメントはありません",
+    "noResolved": "解決済みのコメントはありません",
+    "hidden": "非表示のノード",
     "title": "コメント",
     "add": "コメントを追加",
     "open": "{name} さんのコメントを開く",
@@ -878,5 +904,130 @@
     "revoke": "リンクを取り消す",
     "signIn": "ログインして編集",
     "ownerOnly": "ファイルや生成結果を追加できるのはキャンバスの所有者だけです"
+  },
+  "director": {
+    "target": "注視点",
+    "conflict": "別のメンバーがシーンを変更または削除しました",
+    "fork": "新しいノードとして保存",
+    "label": "3D ステージ",
+    "new": "3D ステージを新規作成",
+    "open": "3D ステージを開く",
+    "createFailed": "3D ステージを追加できませんでした",
+    "saveFailed": "3D ステージを保存できませんでした",
+    "itemsMax": {
+      "other": "1 つのステージに置けるオブジェクトは {count} 個までです"
+    },
+    "figure": "人物",
+    "camera": "カメラ",
+    "kinds": {
+      "box": "直方体",
+      "cylinder": "円柱",
+      "sphere": "球",
+      "cone": "円錐"
+    },
+    "add": "追加",
+    "objects": "オブジェクト",
+    "cameras": "カメラ",
+    "addCamera": "カメラを追加",
+    "free": "自由視点",
+    "handle": "ハンドル",
+    "handles": {
+      "translate": "移動",
+      "rotate": "回転",
+      "scale": "拡大縮小"
+    },
+    "play": "カメラワークを再生",
+    "stop": "停止",
+    "secondsValue": {
+      "other": "{count} 秒"
+    },
+    "name": "名前",
+    "color": "色",
+    "colors": {
+      "red": "赤",
+      "blue": "青",
+      "yellow": "黄",
+      "green": "緑",
+      "purple": "紫",
+      "orange": "オレンジ",
+      "cyan": "シアン",
+      "pink": "ピンク",
+      "gray": "グレー"
+    },
+    "colorJoin": "、",
+    "character": "キャラクター画像",
+    "chooseImage": "キャンバスから画像を選択",
+    "changeImage": "画像を変更",
+    "noImages": "このキャンバスにはまだ画像がありません",
+    "position": "位置",
+    "rotation": "回転",
+    "height": "身長",
+    "size": "サイズ",
+    "pose": "ポーズ",
+    "poses": {
+      "stand": "立つ",
+      "walk": "歩く",
+      "run": "走る",
+      "sit": "座る",
+      "kneel": "片膝をつく",
+      "crouch": "しゃがむ",
+      "lie": "横になる",
+      "wave": "手を振る",
+      "point": "指さす",
+      "fight": "格闘"
+    },
+    "joint": "関節",
+    "joints": {
+      "head": "頭",
+      "spine": "胸",
+      "hips": "腰",
+      "shoulderL": "左肩",
+      "elbowL": "左ひじ",
+      "shoulderR": "右肩",
+      "elbowR": "右ひじ",
+      "hipL": "左脚の付け根",
+      "kneeL": "左ひざ",
+      "hipR": "右脚の付け根",
+      "kneeR": "右ひざ"
+    },
+    "axes": {
+      "bend": "前後に曲げる",
+      "twist": "ひねる",
+      "tilt": "左右に傾ける"
+    },
+    "lens": "焦点距離",
+    "keys": "キーフレーム",
+    "keyName": "キーフレーム {number}",
+    "addKey": "現在の画面からキーフレームを追加",
+    "removeKey": "キーフレームを削除",
+    "move": "カメラワーク",
+    "moves": {
+      "push": "ドリーイン",
+      "pull": "ドリーアウト",
+      "left": "左へ移動",
+      "right": "右へ移動",
+      "rise": "上昇",
+      "fall": "下降",
+      "orbitLeft": "左へ回り込む",
+      "orbitRight": "右へ回り込む"
+    },
+    "render": "レンダリング",
+    "renderTitle": "{name} からレンダリング",
+    "renderCount": {
+      "other": "{count} 件をレンダリング"
+    },
+    "rendering": "レンダリング中…",
+    "renderFailed": "レンダリングできませんでした",
+    "outputs": {
+      "color": "色分けした人形",
+      "depth": "深度マップ",
+      "skeleton": "骨格図",
+      "video": "カメラワークの動画"
+    },
+    "videoNeedsKeys": "2 つ目のキーフレームを追加すると動画をレンダリングできます",
+    "drafts": "結果から下書きを作成",
+    "imagePrompt": "{image} は 3D の人形で組んだ構図の見本です。カメラ位置、パース、構図、人物の立ち位置・向き・ポーズをこのとおりにして画像を生成してください。人形とブロックは実際の人物、物、環境に置き換え、その色と質感は残さないでください。",
+    "videoPrompt": "{video} は 3D の人形で組んだショットのプレビューです。カメラの軌跡、速度、構図、人物の立ち位置・向き・最初のポーズをこのとおりにして動画を生成してください。人形とブロックは実際の人物、物、環境に置き換え、その色と質感は残さないでください。",
+    "characterPrompt": "{color}の人形は {image} のキャラクターです。顔立ち、髪型、服装を画像と同じにしてください。"
   }
 }

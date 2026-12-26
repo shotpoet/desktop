@@ -92,6 +92,12 @@
     },
     "maxAudios": {
       "other": "最多添加 {count} 段参考音频"
+    },
+    "audioTooShort": {
+      "other": "每段参考音频至少 {count} 秒"
+    },
+    "audioTooLong": {
+      "other": "参考音频合计不能超过 {count} 秒"
     }
   },
   "files": {
@@ -152,5 +158,7 @@
   "slot": {
     "next": "下一个填空",
     "reset": "恢复"
-  }
+  },
+  "memberCapShort": "本月额度已用完",
+  "promptCount": "{length} / {max} 个字符"
 }

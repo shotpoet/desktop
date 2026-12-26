@@ -6,6 +6,9 @@ use std::{
 };
 
 use serde::Deserialize;
+use serde_json::Value;
+
+use super::{Download, direct_path, parse_millis};
 
 use crate::{Cloud, CloudError, workspace::valid_asset};
 
@@ -25,12 +28,14 @@ struct Project {
 struct Board {
     project: Project,
     generations: HashSet<String>,
+    derived: Vec<Download>,
 }
 
 #[derive(Default)]
 pub(super) struct CanvasIndex {
     boards: Vec<Board>,
     has_more: bool,
+    refreshed: Option<Instant>,
     unavailable_until: Option<Instant>,
 }
 
@@ -44,9 +49,18 @@ impl CanvasIndex {
         self.has_more
     }
 
+    pub(super) fn due(&self) -> bool {
+        self.has_more || self.refreshed.is_none_or(|at| at.elapsed() >= Duration::from_secs(30))
+    }
+
+    pub(super) fn derived(&self) -> impl Iterator<Item = &Download> {
+        self.boards.iter().flat_map(|board| &board.derived)
+    }
+
     /// 每轮只加载一批在最早待识别的生成之后有改动的画布
     pub(super) async fn refresh<C: Cloud>(&mut self, cloud: &C, since: i64, team: Option<&str>) -> Result<(), CloudError> {
         self.has_more = false;
+        self.refreshed = Some(Instant::now());
         if self.unavailable_until.is_some_and(|retry| retry > Instant::now()) {
             return Ok(());
         }
@@ -90,9 +104,9 @@ impl CanvasIndex {
             }
 
             remaining -= 1;
-            let generations = match generation_keys(cloud, &project.slug, team).await {
+            let (generations, derived) = match board_outputs(cloud, &project, team, since).await {
                 Ok(keys) => keys,
-                Err(error) if matches!(error.status(), Some(403..=405)) => HashSet::new(),
+                Err(error) if matches!(error.status(), Some(403..=405)) => Default::default(),
                 Err(error) if matches!(error.status(), Some(401 | 409)) => {
                     self.boards.clear();
                     return Err(error);
@@ -106,15 +120,52 @@ impl CanvasIndex {
                 }
             };
 
-            self.boards.push(Board { project, generations });
+            self.boards.push(Board { project, generations, derived });
         }
 
         result
     }
 }
 
-async fn generation_keys<C: Cloud>(cloud: &C, slug: &str, team: Option<&str>) -> Result<HashSet<String>, CloudError> {
-    let mut path = format!("{PROJECTS}/{slug}");
+// 仅同步导演台和视频素材的下游产物，普通上传由成员按需保存
+fn derived_item(node: &Value, sources: &HashMap<&str, &Value>, project: &str, since: i64) -> Option<Download> {
+    if node["kind"] != "asset" {
+        return None;
+    }
+    let upload = &node["upload"];
+    let created = parse_millis(upload["createdAt"].as_str()?)?;
+    let out = &upload["output"];
+    if created < since || out["status"] != "succeeded" || !out["deletedAt"].is_null() {
+        return None;
+    }
+    let from_media = node["inputs"].as_array()?.iter().any(|input| {
+        let Some(source) = input["node"].as_str().and_then(|key| sources.get(key)) else { return false };
+        let index = input["index"].as_u64().unwrap_or(0) as usize;
+        source["kind"] == "tool" || source["upload"]["kind"] == "video" || source["generation"]["outputs"][index]["kind"] == "video"
+    });
+    if !from_media {
+        return None;
+    }
+    let asset = out["id"].as_str().filter(|id| valid_asset(id))?;
+    let kind = upload["kind"].as_str().filter(|kind| matches!(*kind, "image" | "video" | "audio"))?;
+    let file = out["file"].as_str().filter(|p| direct_path(p).is_some())?;
+    Some(Download {
+        asset: asset.to_owned(),
+        kind: kind.to_owned(),
+        file: file.to_owned(),
+        project: project.to_owned(),
+        root: Default::default(),
+        requested: false,
+    })
+}
+
+async fn board_outputs<C: Cloud>(
+    cloud: &C,
+    project: &Project,
+    team: Option<&str>,
+    since: i64,
+) -> Result<(HashSet<String>, Vec<Download>), CloudError> {
+    let mut path = format!("{PROJECTS}/{}", project.slug);
     if let Some(key) = team {
         path.push('?');
         path.push_str(&url::form_urlencoded::Serializer::new(String::new()).append_pair("team", key).finish());
@@ -137,7 +188,9 @@ async fn generation_keys<C: Cloud>(cloud: &C, slug: &str, team: Option<&str>) ->
         }
     }
 
-    Ok(keys)
+    let sources: HashMap<_, _> = nodes.iter().filter_map(|node| Some((node["key"].as_str()?, node))).collect();
+    let derived = nodes.iter().filter_map(|node| derived_item(node, &sources, &project.name, since)).collect();
+    Ok((keys, derived))
 }
 
 #[cfg(test)]

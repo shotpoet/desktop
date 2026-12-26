@@ -29,6 +29,7 @@ mod usage;
 
 pub use dialog::Tab;
 use dialog::{AccountDialog, DialogEvent};
+pub(crate) use parts::save_file;
 
 enum Request {
     Dialog(Tab),
@@ -271,7 +272,7 @@ impl Footer {
 
             Entry::Custom(Rc::new(move |window, cx, dismiss| {
                 let p = cx.theme();
-                let credits = i18n_number(crate::ui::motion::tween_int(window, "menu-credits", store.read(cx).account.credits));
+                let credits = i18n_number(crate::ui::motion::tween_int(window, "menu-credits", store.read(cx).generation_balance()));
                 let (usage, buy, close_usage, close_buy) = (usage.clone(), buy.clone(), dismiss.clone(), dismiss);
 
                 div()
@@ -452,7 +453,7 @@ impl Render for Footer {
 
             (
                 account_name(&store.account.name, &store.account.email),
-                store.account.credits,
+                store.generation_balance(),
                 store.acct.avatar.clone(),
                 store.account.workspace.as_ref().map(|workspace| workspace.name.clone()),
             )

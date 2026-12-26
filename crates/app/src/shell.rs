@@ -101,13 +101,15 @@ impl Shell {
             return;
         }
 
-        let canvas = cx.new(|cx| Canvas::new(self.store.clone(), target.slug.clone(), target.selected.clone(), window, cx));
-        cx.subscribe(&canvas, |this, _, _: &CloseCanvas, cx| {
+        let canvas = cx.new(|cx| Canvas::new(self.store.clone(), target, window, cx));
+        cx.subscribe(&canvas, |this, _, event: &CloseCanvas, cx| {
             this.canvas = None;
             this.footer.update(cx, |footer, cx| footer.set_dialog_only(false, cx));
             let collapsed = Layout::get(cx).sidebar_collapsed;
             crate::ui::toast::set_inset(cx, if collapsed { 0. } else { SIDEBAR_WIDTH });
-            if let Page::Canvases(page) = &this.page {
+            if let Some(key) = &event.0 {
+                this.open_project(key, cx);
+            } else if let Page::Canvases(page) = &this.page {
                 page.update(cx, |page, cx| page.reload(cx));
             }
             cx.notify();

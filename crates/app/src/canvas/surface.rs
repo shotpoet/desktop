@@ -74,7 +74,9 @@ impl Canvas {
                 if !self.selected.contains(&id) {
                     self.select(vec![id.clone()], cx);
                 }
-                if event.click_count >= 2
+                if event.click_count >= 2 && self.node(&id).is_some_and(|n| n["kind"] == "tool") {
+                    self.open_director(id, cx);
+                } else if event.click_count >= 2
                     && let Some(node) = self.node(&id)
                     && !output(node).is_null()
                 {
@@ -93,7 +95,13 @@ impl Canvas {
             }
         } else if event.button == MouseButton::Right || event.click_count >= 2 {
             self.select(vec![], cx);
-            self.add_menu(vec![], Some(pos), cx);
+            if self.read_only {
+                self.panel = Some(Panel::Add);
+                self.sources.clear();
+                self.anchor = Some(pos);
+            } else {
+                self.add_menu(vec![], Some(pos), cx);
+            }
         } else {
             let keep = if multi { self.selected.clone() } else { vec![] };
             self.select(keep.clone(), cx);
@@ -119,7 +127,7 @@ impl Canvas {
     fn motion(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
         let pos = self.local(event.position);
         let world = self.world(pos.0, pos.1);
-        self.presence(Some(world), cx);
+        self.presence(Some(pos));
         match &mut self.drag {
             None => return,
             Some(Drag::Pan { start, origin }) => self.camera = (origin.0 + pos.0 - start.0, origin.1 + pos.1 - start.1),
@@ -127,7 +135,12 @@ impl Canvas {
                 *end = world;
                 let rect = Rect::between(*start, world);
                 self.selected = keep.clone();
-                self.selected.extend(self.boxes.iter().filter(|(k, r)| r.overlaps(rect) && !keep.contains(k)).map(|(k, _)| k.clone()));
+                self.selected.extend(
+                    self.nodes
+                        .iter()
+                        .filter(|n| self.boxes.get(key(n)).is_some_and(|r| r.overlaps(rect)) && !keep.iter().any(|id| id == key(n)))
+                        .map(|n| key(n).to_owned()),
+                );
             }
             Some(Drag::Wire { end, .. }) => *end = world,
             Some(Drag::Move { start, original, frame, .. }) => {
@@ -154,7 +167,10 @@ impl Canvas {
                 if let Some(target) = self.hit(world, false).filter(|id| id != &source) {
                     self.connect(&source, &target, cx);
                 } else {
-                    self.add_menu(vec![source], Some(pos), cx);
+                    let mut sources = if self.selected.contains(&source) { self.selected.clone() } else { vec![] };
+                    sources.retain(|id| id != &source);
+                    sources.push(source);
+                    self.add_menu(sources, Some(pos), cx);
                 }
             }
             Some(Drag::Move { start, copy: true, .. }) => {
@@ -170,14 +186,37 @@ impl Canvas {
                 for (id, r) in original {
                     let Some(moved) = self.boxes.get(&id) else { continue };
                     if moved.x != r.x || moved.y != r.y {
-                        changes.push(json!({"key":id,"x":moved.x,"y":moved.y}));
+                        let mut patch = json!({"key":id,"x":moved.x,"y":moved.y});
+                        if let Some(n) = self.node(&id) {
+                            patch["expectPosition"] = json!({"x":n["x"],"y":n["y"]});
+                            if frame.is_none() {
+                                let previous = n["frame"].as_str().unwrap_or_default();
+                                let current = self.frame_at(*moved).unwrap_or_default();
+                                if current != previous {
+                                    patch["frame"] = json!(current);
+                                    patch["expectFrame"] = json!(previous);
+                                }
+                            }
+                        }
+                        changes.push(patch);
                     }
                 }
                 if let Some((id, old)) = frame
                     && let Some(r) = self.frame_boxes.get(&id)
                     && (old.x != r.x || old.y != r.y)
+                    && let Some(f) = self.frames.iter().find(|f| key(f) == id)
                 {
-                    frames.push(json!({"key":id,"x":r.x,"y":r.y,"w":r.w,"h":r.h}));
+                    for node in self.nodes.iter().filter(|n| n["frame"] == id && !self.boxes.contains_key(key(n))) {
+                        if node["x"].is_number() && node["y"].is_number() {
+                            changes.push(json!({
+                                "key":key(node),"x":num(&node["x"])+r.x-old.x,"y":num(&node["y"])+r.y-old.y,
+                                "expectPosition":{"x":node["x"],"y":node["y"]}
+                            }));
+                        }
+                    }
+                    frames.push(
+                        json!({"key":id,"x":r.x,"y":r.y,"w":f["w"],"h":f["h"],"expect":{"x":f["x"],"y":f["y"],"w":f["w"],"h":f["h"]}}),
+                    );
                 }
                 if !changes.is_empty() || !frames.is_empty() {
                     self.change(json!({"nodes":changes,"frames":frames}), cx);
@@ -269,15 +308,20 @@ impl Canvas {
         let glyph = match media {
             "text" => "text",
             "script" => "agent-script",
+            "tool" => "cube",
             "video" => "type-video",
             "audio" => "music",
             _ => "type-image",
         };
-        let content = if let Some(image) = preview(n).and_then(|path| self.store.read(cx).image(path)) {
+        let content = if media == "tool"
+            && let Some(image) = self.director_thumbnail(n)
+        {
+            img(image).object_fit(ObjectFit::Contain).size_full().into_any_element()
+        } else if let Some(image) = preview(n).and_then(|path| self.store.read(cx).image(path)) {
             img(image).object_fit(ObjectFit::Contain).size_full().into_any_element()
         } else if out["status"] == "failed" {
             cover("retry", "canvas.list.status.failed", p).into_any_element()
-        } else if matches!(out["status"].as_str(), Some("pending" | "running")) {
+        } else if matches!(out["status"].as_str(), Some("pending" | "running" | "queued")) {
             cover("progress-ring", "canvas.list.status.running", p).into_any_element()
         } else if !prompt(n).is_empty() {
             div()
@@ -378,6 +422,7 @@ impl Canvas {
         let r = self.frame_boxes[&id];
         let (x, y) = self.screen(r.x, r.y);
         let locked = f["locked"] == true;
+        let color = live::group_color(f["color"].as_u64().unwrap_or_default() as usize, p);
         let mut header = div()
             .id(SharedString::from(format!("frame-{id}")))
             .absolute()
@@ -393,6 +438,7 @@ impl Canvas {
             .h(px(32.))
             .px(px(6.))
             .t_caption_strong()
+            .child(div().size(px(8.)).rounded_full().bg(color))
             .child(div().flex_1().truncate().child(f["title"].as_str().unwrap_or_default().to_owned()));
         let fid = id.clone();
         header = header.cursor(CursorStyle::OpenHand).on_mouse_down(
@@ -416,6 +462,32 @@ impl Canvas {
             }),
         );
         if !self.read_only {
+            let target = id.clone();
+            header = header.on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.focus.focus(window, cx);
+                    this.manage.frame = target.clone();
+                    this.panel = Some(Panel::Frame);
+                    this.anchor = Some(this.local(event.position));
+                    cx.notify();
+                }),
+            );
+            let target = id.clone();
+            let label = t_with("canvas.frames.menu", &[("name", f["title"].as_str().unwrap_or_default().to_owned())]);
+            header = header.child(
+                named_tool(SharedString::from(format!("frame-more-{id}")), "more", label, false, p)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        if this.manage.frame != target {
+                            this.panel = None;
+                        }
+                        this.manage.frame = target.clone();
+                        this.open_panel(Panel::Frame, window, cx);
+                        this.anchor = this.panel.map(|_| this.local(event.position()));
+                    })),
+            );
             for (field, name, tip) in [
                 (
                     "collapsed",
@@ -434,7 +506,7 @@ impl Canvas {
                             if field == "delete" {
                                 this.send(Method::DELETE, this.endpoint(&format!("frames/{id}")), Value::Null, cx);
                             } else {
-                                this.change(json!({"frames":[{"key":id,(field):next}]}), cx);
+                                this.change(json!({"frames":[{"key":id,(field):next,"expect":{(field):!next}}]}), cx);
                             }
                         })),
                 );
@@ -448,7 +520,7 @@ impl Canvas {
             .h(px(r.h * self.scale))
             .rounded(px(12.))
             .border_1()
-            .border_color(p.border_strong)
+            .border_color(color)
             .bg(p.alpha1)
             .text_color(p.secondary)
             .child(header)
@@ -459,6 +531,10 @@ impl Canvas {
         let Some(n) = self.node(&id) else {
             return;
         };
+        if self.owner() && output(n)["video"].is_string() {
+            self.show_extractor(id, false, cx);
+            return;
+        }
         let image = preview(n).and_then(|path| self.store.read(cx).image(path));
         if media(n) == "image" {
             if let Some(img) = image {
@@ -499,9 +575,9 @@ impl Canvas {
             .overflow_hidden()
             .bg(p.background)
             .when(self.space || self.hand, |d| d.cursor(CursorStyle::OpenHand))
-            .on_hover(cx.listener(|this, over: &bool, _, cx| {
+            .on_hover(cx.listener(|this, over: &bool, _, _| {
                 if !*over {
-                    this.presence(None, cx);
+                    this.presence(None);
                 }
             }))
             .on_mouse_move(cx.listener(|this, e, _, cx| this.motion(e, cx)))

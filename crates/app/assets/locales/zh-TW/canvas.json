@@ -1,4 +1,18 @@
 {
+  "extract": {
+    "title": "擷取",
+    "clip": "擷取片段",
+    "audio": "分離音訊",
+    "play": "播放選取的片段",
+    "pause": "暫停",
+    "hint": "至多選 {count} 段，每段 {min} 至 {max} 秒，各存為一個影片並加入畫布",
+    "tooShort": "這段影片不足 {min} 秒",
+    "save": {
+      "other": "儲存 {count} 個片段"
+    },
+    "clipName": "{name} {start}–{end}",
+    "audioName": "{name} 音訊"
+  },
   "projects": {
     "title": "畫布",
     "new": "新增專案",
@@ -853,7 +867,19 @@
     "turnaroundPrompt": "{side}視圖：參考圖中的主體，用作角色設定圖。全身完整入鏡，自然站立，平視，淺灰色純色背景，光線均勻。長相、髮型、體型、服裝與配飾都與參考圖一致，只畫一個主體。",
     "lightPrompt": "為參考圖重新佈光。主光方向：主體的{side}，水平 {yaw}°，高度 {pitch}°；亮度：{brightness}；色溫：約 {temperature}K 的{tone}；光質：{quality}。陰影、高光與反射都與新的主光一致。構圖、機位、人物的長相與動作、服裝、物體和背景保持不變。"
   },
+  "room": {
+    "people": "線上成員",
+    "follow": "跟隨視角",
+    "following": "正在跟隨 {name}",
+    "stop": "停止跟隨"
+  },
   "comments": {
+    "list": "留言列表",
+    "unresolved": "未解決",
+    "resolved": "已解決",
+    "noOpen": "尚無未解決的留言",
+    "noResolved": "尚無已解決的留言",
+    "hidden": "節點已隱藏",
     "title": "留言",
     "add": "新增留言",
     "open": "開啟 {name} 的留言",
@@ -878,5 +904,130 @@
     "revoke": "撤銷連結",
     "signIn": "登入後可編輯",
     "ownerOnly": "只有畫布的擁有者可以新增檔案或生成結果"
+  },
+  "director": {
+    "target": "目標點",
+    "conflict": "場景已被其他成員修改或刪除",
+    "fork": "另存為新節點",
+    "label": "3D 導演台",
+    "new": "新增 3D 導演台",
+    "open": "開啟導演台",
+    "createFailed": "無法新增 3D 導演台",
+    "saveFailed": "無法儲存 3D 導演台",
+    "itemsMax": {
+      "other": "一個導演台最多 {count} 個物件"
+    },
+    "figure": "人物",
+    "camera": "機位",
+    "kinds": {
+      "box": "方塊",
+      "cylinder": "圓柱",
+      "sphere": "球體",
+      "cone": "圓錐"
+    },
+    "add": "新增",
+    "objects": "物件",
+    "cameras": "機位",
+    "addCamera": "新增機位",
+    "free": "自由視角",
+    "handle": "控制把手",
+    "handles": {
+      "translate": "移動",
+      "rotate": "旋轉",
+      "scale": "縮放"
+    },
+    "play": "播放運鏡",
+    "stop": "停止",
+    "secondsValue": {
+      "other": "{count} 秒"
+    },
+    "name": "名稱",
+    "color": "顏色",
+    "colors": {
+      "red": "紅色",
+      "blue": "藍色",
+      "yellow": "黃色",
+      "green": "綠色",
+      "purple": "紫色",
+      "orange": "橙色",
+      "cyan": "青色",
+      "pink": "粉色",
+      "gray": "灰色"
+    },
+    "colorJoin": "、",
+    "character": "對應的角色圖片",
+    "chooseImage": "從畫布選擇圖片",
+    "changeImage": "更換圖片",
+    "noImages": "畫布上還沒有圖片",
+    "position": "位置",
+    "rotation": "旋轉",
+    "height": "身高",
+    "size": "大小",
+    "pose": "姿態",
+    "poses": {
+      "stand": "站立",
+      "walk": "行走",
+      "run": "奔跑",
+      "sit": "坐",
+      "kneel": "單膝跪",
+      "crouch": "蹲",
+      "lie": "平躺",
+      "wave": "揮手",
+      "point": "指向前方",
+      "fight": "格鬥"
+    },
+    "joint": "關節",
+    "joints": {
+      "head": "頭",
+      "spine": "胸",
+      "hips": "髖",
+      "shoulderL": "左肩",
+      "elbowL": "左肘",
+      "shoulderR": "右肩",
+      "elbowR": "右肘",
+      "hipL": "左胯",
+      "kneeL": "左膝",
+      "hipR": "右胯",
+      "kneeR": "右膝"
+    },
+    "axes": {
+      "bend": "前後彎曲",
+      "twist": "扭轉",
+      "tilt": "左右傾斜"
+    },
+    "lens": "焦距",
+    "keys": "關鍵影格",
+    "keyName": "關鍵影格 {number}",
+    "addKey": "以目前畫面新增關鍵影格",
+    "removeKey": "刪除關鍵影格",
+    "move": "運鏡",
+    "moves": {
+      "push": "推近",
+      "pull": "拉遠",
+      "left": "左移",
+      "right": "右移",
+      "rise": "升高",
+      "fall": "降低",
+      "orbitLeft": "向左環繞",
+      "orbitRight": "向右環繞"
+    },
+    "render": "算圖",
+    "renderTitle": "算圖「{name}」",
+    "renderCount": {
+      "other": "輸出 {count} 項"
+    },
+    "rendering": "正在算圖……",
+    "renderFailed": "算圖失敗",
+    "outputs": {
+      "color": "彩色素模圖",
+      "depth": "深度圖",
+      "skeleton": "骨架圖",
+      "video": "運鏡影片"
+    },
+    "videoNeedsKeys": "新增第二個關鍵影格後可以輸出影片",
+    "drafts": "用結果新增草稿",
+    "imagePrompt": "{image} 是用 3D 素模搭建的構圖示意。按它的機位、透視、構圖，以及人物的站位、朝向與姿勢生成畫面。素模和體塊換成真實的人物、物體與環境，不保留它們的顏色與材質。",
+    "videoPrompt": "{video} 是用 3D 素模預演的鏡頭。按它的運鏡軌跡、速度、構圖，以及人物的站位、朝向與起始姿勢生成影片。素模和體塊換成真實的人物、物體與環境，不保留它們的顏色與材質。",
+    "characterPrompt": "{color}素模對應 {image} 中的角色，長相、髮型與服裝都與圖中一致。"
   }
 }

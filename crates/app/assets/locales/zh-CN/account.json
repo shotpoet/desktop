@@ -229,6 +229,17 @@
     "editLimits": "修改 {name} 的积分上限"
   },
   "folder": {
+    "scopeError": "此目录属于其他工作区，请选择单独的资源库。",
+    "limited": "下载已达频率上限，稍后自动继续。",
+    "scanning": "正在核对生成记录",
+    "history": "历史生成结果",
+    "included": "同步范围包含选库前的生成结果。",
+    "historyHint": "将当前工作区所有 Agent 和画布项目中缺失的历史原件下载到此目录，可能占用较多空间。",
+    "backfill": "补存历史",
+    "saveFile": "保存原件到磁盘资源库",
+    "savingFile": "正在保存原件",
+    "queued": "原件已加入同步队列",
+    "disconnected": "磁盘资源库未连接",
     "exportFailed": "无法写入资源库，成片已保留在 {path}。",
     "title": "磁盘资源库",
     "location": "保存位置",

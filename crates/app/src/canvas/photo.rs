@@ -75,7 +75,7 @@ impl Canvas {
 
     pub(super) fn photo_tools(&self, node: &Value, p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
         let out = output(node);
-        if self.read_only || media(node) != "image" || !out["id"].is_string() || out["status"] != "succeeded" || !out["deletedAt"].is_null()
+        if !self.owner() || media(node) != "image" || !out["id"].is_string() || out["status"] != "succeeded" || !out["deletedAt"].is_null()
         {
             return None;
         }
@@ -97,7 +97,7 @@ impl Canvas {
     }
 
     fn open_photo(&mut self, mode: &'static str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.read_only || self.studio.saving || self.studio.active() {
+        if !self.owner() || self.studio.saving || self.studio.active() {
             return;
         }
         let Some(node) = self.selected.first().and_then(|id| self.node(id)).cloned() else { return };
@@ -197,7 +197,7 @@ impl Canvas {
 
     pub(super) fn sync_photo(&mut self) {
         let valid = |target: &Target| self.nodes.iter().any(|n| key(n) == target.node && output(n)["id"] == target.file);
-        if self.read_only || self.studio.active.as_ref().is_some_and(|t| !valid(t) || !self.boxes.contains_key(&t.node)) {
+        if !self.owner() || self.studio.active.as_ref().is_some_and(|t| !valid(t) || !self.boxes.contains_key(&t.node)) {
             self.studio.active = None;
             self.studio.image = None;
             self.studio.reset();
@@ -211,7 +211,7 @@ impl Canvas {
         if self.studio.saving {
             return;
         }
-        if self.read_only || self.node(&target.node).is_none_or(|n| output(n)["id"] != target.file) {
+        if !self.owner() || self.node(&target.node).is_none_or(|n| output(n)["id"] != target.file) {
             paint.update(cx, |paint, cx| paint.reset_busy(cx));
             toast::error(cx, t("canvas.run.reason.changed"));
             return;
@@ -248,6 +248,7 @@ impl Canvas {
                         if let Some(local) = &s.local {
                             local.saver.canvas_result(&this.name, id);
                         }
+                        s.load_profile(cx);
                         cx.notify();
                     });
                     this.studio.editors.remove(&target);

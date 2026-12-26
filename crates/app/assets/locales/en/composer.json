@@ -98,6 +98,14 @@
     "maxAudios": {
       "one": "Add up to {count} reference audio clip",
       "other": "Add up to {count} reference audio clips"
+    },
+    "audioTooShort": {
+      "one": "Each reference audio clip must be at least {count} second",
+      "other": "Each reference audio clip must be at least {count} seconds"
+    },
+    "audioTooLong": {
+      "one": "Reference audio can total at most {count} second",
+      "other": "Reference audio can total at most {count} seconds"
     }
   },
   "files": {
@@ -160,5 +168,7 @@
   "slot": {
     "next": "Next blank",
     "reset": "Reset"
-  }
+  },
+  "memberCapShort": "Monthly limit reached",
+  "promptCount": "{length} / {max} characters"
 }

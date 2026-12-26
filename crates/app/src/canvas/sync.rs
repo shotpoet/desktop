@@ -35,6 +35,45 @@ impl Canvas {
         self.load(false, cx);
     }
 
+    pub(super) fn deny_access(&mut self, cx: &mut Context<Self>) {
+        self.failed = true;
+        self.denied = true;
+        self.read_only = true;
+        self.board.clear();
+        self.name.clear();
+        self.title = Default::default();
+        self.at = 0;
+        self.room = Default::default();
+        self.viewer = None;
+        self.member_view = None;
+        self.watch = None;
+        self.viewport_dirty = false;
+        self.viewport_timer = None;
+        self.nodes.clear();
+        self.frames.clear();
+        self.groups.clear();
+        self.reset_editors();
+        self.relayout();
+        self.sync_photo();
+        self.sync_clips(cx);
+        cx.notify();
+    }
+
+    fn reset_editors(&mut self) {
+        self.director = None;
+        self.director_job = None;
+        self.director_thumbs.borrow_mut().clear();
+        self.writes.clear();
+        self.undo.clear();
+        self.redo.clear();
+        self.drag = None;
+        self.panel = None;
+        self.chat_open = false;
+        self.assistant = Default::default();
+        self.inspector = Default::default();
+        self.reshoot_pending.clear();
+    }
+
     pub(super) fn load(&mut self, full: bool, cx: &mut Context<Self>) {
         if self.busy || self.loading || self.drag.is_some() {
             self.refresh_pending = true;
@@ -49,6 +88,7 @@ impl Canvas {
         let board = self.board.clone();
         let since = self.at;
         let revision = self.revision;
+        let initial = board.is_empty();
         cx.spawn(async move |this, cx| {
             let reply = shotpoet_core::spawn(async move {
                 if full || board.is_empty() {
@@ -60,6 +100,9 @@ impl Canvas {
             .await;
             let _ = this.update(cx, |this, cx| {
                 this.loading = false;
+                if this.denied && !initial {
+                    return;
+                }
                 if this.revision != revision || this.drag.is_some() || this.busy {
                     this.refresh(cx);
                     return;
@@ -73,15 +116,8 @@ impl Canvas {
                         this.failed = true;
                         match result {
                             Ok(Err(Error::Unauthorized)) => this.store.update(cx, |_, cx| cx.emit(SessionExpired)),
-                            Ok(Err(Error::Status { status: 403 | 404, .. })) => {
-                                this.read_only = true;
-                                this.nodes.clear();
-                                this.frames.clear();
-                                this.groups.clear();
-                                this.relayout();
-                                this.sync_photo();
-                                this.sync_clips(cx);
-                            }
+                            Ok(Err(Error::Status { status: 403 | 404, .. })) => this.deny_access(cx),
+                            Ok(Err(err)) if !initial => this.retry_live(full, err, cx),
                             _ => {}
                         }
                     }
@@ -103,8 +139,11 @@ impl Canvas {
             return;
         }
         self.name = snapshot.project["name"].as_str().unwrap_or_default().to_owned();
+        self.title.project = key(&snapshot.project).to_owned();
+        self.title.linked = serde_json::from_value(snapshot.project["agent"].clone()).ok();
         self.board = board.to_owned();
         self.member_view = snapshot.member_view;
+        self.room.member_tag = snapshot.board["memberTag"].as_str().unwrap_or_default().to_owned();
         self.auto = snapshot.board["mode"] == "auto";
         let viewport = &snapshot.board["viewport"];
         let upgrade = snapshot.board["layoutVersion"].as_u64().is_some_and(|version| version < u64::from(LAYOUT_VERSION));
@@ -142,12 +181,23 @@ impl Canvas {
                 .collect::<serde_json::Map<_, _>>()
                 .into();
             let mut body = json!({"positions":positions,"layoutVersion":LAYOUT_VERSION,"upgrade":true});
-            if viewport.is_object() && self.member_view.is_none() {
+            if viewport.is_object() && self.member_view.is_none() && self.owner() {
                 body["viewport"] = self.viewport();
             }
             self.send(Method::PUT, self.endpoint("layout"), body, cx);
         }
         if first {
+            if let Some(asset) = self.requested_asset.take()
+                && self.selected.is_empty()
+                && let Some(node) = self.nodes.iter().find(|n| {
+                    array(&n["generation"]["outputs"])
+                        .iter()
+                        .chain(std::iter::once(&n["upload"]["output"]))
+                        .any(|out| out["id"] == asset || out["slug"] == asset)
+                })
+            {
+                self.selected.push(key(node).to_owned());
+            }
             if !self.selected.is_empty() || !viewport.is_object() {
                 self.fit(!self.selected.is_empty());
             }
@@ -182,12 +232,24 @@ impl Canvas {
         self.at = content.at;
         self.groups = content.groups;
         self.frames = content.frames;
-        self.read_only = content.access.as_deref() == Some("view");
-        self.refresh_run(cx);
+        let editable = if self.guest {
+            content.access.as_deref() == Some("edit") && self.client(cx).has_session()
+        } else {
+            content.access.as_deref().is_none_or(|s| s.is_empty() || s == "own")
+        };
+        if !editable && !self.read_only {
+            self.reset_editors();
+        }
+        self.read_only = !editable;
+        self.denied = false;
+        self.sign_in = self.guest && content.sign_in && !self.client(cx).has_session();
+        self.update_live_access(cx);
         self.failed = false;
         self.relayout();
         self.sync_photo();
-        if content.access.as_deref().is_none_or(|s| s == "own") {
+        self.director_sync();
+        if self.owner() {
+            self.refresh_run(cx);
             self.watch_outputs(cx);
         } else {
             self.watch = None;
@@ -199,7 +261,9 @@ impl Canvas {
         self.sync_clips(cx);
         let paths = self.nodes.iter().filter_map(preview).map(str::to_owned).collect();
         self.store.update(cx, |store, cx| store.ensure_images(paths, cx));
-        if let Some(local) = &self.store.read(cx).local {
+        if self.owner()
+            && let Some(local) = &self.store.read(cx).local
+        {
             local.saver.observe_canvas(&self.name, &self.nodes);
         }
     }
@@ -207,7 +271,7 @@ impl Canvas {
     /// 生成进度按生成记录查询，节点切换版本后丢弃上个版本的响应
     fn watch_outputs(&mut self, cx: &mut Context<Self>) {
         use futures::{StreamExt as _, stream};
-        if self.watch.is_some() || self.read_only {
+        if self.watch.is_some() || !self.owner() {
             return;
         }
         let pending = |n: &Value| {
@@ -294,6 +358,7 @@ impl Canvas {
                         this.relayout();
                     }
                     this.sync_media(cx);
+                    this.store.update(cx, |s, cx| s.load_profile(cx));
                     cx.notify();
                 }
                 if retry || changed {
@@ -308,8 +373,9 @@ impl Canvas {
     }
 
     pub(super) fn viewport_changed(&mut self, cx: &mut Context<Self>) {
+        self.stop_following(cx);
         cx.notify();
-        if self.read_only {
+        if !self.owner() {
             return;
         }
         self.viewport_dirty = true;
@@ -320,7 +386,7 @@ impl Canvas {
     }
 
     pub(super) fn save_viewport(&mut self, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.viewport_dirty) && !self.board.is_empty() {
+        if std::mem::take(&mut self.viewport_dirty) && self.owner() && !self.board.is_empty() {
             if let Some(view) = &self.member_view {
                 view.save(self.viewport());
             } else {
@@ -377,6 +443,7 @@ impl Canvas {
                 Err(_) => {
                     let _ = this.update(cx, |this, cx| {
                         this.busy = false;
+                        this.director_error();
                         this.writes.clear();
                         this.reshoot_pending.clear();
                         this.closing = false;
@@ -389,6 +456,9 @@ impl Canvas {
             };
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
+                if this.denied {
+                    return;
+                }
                 match result {
                     Ok((code, reply)) => {
                         this.complete(&command, direction, code, &reply, cx);
@@ -398,6 +468,7 @@ impl Canvas {
                         this.reshoot_pending.clear();
                         this.closing = false;
                         let conflict = matches!(err, Error::Status { status: 409, .. });
+                        this.director_error();
                         this.inspector_write_failed(&command.path, &command.body, conflict, cx);
                         while let Some((pending, _)) = this.writes.pop_front() {
                             this.inspector_write_failed(&pending.path, &pending.body, false, cx);
@@ -434,8 +505,20 @@ impl Canvas {
             }
         }
         let path = &command.path;
+        if path == "/api/canvas/templates" || path.starts_with("/api/canvas/templates/") {
+            self.template_changed(&command.method, path, reply, cx);
+            return;
+        }
+        if path.starts_with("/api/canvas/projects/")
+            && let Some(name) = reply["name"].as_str()
+        {
+            self.name = name.to_owned();
+        }
         if path.ends_with("/layout") && command.body["viewport"].is_object() && command.body["upgrade"].is_null() {
             return;
+        }
+        if command.method == Method::PUT && path.ends_with("/content") {
+            self.apply_replacement(reply, cx);
         }
         if command.method == Method::PATCH && path.ends_with("/nodes") {
             // 批量接口可以只返回状态码。下一次撤销和连续拖动都使用本次已保存的值
@@ -444,7 +527,7 @@ impl Canvas {
                     let Some(item) = items.iter_mut().find(|v| key(v) == key(patch)) else { continue };
                     if let Some(fields) = patch.as_object() {
                         for (name, value) in fields {
-                            if !matches!(name.as_str(), "key" | "expect" | "expectText" | "unplaced") {
+                            if !name.starts_with("expect") && !matches!(name.as_str(), "key" | "unplaced") {
                                 item[name] = value.clone();
                             }
                         }
@@ -462,6 +545,9 @@ impl Canvas {
                     *node = updated.clone();
                 }
             }
+            for patch in array(&command.body["nodes"]) {
+                self.director_saved(patch, cx);
+            }
             if self.drag.is_none() {
                 self.relayout();
             }
@@ -475,8 +561,11 @@ impl Canvas {
                 self.nodes.push(reply.clone());
             }
             self.relayout();
-            self.select(vec![id], cx);
+            self.select(vec![id.clone()], cx);
             self.bring_into_view();
+            if reply["kind"] == "tool" {
+                self.open_director(id, cx);
+            }
         } else if path.ends_with("/removals") {
             self.selected.clear();
         } else if path.ends_with("/nodes/batch") || path.ends_with("/restore") || path.ends_with("/expand") {
@@ -493,10 +582,20 @@ impl Canvas {
                 }
             }
         }
-        if (path.ends_with("/launch") || path.starts_with("/api/generations") || path.ends_with("/runs"))
+        if self.owner()
+            && (path.ends_with("/launch") || path.starts_with("/api/generations") || path.ends_with("/runs"))
             && let Some(local) = &self.store.read(cx).local
         {
+            if let Some(generation) = reply["generation"]["key"].as_str() {
+                local.saver.canvas_result(&self.name, generation);
+            }
+            for member in array(&reply["members"]) {
+                if let Some(generation) = member["generation"].as_str() {
+                    local.saver.canvas_result(&self.name, generation);
+                }
+            }
             local.saver.now();
+            self.store.update(cx, |s, cx| s.load_profile(cx));
         }
         self.refresh_pending = true;
     }
@@ -523,6 +622,9 @@ impl Canvas {
             let group = self.groups.iter().find(|g| key(g) == id)?;
             return match cmd.method {
                 Method::DELETE => Some(Command::new(Method::POST, self.endpoint("groups"), group.clone())),
+                Method::PATCH if body["name"].is_string() => {
+                    Some(Command::new(Method::PATCH, path.clone(), json!({"name":group["name"],"expectName":body["name"]})))
+                }
                 Method::PATCH if body["hidden"].is_boolean() => {
                     Some(Command::new(Method::PATCH, path.clone(), json!({"hidden":group["hidden"]})))
                 }
@@ -552,7 +654,11 @@ impl Canvas {
                 }
                 positions[k] = json!([n["x"], n["y"]]);
             }
-            return Some(Command::new(Method::PUT, path.clone(), json!({"positions":positions,"layoutVersion":LAYOUT_VERSION})));
+            return Some(Command::new(
+                Method::PUT,
+                path.clone(),
+                json!({"positions":positions,"expectPositions":body["positions"],"layoutVersion":LAYOUT_VERSION}),
+            ));
         }
         if cmd.method != Method::PATCH || (!path.ends_with("/nodes") && !path.starts_with("/api/canvas/nodes/")) {
             return None;
@@ -564,7 +670,7 @@ impl Canvas {
             let id = if batch { key(change) } else { path.rsplit('/').next()? };
             let node = self.node(id)?;
             let mut patch = json!({"key":id});
-            for field in ["name", "order", "text", "frame", "bypass", "draft", "inputs", "x", "y"] {
+            for field in ["scene", "name", "order", "text", "frame", "bypass", "draft", "inputs", "x", "y"] {
                 if change.get(field).is_none() {
                     continue;
                 }
@@ -579,8 +685,16 @@ impl Canvas {
                     node[field].clone()
                 };
             }
-            if change.get("text").is_some() {
-                patch["expectText"] = change["text"].clone();
+            for (field, expected) in [("text", "expectText"), ("name", "expectName"), ("frame", "expectFrame")] {
+                if let Some(value) = change.get(field) {
+                    patch[expected] = value.clone();
+                }
+            }
+            if let Some(scene) = change.get("scene") {
+                patch["expectScene"] = scene.clone();
+            }
+            if change["x"].is_number() && change["y"].is_number() {
+                patch["expectPosition"] = json!({"x":change["x"],"y":change["y"]});
             }
             if change.get("draft").is_some() || change.get("inputs").is_some() {
                 let mut expect = json!({"inputs":change.get("inputs").unwrap_or(&node["inputs"])});
@@ -599,8 +713,9 @@ impl Canvas {
         for change in array(&body["frames"]) {
             let current = self.frames.iter().find(|f| key(f) == key(change))?;
             let mut patch = json!({"key":key(change)});
-            for field in change.as_object()?.keys() {
+            for field in change.as_object()?.keys().filter(|field| !matches!(field.as_str(), "key" | "expect")) {
                 patch[field] = current[field].clone();
+                patch["expect"][field] = change[field].clone();
             }
             frames.push(patch);
         }

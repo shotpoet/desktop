@@ -1,0 +1,95 @@
+//! 将白模运镜逐帧送给 FFmpeg，保留首尾两个关键帧
+
+use shotpoet_exporter::{CancellationToken, Resolution, Toolchain, frame_size};
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+use super::super::{active, aspect, new_key};
+use super::{Value, World, camera_at};
+
+pub(in crate::canvas::director) fn video(
+    world: &mut World,
+    scene: &Value,
+    cancel: &CancellationToken,
+    mut progress: impl FnMut(f32),
+) -> anyhow::Result<Vec<u8>> {
+    let camera = active(scene);
+    anyhow::ensure!(camera["keys"][1].is_object());
+    let (w, h) = frame_size(f64::from(aspect(scene)), Resolution::P720);
+    let frames = camera["seconds"].as_u64().unwrap_or(5).clamp(1, 15) * 24;
+    let tools = Toolchain::locate(None)?;
+    let encoder = tools.pick_encoder()?;
+    let dir = shotpoet_core::paths::data_dir().join("director");
+    std::fs::create_dir_all(&dir)?;
+    let file = dir.join(format!("{}.mp4", new_key()));
+    let mut cmd = Command::new(&tools.ffmpeg);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    cmd.args([
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-nostdin",
+        "-f",
+        "rawvideo",
+        "-pixel_format",
+        "rgba",
+        "-video_size",
+        &format!("{w}x{h}"),
+        "-framerate",
+        "24",
+        "-i",
+        "pipe:0",
+        "-an",
+        "-c:v",
+        encoder,
+        "-b:v",
+        "6000000",
+        "-g",
+        "48",
+        "-vf",
+        "scale=in_range=full:out_range=tv:out_color_matrix=bt709,format=yuv420p",
+        "-colorspace",
+        "bt709",
+        "-color_trc",
+        "bt709",
+        "-color_primaries",
+        "bt709",
+        "-movflags",
+        "+faststart",
+    ]);
+    match encoder {
+        "libx264" => {
+            cmd.args(["-preset", "fast", "-profile:v", "high"]);
+        }
+        "h264_videotoolbox" => {
+            cmd.args(["-allow_sw", "1", "-profile:v", "high"]);
+        }
+        _ => {}
+    }
+    let mut child = cmd.arg(&file).stdin(Stdio::piped()).stdout(Stdio::null()).spawn()?;
+    let encoded = (|| -> anyhow::Result<()> {
+        let mut input = child.stdin.take().ok_or_else(|| anyhow::anyhow!("ffmpeg stdin"))?;
+        for i in 0..frames {
+            anyhow::ensure!(!cancel.is_cancelled());
+            let key = camera_at(camera, i as f32 / (frames - 1) as f32);
+            let image = world.draw(scene, &key, "color", w, h);
+            input.write_all(image.data())?;
+            progress((i + 1) as f32 / frames as f32);
+        }
+        Ok(())
+    })();
+    if encoded.is_err() {
+        let _ = child.kill();
+    }
+    let result = child.wait();
+    let video = encoded.and_then(|_| {
+        anyhow::ensure!(result?.success());
+        Ok(std::fs::read(&file)?)
+    });
+    let _ = std::fs::remove_file(file);
+    video
+}

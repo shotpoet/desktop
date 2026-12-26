@@ -149,6 +149,9 @@ impl AppStore {
                         } else {
                             this.account.credits = started.balance;
                         }
+                        if canvas {
+                            cx.emit(CutCharged);
+                        }
                         this.editing.quote = None;
                         this.load_quote(cx);
                         this.editing.cuts.pending.insert(edit.key.clone(), started.key.clone());

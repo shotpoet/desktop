@@ -387,7 +387,6 @@ fn reqwest_get() -> reqwest::Method {
 /// 导出失败的原因，已转成界面文案；`Cancelled` 为用户停止
 enum Failure {
     Cancelled,
-    LibraryWrite(PathBuf),
     Message(String),
 }
 
@@ -421,6 +420,13 @@ fn api_failure(error: &ApiError) -> Failure {
             Failure::Message(translate_server(message))
         }
         _ => Failure::Message(t("agent.editing.exportFailed")),
+    }
+}
+
+fn with_path(error: &ApiError, output: &Path) -> Failure {
+    match api_failure(error) {
+        Failure::Message(message) => Failure::Message(format!("{message}\n{}", output.display())),
+        failure => failure,
     }
 }
 
@@ -506,8 +512,7 @@ struct Pipeline {
     canvas: bool,
     materials: Materials,
     client: Arc<Client>,
-    workspace: Option<Arc<Workspace>>,
-    local: bool,
+    destination: Option<(Arc<Workspace>, String)>,
 }
 
 async fn run(context: Pipeline, request: ExportRequest, shared: Shared, cancel: CancellationToken) -> Result<Done, Failure> {
@@ -544,17 +549,14 @@ async fn run(context: Pipeline, request: ExportRequest, shared: Shared, cancel: 
     }
 
     // 渲染
-    let directory = if let Some(workspace) = context.workspace.as_ref().filter(|_| context.local) {
-        workspace.data_dir().join("exports")
-    } else {
-        cache_dir().join("exports")
-    };
+    let directory =
+        if let Some((workspace, _)) = &context.destination { workspace.data_dir().join("exports") } else { cache_dir().join("exports") };
 
     std::fs::create_dir_all(&directory).map_err(|_| Failure::Message(t("agent.editing.exportFailed")))?;
 
     let output = directory.join(format!("{}.mp4", client_key()));
     let options = ExportOptions {
-        local: context.local || context.canvas,
+        local: context.destination.is_some() || context.canvas,
         normalize: request.normalize,
         ..ExportOptions::new(resolution, request.fps, request.ratio)
     };
@@ -591,10 +593,12 @@ async fn run(context: Pipeline, request: ExportRequest, shared: Shared, cancel: 
     }
 
     let result = publish(&context, &request, &shared, &tools, &output, &report.width, &report.height).await;
-    let remove = if context.canvas {
+    let remove = if context.destination.is_some() {
+        matches!(result, Err(Failure::Cancelled))
+    } else if context.canvas {
         result.as_ref().is_ok_and(|done| done.manual.as_ref() != Some(&output))
     } else {
-        !matches!(result, Err(Failure::LibraryWrite(_)))
+        true
     };
     if remove {
         let _ = std::fs::remove_file(&output);
@@ -612,23 +616,28 @@ async fn publish(
     width: &u32,
     height: &u32,
 ) -> Result<Done, Failure> {
-    let video = std::fs::read(output).map_err(|_| Failure::Message(t("agent.editing.exportWriteFailed")))?;
+    let retained = |key: &str| Failure::Message(format!("{}\n{}", t(key), output.display()));
+    let video = || {
+        std::fs::read(output).map_err(|_| {
+            if context.destination.is_some() || context.canvas {
+                retained("agent.editing.exportWriteFailed")
+            } else {
+                Failure::Message(t("agent.editing.exportWriteFailed"))
+            }
+        })
+    };
 
     if context.canvas {
-        return canvas::publish(context, request, shared, output, video).await;
+        return canvas::publish(context, request, shared, output, video()?).await;
     }
-    if context.local {
-        let workspace = context.workspace.clone().ok_or_else(|| Failure::Message(t("agent.editing.exportWriteFailed")))?;
-
+    if let Some((workspace, library)) = &context.destination {
         set(shared, ExportPhase::Saving);
 
         let poster_path = output.with_extension("jpg");
         let poster = poster_of(tools, output, &poster_path);
         let _ = std::fs::remove_file(&poster_path);
-        let poster = poster.ok_or_else(|| Failure::Message(t("agent.editing.exportFailed")))?;
+        let poster = poster.ok_or_else(|| retained("agent.editing.exportFailed"))?;
 
-        // 先把成片写入项目目录，再向云端登记；云端拒绝登记时删掉刚写的文件，结果仍未知时留着
-        let token = workspace.stage_export(&request.project, &video).await.map_err(|_| Failure::LibraryWrite(output.to_owned()))?;
         let input = LocalExportRecord {
             timeline: request.timeline.clone(),
             resolution: request.resolution.clone(),
@@ -645,9 +654,7 @@ async fn publish(
                 Ok(record) => break record,
                 Err(error) => {
                     if !result_unknown(&error) || attempt >= RECORD_DELAYS.len() {
-                        workspace.discard_export(&token, result_unknown(&error)).await;
-
-                        return Err(api_failure(&error));
+                        return Err(with_path(&error, output));
                     }
                 }
             }
@@ -657,16 +664,18 @@ async fn publish(
         };
 
         let name = record.title.clone().filter(|title| !title.is_empty()).unwrap_or_else(|| format!("{}.mp4", record.name));
-        let manual = match workspace.commit_export(&token, record.upload.as_deref().unwrap_or_default(), &name).await {
-            Ok(committed) => committed.manual.then_some(committed.file),
-            Err(_) => None,
-        };
+        let manual = workspace
+            .queue_export(library, output, record.upload.as_deref().unwrap_or_default(), &request.project, &name)
+            .await
+            .err()
+            .map(|_| output.to_owned());
 
         return Ok(Done { record, manual });
     }
 
     set(shared, ExportPhase::Uploading);
 
+    let video = video()?;
     let record = context
         .client
         .upload_export(
@@ -747,7 +756,7 @@ impl AppStore {
         self.root.is_some()
     }
 
-    /// 开始导出：素材准备、渲染、暂存、登记与改名依次进行，进度写进 `export.job`
+    /// 开始导出：准备素材、渲染、登记并保存到磁盘资源库，进度写进 `export.job`
     pub fn start_export(&mut self, request: ExportRequest, cx: &mut Context<Self>) {
         if self.export.job.as_ref().is_some_and(ExportJob::busy) {
             return;
@@ -756,21 +765,27 @@ impl AppStore {
         let Some(materials) = self.materials() else { return };
         let cancel = CancellationToken::new();
         let shared: Shared = Arc::new(Mutex::new(ExportPhase::Preparing { done: 0, total: 0 }));
-        let local = self.export_local();
-        let context = Pipeline {
-            canvas: self.canvas_board.is_some(),
-            materials,
-            client: self.client.clone(),
-            workspace: self.local.as_ref().map(|local| local.workspace.clone()),
-            local,
-        };
+        let root = self.root.clone();
+        let client = self.client.clone();
+        let canvas = self.canvas_board.is_some();
         let epoch = self.epoch;
 
         self.export.job = Some(ExportJob { phase: ExportPhase::Preparing { done: 0, total: 0 }, cancel: cancel.clone() });
         cx.notify();
 
         let resolution = request.resolution.clone();
-        let handle = shotpoet_core::spawn(run(context, request, shared.clone(), cancel));
+        let progress = shared.clone();
+        let handle = shotpoet_core::spawn(async move {
+            let destination = if let Some(root) = root {
+                let error = || Failure::Message(t("agent.editing.exportWriteFailed"));
+                let workspace = materials.workspace.clone().ok_or_else(error)?;
+                let library = workspace.export_library(&root).await.map_err(|_| error())?;
+                Some((workspace, library))
+            } else {
+                None
+            };
+            run(Pipeline { canvas, materials, client, destination }, request, progress, cancel).await
+        });
 
         cx.spawn(async move |this, cx| {
             let mut handle = handle;
@@ -808,9 +823,6 @@ impl AppStore {
                     if let Some(job) = this.export.job.as_mut() {
                         let message = match failure {
                             Ok(Err(Failure::Message(message))) => message,
-                            Ok(Err(Failure::LibraryWrite(path))) => {
-                                t_with("account.folder.exportFailed", &[("path", path.display().to_string())])
-                            }
                             _ => t_with("agent.editing.exportFailed", &[("resolution", resolution.clone())]),
                         };
                         job.phase = ExportPhase::Failed(message);
@@ -824,6 +836,9 @@ impl AppStore {
     }
 
     fn finish_export(&mut self, done: Done, epoch: u64, cx: &mut Context<Self>) {
+        if let Some(local) = &self.local {
+            local.saver.now();
+        }
         let record = done.record;
         let name = record.name.clone();
 

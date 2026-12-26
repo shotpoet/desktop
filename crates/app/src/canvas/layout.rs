@@ -110,7 +110,10 @@ impl Rect {
             "audio" => (350., 160.),
             _ => {
                 let out = output(node);
-                let ratio = node["draft"]["ratio"].as_str().or_else(|| node["generation"]["ratio"].as_str());
+                let ratio = node["draft"]["ratio"]
+                    .as_str()
+                    .or_else(|| node["generation"]["ratio"].as_str())
+                    .or_else(|| node["scene"]["ratio"].as_str());
                 let ratio = ratio.and_then(|r| r.split_once(':')).and_then(|(a, b)| Some(a.parse::<f32>().ok()? / b.parse::<f32>().ok()?));
                 let aspect = if num(&out["width"]) > 0. && num(&out["height"]) > 0. {
                     num(&out["width"]) / num(&out["height"])
@@ -130,12 +133,18 @@ pub(super) fn parent(node: &Value) -> Option<&str> {
     node["inputs"][0]["node"].as_str().filter(|&s| s != key(node))
 }
 
-pub(super) fn visible<'a>(nodes: &'a [Value], groups: &[Value], frames: &[Value]) -> Vec<&'a Value> {
+pub(super) fn visible<'a>(
+    nodes: &'a [Value],
+    groups: &[Value],
+    frames: &[Value],
+    solo: Option<&str>,
+    hide_ungrouped: bool,
+) -> Vec<&'a Value> {
     let folded: HashSet<_> = frames.iter().filter(|f| f["collapsed"] == true).map(key).collect();
     let mut shown = HashMap::new();
     for group in groups {
         for id in array(&group["members"]).iter().filter_map(Value::as_str) {
-            *shown.entry(id).or_insert(false) |= group["hidden"] != true;
+            *shown.entry(id).or_insert(false) |= solo.map_or(group["hidden"] != true, |id| id == key(group));
         }
     }
     let mut visible: Vec<_> = nodes
@@ -147,7 +156,7 @@ pub(super) fn visible<'a>(nodes: &'a [Value], groups: &[Value], frames: &[Value]
             if n["kind"] == "draft" {
                 return true;
             }
-            if shown.get(key(n)) == Some(&false) {
+            if !shown.get(key(n)).copied().unwrap_or_else(|| solo.map_or(!hide_ungrouped, |id| id == "ungrouped")) {
                 return false;
             }
             if n["kind"] == "asset" {
@@ -161,13 +170,38 @@ pub(super) fn visible<'a>(nodes: &'a [Value], groups: &[Value], frames: &[Value]
     visible
 }
 
+/// 沿主输入查找最近的可见祖先，跳过折叠画框、隐藏编组与已删除的中间节点
+pub(super) fn visible_parents<'a>(all: &'a [Value], visible: &[&'a Value]) -> HashMap<&'a str, &'a str> {
+    let hidden: HashMap<_, _> = all.iter().filter_map(|n| Some((key(n), parent(n)?))).collect();
+    let shown: HashSet<_> = visible.iter().map(|n| key(n)).collect();
+    let mut parents = HashMap::new();
+    for node in visible {
+        let id = key(node);
+        let Some(mut next) = parent(node) else { continue };
+        let mut seen = HashSet::new();
+        while next != id {
+            if shown.contains(next) {
+                parents.insert(id, next);
+                break;
+            }
+            if !seen.insert(next) {
+                break;
+            }
+            let Some(&p) = hidden.get(next) else { break };
+            next = p;
+        }
+    }
+    parents
+}
+
 /// 先按主输入构建树，计算每列最大宽度与各子树高度，再将父节点和子树垂直居中
-pub(super) fn arrange(nodes: &[&Value], auto: bool) -> HashMap<String, Rect> {
+pub(super) fn arrange(all: &[Value], nodes: &[&Value], auto: bool) -> HashMap<String, Rect> {
+    let parents = visible_parents(all, nodes);
     let mut rects: HashMap<_, _> = nodes.iter().map(|n| (key(n).to_owned(), Rect::from_node(n))).collect();
     let mut roots = vec![];
     let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
     for n in nodes {
-        if let Some(p) = parent(n).filter(|p| rects.contains_key(*p)) {
+        if let Some(&p) = parents.get(key(n)) {
             children.entry(p).or_default().push(key(n));
         } else {
             roots.push(key(n));
@@ -234,7 +268,7 @@ pub(super) fn arrange(nodes: &[&Value], auto: bool) -> HashMap<String, Rect> {
             r.y = y;
         }
         if !auto {
-            if let Some(p) = parent(n).and_then(|p| rects.get(p)) {
+            if let Some(p) = parents.get(key(n)).and_then(|&p| rects.get(p)) {
                 r.x = p.x + p.w + 160.;
                 r.y = p.y;
             }

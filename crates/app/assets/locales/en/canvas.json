@@ -1,4 +1,19 @@
 {
+  "extract": {
+    "title": "Extract",
+    "clip": "Extract clips",
+    "audio": "Extract audio",
+    "play": "Play selection",
+    "pause": "Pause",
+    "hint": "Choose up to {count} clips, {min} to {max} seconds each. Each one is added to the canvas as a video",
+    "tooShort": "This video is shorter than {min} seconds",
+    "save": {
+      "one": "Save clip",
+      "other": "Save {count} clips"
+    },
+    "clipName": "{name} {start}–{end}",
+    "audioName": "{name} audio"
+  },
   "projects": {
     "title": "Canvas",
     "new": "New project",
@@ -881,7 +896,19 @@
     "turnaroundPrompt": "{side} view: the subject in the reference image, for a character sheet. Full body in frame, standing naturally, eye level, plain light gray background, even lighting. Keep the face, hair, build, clothing and accessories the same as the reference image, and show only one subject.",
     "lightPrompt": "Relight the reference image. Key light direction: {side} of the subject, {yaw}° horizontally, {pitch}° high; brightness: {brightness}; color: {tone} at about {temperature}K; quality: {quality}. Shadows, highlights and reflections must match the new key light. Keep the composition, camera position, faces, poses, clothing, objects and background unchanged."
   },
+  "room": {
+    "people": "People on this canvas",
+    "follow": "Follow",
+    "following": "Following {name}",
+    "stop": "Stop following"
+  },
   "comments": {
+    "list": "Comments",
+    "unresolved": "Open",
+    "resolved": "Resolved",
+    "noOpen": "No open comments",
+    "noResolved": "No resolved comments",
+    "hidden": "Node hidden",
     "title": "Comments",
     "add": "Add a comment",
     "open": "Open {name}'s comment",
@@ -906,5 +933,133 @@
     "revoke": "Revoke link",
     "signIn": "Sign in to edit",
     "ownerOnly": "Only the canvas owner can add files or results"
+  },
+  "director": {
+    "target": "Target",
+    "conflict": "Another member changed or deleted the scene",
+    "fork": "Save as new node",
+    "label": "3D stage",
+    "new": "New 3D stage",
+    "open": "Open 3D stage",
+    "createFailed": "Couldn't add the 3D stage",
+    "saveFailed": "Couldn't save the 3D stage",
+    "itemsMax": {
+      "one": "A stage can hold {count} object",
+      "other": "A stage can hold up to {count} objects"
+    },
+    "figure": "Figure",
+    "camera": "Camera",
+    "kinds": {
+      "box": "Box",
+      "cylinder": "Cylinder",
+      "sphere": "Sphere",
+      "cone": "Cone"
+    },
+    "add": "Add",
+    "objects": "Objects",
+    "cameras": "Cameras",
+    "addCamera": "Add camera",
+    "free": "Free view",
+    "handle": "Handle",
+    "handles": {
+      "translate": "Move",
+      "rotate": "Rotate",
+      "scale": "Scale"
+    },
+    "play": "Play camera move",
+    "stop": "Stop",
+    "secondsValue": {
+      "one": "{count} s",
+      "other": "{count} s"
+    },
+    "name": "Name",
+    "color": "Color",
+    "colors": {
+      "red": "red",
+      "blue": "blue",
+      "yellow": "yellow",
+      "green": "green",
+      "purple": "purple",
+      "orange": "orange",
+      "cyan": "cyan",
+      "pink": "pink",
+      "gray": "gray"
+    },
+    "colorJoin": ", ",
+    "character": "Character image",
+    "chooseImage": "Choose an image from the canvas",
+    "changeImage": "Change image",
+    "noImages": "No images on this canvas yet",
+    "position": "Position",
+    "rotation": "Rotation",
+    "height": "Height",
+    "size": "Size",
+    "pose": "Pose",
+    "poses": {
+      "stand": "Stand",
+      "walk": "Walk",
+      "run": "Run",
+      "sit": "Sit",
+      "kneel": "Kneel",
+      "crouch": "Crouch",
+      "lie": "Lie down",
+      "wave": "Wave",
+      "point": "Point",
+      "fight": "Fight"
+    },
+    "joint": "Joint",
+    "joints": {
+      "head": "Head",
+      "spine": "Chest",
+      "hips": "Hips",
+      "shoulderL": "Left shoulder",
+      "elbowL": "Left elbow",
+      "shoulderR": "Right shoulder",
+      "elbowR": "Right elbow",
+      "hipL": "Left hip",
+      "kneeL": "Left knee",
+      "hipR": "Right hip",
+      "kneeR": "Right knee"
+    },
+    "axes": {
+      "bend": "Bend",
+      "twist": "Twist",
+      "tilt": "Tilt"
+    },
+    "lens": "Focal length",
+    "keys": "Keyframes",
+    "keyName": "Keyframe {number}",
+    "addKey": "Add keyframe from the current view",
+    "removeKey": "Delete keyframe",
+    "move": "Camera move",
+    "moves": {
+      "push": "Push in",
+      "pull": "Pull out",
+      "left": "Track left",
+      "right": "Track right",
+      "rise": "Rise",
+      "fall": "Lower",
+      "orbitLeft": "Orbit left",
+      "orbitRight": "Orbit right"
+    },
+    "render": "Render",
+    "renderTitle": "Render from {name}",
+    "renderCount": {
+      "one": "Render {count} file",
+      "other": "Render {count} files"
+    },
+    "rendering": "Rendering…",
+    "renderFailed": "Couldn't render the stage",
+    "outputs": {
+      "color": "Colored figures",
+      "depth": "Depth map",
+      "skeleton": "Skeleton",
+      "video": "Camera move video"
+    },
+    "videoNeedsKeys": "Add a second keyframe to render a video",
+    "drafts": "Create a draft from the result",
+    "imagePrompt": "{image} is a layout made with 3D figures. Generate the picture with the same camera position, perspective, composition, and the figures' placement, facing and poses. Replace the figures and blocks with real people, objects and surroundings, and don't keep their colors or material.",
+    "videoPrompt": "{video} is a shot previewed with 3D figures. Generate the video with the same camera path, speed, composition, and the figures' placement, facing and starting poses. Replace the figures and blocks with real people, objects and surroundings, and don't keep their colors or material.",
+    "characterPrompt": "The {color} figure is the character in {image}, with the same face, hair and clothes."
   }
 }

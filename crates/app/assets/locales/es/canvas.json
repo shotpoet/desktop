@@ -1,4 +1,19 @@
 {
+  "extract": {
+    "title": "Extraer",
+    "clip": "Extraer fragmentos",
+    "audio": "Extraer audio",
+    "play": "Reproducir selección",
+    "pause": "Pausar",
+    "hint": "Elige hasta {count} fragmentos de {min} a {max} segundos. Cada uno se añade al lienzo como vídeo",
+    "tooShort": "Este vídeo dura menos de {min} segundos",
+    "save": {
+      "one": "Guardar fragmento",
+      "other": "Guardar {count} fragmentos"
+    },
+    "clipName": "{name} {start}–{end}",
+    "audioName": "{name} audio"
+  },
   "projects": {
     "title": "Lienzo",
     "new": "Nuevo proyecto",
@@ -881,7 +896,19 @@
     "turnaroundPrompt": "Vista, {side}: el sujeto de la imagen de referencia, para una hoja de personaje. Cuerpo entero en el encuadre, de pie con naturalidad, a la altura de los ojos, fondo liso gris claro, luz uniforme. Mantén el rostro, el cabello, la complexión, la ropa y los accesorios de la imagen de referencia, y muestra un solo sujeto.",
     "lightPrompt": "Cambia la iluminación de la imagen de referencia. Dirección de la luz principal: {side} del sujeto, {yaw}° en horizontal, {pitch}° de altura; brillo: {brightness}; color: {tone} de unos {temperature} K; calidad: {quality}. Las sombras, las luces altas y los reflejos deben coincidir con la nueva luz principal. No cambies la composición, la posición de la cámara, los rostros, las poses, la ropa, los objetos ni el fondo."
   },
+  "room": {
+    "people": "Personas en el lienzo",
+    "follow": "Seguir",
+    "following": "Siguiendo a {name}",
+    "stop": "Dejar de seguir"
+  },
   "comments": {
+    "list": "Comentarios",
+    "unresolved": "Abiertos",
+    "resolved": "Resueltos",
+    "noOpen": "No hay comentarios abiertos",
+    "noResolved": "No hay comentarios resueltos",
+    "hidden": "Nodo oculto",
     "title": "Comentarios",
     "add": "Añadir un comentario",
     "open": "Abrir el comentario de {name}",
@@ -906,5 +933,133 @@
     "revoke": "Revocar enlace",
     "signIn": "Inicia sesión para editar",
     "ownerOnly": "Solo el propietario del lienzo puede añadir archivos o resultados"
+  },
+  "director": {
+    "target": "Objetivo",
+    "conflict": "Otro miembro ha cambiado o eliminado la escena",
+    "fork": "Guardar como nodo nuevo",
+    "label": "Escenario 3D",
+    "new": "Nuevo escenario 3D",
+    "open": "Abrir el escenario 3D",
+    "createFailed": "No se pudo añadir el escenario 3D",
+    "saveFailed": "No se pudo guardar el escenario 3D",
+    "itemsMax": {
+      "one": "Un escenario admite {count} objeto",
+      "other": "Un escenario admite hasta {count} objetos"
+    },
+    "figure": "Figura",
+    "camera": "Cámara",
+    "kinds": {
+      "box": "Cubo",
+      "cylinder": "Cilindro",
+      "sphere": "Esfera",
+      "cone": "Cono"
+    },
+    "add": "Añadir",
+    "objects": "Objetos",
+    "cameras": "Cámaras",
+    "addCamera": "Añadir cámara",
+    "free": "Vista libre",
+    "handle": "Control",
+    "handles": {
+      "translate": "Mover",
+      "rotate": "Rotar",
+      "scale": "Escalar"
+    },
+    "play": "Reproducir el movimiento",
+    "stop": "Detener",
+    "secondsValue": {
+      "one": "{count} s",
+      "other": "{count} s"
+    },
+    "name": "Nombre",
+    "color": "Color",
+    "colors": {
+      "red": "rojo",
+      "blue": "azul",
+      "yellow": "amarillo",
+      "green": "verde",
+      "purple": "morado",
+      "orange": "naranja",
+      "cyan": "cian",
+      "pink": "rosa",
+      "gray": "gris"
+    },
+    "colorJoin": ", ",
+    "character": "Imagen del personaje",
+    "chooseImage": "Elegir una imagen del lienzo",
+    "changeImage": "Cambiar imagen",
+    "noImages": "Aún no hay imágenes en este lienzo",
+    "position": "Posición",
+    "rotation": "Rotación",
+    "height": "Altura",
+    "size": "Tamaño",
+    "pose": "Pose",
+    "poses": {
+      "stand": "De pie",
+      "walk": "Caminar",
+      "run": "Correr",
+      "sit": "Sentado",
+      "kneel": "Arrodillado",
+      "crouch": "Agachado",
+      "lie": "Tumbado",
+      "wave": "Saludar",
+      "point": "Señalar",
+      "fight": "Pelear"
+    },
+    "joint": "Articulación",
+    "joints": {
+      "head": "Cabeza",
+      "spine": "Pecho",
+      "hips": "Cadera",
+      "shoulderL": "Hombro izquierdo",
+      "elbowL": "Codo izquierdo",
+      "shoulderR": "Hombro derecho",
+      "elbowR": "Codo derecho",
+      "hipL": "Muslo izquierdo",
+      "kneeL": "Rodilla izquierda",
+      "hipR": "Muslo derecho",
+      "kneeR": "Rodilla derecha"
+    },
+    "axes": {
+      "bend": "Flexionar",
+      "twist": "Girar",
+      "tilt": "Inclinar"
+    },
+    "lens": "Distancia focal",
+    "keys": "Fotogramas clave",
+    "keyName": "Fotograma clave {number}",
+    "addKey": "Añadir un fotograma clave desde la vista actual",
+    "removeKey": "Eliminar fotograma clave",
+    "move": "Movimiento de cámara",
+    "moves": {
+      "push": "Acercar",
+      "pull": "Alejar",
+      "left": "Travelling a la izquierda",
+      "right": "Travelling a la derecha",
+      "rise": "Subir",
+      "fall": "Bajar",
+      "orbitLeft": "Orbitar a la izquierda",
+      "orbitRight": "Orbitar a la derecha"
+    },
+    "render": "Renderizar",
+    "renderTitle": "Renderizar desde {name}",
+    "renderCount": {
+      "one": "Renderizar {count} archivo",
+      "other": "Renderizar {count} archivos"
+    },
+    "rendering": "Renderizando…",
+    "renderFailed": "No se pudo renderizar el escenario",
+    "outputs": {
+      "color": "Figuras de colores",
+      "depth": "Mapa de profundidad",
+      "skeleton": "Esqueleto",
+      "video": "Vídeo del movimiento de cámara"
+    },
+    "videoNeedsKeys": "Añade un segundo fotograma clave para renderizar un vídeo",
+    "drafts": "Crear un borrador con el resultado",
+    "imagePrompt": "{image} es una composición hecha con figuras 3D. Genera la imagen con la misma posición de cámara, perspectiva y composición, y con la misma ubicación, orientación y pose de las figuras. Sustituye las figuras y los bloques por personas, objetos y entornos reales, sin conservar sus colores ni su material.",
+    "videoPrompt": "{video} es una toma previsualizada con figuras 3D. Genera el vídeo con la misma trayectoria de cámara, velocidad y composición, y con la misma ubicación, orientación y pose inicial de las figuras. Sustituye las figuras y los bloques por personas, objetos y entornos reales, sin conservar sus colores ni su material.",
+    "characterPrompt": "La figura de color {color} es el personaje de {image}, con la misma cara, el mismo pelo y la misma ropa."
   }
 }

@@ -92,6 +92,12 @@
     },
     "maxAudios": {
       "other": "参照音声は {count} 件まで追加できます"
+    },
+    "audioTooShort": {
+      "other": "参照音声は 1 件あたり {count} 秒以上にしてください"
+    },
+    "audioTooLong": {
+      "other": "参照音声の合計は {count} 秒以内にしてください"
     }
   },
   "files": {
@@ -152,5 +158,7 @@
   "slot": {
     "next": "次の空欄",
     "reset": "リセット"
-  }
+  },
+  "memberCapShort": "今月の上限に達しました",
+  "promptCount": "{length} / {max} 文字"
 }

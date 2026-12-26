@@ -9,6 +9,7 @@ use super::{Client, Error};
 use crate::agent::nullable;
 
 pub mod erase;
+mod shared;
 
 pub const LAYOUT_VERSION: u8 = 2;
 
@@ -44,6 +45,8 @@ pub struct Content {
     pub at: i64,
     #[serde(default)]
     pub access: Option<String>,
+    #[serde(default, rename = "signIn")]
+    pub sign_in: bool,
     #[serde(default, deserialize_with = "nullable")]
     pub nodes: Vec<Value>,
     #[serde(default, deserialize_with = "nullable")]
@@ -71,6 +74,10 @@ impl MemberView {
 
 impl Client {
     pub async fn canvas_snapshot(&self, client: &str, slug: &str, team: Option<&str>) -> Result<Snapshot, Error> {
+        if self.is_canvas_guest() {
+            let request = self.request(Method::GET, "/api/canvas/board")?.header("X-Canvas-Client", client);
+            return self.json(request).await;
+        }
         let slug: String = url::form_urlencoded::byte_serialize(slug.as_bytes()).collect();
         let mut request = self.request(Method::GET, &format!("/api/canvas/projects/{slug}"))?.header("X-Canvas-Client", client);
         if let Some(key) = team {

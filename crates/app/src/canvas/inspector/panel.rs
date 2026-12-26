@@ -211,12 +211,27 @@ impl Canvas {
             return footer.child(label(t("canvas.node.bypassed"), p));
         }
         let problem = self.blocked(edit, cx);
+        if edit.kind == "draft" && problem.is_some() {
+            let ids = self.ancestors(&edit.key);
+            if ids.len() > 1 {
+                footer = footer.child(
+                    button::outline("generate-to", t("canvas.menu.generateTo"))
+                        .small()
+                        .disabled(self.busy || edit.save_error.is_some())
+                        .on_click(cx.listener(move |this, _, _, cx| this.plan_nodes(ids.clone(), cx))),
+                );
+            }
+        }
         let disabled = edit.save_error.is_some() || self.busy || problem.is_some();
         if let Some(problem) = problem {
             footer = footer.child(label(problem, p));
         }
         let action = if edit.modified() {
             "canvas.composer.newVersion"
+        } else if edit.kind == "generation"
+            && array(&node["generation"]["outputs"]).iter().all(|o| o["status"] == "failed" || o["error"].is_string())
+        {
+            "common.retry"
         } else if edit.kind == "generation" {
             "create.rerun"
         } else {
@@ -247,6 +262,7 @@ impl Canvas {
             self.fetch_fixed_models(kind, cx);
         }
         self.bind_editor(&node, window, cx);
+        let library = self.library_control(&node, cx);
         let edit = self.inspector.active.as_ref().unwrap();
         let textual = matches!(edit.kind.as_str(), "text" | "script");
         let generation = matches!(edit.kind.as_str(), "draft" | "generation") && !tool(&node);
@@ -255,6 +271,7 @@ impl Canvas {
         let title = match kind {
             "text" => t("canvas.labels.text"),
             "script" => t("canvas.labels.script"),
+            "tool" => t("canvas.director.label"),
             _ => t(&format!("common.{kind}")),
         };
         let header = div()
@@ -288,9 +305,43 @@ impl Canvas {
             .gap(px(14.))
             .px(px(16.))
             .pb(px(20.));
+        if kind == "tool" {
+            let id = edit.key.clone();
+            body = body.child(
+                button::outline("d-open", t("canvas.director.open"))
+                    .fill()
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_director(id.clone(), cx))),
+            );
+        }
+        body = body.children(library);
         let locked = self.in_run(&edit.key);
+        if let Some(status) = self.member_status(&edit.key) {
+            body = body.child(label(status, p));
+        }
         if locked {
             body = body.child(label(t("canvas.run.locked"), p));
+        }
+        if self.owner() && generation && !locked {
+            if let Some(error) =
+                array(&node["generation"]["outputs"]).iter().find_map(|o| o["error"].as_str().filter(|text| !text.is_empty()))
+            {
+                body = body.child(div().t_small().text_color(p.warning).child(crate::i18n::translate_server(error)));
+            }
+            let changed = self.stale_sources(&node);
+            if !changed.is_empty() {
+                let names = changed.iter().filter_map(|k| self.node(k)).map(super::super::edit::title).collect::<Vec<_>>().join(" · ");
+                let id = edit.key.clone();
+                body = body.child(
+                    section()
+                        .child(label(t_with("canvas.stale.from", &[("names", names), ("count", changed.len().to_string())]), p))
+                        .child(
+                            button::outline("refresh-node", t("canvas.stale.refresh"))
+                                .small()
+                                .disabled(self.busy || running(&node) || edit.modified())
+                                .on_click(cx.listener(move |this, _, _, cx| this.plan_nodes(vec![id.clone()], cx))),
+                        ),
+                );
+            }
         }
         if !self.read_only && !locked && edit.save_error.is_some() {
             body = body.child(self.conflict(edit, cx));
@@ -298,7 +349,7 @@ impl Canvas {
         if edit.kind != "draft" && !self.read_only {
             body = body.child(section().child(label(t("canvas.node.name"), p)).child(field::input(&edit.name, window, cx)));
         }
-        if array(&node["versions"]).len() > 1 {
+        if self.owner() && array(&node["versions"]).len() > 1 {
             body = body.child(self.version_controls(&node, edit, cx));
         }
         let outputs = array(&node["generation"]["outputs"]);
@@ -311,7 +362,7 @@ impl Canvas {
                 .collect();
             body = body.child(self.pick("chosen", t("canvas.results.title"), &node["chosen"], choices, cx));
         }
-        if self.read_only || locked || tool(&node) || edit.kind == "asset" {
+        if self.read_only || locked || tool(&node) || edit.kind == "asset" || (edit.kind == "generation" && !self.owner()) {
             let text = if textual { string(&node["text"]).to_owned() } else { super::super::layout::prompt(&node) };
             if !text.is_empty() {
                 body = body.child(div().flex_none().t_body().child(text));
@@ -346,7 +397,7 @@ impl Canvas {
                         .child(Textarea::new(&edit.editor).h(px(if textual { 176. } else { 108. })).token(token_chip)),
                 );
             }
-            if textual {
+            if textual && self.owner() {
                 body = body.child(self.text_actions(&node, edit, cx));
             } else if generation {
                 body = body.child(if fixed { self.fixed_controls(edit, cx) } else { self.visual_controls(edit, cx) });
@@ -375,8 +426,9 @@ impl Canvas {
             .occlude()
             .child(header)
             .children(self.photo_tools(&node, p, cx))
+            .children(self.media_tools(&node, p, cx))
             .child(body)
-            .when(generation && !self.read_only && !locked, |b| b.child(self.generation_footer(&node, edit, cx)))
+            .when(generation && self.owner() && !locked, |b| b.child(self.generation_footer(&node, edit, cx)))
             .children(popup)
             .into_any_element()
     }

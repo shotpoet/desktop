@@ -11,7 +11,7 @@ use super::parts::*;
 use crate::i18n::t;
 use crate::store::AppStore;
 use crate::theme::{ThemeExt, Typography};
-use crate::ui::{button, field};
+use crate::ui::{button, dialog, field};
 
 pub struct FolderPanel {
     store: Entity<AppStore>,
@@ -164,6 +164,46 @@ impl Render for FolderPanel {
             )
             .when(busy, |panel| panel.child(div().mt(px(8.)).t_caption().text_color(p.warning).child(t("account.folder.busy"))))
             .children(sync)
+            .when(!state.sync.failures.is_empty(), |view| {
+                view.child(div().mt(px(6.)).t_caption().text_color(p.warning).child(state.sync.failures.join(" · ")))
+            })
+            .when(root.is_some() && !state.sync.history, |view| {
+                let target = self.store.clone();
+                let expected = root.clone();
+                let history = button::outline("sync-history", t("account.folder.backfill"))
+                    .small()
+                    .disabled(disabled || state.sync.offline || state.sync.scanning || state.sync.pending != 0)
+                    .on_click(move |_, _, cx| {
+                        let target = target.clone();
+                        let expected = expected.clone();
+                        dialog::confirm(
+                            cx,
+                            dialog::Confirm {
+                                title: t("account.folder.history").into(),
+                                text: t("account.folder.historyHint").into(),
+                                ok: t("account.folder.backfill").into(),
+                                danger: false,
+                                on_ok: std::rc::Rc::new(move |_, cx| {
+                                    target.update(cx, |store, cx| {
+                                        if expected == store.root {
+                                            store.sync_history(cx);
+                                        }
+                                    })
+                                }),
+                            },
+                        );
+                    });
+                view.child(setting(
+                    t("account.folder.history"),
+                    t("account.folder.historyHint"),
+                    false,
+                    Some(history.into_any_element()),
+                    p,
+                ))
+            })
+            .when(root.is_some() && state.sync.history, |view| {
+                view.child(div().mt(px(8.)).t_caption().text_color(p.secondary).child(t("account.folder.included")))
+            })
             .child(div().mt(px(24.)).t_body_strong().child(t("account.folder.network")))
             .child(div().mt(px(8.)).t_caption().text_color(p.tertiary).child(t("account.folder.mounted")))
             .child(

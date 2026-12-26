@@ -1,5 +1,8 @@
 //! 当前工作区的画布项目列表，项目封面与 Agent 共用缩略图缓存
 
+pub(crate) mod link;
+
+use link::{CanvasLink, LinkEntry};
 use std::{rc::Rc, sync::Arc};
 
 use gpui_kit::base::StyledExt as _;
@@ -32,6 +35,7 @@ use crate::workspace::{
 pub struct CanvasProjects {
     store: Entity<AppStore>,
     projects: Vec<CanvasProject>,
+    link: Entity<LinkEntry>,
     loading: bool,
     failed: bool,
     released: bool,
@@ -83,7 +87,16 @@ impl CanvasProjects {
         })
         .detach();
 
+        let site = store.read(cx).client.site().clone();
+        let link = cx.new(|_| LinkEntry::new(&site));
+        cx.subscribe(&link, |this, _, entry: &CanvasLink, cx| {
+            if !this.writing {
+                this.store.update(cx, |_, cx| cx.emit(entry.clone()));
+            }
+        })
+        .detach();
         let mut this = Self {
+            link,
             store,
             projects: Vec::new(),
             loading: false,
@@ -112,7 +125,16 @@ impl CanvasProjects {
 
         let client = self.store.read(cx).client.clone();
         cx.spawn(async move |this, cx| {
-            let result = shotpoet_core::spawn(async move { client.canvas_projects().await }).await;
+            let result = shotpoet_core::spawn(async move {
+                match client.canvas_projects().await {
+                    Err(Error::Network(_) | Error::Status { status: 502..=504, .. }) => {
+                        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                        client.canvas_projects().await
+                    }
+                    result => result,
+                }
+            })
+            .await;
             let _ = this.update(cx, |this, cx| {
                 this.loading = false;
                 match result {
@@ -502,6 +524,7 @@ impl Render for CanvasProjects {
                                 .gap(px(8.))
                                 .mb(px(16.))
                                 .child(div().t_title().flex_1().child(t("canvas.projects.title")))
+                                .child(self.link.clone())
                                 .child(
                                     button::outline("canvas-disk", t("nav.folder"))
                                         .icon("nav-library")

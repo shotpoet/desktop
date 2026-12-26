@@ -26,6 +26,7 @@ mod panel;
 pub(super) mod params;
 pub(super) mod prompt;
 mod run;
+pub(super) mod sources;
 
 fn string(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
@@ -106,6 +107,7 @@ impl Edit {
         }
         if self.kind != "draft" && self.base["name"] != self.value["name"] {
             patch["name"] = self.value["name"].clone();
+            patch["expectName"] = self.base["name"].clone();
         }
         patch
     }
@@ -132,7 +134,7 @@ impl Canvas {
         let Some(node) = self.node(&self.selected[0]).cloned() else { return };
         self.bind_editor(&node, window, cx);
         let Some(edit) = &self.inspector.active else { return };
-        if edit.kind == "asset" || tool(&node) {
+        if edit.kind == "asset" || tool(&node) || (edit.kind == "generation" && !self.owner()) {
             edit.name.update(cx, |s, cx| s.focus(window, cx));
         } else {
             edit.editor.update(cx, |s, cx| s.focus(window, cx));
@@ -322,7 +324,7 @@ impl Canvas {
 
     fn save_and_send(&mut self, method: Method, action: &str, body: Value, cx: &mut Context<Self>) {
         let Some(edit) = self.inspector.active.as_ref() else { return };
-        if self.busy || self.read_only || edit.save_error.is_some() {
+        if self.busy || !self.owner() || edit.save_error.is_some() {
             return;
         }
         let key = edit.key.clone();
@@ -331,7 +333,7 @@ impl Canvas {
     }
 
     pub(super) fn generate_selected(&mut self, cx: &mut Context<Self>) {
-        if self.busy || self.read_only || self.selected.len() != 1 || self.in_run(&self.selected[0]) {
+        if self.busy || !self.owner() || self.selected.len() != 1 || self.in_run(&self.selected[0]) {
             return;
         }
         let Some(node) = self.nodes.iter().find(|n| n["key"] == self.selected[0]) else { return };
@@ -375,7 +377,7 @@ impl Canvas {
     }
 
     fn blocked(&self, edit: &Edit, cx: &App) -> Option<String> {
-        self.blocked_draft(&edit.value, &[], cx)
+        self.blocked_draft(&edit.value, &[], cx).or_else(|| self.credit_issue(std::iter::once(&edit.value), cx))
     }
 
     fn blocked_draft(&self, value: &Value, members: &[String], cx: &App) -> Option<String> {
@@ -408,23 +410,18 @@ impl Canvas {
         if inputs.iter().any(|i| i["role"] == "end") && !inputs.iter().any(|i| matches!(string(&i["role"]), "ref" | "start")) {
             return Some(t("composer.frames.missingStart"));
         }
-        for input in inputs {
-            let Some(source) = self.node(string(&input["node"])) else {
-                return Some(t("canvas.run.blocked.source"));
-            };
-            if source["kind"] == "draft" && source["bypass"] != true && !members.iter().any(|id| source["key"] == *id) {
-                return Some(t("canvas.composer.inputDraft"));
-            }
-            if running(source) {
-                return Some(t("canvas.composer.inputRunning"));
-            }
+        if let Some(problem) = self.source_issue(inputs, members) {
+            return Some(problem);
+        }
+        if audio.is_empty() && video_edit.is_empty() {
+            return self.visual_issue(value, cx);
         }
         None
     }
 }
 
-fn running(node: &Value) -> bool {
-    array(&node["generation"]["outputs"]).iter().any(|o| matches!(string(&o["status"]), "pending" | "running"))
+pub(super) fn running(node: &Value) -> bool {
+    array(&node["generation"]["outputs"]).iter().any(|o| matches!(string(&o["status"]), "pending" | "running" | "queued"))
 }
 
 pub(super) fn tool(node: &Value) -> bool {

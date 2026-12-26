@@ -1,6 +1,6 @@
 //! 画布成片发布到资源库，优先把文件保存在用户选中的工作目录
 
-use super::{Done, ExportPhase, ExportRecord, ExportRequest, Failure, Path, Pipeline, Shared, api_failure, downloads, result_unknown, set};
+use super::{Done, ExportPhase, ExportRecord, ExportRequest, Failure, Path, Pipeline, Shared, downloads, set, with_path};
 use std::io::ErrorKind;
 use tokio::fs;
 
@@ -11,38 +11,14 @@ pub(super) async fn publish(
     output: &Path,
     video: Vec<u8>,
 ) -> Result<Done, Failure> {
-    set(shared, ExportPhase::Saving);
-    let write_error = |_| Failure::LibraryWrite(output.to_owned());
-    let staged = match context.workspace.as_ref() {
-        Some(workspace) if workspace.root().await.map_err(write_error)?.is_some() => {
-            let token = workspace.stage_export(&request.project, &video).await.map_err(write_error)?;
-            Some((workspace, token))
-        }
-        _ => None,
-    };
-
     set(shared, ExportPhase::Uploading);
-    let upload = match context.client.upload_canvas_export(&request.edit, video, &request.timeline).await {
-        Ok(upload) => upload,
-        Err(error) => {
-            if let Some((workspace, token)) = staged {
-                workspace.discard_export(&token, result_unknown(&error)).await;
-            }
-            return Err(match api_failure(&error) {
-                Failure::Message(message) => Failure::Message(format!("{message}\n{}", output.display())),
-                failure => failure,
-            });
-        }
-    };
+    let upload = context.client.upload_canvas_export(&request.edit, video, &request.timeline).await.map_err(|e| with_path(&e, output))?;
 
     set(shared, ExportPhase::Saving);
     let id = upload.output.id;
     let name = if upload.title.trim().is_empty() { format!("{}.mp4", request.project) } else { upload.title };
-    let manual = if let Some((workspace, token)) = staged {
-        match workspace.commit_export(&token, &id, &name).await {
-            Ok(committed) => committed.manual.then_some(committed.file),
-            Err(_) => Some(output.to_owned()),
-        }
+    let manual = if let Some((workspace, library)) = &context.destination {
+        workspace.queue_export(library, output, &id, &request.project, &name).await.err().map(|_| output.to_owned())
     } else {
         save_download(output, &name).await.err().map(|_| output.to_owned())
     };

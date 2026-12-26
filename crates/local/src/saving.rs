@@ -1,6 +1,6 @@
 //! 云端产物保存到本地文件夹：选定了根目录时每隔几秒读取最近的生成，把 Agent 和画布项目里已完成、原文件在云端的产物下载到
 //! `<根目录>/<项目名>/images`、`videos` 或 `audio`，文件名为资产标识，下载完成后登记；根目录里已登记、文件还在的不再下载。
-//! 只保存选定根目录之后发起的生成；界面经 `Workspace::missing` 得知哪些产物在本机，改读本机文件
+//! 默认从首次选库时开始保存，可在资源库设置中补存历史生成
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -95,13 +95,16 @@ struct Output {
 }
 
 /// 等待下载的产物：`root` 为发现它时的根目录，下载写入、登记都用它
-#[derive(Clone, Debug)]
-struct Download {
+#[derive(Clone, Debug, serde::Serialize, Deserialize)]
+pub(crate) struct Download {
     asset: String,
     kind: String,
     project: String,
     file: String,
+    #[serde(skip)]
     root: PathBuf,
+    #[serde(skip)]
+    requested: bool,
 }
 
 /// 界面读取的状态
@@ -115,6 +118,12 @@ pub struct SaverStatus {
     pub offline: bool,
     /// 云端同步接口不可用
     pub unavailable: bool,
+    pub different_scope: bool,
+    pub workspace_changed: bool,
+    pub history: bool,
+    pub scanning: bool,
+    pub limited: bool,
+    pub failures: Vec<String>,
 }
 
 #[derive(Default)]
@@ -124,6 +133,12 @@ struct State {
     offline: bool,
     unavailable: bool,
     saved: HashSet<String>,
+    different_scope: bool,
+    workspace_changed: bool,
+    history: bool,
+    scanning: bool,
+    exports: Vec<String>,
+    export_failures: Vec<String>,
     queue: VecDeque<Download>,
     /// 等待下载与正在下载的产物，按资产标识
     queued: HashSet<String>,
@@ -138,6 +153,7 @@ struct Control {
     notify: Notify,
     canvas: Mutex<(String, HashMap<String, usize>)>,
     canvas_results: Mutex<HashMap<String, String>>,
+    requested: Mutex<HashMap<String, Download>>,
     rescan: AtomicBool,
     cancel: CancellationToken,
     status: watch::Sender<SaverStatus>,
@@ -147,6 +163,7 @@ struct Control {
 /// 云端产物下载的句柄，可以随意克隆
 #[derive(Clone)]
 pub struct Saver {
+    state: Arc<Mutex<State>>,
     control: Arc<Control>,
 }
 
@@ -165,18 +182,20 @@ impl Saver {
             notify: Notify::new(),
             canvas: Mutex::default(),
             canvas_results: Mutex::default(),
+            requested: Mutex::default(),
             cancel: CancellationToken::new(),
             rescan: AtomicBool::new(false),
             status: watch::channel(SaverStatus::default()).0,
             index: watch::channel(String::new()).0,
         });
-        let engine = Arc::new(Engine { cloud, workspace, timing, team, control: control.clone(), state: Mutex::new(State::default()) });
+        let state = Arc::new(Mutex::new(State::default()));
+        let engine = Arc::new(Engine { cloud, workspace, timing, team, control: control.clone(), state: state.clone() });
 
         // 启动后立即读取一次
         control.notify.notify_one();
         crate::spawn(engine.run_loop());
 
-        Self { control }
+        Self { control, state }
     }
 
     /// 立即读取一次：选定根目录或登录后不等下一次定时读取
@@ -208,12 +227,36 @@ impl Saver {
                 generations.insert(id.to_owned(), ready);
             }
         }
-        self.control.canvas_results.lock().unwrap().retain(|id, _| !generations.contains_key(id));
+
         let mut canvas = self.control.canvas.lock().unwrap();
         if canvas.0 != name || canvas.1 != generations {
             *canvas = (name.to_owned(), generations);
             self.now();
         }
+    }
+
+    /// 单独补存当前画布的原件，同样经过工作区校验与下载队列
+    pub fn save_copy(&self, root: PathBuf, project: String, asset: String, kind: String, file: String) {
+        if !valid_asset(&asset) || direct_path(&file).is_none() {
+            return;
+        }
+        let mut state = self.state.lock().unwrap();
+        state.failed.remove(&asset);
+        state.saved.remove(&asset);
+        drop(state);
+        let item = Download { asset: asset.clone(), kind, project, file, root, requested: true };
+        self.control.requested.lock().unwrap().insert(asset, item);
+        self.now();
+    }
+
+    pub fn saving(&self, asset: &str) -> bool {
+        let state = self.state.lock().unwrap();
+        state.queued.contains(asset) || state.downloading.contains(asset) || state.exports.iter().any(|id| id == asset)
+    }
+
+    pub fn failed(&self, asset: &str) -> bool {
+        let state = self.state.lock().unwrap();
+        state.failed.contains_key(asset) || state.export_failures.iter().any(|id| id == asset)
     }
 
     /// 从选库时间重新核对已保存的副本，立即重试失败项
@@ -247,7 +290,7 @@ struct Engine<C> {
     workspace: Arc<Workspace>,
     timing: SaverTiming,
     control: Arc<Control>,
-    state: Mutex<State>,
+    state: Arc<Mutex<State>>,
 }
 
 /// 创建时间（RFC 3339）转为 Unix 毫秒，写法不对时为 `None`
@@ -304,9 +347,18 @@ impl<C: Cloud> Engine<C> {
 
     fn publish(&self) {
         let state = self.state.lock().unwrap();
+        let mut failures: Vec<_> = state.failed.keys().chain(&state.export_failures).cloned().collect();
+        failures.sort();
+        failures.truncate(5);
         let status = SaverStatus {
-            pending: state.queued.len() + state.downloading.len(),
-            failed: state.failed.len(),
+            pending: state.queued.len() + state.downloading.len() + state.exports.len(),
+            failed: state.failed.len() + state.export_failures.len(),
+            different_scope: state.different_scope,
+            workspace_changed: state.workspace_changed,
+            history: state.history,
+            scanning: state.scanning,
+            limited: state.limited_until.is_some_and(|until| until > Instant::now()),
+            failures,
             offline: state.offline,
             unavailable: state.unavailable,
         };
@@ -317,14 +369,45 @@ impl<C: Cloud> Engine<C> {
         });
     }
 
+    async fn check_scope(&self) -> Result<(), CloudError> {
+        if self.team.is_some() || self.workspace.has_scope() {
+            let scope = self.cloud.get("/api/workspace").await?;
+            if !match self.team.as_deref() {
+                Some(team) => scope["key"].as_str() == Some(team),
+                None => scope.is_null(),
+            } {
+                self.state.lock().unwrap().workspace_changed = true;
+                return Err(CloudError::Status { status: 409, message: "workspace changed".to_owned() });
+            }
+        }
+        Ok(())
+    }
+
     async fn poll(self: &Arc<Self>, scan: &mut Scan) -> Duration {
+        let results = self.control.canvas_results.lock().unwrap().clone();
+        if !results.is_empty() && self.workspace.remember_results(&results).await.is_ok() {
+            self.control.canvas_results.lock().unwrap().retain(|key, name| results.get(key) != Some(name));
+        }
         let Ok(Some(root)) = self.workspace.root().await else { return self.timing.idle };
-        let Ok(id) = self.workspace.verify(&root).await else {
-            let mut state = self.state.lock().unwrap();
-            state.offline = true;
-            state.queue.clear();
-            state.queued.clear();
+        let mut requests = std::mem::take(&mut *self.control.requested.lock().unwrap());
+        requests.retain(|_, item| item.root == root);
+        if !requests.is_empty() && self.workspace.remember_copies(&root, &requests).await.is_err() {
+            self.control.requested.lock().unwrap().extend(requests);
+            self.state.lock().unwrap().unavailable = true;
             return self.timing.poll;
+        }
+        let id = match self.workspace.verify(&root).await {
+            Ok(id) => id,
+            Err(error) => {
+                let mut state = self.state.lock().unwrap();
+                state.offline = true;
+                state.different_scope = matches!(error, crate::Error::DifferentScope);
+                state.queue.clear();
+                state.queued.clear();
+                state.scanning = false;
+                state.exports.clear();
+                return self.timing.poll;
+            }
         };
 
         let stamp = Workspace::stamp_of(&root).await;
@@ -343,6 +426,9 @@ impl<C: Cloud> Engine<C> {
                 *scan = Scan::default();
                 state.known_root = Some(key);
                 state.offline = false;
+                state.different_scope = false;
+                state.export_failures.clear();
+                state.scanning = true;
                 state.saved.clear();
                 state.queue.clear();
                 state.queued.clear();
@@ -351,10 +437,13 @@ impl<C: Cloud> Engine<C> {
         }
 
         let Ok(since) = self.workspace.saving_since().await else { return self.timing.idle };
+        self.state.lock().unwrap().history = since == 0;
+        self.publish();
         let result = self.scan(&root, since, scan).await;
         {
             let mut state = self.state.lock().unwrap();
             state.unavailable = result.is_err();
+            state.scanning = result.is_ok() && scan.canvas.has_more();
             if matches!(result, Err(CloudError::Status { status: 401 | 403 | 409, .. })) {
                 state.queue.clear();
                 state.queued.clear();
@@ -370,6 +459,26 @@ impl<C: Cloud> Engine<C> {
     }
 
     async fn scan(self: &Arc<Self>, root: &Path, since: i64, scan: &mut Scan) -> Result<(), CloudError> {
+        let exports = self.workspace.queued_exports().await.map_err(|e| CloudError::Network(e.to_string()))?;
+        if !exports.is_empty() {
+            self.check_scope().await?;
+            {
+                let mut state = self.state.lock().unwrap();
+                state.exports.clone_from(&exports);
+                state.export_failures.clear();
+            }
+            self.publish();
+            for asset in exports {
+                let saved = self.workspace.flush_export(root, &asset).await;
+                let mut state = self.state.lock().unwrap();
+                state.exports.retain(|id| id != &asset);
+                if saved.is_err() {
+                    state.export_failures.push(asset);
+                }
+            }
+            self.publish();
+        }
+        let projects = self.workspace.canvas_results().await.map_err(|e| CloudError::Network(e.to_string()))?;
         let boundary = scan.since.max(since);
         let mut newest = boundary;
         let mut pending = i64::MAX;
@@ -377,20 +486,28 @@ impl<C: Cloud> Engine<C> {
         let mut path = format!("/api/generations?limit={RECENT_LIMIT}");
         let mut canvas = None;
         let mut obsolete: HashSet<_> = self.state.lock().unwrap().failed.keys().cloned().collect();
+        let requested = self.workspace.pending_copies(root).await.map_err(|e| CloudError::Network(e.to_string()))?;
+        if !requested.is_empty() {
+            self.check_scope().await?;
+            for mut item in requested {
+                if !valid_asset(&item.asset) {
+                    continue;
+                }
+                let asset = item.asset.clone();
+                item.root = root.to_path_buf();
+                item.requested = true;
+                obsolete.remove(&asset);
+                if !self.enqueue(item).await {
+                    let _ = self.workspace.finish_copy(root, &asset).await;
+                }
+            }
+        }
 
         loop {
             let data = self.cloud.get(&path).await?;
             let generations: Vec<Generation> = serde_json::from_value(data).map_err(|e| CloudError::Network(e.to_string()))?;
+            self.check_scope().await?;
             let Some(first) = generations.first() else { break };
-
-            // 团队权限撤销时站点会把会话切回个人工作区
-            if let Some(team) = &self.team {
-                let scope = self.cloud.get("/api/workspace").await?;
-                if scope["key"].as_str() != Some(team) {
-                    return Err(CloudError::Status { status: 409, message: "workspace changed".to_owned() });
-                }
-            }
-
             let oldest = parse_millis(&first.created_at).unwrap_or_default();
             let more =
                 generations.len() >= RECENT_LIMIT && oldest >= boundary && valid_asset(&first.key) && cursors.insert(first.key.clone());
@@ -399,7 +516,7 @@ impl<C: Cloud> Engine<C> {
             for generation in generations.into_iter().rev() {
                 let Some(created) = parse_millis(&generation.created_at).filter(|&created| created >= since) else { continue };
                 newest = newest.max(created);
-                if generation.outputs.iter().any(|out| matches!(out.status.as_deref(), Some("pending" | "running"))) {
+                if generation.outputs.iter().any(|out| matches!(out.status.as_deref(), Some("pending" | "running" | "queued"))) {
                     pending = pending.min(created);
                 }
 
@@ -419,7 +536,9 @@ impl<C: Cloud> Engine<C> {
                         let open = self.control.canvas.lock().unwrap();
                         open.1.contains_key(&generation.key).then(|| open.0.clone())
                     };
-                    let known = known.or_else(|| self.control.canvas_results.lock().unwrap().get(&generation.key).cloned());
+                    let known = known
+                        .or_else(|| projects.get(&generation.key).cloned())
+                        .or_else(|| self.control.canvas_results.lock().unwrap().get(&generation.key).cloned());
                     let project = match (&generation.agent, known.as_deref()) {
                         (Some(agent), _) => &agent.name,
                         (None, Some(name)) => name,
@@ -427,41 +546,30 @@ impl<C: Cloud> Engine<C> {
                             if canvas.is_none() {
                                 canvas = Some(scan.canvas.refresh(&*self.cloud, since, self.team.as_deref()).await);
                             }
-                            let Some(project) = scan.canvas.project(&generation.key) else { continue };
+                            let Some(project) = scan.canvas.project(&generation.key) else {
+                                // 生成完成与画布版本登记之间可能还有其他成员提交任务
+                                if created >= newest.saturating_sub(120_000) {
+                                    pending = pending.min(created);
+                                }
+                                continue;
+                            };
                             project
                         }
                         _ => continue,
                     };
+                    if self
+                        .enqueue(Download {
+                            asset,
+                            kind: output.kind.unwrap_or_else(|| generation.kind.clone()),
+                            project: project.to_owned(),
+                            file,
+                            root: root.to_owned(),
+                            requested: false,
+                        })
+                        .await
                     {
-                        let state = self.state.lock().unwrap();
-                        if state.queued.contains(&asset)
-                            || state.downloading.contains(&asset)
-                            || state.failed.get(&asset).is_some_and(|&retry| retry > Instant::now())
-                        {
-                            pending = pending.min(created);
-                            continue;
-                        }
+                        pending = pending.min(created);
                     }
-                    if matches!(self.workspace.locate(&asset, Some(root)).await, Ok(Some(_))) {
-                        let mut state = self.state.lock().unwrap();
-                        state.failed.remove(&asset);
-                        state.saved.insert(asset);
-                        continue;
-                    }
-
-                    pending = pending.min(created);
-                    let mut state = self.state.lock().unwrap();
-                    state.failed.remove(&asset);
-                    state.queued.insert(asset.clone());
-                    state.queue.push_back(Download {
-                        asset,
-                        kind: output.kind.unwrap_or_else(|| generation.kind.clone()),
-                        project: project.to_owned(),
-                        file,
-                        root: root.to_owned(),
-                    });
-                    drop(state);
-                    self.pump();
                 }
             }
             if !more {
@@ -469,8 +577,19 @@ impl<C: Cloud> Engine<C> {
             }
         }
 
+        // 其他设备渲染的场景和提取的视频片段不在生成记录里
+        if canvas.is_none() && self.workspace.has_scope() && scan.canvas.due() {
+            canvas = Some(scan.canvas.refresh(&*self.cloud, since, self.team.as_deref()).await);
+        }
         if let Some(result) = canvas {
             result?;
+            self.check_scope().await?;
+        }
+        for item in scan.canvas.derived() {
+            obsolete.remove(&item.asset);
+            if !self.state.lock().unwrap().saved.contains(&item.asset) {
+                self.enqueue(Download { root: root.to_owned(), ..item.clone() }).await;
+            }
         }
         if !scan.canvas.has_more() {
             scan.since = newest.min(pending);
@@ -479,11 +598,40 @@ impl<C: Cloud> Engine<C> {
         Ok(())
     }
 
+    /// 返回是否仍需要跟踪，已在共享目录登记的文件直接复用
+    async fn enqueue(self: &Arc<Self>, item: Download) -> bool {
+        let asset = &item.asset;
+        {
+            let state = self.state.lock().unwrap();
+            if state.queued.contains(asset)
+                || state.downloading.contains(asset)
+                || state.failed.get(asset).is_some_and(|&retry| retry > Instant::now())
+            {
+                return true;
+            }
+        }
+        if matches!(self.workspace.locate(asset, Some(&item.root)).await, Ok(Some(_))) {
+            let mut state = self.state.lock().unwrap();
+            state.failed.remove(asset);
+            state.saved.insert(item.asset);
+            return false;
+        }
+        {
+            let mut state = self.state.lock().unwrap();
+            state.failed.remove(asset);
+            state.queued.insert(asset.clone());
+            state.queue.push_back(item);
+        }
+        self.pump();
+        true
+    }
+
     fn pump(self: &Arc<Self>) {
         while !self.control.cancel.is_cancelled() {
             let item = {
                 let mut state = self.state.lock().unwrap();
                 if state.offline
+                    || state.workspace_changed
                     || state.downloading.len() >= MAX_DOWNLOADS
                     || state.limited_until.is_some_and(|until| until > Instant::now())
                 {
@@ -498,6 +646,9 @@ impl<C: Cloud> Engine<C> {
             let engine = self.clone();
             crate::spawn(async move {
                 let saved = engine.download(&item).await;
+                if saved.is_ok() && item.requested {
+                    let _ = engine.workspace.finish_copy(&item.root, &item.asset).await;
+                }
                 {
                     let mut state = engine.state.lock().unwrap();
                     state.downloading.remove(&item.asset);
@@ -550,19 +701,31 @@ impl<C: Cloud> Engine<C> {
                 self.state.lock().unwrap().limited_until = Some(Instant::now() + Duration::from_secs(60));
             }
         })?;
+        if response.status() != reqwest::StatusCode::OK
+            || response
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v.starts_with("text/") || v.starts_with("application/json"))
+        {
+            return Err(());
+        }
+        let expected = response.content_length();
+        self.workspace.verify(&item.root).await.map_err(|_| ())?;
         let mut file = tokio::fs::File::create_new(temporary).await.map_err(|_| ())?;
         let mut size = 0;
         while let Some(chunk) = response.chunk().await.map_err(|_| ())? {
             file.write_all(&chunk).await.map_err(|_| ())?;
             size += chunk.len();
         }
-        if size == 0 {
+        if size == 0 || expected.is_some_and(|n| n != size as u64) {
             return Err(());
         }
         file.flush().await.map_err(|_| ())?;
         file.sync_all().await.map_err(|_| ())?;
         drop(file);
 
+        self.check_scope().await.map_err(|_| ())?;
         self.workspace.verify(&item.root).await.map_err(|_| ())?;
         publish_file(temporary, target).await.map_err(|_| ())?;
         self.workspace.register(&item.asset, target, Some(&item.root)).await.map_err(|_| ())

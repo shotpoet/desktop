@@ -74,6 +74,7 @@ pub struct AccountState {
     pub folder_busy: bool,
     pub choosing: bool,
     pub folder_error: Option<String>,
+    profile_request: u64,
 }
 
 /// 服务端的错误原因，换成当前语言
@@ -182,12 +183,26 @@ impl AppStore {
         .detach();
     }
 
+    pub fn generation_balance(&self) -> i64 {
+        self.account.workspace.as_ref().map_or(self.account.credits, |team| team.credits)
+    }
+
     /// 读取账户资料并同步侧栏的名称与积分，头像变化时重新读取头像
     pub fn load_profile(&mut self, cx: &mut Context<Self>) {
         let client = self.client.clone();
 
-        self.task(cx, async move { client.profile().await }, |this, result, cx| {
+        self.acct.profile_request += 1;
+        let request = self.acct.profile_request;
+        self.task(cx, async move { client.profile().await }, move |this, result, cx| {
+            if request != this.acct.profile_request {
+                return;
+            }
             if let Ok(profile) = result {
+                if profile.workspace.as_ref().map(|w| &w.key) != this.account.workspace.as_ref().map(|w| &w.key) {
+                    cx.emit(WorkspaceGone);
+                    return;
+                }
+                this.account.workspace.clone_from(&profile.workspace);
                 this.apply_profile(profile, cx);
             }
         });
@@ -743,18 +758,44 @@ impl AppStore {
         let sync = &self.sync;
         if self.root.is_none() {
             (t("account.folder.choose"), false)
+        } else if sync.different_scope {
+            (t("account.folder.scopeError"), true)
         } else if sync.offline {
             (t("account.folder.offline"), true)
         } else if sync.unavailable {
             (t("account.folder.unavailable"), true)
+        } else if sync.limited {
+            (t("account.folder.limited"), true)
         } else if sync.failed > 0 {
             (t_with("account.folder.failed", &[("count", sync.failed.to_string())]), true)
         } else if sync.pending > 0 || !self.tasks.running.is_empty() {
             let count = sync.pending + self.tasks.running.len();
             (t_with("account.folder.pending", &[("count", count.to_string())]), false)
         } else {
-            (t("account.folder.ready"), false)
+            (t(if sync.scanning { "account.folder.scanning" } else { "account.folder.ready" }), false)
         }
+    }
+
+    pub fn sync_history(&mut self, cx: &mut Context<Self>) {
+        let Some(local) = self.local.clone() else { return };
+        if self.acct.choosing {
+            return;
+        }
+        self.acct.choosing = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move { local.workspace.include_history().await }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.acct.choosing = false;
+                if matches!(result, Ok(Ok(()))) {
+                    this.sync_library(cx);
+                } else {
+                    this.acct.folder_error = Some(t("account.folder.invalid"));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub fn sync_library(&mut self, cx: &mut Context<Self>) {
@@ -802,6 +843,7 @@ impl AppStore {
                         this.refresh_library(cx);
                     }
                     Ok(Ok(Chosen::Busy)) => this.acct.folder_busy = true,
+                    Ok(Err(shotpoet_local::Error::DifferentScope)) => this.acct.folder_error = Some(t("account.folder.scopeError")),
                     _ => this.acct.folder_error = Some(t("account.folder.invalid")),
                 }
                 this.load_recent_roots(cx);

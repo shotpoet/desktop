@@ -1,6 +1,7 @@
 """画布项目、节点与协作模拟数据，生成结果使用 `mock_files` 里的媒体文件。"""
 from datetime import datetime, timezone
 import json
+import mimetypes
 from queue import Empty, SimpleQueue
 import re
 import time
@@ -28,6 +29,40 @@ def board(number, name, agent=None):
 def project(data):
     covers = [n['generation']['outputs'][0] for n in reversed(data['nodes']) if 'generation' in n]
     return dict(data['project'], nodes=len(data['nodes']), covers=covers[:4])
+
+
+def upload_media(state, body, extract):
+    asset = f'media{time.time_ns()}'
+    if extract:
+        kind = 'audio' if body['kind'] == 'audio' else 'video'
+        title = body['name']
+        file = '/api/files/tone.mp3' if kind == 'audio' else '/api/files/sb-a.mp4'
+        if not body.get('source') or (kind == 'video' and not 0.5 <= body['end'] - body['start'] <= 30):
+            return 400, {'message': '截取参数无效'}
+        size = 1
+    else:
+        raw = body.get('_raw', b'')
+        match = re.search(rb'name="file"; filename="([^"]+)"\r\nContent-Type: ([^/]+)/[^\r]+\r\n\r\n', raw, re.I)
+        if not match:
+            return 400, {'message': '缺少上传文件'}
+        title = match[1].decode()
+        kind = match[2].decode()
+        if kind == 'application':
+            kind = (mimetypes.guess_type(title)[0] or '').split('/')[0]
+        if kind not in ('image', 'video', 'audio'):
+            return 400, {'message': '文件类型无效'}
+        data = raw[match.end():raw.find(b'\r\n' + raw.split(b'\r\n', 1)[0], match.end())]
+        size = len(data)
+        file = f'/api/files/{asset}.' + title.rsplit('.', 1)[-1]
+        state.setdefault('media', {})[file] = data
+    output = dict(id=asset, kind=kind, status='succeeded', file=file, storageBytes=size, credits=0, favorite=False)
+    if kind == 'image':
+        output.update(image=file, width=640, height=360)
+    if kind == 'video':
+        output.update(video=file, image='/api/files/sb-a.jpg', width=640, height=360, duration=round(body.get('end', 3) - body.get('start', 0)))
+    upload = dict(title=title, kind=kind, output=output, createdAt=datetime.now(timezone.utc).isoformat())
+    init(state).setdefault('films', {})[asset] = upload
+    return 201, upload
 
 
 def node(key, kind, x, y, **values):
@@ -133,6 +168,7 @@ def upload_film(state, key, raw):
 def launch(db, nodes, target, options):
     draft = options or target.get('draft') or target['generation']
     result = generation(len(db['generated']) + 1, draft)
+    sources = []
     for link in target.get('inputs') or []:
         if link.get('role') != 'ref':
             continue
@@ -141,6 +177,9 @@ def launch(db, nodes, target, options):
         index = link.get('index', 0)
         if 0 <= index < len(outputs) and (file := outputs[index].get('file')):
             result['refs'].append(file)
+            sources.append(outputs[index]['id'])
+    if sources:
+        result.update(source=sources[0], sources=sources)
     db['generated'].append(result)
     versions = target.get('versions') or ([target['generation']['key']] if 'generation' in target else [])
     target.update(kind='generation', generation=result, versions=versions + [result['key']], chosen=0)
@@ -208,15 +247,18 @@ def patch_nodes(data, body):
                 return 404, {}
             if any(item.get(k) != v for k, v in patch.get('expect', {}).items()):
                 return 409, {}
-            if 'expectText' in patch and patch['expectText'] != item.get('text', ''):
+            for before, field_name in [('expectScene', 'scene'), ('expectText', 'text'), ('expectName', 'name'), ('expectFrame', 'frame')]:
+                if before in patch and patch[before] != item.get(field_name, ''):
+                    return 409, {}
+            if any(item.get(k) != v for k, v in patch.get('expectPosition', {}).items()):
                 return 409, {}
             changes.append((field, item, patch))
     updated = []
     for field, item, patch in changes:
-        item.update({k: v for k, v in patch.items() if k not in ('expect', 'expectText', 'unplaced')})
+        item.update({k: v for k, v in patch.items() if not k.startswith('expect') and k != 'unplaced'})
         if patch.get('unplaced'):
             item.update(x=None, y=None)
-        if field == 'nodes' and any(k in patch for k in ('name', 'draft', 'text', 'inputs', 'bypass', 'frame')):
+        if field == 'nodes' and any(k in patch for k in ('name', 'draft', 'text', 'inputs', 'bypass', 'frame', 'scene')):
             updated.append(item)
     return 200, {'nodes': updated}
 
@@ -260,9 +302,14 @@ def board_request(method, part, body, db, data):
                      'groups': data['groups'], 'frames': data['frames'], 'removed': data['removed'], 'running': False, 'at': now()}
     if part == 'share':
         if method == 'PUT':
-            data['share'] = {'token': 'canvas-share', 'access': body['access']}
+            if body.get('access') not in ('edit', 'view'):
+                return 400, {}
+            token = data['share']['token'] if data['share'] else f'canvas-{time.time_ns()}'
+            data['share'] = {'token': token, 'access': body['access']}
+            publish(data, '')
         elif method == 'DELETE':
             data['share'] = None
+            publish(data, '')
             return 204, None
         return 200, data['share']
     if part == 'sessions':
@@ -276,10 +323,17 @@ def board_request(method, part, body, db, data):
         if method == 'GET':
             return 200, data['comments']
         parent = find(data['comments'], body.get('parent'))
-        item = dict({'x': 0, 'y': 0}, **body, key=f'c{time.time_ns()}', author='测试用户', mine=True, resolved=False, createdAt=now(), replies=[])
+        item = dict({'x': 0, 'y': 0}, **body, key=f'c{time.time_ns()}', author='测试用户', mine=True, deletable=True,
+                    resolved=False, createdAt=now(), replies=[])
         (parent['replies'] if parent else data['comments']).append(item)
         return 201, {'key': item['key']}
     if part == 'layout':
+        if body.get('expectMode', layout['mode']) != layout['mode']:
+            return 409, {}
+        for key, position in body.get('expectPositions', {}).items():
+            current = find(nodes, key)
+            if not current or [current.get('x'), current.get('y')] != position:
+                return 409, {}
         layout.update({k: body[k] for k in ('mode', 'viewport', 'layoutVersion') if k in body})
         for item in nodes:
             if body.get('clearPositions'):
@@ -303,6 +357,19 @@ def board_request(method, part, body, db, data):
                 if children <= ids:
                     break
                 ids.update(children)
+        if 'expect' in body:
+            expected = body['expect']
+            if set(expected.get('nodes', {})) != ids:
+                return 409, {}
+            for item in nodes:
+                if item['key'] in ids:
+                    previous = expected['nodes'][item['key']]
+                    if any(item.get(k) != v for k, v in previous.items()):
+                        return 409, {}
+                else:
+                    links = [i for i in item['inputs'] if i['node'] in ids]
+                    if links != expected.get('links', {}).get(item['key'], []):
+                        return 409, {}
         saved = [n for n in nodes if n['key'] in ids]
         data['nodes'] = [n for n in nodes if n['key'] not in ids]
         affected = {n['key']: n['inputs'] for n in data['nodes'] if any(i['node'] in ids for i in n['inputs'])}
@@ -350,7 +417,47 @@ def board_request(method, part, body, db, data):
     return 404, {}
 
 
+def shared_request(method, token, route, query, body, state, headers):
+    libraries = [init(state), *state.get('workspace_boards', {}).values()]
+    target = next(((db, d) for db in libraries for d in db['boards'] if d['share'] and d['share']['token'] == token), None)
+    if not target:
+        return 404, {}
+    db, data = target
+    access = data['share']['access']
+    signed_in = 'sp_session=mock-session-token' in headers.get('Cookie', '')
+    board = data['board']['key']
+    prefix = f'boards/{board}/'
+    readable = route in ('board', prefix + 'delta', prefix + 'live')
+    if method == 'GET' and route.startswith('files/'):
+        path = '/api/' + route
+        if json.dumps(path) not in json.dumps(data['nodes']):
+            return 404, {}
+        return 200, lambda http: http.media(path)
+    if access != 'edit' or not signed_in:
+        if method != 'GET' or not readable:
+            return 403, {}
+    allowed = ('delta', 'live', 'presence', 'layout', 'nodes', 'nodes/batch', 'groups', 'frames', 'comments', 'removals')
+    if route == 'board' and method == 'GET':
+        route = 'projects/' + data['project']['slug']
+    elif route.startswith(prefix):
+        if route[len(prefix):] not in allowed and not route.startswith(prefix + 'removals/'):
+            return 403, {}
+    elif not re.fullmatch(r'(comments|nodes|frames|groups)/[^/]+(/(version|members|draft))?', route):
+        return 403, {}
+    scope = dict(state, canvas=dict(db, boards=[data]))
+    code, result = handle_http(method, '/api/canvas/' + route, query, body, scope, headers)
+    if callable(result) or not result:
+        return code, result
+    if code == 200 and readable:
+        result = dict(result, access=access if signed_in else 'view', signIn=access == 'edit' and not signed_in)
+    return code, json.loads(json.dumps(result).replace('/api/files/', f'/api/canvas/shared/{token}/files/'))
+
+
 def handle_http(method, path, query, body, state, headers):
+    if method == 'POST' and path in ('/api/uploads', '/api/uploads/extractions'):
+        return upload_media(state, body, path.endswith('/extractions'))
+    if shared := re.fullmatch(r'/api/canvas/shared/([a-zA-Z0-9_-]+)/(.+)', path):
+        return shared_request(method, shared[1], shared[2], query, body, state, headers)
     if method == 'POST' and path == '/api/uploads/parts':
         size = film_size(body.get('_raw', b''))
         if not 0 < size <= 32 * 1024 * 1024:
@@ -493,6 +600,40 @@ def handle_http(method, path, query, body, state, headers):
             if not item:
                 continue
             info['updatedAt'] = now()
+            if collection == 'nodes' and method == 'PUT' and part == 'content':
+                asset = body['asset']
+                upload = db.get('films', {}).get(asset)
+                match = next(((g, i) for g in db['generated'] + [db['original']]
+                              for i, out in enumerate(g['outputs']) if out['id'] == asset), None)
+                if upload:
+                    item.pop('generation', None)
+                    item.update(kind='asset', upload=upload, chosen=0)
+                elif match:
+                    item.pop('upload', None)
+                    item.update(kind='generation', generation=match[0], chosen=match[1])
+                else:
+                    return 404, {}
+                changed = []
+                for dependent in data['nodes']:
+                    inputs = dependent['inputs']
+                    if any(i['node'] == key for i in inputs):
+                        refs = [dict(i, index=item['chosen']) if i['node'] == key else i for i in inputs if not (
+                            i['node'] == key and upload and upload['kind'] == 'video' and i['role'] in ('start', 'end', 'ref'))]
+                        dependent['inputs'] = refs
+                        changed.append({'key': dependent['key'], 'inputs': refs})
+                publish(data, client)
+                return 200, {'node': item, 'changed': changed}
+            if collection == 'groups' and method == 'PUT' and part == 'members':
+                if item['members'] != body.get('expect', []):
+                    return 409, {}
+                item['members'] = body['members']
+                if not item['members']:
+                    items.remove(item)
+                publish(data, client)
+                return 200, item if item['members'] else None
+            if collection == 'groups' and 'expectName' in body:
+                if item['name'] != body.pop('expectName'):
+                    return 409, {}
             if part == 'launch':
                 result = launch(db, data['nodes'], item, body.get('draft'))
                 publish(data, client)

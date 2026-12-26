@@ -1,5 +1,7 @@
 //! 根视图：登录页与登录后的框架，深浅色跟随系统
 
+mod canvas_link;
+
 use std::sync::Arc;
 
 use gpui_kit::*;
@@ -11,6 +13,7 @@ use shotpoet_core::{
 use crate::account::SwitchWorkspace;
 use crate::i18n::t;
 use crate::login::{self, LoginAction, LoginState};
+use crate::pages::canvas_projects::link::{CanvasLink, LinkEntry};
 use crate::shell::Shell;
 use crate::store::{AppStore, SessionExpired};
 use crate::theme::{Theme, ThemeExt, Typography};
@@ -30,12 +33,28 @@ pub struct Root {
     /// 进行中的交接：状态值用于核对深链接来自这一次登录
     pending: Option<Pending>,
     shell: Option<Entity<Shell>>,
+    link_entry: Entity<LinkEntry>,
+    pending_link: Option<CanvasLink>,
+    guest: Option<Entity<crate::canvas::Canvas>>,
 }
 
 impl Root {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let client = Arc::new(Client::new());
-        let mut this = Self { client, status: Status::SignedOut(LoginState::Idle), pending: None, shell: None };
+        let link_entry = cx.new(|_| LinkEntry::new(client.site()));
+        cx.subscribe_in(&link_entry, window, |this, _, link: &CanvasLink, window, cx| {
+            this.enter_link(None, link.clone(), window, cx);
+        })
+        .detach();
+        let mut this = Self {
+            client,
+            status: Status::SignedOut(LoginState::Idle),
+            pending: None,
+            shell: None,
+            link_entry,
+            pending_link: None,
+            guest: None,
+        };
 
         cx.observe_window_appearance(window, |_, window, cx| {
             cx.set_global(Theme::of(window.appearance()));
@@ -88,6 +107,7 @@ impl Root {
                 this.status = match result {
                     Ok(Ok((account, failed))) => {
                         if failed {
+                            this.pending_link = None;
                             toast::error(cx, t("team.switchFailed"));
                         }
                         Status::SignedIn(account)
@@ -95,6 +115,9 @@ impl Root {
                     Ok(Err(api::Error::Unauthorized)) | Err(_) => Status::SignedOut(LoginState::Idle),
                     Ok(Err(error)) => Status::SignedOut(LoginState::Failed(error.to_string())),
                 };
+                if !matches!(this.status, Status::SignedIn(_)) {
+                    this.pending_link = None;
+                }
                 cx.notify();
             });
         })
@@ -135,6 +158,8 @@ impl Root {
             local.saver.stop();
             local.tasks.stop();
         }
+        self.guest = None;
+        self.pending_link = None;
         self.status = Status::Switching;
         self.shell = None;
         self.client = Arc::new(self.client.transfer_session());
@@ -162,12 +187,15 @@ impl Root {
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
+        self.pending_link = None;
         self.pending = None;
         self.status = Status::SignedOut(LoginState::Idle);
         cx.notify();
     }
 
     pub fn sign_out(&mut self, cx: &mut Context<Self>) {
+        self.guest = None;
+        self.pending_link = None;
         let client = self.client.clone();
         self.status = Status::SignedOut(LoginState::Idle);
         self.shell = None;
@@ -214,6 +242,10 @@ impl Render for Root {
             crate::theme::sync_components(cx);
         }
 
+        if let Some(view) = &self.guest {
+            return div().size_full().child(view.clone()).into_any_element();
+        }
+
         if let Status::SignedIn(account) = &self.status {
             let shell = match &self.shell {
                 Some(shell) => shell.clone(),
@@ -235,11 +267,19 @@ impl Render for Root {
                     cx.subscribe(&store, |this, source, event: &SwitchWorkspace, cx| this.switch_workspace(source, &event.0, cx)).detach();
                     cx.subscribe(&store, |this, source, _: &crate::store::WorkspaceGone, cx| {
                         let store = source.read(cx);
-                        if store.account.workspace.is_some() && Arc::ptr_eq(&store.client, &this.client) {
+                        if Arc::ptr_eq(&store.client, &this.client) {
                             this.reload_workspace(source, None, cx);
                         }
                     })
                     .detach();
+                    cx.subscribe_in(&store, window, |this, source, entry: &CanvasLink, window, cx| {
+                        this.enter_link(Some(source.clone()), entry.clone(), window, cx);
+                    })
+                    .detach();
+                    if let Some(link) = self.pending_link.take() {
+                        let destination = store.clone();
+                        cx.defer(move |cx| destination.update(cx, |_, cx| cx.emit(link)));
+                    }
                     let created = cx.new(|cx| Shell::new(store, sign_out, window, cx));
                     self.shell = Some(created.clone());
                     created
@@ -265,6 +305,7 @@ impl Render for Root {
                 .into_any_element(),
             Status::SignedOut(state) => login::view(
                 state,
+                self.link_entry.clone(),
                 |this: &mut Root, action, cx| match action {
                     LoginAction::SignIn => this.sign_in(cx),
                     LoginAction::Cancel => this.cancel(cx),

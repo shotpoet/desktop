@@ -1,4 +1,4 @@
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use reqwest::{StatusCode, header};
 use serde::{Deserialize, Serialize};
@@ -52,7 +52,7 @@ pub enum Error {
 }
 
 /// 当前登录的账户，字段与站点 `GET /api/session` 一致，只取客户端用到的
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct Account {
     #[serde(default)]
     pub id: i64,
@@ -81,7 +81,9 @@ struct Failure {
 pub struct Client {
     http: reqwest::Client,
     site: Url,
-    token: Mutex<Option<String>>,
+    token: Arc<Mutex<Option<String>>>,
+    /// 访客独立使用分享链接下的画布接口
+    shared: Option<String>,
     /// 令牌是否与本机的 `session` 文件同步；测试用的客户端不读写这个文件
     persist: bool,
 }
@@ -172,7 +174,7 @@ impl Client {
             .expect("valid http client");
         let token = session_file::get();
 
-        Self { http, site: config::site(), token: Mutex::new(token), persist: true }
+        Self { http, site: config::site(), token: Arc::new(Mutex::new(token)), shared: None, persist: true }
     }
 
     /// 指定站点与会话令牌的客户端，不读写本机的 `session` 文件；用于测试与不经本机会话的场景
@@ -182,7 +184,7 @@ impl Client {
             .build()
             .expect("valid http client");
 
-        Self { http, site, token: Mutex::new(token), persist: false }
+        Self { http, site, token: Arc::new(Mutex::new(token)), shared: None, persist: false }
     }
 
     /// 站点的根地址
@@ -200,13 +202,17 @@ impl Client {
         Self {
             http: self.http.clone(),
             site: self.site.clone(),
-            token: Mutex::new(self.token.lock().unwrap().take()),
+            token: Arc::new(Mutex::new(self.token.lock().unwrap().take())),
+            shared: None,
             persist: self.persist,
         }
     }
 
     /// 站内路径的完整地址与带登录会话的请求头，供播放器等直接读取站内文件的组件使用；没有保存会话时请求头为空
     pub fn file_source(&self, path: &str) -> (String, Vec<(String, String)>) {
+        if self.shared.is_some() {
+            return (self.shared_file(path).map(String::from).unwrap_or_default(), Vec::new());
+        }
         let headers = self.cookie().map(|cookie| vec![("Cookie".to_owned(), cookie)]).unwrap_or_default();
 
         (self.url(path).to_string(), headers)
@@ -282,6 +288,9 @@ impl Client {
 
     /// 构造带登录会话的请求，路径相对平台站点；没有保存会话时返回 `Unauthorized`
     pub fn request(&self, method: reqwest::Method, path: &str) -> Result<reqwest::RequestBuilder, Error> {
+        if self.shared.is_some() {
+            return self.shared_request(method, path);
+        }
         let cookie = self.cookie().ok_or(Error::Unauthorized)?;
 
         Ok(self.http.request(method, self.url(path)).header(header::COOKIE, cookie))

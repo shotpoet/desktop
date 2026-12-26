@@ -25,6 +25,16 @@ pub struct Peer {
     pub y: Option<f32>,
     #[serde(default, deserialize_with = "crate::agent::nullable")]
     pub nodes: Vec<String>,
+    pub view: Option<RoomView>,
+}
+
+/// 画布坐标中的可见范围，`x` 和 `y` 为视口中心
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
+pub struct RoomView {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
 }
 
 #[derive(Deserialize, Debug)]
@@ -71,6 +81,8 @@ pub struct Comment {
     pub text: String,
     pub author: String,
     pub mine: bool,
+    #[serde(default)]
+    pub deletable: bool,
     pub resolved: bool,
     pub created_at: i64,
     #[serde(default, deserialize_with = "crate::agent::nullable")]
@@ -179,17 +191,24 @@ impl Room {
     }
 
     pub async fn presence(&self, point: Option<(f32, f32)>, nodes: &[String]) -> Result<(), Error> {
+        self.presence_with_view(point, nodes, None).await
+    }
+
+    pub async fn presence_with_view(&self, point: Option<(f32, f32)>, nodes: &[String], view: Option<RoomView>) -> Result<(), Error> {
         let mut body = json!({"client": self.key, "nodes": &nodes[nodes.len().saturating_sub(20)..]});
         if let Some((x, y)) = point {
             body["x"] = json!(x.round());
             body["y"] = json!(y.round());
+        }
+        if let Some(view) = view {
+            body["view"] = json!(view);
         }
         let request = self.request(Method::POST, "presence")?.timeout(Duration::from_secs(5)).json(&body);
         self.client.json(request).await
     }
 
     pub async fn comments(&self) -> Result<Vec<Comment>, Error> {
-        self.client.json(self.request(Method::GET, "comments")?).await
+        self.client.json(self.request(Method::GET, "comments")?.timeout(Duration::from_secs(20))).await
     }
 
     pub async fn discuss(&self, action: Discussion) -> Result<(), Error> {
@@ -207,7 +226,7 @@ impl Room {
             Discussion::Resolve(key, resolved) => one(Method::PATCH, key)?.json(&json!({"resolved": resolved})),
             Discussion::Delete(key) => one(Method::DELETE, key)?,
         };
-        self.client.json::<serde::de::IgnoredAny>(request).await?;
+        self.client.json::<serde::de::IgnoredAny>(request.timeout(Duration::from_secs(30))).await?;
         Ok(())
     }
 

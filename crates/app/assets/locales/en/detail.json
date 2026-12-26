@@ -1,4 +1,17 @@
 {
+  "frame": {
+    "capture": "Capture frame",
+    "current": "Capture current frame",
+    "first": "Capture first frame",
+    "last": "Capture last frame",
+    "use": "Use current frame as reference",
+    "saved": "Frame saved to Library",
+    "addedToCanvas": "Frame added to canvas",
+    "view": "View on canvas",
+    "nameAt": "{name} {time}",
+    "nameFirst": "{name} first frame",
+    "nameLast": "{name} last frame"
+  },
   "zoom": "Zoom",
   "zoomToFit": "Zoom to fit",
   "removeFavorite": "Remove favorite",

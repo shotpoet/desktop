@@ -7,6 +7,8 @@ pub enum Error {
     NotSelected,
     #[error("the selected library is unavailable or has changed")]
     Unavailable,
+    #[error("this library belongs to another workspace")]
+    DifferentScope,
     #[error("invalid asset id")]
     InvalidAsset,
     #[error("file is outside the workspace")]

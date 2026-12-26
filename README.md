@@ -12,9 +12,11 @@ Select a personal or team workspace in the account menu. Open **Disk library** f
 - **SMB** — On Windows, enter a path such as `\\nas\Media`. On macOS and Linux, enter an address such as `smb://nas.local/Media`, connect in your file manager, and select the mounted folder. The operating system manages the credentials.
 - **NFS or WebDAV** — Mount the share in your operating system, then select the mounted folder.
 
-Once you select a library, the app saves the original files from new Agent and Canvas generation tasks. Each project's `images`, `videos`, `audio`, and `exports` folders hold images, videos, audio files, and local exports, respectively. Keep the `.shotpoet` directory intact. It contains the library ID and shared index. The app syncs generated project files only. It does not upload other files from the folder.
+The first time you select a folder, the app binds it to the current site and workspace. Other devices using the same folder start syncing from the same date. Each workspace needs its own directory. Keep the `.shotpoet` folder intact. It stores the library ID, workspace binding and shared index.
 
-If the share disconnects, the app pauses writes and syncs missing files when you remount the original folder. Click **Sync now** to check manually. In a personal workspace, tasks that use your own channels save files locally first and copy them to the library when it reconnects. If an export cannot be written to the library, the app shows the path to the local copy.
+- While the app is running, it downloads originals generated in Agent and Canvas by you or your team since the library was first selected, including previous canvas versions. Each project's `images`, `videos`, `audio` and `exports` folders hold images, videos, audio and finished cuts, respectively. The app also saves 3D renders and media extracted from videos. It does not automatically upload other files in the folder.
+- Select a canvas asset to save its original or reveal the file. To include results generated before the library was selected, choose **Sync history** and confirm the workspace-wide download. Click **Sync now** to recheck missing or failed tasks.
+- If the share disconnects, the app pauses writes to it. It keeps registered exports and results from personal channels on the device. Sync resumes when you remount the original library, even after a restart. Each workspace has its own location and queue.
 
 ## Native Canvas
 
@@ -25,8 +27,16 @@ Select **Canvas** in the sidebar to open or create a project. You can link a Can
 - Select an image to repaint or erase a region. Use the brush, eraser, rectangle or lasso to edit the mask. You can invert the selection or undo strokes. To extend the image, drag the edges of the outpainting frame. Results appear as new nodes.
 - Use **Camera angle** or **Lighting** to adjust the camera or light. Review the downstream drafts and the total credit cost before starting the batch.
 - Select image, video or audio nodes and send them to the timeline. Drag the top edge to resize the dock, or expand it for multitrack editing. Choose an aspect ratio, switch cuts, create a rough cut, transcribe dialogue, remove subtitles or replace clips whose source has changed. The app renders the MP4 locally, uploads it to the workspace and adds it to the canvas. It saves a copy to the selected disk library or Downloads.
-- Click the Agent icon in the upper-right corner to chat about the current canvas. Teammates on the same canvas can see each other's pointers and selections. Press `C` to add a comment. Each team member’s pan and zoom settings are saved on their device.
-- Open **Disk library** in the top bar to choose where the current workspace saves files.
+- Press `Tab` on a selection to continue downstream. Assign reference roles to connections, check sources, execution order and total credits, then run a selection or rerun just the nodes with changed sources. You can group a selection, put it in a frame or save it as a template. Send a frame's media directly to the timeline.
+- Extract the first, last or current video frame, separate audio or trim multiple clips. The new nodes link to their source. Replacing an asset in place keeps its connections.
+- Open **3D stage** from the add menu to pose figures, place shapes and set up cameras and keyframes. Orbit and zoom in Free view, then click the inset to return to the camera. With an object selected, press `W` to move, `E` to rotate or `R` to scale. Use color, depth, skeleton and motion renders as downstream assets or create drafts for compatible models. If a teammate changes the same scene, you can save your version as a separate node.
+- Click the Agent icon to chat about the current canvas. Open **Disk library** in the top bar to choose where the current workspace saves files.
+
+### Collaboration and sharing
+
+- See teammates' pointers and selections on the canvas. Click a member's avatar to follow their view. Press `C` to comment. You can reply, edit, resolve and reopen threads. The app saves pan and zoom settings on each device.
+- Use the share menu to copy a team link or create, change and revoke guest links. Choose **Open canvas link** in the project list and paste a link from the current site. Confirm the workspace switch when opening another team's canvas.
+- Anyone with a view link can view the canvas without signing in. Edit links let signed-in guests make changes. Guests cannot run generations, add files or access the team's disk library.
 
 ## Build and run
 

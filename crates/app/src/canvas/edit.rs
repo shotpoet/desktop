@@ -1,6 +1,8 @@
 //! 节点、连线、批量编辑、编组与画框
 
+use super::inspector::sources::{matches_role, primary_input};
 use super::*;
+use shotpoet_core::api::models::{InputMode, Kind};
 
 pub(super) fn title(n: &Value) -> String {
     for v in [&n["name"], &n["upload"]["title"], &n["script"]["title"], &n["generation"]["title"]] {
@@ -11,6 +13,7 @@ pub(super) fn title(n: &Value) -> String {
     let base = match media(n) {
         "text" => "canvas.text.new",
         "script" => "canvas.script.new",
+        "tool" => "canvas.director.label",
         "video" => "common.video",
         "audio" => "common.audio",
         _ => "common.image",
@@ -46,21 +49,121 @@ impl Canvas {
     }
 
     pub(super) fn add_menu(&mut self, sources: Vec<String>, anchor: Option<XY>, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         self.panel = Some(Panel::Add);
         self.sources = sources;
         self.anchor = anchor;
+        if !self.sources.is_empty() {
+            self.fetch_fixed_models("audio", cx);
+        }
         cx.notify();
     }
 
-    pub(super) fn create(&mut self, kind: &str, cx: &mut Context<Self>) {
-        let inputs: Vec<_> = self.sources.iter().filter_map(|id| self.node(id)).map(input).collect();
-        let mut body = json!({"inputs":inputs});
+    pub(super) fn continue_from(&mut self, cx: &mut Context<Self>) {
+        self.sources = self.selected.clone();
+        self.anchor = None;
+        let Some(source) = self.main_source() else { return };
+        let video = media(source) == "video" || self.sources.iter().any(|id| self.node(id).is_some_and(|n| media(n) == "audio"));
+        self.create(if video { "video" } else { "image" }, None, cx);
+    }
+
+    pub(super) fn main_source(&self) -> Option<&Value> {
+        self.sources.iter().filter_map(|id| self.node(id)).filter(|n| media(n) != "tool").max_by_key(|n| match media(n) {
+            "image" | "video" => 3,
+            "audio" => 2,
+            _ => 1,
+        })
+    }
+
+    pub(super) fn create(&mut self, kind: &str, role: Option<&str>, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
+        let mut inputs: Vec<_> = self.sources.iter().filter_map(|id| self.node(id)).filter(|n| media(n) != "tool").map(input).collect();
+        let main = self.main_source();
+        let mut body = json!({});
         if matches!(kind, "text" | "script") {
             body["kind"] = json!(kind);
             body["text"] = json!("");
         } else {
             body["kind"] = json!("draft");
-            body["draft"] = self.default_draft(kind, cx);
+            let mut draft = self.default_draft(kind, cx);
+            if kind == "audio" || role.is_some_and(|op| matches!(op, "extend" | "motion" | "swap" | "edit")) {
+                let field = if kind == "audio" { "audio" } else { "videoEdit" };
+                let operation = role.unwrap_or("speech");
+                draft[field] = json!({"operation":operation});
+                inputs.retain(|i| {
+                    i["role"]
+                        == match operation {
+                            "separate" => "audio",
+                            "speech" | "music" | "effect" => "prompt",
+                            _ => "video",
+                        }
+                });
+                inputs.truncate(1);
+            } else {
+                let main_key = main.map(key).unwrap_or_default();
+                inputs.sort_by_key(|i| match i["role"].as_str() {
+                    Some("prompt") => 3,
+                    Some("audio") => 2,
+                    _ if i["node"] == main_key => 0,
+                    _ => 1,
+                });
+                if let Some(node) = main.filter(|n| media(n) == kind && !inspector::tool(n)) {
+                    let record = self.copy_fields(node);
+                    if record["draft"].is_object() && !record["draft"]["videoEdit"].is_object() {
+                        draft = record["draft"].clone();
+                        draft["prompt"] = json!([]);
+                        draft.as_object_mut().unwrap().remove("subjects");
+                    }
+                }
+                for (index, item) in inputs.iter_mut().enumerate() {
+                    if item["role"] == "prompt" || item["role"] == "audio" {
+                        continue;
+                    }
+                    let Some((source, result)) = self.input_source(item) else { continue };
+                    let default = if !matches_role(source, "ref", result) {
+                        "video"
+                    } else if index == 0 && kind == "video" {
+                        "start"
+                    } else {
+                        "ref"
+                    };
+                    item["role"] = json!(if index == 0 { role.unwrap_or(default) } else { default });
+                }
+                if kind == "video" {
+                    if inputs.iter().all(|i| i["role"] != "start")
+                        && let Some(index) = inputs.iter().position(|i| i["role"] == "ref")
+                    {
+                        inputs[index]["role"] = json!("start");
+                        inputs[..=index].rotate_right(1);
+                    }
+                    let models = &self.store.read(cx).acct.models;
+                    if let Some(best) = models
+                        .iter()
+                        .filter(|m| m.kind == Kind::Video)
+                        .filter(|model| {
+                            let clip = model.capabilities_of(Some(InputMode::Video));
+                            inputs.iter().all(|i| match i["role"].as_str() {
+                                Some("end") => model.capabilities_by_input.contains_key(&InputMode::Frames) || model.capabilities.end_frame,
+                                Some("video") => clip.max_videos > 0,
+                                Some("audio") => clip.max_audios > 0,
+                                _ => true,
+                            })
+                        })
+                        .max_by_key(|m| (m.id == draft["model"], m.is_default))
+                    {
+                        draft["model"] = json!(best.id);
+                    }
+                }
+            }
+            body["draft"] = draft;
+        }
+        body["inputs"] = json!(inputs);
+        if body["kind"] == "draft" {
+            self.normalize_draft(&mut body, cx);
         }
         self.place(body, cx);
     }
@@ -71,7 +174,9 @@ impl Canvas {
         if !self.auto {
             let mut rect = Rect::from_node(&body);
             if let Some((x, y)) = self.anchor {
-                (rect.x, rect.y) = self.world(x, y);
+                let world = self.world(x, y);
+                rect.x = world.0 - rect.w / 2.;
+                rect.y = world.1 - rect.h / 2.;
             } else if let Some(r) = layout::parent(&body).and_then(|id| self.boxes.get(id)) {
                 rect.x = r.x + r.w + 160.;
                 rect.y = r.y;
@@ -95,7 +200,7 @@ impl Canvas {
 
     pub(super) fn connect(&mut self, source: &str, target: &str, cx: &mut Context<Self>) {
         let Some(node) = self.node(target) else { return };
-        if node["kind"] != "draft" || self.locked(node) {
+        if self.read_only || node["kind"] != "draft" || self.in_run(target) {
             toast::error(cx, t("canvas.wire.refused"));
             return;
         }
@@ -113,15 +218,44 @@ impl Canvas {
             }
         }
         let Some(src) = self.node(source) else { return };
-        let mut inputs = array(&node["inputs"]).to_vec();
-        if inputs.iter().any(|v| v["node"] == source) {
+        let mut value = self.copy_fields(node);
+        let mut link = input(src);
+        let Some((source_node, result)) = self.input_source(&link) else { return };
+        let draft = &value["draft"];
+        let fixed = draft["audio"].is_object() || draft["videoEdit"].is_object();
+        let mut inputs = array(&value["inputs"]).to_vec();
+        if !fixed && matches!(media(source_node), "video" | "image") && matches_role(source_node, "ref", result) {
+            let as_video = media(source_node) == "video"
+                && draft["kind"] == "video"
+                && self
+                    .store
+                    .read(cx)
+                    .model(draft["model"].as_str().unwrap_or_default())
+                    .is_some_and(|m| m.capabilities_of(Some(InputMode::Video)).max_videos > 0);
+            link["role"] = json!(if as_video {
+                "video"
+            } else if draft["kind"] == "video" && !inputs.iter().any(|i| i["role"] == "start") {
+                "start"
+            } else {
+                "ref"
+            });
+        }
+        if inputs.iter().any(|i| i["node"] == link["node"] && i["index"].as_u64().unwrap_or(0) == link["index"]) {
             return;
         }
-        inputs.push(input(src));
-        let mut change = json!({"key":target,"inputs":inputs,"expect":{"inputs":array(&node["inputs"])}});
-        if node["draft"].is_object() {
-            change["expect"]["draft"] = node["draft"].clone();
+        if fixed && link["role"] != "prompt" {
+            inputs.retain(|i| i["role"] != link["role"]);
         }
+        inputs.push(link);
+        value["inputs"] = json!(inputs);
+        if value["draft"]["videoEdit"].is_object() {
+            value["draft"]["videoEdit"]["authorized"] = json!(false);
+        }
+        self.normalize_draft(&mut value, cx);
+        let original = self.copy_fields(node);
+        let change = json!({"key":target, "inputs":value["inputs"], "draft":value["draft"],
+            "expect":{"inputs":original["inputs"], "draft":original["draft"]}});
+        self.flush_inspector(cx);
         self.change(json!({"nodes":[change]}), cx);
     }
 
@@ -130,26 +264,75 @@ impl Canvas {
         self.send(Method::PATCH, self.endpoint("nodes"), body, cx);
     }
 
+    pub(super) fn subtree(&self) -> HashSet<&str> {
+        let mut keys: HashSet<_> = self.selected.iter().map(String::as_str).collect();
+        let mut pending: Vec<_> = keys.iter().copied().collect();
+        let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
+        for n in &self.nodes {
+            if let Some(p) = layout::parent(n) {
+                children.entry(p).or_default().push(key(n));
+            }
+        }
+        while let Some(node) = pending.pop() {
+            for id in children.remove(node).unwrap_or_default() {
+                if keys.insert(id) {
+                    pending.push(id);
+                }
+            }
+        }
+        keys
+    }
+
     pub(super) fn remove(&mut self, subtree: bool, cx: &mut Context<Self>) {
         self.panel = None;
-        if !self.selected.is_empty() {
+        if !self.selected.is_empty() && !self.read_only {
+            let keys = if subtree { self.subtree() } else { self.selected.iter().map(String::as_str).collect() };
+            let mut expected = json!({"nodes":{},"links":{}});
+            for n in &self.nodes {
+                let id = key(n);
+                if keys.contains(id) {
+                    let mut item = json!({"kind":n["kind"], "x":n["x"], "y":n["y"], "inputs":array(&n["inputs"])});
+                    let latest = self.copy_fields(n);
+                    for field in ["name", "text", "draft", "inputs"] {
+                        if n.get(field).is_some() || (field == "name" && latest["name"] != "") {
+                            item[field] = latest[field].clone();
+                        }
+                    }
+                    expected["nodes"][id] = item;
+                } else {
+                    let links: Vec<_> =
+                        array(&n["inputs"]).iter().filter(|i| i["node"].as_str().is_some_and(|k| keys.contains(k))).collect();
+                    if !links.is_empty() {
+                        expected["links"][id] = json!(links);
+                    }
+                }
+            }
             self.flush_inspector(cx);
-            self.send(Method::POST, self.endpoint("removals"), json!({"nodes":self.selected,"subtree":subtree}), cx);
+            self.send(Method::POST, self.endpoint("removals"), json!({"nodes":self.selected,"subtree":subtree,"expect":expected}), cx);
         }
     }
 
-    pub(super) fn bypass(&mut self, cx: &mut Context<Self>) {
-        let changes: Vec<_> = self
-            .selected
+    fn can_bypass(&self, n: &Value) -> bool {
+        let Some((source, result)) = primary_input(n).and_then(|i| self.input_source(i)) else { return false };
+        self.nodes
             .iter()
-            .filter_map(|id| self.node(id))
-            .filter(|n| n["kind"] == "draft" && !array(&n["inputs"]).is_empty())
-            .map(|n| json!({"key":key(n),"bypass":n["bypass"]!=true}))
+            .flat_map(|other| array(&other["inputs"]))
+            .filter(|i| i["node"] == n["key"])
+            .all(|i| matches_role(source, i["role"].as_str().unwrap_or_default(), result))
+    }
+
+    pub(super) fn bypass(&mut self, cx: &mut Context<Self>) {
+        let drafts = self.selected.iter().filter_map(|id| self.node(id)).filter(|n| n["kind"] == "draft");
+        let skip = drafts.clone().any(|n| n["bypass"] != true);
+        let changes: Vec<_> = drafts
+            .filter(|n| !self.in_run(key(n)) && (n["bypass"] == true) != skip && (!skip || self.can_bypass(n)))
+            .map(|n| json!({"key":key(n),"bypass":skip}))
             .collect();
         if changes.is_empty() {
             toast::error(cx, t("canvas.bypass.unavailable"));
             return;
         }
+        self.flush_inspector(cx);
         self.change(json!({"nodes":changes}), cx);
     }
 
@@ -174,6 +357,22 @@ impl Canvas {
         }
     }
 
+    pub(super) fn move_to_frame(&mut self, frame: &str, cx: &mut Context<Self>) {
+        self.panel = None;
+        let nodes: Vec<_> = self
+            .selected
+            .iter()
+            .filter_map(|id| self.node(id))
+            .filter_map(|n| {
+                let old = n["frame"].as_str().unwrap_or_default();
+                (old != frame).then(|| json!({"key":key(n),"frame":frame,"expectFrame":old}))
+            })
+            .collect();
+        if !nodes.is_empty() {
+            self.change(json!({"nodes":nodes}), cx);
+        }
+    }
+
     pub(super) fn frame(&mut self, cx: &mut Context<Self>) {
         let rect = self.extent(true).map(Rect::around).unwrap_or_else(|| {
             let (x, y) = self.center();
@@ -187,7 +386,7 @@ impl Canvas {
 
     pub(super) fn switch_mode(&mut self, cx: &mut Context<Self>) {
         self.panel = None;
-        let mut body = json!({"layoutVersion":LAYOUT_VERSION});
+        let mut body = json!({"layoutVersion":LAYOUT_VERSION,"expectMode":if self.auto {"auto"} else {"free"}});
         if self.auto {
             body["mode"] = json!("free");
             body["positions"] = json!({});
@@ -208,45 +407,89 @@ impl Canvas {
             return;
         }
         let mut positions = json!({});
-        let mut visible = layout::visible(&self.nodes, &self.groups, &self.frames);
+        let mut visible = self.visible_nodes();
         visible.retain(|n| (self.selected.is_empty() || self.selected.iter().any(|k| k == key(n))) && !self.locked(n));
         let extent = visible.iter().filter_map(|n| self.boxes.get(key(n))).copied().reduce(Rect::union);
         let Some(rect) = extent else {
             return;
         };
-        let layout = layout::arrange(&visible, true);
-        for node in visible {
+        let layout = layout::arrange(&self.nodes, &visible, true);
+        let mut step = 0.;
+        if how == "distribute" {
+            if visible.len() < 3 {
+                return;
+            }
+            visible.sort_by(|a, b| self.boxes[key(a)].x.total_cmp(&self.boxes[key(b)].x));
+            step = (self.boxes[key(visible.last().unwrap())].x - rect.x) / (visible.len() - 1) as f32;
+        }
+        let mut expected = json!({});
+        for (i, node) in visible.into_iter().enumerate() {
             let id = key(node);
             let current = self.boxes[id];
             let (x, y) = match how {
                 "left" => (rect.x, current.y),
                 "top" => (current.x, rect.y),
+                "distribute" => (rect.x + step * i as f32, current.y),
                 "middle" => (current.x, rect.y + (rect.h - current.h) / 2.),
                 _ => (rect.x + layout[id].x, rect.y + layout[id].y - HEAD),
             };
-            positions[id] = json!([snap(x), snap(y)]);
+            positions[id] = json!([x.round(), y.round()]);
+            if node["x"].is_number() && node["y"].is_number() {
+                expected[id] = json!([node["x"], node["y"]]);
+            }
         }
-        self.send(Method::PUT, self.endpoint("layout"), json!({"layoutVersion":LAYOUT_VERSION,"positions":positions}), cx);
+        self.send(
+            Method::PUT,
+            self.endpoint("layout"),
+            json!({"layoutVersion":LAYOUT_VERSION,"positions":positions,"expectPositions":expected}),
+            cx,
+        );
     }
 
     pub(super) fn locked(&self, n: &Value) -> bool {
         self.in_run(key(n)) || self.frames.iter().any(|f| f["key"] == n["frame"] && f["locked"] == true)
     }
 
+    pub(super) fn select_all(&mut self, cx: &mut Context<Self>) {
+        self.select(self.nodes.iter().filter(|n| self.boxes.contains_key(key(n))).map(|n| key(n).to_owned()).collect(), cx);
+    }
+
+    pub(super) fn fit_tree(&mut self) {
+        let Some(id) = self
+            .selected
+            .last()
+            .cloned()
+            .or_else(|| self.nodes.iter().rev().find(|n| self.boxes.contains_key(key(n))).map(|n| key(n).to_owned()))
+        else {
+            return;
+        };
+        let mut seen = HashSet::new();
+        let mut current = id.as_str();
+        while let Some(parent) = self.node(current).and_then(layout::parent) {
+            if !seen.insert(current) {
+                break;
+            }
+            current = parent;
+        }
+        let root = current.to_owned();
+        let selection = std::mem::replace(&mut self.selected, vec![root]);
+        self.selected = self.subtree().into_iter().map(str::to_owned).collect();
+        self.fit(true);
+        self.selected = selection;
+    }
+
     fn follow(&mut self, arrow: &str, cx: &mut Context<Self>) {
         let Some(current) = self.selected.last().and_then(|id| self.node(id)) else {
             return;
         };
-        let parent = layout::parent(current);
+        let visible = self.visible_nodes();
+        let parents = layout::visible_parents(&self.nodes, &visible);
+        let parent = parents.get(key(current)).copied();
         let target = match arrow {
             "left" => parent,
-            "right" => self.nodes.iter().find(|n| layout::parent(n) == Some(key(current)) && self.boxes.contains_key(key(n))).map(key),
+            "right" => visible.iter().copied().find(|n| parents.get(key(n)).copied() == Some(key(current))).map(key),
             _ => {
-                let siblings: Vec<_> = layout::visible(&self.nodes, &self.groups, &self.frames)
-                    .into_iter()
-                    .filter(|n| layout::parent(n) == parent)
-                    .map(key)
-                    .collect();
+                let siblings: Vec<_> = visible.into_iter().filter(|n| parents.get(key(n)).copied() == parent).map(key).collect();
                 let Some(idx) = siblings.iter().position(|&k| k == key(current)) else {
                     return;
                 };
@@ -263,6 +506,25 @@ impl Canvas {
     pub(super) fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = event.keystroke.key.as_str();
         let mods = event.keystroke.modifiers;
+        if self.planning() {
+            if k == "escape" {
+                self.dismiss_run(cx);
+                self.focus.focus(window, cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
+        if k == "escape" && self.inspector_focused(window, cx) {
+            self.focus.focus(window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if mods.alt {
+            return;
+        }
+        if self.panel == Some(Panel::Help) && !matches!(k, "escape" | "?" | "/") {
+            return;
+        }
         let command = mods.platform || mods.control;
         if !self.focus.is_focused(window) || self.inspector_focused(window, cx) || (self.drag.is_some() && k != "escape") {
             return;
@@ -270,6 +532,13 @@ impl Canvas {
         if self.read_only
             && !matches!(k, "escape" | "v" | "h" | "m" | "f" | "0" | "1" | "space" | "a" | "?" | "left" | "right" | "up" | "down")
         {
+            return;
+        }
+        if k == "enter"
+            && let [id] = self.selected.as_slice()
+            && self.node(id).is_some_and(|n| n["kind"] == "tool")
+        {
+            self.open_director(id.clone(), cx);
             return;
         }
         match (command, k) {
@@ -291,25 +560,29 @@ impl Canvas {
             (true, "d") => self.duplicate(None, cx),
             (true, "v") if !self.read_only => self.paste(cx),
             (true, "g") => self.group(mods.shift, cx),
-            (true, "a") => self.select(self.boxes.keys().cloned().collect(), cx),
+            (true, "a") => self.select_all(cx),
             (true, "f") => self.open_panel(Panel::Nodes, window, cx),
             (true, "0") | (false, "f") if !mods.shift => {
-                self.fit(!command && !self.selected.is_empty());
+                if command {
+                    self.fit(false)
+                } else {
+                    self.fit_tree()
+                }
                 self.viewport_changed(cx);
             }
             (true, "1") => self.zoom(self.center(), 1., cx),
             (false, "enter") => self.focus_inspector(window, cx),
             (true, "enter") => self.generate_selected(cx),
-            (false, "left" | "right" | "up" | "down") => self.follow(k, cx),
+            (false, "left" | "right" | "up" | "down") if self.auto => self.follow(k, cx),
             (false, "b") => self.bypass(cx),
             (false, "c") => self.toggle_comments(cx),
             (false, "v" | "h") => self.hand = k == "h",
             (false, "m") => self.minimap = !self.minimap,
             (false, "f") if mods.shift => self.frame(cx),
             (false, "space") => self.space = true,
-            (false, "?" | "/") => self.panel = Some(Panel::Help),
+            (false, "?" | "/") => self.open_panel(Panel::Help, window, cx),
             (false, "backspace" | "delete") if !self.selected.is_empty() => self.panel = Some(Panel::Remove),
-            (false, "tab") | (true, "l") => self.add_menu(self.selected.clone(), None, cx),
+            (false, "tab") | (true, "l") if !self.selected.is_empty() => self.continue_from(cx),
             _ => return,
         }
         cx.stop_propagation();

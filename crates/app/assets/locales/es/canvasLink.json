@@ -1,0 +1,13 @@
+{
+  "copyTeam": "Copiar enlace del equipo",
+  "guestLink": "Enlace para invitados",
+  "switchTeam": "¿Cambiar al espacio de trabajo de {team} para abrir este lienzo?",
+  "teamDenied": "Solo los miembros de este equipo pueden abrir este lienzo",
+  "teamShared": "Compartido con todos los miembros de {team}",
+  "switchTo": "Cambiar a este equipo",
+  "workspaceHint": "Cambia a este equipo para crear con sus créditos y abrir su biblioteca.",
+  "open": "Abrir enlace del lienzo",
+  "placeholder": "Pega un enlace de equipo o de invitado",
+  "invalid": "Introduce un enlace del lienzo de este sitio",
+  "go": "Abrir"
+}

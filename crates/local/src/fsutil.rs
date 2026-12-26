@@ -58,7 +58,7 @@ pub async fn publish_file(temporary: &Path, target: &Path) -> std::io::Result<()
 }
 
 /// 另一台设备可能已写入同名文件，内容一致时才复用并补登记
-async fn same_contents(target: &Path, temporary: &Path) -> std::io::Result<bool> {
+pub(crate) async fn same_contents(target: &Path, temporary: &Path) -> std::io::Result<bool> {
     let mut existing = fs::File::open(target).await?;
     let mut downloaded = fs::File::open(temporary).await?;
     let mut left = vec![0; 64 * 1024];

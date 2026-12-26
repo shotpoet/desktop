@@ -91,6 +91,7 @@ fn merge_sources(store: &mut AppStore, items: impl Iterator<Item = Upload>, curr
             board.uploads.push(item);
         }
     }
+    store.check_local_files(cx);
     store.rebuild_sources();
     store.prefetch_clip_images(cx);
     cx.notify();
@@ -98,12 +99,18 @@ fn merge_sources(store: &mut AppStore, items: impl Iterator<Item = Upload>, curr
 
 impl Canvas {
     pub(super) fn clips(&self) -> Vec<Material> {
+        self.clips_for(None)
+    }
+
+    pub(super) fn clips_for(&self, frame: Option<&str>) -> Vec<Material> {
         let mut entries: Vec<_> = self
-            .selected
+            .nodes
             .iter()
-            .filter_map(|id| {
-                let node = self.node(id)?;
-                Some((node, *self.boxes.get(id)?, clip(node)?))
+            .filter(|node| frame.map_or_else(|| self.selected.iter().any(|id| id == key(node)), |id| node["frame"] == id))
+            .filter_map(|node| {
+                let material = clip(node)?;
+                let bounds = self.boxes.get(key(node)).copied().unwrap_or_else(|| Rect::from_node(node));
+                Some((node, bounds, material))
             })
             .collect();
         let used: HashSet<_> =
@@ -125,12 +132,20 @@ impl Canvas {
         let Some(store) = &self.cut.store else { return };
         let main = self.store.read(cx);
         let cut = store.read(cx);
-        if main.root != cut.root || main.local.is_some() != cut.local.is_some() {
-            let root = main.root.clone();
-            let local = main.local.clone();
+        let library_changed =
+            main.library_revision != cut.library_revision || main.root != cut.root || main.local.is_some() != cut.local.is_some();
+        let balance = |s: &AppStore| (s.generation_balance(), s.account.workspace.as_ref().map(|w| (w.cap, w.used)));
+        if library_changed || balance(main) != balance(cut) {
+            let (root, local, revision) = (main.root.clone(), main.local.clone(), main.library_revision);
+            let account = main.account.clone();
             store.update(cx, |s, cx| {
-                s.root = root;
-                s.local = local;
+                s.account = account;
+                if library_changed {
+                    s.root = root;
+                    s.local = local;
+                    s.refresh_library(cx);
+                    s.library_revision = revision;
+                }
                 cx.notify();
             });
         }
@@ -153,7 +168,7 @@ impl Canvas {
     }
 
     pub(super) fn sync_clips(&mut self, cx: &mut Context<Self>) {
-        if self.read_only {
+        if !self.owner() {
             self.set_cut_view(CutView::Closed, cx);
             return;
         }
@@ -190,6 +205,7 @@ impl Canvas {
         })
         .detach();
         cx.subscribe(&store, |this, _, _: &SessionExpired, cx| this.store.update(cx, |_, cx| cx.emit(SessionExpired))).detach();
+        cx.subscribe(&store, |this, _, _: &crate::store::CutCharged, cx| this.store.update(cx, |s, cx| s.load_profile(cx))).detach();
         cx.subscribe(&store, |this, _, film: &CanvasFilm, cx| {
             this.set_cut_view(CutView::Dock, cx);
             this.cut.published = Some(film.clone());
@@ -240,13 +256,17 @@ impl Canvas {
     }
 
     pub(super) fn toggle_cut(&mut self, insert: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.read_only {
+        self.open_cut(insert.then(|| self.clips()), window, cx);
+    }
+
+    pub(super) fn open_cut(&mut self, insert: Option<Vec<Material>>, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.owner() {
             return;
         }
         self.panel = None;
         self.anchor = None;
         self.focus.focus(window, cx);
-        if self.cut.open() && !insert {
+        if self.cut.open() && insert.is_none() {
             self.set_cut_view(CutView::Closed, cx);
             return;
         }
@@ -258,8 +278,7 @@ impl Canvas {
         if !self.cut.open() {
             self.set_cut_view(CutView::Dock, cx);
         }
-        if insert {
-            let clips = self.clips();
+        if let Some(clips) = insert {
             self.cut.queue.extend(clips);
             self.drain_clips(cx);
         }
@@ -268,7 +287,7 @@ impl Canvas {
 
     fn drain_clips(&mut self, cx: &mut Context<Self>) {
         let Some(store) = &self.cut.store else { return };
-        if self.cut.queue.is_empty() || !store.read(cx).editing.cuts_ready || self.read_only {
+        if self.cut.queue.is_empty() || !store.read(cx).editing.cuts_ready || !self.owner() {
             return;
         }
         let queue = std::mem::take(&mut self.cut.queue);

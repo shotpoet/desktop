@@ -43,6 +43,7 @@ impl Drop for Local {
 pub struct OpenCanvas {
     pub slug: String,
     pub selected: Vec<String>,
+    pub asset: Option<String>,
 }
 
 impl OpenCanvas {
@@ -50,7 +51,7 @@ impl OpenCanvas {
         if slug.is_empty() || !slug.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) {
             return None;
         }
-        Some(Self { slug, selected })
+        Some(Self { slug, selected, asset: None })
     }
 }
 
@@ -77,6 +78,7 @@ pub struct AppStore {
     pub root: Option<std::path::PathBuf>,
     pub tasks: TaskStatus,
     pub sync: SaverStatus,
+    pub library_revision: u64,
     pub export: ExportHub,
     /// 切换项目或对话时加一，丢弃之前发出的请求结果
     epoch: u64,
@@ -110,6 +112,10 @@ pub enum StoreEvent {
 
 impl EventEmitter<StoreEvent> for AppStore {}
 
+/// 画布剪辑中的计费操作完成，主工作区刷新积分和成员额度
+pub struct CutCharged;
+impl EventEmitter<CutCharged> for AppStore {}
+
 /// 团队工作区不可用，重新读取当前账号的工作区
 pub struct WorkspaceGone;
 impl EventEmitter<WorkspaceGone> for AppStore {}
@@ -127,6 +133,12 @@ impl AppStore {
         this.start_local(cx);
         this.start_account(cx);
         this
+    }
+
+    /// 访客会话独立加载画布和缩略图，不挂接个人或团队资源库
+    pub(crate) fn guest(client: Client) -> Self {
+        debug_assert!(client.is_canvas_guest());
+        Self::blank(Arc::new(client), Account::default())
     }
 
     fn blank(client: Arc<Client>, account: Account) -> Self {
@@ -147,6 +159,7 @@ impl AppStore {
             root: None,
             tasks: TaskStatus::default(),
             sync: SaverStatus::default(),
+            library_revision: 0,
             export: ExportHub::new(),
             epoch: 0,
             follow: true,
@@ -165,6 +178,7 @@ impl AppStore {
         store.project = Some(key.clone());
         store.canvas_board = Some(key.clone());
         store.local = self.local.clone();
+        store.library_revision = self.library_revision;
         store.root = self.root.clone();
         store.images = self.images.clone();
         let mut board = shotpoet_core::agent::Workspace::default();
@@ -191,6 +205,11 @@ impl AppStore {
         let client = self.client.clone();
         let team = self.account.workspace.as_ref().map(|team| team.key.clone());
         let scope = format!("{}\n{}\n{}", client.site(), self.account.email, team.as_deref().unwrap_or(""));
+        let owner = match team.as_deref() {
+            Some(key) => format!("team/{key}"),
+            None => format!("email/{}", self.account.email),
+        };
+        let binding = format!("{:x}", Sha256::digest(format!("{}\n{owner}", client.site())));
         let data = shotpoet_core::paths::data_dir();
         let directory = data.join("libraries").join(format!("{:x}", Sha256::digest(scope)));
         cx.spawn(async move |this, cx| {
@@ -201,7 +220,7 @@ impl AppStore {
                 if team.is_none() && legacy.is_file() && !settings.exists() && std::fs::create_dir_all(&directory).is_ok() {
                     let _ = std::fs::rename(legacy, settings);
                 }
-                let workspace = Arc::new(Workspace::at(directory));
+                let workspace = Arc::new(Workspace::scoped(directory, binding));
                 let tasks = if team.is_some() {
                     TaskLoop::inactive()
                 } else {
@@ -225,6 +244,9 @@ impl AppStore {
                     this.tasks = status.borrow().clone();
                     this.sync = sync.borrow().clone();
                     this.local = Some(local);
+                    if this.sync.workspace_changed {
+                        cx.emit(WorkspaceGone);
+                    }
                     this.refresh_library(cx);
                     cx.notify();
                 })
@@ -250,6 +272,9 @@ impl AppStore {
                             || this.sync.offline != current.offline
                             || this.tasks.running.len() > tasks.running.len()
                             || indexed;
+                        if current.workspace_changed && !this.sync.workspace_changed {
+                            cx.emit(WorkspaceGone);
+                        }
                         this.tasks = tasks;
                         this.sync = current;
                         if refresh {
