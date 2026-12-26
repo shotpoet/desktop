@@ -3,7 +3,7 @@
 # 目标：macos-arm64、macos-x64、windows-x64、linux-x64、linux-arm64。
 # 产物布局：bin/（ffmpeg、ffprobe，Windows 另含 DLL）、lib/（共享库，Linux 与 macOS 含 pkgconfig/）、include/、LICENSE-FFMPEG.txt。
 # macOS 从 ffmpeg.org 的源码构建（耗时数分钟），其余下载 BtbN 的预编译构建；均校验 SHA-256。
-# 构建客户端时：macOS 与 Linux 设 PKG_CONFIG_PATH=<产物>/lib/pkgconfig，Windows 设 FFMPEG_DIR=<产物>。
+# 构建客户端时，macOS 与 Linux 设 `PKG_CONFIG_PATH=<产物>/lib/pkgconfig`，Windows 设 `FFMPEG_DIR=<产物>`
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -42,7 +42,16 @@ btbn() { # 平台名 校验和 扩展名
   download "https://github.com/$BTBN_REPO/releases/download/$BTBN_TAG/$name" "$cache/$name" "$2"
   local unpack
   unpack="$(mktemp -d)"
-  if [[ "$3" == zip ]]; then unzip -q "$cache/$name" -d "$unpack"; else tar -xJf "$cache/$name" -C "$unpack"; fi
+  if [[ "$3" != zip ]]; then
+    tar -xJf "$cache/$name" -C "$unpack"
+  elif command -v unzip >/dev/null; then
+    unzip -q "$cache/$name" -d "$unpack"
+  else
+    # Windows 自带的 `bsdtar` 支持解压 `ZIP`
+    local bsdtar="${SYSTEMROOT:-C:/Windows}/System32/tar.exe"
+    [[ -x "$bsdtar" ]] || bsdtar=tar
+    "$bsdtar" -xf "$cache/$name" -C "$unpack"
+  fi
   cp -R "$unpack"/ffmpeg-*/bin "$unpack"/ffmpeg-*/lib "$unpack"/ffmpeg-*/include "$out/"
   cp "$unpack"/ffmpeg-*/LICENSE.txt "$out/LICENSE-FFMPEG.txt"
   rm -f "$out"/bin/ffplay "$out"/bin/ffplay.exe

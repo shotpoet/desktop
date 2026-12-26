@@ -1,4 +1,4 @@
-name: CI
+name: Check desktop client
 
 on:
   push:
@@ -19,7 +19,7 @@ env:
 
 jobs:
   fmt:
-    name: Format
+    name: Check formatting
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout code
@@ -30,7 +30,7 @@ jobs:
         run: cargo fmt --all --check
 
   check:
-    name: Clippy and test (${{ matrix.name }})
+    name: Run Clippy and tests (${{ matrix.name }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:
@@ -52,8 +52,8 @@ jobs:
       - name: Install Rust toolchain
         shell: bash
         run: rustup show && rustup component add clippy
-      - name: Cache cargo
-        uses: actions/cache@v4
+      - name: Cache Cargo dependencies
+        uses: actions/cache@v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
@@ -68,10 +68,10 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config clang libclang-dev xz-utils \
+          sudo apt-get install -y --no-install-recommends pkg-config clang libclang-dev xz-utils fonts-dejavu-core fonts-noto-cjk \
             libasound2-dev libdbus-1-dev libfontconfig-dev libfreetype-dev libssl-dev libvulkan-dev \
             libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libxcb-xkb-dev
-      - name: Install ffmpeg (macOS)
+      - name: Install FFmpeg (macOS)
         if: runner.os == 'macOS'
         run: brew install pkg-config ffmpeg
       - name: Install build dependencies (Windows)
@@ -79,29 +79,54 @@ jobs:
         shell: pwsh
         run: '"LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8'
 
-      # Linux 与 Windows 用与发行包相同的 LGPL ffmpeg（macOS 的源码构建太慢，检查时用 Homebrew 的）
-      - name: Cache ffmpeg
+      # Linux 与 Windows 链接发行包的 LGPL 共享库，测试使用带 `libx264` 的 GPL 静态命令行工具
+      - name: Cache FFmpeg
+        id: ffmpeg
         if: runner.os != 'macOS'
-        uses: actions/cache@v4
+        uses: actions/cache@v6.1.0
         with:
-          path: packaging/ffmpeg/out
-          key: ffmpeg-${{ matrix.ffmpeg }}-${{ hashFiles('packaging/ffmpeg/versions.env', 'packaging/ffmpeg/*.sh') }}
-      - name: Prepare ffmpeg
+          path: |
+            packaging/ffmpeg/out
+            ${{ runner.temp }}/ffmpeg-test
+          key: ci-ffmpeg-${{ matrix.ffmpeg }}-${{ hashFiles('packaging/ffmpeg/versions.env', 'packaging/ffmpeg/*.sh', '.github/workflows/ci.yml') }}
+      - name: Install FFmpeg test tools
+        if: runner.os != 'macOS' && steps.ffmpeg.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          source packaging/ffmpeg/versions.env
+          cd "$RUNNER_TEMP"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            base="ffmpeg-$BTBN_BUILD-win64-gpl-$BTBN_SERIES"
+            archive="$base.zip"
+            sha256=b626f16e52fa370bd65dea03f2dd1e92bd25dc576d284416a7cdad56f2a11522
+            tar="${SYSTEMROOT:-C:/Windows}/System32/tar.exe"
+            exe=.exe
+          else
+            base="ffmpeg-$BTBN_BUILD-linux64-gpl-$BTBN_SERIES"
+            archive="$base.tar.xz"
+            sha256=9932eca5825b9d43d00e653fe17f249c3aa6730ff8e0c3dfb17273de10f7e66b
+            tar=tar
+            exe=''
+          fi
+          curl -fsSL --retry 3 -o "$archive" "https://github.com/$BTBN_REPO/releases/download/$BTBN_TAG/$archive"
+          echo "$sha256  $archive" | sha256sum -c -
+          mkdir -p ffmpeg-test
+          "$tar" -xf "$archive" -C ffmpeg-test --strip-components=2 "$base/bin/ffmpeg$exe" "$base/bin/ffprobe$exe"
+      - name: Configure FFmpeg
         if: runner.os != 'macOS'
         shell: bash
         run: |
           dir="$(packaging/ffmpeg/fetch.sh ${{ matrix.ffmpeg }} | tail -n 1)"
           if [[ "$RUNNER_OS" == Windows ]]; then
             echo "FFMPEG_DIR=$(cygpath -w "$dir")" >> "$GITHUB_ENV"
-            echo "$(cygpath -w "$dir/bin")" >> "$GITHUB_PATH"
+            cygpath -w "$dir/bin" "$RUNNER_TEMP/ffmpeg-test" >> "$GITHUB_PATH"
           else
             echo "PKG_CONFIG_PATH=$dir/lib/pkgconfig" >> "$GITHUB_ENV"
             echo "LD_LIBRARY_PATH=$dir/lib" >> "$GITHUB_ENV"
-            echo "SHOTPOET_FFMPEG=$dir/bin/ffmpeg" >> "$GITHUB_ENV"
-            echo "SHOTPOET_FFPROBE=$dir/bin/ffprobe" >> "$GITHUB_ENV"
+            echo "$RUNNER_TEMP/ffmpeg-test" >> "$GITHUB_PATH"
           fi
 
-      - name: Clippy
+      - name: Run Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Test
+      - name: Run tests
         run: cargo test --workspace --locked
