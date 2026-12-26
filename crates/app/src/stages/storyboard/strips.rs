@@ -30,12 +30,38 @@ impl StoryboardStage {
         shots: &[Shot],
         current: &str,
         picked: &str,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Strips {
         let p = cx.theme();
 
+        if self.revealed != picked {
+            self.revealed = picked.to_owned();
+            if let Some(index) = shots.iter().position(|shot| shot.key == picked) {
+                cx.on_next_frame(window, move |this, _, cx| this.reveal_thumb(index, cx));
+            }
+        }
+
         Strips { episodes: self.episode_strip(episodes, current, p, cx), segments: self.segment_strip(shots, current, picked, p, cx) }
+    }
+
+    /// 把选中的缩略图滚进可见范围，两端各留 40 给渐隐
+    fn reveal_thumb(&self, index: usize, cx: &mut Context<Self>) {
+        let left = px(index as f32 * (SEG_W + GAP) - 40.);
+        let right = left + px(SEG_W + 80.) - self.seg_scroll.bounds().size.width;
+        let offset = self.seg_scroll.offset();
+        let target = if left < -offset.x {
+            left
+        } else if right > -offset.x {
+            right
+        } else {
+            return;
+        };
+        let x = -target.clamp(px(0.), self.seg_scroll.max_offset().x);
+        if x != offset.x {
+            self.seg_scroll.set_offset(point(x, offset.y));
+            cx.notify();
+        }
     }
 
     fn episode_strip(&mut self, episodes: &[Episode], current: &str, p: Palette, cx: &mut Context<Self>) -> AnyElement {
@@ -213,7 +239,7 @@ impl StoryboardStage {
                     .on_drag_move::<DragItem>(cx.listener(move |this, event: &DragMoveEvent<DragItem>, _, cx| {
                         this.drag_over(event, DragKind::Episode, pitch, EP_W, total, cx)
                     }))
-                    .on_drop::<DragItem>(cx.listener(|this, item: &DragItem, _, cx| this.drop_item(item, cx)))
+                    .on_drop::<DragItem>(cx.listener(|this, item: &DragItem, _, cx| this.drop_item(item, DragKind::Episode, cx)))
                     .children(row),
             )
             .child(scroll_edge("ep", &handle, true, body_bg(p), p, cx))
@@ -244,7 +270,7 @@ impl StoryboardStage {
         let total_items = order.len();
         let viewport = f32::from(self.seg_scroll.bounds().size.width).max(640.);
         let scrolled = (-f32::from(self.seg_scroll.offset().x)).max(0.);
-        let first = ((scrolled / pitch_px).floor() as usize).saturating_sub(6);
+        let first = ((scrolled / pitch_px).floor() as usize).min(total_items).saturating_sub(6);
         let end = (((scrolled + viewport) / pitch_px).ceil() as usize + 6).min(total_items);
 
         if first > 0 {
@@ -391,7 +417,7 @@ impl StoryboardStage {
                         })
                         .on_click(cx.listener(move |this, _, window, cx| {
                             window.focus(&this.strip_focus, cx);
-                            this.jump(&key, true, cx)
+                            this.jump(key.clone(), true, cx)
                         })),
                 )
                 .child(div().absolute().inset_0().rounded(px(6.)).opacity(if selected { 1. } else { 0. }).shadow(vec![
@@ -512,7 +538,7 @@ impl StoryboardStage {
                             .on_drag_move::<DragItem>(cx.listener(move |this, event: &DragMoveEvent<DragItem>, _, cx| {
                                 this.drag_over(event, DragKind::Segment, pitch, SEG_W, total, cx)
                             }))
-                            .on_drop::<DragItem>(cx.listener(|this, item: &DragItem, _, cx| this.drop_item(item, cx)))
+                            .on_drop::<DragItem>(cx.listener(|this, item: &DragItem, _, cx| this.drop_item(item, DragKind::Segment, cx)))
                             .children(row),
                     )
                     .child(scroll_edge("seg", &handle, true, body_bg(p), p, cx))
@@ -619,10 +645,10 @@ impl StoryboardStage {
         }
     }
 
-    fn drop_item(&mut self, item: &DragItem, cx: &mut Context<Self>) {
+    fn drop_item(&mut self, item: &DragItem, target: DragKind, cx: &mut Context<Self>) {
         let Some((kind, key, index)) = self.drag.take() else { return };
 
-        if key != item.key {
+        if kind != target || key != item.key {
             return;
         }
 

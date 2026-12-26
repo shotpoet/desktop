@@ -22,6 +22,8 @@ pub struct PromptState {
     index: usize,
     seen: String,
     saved: String,
+    /// 行内编辑器中尚未提交的输入
+    dirty: bool,
     signature: String,
     pub count: usize,
     pub enlarged: bool,
@@ -351,7 +353,7 @@ impl PromptState {
         for (state, dialog_view) in [(editor.clone(), false), (dialog.clone(), true)] {
             cx.subscribe_in(&state, window, move |this, state, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => this.prompt_changed(state, dialog_view, window, cx),
-                InputEvent::Blur => this.prompt_blurred(state, dialog_view, window, cx),
+                InputEvent::Blur if !dialog_view => this.finish_prompt(cx),
                 InputEvent::PressEnter { secondary: true, .. } => window.blur(cx),
                 _ => {}
             })
@@ -365,6 +367,7 @@ impl PromptState {
             index: 0,
             seen: prompt.clone(),
             saved: prompt,
+            dirty: false,
             signature: signature(&assets),
             count,
             enlarged: false,
@@ -386,6 +389,9 @@ impl SegmentBlock {
     }
 
     fn prompt_changed(&mut self, state: &Entity<TextareaState>, dialog: bool, _window: &mut Window, cx: &mut Context<Self>) {
+        if !dialog {
+            self.prompt.dirty = true;
+        }
         self.prompt.count = state.read(cx).content().text().chars().count();
         self.detect_mention(state, dialog, cx);
         cx.notify();
@@ -592,14 +598,14 @@ impl SegmentBlock {
         )
     }
 
-    fn prompt_blurred(&mut self, state: &Entity<TextareaState>, dialog: bool, _window: &mut Window, cx: &mut Context<Self>) {
-        let value = serialize_prompt(&state.read(cx).content());
+    fn finish_prompt(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.prompt.dirty) {
+            let value = serialize_prompt(&self.prompt.editor.read(cx).content());
 
-        if dialog {
-            return;
+            self.prompt.mention = None;
+            self.commit(value, cx);
+            cx.notify();
         }
-
-        self.commit(value, cx);
     }
 
     /// 编辑后的提示词：超出字数时不保存；保存失败时去掉这一步
@@ -625,13 +631,31 @@ impl SegmentBlock {
 
         let key = self.key.clone();
         let failure = t("agent.storyboard.saveFailed");
-        let attempted = value.clone();
+        let block = cx.entity().downgrade();
+        let attempted = self.prompt.index;
 
         self.store.update(cx, |store, cx| {
-            store.save_shot(&key, ShotContentPatch { prompt: Some(value), ..Default::default() }, failure, |_, _, _| {}, cx)
+            store.save_shot(
+                &key,
+                ShotContentPatch { prompt: Some(value), ..Default::default() },
+                failure,
+                move |ok, _, cx| {
+                    if !ok {
+                        let _ = block.update(cx, |this, cx| {
+                            let prompt = &mut this.prompt;
+                            if prompt.index == attempted && prompt.history.get(attempted) == Some(&prompt.saved) {
+                                prompt.history.pop();
+                                prompt.index -= 1;
+                                prompt.saved = prompt.history[prompt.index].clone();
+                                cx.notify();
+                            }
+                        });
+                    }
+                },
+                cx,
+            )
         });
 
-        let _ = attempted;
         cx.notify();
 
         true
@@ -649,6 +673,7 @@ impl SegmentBlock {
         let key = self.key.clone();
         let previous = self.prompt.index;
 
+        self.prompt.dirty = false;
         self.prompt.index = index as usize;
         self.prompt.saved = value.clone();
 
@@ -702,6 +727,13 @@ impl SegmentBlock {
         let focused = editor.read(cx).focus_handle(cx).is_focused(window);
 
         if !focused && !state.dialog_editing {
+            if state.dirty {
+                return self.finish_prompt(cx);
+            }
+            if state.count > MAX_SEGMENT_PROMPT {
+                return;
+            }
+
             let current = serialize_prompt(&editor.read(cx).content());
 
             if current != shot.prompt || state.signature != sig {
@@ -979,8 +1011,11 @@ impl SegmentBlock {
     pub(super) fn close_enlarged(&mut self, cx: &mut Context<Self>) {
         let value = serialize_prompt(&self.prompt.dialog.read(cx).content());
 
-        if self.prompt.dialog_editing && !self.commit(value, cx) {
-            return;
+        if self.prompt.dialog_editing {
+            if !self.commit(value, cx) {
+                return;
+            }
+            self.prompt.dirty = false;
         }
 
         self.prompt.dialog_editing = false;

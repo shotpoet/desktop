@@ -22,9 +22,9 @@ use self::fit::Measure;
 use self::kit::modal_layer;
 use self::logic::*;
 use crate::i18n::{t, t_with};
-use crate::store::AppStore;
+use crate::store::{AppStore, StoreEvent};
 use crate::theme::{Palette, ThemeExt, Typography};
-use crate::ui::icon;
+use crate::ui::{icon, motion::cubic_out};
 
 /// 卡头的下拉
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -83,6 +83,13 @@ impl Render for DragGhost {
     }
 }
 
+/// 段落定位。首帧挂载目标详情块，后续帧按实际布局滚动
+struct Jump {
+    key: String,
+    origin: Option<Pixels>,
+    started: Option<Instant>,
+}
+
 pub struct StoryboardStage {
     pub(super) store: Entity<AppStore>,
     pub(super) scroll: ScrollHandle,
@@ -97,11 +104,11 @@ pub struct StoryboardStage {
     confirm: Option<Confirm>,
     /// 拖动中的预览位置：项的标识与它此刻要放到的位置（在其余项中的序号）
     pub(super) drag: Option<(DragKind, String, usize)>,
-    jumping: bool,
+    jump: Option<Jump>,
+    last_scroll: Option<(String, Pixels)>,
+    revealed: String,
     last_version: i64,
     body: Measure,
-    /// 新插入的段落：重新读取工作台后滚到它
-    pending_jump: Option<String>,
     focus: Option<String>,
     focus_handle: FocusHandle,
     heights: block::Heights,
@@ -125,8 +132,19 @@ impl StoryboardStage {
         })
         .detach();
 
-        store.update(cx, |store, cx| store.sb_load_models(cx));
+        cx.subscribe(&store, |this, store, event: &StoreEvent, cx| {
+            if matches!(event, StoreEvent::ProjectChanged) {
+                *this = Self::for_project(store, cx);
+                cx.notify();
+            }
+        })
+        .detach();
 
+        store.update(cx, |store, cx| store.sb_load_models(cx));
+        Self::for_project(store, cx)
+    }
+
+    fn for_project(store: Entity<AppStore>, cx: &mut Context<Self>) -> Self {
         Self {
             store,
             scroll: ScrollHandle::new(),
@@ -140,10 +158,11 @@ impl StoryboardStage {
             closed: None,
             confirm: None,
             drag: None,
-            jumping: false,
+            jump: None,
+            last_scroll: None,
+            revealed: String::new(),
             last_version: 0,
             body: Measure::default(),
-            pending_jump: None,
             focus: None,
             focus_handle: cx.focus_handle(),
             heights: Default::default(),
@@ -184,68 +203,41 @@ impl StoryboardStage {
             .unwrap_or_default()
     }
 
-    fn pick(&mut self, episode: &str, key: &str) {
-        self.picks.insert(episode.to_owned(), key.to_owned());
-    }
-
     /// 缩略图条吸顶时的高度：条带的上下各 16 加格子 112
     pub(super) const STRIP_HEIGHT: f32 = 144.;
 
-    /// 滚到某个段落并选中它：详情块的顶边对齐吸顶的缩略图条下沿，滚不到时停在最底，平滑滚动 300ms
-    pub(super) fn jump(&mut self, key: &str, smooth: bool, cx: &mut Context<Self>) {
-        let (episode, index) = {
-            let store = self.store.read(cx);
-            let Some(board) = store.board.as_ref() else { return };
-            let Some(shot) = board.shots.iter().find(|shot| shot.key == key) else { return };
-            let mut list: Vec<&shotpoet_core::agent::Shot> = board.shots.iter().filter(|item| item.episode == shot.episode).collect();
+    fn jump(&mut self, key: String, smooth: bool, cx: &mut Context<Self>) {
+        self.jump = Some(Jump { key, origin: None, started: (smooth && !cx.reduce_motion()).then(Instant::now) });
+        cx.notify();
+    }
 
-            list.sort_by_key(|item| item.number);
-
-            (shot.episode.clone(), list.iter().position(|item| item.key == key).unwrap_or(0))
+    /// 详情块的顶边对齐吸顶的缩略图条下沿，滚不到时停在最底
+    fn advance_jump(&mut self, index: usize, window: &Window) {
+        let Some(jump) = &mut self.jump else { return };
+        let offset = self.scroll.offset();
+        let Some(origin) = jump.origin else {
+            jump.origin = Some(-offset.y);
+            window.request_animation_frame();
+            return;
         };
 
-        self.pick(&episode, key);
+        // 内容依次为分集条、缩略图条占位、各段落详情块
+        let Some(bounds) = self.scroll.bounds_for_item(index + 2) else {
+            self.jump = None;
+            return;
+        };
+        let top = bounds.top() - self.scroll.bounds().top() - px(Self::STRIP_HEIGHT);
+        let target = top.clamp(px(0.), self.scroll.max_offset().y);
+        let progress = jump.started.map_or(1., |start| start.elapsed().as_secs_f32() / 0.3);
 
-        // 内容的子元素依次为：分集条、缩略图条占位、各段落详情块
-        let Some(bounds) = self.scroll.bounds_for_item(index + 2) else { return cx.notify() };
-        let viewport = self.scroll.bounds();
-        let offset = self.scroll.offset();
-        let content_y = bounds.origin.y - viewport.origin.y;
-        let max = self.scroll.max_offset().y;
-        let target = (content_y - px(Self::STRIP_HEIGHT)).max(px(0.)).min(max);
-
-        if !smooth || (target + offset.y).abs() < px(1.) {
+        if progress < 1. && (target - origin).abs() >= px(1.) {
+            let y = origin + (target - origin) * cubic_out(progress);
+            self.scroll.set_offset(point(offset.x, -y));
+            window.request_animation_frame();
+        } else {
             self.scroll.set_offset(point(offset.x, -target));
-            return cx.notify();
+            self.jump = None;
         }
-
-        self.jumping = true;
-        let start = -offset.y;
-        let handle = self.scroll.clone();
-
-        cx.spawn(async move |this, cx| {
-            let begin = Instant::now();
-
-            loop {
-                cx.background_executor().timer(Duration::from_millis(8)).await;
-
-                let progress = (begin.elapsed().as_secs_f32() / 0.3).min(1.0);
-                let eased = 1.0 - (1.0 - progress).powi(3);
-                let y = start + (target - start) * eased;
-
-                handle.set_offset(point(px(0.), -y));
-
-                if this.update(cx, |_, cx| cx.notify()).is_err() || progress >= 1.0 {
-                    break;
-                }
-            }
-
-            let _ = this.update(cx, |this, cx| {
-                this.jumping = false;
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     /// 键盘切换段落：左右键选相邻的，Home 与 End 选两端的
@@ -265,11 +257,12 @@ impl StoryboardStage {
             (episode, shots.iter().map(|shot| shot.key.clone()).collect::<Vec<String>>())
         };
 
-        if keys.is_empty() {
+        if keys.is_empty() || self.drag.is_some() {
             return;
         }
 
-        let current = self.picks.get(&episode).and_then(|picked| keys.iter().position(|key| key == picked)).unwrap_or(0);
+        let picked = self.jump.as_ref().map(|jump| &jump.key).or_else(|| self.picks.get(&episode));
+        let current = picked.and_then(|picked| keys.iter().position(|key| key == picked)).unwrap_or(0);
         let target = match key {
             "left" => current.saturating_sub(1),
             "right" => (current + 1).min(keys.len() - 1),
@@ -279,33 +272,13 @@ impl StoryboardStage {
         };
 
         if target != current {
-            let key = keys[target].clone();
-
-            self.jump(&key, true, cx);
-            self.reveal_thumb(target);
-        }
-    }
-
-    /// 把选中的缩略图滚进条带的可见范围（两端各留 40 给渐隐）
-    pub(super) fn reveal_thumb(&mut self, index: usize) {
-        let pitch = 72.;
-        let left = index as f32 * pitch - 40.;
-        let right = index as f32 * pitch + 64. + 40.;
-        let width = f32::from(self.seg_scroll.bounds().size.width);
-        let offset = self.seg_scroll.offset();
-        let scrolled = -f32::from(offset.x);
-        let max = f32::from(self.seg_scroll.max_offset().x);
-
-        if left < scrolled {
-            self.seg_scroll.set_offset(point(px(-left.max(0.)), offset.y));
-        } else if right > scrolled + width {
-            self.seg_scroll.set_offset(point(px(-(right - width).min(max.max(0.))), offset.y));
+            self.jump(keys[target].clone(), true, cx);
         }
     }
 
     /// 选中的缩略图跟随可见的段落：顶边越过缩略图条下沿（留 24）的最后一个段落，滚到底时为最后一个
     fn follow_scroll(&mut self, episode: &str, shots: &[shotpoet_core::agent::Shot]) {
-        if self.jumping || shots.is_empty() {
+        if shots.is_empty() {
             return;
         }
 
@@ -401,9 +374,8 @@ impl StoryboardStage {
                 move |key, _, cx| {
                     if let Some(key) = key {
                         let _ = this.update(cx, |this, cx| {
-                            this.pending_jump = Some(key.clone());
-                            this.focus = Some(key);
-                            cx.notify();
+                            this.focus = Some(key.clone());
+                            this.jump(key, false, cx);
                         });
                     }
                 },
@@ -629,11 +601,9 @@ impl Render for StoryboardStage {
                 .map(|shot| shot.episode.clone());
 
             if let Some(episode) = episode {
-                self.selected = Some(episode.clone());
-                self.pick(&episode, &key);
+                self.selected = Some(episode);
                 self.flash = Some((key.clone(), Instant::now()));
-                self.pending_jump = Some(key);
-                cx.notify();
+                self.jump(key, true, cx);
             }
         }
 
@@ -660,17 +630,24 @@ impl Render for StoryboardStage {
             }
         };
 
-        // 新插入的段落挂上之后直接滚到它
-        if let Some(key) = self.pending_jump.clone()
-            && shots.iter().any(|shot| shot.key == key)
-        {
-            self.pending_jump = None;
-            let smooth = self.flash.as_ref().is_some_and(|(flash, _)| *flash == key);
-
-            self.jump(&key, smooth, cx);
+        if !cx.has_active_drag() {
+            self.drag = None;
         }
 
-        self.follow_scroll(&current, &shots);
+        let jump_to = self.jump.as_ref().map(|jump| jump.key.clone());
+
+        if let Some(key) = &jump_to
+            && let Some(index) = shots.iter().position(|shot| &shot.key == key)
+        {
+            self.picks.insert(current.clone(), key.clone());
+            self.advance_jump(index, window);
+        } else {
+            self.jump = None;
+            if self.last_scroll.as_ref().is_none_or(|(episode, y)| episode != &current || *y != self.scroll.offset().y) {
+                self.follow_scroll(&current, &shots);
+            }
+        }
+        self.last_scroll = Some((current.clone(), self.scroll.offset().y));
 
         let picked = self
             .picks
@@ -715,8 +692,6 @@ impl Render for StoryboardStage {
             top = bottom;
         }
 
-        let jump_to = self.pending_jump.clone();
-
         for (position, shot) in shots.iter().enumerate() {
             let wanted = (position >= first && position < last) || jump_to.as_deref() == Some(shot.key.as_str());
 
@@ -744,8 +719,8 @@ impl Render for StoryboardStage {
             self.focus = None;
         }
 
-        // 弹窗或菜单打开时焦点放进故事板，Esc 才能关闭它们
-        if (self.confirm.is_some() || self.menu.is_some()) && !self.focus_handle.contains_focused(window, cx) {
+        // 弹窗、菜单与拖动排序由故事板响应 `Esc`
+        if (self.confirm.is_some() || self.menu.is_some() || self.drag.is_some()) && !self.focus_handle.contains_focused(window, cx) {
             window.focus(&self.focus_handle, cx);
         }
 
@@ -793,7 +768,10 @@ impl Render for StoryboardStage {
                         .size_full()
                         .overflow_y_scroll()
                         .track_scroll(&self.scroll)
-                        .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
+                        .on_scroll(cx.listener(|this, _, _, cx| {
+                            this.jump = None;
+                            cx.notify();
+                        }))
                         .v_flex()
                         .px(px(16.))
                         .pt(px(16.))
@@ -812,7 +790,7 @@ impl Render for StoryboardStage {
                                     .child(t("agent.storyboard.noSegments")),
                             )
                         })
-                        .children(blocks.into_iter().map(|block| div().pb(px(16.)).child(block))),
+                        .children(blocks.into_iter().map(|block| div().flex_none().pb(px(16.)).child(block))),
                 )
                 .child(div().absolute().left_0().right_0().top(strip_top).child(strips.segments))
                 .into_any_element()
@@ -832,12 +810,16 @@ impl Render for StoryboardStage {
         div()
             .id("storyboard-root")
             .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key != "escape" {
                     return;
                 }
 
-                if this.confirm.take().is_some() {
+                if this.drag.take().is_some() {
+                    cx.stop_active_drag(window);
+                    cx.stop_propagation();
+                    cx.notify();
+                } else if this.confirm.take().is_some() {
                     cx.notify();
                 } else if this.menu.is_some() {
                     this.close_menu(cx);
