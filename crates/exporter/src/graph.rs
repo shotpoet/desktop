@@ -519,7 +519,7 @@ impl Builder<'_> {
         } else {
             (None, cur)
         };
-        let filters = self.picture_filters(&geo, crop, fit);
+        let filters = self.picture_filters(&geo, crop, fit, Vec::new());
         let fg = self.step(&picture, &filters.join(","));
         let pos = overlay_position(&geo, w, h, "t");
 
@@ -554,8 +554,8 @@ impl Builder<'_> {
         )
     }
 
-    /// 前景的滤镜链：裁切、翻转、按适配方式缩放（含画面缩放）、旋转与不透明度
-    fn picture_filters(&self, geo: &Geo, crop: Option<shotpoet_editor::Crop>, fit: Fit) -> Vec<String> {
+    /// 前景的滤镜链：裁切、翻转、适配画幅、旋转、不透明度、淡入淡出与缩放动画
+    fn picture_filters(&self, geo: &Geo, crop: Option<shotpoet_editor::Crop>, fit: Fit, fades: Vec<String>) -> Vec<String> {
         let (w, h) = (self.params.width, self.params.height);
         let mut filters = vec!["format=rgba".to_owned()];
 
@@ -573,20 +573,21 @@ impl Builder<'_> {
             filters.push("vflip".into());
         }
 
-        let base = match fit {
+        let mut base = match fit {
             Fit::Contain => Some(format!("min({w}/iw,{h}/ih)")),
             Fit::Cover => Some(format!("max({w}/iw,{h}/ih)")),
             Fit::None => None,
         };
 
-        if base.is_some() || geo.scale != Ex::Const(1.0) {
-            let factor = match &base {
-                Some(base) => format!("{base}*{}", geo.scale.text("t")),
-                None => geo.scale.text("t"),
-            };
-            let eval = if geo.scale.is_const() { "" } else { ":eval=frame" };
-
-            filters.push(format!("scale=w='max(2,round(iw*{factor}))':h='max(2,round(ih*{factor}))'{eval}"));
+        // 适配倍率按旋转前的画幅计算，无旋转时与缩放动画合并
+        if geo.scale.is_const() {
+            if base.is_some() || geo.scale != Ex::Const(1.0) {
+                filters.push(scale_filter(base.take(), &geo.scale));
+            }
+        } else if geo.rotation != Ex::Const(0.0)
+            && let Some(fit) = base.take()
+        {
+            filters.push(scale_filter(Some(fit), &Ex::Const(1.0)));
         }
 
         match geo.rotation.as_const() {
@@ -602,6 +603,13 @@ impl Builder<'_> {
 
         if geo.opacity != Ex::Const(1.0) {
             filters.push(opacity_filter(&geo.opacity));
+        }
+
+        filters.extend(fades);
+
+        // 旋转和透明度滤镜要求固定帧尺寸，逐帧缩放紧邻叠加步骤
+        if !geo.scale.is_const() {
+            filters.push(scale_filter(base, &geo.scale));
         }
 
         filters
@@ -674,7 +682,7 @@ impl Builder<'_> {
         }
 
         let crop = item.crop.filter(|crop| crop.left != 0.0 || crop.top != 0.0 || crop.right != 0.0 || crop.bottom != 0.0);
-        let mut filters = self.picture_filters(&geo, crop, fit);
+        let mut fades = Vec::new();
 
         // 入场与出场：叠加画面从透明进出；淡入淡出以外的转场降级为淡入淡出
         let edges = [(item.enter, true), (item.exit, false)];
@@ -695,16 +703,18 @@ impl Builder<'_> {
                 ));
             }
 
-            filters.push(alpha_fade(entering, span, length));
+            fades.push(alpha_fade(entering, span, length));
         }
 
         if motion.fade_in > 0.0 {
-            filters.push(alpha_fade(true, motion.fade_in, length));
+            fades.push(alpha_fade(true, motion.fade_in, length));
         }
 
         if motion.fade_out > 0.0 {
-            filters.push(alpha_fade(false, motion.fade_out, length));
+            fades.push(alpha_fade(false, motion.fade_out, length));
         }
+
+        let mut filters = self.picture_filters(&geo, crop, fit, fades);
 
         filters.push(format!("setpts=PTS+{}/TB", num(place.start)));
         cur = self.step(&cur, &filters.join(","));
@@ -882,6 +892,16 @@ impl Builder<'_> {
             format!("{heads}amix=inputs={}:duration=longest:normalize=0:dropout_transition=0[mix]", labels.len())
         });
     }
+}
+
+fn scale_filter(base: Option<String>, scale: &Ex) -> String {
+    let factor = match base {
+        Some(base) => format!("{base}*{}", scale.text("t")),
+        None => scale.text("t"),
+    };
+    let eval = if scale.is_const() { "" } else { ":eval=frame" };
+
+    format!("scale=w='max(2,round(iw*{factor}))':h='max(2,round(ih*{factor}))'{eval}")
 }
 
 /// 叠加位置：画面中心在 `(x, y)`（以成片宽高为 1，中心为原点），`var` 为时间线上的时间变量
