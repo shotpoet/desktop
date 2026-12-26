@@ -483,17 +483,14 @@ impl Player {
 
     pub fn stats(&self) -> PlayerStats {
         let shared = &self.shared;
-        let mut played = shared.stats.lock().unwrap().played;
+        let ctl = shared.ctl.lock().unwrap();
+        let stats = shared.stats.lock().unwrap();
+        let mut played = stats.played;
 
-        {
-            let ctl = shared.ctl.lock().unwrap();
-
-            if ctl.playing {
-                played += (shared.position_locked(&ctl) - ctl.pos).max(0.0);
-            }
+        if ctl.playing {
+            played += (shared.position_locked(&ctl) - ctl.pos).max(0.0);
         }
 
-        let stats = shared.stats.lock().unwrap();
         let fps = shared.sequence.fps();
         let expected = played * fps;
 
@@ -503,7 +500,7 @@ impl Player {
             frames_expected: expected,
             frames_dropped: (expected - stats.shown as f64).max(0.0),
             render_ms_avg: if stats.render_count > 0 { stats.render_total / stats.render_count as f64 } else { 0.0 },
-            audio_clock: self.uses_audio_clock(),
+            audio_clock: ctl.audio_clock,
         }
     }
 }

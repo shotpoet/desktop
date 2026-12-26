@@ -434,7 +434,6 @@ impl Reader {
         let start = if self.is_image { f64::NEG_INFINITY } else { held.time };
         let end = if self.is_image { f64::INFINITY } else { end };
         let key = held.time.to_bits();
-        let (held_time, held_frame) = (held.time, held.frame.clone());
 
         if let Some((last_key, last_size, frame)) = &self.last_out
             && *last_key == key
@@ -443,15 +442,16 @@ impl Reader {
             return Ok((frame.clone(), start, end));
         }
 
-        let output = self.convert(held_time, &held_frame, size)?;
+        let output = Self::convert(held, size, self.rotation, &mut self.scaler)?;
 
         self.last_out = Some((key, size, output.clone()));
 
         Ok((output, start, end))
     }
 
-    fn convert(&mut self, time: f64, source: &frame::Video, size: Size) -> Result<Frame> {
-        let sideways = self.rotation % 180 == 90;
+    fn convert(held: &Held, size: Size, rotation: i32, scaler: &mut Option<(ScalerKey, scaling::Context)>) -> Result<Frame> {
+        let source = &held.frame;
+        let sideways = rotation % 180 == 90;
         let (display_width, display_height) = if sideways { (source.height(), source.width()) } else { (source.width(), source.height()) };
         let (width, height) = size.resolve(display_width, display_height);
         let (scaled_width, scaled_height) = if sideways { (height, width) } else { (width, height) };
@@ -467,7 +467,7 @@ impl Reader {
             out_height: scaled_height,
         };
 
-        if self.scaler.as_ref().is_none_or(|(existing, _)| *existing != key) {
+        if scaler.as_ref().is_none_or(|(existing, _)| *existing != key) {
             let mut context = scaling::Context::get(
                 key.format,
                 key.width,
@@ -494,12 +494,12 @@ impl Reader {
                 );
             }
 
-            self.scaler = Some((key, context));
+            *scaler = Some((key, context));
         }
 
         let mut rgba = frame::Video::empty();
 
-        self.scaler.as_mut().unwrap().1.run(source, &mut rgba)?;
+        scaler.as_mut().unwrap().1.run(source, &mut rgba)?;
 
         let stride = rgba.stride(0);
         let row = scaled_width as usize * 4;
@@ -510,12 +510,12 @@ impl Reader {
             data.extend_from_slice(&plane[y * stride..y * stride + row]);
         }
 
-        let data = match self.rotation {
-            90 | 180 | 270 => rotate(&data, scaled_width as usize, scaled_height as usize, self.rotation),
+        let data = match rotation {
+            90 | 180 | 270 => rotate(&data, scaled_width as usize, scaled_height as usize, rotation),
             _ => data,
         };
 
-        Ok(Frame::new(width, height, time, data))
+        Ok(Frame::new(width, height, held.time, data))
     }
 }
 

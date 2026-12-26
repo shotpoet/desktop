@@ -256,6 +256,8 @@ impl Compositor {
             && let ([layer], [frame]) = (layers, frames)
             && frame.width == self.width
             && frame.height == self.height
+            && layer.placement.cx == f64::from(self.width) / 2.0
+            && layer.placement.cy == f64::from(self.height) / 2.0
             && axis_aligned(&layer.placement)
             && layer.placement.opacity >= 1.0
             && frame.rgba().as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255)

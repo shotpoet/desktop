@@ -70,7 +70,7 @@ fn play_one_second(audio: bool) {
     let received = frames.load(Ordering::Relaxed);
 
     assert!((0.8..=1.3).contains(&position), "播放 1 秒后位置 {position}");
-    assert!(received >= 22, "播放 1 秒收到 {received} 帧");
+    assert!(received >= 22, "播放 1 秒收到 {received} 帧，统计为 {:?}", player.stats());
     assert_eq!(player.uses_audio_clock(), audio, "时钟来源");
 
     player.pause();

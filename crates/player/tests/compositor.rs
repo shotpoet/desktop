@@ -111,6 +111,16 @@ fn opacity_position_and_rotation() {
     assert!(near(frame.pixel(170, 50), GREEN, 8));
     assert!(near(frame.pixel(170, 40), RED, 8));
 
+    // 单层等大画面向右平移四分之一，左侧露出背景
+    let mut shifted = Clip::new(&green);
+
+    shifted.transform.x = 0.25;
+
+    let frame = Compositor::from_clips(vec![shifted], 320, 180).unwrap().render(0.5).unwrap();
+
+    assert_eq!(frame.pixel(79, 90), [0, 0, 0, 255]);
+    assert!(near(frame.pixel(80, 90), GREEN, 8));
+
     // 顺时针转 90 度：160x90 的矩形变成竖条，x 115..205、y 10..170
     let mut turned = small_green(&green);
 
