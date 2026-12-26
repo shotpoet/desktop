@@ -1,5 +1,9 @@
-# 模拟站点插件
+# Mock server plugins
 
-每个 `*.py` 导出 `handle(method, path, query, body, state)`，返回 `(状态码, JSON 可序列化对象)` 处理这个请求，返回 `None` 交给基础处理。
-`state` 是进程内共享的字典，用来保存插件的可变数据（如发送的消息）。插件按文件名顺序依次尝试；请求已通过会话校验（Cookie `sp_session=mock-session-token`）。
-各区域把自己需要的接口与数据放进自己的插件文件，文件名用区域名，如 `chat.py`、`script.py`。
+English | [简体中文](README.zh-CN.md)
+
+Add one Python file per feature in this directory, such as `chat.py` or `script.py`. Keep the feature's mock endpoints and data in that file.
+
+Each plugin exports `handle(method, path, query, body, state)`. The server calls plugins in filename order. Return a tuple of the HTTP status code and a JSON-serializable value to handle the request. Return `None` to pass it to the next plugin. If all plugins return `None`, the server uses its built-in handler.
+
+Plugins share the in-memory `state` dictionary for data such as sent messages. For authenticated endpoints, the server validates the `sp_session=mock-session-token` cookie before calling plugins.

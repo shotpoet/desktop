@@ -1,5 +1,13 @@
 # desktop-native
 
+## 提交与文档
+
+- 所有提交信息均用英文，包括标题、正文、尾注和合并提交。按 `git-commit` 规范使用 Conventional Commits 格式。
+- 贡献者只列实际参与的人员。作者、提交者、联合作者和贡献者名单中均不列 AI 助手或自动化工具，提交信息与 PR 描述不附工具署名。
+- `README.md` 为默认英文版，`README.zh-CN.md` 为简体中文版。两份文件在标题下互相链接，内容同步更新。
+
+## 项目结构与开发
+
 - ShotPoet 桌面客户端的 Rust 原生实现，界面用 GPUI（`gpui-kit`），不含 Web 技术栈。工具链固定在 `rust-toolchain.toml`，`gpui` 要求高于 1.96 的 Rust。
 - `crates/core` 是与界面无关的逻辑：站点配置、交接登录、会话、钥匙串与渠道凭证；`crates/app` 是 GPUI 界面与深链接入口。
 - `crates/runner` 是进程内的本地执行器：直连各上游生成图片与视频并把产物写入本机目录（`Runner::check`、`execute`、`cancel`），上游适配在 `upstream/`，预览图与视频抽帧在 `thumbnail`，视频解码依赖系统的 FFmpeg 库；`localrun` 的 JSON 字段名与协议版本（任务协议 3、执行器协议 2）和旧客户端一致。
