@@ -35,6 +35,11 @@ time = { version = '0.3', features = ['parsing'] }
 interprocess = '2'
 sha2 = '0.10'
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = '0.6'
+objc2-app-kit = { version = '0.3', default-features = false, features = ['NSApplication', 'NSMenu', 'NSMenuItem', 'NSResponder', 'NSRunningApplication', 'NSWindow'] }
+objc2-foundation = { version = '0.3', default-features = false, features = ['NSString'] }
+
 [target.'cfg(windows)'.build-dependencies]
 winresource = '0.1'
 shotpoet-player = { path = '../player' }

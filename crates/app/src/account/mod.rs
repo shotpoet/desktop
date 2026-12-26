@@ -59,6 +59,9 @@ impl Footer {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&store, |this, _, _: &crate::store::OpenLibrary, cx| this.request(Request::Dialog(Tab::Folder), cx)).detach();
 
+        #[cfg(target_os = "macos")]
+        crate::platform::menu::attach_account(cx);
+
         let mut footer = Self {
             store,
             sign_out,
@@ -88,6 +91,8 @@ impl Footer {
     /// 画布占满窗口时，账户区域仅承载磁盘资源库等弹窗
     pub fn set_dialog_only(&mut self, active: bool, cx: &mut Context<Self>) {
         self.dialog_only = active;
+        #[cfg(target_os = "macos")]
+        crate::platform::menu::refresh(cx);
         self.menu = None;
         self.drawer = false;
         cx.notify();
@@ -95,6 +100,21 @@ impl Footer {
 
     fn request(&mut self, request: Request, cx: &mut Context<Self>) {
         self.request = Some(request);
+        cx.notify();
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn has_sidebar(&self) -> bool {
+        !self.dialog_only
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.request(Request::Dialog(tab), cx);
+    }
+
+    pub(crate) fn dismiss_dialog(&mut self, cx: &mut Context<Self>) {
+        self.dialog = None;
         cx.notify();
     }
 
@@ -323,6 +343,8 @@ impl Footer {
                 Entry::Item(
                     Item::new(language.label(), move |_, cx| {
                         i18n::set_language(language);
+                        #[cfg(target_os = "macos")]
+                        crate::platform::menu::refresh(cx);
                         store.update(cx, |store, cx| store.save_language(language.code(), cx));
                         cx.refresh_windows();
                     })
@@ -373,10 +395,7 @@ impl Footer {
                 let store = self.store.clone();
                 let sign_out = self.sign_out.clone();
                 let dialog = cx.new(|cx| AccountDialog::new(store, tab, sign_out, window, cx));
-                let subscription = cx.subscribe(&dialog, |this, _, _: &DialogEvent, cx| {
-                    this.dialog = None;
-                    cx.notify();
-                });
+                let subscription = cx.subscribe(&dialog, |this, _, _: &DialogEvent, cx| this.dismiss_dialog(cx));
 
                 self.dialog = Some((dialog, subscription));
             }
@@ -463,10 +482,7 @@ impl Render for Footer {
             let me = cx.entity().downgrade();
 
             crate::ui::dialog::modal(window, p, dialog.clone(), move |_, cx| {
-                let _ = me.update(cx, |footer, cx| {
-                    footer.dialog = None;
-                    cx.notify();
-                });
+                let _ = me.update(cx, Footer::dismiss_dialog);
             })
         });
 

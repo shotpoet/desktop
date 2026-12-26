@@ -1156,7 +1156,7 @@ impl Render for Editor {
 
         let editable = self.editable;
 
-        div()
+        let editor = div()
             .id("script-editor")
             .key_context("ScriptEditor")
             .track_focus(&self.focus)
@@ -1166,7 +1166,34 @@ impl Render for Editor {
             .text_size(px(14.))
             .line_height(px(20.))
             .when(editable, |el| el.cursor_text())
-            .on_key_down(cx.listener(Self::key_down))
+            .on_key_down(cx.listener(Self::key_down));
+
+        #[cfg(target_os = "macos")]
+        let editor = {
+            use gpui_kit::base::input;
+
+            editor
+                .on_action(cx.listener(|this, _: &input::SelectAll, _, cx| this.apply(Model::select_all, cx)))
+                .when(!self.model.collapsed(), |editor| editor.on_action(cx.listener(|this, _: &input::Copy, _, cx| this.copy(cx))))
+                .when(editable && !self.model.collapsed(), |editor| {
+                    editor.on_action(cx.listener(|this, _: &input::Cut, _, cx| {
+                        this.handle_key("x", false, false, true, cx);
+                    }))
+                })
+                .when(editable, |editor| editor.on_action(cx.listener(|this, _: &input::Paste, _, cx| this.paste(cx))))
+                .when(editable && self.model.can_undo(), |editor| {
+                    editor.on_action(cx.listener(|this, _: &input::Undo, _, cx| {
+                        this.handle_key("z", false, false, true, cx);
+                    }))
+                })
+                .when(editable && self.model.can_redo(), |editor| {
+                    editor.on_action(cx.listener(|this, _: &input::Redo, _, cx| {
+                        this.handle_key("z", true, false, true, cx);
+                    }))
+                })
+        };
+
+        editor
             .on_action(cx.listener(|this, _: &Indent, _, cx| {
                 if this.editable {
                     this.model.tab(false);

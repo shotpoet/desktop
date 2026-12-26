@@ -655,10 +655,50 @@ impl Render for EditingStage {
         let ghost = self.material_ghost(p, cx);
         let focus = self.focus.clone();
 
-        div()
-            .id("editing-stage")
-            .key_context("EditingStage")
-            .track_focus(&focus)
+        let stage = div().id("editing-stage").key_context("EditingStage").track_focus(&focus);
+
+        #[cfg(target_os = "macos")]
+        let stage = stage.when(self.menu.is_none() && focus.is_focused(window), |stage| {
+            use gpui_kit::base::input;
+
+            let store = self.store.read(cx);
+            stage
+                .when(store.can_undo(), |el| {
+                    el.on_action(cx.listener(|this, _: &input::Undo, _, cx| this.store.update(cx, AppStore::undo)))
+                })
+                .when(store.can_redo(), |el| {
+                    el.on_action(cx.listener(|this, _: &input::Redo, _, cx| this.store.update(cx, AppStore::redo)))
+                })
+                .when(!store.editing.selected.is_empty(), |el| {
+                    el.on_action(cx.listener(|this, _: &input::Copy, _, cx| {
+                        this.store.update(cx, |store, _| store.copy_selected());
+                        cx.notify();
+                    }))
+                    .on_action(cx.listener(|this, _: &input::Cut, _, cx| {
+                        this.store.update(cx, |store, cx| {
+                            store.copy_selected();
+                            store.remove_selected(cx);
+                        })
+                    }))
+                })
+                .when(!store.editing.clipboard.is_empty(), |el| {
+                    el.on_action(cx.listener(|this, _: &input::Paste, _, cx| this.store.update(cx, AppStore::paste)))
+                })
+                .on_action(cx.listener(|this, _: &input::SelectAll, _, cx| {
+                    this.store.update(cx, |store, cx| {
+                        let keys = store
+                            .current_timeline()
+                            .tracks
+                            .into_iter()
+                            .filter(|track| !track.locked.unwrap_or(false))
+                            .flat_map(|track| track.items.into_iter().map(|item| item.key))
+                            .collect();
+                        store.select_items(keys, cx);
+                    });
+                }))
+        });
+
+        stage
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| this.on_key(event, window, cx)))
             .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
                 window.focus(&this.focus, cx);

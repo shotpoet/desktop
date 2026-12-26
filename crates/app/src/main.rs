@@ -82,6 +82,17 @@ fn main() {
     platform::protocol::register();
 
     let app = gpui_kit::application().with_assets(assets::Assets::new());
+    #[cfg(target_os = "macos")]
+    let raise = {
+        let sender = messages.clone();
+        let raise = move || {
+            let _ = sender.unbounded_send(Message::Raise);
+        };
+        let reopen = raise.clone();
+        app.on_reopen(move |_| reopen());
+        raise
+    };
+
     app.on_open_urls(move |urls| {
         for url in urls {
             let _ = messages.unbounded_send(Message::Link(url));
@@ -96,28 +107,10 @@ fn main() {
         // 开发时按需在运行期登记深链接协议；安装包由系统在安装时登记
         cx.register_url_scheme(config::LINK_SCHEME).detach();
 
-        // 记住的窗口位置与大小：仍在某块显示器内时沿用，否则居中
-        let saved = workspace::layout::Layout::load().window.filter(|rect| {
-            let bounds = Bounds::new(point(px(rect.x), px(rect.y)), size(px(rect.width), px(rect.height)));
-            rect.width >= 1024. && rect.height >= 640. && cx.displays().iter().any(|display| display.bounds().intersects(&bounds))
-        });
-        let bounds = match saved {
-            Some(rect) => Bounds::new(point(px(rect.x), px(rect.y)), size(px(rect.width), px(rect.height))),
-            None => Bounds::centered(cx.primary_display().map(|display| display.id()), size(px(1280.), px(800.)), cx),
-        };
+        #[cfg(target_os = "macos")]
+        platform::menu::init(cx, raise);
 
-        let options = WindowOptions {
-            titlebar: Some(TitlebarOptions {
-                title: Some("ShotPoet".into()),
-                appears_transparent: true,
-                traffic_light_position: Some(point(px(20.), px(19.))),
-            }),
-            window_min_size: Some(size(px(1024.), px(640.))),
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            ..Default::default()
-        };
-
-        let opened = gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| root::Root::new(window, cx)));
+        let opened = open_main_window(cx);
 
         // 启动参数里的深链接（Windows 与 Linux 经命令行传入）
         let launch: Vec<String> = arguments.iter().filter(|argument| auth::is_link(argument)).cloned().collect();
@@ -125,8 +118,8 @@ fn main() {
         cx.spawn(async move |cx| {
             use futures::StreamExt as _;
 
-            let Ok((window, root)) = opened.await else { return };
-            let root = root.downgrade();
+            let handles = |(window, root): (_, Entity<root::Root>)| (window, root.downgrade());
+            let Ok((mut window, mut root)) = opened.await.map(handles) else { return };
 
             let mut inbox = inbox;
             for link in launch {
@@ -134,14 +127,24 @@ fn main() {
             }
 
             while let Some(message) = inbox.next().await {
+                // macOS 关闭最后一个窗口后进程仍在运行，按接收顺序处理重新打开和深链接
+                if cfg!(target_os = "macos") && root.upgrade().is_none() {
+                    let Ok(reopened) = cx.update(open_main_window).await else { continue };
+                    (window, root) = handles(reopened);
+                }
+
                 match message {
                     Message::Link(link) => {
                         if root.update(cx, |this, cx| this.handle_link(&link, cx)).is_err() {
                             break;
                         }
                     }
-                    // 另一个实例启动过：把窗口带到前台
+                    // Dock 或另一个实例请求显示主窗口
                     Message::Raise => {
+                        #[cfg(target_os = "macos")]
+                        if !platform::menu::can_activate() {
+                            continue;
+                        }
                         let _ = window.update(cx, |_, window, _| window.activate_window());
                         cx.update(|cx| cx.activate(true));
                     }
@@ -150,4 +153,29 @@ fn main() {
         })
         .detach();
     });
+}
+
+fn open_main_window(cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity<root::Root>)>> {
+    // 记住的窗口位置与大小：仍在某块显示器内时沿用，否则居中
+    let saved = workspace::layout::Layout::load().window.filter(|rect| {
+        let bounds = Bounds::new(point(px(rect.x), px(rect.y)), size(px(rect.width), px(rect.height)));
+        rect.width >= 1024. && rect.height >= 640. && cx.displays().iter().any(|display| display.bounds().intersects(&bounds))
+    });
+    let bounds = match saved {
+        Some(rect) => Bounds::new(point(px(rect.x), px(rect.y)), size(px(rect.width), px(rect.height))),
+        None => Bounds::centered(cx.primary_display().map(|display| display.id()), size(px(1280.), px(800.)), cx),
+    };
+
+    let options = WindowOptions {
+        titlebar: Some(TitlebarOptions {
+            title: Some("ShotPoet".into()),
+            appears_transparent: true,
+            traffic_light_position: Some(point(px(20.), px(19.))),
+        }),
+        window_min_size: Some(size(px(1024.), px(640.))),
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        ..Default::default()
+    };
+
+    gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| root::Root::new(window, cx)))
 }

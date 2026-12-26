@@ -586,7 +586,7 @@ impl Render for Canvas {
         if self.chat_open && !self.read_only {
             content = content.child(self.assistant_panel(window, cx));
         }
-        div()
+        let canvas = div()
             .id("native-canvas")
             .size_full()
             .flex_1()
@@ -594,7 +594,33 @@ impl Render for Canvas {
             .v_flex()
             .bg(p.background)
             .text_color(p.primary)
-            .track_focus(&self.focus)
+            .track_focus(&self.focus);
+
+        #[cfg(target_os = "macos")]
+        let canvas = canvas.when(
+            self.focus.is_focused(window) && !self.inspector_focused(window, cx) && self.viewer.is_none() && self.drag.is_none(),
+            |canvas| {
+                use gpui_kit::base::input;
+
+                canvas
+                    .on_action(cx.listener(|this, _: &input::SelectAll, _, cx| this.select(this.boxes.keys().cloned().collect(), cx)))
+                    .when(!self.read_only, |canvas| {
+                        canvas
+                            .when(!self.selected.is_empty(), |el| {
+                                el.on_action(cx.listener(|this, _: &input::Copy, _, cx| this.copy_selection(cx)))
+                            })
+                            .on_action(cx.listener(|this, _: &input::Paste, _, cx| this.paste(cx)))
+                            .when(!self.busy && !self.undo.is_empty(), |el| {
+                                el.on_action(cx.listener(|this, _: &input::Undo, _, cx| this.history(true, cx)))
+                            })
+                            .when(!self.busy && !self.redo.is_empty(), |el| {
+                                el.on_action(cx.listener(|this, _: &input::Redo, _, cx| this.history(false, cx)))
+                            })
+                    })
+            },
+        );
+
+        canvas
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
                     if this.viewer.take().is_some() {
