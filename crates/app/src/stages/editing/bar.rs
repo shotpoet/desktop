@@ -142,6 +142,16 @@ impl EditingStage {
             .when(export_enabled, |button| {
                 button.on_click(cx.listener(|this, _, _, cx| {
                     this.store.update(cx, |store, cx| {
+                        if store.canvas_board.is_some() {
+                            store.ensure_canvas_edit(
+                                |store, _, cx| {
+                                    store.editing.export_requests += 1;
+                                    cx.notify();
+                                },
+                                cx,
+                            );
+                            return;
+                        }
                         store.flush_all(cx);
                         store.editing.export_requests += 1;
                         cx.notify();
@@ -149,6 +159,9 @@ impl EditingStage {
                 }))
             });
 
+        if store.canvas_board.is_some() {
+            return self.cut_bar(cuts_pill.map(IntoElement::into_any_element), export.into_any_element(), p, cx);
+        }
         div()
             .h_flex()
             .h(px(52.))
@@ -209,6 +222,7 @@ impl EditingStage {
         let anchor = match &menu {
             Menu::Scope => "pill:scope".to_owned(),
             Menu::Cuts => "pill:cuts".to_owned(),
+            Menu::Updates => "pill:updates".to_owned(),
             Menu::Choice(choice) => choice.anchor.clone(),
         };
         let bounds = self.bounds_of(&anchor)?;
@@ -217,6 +231,7 @@ impl EditingStage {
         let (width, body) = match menu {
             Menu::Scope => (256., self.scope_menu(p, cx)),
             Menu::Cuts => (288., self.cuts_menu(p, cx)),
+            Menu::Updates => (320., self.updates_menu(p, cx)),
             Menu::Choice(choice) => (f32::from(bounds.size.width).max(120.), self.choice_menu(choice, p, cx)),
         };
 

@@ -63,5 +63,54 @@
   "creditsRefunded": {
     "one": "{amount} credit refunded",
     "other": "{amount} credits refunded"
+  },
+  "refine": {
+    "cutout": "Remove background",
+    "image": "Upscale",
+    "video": "Upscale video",
+    "keep": "What to keep",
+    "keepPlaceholder": "For example: the person with the umbrella",
+    "keepHint": "Leave empty to keep the main subject",
+    "version": "Mode",
+    "versions": {
+      "standard": "Standard",
+      "professional": "Fine",
+      "max": "Generative"
+    },
+    "versionHints": {
+      "standard": "Sharpens edges and reduces noise and compression artifacts",
+      "professional": "Restores natural texture",
+      "max": "Redraws fine detail, which can differ slightly from the original"
+    },
+    "factor": "Scale",
+    "resolution": "Resolution",
+    "fps": "Frame rate",
+    "sourceFps": "Keep original",
+    "smoothFps": "{count} fps",
+    "confirm": "Start",
+    "inpaint": "Inpaint",
+    "erase": "Erase",
+    "outpaint": "Expand image"
+  },
+  "eraseSubtitles": "Erase subtitles",
+  "erasePrecise": "Precise erase",
+  "erase": {
+    "replacing": "The clip is replaced when erasing finishes",
+    "replaced": "Clip replaced with the erased video",
+    "auto": "Auto",
+    "areas": "Select areas",
+    "mode": "Erase range",
+    "autoHint": "Removes subtitles in the lower half of the frame",
+    "areasHint": "Drag on the video to select up to {count} areas. All text inside them is removed",
+    "preciseHint": "Drag on the video to select the text or graphics to erase, up to {count} areas",
+    "rights": "Only edit videos you have the right to change",
+    "ranges": "Erase only some parts",
+    "remove": "Remove area {number}",
+    "time": "Playback position",
+    "cost": {
+      "one": "{count} credit",
+      "other": "{count} credits"
+    },
+    "confirm": "Erase"
   }
 }

@@ -97,7 +97,18 @@
     "finalizeUnavailable": "La finalización no está disponible ahora, inténtalo más tarde",
     "transparentUnavailable": "Los fondos transparentes no están disponibles para este modelo",
     "localReference": "Una referencia está guardada en la app de escritorio. Solo funciona con tu propio canal para este modelo mientras la app está abierta",
-    "localReferenceMissing": "El archivo de referencia {asset} no está en este dispositivo. Búscalo en la app de escritorio y vuelve a intentarlo"
+    "localReferenceMissing": "El archivo de referencia {asset} no está en este dispositivo. Búscalo en la app de escritorio y vuelve a intentarlo",
+    "breakdownTooLong": "Elige un video de hasta {count} minutos",
+    "eraseUnavailable": "El borrado de subtítulos no está disponible ahora",
+    "eraseAreas": "Dibuja hasta {count} zonas dentro del video",
+    "eraseTooLong": "El borrado de subtítulos admite videos de hasta {count} minutos",
+    "eraseTooLarge": "El borrado de subtítulos admite videos de hasta 2K",
+    "eraseFailed": "No se pudieron borrar los subtítulos de este video",
+    "preciseUnavailable": "El borrado preciso no está disponible para este video ahora",
+    "preciseRanges": "Elige hasta {count} partes dentro del video que no se solapen",
+    "preciseTooLong": "El borrado preciso admite videos de hasta {count} minutos",
+    "preciseTooLarge": "El borrado preciso admite videos de hasta 4K",
+    "preciseFailed": "No se pudieron borrar las zonas seleccionadas de este video"
   },
   "enhance": {
     "chooseModel": "Elige un modelo",
@@ -216,7 +227,13 @@
     "positionPair": "Indica x e y a la vez",
     "inputRole": "Función de entrada no admitida",
     "layoutMode": "Modo de diseño no admitido",
-    "nodeType": "Tipo de nodo no admitido"
+    "nodeType": "Tipo de nodo no admitido",
+    "roughCutEmpty": "Añade primero clips a la pista principal",
+    "roughCutClips": "Un premontaje admite hasta {count} clips",
+    "roughCutLong": "Un premontaje admite hasta {count} minutos de video",
+    "roughCutFailed": "No se pudo hacer el premontaje. Inténtalo más tarde",
+    "roughCutLength": "Elige una duración entre {min} y {max} segundos",
+    "cutsMax": "Puedes guardar {count} montajes como máximo"
   },
   "agentPlan": {
     "stopped": "Detenido por ti",
@@ -300,7 +317,10 @@
     "resultsNotWaiting": "Esta tarjeta de resultados ya no espera confirmación",
     "rewindRunning": "Detén el agente antes de volver",
     "rewindUnavailable": "No se puede volver a este mensaje",
-    "rewindGenerating": "Espera a que terminen las generaciones antes de volver"
+    "rewindGenerating": "Espera a que terminen las generaciones antes de volver",
+    "transcriptionUnfinished": "La transcripción aún no ha terminado",
+    "timelineTooLarge": "La línea de tiempo es demasiado grande",
+    "cutTranscribing": "Este montaje ya se está transcribiendo"
   },
   "oauth": {
     "unknownClient": "Esta app no está registrada o no se puede leer su información de cliente",

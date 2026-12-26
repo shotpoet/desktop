@@ -151,6 +151,13 @@ pub struct Item {
     pub media: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upload: Option<String>,
+    /// 画布素材对应的节点、生成版本与输出序号
+    #[serde(default, rename = "boardNode", skip_serializing_if = "Option::is_none")]
+    pub board_node: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<usize>,
+    #[serde(default, rename = "outputIndex", skip_serializing_if = "Option::is_none")]
+    pub output_index: Option<usize>,
     /// 非主轨片段在时间线上的起点
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<f64>,
@@ -193,7 +200,9 @@ pub struct Item {
     pub color: Option<ColorAdjust>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keyframes: Option<Keyframes>,
-    /// 图片片段缓推缓拉：结束时的缩放倍数，1 为不动
+    /// 图片片段缓推缓拉的起止缩放倍数
+    #[serde(default, rename = "zoomFrom", skip_serializing_if = "Option::is_none")]
+    pub zoom_from: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zoom: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -205,9 +214,16 @@ pub struct Item {
     /// 字幕：属于字幕轨，可批量改样式
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subtitle: Option<bool>,
+    #[serde(default, rename = "aiGenerated", skip_serializing_if = "Option::is_none")]
+    pub ai_generated: Option<bool>,
 }
 
 impl Item {
+    pub fn zoom_range(&self) -> (f64, f64) {
+        let factor = |zoom: Option<f64>| zoom.filter(|scale| *scale > 0.0).unwrap_or(1.0);
+        (factor(self.zoom_from), factor(self.zoom))
+    }
+
     /// 片段有素材（不是文字片段）
     pub fn has_source(&self) -> bool {
         self.media.is_some() || self.upload.is_some()
@@ -249,6 +265,8 @@ impl Track {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Timeline {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ratio: Option<String>,
     #[serde(default)]
     pub tracks: Vec<Track>,
 }

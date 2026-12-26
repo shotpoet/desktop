@@ -679,7 +679,16 @@
     "transcribeFailed": "Couldn't transcribe the speech",
     "transcribeRefunded": "Couldn't transcribe the speech. Your credits were refunded",
     "transcribeLength": "Speech-to-subtitles works on cuts from 1 second to 30 minutes",
-    "saving": "Saving to this device…"
+    "saving": "Saving to this device…",
+    "trackLimit": "A cut can have {count} tracks at most",
+    "clipLimit": "A cut can have {count} clips at most",
+    "transcribedPartly": "The cut is at its clip limit. Added the first {count} of {total} subtitles, used {credits} credits",
+    "transcribeLimited": "Some of your credits can't be used for speech recognition",
+    "sourceFailed": {
+      "sound": "Couldn't read the audio of {name}",
+      "image": "Couldn't load the image {name}",
+      "video": "Couldn't read the video {name}"
+    }
   },
   "export": {
     "title": "Export",

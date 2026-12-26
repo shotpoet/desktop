@@ -79,6 +79,8 @@ impl Canvas {
                                 this.frames.clear();
                                 this.groups.clear();
                                 this.relayout();
+                                this.sync_photo();
+                                this.sync_clips(cx);
                             }
                             _ => {}
                         }
@@ -184,11 +186,121 @@ impl Canvas {
         self.refresh_run(cx);
         self.failed = false;
         self.relayout();
+        self.sync_photo();
+        if content.access.as_deref().is_none_or(|s| s == "own") {
+            self.watch_outputs(cx);
+        } else {
+            self.watch = None;
+        }
+        self.sync_media(cx);
+    }
+
+    fn sync_media(&mut self, cx: &mut Context<Self>) {
+        self.sync_clips(cx);
         let paths = self.nodes.iter().filter_map(preview).map(str::to_owned).collect();
         self.store.update(cx, |store, cx| store.ensure_images(paths, cx));
         if let Some(local) = &self.store.read(cx).local {
             local.saver.observe_canvas(&self.name, &self.nodes);
         }
+    }
+
+    /// 生成进度按生成记录查询，节点切换版本后丢弃上个版本的响应
+    fn watch_outputs(&mut self, cx: &mut Context<Self>) {
+        use futures::{StreamExt as _, stream};
+        if self.watch.is_some() || self.read_only {
+            return;
+        }
+        let pending = |n: &Value| {
+            array(&n["generation"]["outputs"]).iter().any(|o| matches!(o["status"].as_str(), Some("running" | "pending" | "queued")))
+        };
+        let ids: HashSet<_> = self
+            .nodes
+            .iter()
+            .filter(|n| pending(n))
+            .map(|n| key(&n["generation"]).to_owned())
+            .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')))
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let client = self.store.read(cx).client.clone();
+        self.watch = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(2)).await;
+            let results = shotpoet_core::spawn(async move {
+                stream::iter(ids)
+                    .map(|id| {
+                        let client = client.clone();
+                        async move {
+                            let reply = client.get::<Value>(&format!("/api/generations/{id}")).await;
+                            (id, reply)
+                        }
+                    })
+                    .buffer_unordered(4)
+                    .collect::<Vec<_>>()
+                    .await
+            })
+            .await;
+            let _ = this.update(cx, |this, cx| {
+                this.watch = None;
+                if this.read_only {
+                    return;
+                }
+                let mut changed = false;
+                let results = results.unwrap_or_default();
+                let mut retry = this.nodes.iter().any(|n| pending(n) && !results.iter().any(|(id, _)| key(&n["generation"]) == id));
+                for (id, reply) in results {
+                    let body = match reply {
+                        Ok(body) => body,
+                        Err(Error::Unauthorized) => {
+                            this.store.update(cx, |_, cx| cx.emit(SessionExpired));
+                            return;
+                        }
+                        Err(Error::Status { status: 403 | 404, .. }) => continue,
+                        Err(_) => {
+                            retry = true;
+                            continue;
+                        }
+                    };
+                    let next = &body["generation"];
+                    if key(next) != id || !next["outputs"].is_array() {
+                        continue;
+                    }
+                    for n in this.nodes.iter_mut().filter(|n| key(&n["generation"]) == id && pending(n)) {
+                        let record = &mut n["generation"];
+                        if let Some(outputs) = record["outputs"].as_array_mut() {
+                            for out in array(&next["outputs"]) {
+                                if let Some(previous) = outputs.iter_mut().find(|o| o["id"] == out["id"]) {
+                                    if previous != out {
+                                        *previous = out.clone();
+                                        changed = true;
+                                    }
+                                } else {
+                                    outputs.push(out.clone());
+                                    changed = true;
+                                }
+                            }
+                        }
+                        for k in ["title", "editKind", "credits"] {
+                            if next.get(k).is_some() && record[k] != next[k] {
+                                record[k] = next[k].clone();
+                                changed = true;
+                            }
+                        }
+                        retry |= pending(n);
+                    }
+                }
+                if changed {
+                    if this.drag.is_none() {
+                        this.relayout();
+                    }
+                    this.sync_media(cx);
+                    cx.notify();
+                }
+                if retry || changed {
+                    this.watch_outputs(cx);
+                }
+            });
+        }));
     }
 
     fn viewport(&self) -> Value {
@@ -266,6 +378,7 @@ impl Canvas {
                     let _ = this.update(cx, |this, cx| {
                         this.busy = false;
                         this.writes.clear();
+                        this.reshoot_pending.clear();
                         this.closing = false;
                         toast::error(cx, t("canvas.layout.saveFailed"));
                         this.load(true, cx);
@@ -282,6 +395,7 @@ impl Canvas {
                         this.run_next(cx);
                     }
                     Err(err) => {
+                        this.reshoot_pending.clear();
                         this.closing = false;
                         let conflict = matches!(err, Error::Status { status: 409, .. });
                         this.inspector_write_failed(&command.path, &command.body, conflict, cx);
@@ -353,6 +467,7 @@ impl Canvas {
             }
         }
         if command.method == Method::POST && path.ends_with("/nodes") && !key(reply).is_empty() {
+            self.published(&command.body["asset"], cx);
             let id = key(reply).to_owned();
             if let Some(node) = self.nodes.iter_mut().find(|n| key(n) == id) {
                 *node = reply.clone();
@@ -371,6 +486,11 @@ impl Canvas {
                 self.nodes.extend_from_slice(array(&reply["nodes"]));
                 self.relayout();
                 self.bring_into_view();
+                if self.reshoot_pending.first().is_some_and(|id| id == key(&command.body["nodes"][0])) {
+                    self.reshoot_pending.clear();
+                    self.close_photo(true, cx);
+                    self.request_run(cx);
+                }
             }
         }
         if (path.ends_with("/launch") || path.starts_with("/api/generations") || path.ends_with("/runs"))

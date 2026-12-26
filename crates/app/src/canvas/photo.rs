@@ -1,0 +1,505 @@
+//! 画布原生图片编辑。选区按节点、源文件和工具保留，镜头和画笔共用原图视口
+
+use super::*;
+use std::sync::Arc;
+
+#[derive(Hash, PartialEq, Eq, Clone)]
+struct Target {
+    node: String,
+    file: String,
+    tool: &'static str,
+}
+
+#[derive(Clone)]
+enum Editor {
+    Paint(Entity<repaint::Repaint>),
+    Camera(Entity<angle::Camera>),
+}
+
+#[derive(Default)]
+pub(super) struct Studio {
+    quote: Value,
+    active: Option<Target>,
+    editors: HashMap<Target, Editor>,
+    image: Option<Arc<Image>>,
+    saving: bool,
+    panel: Option<XY>,
+    drag: Option<(XY, XY, bool)>,
+    zoom: f32,
+    pan: XY,
+}
+
+impl Studio {
+    pub(super) fn active(&self) -> bool {
+        self.active.is_some()
+    }
+    fn editor(&self) -> Option<Editor> {
+        self.editors.get(self.active.as_ref()?).cloned()
+    }
+    fn reset(&mut self) {
+        self.zoom = 1.;
+        self.pan = (0., 0.);
+        self.panel = None;
+        self.drag = None;
+    }
+}
+
+fn label(mode: &str) -> &'static str {
+    match mode {
+        "angle" => "canvas.camera.angle",
+        "light" => "canvas.camera.light",
+        "erase" => "common.refine.erase",
+        "outpaint" => "common.refine.outpaint",
+        _ => "common.refine.inpaint",
+    }
+}
+
+impl Canvas {
+    pub(super) fn fetch_refinement(&self, cx: &mut Context<Self>) {
+        let client = self.store.read(cx).client.clone();
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(quote)) = shotpoet_core::spawn(async move { client.get::<Value>("/api/refinement").await }).await {
+                let _ = this.update(cx, |this, cx| {
+                    for editor in this.studio.editors.values() {
+                        if let Editor::Paint(paint) = editor {
+                            paint.update(cx, |s, cx| s.update_quote(&quote, cx));
+                        }
+                    }
+                    this.studio.quote = quote;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn photo_tools(&self, node: &Value, p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
+        let out = output(node);
+        if self.read_only || media(node) != "image" || !out["id"].is_string() || out["status"] != "succeeded" || !out["deletedAt"].is_null()
+        {
+            return None;
+        }
+        let mut tools = div().h_flex().flex_none().gap(px(6.)).px(px(16.)).pb(px(6.));
+        let camera = angle::can_reshoot(&self.store.read(cx).acct.models);
+        for (mode, glyph) in
+            [("inpaint", "inpaint"), ("erase", "eraser"), ("outpaint", "outpaint"), ("angle", "cube"), ("light", "theme-light")]
+        {
+            let enabled = if matches!(mode, "angle" | "light") { camera } else { repaint::can_edit(mode, out, &self.studio.quote) };
+            if !enabled {
+                continue;
+            }
+            tools = tools.child(
+                tool(mode, glyph, label(mode), false, p)
+                    .on_click(cx.listener(move |this, _, window, cx| this.open_photo(mode, window, cx))),
+            );
+        }
+        Some(tools.into_any_element())
+    }
+
+    fn open_photo(&mut self, mode: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only || self.studio.saving || self.studio.active() {
+            return;
+        }
+        let Some(node) = self.selected.first().and_then(|id| self.node(id)).cloned() else { return };
+        let out = output(&node);
+        let Some(file) = out["id"].as_str() else { return };
+        let target = Target { node: key(&node).to_owned(), file: file.to_owned(), tool: mode };
+        self.flush_inspector(cx);
+        self.pause_cut(cx);
+        self.focus.focus(window, cx);
+        self.panel = None;
+        self.anchor = None;
+        self.studio.reset();
+        self.studio.active = Some(target.clone());
+        let store = self.store.read(cx);
+        let image = preview(&node).and_then(|path| store.image(path));
+        self.studio.image = image.clone();
+        let client = store.client.clone();
+        let workspace = store.local.as_ref().map(|local| local.workspace.clone());
+        let path = out["file"].as_str().or_else(|| out["image"].as_str()).unwrap_or_default().to_owned();
+        if !self.studio.editors.contains_key(&target) {
+            let editor = if matches!(mode, "angle" | "light") {
+                let models = store.acct.models.clone();
+                let icons = store.images.clone();
+                let camera = cx.new(|cx| angle::Camera::new(mode == "light", &node, &models, image, window, cx).with_icons(icons));
+                cx.subscribe(&camera, |this, _, event: &angle::Reshoot, cx| this.reshoot(event, cx)).detach();
+                cx.observe(&camera, |_, _, cx| cx.notify()).detach();
+                Editor::Camera(camera)
+            } else {
+                let paint = cx.new(|cx| repaint::Repaint::new(mode, out, &self.studio.quote, window, cx));
+                cx.subscribe(&paint, |this, paint, event: &repaint::Submit, cx| this.refine(paint, event, cx)).detach();
+                cx.subscribe_in(&paint, window, move |this, _, _: &repaint::Retry, window, cx| {
+                    this.close_photo(false, cx);
+                    this.open_photo(mode, window, cx);
+                })
+                .detach();
+                cx.observe(&paint, |_, _, cx| cx.notify()).detach();
+                Editor::Paint(paint)
+            };
+            self.studio.editors.insert(target.clone(), editor);
+        }
+        if let Some(Editor::Paint(paint)) = self.studio.editor() {
+            paint.update(cx, |s, cx| s.set_original(None, cx));
+        }
+        cx.spawn(async move |this, cx| {
+            let id = target.file.clone();
+            let result = shotpoet_core::spawn(async move {
+                if let Some(workspace) = workspace
+                    && let Ok(Some(path)) = workspace.locate(&id, None).await
+                    && let Ok(data) = std::fs::read(path)
+                    && let Some(image) = crate::images::decode(data, None)
+                {
+                    return Some(image);
+                }
+                let (data, kind) = client.bytes(&path).await.ok()?;
+                crate::images::decode(data, kind.as_deref())
+            })
+            .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.studio.active.as_ref() != Some(&target) {
+                    return;
+                }
+                if let Ok(Some(image)) = result {
+                    if let Some(Editor::Paint(paint)) = this.studio.editor() {
+                        paint.update(cx, |s, cx| s.set_original(Some(true), cx));
+                    }
+                    if let Some(Editor::Camera(camera)) = this.studio.editor()
+                        && this.studio.image.is_none()
+                    {
+                        camera.update(cx, |s, cx| s.set_image(image.clone(), cx));
+                    }
+                    this.studio.image = Some(image);
+                } else if let Some(Editor::Paint(paint)) = this.studio.editor() {
+                    paint.update(cx, |s, cx| s.set_original(Some(false), cx));
+                } else if this.studio.image.is_none() {
+                    toast::error(cx, t("canvas.picture.failed"));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(super) fn close_photo(&mut self, done: bool, cx: &mut Context<Self>) {
+        if !done && (self.studio.saving || !self.reshoot_pending.is_empty()) {
+            return;
+        }
+        if let Some(target) = self.studio.active.take()
+            && done
+        {
+            self.studio.editors.remove(&target);
+        }
+        self.studio.image = None;
+        self.studio.reset();
+        cx.notify();
+    }
+
+    pub(super) fn sync_photo(&mut self) {
+        let valid = |target: &Target| self.nodes.iter().any(|n| key(n) == target.node && output(n)["id"] == target.file);
+        if self.read_only || self.studio.active.as_ref().is_some_and(|t| !valid(t) || !self.boxes.contains_key(&t.node)) {
+            self.studio.active = None;
+            self.studio.image = None;
+            self.studio.reset();
+        }
+        let nodes = &self.nodes;
+        self.studio.editors.retain(|target, _| nodes.iter().any(|n| key(n) == target.node));
+    }
+
+    fn refine(&mut self, paint: Entity<repaint::Repaint>, event: &repaint::Submit, cx: &mut Context<Self>) {
+        let Some(target) = self.studio.active.clone() else { return };
+        if self.studio.saving {
+            return;
+        }
+        if self.read_only || self.node(&target.node).is_none_or(|n| output(n)["id"] != target.file) {
+            paint.update(cx, |paint, cx| paint.reset_busy(cx));
+            toast::error(cx, t("canvas.run.reason.changed"));
+            return;
+        }
+        let Some(image) = self.studio.image.clone() else {
+            paint.update(cx, |paint, cx| paint.reset_busy(cx));
+            toast::error(cx, t("canvas.picture.failed"));
+            return;
+        };
+        self.studio.saving = true;
+        let mut body = event.body.clone();
+        body["requestId"] = json!(format!("{}-{}", self.client_key, new_key()));
+        let prepare = event.prepare.clone();
+        let client = self.store.read(cx).client.clone();
+        cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move {
+                let files = prepare.files(&image.bytes).map_err(|_| Error::Server(t("canvas.picture.failed")))?;
+                client.canvas_refine(&body, &files).await
+            })
+            .await;
+            let _ = this.update(cx, |this, cx| {
+                this.studio.saving = false;
+                if let Ok(Ok(ref reply)) = result
+                    && let Some(id) = reply["generation"]["key"].as_str()
+                {
+                    this.store.update(cx, |s, cx| {
+                        if let Some(credits) = reply["credits"].as_i64() {
+                            if let Some(team) = &mut s.account.workspace {
+                                team.credits = credits;
+                            } else {
+                                s.account.credits = credits;
+                            }
+                        }
+                        if let Some(local) = &s.local {
+                            local.saver.canvas_result(&this.name, id);
+                        }
+                        cx.notify();
+                    });
+                    this.studio.editors.remove(&target);
+                    this.close_photo(true, cx);
+                    if let Some(rect) = this.boxes.get(&target.node) {
+                        this.anchor = Some(this.screen(rect.x + rect.w + 160., rect.y));
+                    }
+                    this.place(json!({"kind":"generation","generation":id}), cx);
+                } else {
+                    paint.update(cx, |paint, cx| paint.reset_busy(cx));
+                    let message = match result {
+                        Ok(Err(Error::Unauthorized)) => {
+                            this.store.update(cx, |_, cx| cx.emit(SessionExpired));
+                            return;
+                        }
+                        Ok(Err(e)) if !e.to_string().is_empty() => translate_server(&e.to_string()),
+                        _ => t("canvas.picture.failed"),
+                    };
+                    toast::error(cx, message);
+                    this.fetch_refinement(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+impl Canvas {
+    fn photo_zoom(&mut self, ratio: f32, point: XY, center: XY, cx: &mut Context<Self>) {
+        let zoom = (self.studio.zoom * ratio).clamp(0.1, 12.);
+        let k = zoom / self.studio.zoom;
+        let (x, y) = self.studio.pan;
+        self.studio.pan = (x * k + (point.0 - center.0) * (1. - k), y * k + (point.1 - center.1) * (1. - k));
+        self.studio.zoom = zoom;
+        cx.notify();
+    }
+
+    pub(super) fn photo_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let key = &event.keystroke.key;
+        if key == "escape" {
+            self.close_photo(false, cx);
+            self.focus.focus(window, cx);
+            return;
+        }
+        if let Some(Editor::Camera(camera)) = self.studio.editor()
+            && camera.read(cx).searching(window, cx)
+        {
+            return;
+        }
+        if let Some(Editor::Paint(paint)) = self.studio.editor() {
+            if paint.read(cx).focused(window, cx) {
+                return;
+            }
+            let m = event.keystroke.modifiers;
+            if key == "z" && (m.platform || m.control) {
+                paint.update(cx, |editor, cx| editor.undo(m.shift, cx));
+            }
+        }
+        match key.as_str() {
+            "0" => self.studio.reset(),
+            "space" => self.space = true,
+            "=" | "+" => self.photo_zoom(1.2, (0., 0.), (0., 0.), cx),
+            "-" => self.photo_zoom(1. / 1.2, (0., 0.), (0., 0.), cx),
+            _ => return,
+        }
+        cx.notify();
+    }
+
+    pub(super) fn photo_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let target = self.studio.active.as_ref()?;
+        let editor = self.studio.editor()?;
+        let node = self.node(&target.node)?;
+        let out = output(node);
+        let (w, h) = (num(&out["width"]).max(1.), num(&out["height"]).max(1.));
+        let p = cx.theme();
+        let (layer, content, body_height, frame) = match editor {
+            Editor::Paint(paint) => {
+                let layer = paint.update(cx, |editor, cx| editor.layer(cx));
+                let state = paint.read(cx);
+                (Some(layer), div().px(px(16.)).child(paint.clone()), state.height(), state.frame())
+            }
+            Editor::Camera(camera) => (None, div().child(camera.clone()), camera.read(cx).height(), (0., 0., 1., 1.)),
+        };
+        let size = window.viewport_size();
+        let (width, height) = (f32::from(size.width), f32::from(size.height));
+        let (pw, ph) = (520_f32.min(width - 24.), (body_height + 44.).min(height - 24.));
+        let side = height - ph < 220. && width >= 1024.;
+        let limits = if side { (width - pw - 48., height - 80.) } else { (width - 64., (height - ph - 76.).max(100.)) };
+        let center = if side { (limits.0 / 2. + 16., height / 2.) } else { (width / 2., limits.1 / 2. + 44.) };
+        let room = if target.tool == "outpaint" { 1.5 } else { 1. };
+        let fit = (limits.0 / w / frame.2.max(room)).min(limits.1 / h / frame.3.max(room));
+        let scale = fit * self.studio.zoom;
+        let (iw, ih) = (w * scale, h * scale);
+        let (x, y) =
+            (center.0 - iw * (frame.0 + frame.2 / 2.) + self.studio.pan.0, center.1 - ih * (frame.1 + frame.3 / 2.) + self.studio.pan.1);
+        let base = if side {
+            (width - pw - 16., (height - ph) / 2.)
+        } else {
+            (x + iw * (frame.0 + frame.2 / 2.) - pw / 2., y + ih * (frame.1 + frame.3) + 12.)
+        };
+        let base = (base.0.clamp(12., width - pw - 12.), base.1.clamp(12., height - ph - 12.));
+        let offset = self.studio.panel.unwrap_or_default();
+        let pos = ((base.0 + offset.0).clamp(12., width - pw - 12.), (base.1 + offset.1).clamp(12., height - ph - 12.));
+        let panel = div()
+            .id("photo-panel")
+            .absolute()
+            .left(px(pos.0))
+            .top(px(pos.1))
+            .w(px(pw))
+            .max_h(px(ph))
+            .v_flex()
+            .occlude()
+            .bg(p.surface)
+            .rounded(px(16.))
+            .shadow(p.popover())
+            .child(
+                div()
+                    .h_flex()
+                    .h(px(44.))
+                    .px(px(8.))
+                    .items_center()
+                    .flex_none()
+                    .child(
+                        div()
+                            .id("photo-grip")
+                            .cursor(CursorStyle::OpenHand)
+                            .h_full()
+                            .flex_1()
+                            .h_flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .pl(px(8.))
+                            .child(icon("grip", 16, p.secondary))
+                            .child(div().t_body_strong().child(t(label(target.tool))))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                                    this.focus.focus(window, cx);
+                                    this.studio.drag =
+                                        Some(((e.position.x.into(), e.position.y.into()), (pos.0 - base.0, pos.1 - base.1), false));
+                                    cx.stop_propagation();
+                                }),
+                            ),
+                    )
+                    .child(tool("close-photo", "close", "common.close", false, p).on_click(cx.listener(|this, _, window, cx| {
+                        this.close_photo(false, cx);
+                        this.focus.focus(window, cx);
+                    }))),
+            )
+            .child(div().id("photo-content").max_h(px(ph - 44.)).overflow_y_scroll().child(content));
+        let zoom = div()
+            .absolute()
+            .top(px(10.))
+            .right(px(16.))
+            .h_flex()
+            .items_center()
+            .rounded(px(12.))
+            .bg(p.surface)
+            .shadow(p.tile())
+            .child(tool("photo-fit", "fit", "canvas.hud.fitAll", false, p).on_click(cx.listener(|this, _, _, cx| {
+                this.studio.reset();
+                cx.notify();
+            })))
+            .child(
+                tool("photo-minus", "minus", "canvas.hud.zoomOut", false, p)
+                    .on_click(cx.listener(|this, _, _, cx| this.photo_zoom(1. / 1.2, (0., 0.), (0., 0.), cx))),
+            )
+            .child(div().id("photo-actual").t_caption().cursor_pointer().child(format!("{:.0}%", scale * 100.)).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.studio.zoom = 1. / fit;
+                    this.studio.pan = (0., 0.);
+                    cx.notify();
+                },
+            )))
+            .child(
+                tool("photo-plus", "plus", "canvas.hud.zoomIn", false, p)
+                    .on_click(cx.listener(|this, _, _, cx| this.photo_zoom(1.2, (0., 0.), (0., 0.), cx))),
+            );
+        let photo = div()
+            .absolute()
+            .left(px(x))
+            .top(px(y))
+            .w(px(iw))
+            .h(px(ih))
+            .rounded(px(16.))
+            .shadow(p.tile())
+            .children(self.studio.image.clone().map(|image| img(image).size_full().rounded(px(16.)).object_fit(ObjectFit::Fill)))
+            .when(!self.space, |d| d.children(layer));
+        let rect = *self.boxes.get(&target.node)?;
+        let original = (self.camera, self.scale, self.size);
+        self.scale = iw / rect.w;
+        self.camera = (x - rect.x * self.scale, y - rect.y * self.scale);
+        self.size = (width, height);
+        let scene = self.surface(p, cx);
+        (self.camera, self.scale, self.size) = original;
+        let blocked = self.studio.saving || !self.reshoot_pending.is_empty();
+        let canvas = div()
+            .id("photo-surface")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .bg(p.background.opacity(0.69))
+            .when(self.space, |d| d.cursor(CursorStyle::OpenHand))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                    this.focus.focus(window, cx);
+                    this.studio.drag = Some(((e.position.x.into(), e.position.y.into()), this.studio.pan, true));
+                }),
+            )
+            .on_scroll(cx.listener(move |this, e: &ScrollEvent, window, cx| {
+                let delta = e.delta.pixel_delta(window.line_height());
+                if e.modifiers.control || e.modifiers.platform || matches!(e.delta, ScrollDelta::Lines(_)) {
+                    this.photo_zoom((f32::from(delta.y) * 0.006).exp(), (e.position.x.into(), e.position.y.into()), center, cx);
+                } else {
+                    this.studio.pan.0 += f32::from(delta.x);
+                    this.studio.pan.1 += f32::from(delta.y);
+                    cx.notify();
+                }
+                cx.stop_propagation();
+            }))
+            .on_pinch(cx.listener(move |this, e: &PinchEvent, _, cx| {
+                this.photo_zoom(1. + e.delta, (e.position.x.into(), e.position.y.into()), center, cx)
+            }))
+            .child(photo);
+        Some(
+            div()
+                .id("photo-studio")
+                .absolute()
+                .inset_0()
+                .overflow_hidden()
+                .occlude()
+                .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+                    if let Some((start, origin, pan)) = this.studio.drag {
+                        let next = (origin.0 + f32::from(e.position.x) - start.0, origin.1 + f32::from(e.position.y) - start.1);
+                        if pan {
+                            this.studio.pan = next;
+                        } else {
+                            this.studio.panel = Some(next);
+                        }
+                        cx.notify();
+                    }
+                }))
+                .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.studio.drag = None))
+                .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.studio.drag = None))
+                .child(scene)
+                .child(canvas)
+                .child(zoom)
+                .child(panel)
+                .when(blocked, |d| d.child(div().absolute().inset_0().occlude().cursor(CursorStyle::Arrow)))
+                .into_any_element(),
+        )
+    }
+}

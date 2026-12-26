@@ -494,7 +494,16 @@ fn downloads() -> Option<PathBuf> {
     directories::UserDirs::new().and_then(|dirs| dirs.download_dir().map(Path::to_path_buf))
 }
 
+mod canvas;
+#[derive(Clone)]
+pub struct CanvasFilm {
+    pub upload: String,
+    pub name: String,
+}
+impl gpui_kit::EventEmitter<CanvasFilm> for AppStore {}
+
 struct Pipeline {
+    canvas: bool,
     materials: Materials,
     client: Arc<Client>,
     workspace: Option<Arc<Workspace>>,
@@ -544,8 +553,11 @@ async fn run(context: Pipeline, request: ExportRequest, shared: Shared, cancel: 
     std::fs::create_dir_all(&directory).map_err(|_| Failure::Message(t("agent.editing.exportFailed")))?;
 
     let output = directory.join(format!("{}.mp4", client_key()));
-    let options =
-        ExportOptions { local: context.local, normalize: request.normalize, ..ExportOptions::new(resolution, request.fps, request.ratio) };
+    let options = ExportOptions {
+        local: context.local || context.canvas,
+        normalize: request.normalize,
+        ..ExportOptions::new(resolution, request.fps, request.ratio)
+    };
     let timeline = request.timeline.clone();
     let render_progress = shared.clone();
     let render_cancel = cancel.clone();
@@ -579,7 +591,12 @@ async fn run(context: Pipeline, request: ExportRequest, shared: Shared, cancel: 
     }
 
     let result = publish(&context, &request, &shared, &tools, &output, &report.width, &report.height).await;
-    if !matches!(result, Err(Failure::LibraryWrite(_))) {
+    let remove = if context.canvas {
+        result.as_ref().is_ok_and(|done| done.manual.as_ref() != Some(&output))
+    } else {
+        !matches!(result, Err(Failure::LibraryWrite(_)))
+    };
+    if remove {
         let _ = std::fs::remove_file(&output);
     }
 
@@ -597,6 +614,9 @@ async fn publish(
 ) -> Result<Done, Failure> {
     let video = std::fs::read(output).map_err(|_| Failure::Message(t("agent.editing.exportWriteFailed")))?;
 
+    if context.canvas {
+        return canvas::publish(context, request, shared, output, video).await;
+    }
     if context.local {
         let workspace = context.workspace.clone().ok_or_else(|| Failure::Message(t("agent.editing.exportWriteFailed")))?;
 
@@ -737,8 +757,13 @@ impl AppStore {
         let cancel = CancellationToken::new();
         let shared: Shared = Arc::new(Mutex::new(ExportPhase::Preparing { done: 0, total: 0 }));
         let local = self.export_local();
-        let context =
-            Pipeline { materials, client: self.client.clone(), workspace: self.local.as_ref().map(|local| local.workspace.clone()), local };
+        let context = Pipeline {
+            canvas: self.canvas_board.is_some(),
+            materials,
+            client: self.client.clone(),
+            workspace: self.local.as_ref().map(|local| local.workspace.clone()),
+            local,
+        };
         let epoch = self.epoch;
 
         self.export.job = Some(ExportJob { phase: ExportPhase::Preparing { done: 0, total: 0 }, cancel: cancel.clone() });
@@ -802,6 +827,21 @@ impl AppStore {
         let record = done.record;
         let name = record.name.clone();
 
+        if self.canvas_board.is_some() {
+            self.export.job = None;
+            if let Some(path) = done.manual {
+                self.notify_export(
+                    t_with("agent.editing.exportedManual", &[("name", name.clone()), ("path", path.display().to_string())]),
+                    true,
+                    cx,
+                );
+            }
+            if let Some(upload) = record.upload {
+                cx.emit(CanvasFilm { upload, name });
+            }
+            cx.notify();
+            return;
+        }
         if self.epoch == epoch
             && let Some(board) = self.board.as_mut()
         {
@@ -850,7 +890,12 @@ impl AppStore {
 
     /// 导出是否已超过上传体积：写在云端的成片要在 95 MB 以内
     pub fn export_fits(&self, resolution: &str, seconds: f64) -> bool {
-        export_bitrate(Resolution::parse(resolution).unwrap_or(Resolution::P1080), seconds, self.export_local()).is_some()
+        export_bitrate(
+            Resolution::parse(resolution).unwrap_or(Resolution::P1080),
+            seconds,
+            self.export_local() || self.canvas_board.is_some(),
+        )
+        .is_some()
     }
 
     // ---------- 版本 ----------

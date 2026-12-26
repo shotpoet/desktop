@@ -115,7 +115,7 @@ pub fn insert_material(timeline: &Timeline, layout: &Layout, material: &Material
         }
     }
 
-    Some(Edited { timeline: Timeline { tracks }, created: key })
+    Some(Edited { timeline: Timeline { tracks, ratio: timeline.ratio.clone() }, created: key })
 }
 
 /// 加为画中画：放到 `now` 处一条空闲的叠加视频轨，缩小放在右上角
@@ -149,6 +149,9 @@ pub fn detach_audio(timeline: &Timeline, layout: &Layout, key: &str) -> Option<E
         shot: item.shot.clone(),
         media: item.media.clone(),
         upload: item.upload.clone(),
+        board_node: item.board_node.clone(),
+        version: item.version,
+        output_index: item.output_index,
         source_in: item.source_in,
         source_out: item.source_out,
         speed: item.speed,

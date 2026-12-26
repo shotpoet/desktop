@@ -67,6 +67,8 @@ pub struct AppStore {
     pub project: Option<String>,
     pub sessions: Vec<Session>,
     pub board: Option<Board>,
+    pub canvas_board: Option<String>,
+    pub canvas_clips: Vec<shotpoet_editor::Material>,
     pub sources: std::collections::HashMap<String, shotpoet_editor::SourceInfo>,
     pub images: Images,
     pub session: Option<Session>,
@@ -119,13 +121,24 @@ impl EventEmitter<SessionExpired> for AppStore {}
 
 impl AppStore {
     pub fn new(client: Arc<Client>, account: Account, cx: &mut Context<Self>) -> Self {
-        let mut this = Self {
+        let mut this = Self::blank(client, account);
+        this.load_projects(cx);
+        this.poll(cx);
+        this.start_local(cx);
+        this.start_account(cx);
+        this
+    }
+
+    fn blank(client: Arc<Client>, account: Account) -> Self {
+        Self {
             client,
             account,
             projects: Vec::new(),
             project: None,
             sessions: Vec::new(),
             board: None,
+            canvas_board: None,
+            canvas_clips: vec![],
             sources: std::collections::HashMap::new(),
             images: Images::default(),
             session: None,
@@ -144,14 +157,23 @@ impl AppStore {
             storyboard: Default::default(),
             chat: chat::ChatState::default(),
             editing: editing::EditingState::default(),
-        };
+        }
+    }
 
-        this.load_projects(cx);
-        this.poll(cx);
-        this.start_local(cx);
-        this.start_account(cx);
-
-        this
+    pub fn for_canvas(&self, key: String, name: String) -> Self {
+        let mut store = Self::blank(self.client.clone(), self.account.clone());
+        store.project = Some(key.clone());
+        store.canvas_board = Some(key.clone());
+        store.local = self.local.clone();
+        store.root = self.root.clone();
+        store.images = self.images.clone();
+        let mut board = shotpoet_core::agent::Workspace::default();
+        board.project.key = key;
+        board.project.name = name;
+        board.project.ratio = "16:9".into();
+        board.project.resolution = "1080p".into();
+        store.board = Some(board);
+        store
     }
 
     pub fn fail(&mut self, error: &Error, cx: &mut Context<Self>) {

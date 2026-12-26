@@ -4,7 +4,6 @@
 //! 预览播放时由预览一侧推进 `playhead`；当前方案的时间线、布局与选中的片段用 `current_timeline`、`current_layout`、`editing.selected` 读取
 
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
 use std::time::Instant;
 
 use shotpoet_core::agent::{EditCreate, EditPlan, SaveEditError, TranscriptionQuote};
@@ -15,6 +14,10 @@ use shotpoet_editor::{
 
 use super::*;
 use crate::i18n::{t, t_with, translate_server};
+
+mod canvas;
+mod erase;
+mod speech;
 
 /// 撤销与重做至多保留的步数
 const HISTORY_LIMIT: usize = 100;
@@ -38,8 +41,13 @@ impl History {
     }
 }
 
+type OnSaved = Box<dyn FnOnce(&mut AppStore, Option<Edit>, &mut Context<AppStore>)>;
+
 #[derive(Default)]
 struct Saver {
+    waiters: Vec<OnSaved>,
+    client_key: Option<String>,
+    failures: u32,
     in_flight: bool,
     dirty: bool,
     generation: u64,
@@ -76,6 +84,12 @@ pub struct EditingState {
     pub clipboard: Vec<Copied>,
     pub quote: Option<TranscriptionQuote>,
     pub transcribing: bool,
+    pub cuts_ready: bool,
+    pub cuts_failed: bool,
+    pub roughing: bool,
+    pub erasing: bool,
+    pub erase_quote: Option<shotpoet_core::api::canvas::erase::EraseQuote>,
+    cuts: canvas::Cuts,
     /// 资源库里上传的音频，新的在前
     pub audios: Vec<shotpoet_core::api::library::Upload>,
     pub library_media: Vec<shotpoet_core::api::library::Upload>,
@@ -86,6 +100,12 @@ pub struct EditingState {
     pub uploading: usize,
     /// 上传完成后等着放进时间线的素材
     pending_material: Option<Material>,
+}
+
+impl EditingState {
+    pub(crate) fn save_retrying(&self) -> bool {
+        self.savers.values().any(|s| s.failures != 0)
+    }
 }
 
 impl Default for EditingState {
@@ -106,6 +126,12 @@ impl Default for EditingState {
             clipboard: Vec::new(),
             quote: None,
             transcribing: false,
+            cuts_ready: false,
+            cuts_failed: false,
+            roughing: false,
+            erasing: false,
+            erase_quote: None,
+            cuts: canvas::Cuts::default(),
             audios: Vec::new(),
             library_media: Vec::new(),
             audios_loaded: false,
@@ -179,15 +205,25 @@ impl AppStore {
             .collect()
     }
 
-    pub fn current_edit(&self) -> Option<Edit> {
-        let edits = self.scope_edits();
-        let chosen = self.editing.chosen.get(&self.editing_scope());
+    fn current_edit_ref(&self) -> Option<&Edit> {
+        let scope = self.editing_scope();
+        let edits = &self.board.as_ref()?.edits;
+        let mut matching = edits.iter().filter(|edit| edit.episode == scope);
+        let chosen = self.editing.chosen.get(&scope);
 
-        chosen.and_then(|id| edits.iter().find(|edit| &edit_id(edit) == id)).or(edits.first()).cloned()
+        chosen.and_then(|id| matching.clone().find(|edit| &edit_id(edit) == id)).or_else(|| matching.next())
+    }
+
+    pub fn current_edit(&self) -> Option<Edit> {
+        let mut edit = self.current_edit_ref()?.clone();
+        if edit.key.is_empty() {
+            edit.name = t_with("agent.editing.cutName", &[("number", "1".to_owned())]);
+        }
+        Some(edit)
     }
 
     pub fn current_timeline(&self) -> Timeline {
-        self.current_edit().map(|edit| edit.timeline).unwrap_or_else(empty_timeline)
+        self.current_edit_ref().map(|edit| edit.timeline.clone()).unwrap_or_else(empty_timeline)
     }
 
     pub fn current_layout(&self, timeline: &Timeline) -> Layout {
@@ -199,6 +235,7 @@ impl AppStore {
         let scope = self.editing_scope();
         self.editing.chosen.insert(scope, id.to_owned());
         self.editing_reset_view(cx);
+        self.resume_transcription(cx);
     }
 
     pub fn can_undo(&self) -> bool {
@@ -224,6 +261,9 @@ impl AppStore {
     /// 修改当前方案的时间线：`tag` 相同且相隔不到 1 秒的连续修改并为一步撤销；以 `gesture:` 开头的标记表示一次拖动，整个拖动为一步
     pub fn change(&mut self, timeline: Timeline, tag: Option<String>, cx: &mut Context<Self>) {
         let Some(edit) = self.current_edit() else { return };
+        if !self.timeline_fits(&edit.timeline, &timeline, cx) {
+            return;
+        }
         let id = edit_id(&edit);
         let history = self.editing.histories.entry(id.clone()).or_insert_with(|| History::new(edit.revision));
         let now = Instant::now();
@@ -294,12 +334,21 @@ impl AppStore {
 
     fn schedule_save(&mut self, id: &str, cx: &mut Context<Self>) {
         let saver = self.editing.savers.entry(id.to_owned()).or_default();
+        if saver.in_flight {
+            saver.dirty = true;
+            return;
+        }
+        self.save_after(id, SAVE_DELAY, cx);
+    }
+
+    fn save_after(&mut self, id: &str, delay: Duration, cx: &mut Context<Self>) {
+        let saver = self.editing.savers.entry(id.to_owned()).or_default();
         saver.generation += 1;
         let generation = saver.generation;
         let id = id.to_owned();
 
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(SAVE_DELAY).await;
+            cx.background_executor().timer(delay).await;
             let _ = this.update(cx, |this, cx| {
                 if this.editing.savers.get(&id).is_some_and(|saver| saver.generation == generation) {
                     this.flush(&id, cx);
@@ -323,7 +372,6 @@ impl AppStore {
         let saver = self.editing.savers.entry(id.to_owned()).or_default();
 
         if saver.in_flight {
-            saver.dirty = true;
             return;
         }
 
@@ -333,7 +381,14 @@ impl AppStore {
 
         saver.in_flight = true;
         saver.dirty = false;
+        saver.generation += 1;
 
+        let canvas = self.canvas_board.is_some();
+        let client_key = if edit.key.is_empty() {
+            saver.client_key.get_or_insert_with(shotpoet_core::api::canvas::new_key).clone()
+        } else {
+            String::new()
+        };
         let client = self.client.clone();
         let id = id.to_owned();
         let epoch = self.epoch;
@@ -341,8 +396,9 @@ impl AppStore {
 
         cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move {
+                let client = client.edit_api(canvas);
                 if edit.key.is_empty() {
-                    let input = EditCreate { episode: edit.episode.clone(), name, timeline: Some(timeline), client_key: String::new() };
+                    let input = EditCreate { episode: edit.episode.clone(), name, timeline: Some(timeline), client_key };
                     client.create_edit(&project, &input).await.map_err(SaveEditError::Api)
                 } else {
                     client.save_edit(&edit.key, &timeline, edit.revision).await
@@ -355,26 +411,35 @@ impl AppStore {
                     return;
                 }
 
-                if let Ok(result) = result {
-                    this.finish_save(&id, result, cx);
-                }
+                let result = result.unwrap_or_else(|_| Err(SaveEditError::Api(Error::Server(String::new()))));
+                this.finish_save(&id, result, cx);
             });
         })
         .detach();
     }
 
     fn finish_save(&mut self, id: &str, result: Result<EditPlan, SaveEditError>, cx: &mut Context<Self>) {
-        let dirty = {
-            let saver = self.editing.savers.entry(id.to_owned()).or_default();
-            saver.in_flight = false;
-            saver.dirty
-        };
+        let saver = self.editing.savers.entry(id.to_owned()).or_default();
+        saver.in_flight = false;
+        let dirty = saver.dirty;
+        if result.is_err() {
+            for done in std::mem::take(&mut saver.waiters) {
+                done(self, None, cx);
+            }
+        } else {
+            saver.failures = 0;
+        }
 
         match result {
             Ok(plan) => {
                 let to = edit_id(&plan.edit);
                 let revision = plan.edit.revision;
 
+                if to != id
+                    && let Some(board) = self.board.as_mut()
+                {
+                    board.edits.retain(|edit| edit.key != to);
+                }
                 if let Some(board) = self.board.as_mut()
                     && let Some(edit) = board.edits.iter_mut().find(|edit| edit_id(edit) == id)
                 {
@@ -407,6 +472,10 @@ impl AppStore {
                 } else {
                     self.editing.held.remove(&to);
                     self.rebuild_sources();
+                    let saver = self.editing.savers.entry(to).or_default();
+                    for done in std::mem::take(&mut saver.waiters) {
+                        done(self, Some(plan.edit.clone()), cx);
+                    }
                 }
             }
             Err(SaveEditError::Conflict { edit: latest, .. }) => {
@@ -424,7 +493,11 @@ impl AppStore {
                 self.notify_editing(t("agent.editing.saveConflict"), false, cx);
             }
             Err(SaveEditError::Api(error)) => {
+                if self.retry_canvas_save(id, &error, cx) {
+                    return;
+                }
                 self.editing.held.remove(id);
+                self.editing.savers.remove(id);
                 self.failure(&error, "agent.editing.saveFailed", cx);
                 self.edit_reload_board(cx);
             }
@@ -456,6 +529,10 @@ impl AppStore {
 
     /// 重新读取工作台，本地还没保存的时间线保留
     pub fn edit_reload_board(&mut self, cx: &mut Context<Self>) {
+        if let Some(board) = self.canvas_board.clone() {
+            self.load_canvas_cuts(board, cx);
+            return;
+        }
         let Some(project) = self.project.clone() else { return };
         let client = self.client.clone();
         let epoch = self.epoch;
@@ -503,6 +580,11 @@ impl AppStore {
 
     /// 新建方案：给出时间线时用它（复制），否则用默认内容；还没保存过的默认方案先存下来
     pub fn create_cut(&mut self, name: Option<String>, timeline: Option<Timeline>, cx: &mut Context<Self>) {
+        let canvas = self.canvas_board.is_some();
+        if canvas && self.current_edit_needs_save() {
+            self.ensure_canvas_edit(move |this, _, cx| this.create_cut(name, timeline, cx), cx);
+            return;
+        }
         let Some(project) = self.project.clone() else { return };
         self.flush_all(cx);
 
@@ -517,6 +599,7 @@ impl AppStore {
 
         cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move {
+                let client = client.edit_api(canvas);
                 // 默认方案还没保存过时先新建它，再新建这一套
                 if let Some(default) = default
                     && let Some(timeline) = Some(default.timeline.clone())
@@ -569,9 +652,21 @@ impl AppStore {
             return;
         }
 
+        let canvas = self.canvas_board.is_some();
+        if canvas && self.current_edit_needs_save() {
+            self.ensure_canvas_edit(move |this, _, cx| this.rename_cut(name, cx), cx);
+            return;
+        }
         let id = edit_id(&edit);
         self.flush_all(cx);
 
+        // 改名也会推进版本，随后编辑的时间线等改名返回新版本后再保存
+        if canvas {
+            let saver = self.editing.savers.entry(id.clone()).or_default();
+            saver.in_flight = true;
+            saver.dirty = false;
+            self.editing.held.insert(id.clone(), (edit.timeline.clone(), edit.revision));
+        }
         if let Some(board) = self.board.as_mut()
             && let Some(item) = board.edits.iter_mut().find(|item| edit_id(item) == id)
         {
@@ -587,6 +682,7 @@ impl AppStore {
 
         cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move {
+                let client = client.edit_api(canvas);
                 if edit.key.is_empty() {
                     let input = EditCreate {
                         episode: edit.episode.clone(),
@@ -618,6 +714,10 @@ impl AppStore {
                             item.revision = plan.edit.revision;
                         }
 
+                        if canvas {
+                            this.finish_save(&id, Ok(plan), cx);
+                            return;
+                        }
                         if to != id {
                             this.adopt_id(&id, &to);
                         }
@@ -628,16 +728,31 @@ impl AppStore {
 
                         cx.notify();
                     }
-                    Ok(Err(error)) => {
+                    error => {
                         if let Some(board) = this.board.as_mut()
                             && let Some(item) = board.edits.iter_mut().find(|item| edit_id(item) == id)
                         {
                             item.name = previous;
                         }
-
-                        this.failure(&error, "agent.editing.renameCutFailed", cx);
+                        if canvas {
+                            let saver = this.editing.savers.entry(id.clone()).or_default();
+                            saver.in_flight = false;
+                            if saver.dirty {
+                                this.flush(&id, cx);
+                            } else {
+                                this.editing.held.remove(&id);
+                                for done in std::mem::take(&mut saver.waiters) {
+                                    done(this, None, cx);
+                                }
+                            }
+                        }
+                        if let Ok(Err(error)) = error {
+                            this.failure(&error, "agent.editing.renameCutFailed", cx);
+                        } else {
+                            this.notify_editing(t("agent.editing.renameCutFailed"), false, cx);
+                        }
+                        cx.notify();
                     }
-                    Err(_) => {}
                 }
             });
         })
@@ -651,6 +766,11 @@ impl AppStore {
             return;
         }
 
+        let canvas = self.canvas_board.is_some();
+        if canvas && self.current_edit_needs_save() {
+            self.ensure_canvas_edit(|this, _, cx| this.delete_cut(cx), cx);
+            return;
+        }
         self.flush_all(cx);
 
         let client = self.client.clone();
@@ -658,7 +778,7 @@ impl AppStore {
 
         cx.spawn(async move |this, cx| {
             let key = edit.key.clone();
-            let result = shotpoet_core::spawn(async move { client.delete_edit(&key).await }).await;
+            let result = shotpoet_core::spawn(async move { client.edit_api(canvas).delete_edit(&key).await }).await;
 
             let _ = this.update(cx, |this, cx| {
                 if this.epoch != epoch {
@@ -675,6 +795,7 @@ impl AppStore {
                         this.editing.chosen.remove(&scope);
                         this.editing.histories.remove(&edit.key);
                         this.editing.held.remove(&edit.key);
+                        this.editing.savers.remove(&edit.key);
                         this.editing_reset_view(cx);
                         this.edit_reload_board(cx);
                     }
@@ -886,7 +1007,7 @@ impl AppStore {
             }
         }
 
-        self.change(Timeline { tracks }, None, cx);
+        self.change(Timeline { tracks, ratio: timeline.ratio }, None, cx);
         self.editing.selected = created;
         cx.notify();
     }
@@ -1010,7 +1131,7 @@ impl AppStore {
             })
             .collect();
 
-        self.change(Timeline { tracks }, None, cx);
+        self.change(Timeline { tracks, ratio: timeline.ratio }, None, cx);
     }
 
     /// 读取工作台里片段素材的预览图（缩略图与封面）
@@ -1046,14 +1167,18 @@ impl AppStore {
 
     /// 读取语音识别的报价（进入剪辑台时一次）
     pub fn load_quote(&mut self, cx: &mut Context<Self>) {
+        if self.canvas_board.is_some() && self.editing.erase_quote.is_none() {
+            self.load_erase_quote(cx);
+        }
         if self.editing.quote.is_some() {
             return;
         }
 
         let client = self.client.clone();
 
+        let canvas = self.canvas_board.is_some();
         cx.spawn(async move |this, cx| {
-            let result = shotpoet_core::spawn(async move { client.transcription_quote().await }).await;
+            let result = shotpoet_core::spawn(async move { client.edit_api(canvas).transcription_quote().await }).await;
             let _ = this.update(cx, |this, cx| {
                 if let Ok(Ok(quote)) = result {
                     this.editing.quote = Some(quote);
@@ -1082,6 +1207,10 @@ impl AppStore {
                     let usable: Vec<_> =
                         uploads.into_iter().filter(|upload| upload.output.file.is_some() && upload.output.deleted_at.is_none()).collect();
 
+                    this.add_canvas_uploads(&usable);
+                    if this.canvas_board.is_some() {
+                        this.prefetch_clip_images(cx);
+                    }
                     this.editing.audios = usable.iter().filter(|upload| upload.output.kind == MediaKind::Audio).cloned().collect();
                     this.editing.library_media = usable.into_iter().filter(|upload| upload.output.kind != MediaKind::Audio).collect();
                     cx.notify();
@@ -1131,11 +1260,19 @@ impl AppStore {
                             } else {
                                 Item { upload: Some(id), source_in: Some(0.0), ..Item::default() }
                             },
-                            seconds: 0.0,
+                            seconds: upload.output.duration as f64,
                         };
 
+                        this.add_canvas_uploads(std::slice::from_ref(&upload));
                         if kind == MediaKind::Audio {
                             this.editing.audios.insert(0, upload);
+                        } else {
+                            this.editing.library_media.insert(0, upload);
+                        }
+
+                        if this.canvas_board.is_some() {
+                            this.insert_material(&material, None, cx);
+                            return;
                         }
 
                         // 片段的素材在工作台的上传文件里，读到后才能放进时间线
@@ -1207,264 +1344,4 @@ impl AppStore {
         self.change(shotpoet_editor::with_subtitles(&self.current_timeline(), &cues), None, cx);
         self.notify_editing(t_with("agent.editing.subtitlesCreated", &[("count", count.to_string())]), true, cx);
     }
-
-    // —— 语音识别 ——
-
-    /// 识别整套方案的语音生成字幕：先保存方案，把时间线的声音混成 16 kHz 单声道 WAV 上传，每 2 秒查询一次结果，识别出的分句替换字幕轨，写入并保存后告知服务端
-    pub fn transcribe(&mut self, cx: &mut Context<Self>) {
-        if self.editing.transcribing {
-            return;
-        }
-
-        let Some(edit) = self.current_edit() else { return };
-        let Some(project) = self.project.clone() else { return };
-        let timeline = edit.timeline.clone();
-        let layout = self.current_layout(&timeline);
-        let id = edit_id(&edit);
-        let board = self.board.clone();
-        let client = self.client.clone();
-        let epoch = self.epoch;
-        let total = layout.duration;
-
-        // 每个带声音的片段：素材地址、片段在时间线上的位置与取值
-        let mut clips: Vec<SpeechClip> = Vec::new();
-
-        if let Some(board) = board.as_ref() {
-            for track in timeline.tracks.iter().filter(|track| track.kind != TrackKind::Text && !track.muted.unwrap_or(false)) {
-                for item in track.items.iter().filter(|item| !item.muted.unwrap_or(false)) {
-                    let (Some(place), Some(source), Some(file)) =
-                        (layout.placements.get(&item.key), self.sources.get(&item.key), board.source_file(item))
-                    else {
-                        continue;
-                    };
-
-                    if source.kind == shotpoet_editor::SourceKind::Image {
-                        continue;
-                    }
-
-                    let (url, headers) = client.file_source(&file);
-
-                    clips.push(SpeechClip {
-                        url,
-                        headers,
-                        start: place.start,
-                        length: place.length,
-                        source_in: item.source_in.unwrap_or(0.0),
-                        speed: shotpoet_editor::speed_of(item),
-                        item: item.clone(),
-                    });
-                }
-            }
-        }
-
-        self.editing.transcribing = true;
-        cx.notify();
-
-        let first_edit = edit.clone();
-        let credits_notice = Rc::new(std::cell::Cell::new(0i64));
-        let credits_out = credits_notice.clone();
-
-        cx.spawn(async move |this, cx| {
-            // 方案还没保存过时先新建
-            let saved: Result<EditPlan, shotpoet_core::api::Error> = if first_edit.key.is_empty() {
-                let input = EditCreate {
-                    episode: first_edit.episode.clone(),
-                    name: t_with("agent.editing.cutName", &[("number", "1".to_owned())]),
-                    timeline: Some(timeline.clone()),
-                    client_key: String::new(),
-                };
-                let client = client.clone();
-                let project = project.clone();
-
-                shotpoet_core::spawn(async move { client.create_edit(&project, &input).await })
-                    .await
-                    .unwrap_or(Err(shotpoet_core::api::Error::Unauthorized))
-            } else {
-                Ok(EditPlan { edit: first_edit.clone(), transcription: None })
-            };
-
-            let Ok(plan) = saved else {
-                let _ = this.update(cx, |this, cx| {
-                    this.editing.transcribing = false;
-                    this.notify_editing(t("agent.editing.transcribeFailed"), false, cx);
-                });
-                return;
-            };
-
-            let key = plan.edit.key.clone();
-            let adopted = plan.clone();
-            let _ = this.update(cx, |this, cx| {
-                if this.epoch == epoch && edit_id(&adopted.edit) != id {
-                    this.finish_save(&id, Ok(adopted), cx);
-                }
-            });
-
-            let mixed = shotpoet_player::task::spawn(move || mix_speech(&clips, total)).await;
-            let wav = match mixed {
-                Ok(wav) => wav,
-                Err(_) => {
-                    let _ = this.update(cx, |this, cx| {
-                        this.editing.transcribing = false;
-                        this.notify_editing(t("agent.editing.transcribeFailed"), false, cx);
-                    });
-                    return;
-                }
-            };
-
-            let upload_client = client.clone();
-            let upload_key = key.clone();
-            let started = shotpoet_core::spawn(async move { upload_client.transcribe(&upload_key, wav).await }).await;
-
-            let Ok(Ok(started)) = started else {
-                let _ = this.update(cx, |this, cx| {
-                    this.editing.transcribing = false;
-                    this.notify_editing(t("agent.editing.transcribeFailed"), false, cx);
-                    this.edit_reload_board(cx);
-                });
-                return;
-            };
-
-            let _ = this.update(cx, |this, cx| {
-                this.account.credits = started.balance;
-                cx.notify();
-            });
-
-            // 每 2 秒查询一次，至多 12 分钟
-            let mut result = None;
-
-            for _ in 0..360 {
-                cx.background_executor().timer(Duration::from_secs(2)).await;
-
-                let poll_client = client.clone();
-                let poll_key = started.key.clone();
-
-                if let Ok(Ok(found)) = shotpoet_core::spawn(async move { poll_client.transcription(&poll_key).await }).await
-                    && found.status != "pending"
-                {
-                    result = Some(found);
-                    break;
-                }
-            }
-
-            let applied_client = client.clone();
-            let applied_key = started.key.clone();
-
-            let _ = this.update(cx, |this, cx| {
-                this.editing.transcribing = false;
-
-                if this.epoch != epoch {
-                    return;
-                }
-
-                match result {
-                    Some(found) if found.status == "failed" => {
-                        this.notify_editing(t("agent.editing.transcribeRefunded"), false, cx);
-                        this.edit_reload_board(cx);
-                    }
-                    Some(found) if found.segments.is_empty() => {
-                        this.notify_editing(t("agent.editing.noSpeech"), false, cx);
-                        mark_applied(applied_client, applied_key);
-                    }
-                    Some(found) => {
-                        let cues: Vec<shotpoet_editor::Cue> = found
-                            .segments
-                            .iter()
-                            .map(|segment| shotpoet_editor::Cue {
-                                start: segment.start,
-                                end: segment.end.max(segment.start + 0.3),
-                                text: segment.text.clone(),
-                            })
-                            .collect();
-                        let count = cues.len();
-                        let target = this
-                            .board
-                            .as_ref()
-                            .and_then(|board| board.edits.iter().find(|edit| edit.key == key || edit_id(edit) == id))
-                            .map(edit_id);
-
-                        credits_out.set(found.credits);
-
-                        if let Some(target) = target {
-                            let latest = this
-                                .board
-                                .as_ref()
-                                .and_then(|board| board.edits.iter().find(|edit| edit_id(edit) == target))
-                                .map(|edit| edit.timeline.clone());
-
-                            if let Some(latest) = latest {
-                                let history = this.editing.histories.entry(target.clone()).or_insert_with(|| History::new(None));
-                                history.past.push(latest.clone());
-                                history.future.clear();
-                                history.tag = None;
-                                this.apply_timeline(&target, shotpoet_editor::with_subtitles(&latest, &cues), cx);
-                                this.flush(&target, cx);
-                            }
-                        }
-
-                        mark_applied(applied_client, applied_key);
-                        this.notify_editing(
-                            t_with("agent.editing.transcribed", &[("count", count.to_string()), ("credits", found.credits.to_string())]),
-                            true,
-                            cx,
-                        );
-                    }
-                    None => {
-                        this.notify_editing(t("agent.editing.transcribeFailed"), false, cx);
-                        this.edit_reload_board(cx);
-                    }
-                }
-            });
-        })
-        .detach();
-    }
-}
-
-fn mark_applied(client: Arc<shotpoet_core::api::Client>, key: String) {
-    drop(shotpoet_core::spawn(async move {
-        let _ = client.mark_transcription_applied(&key).await;
-    }));
-}
-
-/// 语音识别用的一个片段
-struct SpeechClip {
-    url: String,
-    headers: Vec<(String, String)>,
-    start: f64,
-    length: f64,
-    source_in: f64,
-    speed: f64,
-    item: Item,
-}
-
-/// 整条时间线的声音：16 kHz 单声道，按片段的位置、速度与音量混合，编码为 16 位 PCM 的 WAV
-fn mix_speech(clips: &[SpeechClip], total: f64) -> shotpoet_player::Result<Vec<u8>> {
-    use shotpoet_player::{AudioReader, Source};
-
-    const RATE: u32 = 16_000;
-
-    let mut mix = vec![0.0f32; (total * f64::from(RATE)).ceil() as usize + RATE as usize];
-
-    for clip in clips {
-        let source = Source::url(clip.url.clone(), clip.headers.clone());
-        let Ok(mut reader) = AudioReader::open(&source, RATE, 1, clip.speed) else { continue };
-
-        reader.seek(clip.source_in)?;
-
-        let offset = (clip.start * f64::from(RATE)) as usize;
-        let want = (clip.length * f64::from(RATE)) as usize;
-        let mut samples = Vec::with_capacity(want);
-
-        reader.read(want, &mut samples)?;
-
-        for (index, sample) in samples.iter().enumerate() {
-            let local = index as f64 / f64::from(RATE);
-            let gain = shotpoet_editor::volume_at(&clip.item, local, clip.length) as f32;
-
-            if let Some(slot) = mix.get_mut(offset + index) {
-                *slot += sample * gain;
-            }
-        }
-    }
-
-    Ok(shotpoet_editor::encode_wav(&mix))
 }

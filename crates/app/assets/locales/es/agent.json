@@ -679,7 +679,16 @@
     "transcribeFailed": "No se pudo transcribir la voz",
     "transcribeRefunded": "No se pudo transcribir la voz. Se reembolsaron tus créditos",
     "transcribeLength": "Los subtítulos por voz admiten montajes de 1 segundo a 30 minutos",
-    "saving": "Guardando en este dispositivo…"
+    "saving": "Guardando en este dispositivo…",
+    "trackLimit": "Un montaje admite {count} pistas como máximo",
+    "clipLimit": "Un montaje admite {count} clips como máximo",
+    "transcribedPartly": "El montaje alcanzó su límite de clips. Se añadieron los primeros {count} de {total} subtítulos, se usaron {credits} créditos",
+    "transcribeLimited": "Parte de tus créditos no se puede usar para el reconocimiento de voz",
+    "sourceFailed": {
+      "sound": "No se pudo leer el audio de {name}",
+      "image": "No se pudo cargar la imagen {name}",
+      "video": "No se pudo leer el video {name}"
+    }
   },
   "export": {
     "title": "Exportar",

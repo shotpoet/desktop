@@ -61,5 +61,54 @@
   },
   "creditsRefunded": {
     "other": "已退還 {amount} 點數"
+  },
+  "refine": {
+    "cutout": "去背",
+    "image": "放大圖片",
+    "video": "影片超解析",
+    "keep": "保留內容",
+    "keepPlaceholder": "例如：撐傘的人",
+    "keepHint": "留空時保留畫面主體",
+    "version": "放大方式",
+    "versions": {
+      "standard": "標準",
+      "professional": "精細",
+      "max": "生成式"
+    },
+    "versionHints": {
+      "standard": "銳化邊緣，減少雜訊與壓縮痕跡",
+      "professional": "還原自然紋理",
+      "max": "重新生成細節，可能與原圖略有差異"
+    },
+    "factor": "倍數",
+    "resolution": "解析度",
+    "fps": "影格率",
+    "sourceFps": "保持原影格率",
+    "smoothFps": "{count} 影格/秒",
+    "confirm": "開始處理",
+    "inpaint": "局部重繪",
+    "erase": "擦除",
+    "outpaint": "擴圖"
+  },
+  "eraseSubtitles": "擦除字幕",
+  "erasePrecise": "精確擦除",
+  "erase": {
+    "replacing": "擦除完成後自動替換片段",
+    "replaced": "片段已換成擦除字幕後的影片",
+    "auto": "自動辨識",
+    "areas": "框選區域",
+    "mode": "擦除範圍",
+    "autoHint": "擦除畫面下半部分的字幕",
+    "areasHint": "在影片上拖曳框選區域，最多 {count} 個，框內的文字會全部擦除",
+    "preciseHint": "在影片上拖曳框選要擦除的文字或圖案，最多 {count} 個區域",
+    "rights": "只能處理你有權修改的影片",
+    "ranges": "只擦除部分時段",
+    "remove": "刪除區域 {number}",
+    "time": "播放位置",
+    "cost": {
+      "one": "{count} 點數",
+      "other": "{count} 點數"
+    },
+    "confirm": "開始擦除"
   }
 }

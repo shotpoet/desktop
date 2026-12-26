@@ -52,9 +52,95 @@ def generation(number, draft):
     return record
 
 
-def launch(db, target, options):
+EDIT_PRICES = {f'edit:{size}:{quality}': base * multiplier
+               for size, base in [('1K', 4), ('2K', 8), ('4K', 16)]
+               for quality, multiplier in [('low', 1), ('medium', 2), ('high', 3)]}
+
+
+def form_values(raw, name):
+    return re.findall(rb'name="' + name + rb'"\r\n\r\n(.*?)\r\n--', raw, re.S)
+
+
+def refine(db, raw):
+    payload = form_values(raw, b'payload')
+    if not payload:
+        return 400, {'message': '缺少重绘参数'}
+    try:
+        spec = json.loads(payload[0])
+    except ValueError:
+        return 400, {'message': '重绘参数无效'}
+    tool = spec.get('tool')
+    models = {'inpaint': 'image-inpainter', 'erase': 'object-eraser', 'outpaint': 'image-expander'}
+    cost = EDIT_PRICES.get(f"edit:{spec.get('resolution')}:{spec.get('quality')}")
+    if tool not in models or not spec.get('source') or not cost or spec.get('maxUnitCredits', 0) < cost:
+        return 400, {'message': '重绘参数无效'}
+    uploads = re.findall(rb'name="uploads"; filename="([^"]+)"', raw)
+    if not uploads or uploads[-1] != b'mask.png' or (tool == 'outpaint' and len(uploads) != 2):
+        return 400, {'message': '缺少蒙版或扩图底图'}
+    if not re.search(rb'filename="mask\.png"[^\x00]*?\r\n\r\n\x89PNG\r\n\x1a\n', raw):
+        return 400, {'message': '蒙版格式无效'}
+    prompt = spec.get('prompt')
+    result = generation(len(db['generated']) + 1, {
+        'kind': 'image', 'model': models[tool], 'refined': tool, 'prompt': [prompt] if prompt else [],
+        'resolution': spec['resolution'], 'quality': spec['quality'], 'ratio': '16:9', 'outputs': 1,
+    })
+    result.update(refs=[spec['source']], credits=cost)
+    result['outputs'][0]['credits'] = cost
+    db['generated'].append(result)
+    return 201, {'generation': result, 'credits': 120 - cost}
+
+
+def film_size(raw):
+    start = raw.find(b'name="file"; filename=')
+    if start < 0:
+        return 0
+    start = raw.find(b'\r\n\r\n', start) + 4
+    end = raw.find(b'\r\n' + raw[:raw.index(b'\r\n')], start)
+    return max(0, end - start)
+
+
+def upload_film(state, key, raw):
+    edit = state.get('board_edits', {}).get('plans', {}).get(key)
+    if not edit:
+        return 404, {}
+    timelines = form_values(raw, b'timeline')
+    try:
+        timeline = json.loads(timelines[0]) if timelines else {}
+    except ValueError:
+        return 400, {'message': '时间线格式无效'}
+    if not isinstance(timeline, dict) or not timeline.get('tracks'):
+        return 400, {'message': '缺少时间线'}
+    db = init(state)
+    parts = db.setdefault('parts', {})
+    ids = [part.decode() for part in form_values(raw, b'part')]
+    size = film_size(raw)
+    if ids:
+        if size or len(ids) != len(set(ids)) or any(part not in parts for part in ids):
+            return 400, {'message': '成片分段无效'}
+        size = sum(parts.pop(part) for part in ids)
+    elif not 0 < size <= 90 * 1024 * 1024:
+        return 400, {'message': '成片大小无效'}
+    films = db.setdefault('films', {})
+    asset = f'film{time.time_ns()}'
+    output = {'id': asset, 'kind': 'video', 'status': 'succeeded', 'width': 640, 'height': 360, 'duration': 4,
+              'file': '/api/files/film-1.mp4', 'video': '/api/files/film-1.mp4', 'image': '/api/files/poster-a.jpg',
+              'credits': 0, 'refundedCredits': 0, 'favorite': False, 'storageBytes': size}
+    title = f"{edit.get('name') or '画布剪辑'} v{len(films) + 1}.mp4"
+    films[asset] = {'title': title, 'kind': 'video', 'output': output, 'createdAt': datetime.now(timezone.utc).isoformat()}
+    return 201, films[asset]
+
+
+def launch(db, nodes, target, options):
     draft = options or target.get('draft') or target['generation']
     result = generation(len(db['generated']) + 1, draft)
+    for link in target.get('inputs') or []:
+        if link.get('role') != 'ref':
+            continue
+        source = find(nodes, link['node']) or {}
+        outputs = source.get('generation', {}).get('outputs') or [source.get('upload', {}).get('output', {})]
+        index = link.get('index', 0)
+        if 0 <= index < len(outputs) and (file := outputs[index].get('file')):
+            result['refs'].append(file)
     db['generated'].append(result)
     versions = target.get('versions') or ([target['generation']['key']] if 'generation' in target else [])
     target.update(kind='generation', generation=result, versions=versions + [result['key']], chosen=0)
@@ -80,6 +166,8 @@ def init(state):
 
 
 def after(method, path, query, body, state, result):
+    if method == 'GET' and path == '/api/uploads' and 'canvas' in state:
+        return 200, result[1] + list(state['canvas'].get('films', {}).values())
     if method == 'GET' and path == '/api/generations' and 'canvas' in state:
         return 200, result[1] + state['canvas']['generated']
     return result
@@ -94,9 +182,18 @@ def add_node(db, data, values):
     if 'generation' in options:
         record = find(db['generated'] + [db['original']], options['generation'])
         options['generation'] = record or db['original']
+        if record and record.get('refined') and record.get('refs'):
+            for source in data['nodes']:
+                results = source.get('generation', {}).get('outputs') or [source.get('upload', {}).get('output', {})]
+                match = next((i for i, item in enumerate(results) if item.get('file') == record['refs'][0]), None)
+                if match is not None:
+                    options['inputs'] = [{'node': source['key'], 'role': 'ref', 'index': match}]
+                    break
     if 'asset' in options:
-        output = dict(db['original']['outputs'][0], id=options.pop('asset'))
-        options['upload'] = {'output': output, 'kind': 'image', 'title': '参考图', 'createdAt': db['original']['createdAt']}
+        asset = options.pop('asset')
+        output = dict(db['original']['outputs'][0], id=asset)
+        options['upload'] = db.get('films', {}).get(asset) or {
+            'output': output, 'kind': 'image', 'title': '参考图', 'createdAt': db['original']['createdAt']}
     item = node(**options)
     data['nodes'].append(item)
     return item
@@ -244,7 +341,7 @@ def board_request(method, part, body, db, data):
         members = []
         for member in body['members']:
             item = find(nodes, member['node'])
-            record = launch(db, item, None)
+            record = launch(db, nodes, item, None)
             members.append(dict(member, generation=record['key'], status='launched'))
         data['run'] = {'key': 'run', 'members': members, 'status': 'done', 'createdAt': now(), 'updatedAt': now()}
         return 201, data['run']
@@ -254,6 +351,19 @@ def board_request(method, part, body, db, data):
 
 
 def handle_http(method, path, query, body, state, headers):
+    if method == 'POST' and path == '/api/uploads/parts':
+        size = film_size(body.get('_raw', b''))
+        if not 0 < size <= 32 * 1024 * 1024:
+            return 400, {'message': '成片分段大小无效'}
+        token = f'part{time.time_ns()}'
+        init(state).setdefault('parts', {})[token] = size
+        return 201, {'part': token}
+    if method == 'POST' and (film := re.fullmatch(r'/api/canvas/edits/([^/]+)/exports', path)):
+        return upload_film(state, film[1], body.get('_raw', b''))
+    if method == 'GET' and path == '/api/refinement':
+        return 200, {'credits': EDIT_PRICES, 'upscalers': [], 'resolutions': [], 'maxImagePixels': 3840 * 2160, 'maxVideoPixels': 0}
+    if method == 'POST' and path == '/api/refinements':
+        return refine(init(state), body.get('_raw', b''))
     sending = re.fullmatch(r'/api/agent/projects/([^/]+)/canvas', path)
     post = path == '/api/generations' and method == 'POST'
     session = re.fullmatch(r'/api/agent/sessions/(cs[0-9]+)(/messages|/stop)?', path)
@@ -384,7 +494,7 @@ def handle_http(method, path, query, body, state, headers):
                 continue
             info['updatedAt'] = now()
             if part == 'launch':
-                result = launch(db, item, body.get('draft'))
+                result = launch(db, data['nodes'], item, body.get('draft'))
                 publish(data, client)
                 return 201, {'generation': result, 'credits': 108}
             if part == 'version':

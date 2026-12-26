@@ -179,7 +179,20 @@
     },
     "replace": "替换",
     "replaceAll": "全部替换",
-    "exported": "已导出 {name} 并加入画布"
+    "exported": "已导出 {name} 并加入画布",
+    "rough": "智能粗剪",
+    "roughNote": "从主轨的片段里挑选、裁切并排序，存为一套新方案，当前方案不变。新方案不带字幕、叠加画面与音频轨。",
+    "roughPrompt": "要求",
+    "roughPlaceholder": "例如：剪成节奏紧凑的预告，用远景开场",
+    "roughLength": "目标时长",
+    "roughSeconds": "{count} 秒",
+    "roughAny": "不限",
+    "roughDialogue": "剪切时避开台词。没有音轨时不扣积分，失败时退还。",
+    "roughStart": "开始粗剪",
+    "roughBusy": "正在粗剪……",
+    "roughName": "{name} 粗剪",
+    "roughDone": "已生成「{name}」",
+    "roughFailed": "无法完成粗剪"
   },
   "stale": {
     "label": "来源已更新",

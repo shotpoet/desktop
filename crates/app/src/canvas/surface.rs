@@ -6,6 +6,10 @@ use crate::stages::storyboard::player::ShotPlayer;
 use shotpoet_player::Source;
 
 pub(super) fn tool(id: impl Into<ElementId>, glyph: &str, label: &str, on: bool, p: Palette) -> Stateful<Div> {
+    named_tool(id, glyph, t(label), on, p)
+}
+
+pub(super) fn named_tool(id: impl Into<ElementId>, glyph: &str, label: String, on: bool, p: Palette) -> Stateful<Div> {
     div()
         .id(id)
         .size(px(34.))
@@ -18,7 +22,7 @@ pub(super) fn tool(id: impl Into<ElementId>, glyph: &str, label: &str, on: bool,
         .when(on, |d| d.bg(p.alpha2))
         .hover(|d| d.bg(p.surface_hover))
         .child(icon(glyph, 18, if on { p.accent } else { p.primary }))
-        .tooltip(ui::tooltip::text(t(label)))
+        .tooltip(ui::tooltip::text(label))
 }
 
 fn cover(glyph: &str, label: &str, p: Palette) -> Div {

@@ -137,6 +137,7 @@ struct State {
 struct Control {
     notify: Notify,
     canvas: Mutex<(String, HashMap<String, usize>)>,
+    canvas_results: Mutex<HashMap<String, String>>,
     rescan: AtomicBool,
     cancel: CancellationToken,
     status: watch::Sender<SaverStatus>,
@@ -163,6 +164,7 @@ impl Saver {
         let control = Arc::new(Control {
             notify: Notify::new(),
             canvas: Mutex::default(),
+            canvas_results: Mutex::default(),
             cancel: CancellationToken::new(),
             rescan: AtomicBool::new(false),
             status: watch::channel(SaverStatus::default()).0,
@@ -182,6 +184,14 @@ impl Saver {
         self.control.notify.notify_one();
     }
 
+    /// 单独提交的画布生成和时间线任务也按所在项目保存
+    pub fn canvas_result(&self, name: &str, generation: &str) {
+        if valid_asset(generation) {
+            self.control.canvas_results.lock().unwrap().insert(generation.to_owned(), name.to_owned());
+            self.now();
+        }
+    }
+
     /// 原生画布已知的生成可直接归类，原件仍按工作区和选库时间从生成记录中获取
     pub fn observe_canvas(&self, name: &str, nodes: &[serde_json::Value]) {
         let mut generations = HashMap::new();
@@ -198,6 +208,7 @@ impl Saver {
                 generations.insert(id.to_owned(), ready);
             }
         }
+        self.control.canvas_results.lock().unwrap().retain(|id, _| !generations.contains_key(id));
         let mut canvas = self.control.canvas.lock().unwrap();
         if canvas.0 != name || canvas.1 != generations {
             *canvas = (name.to_owned(), generations);
@@ -408,6 +419,7 @@ impl<C: Cloud> Engine<C> {
                         let open = self.control.canvas.lock().unwrap();
                         open.1.contains_key(&generation.key).then(|| open.0.clone())
                     };
+                    let known = known.or_else(|| self.control.canvas_results.lock().unwrap().get(&generation.key).cloned());
                     let project = match (&generation.agent, known.as_deref()) {
                         (Some(agent), _) => &agent.name,
                         (None, Some(name)) => name,

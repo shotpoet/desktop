@@ -47,7 +47,7 @@ pub(super) fn defaults(media: &str, models: &[Model]) -> Value {
     result
 }
 
-pub(super) fn normalize(draft: &mut Value, inputs: &Value, models: &[Model]) {
+pub(in crate::canvas) fn normalize(draft: &mut Value, inputs: &Value, models: &[Model]) {
     if draft["audio"].is_object() || draft["videoEdit"].is_object() {
         return;
     }

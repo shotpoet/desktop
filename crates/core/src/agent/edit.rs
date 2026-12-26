@@ -68,7 +68,47 @@ pub struct EditCreate {
     pub client_key: String,
 }
 
+/// 画布与项目共用剪辑方案与字幕协议，列表按画布或项目读取
+pub struct EditApi<'a> {
+    pub(super) client: &'a Client,
+    pub(super) base: &'static str,
+}
+
 impl Client {
+    pub fn edit_api(&self, canvas: bool) -> EditApi<'_> {
+        EditApi { client: self, base: if canvas { "/api/canvas" } else { "/api/agent" } }
+    }
+
+    pub async fn canvas_edits(&self, board: &str) -> Result<Vec<EditPlan>, Error> {
+        let plans: Option<Vec<EditPlan>> = self.get(&format!("/api/canvas/boards/{board}/edits")).await?;
+        Ok(plans.unwrap_or_default().into_iter().map(EditPlan::normalized).collect())
+    }
+
+    pub async fn rough_cut(&self, edit: &str, name: &str, prompt: &str, seconds: u32, dialogue: bool) -> Result<EditPlan, Error> {
+        let path = format!("/api/canvas/edits/{edit}/roughcut");
+        let body = json!({ "name": name, "prompt": prompt, "seconds": seconds, "dialogue": dialogue });
+        let (_, result) = self.canvas_write(&crate::api::canvas::new_key(), reqwest::Method::POST, &path, &body).await?;
+        Ok(serde_json::from_value::<EditPlan>(result)?.normalized())
+    }
+
+    pub async fn create_edit(&self, project: &str, input: &EditCreate) -> Result<EditPlan, Error> {
+        self.edit_api(false).create_edit(project, input).await
+    }
+
+    pub async fn save_edit(&self, edit: &str, timeline: &Timeline, revision: Option<i64>) -> Result<EditPlan, SaveEditError> {
+        self.edit_api(false).save_edit(edit, timeline, revision).await
+    }
+
+    pub async fn rename_edit(&self, edit: &str, name: &str) -> Result<EditPlan, Error> {
+        self.edit_api(false).rename_edit(edit, name).await
+    }
+
+    pub async fn delete_edit(&self, edit: &str) -> Result<(), Error> {
+        self.edit_api(false).delete_edit(edit).await
+    }
+}
+
+impl EditApi<'_> {
     /// 新建剪辑方案
     pub async fn create_edit(&self, project: &str, input: &EditCreate) -> Result<EditPlan, Error> {
         #[derive(Serialize)]
@@ -96,7 +136,9 @@ impl Client {
             client_seq,
         };
 
-        Ok(self.post::<_, EditPlan>(&format!("/api/agent/projects/{project}/edits"), &body).await?.normalized())
+        let collection = if self.base == "/api/canvas" { "boards" } else { "projects" };
+        let path = format!("{}/{collection}/{project}/edits", self.base);
+        Ok(self.client.post::<_, EditPlan>(&path, &body).await?.normalized())
     }
 
     /// 整体保存剪辑方案的时间线，返回保存后的方案；`revision` 为本地方案的版本，与服务端不一致时为 `SaveEditError::Conflict`
@@ -107,7 +149,8 @@ impl Client {
             body["revision"] = json!(revision);
         }
 
-        let reply = self.exec(self.request(reqwest::Method::PUT, &format!("/api/agent/edits/{edit}"))?.json(&body)).await?;
+        let reply =
+            self.client.exec(self.client.request(reqwest::Method::PUT, &format!("{}/edits/{edit}", self.base))?.json(&body)).await?;
 
         if reply.status.as_u16() == 409 {
             #[derive(Deserialize)]
@@ -126,10 +169,10 @@ impl Client {
     }
 
     pub async fn rename_edit(&self, edit: &str, name: &str) -> Result<EditPlan, Error> {
-        Ok(self.patch::<_, EditPlan>(&format!("/api/agent/edits/{edit}"), &json!({ "name": name })).await?.normalized())
+        Ok(self.client.patch::<_, EditPlan>(&format!("{}/edits/{edit}", self.base), &json!({ "name": name })).await?.normalized())
     }
 
     pub async fn delete_edit(&self, edit: &str) -> Result<(), Error> {
-        self.call(reqwest::Method::DELETE, &format!("/api/agent/edits/{edit}")).await
+        self.client.call(reqwest::Method::DELETE, &format!("{}/edits/{edit}", self.base)).await
     }
 }

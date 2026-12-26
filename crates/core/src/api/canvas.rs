@@ -8,6 +8,8 @@ use sha2::{Digest, Sha256};
 use super::{Client, Error};
 use crate::agent::nullable;
 
+pub mod erase;
+
 pub const LAYOUT_VERSION: u8 = 2;
 
 pub fn new_key() -> String {
@@ -122,5 +124,43 @@ impl Client {
             return Ok((code, event["body"].take()));
         }
         Ok((code, reply.json()?))
+    }
+
+    /// 局部重绘、擦除与扩图。底图可选，蒙版放在附件的最后一项
+    pub async fn canvas_refine(&self, body: &Value, files: &[super::library::UploadFile]) -> Result<Value, Error> {
+        let mut form = multipart::Form::new().text("payload", body.to_string());
+        for file in files {
+            form = form.part("uploads", file.part(None).await?);
+        }
+        self.post_form("/api/refinements", form).await
+    }
+
+    /// 画布成片不超过 90 MiB 时直接随时间线上传，更大的成片每 32 MiB 一段，按原顺序提交分段标识
+    pub async fn upload_canvas_export(
+        &self,
+        edit: &str,
+        video: Vec<u8>,
+        timeline: &shotpoet_editor::Timeline,
+    ) -> Result<super::library::Upload, Error> {
+        const WHOLE_LIMIT: usize = 90 * 1024 * 1024;
+        const PART_SIZE: usize = 32 * 1024 * 1024;
+        #[derive(Deserialize)]
+        struct UploadedPart {
+            part: String,
+        }
+
+        let mut form = multipart::Form::new().text("timeline", serde_json::to_string(timeline)?);
+        if video.len() <= WHOLE_LIMIT {
+            form = form.part("file", multipart::Part::bytes(video).file_name("export.mp4").mime_str("video/mp4")?);
+        } else {
+            let mut remaining = bytes::Bytes::from(video);
+            while !remaining.is_empty() {
+                let len = remaining.len().min(PART_SIZE);
+                let part = multipart::Part::stream_with_length(remaining.split_to(len), len as u64).file_name("part");
+                let reply: UploadedPart = self.post_form("/api/uploads/parts", multipart::Form::new().part("file", part)).await?;
+                form = form.text("part", reply.part);
+            }
+        }
+        self.post_form(&format!("/api/canvas/edits/{edit}/exports"), form).await
     }
 }

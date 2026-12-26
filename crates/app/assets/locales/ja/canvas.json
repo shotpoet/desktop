@@ -179,7 +179,20 @@
     },
     "replace": "置き換え",
     "replaceAll": "すべて置き換え",
-    "exported": "{name} を書き出し、キャンバスに追加しました"
+    "exported": "{name} を書き出し、キャンバスに追加しました",
+    "rough": "自動ラフカット",
+    "roughNote": "メイントラックのクリップを選び、トリミングして並べ、新しい編集案として保存します。現在の編集案は変わりません。字幕、オーバーレイ、音声トラックは新しい編集案に含まれません。",
+    "roughPrompt": "要望",
+    "roughPlaceholder": "例：引きの画から始まる、テンポの速い予告編",
+    "roughLength": "目標の長さ",
+    "roughSeconds": "{count} 秒",
+    "roughAny": "指定なし",
+    "roughDialogue": "セリフの途中では切りません。音声がないクリップにはクレジットはかからず、失敗した場合は返還されます。",
+    "roughStart": "ラフカットを開始",
+    "roughBusy": "ラフカット中…",
+    "roughName": "{name} ラフカット",
+    "roughDone": "「{name}」を作成しました",
+    "roughFailed": "ラフカットを作成できませんでした"
   },
   "stale": {
     "label": "ソース更新済み",

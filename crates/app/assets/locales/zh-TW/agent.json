@@ -665,7 +665,16 @@
     "transcribeFailed": "無法辨識語音",
     "transcribeRefunded": "無法辨識語音，積分已退還",
     "transcribeLength": "語音辨識支援 1 秒到 30 分鐘的方案",
-    "saving": "正在寫入本機……"
+    "saving": "正在寫入本機……",
+    "trackLimit": "一套方案最多 {count} 條軌道",
+    "clipLimit": "一套方案最多 {count} 個片段",
+    "transcribedPartly": "片段數已達上限，只生成前 {count} 條字幕（共 {total} 條），扣 {credits} 積分",
+    "transcribeLimited": "部分積分不能用於語音辨識",
+    "sourceFailed": {
+      "sound": "無法讀取 {name} 的聲音",
+      "image": "無法讀取圖片 {name}",
+      "video": "無法讀取影片 {name}"
+    }
   },
   "export": {
     "title": "匯出",

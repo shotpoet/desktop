@@ -93,6 +93,7 @@ impl Canvas {
         match signal {
             Signal::Connected | Signal::Sync => {
                 self.room.online = Some(true);
+                self.refresh_cuts(cx);
                 self.refresh(cx);
                 self.reload_comments(cx);
                 self.announce(true);
@@ -102,7 +103,10 @@ impl Canvas {
                 self.room.peers.clear();
                 self.refresh(cx);
             }
-            Signal::Change => return self.refresh(cx),
+            Signal::Change => {
+                self.refresh_cuts(cx);
+                return self.refresh(cx);
+            }
             Signal::Comments => return self.reload_comments(cx),
             Signal::Join { client, presence } | Signal::Presence { client, presence } => {
                 if client == self.client_key {

@@ -115,6 +115,13 @@ impl Geo {
         }
     }
 
+    fn image_zoom(&mut self, item: &Item, kind: SourceKind, length: f64) {
+        let (from, to) = item.zoom_range();
+        if kind == SourceKind::Image && (from != 1.0 || to != 1.0) {
+            self.scale = self.scale.mul(&Ex::Dyn(format!("({}+({})*@/{})", num(from), num(to - from), num(length.max(1e-6)))));
+        }
+    }
+
     /// 画面不动、不缩放、不透明
     fn is_identity(&self) -> bool {
         self.x == Ex::Const(0.0)
@@ -481,9 +488,7 @@ impl Builder<'_> {
         let fit = if item.fit.as_deref() == Some("cover") { Fit::Cover } else { Fit::Contain };
         let mut geo = Geo::of(item);
 
-        if let (Some(zoom), SourceKind::Image) = (item.zoom.filter(|zoom| *zoom != 1.0), source.info.kind) {
-            geo.scale = geo.scale.mul(&Ex::Dyn(format!("(1+({})*@/{})", num(zoom - 1.0), num(length.max(1e-6)))));
-        }
+        geo.image_zoom(item, source.info.kind, length);
 
         let crop = item.crop.filter(|crop| crop.left != 0.0 || crop.top != 0.0 || crop.right != 0.0 || crop.bottom != 0.0);
 
@@ -662,9 +667,7 @@ impl Builder<'_> {
                 cur = self.color(cur, color);
             }
 
-            if let (Some(zoom), SourceKind::Image) = (item.zoom.filter(|zoom| *zoom != 1.0), source.info.kind) {
-                geo.scale = geo.scale.mul(&Ex::Dyn(format!("(1+({})*@/{})", num(zoom - 1.0), num(length.max(1e-6)))));
-            }
+            geo.image_zoom(item, source.info.kind, length);
 
             (cur, if item.fit.as_deref() == Some("cover") { Fit::Cover } else { Fit::Contain })
         };
@@ -1051,6 +1054,7 @@ mod tests {
         main.intro = Some(Transition { kind: TransitionKind::Black, duration: 0.5 });
 
         let timeline = Timeline {
+            ratio: None,
             tracks: vec![track("t1", TrackKind::Text, false, vec![text]), track("v2", TrackKind::Video, false, vec![pip]), main],
         };
         let sources =

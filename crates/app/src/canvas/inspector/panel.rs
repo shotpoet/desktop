@@ -374,6 +374,7 @@ impl Canvas {
             .text_color(p.primary)
             .occlude()
             .child(header)
+            .children(self.photo_tools(&node, p, cx))
             .child(body)
             .when(generation && !self.read_only && !locked, |b| b.child(self.generation_footer(&node, edit, cx)))
             .children(popup)

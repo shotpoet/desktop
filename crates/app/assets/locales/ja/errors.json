@@ -97,7 +97,18 @@
     "finalizeUnavailable": "現在は仕上げを実行できません。しばらくしてからお試しください",
     "transparentUnavailable": "このモデルでは透明背景を使えません",
     "localReference": "参照ファイルはデスクトップアプリに保存されています。アプリを開いている間、このモデルの自分のチャネルでのみ使えます",
-    "localReferenceMissing": "このデバイスに参照ファイル {asset} が見つかりません。デスクトップアプリでファイルを指定してからもう一度お試しください"
+    "localReferenceMissing": "このデバイスに参照ファイル {asset} が見つかりません。デスクトップアプリでファイルを指定してからもう一度お試しください",
+    "breakdownTooLong": "{count} 分以内の動画を選択してください",
+    "eraseUnavailable": "現在、字幕の消去は利用できません",
+    "eraseAreas": "動画内で最大 {count} か所を選択してください",
+    "eraseTooLong": "字幕の消去は {count} 分までの動画に対応しています",
+    "eraseTooLarge": "字幕の消去は 2K までの動画に対応しています",
+    "eraseFailed": "この動画の字幕は消去できませんでした",
+    "preciseUnavailable": "現在、この動画では範囲指定消去を利用できません",
+    "preciseRanges": "動画の範囲内で重ならない区間を最大 {count} 個選択してください",
+    "preciseTooLong": "範囲指定消去は {count} 分までの動画に対応しています",
+    "preciseTooLarge": "範囲指定消去は 4K までの動画に対応しています",
+    "preciseFailed": "この動画の選択した範囲を消去できませんでした"
   },
   "enhance": {
     "chooseModel": "モデルを選択してください",
@@ -216,7 +227,13 @@
     "positionPair": "x と y は同時に指定してください",
     "inputRole": "対応していない入力の役割です",
     "layoutMode": "対応していないレイアウトモードです",
-    "nodeType": "対応していないノードタイプです"
+    "nodeType": "対応していないノードタイプです",
+    "roughCutEmpty": "先にメイントラックにクリップを追加してください",
+    "roughCutClips": "ラフカットに使えるクリップは {count} 個までです",
+    "roughCutLong": "ラフカットに使える動画は合計 {count} 分までです",
+    "roughCutFailed": "ラフカットを作成できませんでした。しばらくしてからもう一度お試しください",
+    "roughCutLength": "長さは {min}～{max} 秒の範囲で選択してください",
+    "cutsMax": "編集案は {count} 件まで保存できます"
   },
   "agentPlan": {
     "stopped": "あなたが停止しました",
@@ -300,7 +317,10 @@
     "resultsNotWaiting": "この結果カードはもう確認待ちではありません",
     "rewindRunning": "戻る前にエージェントを停止してください",
     "rewindUnavailable": "このメッセージには戻れません",
-    "rewindGenerating": "生成が終わってから戻ってください"
+    "rewindGenerating": "生成が終わってから戻ってください",
+    "transcriptionUnfinished": "文字起こしはまだ終わっていません",
+    "timelineTooLarge": "タイムラインが大きすぎます",
+    "cutTranscribing": "この編集案は文字起こし中です"
   },
   "oauth": {
     "unknownClient": "このアプリは登録されていないか、クライアント情報を読み取れません",

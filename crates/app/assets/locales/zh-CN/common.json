@@ -61,5 +61,54 @@
   },
   "creditsRefunded": {
     "other": "已退还 {amount} 积分"
+  },
+  "refine": {
+    "cutout": "抠图",
+    "image": "放大图片",
+    "video": "视频超分",
+    "keep": "保留内容",
+    "keepPlaceholder": "例如：撑伞的人",
+    "keepHint": "留空时保留画面主体",
+    "version": "放大方式",
+    "versions": {
+      "standard": "标准",
+      "professional": "精细",
+      "max": "生成式"
+    },
+    "versionHints": {
+      "standard": "锐化边缘，减少噪点与压缩痕迹",
+      "professional": "还原自然纹理",
+      "max": "重新生成细节，可能与原图略有差异"
+    },
+    "factor": "倍数",
+    "resolution": "分辨率",
+    "fps": "帧率",
+    "sourceFps": "保持原帧率",
+    "smoothFps": "{count} 帧/秒",
+    "confirm": "开始处理",
+    "inpaint": "局部重绘",
+    "erase": "擦除",
+    "outpaint": "扩图"
+  },
+  "eraseSubtitles": "擦除字幕",
+  "erasePrecise": "精确擦除",
+  "erase": {
+    "replacing": "擦除完成后自动替换片段",
+    "replaced": "片段已换成擦除字幕后的视频",
+    "auto": "自动识别",
+    "areas": "框选区域",
+    "mode": "擦除范围",
+    "autoHint": "擦除画面下半部分的字幕",
+    "areasHint": "在视频上拖动框选区域，最多 {count} 个，框内的文字会全部擦除",
+    "preciseHint": "在视频上拖动框选要擦除的文字或图案，最多 {count} 个区域",
+    "rights": "只能处理你有权修改的视频",
+    "ranges": "只擦除部分时段",
+    "remove": "删除区域 {number}",
+    "time": "播放位置",
+    "cost": {
+      "one": "{count} 积分",
+      "other": "{count} 积分"
+    },
+    "confirm": "开始擦除"
   }
 }

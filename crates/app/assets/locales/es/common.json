@@ -63,5 +63,54 @@
   "creditsRefunded": {
     "one": "{amount} crédito reembolsado",
     "other": "{amount} créditos reembolsados"
+  },
+  "refine": {
+    "cutout": "Quitar fondo",
+    "image": "Ampliar imagen",
+    "video": "Mejorar resolución del video",
+    "keep": "Qué conservar",
+    "keepPlaceholder": "Por ejemplo: la persona con el paraguas",
+    "keepHint": "Déjalo vacío para conservar el sujeto principal",
+    "version": "Modo",
+    "versions": {
+      "standard": "Estándar",
+      "professional": "Fino",
+      "max": "Generativo"
+    },
+    "versionHints": {
+      "standard": "Define los bordes y reduce el ruido y los artefactos de compresión",
+      "professional": "Recupera la textura natural",
+      "max": "Vuelve a dibujar los detalles, que pueden variar un poco respecto al original"
+    },
+    "factor": "Escala",
+    "resolution": "Resolución",
+    "fps": "Fotogramas por segundo",
+    "sourceFps": "Mantener original",
+    "smoothFps": "{count} fps",
+    "confirm": "Iniciar",
+    "inpaint": "Redibujar zona",
+    "erase": "Borrar",
+    "outpaint": "Ampliar imagen"
+  },
+  "eraseSubtitles": "Borrar subtítulos",
+  "erasePrecise": "Borrado preciso",
+  "erase": {
+    "replacing": "El clip se reemplazará cuando termine el borrado",
+    "replaced": "El clip se reemplazó por el video sin subtítulos",
+    "auto": "Automático",
+    "areas": "Seleccionar zonas",
+    "mode": "Zona a borrar",
+    "autoHint": "Borra los subtítulos de la mitad inferior de la imagen",
+    "areasHint": "Arrastra sobre el video para seleccionar hasta {count} zonas. Se borra todo el texto que contengan",
+    "preciseHint": "Arrastra sobre el video para seleccionar el texto o los gráficos que quieras borrar, hasta {count} zonas",
+    "rights": "Edita solo videos que tengas derecho a modificar",
+    "ranges": "Borrar solo algunas partes",
+    "remove": "Quitar zona {number}",
+    "time": "Posición de reproducción",
+    "cost": {
+      "one": "{count} crédito",
+      "other": "{count} créditos"
+    },
+    "confirm": "Borrar"
   }
 }

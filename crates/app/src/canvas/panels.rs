@@ -208,6 +208,13 @@ impl Canvas {
                 body = body.child(item("copy", "canvas.menu.paste").on_click(cx.listener(|this, _, _, cx| this.paste(cx))));
             }
             Panel::Selection => {
+                let count = self.clips().len();
+                if count > 0 {
+                    body = body.child(
+                        row("send-to-cut", "agent-editing", t_with("canvas.menu.toTimeline", &[("count", count.to_string())]), p)
+                            .on_click(cx.listener(|this, _, window, cx| this.toggle_cut(true, window, cx))),
+                    );
+                }
                 body = body
                     .child(
                         item("plus", "canvas.menu.continue")

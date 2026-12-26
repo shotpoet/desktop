@@ -665,7 +665,16 @@
     "transcribeFailed": "文字起こしできませんでした",
     "transcribeRefunded": "文字起こしできませんでした。クレジットは返還されました",
     "transcribeLength": "音声の字幕化は 1 秒から 30 分までの編集に対応しています",
-    "saving": "このデバイスに保存しています…"
+    "saving": "このデバイスに保存しています…",
+    "trackLimit": "1 つの編集案に置けるトラックは {count} 本までです",
+    "clipLimit": "1 つの編集案に置けるクリップは {count} 件までです",
+    "transcribedPartly": "クリップ数が上限に達しました。字幕 {total} 件のうち最初の {count} 件を作成しました（{credits} クレジット）",
+    "transcribeLimited": "一部のクレジットは音声の文字起こしに使えません",
+    "sourceFailed": {
+      "sound": "{name} の音声を読み込めませんでした",
+      "image": "画像 {name} を読み込めませんでした",
+      "video": "動画 {name} を読み込めませんでした"
+    }
   },
   "export": {
     "title": "書き出し",

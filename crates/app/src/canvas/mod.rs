@@ -1,4 +1,8 @@
 //! 独立画布的原生编辑器。每次打开创建一个视图、一个协作房间和一条有序写入队列
+mod angle;
+mod cut;
+mod photo;
+mod repaint;
 
 use crate::i18n::{t, t_with, translate_server};
 use crate::store::{AppStore, OpenLibrary, SessionExpired};
@@ -103,6 +107,10 @@ pub struct Canvas {
     chat_open: bool,
     assistant: assistant::Assistant,
     viewer: Option<AnyView>,
+    reshoot_pending: Vec<String>,
+    studio: photo::Studio,
+    watch: Option<Task<()>>,
+    cut: cut::Cut,
     inspector: inspector::Inspector,
     room: live::Room,
 }
@@ -111,7 +119,11 @@ impl Canvas {
     pub fn new(store: Entity<AppStore>, slug: String, selected: Vec<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        cx.observe(&store, |this, _, cx| {
+            this.sync_cut_library(cx);
+            cx.notify();
+        })
+        .detach();
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder(t("canvas.find.placeholder")));
         cx.subscribe_in(&filter, window, |this, _, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. })
@@ -170,16 +182,28 @@ impl Canvas {
             chat_open: false,
             assistant: Default::default(),
             viewer: None,
+            reshoot_pending: vec![],
+            studio: Default::default(),
+            watch: None,
+            cut: Default::default(),
             inspector: Default::default(),
             room: Default::default(),
         };
+        this.fetch_refinement(cx);
         this.load(true, cx);
         this
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
+        if self.studio.active() {
+            self.close_photo(false, cx);
+            return;
+        }
         self.flush_inspector(cx);
         self.save_viewport(cx);
+        if self.wait_for_cut(cx) {
+            return;
+        }
         if self.busy || self.fetching {
             self.closing = true;
         } else if self.unsaved_edits() {
@@ -341,6 +365,12 @@ impl Canvas {
                         .disabled(self.read_only)
                         .on_click(cx.listener(|this, _, window, cx| this.open_panel(Panel::Mode, window, cx))),
                 )
+                .when(!self.read_only, |d| {
+                    d.child(
+                        tool("board-cut", "agent-editing", "canvas.cut.title", self.cut.open(), p)
+                            .on_click(cx.listener(|this, _, window, cx| this.toggle_cut(false, window, cx))),
+                    )
+                })
                 .child(self.run_control(cx))
                 .child(div().h(px(20.)).w(px(1.)).mx(px(4.)).bg(p.border))
                 .child(
@@ -430,7 +460,20 @@ impl Canvas {
             .shadow(p.tile())
             .occlude();
         if !self.selected.is_empty() && !self.read_only {
+            let count = self.clips().len();
             hud = hud
+                .when(count > 0, |d| {
+                    d.child(
+                        surface::named_tool(
+                            "board-to-cut",
+                            "agent-editing",
+                            t_with("canvas.menu.toTimeline", &[("count", count.to_string())]),
+                            false,
+                            p,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| this.toggle_cut(true, window, cx))),
+                    )
+                })
                 .child(
                     tool("board-continue", "plus", "canvas.menu.continue", false, p)
                         .on_click(cx.listener(|this, _, _, cx| this.add_menu(this.selected.clone(), None, cx))),
@@ -541,7 +584,7 @@ impl Render for Canvas {
                 .when(self.failed, |d| {
                     d.child(button::outline("board-retry", t("common.retry")).on_click(cx.listener(|this, _, _, cx| this.load(true, cx))))
                 });
-        } else {
+        } else if !self.studio.active() && !self.cut.full() {
             area = area.child(self.surface(p, cx)).child(self.toolbar(p, cx)).child(self.controls(p, cx));
             if self.minimap {
                 area = area.child(self.map_view(p, cx));
@@ -583,11 +626,12 @@ impl Render for Canvas {
             }
         }
         let mut content = div().h_flex().flex_1().min_h_0();
-        if self.chat_open && !self.read_only {
+        if self.chat_open && !self.read_only && !self.studio.active() && !self.cut.full() {
             content = content.child(self.assistant_panel(window, cx));
         }
         let canvas = div()
             .id("native-canvas")
+            .relative()
             .size_full()
             .flex_1()
             .min_w_0()
@@ -598,7 +642,12 @@ impl Render for Canvas {
 
         #[cfg(target_os = "macos")]
         let canvas = canvas.when(
-            self.focus.is_focused(window) && !self.inspector_focused(window, cx) && self.viewer.is_none() && self.drag.is_none(),
+            self.focus.is_focused(window)
+                && !self.inspector_focused(window, cx)
+                && self.viewer.is_none()
+                && !self.studio.active()
+                && !self.cut.full()
+                && self.drag.is_none(),
             |canvas| {
                 use gpui_kit::base::input;
 
@@ -622,6 +671,13 @@ impl Render for Canvas {
 
         canvas
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.cut.full() {
+                    return;
+                }
+                if this.studio.active() {
+                    this.photo_key(event, window, cx);
+                    return;
+                }
                 if event.keystroke.key == "escape" {
                     if this.viewer.take().is_some() {
                         cx.notify();
@@ -643,7 +699,8 @@ impl Render for Canvas {
                     cx.notify();
                 }
             }))
-            .child(self.topbar(window, cx))
-            .child(content.child(area))
+            .when(!self.cut.full() && !self.studio.active(), |d| d.child(self.topbar(window, cx)).child(content.child(area)))
+            .when(!self.studio.active(), |d| d.children(self.cut_view(window, cx)).children(self.resize_cut(cx)))
+            .children(self.photo_view(window, cx))
     }
 }

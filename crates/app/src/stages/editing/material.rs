@@ -58,6 +58,9 @@ impl EditingStage {
     pub(super) fn scope_ratio(&self, cx: &App) -> f32 {
         let store = self.store.read(cx);
         let Some(board) = store.board.as_ref() else { return 16.0 / 9.0 };
+        if store.canvas_board.is_some() {
+            return store.cut_format(board, "", &store.current_timeline()).ratio as f32;
+        }
         let scope = store.editing_scope();
         let label = board
             .episodes
@@ -75,6 +78,9 @@ impl EditingStage {
         let store = self.store.read(cx);
         let Some(board) = store.board.as_ref() else { return Vec::new() };
         let scope = store.editing_scope();
+        if store.canvas_board.is_some() {
+            return self.canvas_materials(false, cx);
+        }
         let mut episodes: Vec<_> = board.episodes.iter().filter(|episode| scope.is_empty() || episode.key == scope).collect();
 
         episodes.sort_by_key(|episode| episode.number);
@@ -116,23 +122,20 @@ impl EditingStage {
     }
 
     fn audio_materials(&self, cx: &App) -> Vec<MaterialView> {
-        self.store
-            .read(cx)
-            .editing
-            .audios
-            .iter()
-            .map(|upload| MaterialView {
-                key: upload.output.id.clone(),
-                label: if upload.title.is_empty() { upload.output.id.clone() } else { upload.title.clone() },
-                badge: None,
-                version: None,
-                kind: MaterialKind::Audio,
-                poster: None,
-                file: upload.output.file.clone(),
-                seconds: upload.output.duration as f64,
-                item: Item { upload: Some(upload.output.id.clone()), source_in: Some(0.0), ..Item::default() },
-            })
-            .collect()
+        let mut clips = self.canvas_materials(true, cx);
+        let ids: std::collections::HashSet<_> = clips.iter().filter_map(|m| m.item.upload.clone()).collect();
+        clips.extend(self.store.read(cx).editing.audios.iter().filter(|u| !ids.contains(&u.output.id)).map(|upload| MaterialView {
+            key: upload.output.id.clone(),
+            label: if upload.title.is_empty() { upload.output.id.clone() } else { upload.title.clone() },
+            badge: None,
+            version: None,
+            kind: MaterialKind::Audio,
+            poster: None,
+            file: upload.output.file.clone(),
+            seconds: upload.output.duration as f64,
+            item: Item { upload: Some(upload.output.id.clone()), source_in: Some(0.0), ..Item::default() },
+        }));
+        clips
     }
 
     // —— 拖动 ——
@@ -384,10 +387,11 @@ impl EditingStage {
     }
 
     fn material_card(&mut self, material: MaterialView, height: f32, held: Option<&str>, p: Palette, cx: &mut Context<Self>) -> AnyElement {
-        let silent = match material.file.as_deref() {
-            Some(file) => self.media_info(file, cx).is_some_and(|info| !info.has_audio),
-            None => false,
-        };
+        let silent = material.kind == MaterialKind::Video
+            && match material.file.as_deref() {
+                Some(file) => self.media_info(file, cx).is_some_and(|info| !info.has_audio),
+                None => false,
+            };
         let image = material.poster.as_deref().and_then(|path| self.store.read(cx).images.get(path));
         let key = material.key.clone();
         let hold = held == Some(material.key.as_str());

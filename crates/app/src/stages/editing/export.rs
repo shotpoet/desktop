@@ -9,7 +9,7 @@ use shotpoet_exporter::Toolchain;
 use super::preview::duration_label;
 use crate::i18n::{t, t_with};
 use crate::stages::thumb;
-use crate::store::{AppStore, ExportPhase, ExportRequest, MissingShot, default_resolution, edit_format, export_check};
+use crate::store::{AppStore, ExportPhase, ExportRequest, MissingShot, default_resolution, export_check};
 use crate::theme::{Palette, ThemeExt, Typography};
 
 pub const RESOLUTIONS: [&str; 4] = ["720p", "1080p", "2K", "4K"];
@@ -158,7 +158,13 @@ impl ExportDialog {
             let board = source.board.clone().unwrap_or_default();
             let (missing, invalid) = export_check(&board, episode, &timeline);
 
-            (board.project.name.clone(), edit_format(&board, episode), missing, invalid, source.timeline_seconds(&timeline))
+            (
+                board.project.name.clone(),
+                source.cut_format(&board, episode, &timeline),
+                missing,
+                invalid,
+                source.timeline_seconds(&timeline),
+            )
         };
 
         cx.observe(&store, |this, store, cx| {

@@ -61,5 +61,54 @@
   },
   "creditsRefunded": {
     "other": "{amount} クレジットを返還しました"
+  },
+  "refine": {
+    "cutout": "背景を削除",
+    "image": "画像を拡大",
+    "video": "動画を高解像度化",
+    "keep": "残す対象",
+    "keepPlaceholder": "例：傘を差している人",
+    "keepHint": "空欄の場合は主な被写体を残します",
+    "version": "拡大方法",
+    "versions": {
+      "standard": "標準",
+      "professional": "精細",
+      "max": "生成"
+    },
+    "versionHints": {
+      "standard": "輪郭をくっきりさせ、ノイズや圧縮の乱れを抑えます",
+      "professional": "自然な質感を復元します",
+      "max": "細部を描き直すため、元の画像と少し異なる場合があります"
+    },
+    "factor": "倍率",
+    "resolution": "解像度",
+    "fps": "フレームレート",
+    "sourceFps": "元のまま",
+    "smoothFps": "{count} fps",
+    "confirm": "開始",
+    "inpaint": "部分描き直し",
+    "erase": "消去",
+    "outpaint": "画像を拡張"
+  },
+  "eraseSubtitles": "字幕を消去",
+  "erasePrecise": "範囲指定消去",
+  "erase": {
+    "replacing": "消去が完了するとクリップが置き換わります",
+    "replaced": "クリップを字幕消去後の動画に置き換えました",
+    "auto": "自動認識",
+    "areas": "範囲を選択",
+    "mode": "消去範囲",
+    "autoHint": "画面下半分の字幕を消去します",
+    "areasHint": "動画上をドラッグして最大 {count} か所を選択します。範囲内の文字はすべて消去されます",
+    "preciseHint": "動画上をドラッグして、消去する文字や図柄を最大 {count} か所選択します",
+    "rights": "編集する権利のある動画だけを使用してください",
+    "ranges": "一部の区間だけ消去",
+    "remove": "範囲 {number} を削除",
+    "time": "再生位置",
+    "cost": {
+      "one": "{count} クレジット",
+      "other": "{count} クレジット"
+    },
+    "confirm": "消去する"
   }
 }

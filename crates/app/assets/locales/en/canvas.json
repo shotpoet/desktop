@@ -184,7 +184,20 @@
     },
     "replace": "Replace",
     "replaceAll": "Replace all",
-    "exported": "Exported {name} and added it to the canvas"
+    "exported": "Exported {name} and added it to the canvas",
+    "rough": "Rough cut",
+    "roughNote": "Picks, trims and orders clips from the main track, then saves them as a new cut. The current cut stays as it is. Subtitles, overlays and audio tracks are left out of the new cut.",
+    "roughPrompt": "Request",
+    "roughPlaceholder": "For example: a fast-paced teaser that opens on a wide shot",
+    "roughLength": "Target length",
+    "roughSeconds": "{count} s",
+    "roughAny": "Any",
+    "roughDialogue": "Cuts avoid spoken lines. Clips without sound cost nothing, and credits are refunded if it fails.",
+    "roughStart": "Start rough cut",
+    "roughBusy": "Cutting…",
+    "roughName": "{name} rough cut",
+    "roughDone": "Created “{name}”",
+    "roughFailed": "Couldn’t make the rough cut"
   },
   "stale": {
     "label": "Source updated",

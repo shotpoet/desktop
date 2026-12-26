@@ -22,6 +22,9 @@ Select **Canvas** in the sidebar to open or create a project. You can link a Can
 
 - Double-click an empty area to add a node. Click a node to edit its content and generation settings. Drag from its right port to a draft node to connect them, or to an empty area to create a downstream node. Double-click generated media to preview it.
 - Drag across an empty area to select multiple nodes. Hold Space and drag to pan, or pinch on a trackpad to zoom. In **Free layout**, drag nodes to position them. **Auto layout** arranges nodes by source. Press `M` to toggle the minimap.
+- Select an image to repaint or erase a region. Use the brush, eraser, rectangle or lasso to edit the mask. You can invert the selection or undo strokes. To extend the image, drag the edges of the outpainting frame. Results appear as new nodes.
+- Use **Camera angle** or **Lighting** to adjust the camera or light. Review the downstream drafts and the total credit cost before starting the batch.
+- Select image, video or audio nodes and send them to the timeline. Drag the top edge to resize the dock, or expand it for multitrack editing. Choose an aspect ratio, switch cuts, create a rough cut, transcribe dialogue, remove subtitles or replace clips whose source has changed. The app renders the MP4 locally, uploads it to the workspace and adds it to the canvas. It saves a copy to the selected disk library or Downloads.
 - Click the Agent icon in the upper-right corner to chat about the current canvas. Teammates on the same canvas can see each other's pointers and selections. Press `C` to add a comment. Each team member’s pan and zoom settings are saved on their device.
 - Open **Disk library** in the top bar to choose where the current workspace saves files.
 

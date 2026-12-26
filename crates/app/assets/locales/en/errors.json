@@ -97,7 +97,18 @@
     "finalizeUnavailable": "Finalizing isn't available right now, try again later",
     "transparentUnavailable": "Transparent backgrounds aren't available for this model",
     "localReference": "A reference is stored in the desktop app. It works only with your own channel for this model while the app is open",
-    "localReferenceMissing": "The reference file {asset} isn't on this device. Locate it in the desktop app and try again"
+    "localReferenceMissing": "The reference file {asset} isn't on this device. Locate it in the desktop app and try again",
+    "breakdownTooLong": "Choose a video of up to {count} minutes",
+    "eraseUnavailable": "Subtitle removal isn't available right now",
+    "eraseAreas": "Draw up to {count} areas inside the video",
+    "eraseTooLong": "Subtitle removal takes videos up to {count} minutes",
+    "eraseTooLarge": "Subtitle removal takes videos up to 2K",
+    "eraseFailed": "Subtitles couldn't be removed from this video",
+    "preciseUnavailable": "Precise erase isn't available for this video right now",
+    "preciseRanges": "Choose up to {count} time ranges inside the video that don't overlap",
+    "preciseTooLong": "Precise erase takes videos up to {count} minutes",
+    "preciseTooLarge": "Precise erase takes videos up to 4K",
+    "preciseFailed": "The selected areas couldn't be erased from this video"
   },
   "enhance": {
     "chooseModel": "Choose a model",
@@ -216,7 +227,13 @@
     "positionPair": "Set x and y together",
     "inputRole": "Unsupported input role",
     "layoutMode": "Unsupported layout mode",
-    "nodeType": "Unsupported node type"
+    "nodeType": "Unsupported node type",
+    "roughCutEmpty": "Add clips to the main track first",
+    "roughCutClips": "A rough cut takes up to {count} clips",
+    "roughCutLong": "A rough cut takes up to {count} minutes of video",
+    "roughCutFailed": "Couldn't make this rough cut. Try again later",
+    "roughCutLength": "Choose a length between {min} and {max} seconds",
+    "cutsMax": "You can keep {count} cuts at most"
   },
   "agentPlan": {
     "stopped": "Stopped by the user",
@@ -300,7 +317,10 @@
     "resultsNotWaiting": "This results card is no longer waiting for confirmation",
     "rewindRunning": "Stop the Agent before going back",
     "rewindUnavailable": "This message can't be gone back to",
-    "rewindGenerating": "Wait for the generations to finish before going back"
+    "rewindGenerating": "Wait for the generations to finish before going back",
+    "transcriptionUnfinished": "The transcription hasn't finished",
+    "timelineTooLarge": "The timeline is too large",
+    "cutTranscribing": "This cut is already being transcribed"
   },
   "oauth": {
     "unknownClient": "This app is not registered or its client information can't be read",

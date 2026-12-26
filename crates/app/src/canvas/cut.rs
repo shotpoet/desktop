@@ -1,0 +1,392 @@
+//! 画布与剪辑台共享资源库和登录会话，方案、播放头和历史记录归当前画布所有
+
+use super::*;
+use crate::stages::editing::{CutView, EditingStage};
+use crate::store::CanvasFilm;
+use shotpoet_core::agent::{Output, Upload};
+use shotpoet_editor::{Item, Material, MaterialKind};
+
+#[derive(Default)]
+pub(super) struct Cut {
+    stage: Option<Entity<EditingStage>>,
+    store: Option<Entity<AppStore>>,
+    queue: Vec<Material>,
+    view: CutView,
+    height: Option<f32>,
+    resize: Option<(f32, f32)>,
+    closing: bool,
+    published: Option<CanvasFilm>,
+}
+
+impl Cut {
+    pub(super) fn open(&self) -> bool {
+        self.view != CutView::Closed
+    }
+    pub(super) fn full(&self) -> bool {
+        self.view == CutView::Full
+    }
+}
+
+fn clip(node: &Value) -> Option<Material> {
+    let out = output(node);
+    let id = out["id"].as_str().filter(|id| !id.is_empty())?;
+    if out["status"] != "succeeded" || !out["deletedAt"].is_null() {
+        return None;
+    }
+    let kind = match media(node) {
+        "video" => MaterialKind::Video,
+        "image" => MaterialKind::Image,
+        "audio" => MaterialKind::Audio,
+        _ => return None,
+    };
+    let index = array(&node["generation"]["outputs"]).iter().position(|o| o["id"] == id).unwrap_or(0);
+    let version = array(&node["versions"]).iter().position(|v| v == &node["generation"]["key"]).unwrap_or(0) + 1;
+    let image = kind == MaterialKind::Image;
+    let item = Item {
+        upload: Some(id.to_owned()),
+        board_node: Some(key(node).to_owned()),
+        output_index: Some(index),
+        version: Some(version),
+        duration: image.then_some(3.),
+        source_in: (!image).then_some(0.),
+        ..Default::default()
+    };
+    let seconds = if image {
+        0.
+    } else {
+        out["duration"].as_f64().filter(|v| *v > 0.).or_else(|| node["generation"]["duration"].as_f64()).unwrap_or_default()
+    };
+    Some(Material { kind, item, seconds })
+}
+
+fn uploads(record: &Value, outputs: &[Value]) -> impl Iterator<Item = Upload> {
+    outputs.iter().filter_map(move |o| {
+        let mut out: Output = serde_json::from_value(o.clone()).ok()?;
+        if out.id.is_empty() || out.status != "succeeded" || out.deleted_at.is_some() {
+            return None;
+        }
+        if out.kind.is_empty() {
+            out.kind = record["kind"].as_str()?.to_owned();
+        }
+        if out.duration <= 0. {
+            out.duration = record["duration"].as_f64().unwrap_or_default();
+        }
+        if out.file.is_none() {
+            out.file = out.video.clone().or_else(|| out.image.clone());
+        }
+        Some(Upload { title: record["title"].as_str().unwrap_or_default().to_owned(), output: out })
+    })
+}
+
+fn merge_sources(store: &mut AppStore, items: impl Iterator<Item = Upload>, current: bool, cx: &mut Context<AppStore>) {
+    let Some(board) = store.board.as_mut() else { return };
+    let mut indices: HashMap<_, _> = board.uploads.iter().enumerate().map(|(i, u)| (u.output.id.clone(), i)).collect();
+    for item in items {
+        if let Some(&i) = indices.get(&item.output.id) {
+            if current {
+                board.uploads[i] = item;
+            }
+        } else {
+            indices.insert(item.output.id.clone(), board.uploads.len());
+            board.uploads.push(item);
+        }
+    }
+    store.rebuild_sources();
+    store.prefetch_clip_images(cx);
+    cx.notify();
+}
+
+impl Canvas {
+    pub(super) fn clips(&self) -> Vec<Material> {
+        let mut entries: Vec<_> = self
+            .selected
+            .iter()
+            .filter_map(|id| {
+                let node = self.node(id)?;
+                Some((node, *self.boxes.get(id)?, clip(node)?))
+            })
+            .collect();
+        let used: HashSet<_> =
+            entries.iter().flat_map(|(node, _, _)| array(&node["inputs"]).iter().filter_map(|i| i["node"].as_str())).collect();
+        entries.retain(|(n, _, _)| !used.contains(key(n)));
+        entries.sort_by(|a, b| a.1.y.total_cmp(&b.1.y).then_with(|| a.1.x.total_cmp(&b.1.x)));
+        let mut from = 0;
+        while from < entries.len() {
+            let first = entries[from].1;
+            let end =
+                (from + 1..entries.len()).find(|&i| entries[i].1.y + entries[i].1.h / 2. > first.y + first.h).unwrap_or(entries.len());
+            entries[from..end].sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
+            from = end;
+        }
+        entries.into_iter().map(|(_, _, clip)| clip).collect()
+    }
+
+    pub(super) fn sync_cut_library(&self, cx: &mut Context<Self>) {
+        let Some(store) = &self.cut.store else { return };
+        let main = self.store.read(cx);
+        let cut = store.read(cx);
+        if main.root != cut.root || main.local.is_some() != cut.local.is_some() {
+            let root = main.root.clone();
+            let local = main.local.clone();
+            store.update(cx, |s, cx| {
+                s.root = root;
+                s.local = local;
+                cx.notify();
+            });
+        }
+    }
+
+    pub(super) fn pause_cut(&self, cx: &mut Context<Self>) {
+        if let Some(store) = &self.cut.store {
+            store.update(cx, |store, cx| {
+                store.editing.playing = false;
+                store.pause_preview(cx);
+                store.flush_all(cx);
+            });
+        }
+    }
+
+    pub(super) fn refresh_cuts(&self, cx: &mut Context<Self>) {
+        if let Some(store) = &self.cut.store {
+            store.update(cx, AppStore::edit_reload_board);
+        }
+    }
+
+    pub(super) fn sync_clips(&mut self, cx: &mut Context<Self>) {
+        if self.read_only {
+            self.set_cut_view(CutView::Closed, cx);
+            return;
+        }
+        let Some(store) = &self.cut.store else { return };
+        let mut assets = Vec::new();
+        for n in &self.nodes {
+            let record = if n["kind"] == "asset" { &n["upload"] } else { &n["generation"] };
+            let outputs = if n["kind"] == "asset" { std::slice::from_ref(output(n)) } else { array(&record["outputs"]) };
+            for mut upload in uploads(record, outputs) {
+                if upload.title.is_empty() {
+                    upload.title = edit::title(n);
+                }
+                assets.push(upload);
+            }
+        }
+        store.update(cx, |store, cx| {
+            store.canvas_clips = self.nodes.iter().filter_map(clip).collect();
+            if let Some(board) = store.board.as_mut() {
+                board.project.name = self.name.clone();
+            }
+            merge_sources(store, assets.into_iter(), true, cx);
+        });
+    }
+
+    fn init_cut(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let session = self.store.read(cx).for_canvas(self.board.clone(), self.name.clone());
+        let store = cx.new(|_| session);
+        let stage = cx.new(|cx| EditingStage::new(store.clone(), window, cx));
+        cx.subscribe_in(&stage, window, |this, _, event: &CutView, window, cx| {
+            this.set_cut_view(*event, cx);
+            if !this.cut.open() {
+                this.focus.focus(window, cx);
+            }
+        })
+        .detach();
+        cx.subscribe(&store, |this, _, _: &SessionExpired, cx| this.store.update(cx, |_, cx| cx.emit(SessionExpired))).detach();
+        cx.subscribe(&store, |this, _, film: &CanvasFilm, cx| {
+            this.set_cut_view(CutView::Dock, cx);
+            this.cut.published = Some(film.clone());
+            this.anchor = None;
+            this.place(json!({"kind":"asset","asset":film.upload}), cx);
+        })
+        .detach();
+        cx.observe(&store, |this, store, cx| {
+            this.drain_clips(cx);
+            if this.cut.closing && store.read(cx).editing.save_retrying() {
+                this.cut.closing = false;
+                this.set_cut_view(CutView::Dock, cx);
+            } else if this.cut.closing && !store.read(cx).has_pending_edits() {
+                this.cut.closing = false;
+                this.close(cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        self.cut.stage = Some(stage);
+        self.cut.store = Some(store.clone());
+        self.sync_clips(cx);
+        store.update(cx, |s, cx| {
+            s.edit_reload_board(cx);
+            s.load_audios(cx);
+            s.load_quote(cx);
+        });
+        let client = store.read(cx).client.clone();
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(records)) = shotpoet_core::spawn(async move { client.get::<Vec<Value>>("/api/generations?limit=100").await }).await
+            else {
+                return;
+            };
+            let _ = this.update(cx, |_, cx| {
+                store
+                    .update(cx, |store, cx| merge_sources(store, records.iter().flat_map(|g| uploads(g, array(&g["outputs"]))), false, cx));
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn published(&mut self, id: &Value, cx: &mut Context<Self>) {
+        if self.cut.published.as_ref().is_some_and(|film| id == &film.upload)
+            && let Some(film) = self.cut.published.take()
+        {
+            toast::show(cx, t_with("canvas.cut.exported", &[("name", film.name)]), true);
+        }
+    }
+
+    pub(super) fn toggle_cut(&mut self, insert: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
+        self.panel = None;
+        self.anchor = None;
+        self.focus.focus(window, cx);
+        if self.cut.open() && !insert {
+            self.set_cut_view(CutView::Closed, cx);
+            return;
+        }
+        if self.cut.stage.is_none() {
+            self.init_cut(window, cx);
+        } else if !self.cut.open() {
+            self.refresh_cuts(cx);
+        }
+        if !self.cut.open() {
+            self.set_cut_view(CutView::Dock, cx);
+        }
+        if insert {
+            let clips = self.clips();
+            self.cut.queue.extend(clips);
+            self.drain_clips(cx);
+        }
+        cx.notify();
+    }
+
+    fn drain_clips(&mut self, cx: &mut Context<Self>) {
+        let Some(store) = &self.cut.store else { return };
+        if self.cut.queue.is_empty() || !store.read(cx).editing.cuts_ready || self.read_only {
+            return;
+        }
+        let queue = std::mem::take(&mut self.cut.queue);
+        store.update(cx, |s, cx| {
+            let Some(board) = s.board.as_ref() else { return };
+            let mut timeline = s.current_timeline();
+            let mut selected = vec![];
+            for material in &queue {
+                let layout = shotpoet_editor::layout_timeline(&timeline, |item| s.sources.get(&item.key));
+                if let Some(edited) = shotpoet_editor::insert_material(&timeline, &layout, material, None, s.editing.playhead) {
+                    if let Some(source) = board.source_of(&material.item) {
+                        s.sources.insert(edited.created.clone(), source);
+                    }
+                    selected.push(edited.created);
+                    timeline = edited.timeline;
+                }
+            }
+            if !selected.is_empty() {
+                s.change(timeline, None, cx);
+                s.select_items(selected, cx);
+                s.prefetch_clip_images(cx);
+            }
+        });
+    }
+
+    fn set_cut_view(&mut self, view: CutView, cx: &mut Context<Self>) {
+        if self.cut.view == view {
+            return;
+        }
+        self.cut.view = view;
+        if let Some(stage) = &self.cut.stage {
+            stage.update(cx, |stage, cx| {
+                stage.cut_view = view;
+                cx.notify();
+            });
+        }
+        if view == CutView::Closed {
+            self.pause_cut(cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn wait_for_cut(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(store) = &self.cut.store else { return false };
+        let s = store.read(cx);
+        if s.export.job.as_ref().is_some_and(|job| job.busy()) || s.editing.roughing || s.editing.erasing || s.editing.uploading > 0 {
+            self.set_cut_view(CutView::Full, cx);
+            return true;
+        }
+        if s.has_pending_edits() {
+            self.cut.closing = true;
+            store.update(cx, AppStore::flush_all);
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn cut_view(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+        if !self.cut.open() {
+            return None;
+        }
+        let stage = self.cut.stage.as_ref()?.clone();
+        let p = cx.theme();
+        let max = (f32::from(window.viewport_size().height) - chrome::TITLE_BAR - 160.).max(240.);
+        let height = self.cut.height.unwrap_or(320.).clamp(240., max);
+        let mut dock = div().id("canvas-cut").v_flex().relative().w_full().bg(p.surface).occlude();
+        if self.cut.full() {
+            dock = dock.flex_1().min_h_0();
+        } else {
+            dock = dock.h(px(height)).flex_none().child(
+                div()
+                    .id("resize-cut")
+                    .h(px(6.))
+                    .w_full()
+                    .flex_none()
+                    .bg(p.alpha1)
+                    .cursor_row_resize()
+                    .hover(|d| d.bg(p.accent))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                            this.cut.resize = Some((e.position.y.into(), height));
+                            cx.notify();
+                        }),
+                    ),
+            );
+        }
+        Some(dock.child(div().flex_1().min_h_0().relative().child(stage)).into_any_element())
+    }
+
+    pub(super) fn resize_cut(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let (y, height) = self.cut.resize?;
+        Some(
+            div()
+                .id("cut-drag")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .cursor_row_resize()
+                .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
+                    this.cut.height = Some(height + y - f32::from(e.position.y));
+                    cx.notify();
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.cut.resize = None;
+                        cx.notify();
+                    }),
+                )
+                .on_mouse_up_out(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.cut.resize = None;
+                        cx.notify();
+                    }),
+                )
+                .into_any_element(),
+        )
+    }
+}

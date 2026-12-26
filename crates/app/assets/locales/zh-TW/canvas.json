@@ -179,7 +179,20 @@
     },
     "replace": "取代",
     "replaceAll": "全部取代",
-    "exported": "已匯出 {name} 並加入畫布"
+    "exported": "已匯出 {name} 並加入畫布",
+    "rough": "智慧粗剪",
+    "roughNote": "從主軌的片段裡挑選、裁切並排序，存為一套新方案，目前方案不變。新方案不帶字幕、疊加畫面與音訊軌。",
+    "roughPrompt": "要求",
+    "roughPlaceholder": "例如：剪成節奏緊湊的預告，用遠景開場",
+    "roughLength": "目標時長",
+    "roughSeconds": "{count} 秒",
+    "roughAny": "不限",
+    "roughDialogue": "剪切時避開台詞。沒有音軌時不扣點數，失敗時退還。",
+    "roughStart": "開始粗剪",
+    "roughBusy": "正在粗剪……",
+    "roughName": "{name} 粗剪",
+    "roughDone": "已產生「{name}」",
+    "roughFailed": "無法完成粗剪"
   },
   "stale": {
     "label": "來源已更新",

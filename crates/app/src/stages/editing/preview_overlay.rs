@@ -51,8 +51,9 @@ pub fn prepare_timeline(timeline: &Timeline, infos: &HashMap<String, SourceInfo>
             let opacity = item.opacity.unwrap_or(1.0);
             let image = infos.get(&item.key).is_some_and(|info| info.kind == SourceKind::Image);
 
-            if image && let Some(zoom) = item.zoom.filter(|zoom| *zoom != 1.0 && *zoom > 0.0) {
-                ramp(item, "scale", &[(0.0, base.scale), (length, base.scale * zoom)]);
+            let (from, to) = item.zoom_range();
+            if image && (from != 1.0 || to != 1.0) {
+                ramp(item, "scale", &[(0.0, base.scale * from), (length, base.scale * to)]);
             }
 
             if main {
@@ -599,6 +600,7 @@ mod tests {
 
     fn main(items: Vec<Item>) -> Timeline {
         Timeline {
+            ratio: None,
             tracks: vec![Track {
                 key: "main".into(),
                 kind: TrackKind::Video,

@@ -140,27 +140,46 @@ impl Client {
         self.patch(&format!("/api/agent/exports/{export}"), &serde_json::json!({ "name": name })).await
     }
 
+    pub async fn transcription_quote(&self) -> Result<TranscriptionQuote, Error> {
+        self.edit_api(false).transcription_quote().await
+    }
+
+    pub async fn transcribe(&self, edit: &str, wav: Vec<u8>) -> Result<TranscriptionStart, Error> {
+        self.edit_api(false).transcribe(edit, wav).await
+    }
+
+    pub async fn transcription(&self, transcription: &str) -> Result<Transcription, Error> {
+        self.edit_api(false).transcription(transcription).await
+    }
+
+    pub async fn mark_transcription_applied(&self, transcription: &str) -> Result<(), Error> {
+        self.edit_api(false).mark_transcription_applied(transcription).await
+    }
+}
+
+impl super::EditApi<'_> {
     /// 语音识别的报价
     pub async fn transcription_quote(&self) -> Result<TranscriptionQuote, Error> {
-        self.get("/api/agent/transcription").await
+        self.client.get(&format!("{}/transcription", self.base)).await
     }
 
     /// 开始识别剪辑方案的一段 16 位 PCM 的 WAV 音频
     pub async fn transcribe(&self, edit: &str, wav: Vec<u8>) -> Result<TranscriptionStart, Error> {
         let request = self
-            .request(reqwest::Method::POST, &format!("/api/agent/edits/{edit}/transcribe"))?
+            .client
+            .request(reqwest::Method::POST, &format!("{}/edits/{edit}/transcribe", self.base))?
             .header(reqwest::header::CONTENT_TYPE, "audio/wav")
             .body(wav);
 
-        self.json(request).await
+        self.client.json(request).await
     }
 
     pub async fn transcription(&self, transcription: &str) -> Result<Transcription, Error> {
-        self.get(&format!("/api/agent/transcriptions/{transcription}")).await
+        self.client.get(&format!("{}/transcriptions/{transcription}", self.base)).await
     }
 
     /// 识别结果已写入时间线，之后进入剪辑台不再接着处理
     pub async fn mark_transcription_applied(&self, transcription: &str) -> Result<(), Error> {
-        self.call(reqwest::Method::POST, &format!("/api/agent/transcriptions/{transcription}/applied")).await
+        self.client.call(reqwest::Method::POST, &format!("{}/transcriptions/{transcription}/applied", self.base)).await
     }
 }

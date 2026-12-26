@@ -7129,6 +7129,7 @@ dependencies = [
  "smallvec",
  "sys-locale",
  "time",
+ "tiny-skia",
  "tokio",
  "url",
  "winresource",

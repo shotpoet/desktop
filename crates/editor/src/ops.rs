@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use rand::Rng as _;
 
 use crate::layout::{Placement, SourceInfo, SourceKind, item_length, layout_timeline, source_span, speed_of};
-use crate::model::{Item, Keyframe, Keyframes, MIN_LENGTH, Timeline, Track, TrackKind};
+use crate::model::{Item, Keyframe, Keyframes, MIN_LENGTH, Timeline, Track};
 
 /// 一次编辑的结果：新时间线与新建片段的标识
 #[derive(Clone, Debug, PartialEq)]
@@ -35,20 +35,7 @@ pub fn new_key() -> String {
 
 /// 只有一条空主轨的时间线
 pub fn empty_timeline() -> Timeline {
-    Timeline {
-        tracks: vec![Track {
-            key: "main".into(),
-            kind: TrackKind::Video,
-            main: Some(true),
-            muted: None,
-            hidden: None,
-            locked: None,
-            subtitles: None,
-            intro: None,
-            outro: None,
-            items: Vec::new(),
-        }],
-    }
+    Timeline::default().normalized()
 }
 
 pub fn main_track(timeline: &Timeline) -> Option<&Track> {
@@ -143,6 +130,15 @@ pub fn split_item<'a>(timeline: &Timeline, key: &str, time: f64, resolve: impl F
     let mut second =
         Item { key: created.clone(), fade_in: Some(0.0), keyframes: cut_keyframes(&item.keyframes, local, place.length), ..item.clone() };
 
+    first.exit = None;
+    second.enter = None;
+    if let Some(animation) = &mut first.animation {
+        animation.out = "none".into();
+    }
+    if let Some(animation) = &mut second.animation {
+        animation.enter = "none".into();
+    }
+
     if item.has_source() && source.is_none_or(|source| source.kind != SourceKind::Image) {
         let cut = round3(source_span(item, source).0 + local * speed_of(item));
 
@@ -151,6 +147,12 @@ pub fn split_item<'a>(timeline: &Timeline, key: &str, time: f64, resolve: impl F
     } else {
         first.duration = Some(local);
         second.duration = Some(place.length - local);
+        let (from, to) = item.zoom_range();
+        if source.is_some_and(|source| source.kind == SourceKind::Image) && (from != 1.0 || to != 1.0) {
+            let zoom = from + (to - from) * local / place.length;
+            first.zoom = Some(zoom);
+            second.zoom_from = Some(zoom);
+        }
     }
 
     if !timeline.tracks[track_index].is_main() {
@@ -245,7 +247,7 @@ mod tests {
 
     use super::*;
     use crate::layout::SourceInfo;
-    use crate::model::{Ease, Transition, TransitionKind};
+    use crate::model::{Ease, TrackKind, Transition, TransitionKind};
 
     pub fn video(key: &str, out: f64) -> Item {
         Item { key: key.into(), upload: Some(format!("{key}.mp4")), source_out: Some(out), ..Default::default() }

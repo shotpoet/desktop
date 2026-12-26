@@ -23,7 +23,7 @@ use crate::ui::{
 mod controls;
 mod fixed;
 mod panel;
-mod params;
+pub(super) mod params;
 pub(super) mod prompt;
 mod run;
 

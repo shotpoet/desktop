@@ -184,7 +184,20 @@
     },
     "replace": "Reemplazar",
     "replaceAll": "Reemplazar todo",
-    "exported": "{name} exportado y añadido al lienzo"
+    "exported": "{name} exportado y añadido al lienzo",
+    "rough": "Premontaje",
+    "roughNote": "Elige, recorta y ordena clips de la pista principal y los guarda como un montaje nuevo. El montaje actual no cambia. El nuevo no incluye subtítulos, superposiciones ni pistas de audio.",
+    "roughPrompt": "Petición",
+    "roughPlaceholder": "Por ejemplo: un avance de ritmo rápido que abra con un plano general",
+    "roughLength": "Duración deseada",
+    "roughSeconds": "{count} s",
+    "roughAny": "Libre",
+    "roughDialogue": "Los cortes evitan los diálogos. Los clips sin sonido no gastan créditos y, si falla, se devuelven.",
+    "roughStart": "Empezar premontaje",
+    "roughBusy": "Montando…",
+    "roughName": "{name} premontaje",
+    "roughDone": "Se creó «{name}»",
+    "roughFailed": "No se pudo hacer el premontaje"
   },
   "stale": {
     "label": "Fuente actualizada",

@@ -160,7 +160,7 @@ pub fn track(key: &str, kind: TrackKind, main: bool, items: Vec<Item>) -> Track 
 }
 
 pub fn timeline(tracks: Vec<Track>) -> Timeline {
-    Timeline { tracks }
+    Timeline { tracks, ratio: None }
 }
 
 pub fn sources(list: Vec<(&str, Source)>) -> HashMap<String, Source> {

@@ -97,7 +97,18 @@
     "finalizeUnavailable": "暫時不能補全，請稍後再試",
     "transparentUnavailable": "該模型不支援透明背景",
     "localReference": "參考檔案存放在桌面用戶端裡，只能在用戶端開啟時以這個模型的自帶管道生成",
-    "localReferenceMissing": "本機找不到參考檔案 {asset}，請在桌面用戶端裡重新指定位置後再試"
+    "localReferenceMissing": "本機找不到參考檔案 {asset}，請在桌面用戶端裡重新指定位置後再試",
+    "breakdownTooLong": "請選擇至多 {count} 分鐘的影片",
+    "eraseUnavailable": "字幕擦除暫時無法使用",
+    "eraseAreas": "請在影片內框選至多 {count} 個區域",
+    "eraseTooLong": "字幕擦除支援至多 {count} 分鐘的影片",
+    "eraseTooLarge": "字幕擦除支援至多 2K 的影片",
+    "eraseFailed": "無法擦除這支影片的字幕",
+    "preciseUnavailable": "精確擦除暫不支援這支影片",
+    "preciseRanges": "請在影片內選取至多 {count} 個互不重疊的時段",
+    "preciseTooLong": "精確擦除支援至多 {count} 分鐘的影片",
+    "preciseTooLarge": "精確擦除支援至多 4K 的影片",
+    "preciseFailed": "無法擦除這支影片中選取的區域"
   },
   "enhance": {
     "chooseModel": "請選擇模型",
@@ -216,7 +227,13 @@
     "positionPair": "x 和 y 須同時設定",
     "inputRole": "不支援的輸入角色",
     "layoutMode": "不支援的排版方式",
-    "nodeType": "不支援的節點類型"
+    "nodeType": "不支援的節點類型",
+    "roughCutEmpty": "請先在主軌加入片段",
+    "roughCutClips": "一次粗剪至多 {count} 個片段",
+    "roughCutLong": "一次粗剪的影片至多共 {count} 分鐘",
+    "roughCutFailed": "無法完成粗剪，請稍後重試",
+    "roughCutLength": "時長須在 {min} 到 {max} 秒之間",
+    "cutsMax": "至多保留 {count} 套方案"
   },
   "agentPlan": {
     "stopped": "已由你停止",
@@ -300,7 +317,10 @@
     "resultsNotWaiting": "這張結果卡已不在等待確認",
     "rewindRunning": "請先停止 Agent 再回退",
     "rewindUnavailable": "這則訊息無法回退",
-    "rewindGenerating": "生成完成後才能回退"
+    "rewindGenerating": "生成完成後才能回退",
+    "transcriptionUnfinished": "語音辨識還沒有完成",
+    "timelineTooLarge": "時間軸過大",
+    "cutTranscribing": "這套方案正在辨識語音"
   },
   "oauth": {
     "unknownClient": "此應用尚未登記，或無法讀取它的用戶端資訊",

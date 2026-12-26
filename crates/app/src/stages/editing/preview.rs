@@ -312,6 +312,7 @@ impl PreviewView {
         self.selected = None;
         self.timeline = match &upload {
             Some(id) => Timeline {
+                ratio: self.base.ratio.clone(),
                 tracks: vec![shotpoet_editor::Track {
                     key: "version".into(),
                     kind: TrackKind::Video,

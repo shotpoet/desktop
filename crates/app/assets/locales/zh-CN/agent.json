@@ -665,7 +665,16 @@
     "transcribeFailed": "无法识别语音",
     "transcribeRefunded": "无法识别语音，积分已退还",
     "transcribeLength": "语音识别支持 1 秒到 30 分钟的方案",
-    "saving": "正在写入本机……"
+    "saving": "正在写入本机……",
+    "trackLimit": "一套方案最多 {count} 条轨道",
+    "clipLimit": "一套方案最多 {count} 个片段",
+    "transcribedPartly": "片段数已到上限，只生成前 {count} 条字幕（共 {total} 条），扣 {credits} 积分",
+    "transcribeLimited": "部分积分不能用于语音识别",
+    "sourceFailed": {
+      "sound": "无法读取 {name} 的声音",
+      "image": "无法读取图片 {name}",
+      "video": "无法读取视频 {name}"
+    }
   },
   "export": {
     "title": "导出",

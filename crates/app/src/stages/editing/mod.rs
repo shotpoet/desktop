@@ -12,11 +12,23 @@ use shotpoet_editor::{Layout, Timeline, TrackKind};
 
 use crate::i18n::t;
 use crate::store::editing::FPS;
-use crate::store::{AppStore, PreviewEvent, edit_format};
+use crate::store::{AppStore, PreviewEvent};
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
 
 mod bar;
+mod cut;
+mod erase;
+mod rough;
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum CutView {
+    #[default]
+    Closed,
+    Dock,
+    Full,
+}
+impl EventEmitter<CutView> for EditingStage {}
 pub mod export;
 pub mod export_center;
 pub mod export_versions;
@@ -59,6 +71,7 @@ pub enum Gesture {
 pub enum Menu {
     Scope,
     Cuts,
+    Updates,
     Choice(Choice),
 }
 
@@ -89,6 +102,9 @@ pub enum MaterialTab {
 }
 
 pub struct EditingStage {
+    pub(crate) cut_view: CutView,
+    rough: Option<Entity<rough::RoughDialog>>,
+    erase: Option<Entity<erase::EraseDialog>>,
     pub(crate) store: Entity<AppStore>,
     pub(crate) focus: FocusHandle,
     pub(crate) bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
@@ -209,6 +225,9 @@ impl EditingStage {
         .detach();
 
         Self {
+            cut_view: CutView::Closed,
+            rough: None,
+            erase: None,
             store,
             focus: cx.focus_handle(),
             bounds: Rc::default(),
@@ -283,7 +302,7 @@ impl EditingStage {
         let (format, edit, selected, playing, head, version) = {
             let store = self.store.read(cx);
             let edit = store.current_edit();
-            let format = store.board.as_ref().zip(edit.as_ref()).map(|(board, edit)| edit_format(board, &edit.episode));
+            let format = store.board.as_ref().zip(edit.as_ref()).map(|(board, edit)| store.cut_format(board, &edit.episode, timeline));
             let upload = store
                 .editing
                 .version
@@ -405,6 +424,17 @@ impl EditingStage {
             return;
         }
 
+        if event.keystroke.key == "escape"
+            && self.cut_view == CutView::Full
+            && self.export_dialog.is_none()
+            && self.rough.is_none()
+            && self.erase.is_none()
+            && self.gesture.is_none()
+        {
+            cx.emit(CutView::Dock);
+            cx.stop_propagation();
+            return;
+        }
         if self.menu.is_some() || !self.focus.is_focused(window) {
             return;
         }
@@ -719,13 +749,18 @@ impl Render for EditingStage {
             }))
             .relative()
             .size_full()
-            .child(
+            .child(if self.cut_view != CutView::Closed {
+                body
+            } else {
                 crate::workspace::card::CardShell::new(crate::stages::Stage::Editing, t("agent.workspace.editing"))
                     .scroll(false)
-                    .body(div().v_flex().size_full().child(body)),
-            )
+                    .body(div().v_flex().size_full().child(body))
+                    .into_any_element()
+            })
             .when(self.gesture.is_some(), |root| root.child(self.gesture_layer(cx)))
             .children(menu)
+            .children(self.rough_view(cx))
+            .children(self.erase_view(cx))
             .children(self.export_dialog.clone())
             .children(ghost)
             .child(self.measure("editing-root"))
@@ -740,7 +775,7 @@ impl EditingStage {
             let edit = store.current_edit();
             let episodes = store.board.as_ref().map_or(0, |board| board.episodes.len());
 
-            (edit.is_some() || episodes == 0, episodes == 0)
+            (edit.is_some(), episodes == 0 && store.canvas_board.is_none())
         };
 
         if collection_empty {
@@ -759,6 +794,30 @@ impl EditingStage {
 
         let bar = self.render_bar(p, cx);
 
+        if !has_edit && self.cut_view != CutView::Closed {
+            let failed = self.store.read(cx).editing.cuts_failed;
+            return div()
+                .v_flex()
+                .size_full()
+                .child(bar)
+                .child(
+                    div()
+                        .flex_1()
+                        .h_flex()
+                        .gap_2()
+                        .items_center()
+                        .justify_center()
+                        .t_body()
+                        .child(t(if failed { "canvas.cut.loadFailed" } else { "canvas.addTo.loading" }))
+                        .when(failed, |d| {
+                            d.child(
+                                crate::ui::button::outline("retry-cut", t("common.retry"))
+                                    .on_click(cx.listener(|this, _, _, cx| this.store.update(cx, AppStore::edit_reload_board))),
+                            )
+                        }),
+                )
+                .into_any_element();
+        }
         if !has_edit {
             let empty = div().flex_1().flex().items_center().justify_center().p(px(24.)).child(
                 div()
@@ -795,6 +854,27 @@ impl EditingStage {
         let height = self.timeline_height.unwrap_or_else(|| (panel + 16.0).clamp(248.0, (body_height - 52.0 - 280.0 - 16.0).max(248.0)));
         let preview = self.preview_pane();
         self.sync_preview(&timeline, cx);
+        if self.cut_view == CutView::Dock {
+            let root = self.bounds_of("editing-root");
+            let height = root.map_or(260., |b| f32::from(b.size.height) - 52.);
+            let width = root.map_or(f32::from(self.last_size.width), |b| f32::from(b.size.width));
+            let timeline_view = self.render_timeline(p, &timeline, &layout, height.max(150.), window, cx);
+            return div()
+                .id("canvas-docked")
+                .v_flex()
+                .size_full()
+                .child(bar)
+                .child(
+                    div()
+                        .h_flex()
+                        .flex_1()
+                        .min_h_0()
+                        .child(div().w(px((width * 0.29).clamp(168., 440.))).flex_none().h_full().p(px(8.)).child(preview))
+                        .child(div().flex_1().min_w_0().h_full().overflow_hidden().child(timeline_view)),
+                )
+                .child(self.measure("body"))
+                .into_any_element();
+        }
         let material = self.render_material_panel(p, window, cx);
         let inspector = self.render_inspector(p, &timeline, &layout, window, cx);
         let timeline_view = self.render_timeline(p, &timeline, &layout, height, window, cx);
