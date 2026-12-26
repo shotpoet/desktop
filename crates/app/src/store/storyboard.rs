@@ -6,9 +6,8 @@ use std::future::Future;
 use std::path::PathBuf;
 
 use shotpoet_core::agent::MediaSource;
-use shotpoet_core::agent::{CanvasSend, Mention, MessageInput, ProjectPatch, SegmentQuote, ShotContentPatch, ShotSettings};
+use shotpoet_core::agent::{Mention, MessageInput, ProjectPatch, SegmentQuote, ShotContentPatch, ShotSettings};
 use shotpoet_core::api::models::Model;
-use url::Url;
 
 use super::*;
 use crate::i18n::{t, t_with, translate_server};
@@ -55,23 +54,6 @@ pub fn failure_text(error: &Error, fallback: &str) -> String {
         Error::Server(message) if !message.is_empty() => translate_server(message),
         _ => fallback.to_owned(),
     }
-}
-
-/// 使用当前站点的画布地址，只选中这次发送的节点
-fn canvas_url(site: &Url, sent: &CanvasSend) -> Option<Url> {
-    let slug = &sent.project.slug;
-    if !matches!(site.scheme(), "https" | "http")
-        || slug.is_empty()
-        || !slug.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-    {
-        return None;
-    }
-
-    let mut url = site.join(&format!("/canvas/{slug}")).ok()?;
-    if !sent.nodes.is_empty() {
-        url.query_pairs_mut().append_pair("select", &sent.nodes.join(","));
-    }
-    Some(url)
 }
 
 impl AppStore {
@@ -579,7 +561,7 @@ impl AppStore {
     }
 
     /// 发送当前段落及其引用的素材，站点返回关联画布与选中的节点
-    pub fn send_to_canvas(&mut self, shot: &str, done: impl FnOnce(Url, &mut App) + 'static, cx: &mut Context<Self>) {
+    pub fn send_to_canvas(&mut self, shot: &str, done: impl FnOnce(OpenCanvas, &mut App) + 'static, cx: &mut Context<Self>) {
         let Some(board) = &self.board else { return };
         let project = board.project.key.clone();
         if self.project.as_ref() != Some(&project)
@@ -610,11 +592,11 @@ impl AppStore {
                     Ok(Err(error)) => return this.toast(failure_text(&error, &failure), cx),
                     Err(_) => return this.toast(failure, cx),
                 };
-                let Some(url) = canvas_url(this.client.site(), &sent) else { return this.toast(failure, cx) };
+                let Some(target) = OpenCanvas::new(sent.project.slug, sent.nodes) else { return this.toast(failure, cx) };
                 let label = if sent.created > 0 { "agent.storyboard.sentToCanvas" } else { "canvas.alreadyAdded" };
                 let message = t_with(label, &[("name", sent.project.name), ("count", sent.created.to_string())]);
                 crate::ui::toast::show(cx, message, true);
-                cx.defer(move |cx| done(url, cx));
+                cx.defer(move |cx| done(target, cx));
             });
         })
         .detach();
@@ -815,24 +797,16 @@ impl AppStore {
 
 #[cfg(test)]
 mod tests {
-    use super::{CanvasSend, Url, canvas_url, failure_text};
+    use super::{OpenCanvas, failure_text};
     use crate::i18n::translate_server;
     use shotpoet_core::api::Error;
 
     #[test]
-    fn canvas_link_targets_only_the_current_site_and_sent_nodes() {
-        let site = Url::parse("https://site.invalid:8443").unwrap();
-        let mut sent = CanvasSend::default();
-        sent.project.slug = "rain".into();
-        sent.nodes = vec!["n1".into(), "n2".into()];
-
-        let url = canvas_url(&site, &sent).unwrap();
-        assert_eq!(url.origin(), site.origin());
-        assert_eq!(url.path(), "/canvas/rain");
-        assert_eq!(url.query_pairs().collect::<Vec<_>>(), [("select".into(), "n1,n2".into())]);
-
-        sent.project.slug = "//other.invalid".into();
-        assert!(canvas_url(&site, &sent).is_none());
+    fn opens_only_a_canvas_slug_with_the_sent_nodes() {
+        let target = OpenCanvas::new("rain".into(), vec!["n1".into(), "n2".into()]).unwrap();
+        assert_eq!(target.slug, "rain");
+        assert_eq!(target.selected, ["n1", "n2"]);
+        assert!(OpenCanvas::new("//other.invalid".into(), Vec::new()).is_none());
     }
 
     #[test]

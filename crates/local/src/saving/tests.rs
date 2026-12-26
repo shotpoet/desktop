@@ -184,7 +184,7 @@ async fn team_sync_resumes_after_reconnect_and_finds_older_canvas_versions() {
         ]"#,
         ),
         "/api/canvas/projects" => Reply::Json(200, r#"[{"slug":"board","name":"Film","updatedAt":4070908800000}]"#),
-        "/api/canvas/projects/board" => Reply::Json(200, r#"{"nodes":[{"kind":"generation","versions":["old","new"]}]}"#),
+        "/api/canvas/projects/board?team=team1" => Reply::Json(200, r#"{"nodes":[{"kind":"generation","versions":["old","new"]}]}"#),
         "/api/files/sound.mp3?direct=1" => Reply::Bytes(200, b"audio".to_vec()),
         _ => Reply::Json(404, "{}"),
     })

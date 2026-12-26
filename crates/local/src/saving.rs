@@ -136,6 +136,7 @@ struct State {
 
 struct Control {
     notify: Notify,
+    canvas: Mutex<(String, HashMap<String, usize>)>,
     rescan: AtomicBool,
     cancel: CancellationToken,
     status: watch::Sender<SaverStatus>,
@@ -161,6 +162,7 @@ impl Saver {
     pub fn start_scoped<C: Cloud>(cloud: Arc<C>, workspace: Arc<Workspace>, timing: SaverTiming, team: Option<String>) -> Self {
         let control = Arc::new(Control {
             notify: Notify::new(),
+            canvas: Mutex::default(),
             cancel: CancellationToken::new(),
             rescan: AtomicBool::new(false),
             status: watch::channel(SaverStatus::default()).0,
@@ -178,6 +180,29 @@ impl Saver {
     /// 立即读取一次：选定根目录或登录后不等下一次定时读取
     pub fn now(&self) {
         self.control.notify.notify_one();
+    }
+
+    /// 原生画布已知的生成可直接归类，原件仍按工作区和选库时间从生成记录中获取
+    pub fn observe_canvas(&self, name: &str, nodes: &[serde_json::Value]) {
+        let mut generations = HashMap::new();
+        for node in nodes {
+            if node["kind"] != "generation" {
+                continue;
+            }
+            let current = &node["generation"];
+            for id in node["versions"].as_array().into_iter().flatten().filter_map(|v| v.as_str()).filter(|id| valid_asset(id)) {
+                generations.entry(id.to_owned()).or_insert(0);
+            }
+            if let Some(id) = current["key"].as_str().filter(|id| valid_asset(id)) {
+                let ready = current["outputs"].as_array().into_iter().flatten().filter(|o| o["status"] == "succeeded").count();
+                generations.insert(id.to_owned(), ready);
+            }
+        }
+        let mut canvas = self.control.canvas.lock().unwrap();
+        if canvas.0 != name || canvas.1 != generations {
+            *canvas = (name.to_owned(), generations);
+            self.now();
+        }
     }
 
     /// 从选库时间重新核对已保存的副本，立即重试失败项
@@ -379,16 +404,21 @@ impl<C: Cloud> Engine<C> {
                     }
 
                     obsolete.remove(&asset);
-                    let project = match &generation.agent {
-                        Some(agent) => &agent.name,
-                        None if !generation.key.is_empty() => {
+                    let known = {
+                        let open = self.control.canvas.lock().unwrap();
+                        open.1.contains_key(&generation.key).then(|| open.0.clone())
+                    };
+                    let project = match (&generation.agent, known.as_deref()) {
+                        (Some(agent), _) => &agent.name,
+                        (None, Some(name)) => name,
+                        (None, None) if !generation.key.is_empty() => {
                             if canvas.is_none() {
-                                canvas = Some(scan.canvas.refresh(&*self.cloud, since).await);
+                                canvas = Some(scan.canvas.refresh(&*self.cloud, since, self.team.as_deref()).await);
                             }
                             let Some(project) = scan.canvas.project(&generation.key) else { continue };
                             project
                         }
-                        None => continue,
+                        _ => continue,
                     };
                     {
                         let state = self.state.lock().unwrap();

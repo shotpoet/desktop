@@ -1,0 +1,21 @@
+{
+  "audioTools": {
+    "speech": "配音",
+    "effect": "音效",
+    "music": "音乐",
+    "dub": "视频配音",
+    "separate": "人声分离"
+  },
+  "videoEditTools": {
+    "edit": "修改画面",
+    "extend": "续写",
+    "swap": "替换人物",
+    "motion": "动作迁移"
+  },
+  "audioUse": "用途",
+  "removeVersion": "生成记录保留在资源库中。",
+  "clashDraft": "你编辑期间，其他人保存了新的草稿。保留哪一份？",
+  "keepMine": "保留我的草稿",
+  "keepTheirs": "保留对方的草稿",
+  "leaveUnsaved": "仍有节点修改未保存。离开画布会丢失这些修改。"
+}

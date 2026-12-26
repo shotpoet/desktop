@@ -6,6 +6,9 @@ use url::Url;
 
 pub mod account;
 pub mod billing;
+pub mod canvas;
+pub mod canvas_live;
+pub mod canvas_projects;
 pub mod channels;
 pub mod library;
 pub mod mcp;

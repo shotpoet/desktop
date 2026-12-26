@@ -3,6 +3,7 @@
 
 mod account;
 mod assets;
+mod canvas;
 mod chat;
 mod i18n;
 mod images;

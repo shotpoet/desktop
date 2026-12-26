@@ -5,7 +5,7 @@ mod fit;
 mod header;
 mod kit;
 pub(crate) mod logic;
-mod player;
+pub(crate) mod player;
 mod prompt;
 mod strips;
 mod video;

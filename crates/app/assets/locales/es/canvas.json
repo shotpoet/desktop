@@ -17,7 +17,14 @@
     "loadFailed": "No se pudieron cargar los proyectos",
     "createFailed": "No se pudo crear el proyecto",
     "renameFailed": "No se pudo cambiar el nombre del proyecto",
-    "deleteFailed": "No se pudo eliminar el proyecto"
+    "deleteFailed": "No se pudo eliminar el proyecto",
+    "link": "Vincular proyecto de Agente",
+    "unlink": "Desvincular proyecto de Agente",
+    "linked": "Vinculado a {name}",
+    "noLinkable": "No hay proyectos de Agente para vincular",
+    "linkFailed": "No se pudo vincular el proyecto",
+    "unlinkFailed": "No se pudo desvincular el proyecto",
+    "openLinked": "Abrir el proyecto de Agente {name}"
   },
   "board": {
     "loadFailed": "No se pudo cargar este proyecto"
@@ -32,14 +39,16 @@
     "group": "Agrupar",
     "groups": "Grupos",
     "tidy": "Ordenar",
-    "shortcuts": "Atajos"
+    "shortcuts": "Atajos",
+    "list": "Lista de nodos"
   },
   "toolbar": {
     "position": "Posición de la barra",
     "left": "Izquierda",
     "right": "Derecha",
     "top": "Arriba",
-    "bottom": "Abajo"
+    "bottom": "Abajo",
+    "sound": "Sonido"
   },
   "hud": {
     "zoomOut": "Alejar",
@@ -58,13 +67,56 @@
       "other": "{count} entradas"
     },
     "chooseFailed": "No se pudo cambiar la salida",
-    "deleteFailed": "No se pudo quitar del lienzo"
+    "deleteFailed": "No se pudo quitar del lienzo",
+    "name": "Nombre de referencia",
+    "renameHint": "Escribe el nombre en el prompt para insertar una mención con @",
+    "renameFailed": "No se pudo cambiar el nombre de la referencia",
+    "versionFailed": "No se pudo cambiar la versión",
+    "replace": "Reemplazar",
+    "replaceFailed": "No se pudo reemplazar este nodo",
+    "replaceDropped": "Un vídeo subido solo puede ser vídeo de referencia. Se quitaron las entradas que usaban este nodo como imagen",
+    "replaceFormats": {
+      "image": "Elige una imagen PNG, JPEG o WebP",
+      "video": "Elige un vídeo MP4 o WebM",
+      "audio": "Elige un audio MP3, WAV u OGG"
+    },
+    "bypassed": "Omitido"
+  },
+  "tools": {
+    "title": "Herramientas del nodo",
+    "marks": "Editar con marcas",
+    "editVideo": "Editar vídeo",
+    "align": "Alinear",
+    "fullscreen": "Pantalla completa",
+    "undo": "Deshacer",
+    "redo": "Rehacer",
+    "more": "Más herramientas"
+  },
+  "results": {
+    "joined": "Vídeo unido",
+    "part": "Parte {number}",
+    "title": "Todos los resultados",
+    "previous": "Resultado anterior",
+    "next": "Resultado siguiente",
+    "use": "Usar el resultado {number}"
+  },
+  "history": {
+    "title": "Historial de versiones",
+    "version": "Versión {number}",
+    "undo": "Deshacer",
+    "redo": "Rehacer",
+    "noUndo": "No hay nada que deshacer",
+    "noRedo": "No hay nada que rehacer",
+    "conflict": "No se puede deshacer ni rehacer: el contenido ha cambiado",
+    "failed": "No se pudo deshacer o rehacer este paso"
   },
   "labels": {
     "composition": "Composición",
     "variation": "Variación",
     "upload": "Subida",
-    "draft": "Borrador"
+    "draft": "Borrador",
+    "text": "Texto",
+    "script": "Guion"
   },
   "edges": {
     "ref": "Ref. {index}",
@@ -80,12 +132,16 @@
       "start": "Fotograma inicial",
       "end": "Fotograma final",
       "video": "Vídeo de referencia",
-      "remove": "Quitar entrada"
+      "audio": "Audio de referencia",
+      "remove": "Quitar entrada",
+      "prompt": "Añadido al prompt"
     },
     "removed": {
       "one": "Se quitó {count} entrada que el modelo no admite",
       "other": "Se quitaron {count} entradas que el modelo no admite"
-    }
+    },
+    "audio": "Audio",
+    "prompt": "Prompt"
   },
   "plus": {
     "continue": "Continuar",
@@ -96,7 +152,97 @@
     "refused": "Un resultado generado conserva sus entradas. Arrastra a un espacio vacío para crear un nodo",
     "addInput": "Añadir entrada",
     "loop": "Esta conexión formaría un bucle",
-    "audio": "El audio no se puede usar como entrada"
+    "audio": "El audio no se puede usar como entrada",
+    "menu": {
+      "image": "Generar imagen",
+      "start": "Generar vídeo con fotograma inicial",
+      "end": "Generar vídeo con fotograma final",
+      "ref": "Generar vídeo con imagen de referencia",
+      "video": "Generar vídeo con vídeo de referencia",
+      "audio": "Generar vídeo con audio de referencia",
+      "prompt": "Generar vídeo",
+      "speech": "Generar voz",
+      "effect": "Generar efecto de sonido",
+      "music": "Generar música",
+      "dub": "Generar sonido para el vídeo",
+      "separate": "Separar voces"
+    }
+  },
+  "cut": {
+    "title": "Línea de tiempo",
+    "empty": "Selecciona nodos en el lienzo y elige Añadir a la línea de tiempo",
+    "loadFailed": "No se pudo cargar la línea de tiempo",
+    "expand": "Ampliar",
+    "dock": "Acoplar debajo del lienzo",
+    "close": "Cerrar la línea de tiempo",
+    "ratio": "Relación de aspecto",
+    "ratioFollow": "Igual que el primer clip",
+    "updated": "El nodo de origen tiene un nuevo resultado",
+    "updates": {
+      "one": "{count} clip tiene un nuevo resultado",
+      "other": "{count} clips tienen nuevos resultados"
+    },
+    "replace": "Reemplazar",
+    "replaceAll": "Reemplazar todo",
+    "exported": "{name} exportado y añadido al lienzo"
+  },
+  "stale": {
+    "label": "Fuente actualizada",
+    "from": {
+      "one": "Fuente actualizada: {names}",
+      "other": "Fuentes actualizadas: {names}"
+    },
+    "refresh": "Nueva versión con las fuentes actualizadas",
+    "count": {
+      "one": "{count} nodo tiene fuentes actualizadas",
+      "other": "{count} nodos tienen fuentes actualizadas"
+    }
+  },
+  "run": {
+    "title": "Generar en secuencia",
+    "start": {
+      "one": "Generar {count} nodo",
+      "other": "Generar {count} nodos"
+    },
+    "total": "Total",
+    "balance": "Saldo",
+    "active": "Ya hay una generación en secuencia en curso en este lienzo. Detenla primero",
+    "tooMany": "Genera hasta {max} nodos a la vez",
+    "startFailed": "No se pudo iniciar la generación",
+    "stopFailed": "No se pudo detener la generación",
+    "stop": "Detener",
+    "retry": "Revisar los nodos que no se generaron",
+    "reconfirm": "Confirmar de nuevo",
+    "reload": "Recargar página",
+    "progress": "Generación en secuencia: {launched} de {total} iniciados",
+    "removedNode": "Nodo eliminado",
+    "freeShort": "Los créditos gratuitos no sirven para algunos de estos modelos o ajustes",
+    "locked": "En espera de iniciarse en una secuencia. No se puede editar hasta que se inicie",
+    "inQueue": "En secuencia: {state}",
+    "blocked": {
+      "label": "Bloqueado",
+      "prompt": "El prompt está vacío",
+      "marks": "Tiene marcas. Selecciona el nodo y genéralo por separado",
+      "running": "Este nodo aún se está generando",
+      "source": "Un nodo fuente está bloqueado"
+    },
+    "state": {
+      "waiting": "Esperando las fuentes",
+      "limited": "Esperando un turno de generación",
+      "launching": "Iniciando",
+      "skipped": "Omitido",
+      "failed": "No se pudo iniciar"
+    },
+    "reason": {
+      "rejected": "No se pudo iniciar: {message}",
+      "changed": "No se pudo iniciar: cambió después de confirmarlo",
+      "error": "No se pudo iniciar tras varios intentos",
+      "sourceFailed": "Omitido: una fuente falló",
+      "sourceSkipped": "Omitido: una fuente no se generó",
+      "sourceDraft": "Omitido: no se incluyó un borrador fuente",
+      "stopped": "Detenido antes de iniciarse",
+      "removed": "Omitido: el nodo se eliminó"
+    }
   },
   "paste": {
     "unsupported": "Pega imágenes, vídeos o archivos de audio"
@@ -121,13 +267,17 @@
     "inputRunning": "Esperando a que termine su entrada",
     "inputFailed": "Su entrada falló. Conecta otro nodo",
     "showInput": "Ver",
-    "placeholder": "Describe qué quieres generar...",
+    "placeholder": "Describe qué quieres generar, \"/\" para los preajustes",
     "placeholderChange": "Describe el cambio...",
     "prompt": "Prompt",
     "forkHint": "Al editar este prompt se crea una nueva versión junto a esta",
     "variation": "Variación",
     "continue": "Continuar",
-    "edit": "Editar"
+    "edit": "Editar",
+    "newVersion": "Nueva versión",
+    "regenerate": "Regenerar",
+    "discard": "Descartar cambios",
+    "inputText": "Primero añade texto a su entrada"
   },
   "draft": {
     "createFailed": "No se pudo crear el borrador",
@@ -203,7 +353,39 @@
     "addSelected": "Añadir {count} seleccionados",
     "removeSelected": "Quitar selección del grupo",
     "useAs": "Usar como",
-    "addFromLibrary": "Añadir desde Biblioteca"
+    "addFromLibrary": "Añadir desde Biblioteca",
+    "toTimeline": {
+      "one": "Añadir a la línea de tiempo",
+      "other": "Añadir {count} clips a la línea de tiempo"
+    },
+    "deleteVersion": "Eliminar esta versión",
+    "downloadSelected": "Descargar selección",
+    "alignLeft": "Alinear a la izquierda",
+    "alignTop": "Alinear arriba",
+    "alignMiddle": "Centrar verticalmente",
+    "distribute": "Distribuir horizontalmente",
+    "generateTo": "Generar hasta este nodo",
+    "generateDownstream": "Generar los borradores siguientes",
+    "generateSelected": {
+      "one": "Generar {count} borrador seleccionado",
+      "other": "Generar {count} borradores seleccionados"
+    },
+    "matchFrame": "Ajustar la proporción al fotograma inicial",
+    "copy": "Copiar",
+    "paste": "Pegar",
+    "duplicateSelected": "Duplicar",
+    "bypass": "Omitir",
+    "unbypass": "Dejar de omitir",
+    "frame": "Poner en un marco nuevo",
+    "newFrame": "Nuevo marco",
+    "moveToFrame": "Mover a un marco...",
+    "moveToFrameTitle": "Mover a un marco",
+    "removeFromFrame": "Quitar del marco",
+    "generateFrame": {
+      "one": "Generar {count} borrador",
+      "other": "Generar los {count} borradores"
+    },
+    "saveTemplate": "Guardar como plantilla"
   },
   "remove": {
     "title": {
@@ -222,21 +404,35 @@
     "placeholder": "Buscar por título, prompt o etiqueta",
     "empty": "No hay nodos coincidentes"
   },
+  "list": {
+    "title": "Nodos",
+    "allKinds": "Todo",
+    "allStatuses": "Todos los estados",
+    "status": {
+      "running": "En curso",
+      "failed": "Fallido",
+      "done": "Completado"
+    },
+    "sort": {
+      "kind": "Por tipo",
+      "status": "Por estado"
+    }
+  },
   "shortcuts": {
     "title": "Atajos de teclado",
     "close": "Cerrar",
     "or": "o",
     "create": "Crear",
     "select": "Seleccionar",
-    "groups": "Grupos",
+    "groups": "Marcos y grupos",
     "canvas": "Lienzo",
     "general": "General",
     "continue": "Continuar desde el nodo",
     "newVersion": "Nueva versión",
     "generate": "Generar el borrador",
-    "duplicate": "Duplicar como borrador",
+    "duplicate": "Duplicar",
     "link": "Unir selección en un nodo nuevo",
-    "paste": "Pegar archivos como nodos",
+    "paste": "Pegar nodos o archivos",
     "newNode": "Nuevo nodo",
     "marquee": "Selección por área",
     "addToSelection": "Añadir a la selección",
@@ -268,8 +464,13 @@
     "space": "Espacio",
     "freeLayout": "Diseño libre",
     "autoLayout": "Diseño automático",
-    "noUndo": "Deshacer no está disponible en el lienzo",
-    "noRedo": "Rehacer no está disponible en el lienzo"
+    "copy": "Copiar nodos",
+    "dragCopy": "Duplicar al arrastrar",
+    "bypass": "Omitir o restaurar borradores",
+    "frame": "Poner la selección en un marco",
+    "minimap": "Mostrar u ocultar minimapa",
+    "undo": "Deshacer",
+    "redo": "Rehacer"
   },
   "mention": {
     "thisCanvas": "Este lienzo",
@@ -277,7 +478,10 @@
       "one": "Buscar en {amount} nodo",
       "other": "Buscar en {amount} nodos"
     },
-    "none": "No hay nodos coincidentes"
+    "none": "No hay nodos coincidentes",
+    "character": "Personaje",
+    "scene": "Escenario",
+    "prop": "Objeto"
   },
   "addTo": {
     "title": "Añadir al lienzo",
@@ -288,5 +492,406 @@
   },
   "added": "Añadido a {name}",
   "alreadyAdded": "Ya está en {name}",
-  "alreadyHere": "Ya está en este lienzo"
+  "alreadyHere": "Ya está en este lienzo",
+  "chat": {
+    "placeholder": "Describe qué preparar, \"@\" para señalar un nodo",
+    "emptyTitle": "Construye en este lienzo",
+    "emptyText": "El agente lee este lienzo, escribe textos y guiones, añade borradores y conecta sus entradas. Los nodos seleccionados se envían con tu mensaje como referencias. Tú generas los borradores en el lienzo, o le pides al agente que indique los nodos para que los confirmes.",
+    "deleteText": "Se eliminarán \"{name}\" y sus mensajes. Lo que añadió seguirá en el lienzo.",
+    "referenceLimit": "Solo se referencian los primeros {count} nodos seleccionados",
+    "nodesGone": "Estos nodos están ocultos o ya no están en el lienzo",
+    "syncFailed": "No se pudo actualizar el lienzo. Recarga la página para ver los cambios",
+    "loadFailed": "No se pudieron cargar los chats",
+    "run": {
+      "nodes": {
+        "one": "{count} nodo",
+        "other": "{count} nodos"
+      },
+      "review": "Revisar y confirmar",
+      "notNow": "Ahora no",
+      "notNowPlaceholder": "¿Por qué ahora no? (opcional)",
+      "unavailable": "Los nodos de esta tarjeta ya no están en el lienzo o ya se generaron",
+      "pending": {
+        "one": "Confirma la generación de {count} nodo",
+        "other": "Confirma la generación de {count} nodos"
+      },
+      "started": {
+        "one": "Generación de {count} nodo iniciada",
+        "other": "Generación de {count} nodos iniciada"
+      },
+      "finished": "Generación en secuencia terminada",
+      "stopped": "Generación en secuencia detenida",
+      "superseded": "Sustituida por una solicitud de generación más reciente"
+    },
+    "refine": {
+      "upscale": "Ampliar",
+      "open": "Por confirmar: {tool}",
+      "opened": "Herramienta abierta: {tool}",
+      "declined": "Ahora no",
+      "superseded": "Sustituida por una solicitud más reciente",
+      "action": "Abrir herramienta",
+      "notNow": "Ahora no",
+      "notNowPlaceholder": "¿Por qué ahora no? (opcional)",
+      "unavailable": "Este resultado ya no está en el lienzo o no admite esta herramienta"
+    }
+  },
+  "add": {
+    "title": "Añadir al lienzo",
+    "placeholder": "Nodos, herramientas, plantillas, biblioteca",
+    "empty": "Sin resultados",
+    "nodes": "Nodos",
+    "tools": "Herramientas",
+    "library": "Biblioteca",
+    "image": "Imagen",
+    "video": "Vídeo",
+    "upload": "Subir archivos"
+  },
+  "batch": {
+    "failed": "No se pudieron añadir los nodos",
+    "limit": "Hasta {count} nodos a la vez",
+    "modelReplaced": "Algunos modelos no están disponibles y se han sustituido por el predeterminado"
+  },
+  "bypass": {
+    "notice": "Este borrador se omite",
+    "unavailable": "No se puede omitir: no tiene entrada principal o el paso siguiente no puede usarla"
+  },
+  "frames": {
+    "untitled": "Marco sin título",
+    "defaultTitle": "Marco {number}",
+    "menu": "Opciones de {name}",
+    "count": {
+      "one": "{count} nodo",
+      "other": "{count} nodos"
+    },
+    "collapse": "Contraer",
+    "expand": "Expandir",
+    "lock": "Bloquear posición",
+    "unlock": "Desbloquear posición",
+    "tidy": "Ordenar marco",
+    "color": "Color",
+    "colors": {
+      "0": "Terracota",
+      "1": "Azul",
+      "2": "Verde",
+      "3": "Morado",
+      "4": "Ámbar",
+      "5": "Turquesa",
+      "6": "Rosa"
+    },
+    "rename": "Cambiar nombre del marco",
+    "remove": "Quitar marco y conservar nodos",
+    "createFailed": "No se pudo crear el marco",
+    "saveFailed": "No se pudo actualizar el marco",
+    "deleteFailed": "No se pudo quitar el marco"
+  },
+  "minimap": {
+    "title": "Minimapa",
+    "show": "Mostrar minimapa",
+    "hide": "Ocultar minimapa"
+  },
+  "templates": {
+    "title": "Plantillas",
+    "manage": "Gestionar plantillas",
+    "nodes": {
+      "one": "{count} nodo",
+      "other": "{count} nodos"
+    },
+    "empty": "No hay plantillas. Selecciona borradores o nodos generados y elige «Guardar como plantilla»",
+    "import": "Importar",
+    "export": "Exportar",
+    "rename": "Cambiar nombre de la plantilla",
+    "delete": "Eliminar plantilla",
+    "deleteTitle": "¿Eliminar {name}?",
+    "deleteText": "No se puede deshacer. Los nodos ya añadidos siguen en el lienzo.",
+    "defaultName": "Plantilla {number}",
+    "saved": "Plantilla guardada",
+    "loadFailed": "No se pudieron cargar las plantillas",
+    "saveFailed": "No se pudo guardar la plantilla",
+    "renameFailed": "No se pudo cambiar el nombre de la plantilla",
+    "deleteFailed": "No se pudo eliminar la plantilla",
+    "invalidFile": "Este archivo no es una plantilla de lienzo",
+    "unsupportedVersion": "Esta plantilla procede de una versión más reciente. Recarga la página e inténtalo de nuevo"
+  },
+  "picture": {
+    "crop": "Recortar",
+    "ratio": "Proporción",
+    "free": "Libre",
+    "original": "Original",
+    "split": "Dividir en cuadrícula",
+    "columns": "Columnas",
+    "rows": "Filas",
+    "fewer": "Reducir",
+    "more": "Aumentar",
+    "splitHint": "Arrastra las líneas para ajustarlas. Haz clic en una celda para excluirla",
+    "splitInto": {
+      "one": "Dividir en {count} imagen",
+      "other": "Dividir en {count} imágenes"
+    },
+    "cell": "Celda {number}",
+    "turnLeft": "Girar a la izquierda",
+    "turnRight": "Girar a la derecha",
+    "flipHorizontal": "Voltear horizontalmente",
+    "flipVertical": "Voltear verticalmente",
+    "cropped": "recortada",
+    "rotated": "girada",
+    "flipped": "volteada",
+    "failed": "No se pudo procesar esta imagen"
+  },
+  "mask": {
+    "brush": "Pincel",
+    "eraser": "Goma",
+    "rect": "Rectángulo",
+    "lasso": "Lazo",
+    "invert": "Invertir selección",
+    "clear": "Borrar selección",
+    "size": "Tamaño",
+    "placeholder": "Describe qué cambiar en la zona seleccionada",
+    "hint": "Selecciona una zona de la imagen"
+  },
+  "outpaint": {
+    "placeholder": "Describe la zona ampliada (opcional)",
+    "hint": "Arrastra el marco o elige una proporción",
+    "narrow": "El lado largo puede medir hasta {count} veces el corto"
+  },
+  "text": {
+    "clashTitle": "Otra persona cambió este texto",
+    "clashText": "Otra persona guardó un texto nuevo mientras editabas. ¿Quieres conservar el texto que escribiste o el que hay ahora en el lienzo?",
+    "clashMine": "Conservar mi texto",
+    "clashTheirs": "Conservar el otro texto",
+    "new": "Nuevo texto",
+    "edit": "Editar texto",
+    "copy": "Copiar texto",
+    "placeholder": "Escribe texto…",
+    "empty": "Haz doble clic para escribir",
+    "describe": "Obtener prompt",
+    "describeAgain": "Volver a obtener el prompt",
+    "describing": "Obteniendo prompt…",
+    "describeFailed": "No se pudo obtener el prompt",
+    "createFailed": "No se pudo crear el texto",
+    "saveFailed": "No se pudo guardar el texto",
+    "insert": "Insertar en el prompt",
+    "expand": "Ampliar texto",
+    "polish": "Pulir texto",
+    "writing": "Reescribiendo…",
+    "writeFailed": "No se pudo reescribir el texto"
+  },
+  "script": {
+    "new": "Nuevo guion",
+    "edit": "Editar historia",
+    "placeholder": "Escribe una historia o pega un guion…",
+    "empty": "Haz doble clic para escribir una historia",
+    "breakdown": "Desglosar",
+    "breakdownAgain": "Desglosar de nuevo",
+    "fromText": "Desglosar en planos",
+    "running": "Desglosando la historia…",
+    "failed": "No se pudo desglosar la historia",
+    "fromVideo": "Desglose de planos",
+    "fromVideoAgain": "Repetir desglose",
+    "watching": "Desglosando el video plano por plano…",
+    "watchFailed": "No se pudo desglosar este video",
+    "watchNote": "Detecta los cortes y escribe en un nodo de guion el tamaño del plano, el movimiento de cámara, la luz, la acción y los prompts para recrear cada plano. Admite videos de hasta {minutes} minutos y {shots} planos.",
+    "dialogue": "Reconocer diálogos",
+    "dialogueNote": "Las líneas reconocidas se añaden a su plano. Los videos sin sonido no se cobran y los fallos se reembolsan.",
+    "perMinute": "{count} / min",
+    "watchStart": "Iniciar desglose",
+    "notes": "Editar cambios",
+    "notesPlaceholder": "Describe qué cambiar, por ejemplo llevar la escena a una noche nevada…",
+    "notesEmpty": "Inicia el desglose desde la barra de herramientas",
+    "expand": "Desplegar en el lienzo",
+    "characters": "Personajes",
+    "scenes": "Escenas",
+    "shots": "Planos",
+    "media": "Borradores por plano",
+    "both": "Imagen y vídeo",
+    "stills": "Solo imagen",
+    "clips": "Solo vídeo",
+    "note": "Las imágenes de los planos usan los personajes y las escenas como referencia. La duración del vídeo sigue la de cada plano. No se usan créditos hasta que generes.",
+    "tooMany": "Añade hasta {max} borradores a la vez.",
+    "add": {
+      "one": "Añadir {count} borrador",
+      "other": "Añadir {count} borradores"
+    },
+    "count": {
+      "characters": {
+        "one": "{count} personaje",
+        "other": "{count} personajes"
+      },
+      "scenes": {
+        "one": "{count} escena",
+        "other": "{count} escenas"
+      },
+      "shots": {
+        "one": "{count} plano",
+        "other": "{count} planos"
+      }
+    }
+  },
+  "audio": {
+    "new": "Nuevo audio",
+    "unsupportedInput": "Esto no puede ser una entrada de este audio",
+    "needsVideo": "Conecta primero un vídeo",
+    "needsAudio": "Conecta primero un audio",
+    "unknownLength": "No se pudo leer la duración de la entrada. Conecta otro archivo",
+    "sourceLength": "La entrada debe durar entre {min} y {max} segundos",
+    "placeholder": {
+      "speech": "Escribe el texto que se leerá",
+      "effect": "Describe el sonido",
+      "music": "Describe el género, el ambiente y los instrumentos",
+      "dub": "Describe los diálogos, los efectos y la música"
+    },
+    "lyrics": "Letra",
+    "lyricsPlaceholder": "Letra (opcional)",
+    "price": {
+      "characters": "{credits}/1000 caracteres",
+      "minute": "{credits}/min",
+      "call": "{credits} por audio"
+    },
+    "sources": "Entradas",
+    "voice": "Voz",
+    "searchVoices": "Buscar voces",
+    "noVoices": "No se encontraron voces",
+    "female": "Femenina",
+    "male": "Masculina",
+    "style": "Entonación",
+    "stylePlaceholder": "Por ejemplo: tranquila, lenta, casi un susurro",
+    "speed": "Velocidad",
+    "instrumental": "Instrumental",
+    "loop": "Bucle continuo"
+  },
+  "videoEdit": {
+    "unsupportedInput": "Este contenido no se puede usar como entrada de este vídeo",
+    "needsPerson": "Añade una imagen de la persona que quieres usar",
+    "needsConsent": "Confirma que tienes permiso para usar la imagen de esta persona",
+    "noImages": "Este modelo no admite imágenes de referencia",
+    "formats": "Este modelo admite vídeos {formats}",
+    "addPerson": "Añadir imagen de la persona",
+    "addImage": "Añadir imagen de referencia",
+    "price": "{credits}/s",
+    "placeholder": {
+      "edit": "Describe qué quieres cambiar",
+      "extend": "Describe qué ocurre a continuación",
+      "swap": "Describe el resultado (opcional)",
+      "motion": "Describe la escena (opcional)"
+    },
+    "consent": "Tengo permiso para usar la imagen de esta persona",
+    "direction": "Continuar",
+    "directions": {
+      "after": "Después del final",
+      "before": "Antes del inicio"
+    },
+    "added": "Duración añadida",
+    "keepAudio": "Conservar el sonido original",
+    "sum": "{seconds} s × {rate} = {total} créditos",
+    "extendSum": "Nuevo: {added} s × {rate} + original: {seconds} s × {source} = {total} créditos",
+    "segments": {
+      "title": "Editar solo algunas partes",
+      "start": "Inicio de la parte {number}",
+      "end": "Fin de la parte {number}",
+      "remove": "Quitar la parte {number}",
+      "add": "Añadir otra parte",
+      "total": "{seconds} s en total",
+      "count": {
+        "one": "{count} parte",
+        "other": "{count} partes"
+      },
+      "sum": {
+        "one": "{count} parte, {seconds} s × {rate} (redondeo al alza) = {total} créditos",
+        "other": "{count} partes, {seconds} s × {rate} (cada una redondeada al alza) = {total} créditos"
+      },
+      "tooLong": "El vídeo completo puede durar {max} segundos como máximo. Edita solo algunas partes de este",
+      "outside": "Cada parte debe durar entre {min} y {max} segundos, estar dentro del vídeo y no solaparse"
+    },
+    "at": {
+      "title": "Extender desde un momento concreto",
+      "after": "Conserva el vídeo hasta {time} y continúa desde ahí",
+      "before": "Conserva el vídeo desde {time} y añade lo que ocurre antes",
+      "outside": "Elige un momento dentro del vídeo"
+    },
+    "tiers": {
+      "standard": "Estándar",
+      "pro": "Pro"
+    }
+  },
+  "camera": {
+    "angle": "Ángulo de cámara",
+    "light": "Iluminación",
+    "yaw": "Dirección",
+    "pitch": "Altura",
+    "shot": "Encuadre",
+    "brightness": "Brillo",
+    "temperature": "Temperatura de color",
+    "quality": "Calidad de la luz",
+    "soft": "Suave",
+    "hard": "Dura",
+    "modes": {
+      "single": "Una vista",
+      "turnaround": "Tres vistas",
+      "cameras": "Multicámara"
+    },
+    "sides": {
+      "front": "Frente",
+      "frontRight": "Delante a la derecha",
+      "right": "Derecha",
+      "backRight": "Detrás a la derecha",
+      "back": "Espalda",
+      "backLeft": "Detrás a la izquierda",
+      "left": "Izquierda",
+      "frontLeft": "Delante a la izquierda"
+    },
+    "heights": {
+      "top": "Cenital",
+      "high": "Picado",
+      "level": "A la altura de los ojos",
+      "low": "Contrapicado"
+    },
+    "shots": {
+      "closeUp": "Primer plano",
+      "medium": "Plano medio",
+      "full": "Plano entero",
+      "wide": "Plano general"
+    },
+    "levels": {
+      "1": "muy tenue, con la mayor parte de la imagen en sombra",
+      "2": "tenue",
+      "3": "moderado",
+      "4": "intenso",
+      "5": "muy fuerte, con luces altas marcadas en el lado iluminado"
+    },
+    "tones": {
+      "warm": "luz cálida",
+      "neutral": "luz blanca neutra",
+      "cool": "luz fría"
+    },
+    "softLight": "suave, con bordes de sombra graduales",
+    "hardLight": "dura, con bordes de sombra nítidos",
+    "viewPrompt": "{side}, {height}, {shot}: vuelve a fotografiar la misma escena de la imagen de referencia desde esta posición de cámara, desplazada {yaw}° en horizontal alrededor del sujeto con una inclinación de {pitch}°. Mantén los rostros, el cabello, la ropa, las poses, los objetos, el entorno, la luz y el estilo de la imagen de referencia, y completa lo que muestra el nuevo ángulo de forma coherente con la escena.",
+    "turnaroundPrompt": "Vista, {side}: el sujeto de la imagen de referencia, para una hoja de personaje. Cuerpo entero en el encuadre, de pie con naturalidad, a la altura de los ojos, fondo liso gris claro, luz uniforme. Mantén el rostro, el cabello, la complexión, la ropa y los accesorios de la imagen de referencia, y muestra un solo sujeto.",
+    "lightPrompt": "Cambia la iluminación de la imagen de referencia. Dirección de la luz principal: {side} del sujeto, {yaw}° en horizontal, {pitch}° de altura; brillo: {brightness}; color: {tone} de unos {temperature} K; calidad: {quality}. Las sombras, las luces altas y los reflejos deben coincidir con la nueva luz principal. No cambies la composición, la posición de la cámara, los rostros, las poses, la ropa, los objetos ni el fondo."
+  },
+  "comments": {
+    "title": "Comentarios",
+    "add": "Añadir un comentario",
+    "open": "Abrir el comentario de {name}",
+    "placeholder": "Escribe un comentario",
+    "reply": "Responder",
+    "send": "Enviar",
+    "resolve": "Marcar como resuelto",
+    "reopen": "Reabrir",
+    "edit": "Editar comentario",
+    "delete": "Eliminar comentario",
+    "closedAccount": "Cuenta cerrada",
+    "failed": "No se pudo actualizar el comentario"
+  },
+  "share": {
+    "title": "Compartir lienzo",
+    "create": "Crear enlace",
+    "access": "Permiso",
+    "view": "Solo lectura",
+    "edit": "Puede editar",
+    "viewHint": "Cualquiera que tenga el enlace puede ver el lienzo sin iniciar sesión.",
+    "editHint": "Cualquiera que tenga el enlace puede editar el lienzo tras iniciar sesión, pero no generar ni añadir archivos.",
+    "revoke": "Revocar enlace",
+    "signIn": "Inicia sesión para editar",
+    "ownerOnly": "Solo el propietario del lienzo puede añadir archivos o resultados"
+  }
 }

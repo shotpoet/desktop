@@ -18,9 +18,12 @@ def load_plugins():
         PLUGINS.append(module)
 
 
-def plugin_reply(method, path, query, body):
+def plugin_reply(method, path, query, body, headers):
     for module in PLUGINS:
-        result = module.handle(method, path, query, body, STATE)
+        if hasattr(module, 'handle_http'):
+            result = module.handle_http(method, path, query, body, STATE, headers)
+        else:
+            result = module.handle(method, path, query, body, STATE)
         if result is not None:
             return result
     return None
@@ -54,6 +57,8 @@ auth = {'challenge': None}
 class H(BaseHTTPRequestHandler):
     def log_message(self, fmt, *a): sys.stderr.write('MOCK ' + (fmt % a) + '\n')
     def js(self, code, body):
+        if callable(body):
+            return body(self)
         if code == 204:
             self.send_response(204); self.end_headers(); return
         req = getattr(self, '_req', None)
@@ -72,7 +77,7 @@ class H(BaseHTTPRequestHandler):
             sys.stderr.write(f"MOCK AUTHORIZE state={q['state'][0]}\n")
             self.send_response(200); self.send_header('Content-Type','text/html'); self.end_headers(); self.wfile.write(b'ok'); return
         if u.path not in PUBLIC_GET and not self.authed(): return
-        plugin = plugin_reply('GET', u.path, q, None)
+        plugin = plugin_reply('GET', u.path, q, None, self.headers)
         if plugin is not None: return self.js(plugin[0], plugin[1])
         if u.path.startswith('/api/files/'):
             import os
@@ -135,7 +140,7 @@ class H(BaseHTTPRequestHandler):
                 self.send_response(200); self.send_header('Content-Type','application/json'); self.send_header('Set-Cookie', f'sp_session={TOKEN}; Path=/; HttpOnly'); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data); return
             return self.js(401, {'message':'expired'})
         if not self.authed(): return
-        plugin = plugin_reply('POST', self.path, {}, body)
+        plugin = plugin_reply('POST', self.path, {}, body, self.headers)
         if plugin is not None: return self.js(plugin[0], plugin[1])
         if self.path == '/api/agent/sessions/s1/messages':
             m = {'seq': len(messages)+1,'role':'user','kind':'text','createdAt':'','content':{'text':body['text']}}
@@ -155,7 +160,7 @@ class H(BaseHTTPRequestHandler):
         if method == 'DELETE' and u.path == '/api/session':
             sys.stderr.write('MOCK LOGOUT\n'); return self.js(200, {})
         if not self.authed(): return
-        plugin = plugin_reply(method, u.path, parse_qs(u.query), body)
+        plugin = plugin_reply(method, u.path, parse_qs(u.query), body, self.headers)
         if plugin is not None: return self.js(plugin[0], plugin[1])
         self.js(200, {})
     def do_DELETE(self): self._other('DELETE')

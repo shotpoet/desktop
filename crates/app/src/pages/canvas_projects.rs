@@ -1,0 +1,576 @@
+//! 当前工作区的画布项目列表，项目封面与 Agent 共用缩略图缓存
+
+use std::{rc::Rc, sync::Arc};
+
+use gpui_kit::base::StyledExt as _;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use shotpoet_core::api::{
+    Client, Error,
+    canvas_projects::{CanvasProject, LinkedProject},
+};
+
+use super::widgets::{date_medium, project_covers};
+use crate::chat::time::{ago_of, now_millis};
+use crate::i18n::{t, t_with};
+use crate::store::{AppStore, OpenCanvas, OpenLibrary, SessionExpired, storyboard::failure_text};
+use crate::theme::{Palette, ThemeExt, Typography};
+use crate::ui::{
+    button,
+    dialog::{Confirm, confirm},
+    icon,
+    menu::{self, Entry, Item, MenuEvent, MenuView},
+    popup::{Align, CellMap, Place, Side},
+    toast, tooltip,
+};
+use crate::workspace::{
+    chrome,
+    layout::{Layout, SIDEBAR_WIDTH},
+};
+
+pub struct CanvasProjects {
+    store: Entity<AppStore>,
+    projects: Vec<CanvasProject>,
+    loading: bool,
+    failed: bool,
+    released: bool,
+    writing: bool,
+    menu: Option<(String, Entity<MenuView>)>,
+    editing: Option<(String, Entity<InputState>)>,
+    cells: CellMap,
+}
+
+enum Change {
+    Create,
+    Rename { key: String, name: String, keep_on_error: bool },
+    Delete(String),
+    Link { key: String, agent: Option<String> },
+}
+
+impl Change {
+    async fn apply(&self, client: &Client) -> Result<Option<CanvasProject>, Error> {
+        match self {
+            Self::Create => client.create_canvas_project().await.map(Some),
+            Self::Rename { key, name, .. } => client.rename_canvas_project(key, name).await.map(Some),
+            Self::Delete(key) => client.delete_canvas_project(key).await.map(|_| None),
+            Self::Link { key, agent } => client.link_canvas_project(key, agent.as_deref()).await.map(Some),
+        }
+    }
+
+    fn error(&self) -> &'static str {
+        match self {
+            Self::Create => "canvas.projects.createFailed",
+            Self::Rename { .. } => "canvas.projects.renameFailed",
+            Self::Delete(_) => "canvas.projects.deleteFailed",
+            Self::Link { agent: Some(_), .. } => "canvas.projects.linkFailed",
+            Self::Link { agent: None, .. } => "canvas.projects.unlinkFailed",
+        }
+    }
+}
+
+impl CanvasProjects {
+    pub fn new(store: Entity<AppStore>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        let client = store.read(cx).client.clone();
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(features)) = shotpoet_core::spawn(async move { client.released_features().await }).await {
+                let _ = this.update(cx, |this, cx| {
+                    this.released = features.iter().any(|key| key == "agent");
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+
+        let mut this = Self {
+            store,
+            projects: Vec::new(),
+            loading: false,
+            failed: false,
+            released: false,
+            writing: false,
+            menu: None,
+            editing: None,
+            cells: CellMap::default(),
+        };
+        this.reload(cx);
+        this
+    }
+
+    pub fn saving(&self) -> bool {
+        self.writing
+    }
+
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
+        if self.loading || self.writing {
+            return;
+        }
+        self.loading = true;
+        self.failed = false;
+        cx.notify();
+
+        let client = self.store.read(cx).client.clone();
+        cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move { client.canvas_projects().await }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.loading = false;
+                match result {
+                    Ok(Ok(projects)) => {
+                        this.projects = projects;
+                        let paths =
+                            this.projects.iter().flat_map(|project| project.covers.iter().filter_map(|out| out.image.clone())).collect();
+                        this.store.update(cx, |store, cx| store.prefetch_paths(paths, cx));
+                    }
+                    Ok(Err(Error::Unauthorized)) => this.store.update(cx, |_, cx| cx.emit(SessionExpired)),
+                    _ => this.failed = true,
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn open(&self, slug: String, cx: &mut Context<Self>) {
+        if self.writing {
+            return;
+        }
+        let Some(target) = OpenCanvas::new(slug, Vec::new()) else {
+            return toast::error(cx, t("canvas.board.loadFailed"));
+        };
+        self.store.update(cx, |_, cx| cx.emit(target));
+    }
+
+    fn write(&mut self, change: Change, cx: &mut Context<Self>) {
+        if self.writing || self.loading {
+            return;
+        }
+        self.menu = None;
+        self.writing = true;
+        cx.notify();
+        let client = self.store.read(cx).client.clone();
+        cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move {
+                let result = change.apply(&client).await;
+                (change, result)
+            })
+            .await;
+            let _ = this.update(cx, |this, cx| {
+                this.writing = false;
+                cx.notify();
+                let Ok((change, result)) = result else {
+                    return toast::error(cx, t("canvas.projects.loadFailed"));
+                };
+                match result {
+                    Ok(Some(project)) => {
+                        this.editing = None;
+                        if matches!(change, Change::Link { .. }) {
+                            if let Some(item) = this.projects.iter_mut().find(|item| item.key == project.key) {
+                                *item = project;
+                            }
+                        } else {
+                            if matches!(change, Change::Create) {
+                                this.open(project.slug.clone(), cx);
+                            }
+                            this.projects.retain(|item| item.key != project.key);
+                            this.projects.insert(0, project);
+                        }
+                    }
+                    Ok(None) => {
+                        if let Change::Delete(key) = change {
+                            this.projects.retain(|item| item.key != key);
+                        }
+                    }
+                    Err(Error::Unauthorized) => this.store.update(cx, |_, cx| cx.emit(SessionExpired)),
+                    Err(error) => {
+                        if !matches!(change, Change::Rename { keep_on_error: true, .. }) {
+                            this.editing = None;
+                        }
+                        toast::error(cx, failure_text(&error, &t(change.error())));
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn rename(&mut self, key: &str, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.writing || self.loading {
+            return;
+        }
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(name.to_owned()).validate(|text, _| text.chars().count() <= 120));
+        cx.subscribe_in(&input, window, |this, source, event: &InputEvent, _, cx| {
+            if this.writing || !matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                return;
+            }
+            let Some((key, _)) = this.editing.as_ref().filter(|(_, current)| current == source) else { return };
+            let name = source.read(cx).value().trim().to_owned();
+            if name.is_empty() || this.projects.iter().any(|project| project.key == *key && project.name == name) {
+                this.editing = None;
+                cx.notify();
+            } else {
+                this.write(Change::Rename { key: key.clone(), name, keep_on_error: matches!(event, InputEvent::PressEnter { .. }) }, cx);
+            }
+        })
+        .detach();
+        self.menu = None;
+        input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
+        self.editing = Some((key.to_owned(), input));
+        cx.notify();
+    }
+
+    fn menu(&mut self, key: &str, cx: &mut Context<Self>) {
+        if self.writing || self.loading {
+            return;
+        }
+        if self.menu.as_ref().is_some_and(|(owner, _)| owner == key) {
+            self.menu = None;
+            cx.notify();
+            return;
+        }
+        let Some(project) = self.projects.iter().find(|item| item.key == key) else { return };
+        let page = cx.entity().downgrade();
+        let edit = {
+            let (page, key, name) = (page.clone(), key.to_owned(), project.name.clone());
+            Item::new(t("canvas.projects.rename"), move |window, cx| {
+                let _ = page.update(cx, |this, cx| this.rename(&key, &name, window, cx));
+            })
+            .icon("edit")
+        };
+        let mut entries = vec![Entry::Item(edit)];
+        let store = self.store.read(cx);
+        if let Some(linked) = &project.agent {
+            let (page, key, agent) = (page.clone(), key.to_owned(), linked.key.clone());
+            entries.push(Entry::Item(
+                Item::new(t_with("canvas.projects.openLinked", &[("name", linked.name.clone())]), move |_, cx| {
+                    super::nav::go_project(&agent, cx);
+                })
+                .icon("nav-agent"),
+            ));
+            entries.push(Entry::Item(
+                Item::new(t("canvas.projects.unlink"), move |_, cx| {
+                    let _ = page.update(cx, |this, cx| this.write(Change::Link { key: key.clone(), agent: None }, cx));
+                })
+                .icon("nav-agent"),
+            ));
+        } else if self.released
+            || store.acct.profile.as_ref().is_some_and(|profile| profile.features.iter().any(|feature| feature == "agent"))
+        {
+            let (page, key, client) = (page.clone(), key.to_owned(), store.client.clone());
+            entries.push(Entry::Submenu {
+                icon: Some("nav-agent"),
+                label: t("canvas.projects.link").into(),
+                trail: None,
+                width: 240.,
+                entries: vec![Entry::Custom(Rc::new(move |window, cx, _| {
+                    window
+                        .use_keyed_state("canvas-link", cx, |_, cx| {
+                            let mut list = LinkTargets { page: page.clone(), key: key.clone(), client: client.clone(), targets: None };
+                            list.load(cx);
+                            list
+                        })
+                        .into_any_element()
+                }))],
+            });
+        }
+        let delete = {
+            let key = key.to_owned();
+            let name = project.name.clone();
+            Item::new(t("common.delete"), move |_, cx| {
+                let (page, key) = (page.clone(), key.clone());
+                confirm(
+                    cx,
+                    Confirm {
+                        title: t("canvas.projects.delete").into(),
+                        text: t_with("canvas.projects.deleteText", &[("name", name.clone())]).into(),
+                        ok: t("common.delete").into(),
+                        danger: true,
+                        on_ok: Rc::new(move |_, cx| {
+                            let _ = page.update(cx, |this, cx| this.write(Change::Delete(key.clone()), cx));
+                        }),
+                    },
+                );
+            })
+            .icon("delete")
+        };
+        entries.extend([Entry::Separator, Entry::Item(delete)]);
+        let menu = cx.new(|_| MenuView::new(entries, 244.));
+        cx.subscribe(&menu, |this, _, _: &MenuEvent, cx| {
+            this.menu = None;
+            cx.notify();
+        })
+        .detach();
+        self.menu = Some((key.to_owned(), menu));
+        cx.notify();
+    }
+
+    fn card(&self, project: &CanvasProject, width: f32, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let height = (width * 9. / 16.).round();
+        let key = &project.key;
+        let cell = self.cells.get(key);
+        let menu = self.menu.as_ref().filter(|(owner, _)| owner == key);
+        let name = &project.name;
+        let title = if let Some((_, input)) = self.editing.as_ref().filter(|(owner, _)| owner == key) {
+            div()
+                .h(px(20.))
+                .w_full()
+                .border_b_1()
+                .border_color(p.border)
+                .when(self.writing, |el| el.opacity(0.6))
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                    if event.keystroke.key == "escape" && !this.writing {
+                        cx.stop_propagation();
+                        this.editing = None;
+                        cx.notify();
+                    }
+                }))
+                .child(div().mx(px(-10.)).h(px(20.)).h_flex().items_center().child(div().w_full().h(px(32.)).flex_none().child(
+                    Input::new(input).appearance(false).bordered(false).readonly(self.writing).aria_label(t("canvas.projects.name")),
+                )))
+                .into_any_element()
+        } else {
+            let (key, name) = (key.clone(), name.clone());
+            div()
+                .id(SharedString::from(format!("canvas-rename-{key}")))
+                .h(px(20.))
+                .group("canvas-title")
+                .max_w_full()
+                .h_flex()
+                .items_center()
+                .gap(px(4.))
+                .t_body()
+                .cursor_pointer()
+                .child(div().min_w_0().truncate().child(name.clone()))
+                .child(div().opacity(0.).group_hover("canvas-title", |el| el.opacity(1.)).child(icon("edit", 16, p.secondary)))
+                .on_click(cx.listener(move |this, _, window, cx| this.rename(&key, &name, window, cx)))
+                .into_any_element()
+        };
+
+        let options = div()
+            .id(SharedString::from(format!("canvas-options-{key}")))
+            .relative()
+            .mt(px(-2.))
+            .size(px(24.))
+            .flex_none()
+            .h_flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .cursor_pointer()
+            .when(menu.is_some(), |el| el.bg(p.surface_hover))
+            .when(menu.is_none(), |el| el.opacity(0.).group_hover("canvas-project", |el| el.opacity(1.)))
+            .hover(|el| el.bg(p.surface_hover))
+            .tooltip(tooltip::text(t_with("canvas.projects.options", &[("name", name.clone())])))
+            .child(cell.track())
+            .child(icon("menu", 16, p.secondary))
+            .on_click(cx.listener({
+                let key = key.clone();
+                move |this, _, _, cx| this.menu(&key, cx)
+            }))
+            .when_some(menu, |holder, (_, view)| {
+                let page = cx.entity().downgrade();
+                holder.child(menu::show(window, cx, view, cell.get(), Place::new(Side::Below, Align::End, 4.), move |_, cx| {
+                    let _ = page.update(cx, |this, cx| {
+                        this.menu = None;
+                        cx.notify();
+                    });
+                }))
+            });
+
+        let mut info = vec![t_with("canvas.projects.nodes", &[("count", project.nodes.to_string())])];
+        if project.updated_at > 0 {
+            let seconds = (now_millis() - project.updated_at) / 1000;
+            if seconds >= 30 * 86_400
+                && let Some(date) = chrono::DateTime::from_timestamp_millis(project.updated_at)
+            {
+                info.push(date_medium(&date.with_timezone(&chrono::Local).to_rfc3339()));
+            } else {
+                info.push(ago_of(seconds, project.updated_at));
+            }
+        }
+        if let Some(agent) = &project.agent {
+            info.push(t_with("canvas.projects.linked", &[("name", agent.name.clone())]));
+        }
+
+        div()
+            .id(SharedString::from(format!("canvas-card-{key}")))
+            .group("canvas-project")
+            .w(px(width))
+            .flex_none()
+            .v_flex()
+            .child(
+                div()
+                    .id(SharedString::from(format!("canvas-cover-{key}")))
+                    .w_full()
+                    .h(px(height))
+                    .overflow_hidden()
+                    .rounded(px(16.))
+                    .bg(if project.covers.iter().any(|out| out.image.is_some()) { p.surface } else { p.surface_hover })
+                    .cursor_pointer()
+                    .hover(|el| el.shadow(p.popover()))
+                    .child(project_covers(&self.store.read(cx).images, &project.covers, "nav-canvas", width, height, p))
+                    .on_click(cx.listener({
+                        let slug = project.slug.clone();
+                        move |this, _, _, cx| this.open(slug.clone(), cx)
+                    })),
+            )
+            .child(
+                div()
+                    .mt(px(12.))
+                    .h_flex()
+                    .items_start()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(title)
+                            .child(div().mt(px(2.)).truncate().t_caption().text_color(p.tertiary).child(info.join(" · "))),
+                    )
+                    .child(options),
+            )
+            .into_any_element()
+    }
+}
+
+impl Render for CanvasProjects {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = cx.theme();
+        let rail = if Layout::get(cx).sidebar_collapsed { 0. } else { SIDEBAR_WIDTH };
+        let width = (f32::from(window.viewport_size().width) - rail - 64.).max(1.);
+        let columns = ((width + 16.) / 296.).floor().max(1.);
+        let card = ((width - (columns - 1.) * 16.) / columns).floor();
+        let grid = div().h_flex().items_start().flex_wrap().gap_x(px(16.)).gap_y(px(32.));
+        let content = if self.failed {
+            div()
+                .mt(px(72.))
+                .v_flex()
+                .items_center()
+                .gap(px(16.))
+                .t_lead()
+                .text_color(p.secondary)
+                .child(t("canvas.projects.loadFailed"))
+                .child(button::outline("canvas-retry", t("common.retry")).on_click(cx.listener(|this, _, _, cx| this.reload(cx))))
+                .into_any_element()
+        } else if self.projects.is_empty() && self.loading {
+            grid.children((0..4).map(|_| {
+                div()
+                    .w(px(card))
+                    .v_flex()
+                    .child(div().h(px(card * 9. / 16.)).rounded(px(16.)).bg(p.surface_hover))
+                    .child(div().mt(px(12.)).h(px(20.)).w(px(card * 0.4)).rounded_full().bg(p.surface_hover))
+            }))
+            .into_any_element()
+        } else if self.projects.is_empty() {
+            div().mt(px(72.)).t_lead().text_center().text_color(p.tertiary).child(t("canvas.projects.empty")).into_any_element()
+        } else {
+            grid.children(self.projects.iter().map(|project| self.card(project, card, p, window, cx))).into_any_element()
+        };
+
+        div()
+            .id("canvas-projects-page")
+            .v_flex()
+            .size_full()
+            .bg(p.background)
+            .child(
+                div()
+                    .h(px(chrome::TITLE_BAR))
+                    .flex_none()
+                    .h_flex()
+                    .items_center()
+                    .px(px(12.))
+                    .window_control_area(WindowControlArea::Drag)
+                    .children(chrome::window_start(cx))
+                    .child(div().flex_1())
+                    .when(chrome::WINDOW_CONTROLS > 0., |el| el.child(chrome::window_controls())),
+            )
+            .child(
+                div().id("canvas-projects-scroll").flex_1().min_h_0().overflow_y_scroll().child(
+                    div()
+                        .v_flex()
+                        .px(px(32.))
+                        .pt(px(16.))
+                        .pb(px(48.))
+                        .child(
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .mb(px(16.))
+                                .child(div().t_title().flex_1().child(t("canvas.projects.title")))
+                                .child(
+                                    button::outline("canvas-disk", t("nav.folder"))
+                                        .icon("nav-library")
+                                        .on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |_, cx| cx.emit(OpenLibrary)))),
+                                )
+                                .child(
+                                    button::dark("canvas-new", t("canvas.projects.new"))
+                                        .icon("plus")
+                                        .busy(self.writing || self.loading)
+                                        .on_click(cx.listener(|this, _, _, cx| this.write(Change::Create, cx))),
+                                ),
+                        )
+                        .child(content),
+                ),
+            )
+    }
+}
+
+/// 展开关联菜单时读取当前工作区里尚未关联画布的 Agent 项目
+struct LinkTargets {
+    page: WeakEntity<CanvasProjects>,
+    key: String,
+    client: Arc<Client>,
+    targets: Option<Result<Vec<LinkedProject>, Error>>,
+}
+
+impl LinkTargets {
+    fn load(&mut self, cx: &mut Context<Self>) {
+        self.targets = None;
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            if let Ok(result) = shotpoet_core::spawn(async move { client.agent_link_targets().await }).await {
+                let _ = this.update(cx, |this, cx| {
+                    this.targets = Some(result);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+}
+
+impl Render for LinkTargets {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = cx.theme();
+        let label = |key| div().p(px(8.)).t_body().text_color(p.tertiary).child(t(key)).into_any_element();
+        match &self.targets {
+            None => label("canvas.addTo.loading"),
+            Some(Err(_)) => menu::row("link-retry", p, false)
+                .child(t("canvas.addTo.loadFailed"))
+                .on_click(cx.listener(|this, _, _, cx| this.load(cx)))
+                .into_any_element(),
+            Some(Ok(targets)) if targets.is_empty() => label("canvas.projects.noLinkable"),
+            Some(Ok(targets)) => div()
+                .id("link-targets")
+                .max_h(px(400.))
+                .overflow_y_scroll()
+                .children(targets.iter().enumerate().map(|(i, agent)| {
+                    let id = agent.key.clone();
+                    menu::row(("link-agent", i), p, false).child(div().truncate().child(agent.name.clone())).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            let _ = this.page.update(cx, |page, cx| {
+                                page.write(Change::Link { key: this.key.clone(), agent: Some(id.clone()) }, cx);
+                            });
+                        },
+                    ))
+                }))
+                .into_any_element(),
+        }
+    }
+}

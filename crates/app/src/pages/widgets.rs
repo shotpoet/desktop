@@ -1,8 +1,12 @@
 //! 外框、起始页与项目管理共用的小函数：整窗浮层、描边、日期与封面图；按钮、对话框、菜单、开关、分段控件、提示条与悬停提示用 `ui` 下的部件
 
+use gpui_kit::base::StyledExt as _;
 use gpui_kit::*;
+use shotpoet_core::agent::Output;
 
+use crate::images::Images;
 use crate::theme::Palette;
+use crate::ui::icon;
 
 /// 铺满窗口的浮层：绘制在其余内容之上，坐标原点为窗口左上角
 pub fn overlay(window: &Window, child: impl IntoElement) -> AnyElement {
@@ -35,13 +39,56 @@ pub fn date_medium(iso: &str) -> String {
     }
 }
 
-/// 站内预览图：读到前与读取失败时为 `fallback` 底色；铺满并裁成 `radius` 圆角
-pub fn cover(images: &crate::images::Images, path: Option<&str>) -> AnyElement {
-    match path.and_then(|path| images.get(path)) {
-        Some(crate::images::Thumb::Ready(image)) => {
-            img(ImageSource::Image(image)).size_full().object_fit(ObjectFit::Cover).into_any_element()
-        }
-        _ => div().size_full().into_any_element(),
+fn thumbnail(images: &Images, path: &str) -> Option<Img> {
+    match images.get(path) {
+        Some(crate::images::Thumb::Ready(image)) => Some(img(ImageSource::Image(image)).size_full().object_fit(ObjectFit::Cover)),
+        _ => None,
+    }
+}
+
+/// 站内预览图，未加载时露出容器底色
+pub fn cover(images: &Images, path: Option<&str>) -> AnyElement {
+    path.and_then(|path| thumbnail(images, path)).map(IntoElement::into_any_element).unwrap_or_else(|| div().size_full().into_any_element())
+}
+
+/// 封面：最近的至多四张产物，一张时铺满，两张并排，三张时第一张占左侧整列，四张为 2 x 2
+pub fn project_covers(images: &Images, covers: &[Output], empty_icon: &'static str, width: f32, height: f32, p: Palette) -> AnyElement {
+    let items: Vec<&str> = covers.iter().filter_map(|output| output.image.as_deref()).take(4).collect();
+
+    if items.is_empty() {
+        return div().size_full().flex().items_center().justify_center().child(icon(empty_icon, 20, p.tertiary)).into_any_element();
+    }
+
+    let gap = 2.;
+    let half_w = (width - gap) / 2.;
+    let half_h = (height - gap) / 2.;
+    let tile = |index: usize, w: f32, h: f32| {
+        let radius = |outer| px(if outer { 16. } else { 0. });
+        let len = items.len();
+        div().w(px(w)).h(px(h)).flex_none().overflow_hidden().children(thumbnail(images, items[index]).map(|image| {
+            image
+                .rounded_tl(radius(index == 0))
+                .rounded_tr(radius(index == 1 || len == 1))
+                .rounded_bl(radius(index == if len == 4 { 2 } else { 0 }))
+                .rounded_br(radius(index == len - 1))
+        }))
+    };
+
+    match items.len() {
+        1 => tile(0, width, height).into_any_element(),
+        2 => div().h_flex().gap(px(gap)).child(tile(0, half_w, height)).child(tile(1, half_w, height)).into_any_element(),
+        3 => div()
+            .h_flex()
+            .gap(px(gap))
+            .child(tile(0, half_w, height))
+            .child(div().v_flex().gap(px(gap)).child(tile(1, half_w, half_h)).child(tile(2, half_w, half_h)))
+            .into_any_element(),
+        _ => div()
+            .h_flex()
+            .gap(px(gap))
+            .child(div().v_flex().gap(px(gap)).child(tile(0, half_w, half_h)).child(tile(2, half_w, half_h)))
+            .child(div().v_flex().gap(px(gap)).child(tile(1, half_w, half_h)).child(tile(3, half_w, half_h)))
+            .into_any_element(),
     }
 }
 

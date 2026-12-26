@@ -1,0 +1,21 @@
+{
+  "audioTools": {
+    "speech": "Voz",
+    "effect": "Efecto de sonido",
+    "music": "Música",
+    "dub": "Sonido para vídeo",
+    "separate": "Separación de voces"
+  },
+  "videoEditTools": {
+    "edit": "Modificar el contenido",
+    "extend": "Continuar",
+    "swap": "Sustituir persona",
+    "motion": "Transferir movimiento"
+  },
+  "audioUse": "Uso",
+  "removeVersion": "Los archivos generados se conservarán en la biblioteca.",
+  "clashDraft": "Otra persona guardó el borrador mientras lo editabas. ¿Qué versión quieres conservar?",
+  "keepMine": "Conservar mi borrador",
+  "keepTheirs": "Conservar el otro borrador",
+  "leaveUnsaved": "Hay cambios en los nodos sin guardar. Si sales del lienzo, se perderán."
+}

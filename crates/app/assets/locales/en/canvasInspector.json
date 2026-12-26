@@ -1,0 +1,21 @@
+{
+  "audioTools": {
+    "speech": "Speech",
+    "effect": "Sound effect",
+    "music": "Music",
+    "dub": "Video sound",
+    "separate": "Voice separation"
+  },
+  "videoEditTools": {
+    "edit": "Edit footage",
+    "extend": "Extend",
+    "swap": "Replace person",
+    "motion": "Transfer motion"
+  },
+  "audioUse": "Use",
+  "removeVersion": "Generated files stay in your library.",
+  "clashDraft": "Someone else saved this draft while you were editing. Which version do you want to keep?",
+  "keepMine": "Keep my draft",
+  "keepTheirs": "Keep their draft",
+  "leaveUnsaved": "Some node changes are unsaved. Leaving the canvas will discard them."
+}

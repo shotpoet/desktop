@@ -45,7 +45,7 @@ impl CanvasIndex {
     }
 
     /// 每轮只加载一批在最早待识别的生成之后有改动的画布
-    pub(super) async fn refresh<C: Cloud>(&mut self, cloud: &C, since: i64) -> Result<(), CloudError> {
+    pub(super) async fn refresh<C: Cloud>(&mut self, cloud: &C, since: i64, team: Option<&str>) -> Result<(), CloudError> {
         self.has_more = false;
         if self.unavailable_until.is_some_and(|retry| retry > Instant::now()) {
             return Ok(());
@@ -90,7 +90,7 @@ impl CanvasIndex {
             }
 
             remaining -= 1;
-            let generations = match generation_keys(cloud, &project.slug).await {
+            let generations = match generation_keys(cloud, &project.slug, team).await {
                 Ok(keys) => keys,
                 Err(error) if matches!(error.status(), Some(403..=405)) => HashSet::new(),
                 Err(error) if matches!(error.status(), Some(401 | 409)) => {
@@ -113,8 +113,13 @@ impl CanvasIndex {
     }
 }
 
-async fn generation_keys<C: Cloud>(cloud: &C, slug: &str) -> Result<HashSet<String>, CloudError> {
-    let board = cloud.get(&format!("{PROJECTS}/{slug}")).await?;
+async fn generation_keys<C: Cloud>(cloud: &C, slug: &str, team: Option<&str>) -> Result<HashSet<String>, CloudError> {
+    let mut path = format!("{PROJECTS}/{slug}");
+    if let Some(key) = team {
+        path.push('?');
+        path.push_str(&url::form_urlencoded::Serializer::new(String::new()).append_pair("team", key).finish());
+    }
+    let board = cloud.get(&path).await?;
     let nodes = board["nodes"].as_array().ok_or_else(|| CloudError::Network("invalid canvas nodes".to_owned()))?;
     let mut keys = HashSet::new();
 
@@ -156,10 +161,10 @@ mod tests {
         let cloud = HttpCloud::new(&mock);
         let mut index = CanvasIndex::default();
 
-        index.refresh(cloud.as_ref(), 100).await.unwrap();
+        index.refresh(cloud.as_ref(), 100, None).await.unwrap();
         assert!(index.has_more());
         assert_eq!(mock.requests("/api/canvas/projects/").len(), MAX_BOARDS_PER_POLL);
-        index.refresh(cloud.as_ref(), 100).await.unwrap();
+        index.refresh(cloud.as_ref(), 100, None).await.unwrap();
         assert!(!index.has_more());
         assert_eq!(mock.requests("/api/canvas/projects/").len(), MAX_BOARDS_PER_POLL + 1);
     }
@@ -191,19 +196,19 @@ mod tests {
         let mut index = CanvasIndex::default();
 
         for _ in 0..2 {
-            index.refresh(cloud.as_ref(), 100).await.unwrap();
+            index.refresh(cloud.as_ref(), 100, None).await.unwrap();
             assert_eq!(index.project("g1"), Some("夜景"));
             assert_eq!(index.project("g2"), Some("夜景"));
             assert_eq!(index.project("text1"), None);
         }
         assert_eq!(mock.requests("/api/canvas/projects/").len(), 1);
 
-        index.refresh(cloud.as_ref(), 100).await.unwrap();
+        index.refresh(cloud.as_ref(), 100, None).await.unwrap();
         assert_eq!(index.project("g1"), None);
         assert_eq!(index.project("g3"), Some("雨夜"));
 
         for _ in 0..2 {
-            index.refresh(cloud.as_ref(), 100).await.unwrap();
+            index.refresh(cloud.as_ref(), 100, None).await.unwrap();
             assert_eq!(index.project("g3"), None);
         }
         assert_eq!(mock.requests(PROJECTS).len(), 6);

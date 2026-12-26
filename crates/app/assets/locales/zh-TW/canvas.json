@@ -16,7 +16,14 @@
     "loadFailed": "無法載入專案",
     "createFailed": "無法新增專案",
     "renameFailed": "無法重新命名專案",
-    "deleteFailed": "無法刪除專案"
+    "deleteFailed": "無法刪除專案",
+    "link": "關聯 Agent 專案",
+    "unlink": "解除關聯",
+    "linked": "已關聯 {name}",
+    "noLinkable": "沒有可關聯的 Agent 專案",
+    "linkFailed": "無法關聯專案",
+    "unlinkFailed": "無法解除關聯",
+    "openLinked": "開啟 Agent 專案 {name}"
   },
   "board": {
     "loadFailed": "無法載入此專案"
@@ -31,14 +38,16 @@
     "group": "群組",
     "groups": "群組列表",
     "tidy": "整理",
-    "shortcuts": "快速鍵"
+    "shortcuts": "快速鍵",
+    "list": "節點列表"
   },
   "toolbar": {
     "position": "工具列位置",
     "left": "左側",
     "right": "右側",
     "top": "頂部",
-    "bottom": "底部"
+    "bottom": "底部",
+    "sound": "聲音"
   },
   "hud": {
     "zoomOut": "縮小",
@@ -56,13 +65,56 @@
       "other": "{count} 個輸入"
     },
     "chooseFailed": "無法切換輸出",
-    "deleteFailed": "無法從畫布移除"
+    "deleteFailed": "無法從畫布移除",
+    "name": "素材名稱",
+    "renameHint": "在提示詞中輸入自訂名稱，自動插入 @ 引用",
+    "renameFailed": "無法重新命名素材",
+    "versionFailed": "無法切換版本",
+    "replace": "替換",
+    "replaceFailed": "無法替換此節點",
+    "replaceDropped": "上傳的影片只能作為參考影片，把此節點用作圖片的輸入已移除",
+    "replaceFormats": {
+      "image": "請選擇 PNG、JPEG 或 WebP 圖片",
+      "video": "請選擇 MP4 或 WebM 影片",
+      "audio": "請選擇 MP3、WAV 或 OGG 音訊"
+    },
+    "bypassed": "已略過"
+  },
+  "tools": {
+    "title": "節點工具",
+    "marks": "標註修改",
+    "editVideo": "編輯影片",
+    "align": "對齊",
+    "fullscreen": "全螢幕",
+    "undo": "復原",
+    "redo": "重做",
+    "more": "更多工具"
+  },
+  "results": {
+    "joined": "接回原片",
+    "part": "第 {number} 段",
+    "title": "全部結果",
+    "previous": "上一個結果",
+    "next": "下一個結果",
+    "use": "使用第 {number} 個結果"
+  },
+  "history": {
+    "title": "版本記錄",
+    "version": "版本 {number}",
+    "undo": "復原",
+    "redo": "重做",
+    "noUndo": "沒有可復原的操作",
+    "noRedo": "沒有可重做的操作",
+    "conflict": "內容已有新的變更，無法復原或重做這一步",
+    "failed": "這一步沒有復原或重做成功"
   },
   "labels": {
     "composition": "合成",
     "variation": "變體",
     "upload": "上傳",
-    "draft": "草稿"
+    "draft": "草稿",
+    "text": "文字",
+    "script": "腳本"
   },
   "edges": {
     "ref": "參考 {index}",
@@ -77,11 +129,15 @@
       "start": "首幀",
       "end": "尾幀",
       "video": "參考影片",
-      "remove": "移除輸入"
+      "audio": "參考音訊",
+      "remove": "移除輸入",
+      "prompt": "併入提示詞"
     },
     "removed": {
       "other": "已移除 {count} 個模型無法使用的輸入"
-    }
+    },
+    "audio": "音訊",
+    "prompt": "提示詞"
   },
   "plus": {
     "continue": "繼續",
@@ -92,7 +148,93 @@
     "refused": "已生成的結果不能變更輸入，拖到空白處可新增節點",
     "addInput": "新增輸入",
     "loop": "這樣連接會形成循環",
-    "audio": "音訊不能作為輸入"
+    "audio": "音訊不能作為輸入",
+    "menu": {
+      "image": "生成圖片",
+      "start": "作為首幀生成影片",
+      "end": "作為尾幀生成影片",
+      "ref": "作為參考圖生成影片",
+      "video": "作為參考影片生成影片",
+      "audio": "作為參考音訊生成影片",
+      "prompt": "生成影片",
+      "speech": "生成配音",
+      "effect": "生成音效",
+      "music": "生成音樂",
+      "dub": "為影片配音",
+      "separate": "分離人聲"
+    }
+  },
+  "cut": {
+    "title": "時間軸",
+    "empty": "選取畫布上的節點，從選單送入時間軸",
+    "loadFailed": "無法載入時間軸",
+    "expand": "展開",
+    "dock": "停靠到畫布底部",
+    "close": "收合時間軸",
+    "ratio": "畫面比例",
+    "ratioFollow": "跟隨第一個片段",
+    "updated": "來源節點有新結果",
+    "updates": {
+      "other": "{count} 個片段有新結果"
+    },
+    "replace": "取代",
+    "replaceAll": "全部取代",
+    "exported": "已匯出 {name} 並加入畫布"
+  },
+  "stale": {
+    "label": "來源已更新",
+    "from": {
+      "other": "已更新的來源：{names}"
+    },
+    "refresh": "用新來源生成新版本",
+    "count": {
+      "other": "{count} 個節點的來源已更新"
+    }
+  },
+  "run": {
+    "title": "連續生成",
+    "start": {
+      "other": "生成 {count} 個節點"
+    },
+    "total": "合計",
+    "balance": "餘額",
+    "active": "此畫布有進行中的連續生成，請先停止",
+    "tooMany": "一次最多生成 {max} 個節點",
+    "startFailed": "無法開始生成",
+    "stopFailed": "無法停止生成",
+    "stop": "停止",
+    "retry": "重新確認未生成的節點",
+    "reconfirm": "重新確認",
+    "reload": "重新整理頁面",
+    "progress": "連續生成：已發起 {launched} / {total}",
+    "removedNode": "已移除的節點",
+    "freeShort": "免費點數不能用於其中的部分模型或規格",
+    "locked": "在連續生成的佇列裡等待發起，發起前不能修改",
+    "inQueue": "連續生成：{state}",
+    "blocked": {
+      "label": "受阻",
+      "prompt": "提示詞為空",
+      "marks": "帶標註，請選取節點單獨生成",
+      "running": "此節點還在生成",
+      "source": "來源節點受阻"
+    },
+    "state": {
+      "waiting": "等待來源",
+      "limited": "等待生成名額",
+      "launching": "發起中",
+      "skipped": "已略過",
+      "failed": "發起失敗"
+    },
+    "reason": {
+      "rejected": "發起失敗：{message}",
+      "changed": "發起失敗：內容在確認之後有變化",
+      "error": "發起失敗：多次嘗試後仍未發起",
+      "sourceFailed": "已略過：來源生成失敗",
+      "sourceSkipped": "已略過：來源未生成",
+      "sourceDraft": "已略過：來源草稿不在本次生成中",
+      "stopped": "已停止，未生成",
+      "removed": "已略過：節點已移除"
+    }
   },
   "paste": {
     "unsupported": "請貼上圖片、影片或音訊檔案"
@@ -117,13 +259,17 @@
     "inputRunning": "等待作為輸入的節點生成完成",
     "inputFailed": "作為輸入的節點生成失敗，請改連其他節點",
     "showInput": "查看",
-    "placeholder": "描述你想生成的內容……",
+    "placeholder": "描述你想生成的內容，輸入「/」使用預設",
     "placeholderChange": "描述要修改的內容……",
     "prompt": "提示詞",
     "forkHint": "修改此提示詞會在旁邊新增一個版本",
     "variation": "變體",
     "continue": "繼續",
-    "edit": "編輯"
+    "edit": "編輯",
+    "newVersion": "新版本",
+    "regenerate": "重新生成",
+    "discard": "放棄修改",
+    "inputText": "請先填寫作為輸入的文字"
   },
   "draft": {
     "createFailed": "無法新增草稿",
@@ -197,7 +343,36 @@
     "addSelected": "加入所選的 {count} 個",
     "removeSelected": "將所選移出群組",
     "useAs": "用作",
-    "addFromLibrary": "從資源庫新增"
+    "addFromLibrary": "從資源庫新增",
+    "toTimeline": {
+      "other": "將 {count} 個片段送入時間軸"
+    },
+    "deleteVersion": "刪除此版本",
+    "downloadSelected": "下載所選",
+    "alignLeft": "靠左對齊",
+    "alignTop": "靠上對齊",
+    "alignMiddle": "垂直置中",
+    "distribute": "水平等距",
+    "generateTo": "生成到此節點",
+    "generateDownstream": "生成下游草稿",
+    "generateSelected": {
+      "other": "生成所選的 {count} 個草稿"
+    },
+    "matchFrame": "比例符合首幀",
+    "copy": "複製",
+    "paste": "貼上",
+    "duplicateSelected": "建立副本",
+    "bypass": "略過",
+    "unbypass": "取消略過",
+    "frame": "放入新畫框",
+    "newFrame": "新增畫框",
+    "moveToFrame": "移入畫框……",
+    "moveToFrameTitle": "移入畫框",
+    "removeFromFrame": "移出畫框",
+    "generateFrame": {
+      "other": "生成全部 {count} 個草稿"
+    },
+    "saveTemplate": "存為範本"
   },
   "remove": {
     "title": {
@@ -206,7 +381,7 @@
     "text": {
       "other": "{count} 個節點將從畫布移除。生成結果和上傳檔案仍保留在資源庫中。"
     },
-    "textWithSteps": "{count} 個節點及其後續步驟將從畫布移除。生成結果和上傳檔案仍保留在資源庫中。",
+    "textWithSteps": "將從畫布移除所選節點及其後續步驟，共 {count} 個節點。生成結果和上傳檔案仍保留在資源庫中。",
     "ok": "移除"
   },
   "find": {
@@ -214,21 +389,35 @@
     "placeholder": "依標題、提示詞或標籤搜尋",
     "empty": "沒有符合的節點"
   },
+  "list": {
+    "title": "節點",
+    "allKinds": "全部",
+    "allStatuses": "全部狀態",
+    "status": {
+      "running": "進行中",
+      "failed": "失敗",
+      "done": "已完成"
+    },
+    "sort": {
+      "kind": "依類型",
+      "status": "依狀態"
+    }
+  },
   "shortcuts": {
     "title": "鍵盤快速鍵",
     "close": "關閉",
     "or": "或",
     "create": "創作",
     "select": "選取",
-    "groups": "群組",
+    "groups": "畫框與群組",
     "canvas": "畫布",
     "general": "通用",
     "continue": "從節點繼續",
     "newVersion": "新版本",
     "generate": "生成草稿",
-    "duplicate": "複製為草稿",
+    "duplicate": "建立副本",
     "link": "將所選連接到新節點",
-    "paste": "貼上檔案為節點",
+    "paste": "貼上節點或檔案",
     "newNode": "新增節點",
     "marquee": "框選",
     "addToSelection": "加入選取",
@@ -260,15 +449,23 @@
     "space": "空白鍵",
     "freeLayout": "自由擺放",
     "autoLayout": "自動排版",
-    "noUndo": "畫布不支援復原",
-    "noRedo": "畫布不支援重做"
+    "copy": "複製節點",
+    "dragCopy": "拖曳建立副本",
+    "bypass": "略過或恢復草稿",
+    "frame": "將所選放入畫框",
+    "minimap": "顯示或隱藏縮圖導覽",
+    "undo": "復原",
+    "redo": "重做"
   },
   "mention": {
     "thisCanvas": "此畫布",
     "search": {
       "other": "搜尋 {amount} 個節點"
     },
-    "none": "沒有符合的節點"
+    "none": "沒有符合的節點",
+    "character": "角色",
+    "scene": "場景",
+    "prop": "道具"
   },
   "addTo": {
     "title": "加入畫布",
@@ -279,5 +476,394 @@
   },
   "added": "已加入 {name}",
   "alreadyAdded": "已在 {name} 中",
-  "alreadyHere": "已在此畫布中"
+  "alreadyHere": "已在此畫布中",
+  "chat": {
+    "placeholder": "描述要搭建的內容，輸入「@」引用節點",
+    "emptyTitle": "在這塊畫布上搭建",
+    "emptyText": "Agent 讀取這塊畫布，撰寫文字與腳本，新增草稿並連好輸入。選取的節點作為引用隨訊息送出。草稿由你在畫布上發起生成，也可以讓 Agent 列出要生成的節點，由你確認後開始。",
+    "deleteText": "「{name}」及其訊息將被刪除。它新增的內容仍保留在畫布上。",
+    "referenceLimit": "只引用選取的前 {count} 個節點",
+    "nodesGone": "這些節點已隱藏或已不在畫布上",
+    "syncFailed": "無法更新畫布，重新整理頁面後可看到變更",
+    "loadFailed": "無法載入對話",
+    "run": {
+      "nodes": {
+        "other": "{count} 個節點"
+      },
+      "review": "查看並確認",
+      "notNow": "暫不生成",
+      "notNowPlaceholder": "為什麼暫不生成？（選填）",
+      "unavailable": "卡片上的節點已不在畫布上或已經生成",
+      "pending": {
+        "other": "待確認生成 {count} 個節點"
+      },
+      "started": {
+        "other": "已開始生成 {count} 個節點"
+      },
+      "finished": "連續生成已結束",
+      "stopped": "連續生成已停止",
+      "superseded": "已由新的連續生成請求接替"
+    },
+    "refine": {
+      "upscale": "放大",
+      "open": "待確認：{tool}",
+      "opened": "已開啟工具：{tool}",
+      "declined": "暫不處理",
+      "superseded": "已由新的請求接替",
+      "action": "開啟工具",
+      "notNow": "暫不處理",
+      "notNowPlaceholder": "為什麼暫不處理？（選填）",
+      "unavailable": "這張結果已不在畫布上，或不支援這個工具"
+    }
+  },
+  "add": {
+    "title": "新增到畫布",
+    "placeholder": "搜尋節點、工具、範本與資源庫",
+    "empty": "沒有符合的內容",
+    "nodes": "節點",
+    "tools": "工具",
+    "library": "資源庫",
+    "image": "圖片",
+    "video": "影片",
+    "upload": "上傳檔案"
+  },
+  "batch": {
+    "failed": "無法新增節點",
+    "limit": "一次最多 {count} 個節點",
+    "modelReplaced": "部分模型無法使用，已換成預設模型"
+  },
+  "bypass": {
+    "notice": "此草稿已略過",
+    "unavailable": "無法略過：沒有主要輸入，或下游無法使用主要輸入的內容"
+  },
+  "frames": {
+    "untitled": "未命名畫框",
+    "defaultTitle": "畫框 {number}",
+    "menu": "{name} 的選項",
+    "count": {
+      "other": "{count} 個節點"
+    },
+    "collapse": "收合",
+    "expand": "展開",
+    "lock": "鎖定位置",
+    "unlock": "解除鎖定位置",
+    "tidy": "整理畫框",
+    "color": "顏色",
+    "colors": {
+      "0": "赤陶紅",
+      "1": "藍色",
+      "2": "綠色",
+      "3": "紫色",
+      "4": "琥珀色",
+      "5": "青色",
+      "6": "粉紅色"
+    },
+    "rename": "重新命名畫框",
+    "remove": "移除畫框，保留節點",
+    "createFailed": "無法新增畫框",
+    "saveFailed": "無法更新畫框",
+    "deleteFailed": "無法移除畫框"
+  },
+  "minimap": {
+    "title": "縮圖導覽",
+    "show": "顯示縮圖導覽",
+    "hide": "隱藏縮圖導覽"
+  },
+  "templates": {
+    "title": "範本",
+    "manage": "管理範本",
+    "nodes": {
+      "other": "{count} 個節點"
+    },
+    "empty": "還沒有範本。選取草稿或生成節點，在選單裡選「存為範本」",
+    "import": "匯入",
+    "export": "匯出",
+    "rename": "重新命名範本",
+    "delete": "刪除範本",
+    "deleteTitle": "刪除「{name}」？",
+    "deleteText": "刪除後無法復原，已經插入畫布的節點不受影響。",
+    "defaultName": "範本 {number}",
+    "saved": "範本已儲存",
+    "loadFailed": "無法讀取範本",
+    "saveFailed": "無法儲存範本",
+    "renameFailed": "無法重新命名範本",
+    "deleteFailed": "無法刪除範本",
+    "invalidFile": "此檔案不是畫布範本",
+    "unsupportedVersion": "此範本由較新的版本匯出，請重新整理頁面後再試"
+  },
+  "picture": {
+    "crop": "裁切",
+    "ratio": "比例",
+    "free": "自由",
+    "original": "原圖",
+    "split": "宮格切分",
+    "columns": "欄",
+    "rows": "列",
+    "fewer": "減少",
+    "more": "增加",
+    "splitHint": "拖曳分割線調整位置，點擊格子可以不輸出",
+    "splitInto": {
+      "other": "切分為 {count} 張"
+    },
+    "cell": "第 {number} 格",
+    "turnLeft": "向左旋轉",
+    "turnRight": "向右旋轉",
+    "flipHorizontal": "水平翻轉",
+    "flipVertical": "垂直翻轉",
+    "cropped": "裁切",
+    "rotated": "旋轉",
+    "flipped": "翻轉",
+    "failed": "無法處理這張圖片"
+  },
+  "mask": {
+    "brush": "畫筆",
+    "eraser": "橡皮擦",
+    "rect": "矩形",
+    "lasso": "套索",
+    "invert": "反轉選取",
+    "clear": "清除選取範圍",
+    "size": "大小",
+    "placeholder": "描述所選區域要改成什麼",
+    "hint": "在畫面上選取區域"
+  },
+  "outpaint": {
+    "placeholder": "描述擴展區域的內容（選填）",
+    "hint": "拖曳外框或選擇比例",
+    "narrow": "長邊不能超過短邊的 {count} 倍"
+  },
+  "text": {
+    "clashTitle": "文字已被其他人修改",
+    "clashText": "你編輯期間，其他人儲存了新的文字。保留你寫的文字，還是畫布上現在的文字？",
+    "clashMine": "保留我的文字",
+    "clashTheirs": "保留對方的文字",
+    "new": "新增文字",
+    "edit": "編輯文字",
+    "copy": "複製文字",
+    "placeholder": "輸入文字……",
+    "empty": "按兩下輸入文字",
+    "describe": "反推提示詞",
+    "describeAgain": "重新反推提示詞",
+    "describing": "正在反推提示詞……",
+    "describeFailed": "無法反推提示詞",
+    "createFailed": "無法新增文字",
+    "saveFailed": "無法儲存文字",
+    "insert": "插入到提示詞",
+    "expand": "擴寫",
+    "polish": "潤飾",
+    "writing": "正在改寫……",
+    "writeFailed": "無法改寫文字"
+  },
+  "script": {
+    "new": "新增腳本",
+    "edit": "編輯故事",
+    "placeholder": "輸入故事或貼上劇本……",
+    "empty": "按兩下輸入故事",
+    "breakdown": "拆解",
+    "breakdownAgain": "重新拆解",
+    "fromText": "拆解為腳本",
+    "running": "正在拆解故事……",
+    "failed": "無法拆解故事",
+    "fromVideo": "拉片",
+    "fromVideoAgain": "重新拉片",
+    "watching": "正在逐鏡拆解影片……",
+    "watchFailed": "無法拆解這段影片",
+    "watchNote": "識別鏡頭切點，寫出每個鏡頭的景別、運鏡、光影、動作與復刻提示詞，放進腳本節點。支援至多 {minutes} 分鐘的影片，至多 {shots} 個鏡頭。",
+    "dialogue": "識別對白",
+    "dialogueNote": "識別出的台詞寫進對應的鏡頭。沒有音軌時不扣點數，失敗時退還。",
+    "perMinute": "{count} / 分鐘",
+    "watchStart": "開始拉片",
+    "notes": "編輯要求",
+    "notesPlaceholder": "輸入要改動的內容，如把場景換成雪夜……",
+    "notesEmpty": "從工具列開始拉片",
+    "expand": "展開到畫布",
+    "characters": "角色",
+    "scenes": "場景",
+    "shots": "分鏡",
+    "media": "每個分鏡的草稿",
+    "both": "圖片與影片",
+    "stills": "僅圖片",
+    "clips": "僅影片",
+    "note": "分鏡圖片以角色與場景為參考圖，影片時長依各分鏡設定。生成前不消耗點數。",
+    "tooMany": "單次最多加入 {max} 個草稿。",
+    "add": {
+      "other": "加入 {count} 個草稿"
+    },
+    "count": {
+      "characters": {
+        "other": "{count} 個角色"
+      },
+      "scenes": {
+        "other": "{count} 個場景"
+      },
+      "shots": {
+        "other": "{count} 個分鏡"
+      }
+    }
+  },
+  "audio": {
+    "new": "新增音訊",
+    "unsupportedInput": "這項內容不能作為此音訊的輸入",
+    "needsVideo": "請先連接一部影片",
+    "needsAudio": "請先連接一段音訊",
+    "unknownLength": "無法讀取輸入的時長，請改連其他檔案",
+    "sourceLength": "輸入的時長須在 {min} 到 {max} 秒之間",
+    "placeholder": {
+      "speech": "輸入要朗讀的文字",
+      "effect": "描述想要的聲音",
+      "music": "描述風格、情緒與樂器",
+      "dub": "描述對白、音效與音樂"
+    },
+    "lyrics": "歌詞",
+    "lyricsPlaceholder": "歌詞（選填）",
+    "price": {
+      "characters": "{credits}/千字元",
+      "minute": "{credits}/分鐘",
+      "call": "{credits}/次"
+    },
+    "sources": "輸入",
+    "voice": "音色",
+    "searchVoices": "搜尋音色",
+    "noVoices": "找不到音色",
+    "female": "女聲",
+    "male": "男聲",
+    "style": "語氣",
+    "stylePlaceholder": "例如：平靜、緩慢，接近耳語",
+    "speed": "語速",
+    "instrumental": "純音樂",
+    "loop": "無縫循環"
+  },
+  "videoEdit": {
+    "unsupportedInput": "這項內容不能作為此影片的輸入",
+    "needsPerson": "請加入一張人物圖片",
+    "needsConsent": "請確認有權使用該人物的肖像",
+    "noImages": "此模型不支援參考圖",
+    "formats": "此模型支援 {formats} 影片",
+    "addPerson": "加入人物圖片",
+    "addImage": "加入參考圖",
+    "price": "{credits}/秒",
+    "placeholder": {
+      "edit": "描述要修改的內容",
+      "extend": "描述接下來發生的內容",
+      "swap": "描述結果（選填）",
+      "motion": "描述場景（選填）"
+    },
+    "consent": "我有權使用該人物的肖像",
+    "direction": "續寫位置",
+    "directions": {
+      "after": "結尾之後",
+      "before": "開頭之前"
+    },
+    "added": "新增時長",
+    "keepAudio": "保留原聲",
+    "sum": "{seconds} 秒 × {rate} = {total} 點數",
+    "extendSum": "新增 {added} 秒 × {rate} + 原片 {seconds} 秒 × {source} = {total} 點數",
+    "segments": {
+      "title": "只改部分時段",
+      "start": "第 {number} 段的開頭",
+      "end": "第 {number} 段的結尾",
+      "remove": "移除第 {number} 段",
+      "add": "再加一段",
+      "total": "共 {seconds} 秒",
+      "count": {
+        "other": "{count} 段"
+      },
+      "sum": {
+        "other": "{count} 段共 {seconds} 秒 × {rate}（每段無條件進位）= {total} 點數"
+      },
+      "tooLong": "整段修改最長 {max} 秒，此影片請只改部分時段",
+      "outside": "每段須為 {min} 到 {max} 秒，在影片範圍內且互不重疊"
+    },
+    "at": {
+      "title": "從指定時間續寫",
+      "after": "保留 {time} 之前的畫面，從這裡向後續寫",
+      "before": "保留 {time} 之後的畫面，從這裡向前續寫",
+      "outside": "請選擇影片範圍內的時間"
+    },
+    "tiers": {
+      "standard": "標準",
+      "pro": "專業"
+    }
+  },
+  "camera": {
+    "angle": "多角度",
+    "light": "燈光",
+    "yaw": "水平方向",
+    "pitch": "高度",
+    "shot": "景別",
+    "brightness": "亮度",
+    "temperature": "色溫",
+    "quality": "光質",
+    "soft": "柔光",
+    "hard": "硬光",
+    "modes": {
+      "single": "單一視角",
+      "turnaround": "三視圖",
+      "cameras": "多機位"
+    },
+    "sides": {
+      "front": "正面",
+      "frontRight": "右前方",
+      "right": "右側",
+      "backRight": "右後方",
+      "back": "背面",
+      "backLeft": "左後方",
+      "left": "左側",
+      "frontLeft": "左前方"
+    },
+    "heights": {
+      "top": "頂拍",
+      "high": "俯拍",
+      "level": "平視",
+      "low": "仰拍"
+    },
+    "shots": {
+      "closeUp": "近景",
+      "medium": "中景",
+      "full": "全景",
+      "wide": "遠景"
+    },
+    "levels": {
+      "1": "很暗，畫面大部分處於陰影中",
+      "2": "偏暗",
+      "3": "適中",
+      "4": "明亮",
+      "5": "很強，受光面明顯高亮"
+    },
+    "tones": {
+      "warm": "暖光",
+      "neutral": "中性白光",
+      "cool": "冷光"
+    },
+    "softLight": "柔光，陰影邊緣過渡平緩",
+    "hardLight": "硬光，陰影邊緣清晰銳利",
+    "viewPrompt": "{side}、{height}、{shot}：換到這個機位重新拍攝參考圖裡的同一場景，繞主體水平轉 {yaw}°，俯仰 {pitch}°。人物的長相、髮型、服裝與動作，以及物體、環境、光線和畫風都與參考圖一致，新機位看到的部分按場景合理補全。",
+    "turnaroundPrompt": "{side}視圖：參考圖中的主體，用作角色設定圖。全身完整入鏡，自然站立，平視，淺灰色純色背景，光線均勻。長相、髮型、體型、服裝與配飾都與參考圖一致，只畫一個主體。",
+    "lightPrompt": "為參考圖重新佈光。主光方向：主體的{side}，水平 {yaw}°，高度 {pitch}°；亮度：{brightness}；色溫：約 {temperature}K 的{tone}；光質：{quality}。陰影、高光與反射都與新的主光一致。構圖、機位、人物的長相與動作、服裝、物體和背景保持不變。"
+  },
+  "comments": {
+    "title": "留言",
+    "add": "新增留言",
+    "open": "開啟 {name} 的留言",
+    "placeholder": "寫下留言",
+    "reply": "回覆",
+    "send": "傳送",
+    "resolve": "標為已解決",
+    "reopen": "重新開啟",
+    "edit": "編輯留言",
+    "delete": "刪除留言",
+    "closedAccount": "已註銷的帳戶",
+    "failed": "留言沒有更新成功"
+  },
+  "share": {
+    "title": "分享畫布",
+    "create": "建立連結",
+    "access": "權限",
+    "view": "唯讀",
+    "edit": "可編輯",
+    "viewHint": "拿到連結的人無需登入即可檢視畫布。",
+    "editHint": "拿到連結的人登入後可以編輯畫布，不能生成或新增檔案。",
+    "revoke": "撤銷連結",
+    "signIn": "登入後可編輯",
+    "ownerOnly": "只有畫布的擁有者可以新增檔案或生成結果"
+  }
 }

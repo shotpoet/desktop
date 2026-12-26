@@ -1,12 +1,14 @@
-//! 登录后的框架：左侧为导航侧栏，右侧为项目列表（新建项目起始页）或项目的工作台；会话失效时由根视图回到登录页
+//! 登录后的导航与项目页面，原生画布占满窗口，关闭时回到原页面
 
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::canvas::{Canvas, CloseCanvas};
 use crate::i18n::t;
 use crate::pages::StartPage;
-use crate::store::AppStore;
+use crate::pages::canvas_projects::CanvasProjects;
+use crate::store::{AppStore, OpenCanvas};
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
 use crate::workspace::chrome::{sidebar_toggle, traffic_lights};
@@ -21,11 +23,11 @@ struct Snapshot {
     project: Option<String>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Page {
+enum Page {
     /// 项目列表与「新建项目」起始页
     Projects,
     Workspace,
+    Canvases(Entity<CanvasProjects>),
 }
 
 pub struct Shell {
@@ -34,6 +36,7 @@ pub struct Shell {
     start: Entity<StartPage>,
     footer: Entity<crate::account::Footer>,
     page: Page,
+    canvas: Option<Entity<Canvas>>,
 }
 
 impl Shell {
@@ -58,6 +61,10 @@ impl Shell {
         });
 
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        cx.subscribe_in(&store, window, |this, _, target: &OpenCanvas, window, cx| {
+            this.open_canvas(target, window, cx);
+        })
+        .detach();
         let collapsed = Layout::get(cx).sidebar_collapsed;
         crate::ui::toast::set_inset(cx, if collapsed { 0. } else { SIDEBAR_WIDTH });
         store.update(cx, |store, cx| store.load_start(cx));
@@ -70,7 +77,47 @@ impl Shell {
         let sign_out: std::rc::Rc<dyn Fn(&mut App)> = std::rc::Rc::new(sign_out);
         let footer = cx.new(|cx| crate::account::Footer::new(store.clone(), sign_out, cx));
 
-        Self { store, workspace, start, footer, page: Page::Projects }
+        Self { store, workspace, start, footer, page: Page::Projects, canvas: None }
+    }
+
+    pub fn canvas_busy(&self, cx: &App) -> bool {
+        self.canvas.is_some() || matches!(&self.page, Page::Canvases(page) if page.read(cx).saving())
+    }
+
+    fn canvas_projects(&mut self, cx: &mut Context<Self>) {
+        if let Page::Canvases(page) = &self.page {
+            page.update(cx, |page, cx| page.reload(cx));
+            return;
+        }
+
+        self.footer.update(cx, |footer, cx| footer.set_in_project(false, cx));
+        self.store.update(cx, |store, cx| store.clear_project(cx));
+        self.page = Page::Canvases(cx.new(|cx| CanvasProjects::new(self.store.clone(), cx)));
+        cx.notify();
+    }
+
+    fn open_canvas(&mut self, target: &OpenCanvas, window: &mut Window, cx: &mut Context<Self>) {
+        if self.canvas.is_some() {
+            return;
+        }
+
+        let canvas = cx.new(|cx| Canvas::new(self.store.clone(), target.slug.clone(), target.selected.clone(), window, cx));
+        cx.subscribe(&canvas, |this, _, _: &CloseCanvas, cx| {
+            this.canvas = None;
+            this.footer.update(cx, |footer, cx| footer.set_dialog_only(false, cx));
+            let collapsed = Layout::get(cx).sidebar_collapsed;
+            crate::ui::toast::set_inset(cx, if collapsed { 0. } else { SIDEBAR_WIDTH });
+            if let Page::Canvases(page) = &this.page {
+                page.update(cx, |page, cx| page.reload(cx));
+            }
+            cx.notify();
+        })
+        .detach();
+
+        self.canvas = Some(canvas);
+        self.footer.update(cx, |footer, cx| footer.set_dialog_only(true, cx));
+        crate::ui::toast::set_inset(cx, 0.);
+        cx.notify();
     }
 
     pub fn open_project(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -123,8 +170,9 @@ impl Shell {
                 project: source.project.clone(),
             }
         };
-        let current = if self.page == Page::Workspace { store.project.clone() } else { None };
-        let new_active = self.page == Page::Projects;
+        let current = if matches!(self.page, Page::Workspace) { store.project.clone() } else { None };
+        let new_active = matches!(self.page, Page::Projects);
+        let canvas_active = matches!(self.page, Page::Canvases(_));
 
         let projects = store
             .projects
@@ -277,6 +325,28 @@ impl Shell {
                             .child(div().truncate().child(t("agent.projects.new")))
                             .on_click(cx.listener(|this, _, _, cx| this.new_project(cx))),
                     )
+                    .child(
+                        div()
+                            .id("canvas-projects")
+                            .h(px(32.))
+                            .h_flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .px(px(8.))
+                            .rounded(px(8.))
+                            .t_body()
+                            .cursor_pointer()
+                            .text_color(if canvas_active { p.primary } else { p.secondary })
+                            .when(canvas_active, |item| item.bg(p.alpha1))
+                            .hover(|item| item.bg(p.alpha1).text_color(p.primary))
+                            .child(icon(
+                                if canvas_active { "nav-canvas-solid" } else { "nav-canvas" },
+                                16,
+                                if canvas_active { p.primary } else { p.secondary },
+                            ))
+                            .child(div().truncate().child(t("nav.canvas")))
+                            .on_click(cx.listener(|this, _, _, cx| this.canvas_projects(cx))),
+                    )
                     .child(div().mt(px(16.)).mb(px(4.)).px(px(8.)).t_caption().text_color(p.tertiary).child(t("desktop.sidebar.projects")))
                     .children(projects),
             )
@@ -310,11 +380,16 @@ impl Render for Shell {
             .bg(p.background)
             .text_color(p.primary)
             .font_family(crate::theme::FONT)
-            .child(self.sidebar(p, &layout, cx))
-            .child(div().relative().flex_1().min_w_0().h_full().child(match self.page {
-                Page::Projects => self.start.clone().into_any_element(),
-                Page::Workspace => self.workspace.clone().into_any_element(),
-            }))
+            .map(|shell| {
+                if let Some(canvas) = &self.canvas {
+                    return shell.child(canvas.clone()).child(self.footer.clone());
+                }
+                shell.child(self.sidebar(p, &layout, cx)).child(div().relative().flex_1().min_w_0().h_full().child(match &self.page {
+                    Page::Projects => self.start.clone().into_any_element(),
+                    Page::Workspace => self.workspace.clone().into_any_element(),
+                    Page::Canvases(page) => page.clone().into_any_element(),
+                }))
+            })
             .child(crate::ui::overlays(cx))
     }
 }

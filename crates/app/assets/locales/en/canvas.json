@@ -17,7 +17,14 @@
     "loadFailed": "Couldn't load your projects",
     "createFailed": "Couldn't create the project",
     "renameFailed": "Couldn't rename the project",
-    "deleteFailed": "Couldn't delete the project"
+    "deleteFailed": "Couldn't delete the project",
+    "link": "Link Agent project",
+    "unlink": "Unlink Agent project",
+    "linked": "Linked to {name}",
+    "noLinkable": "No Agent project to link",
+    "linkFailed": "Couldn't link the project",
+    "unlinkFailed": "Couldn't unlink the project",
+    "openLinked": "Open Agent project {name}"
   },
   "board": {
     "loadFailed": "Couldn't load this project"
@@ -32,14 +39,16 @@
     "group": "Group",
     "groups": "Groups",
     "tidy": "Tidy",
-    "shortcuts": "Shortcuts"
+    "shortcuts": "Shortcuts",
+    "list": "Node list"
   },
   "toolbar": {
     "position": "Toolbar position",
     "left": "Left",
     "right": "Right",
     "top": "Top",
-    "bottom": "Bottom"
+    "bottom": "Bottom",
+    "sound": "Sound"
   },
   "hud": {
     "zoomOut": "Zoom out",
@@ -58,13 +67,56 @@
       "other": "{count} inputs"
     },
     "chooseFailed": "Couldn't change the output",
-    "deleteFailed": "Couldn't remove from the canvas"
+    "deleteFailed": "Couldn't remove from the canvas",
+    "name": "Reference name",
+    "renameHint": "Type the custom name in a prompt to insert an @ mention",
+    "renameFailed": "Couldn’t rename the reference",
+    "versionFailed": "Couldn't change the version",
+    "replace": "Replace",
+    "replaceFailed": "Couldn't replace this node",
+    "replaceDropped": "An uploaded video can only be a reference video. Inputs that used this node as an image were removed",
+    "replaceFormats": {
+      "image": "Choose a PNG, JPEG or WebP image",
+      "video": "Choose an MP4 or WebM video",
+      "audio": "Choose an MP3, WAV or OGG audio file"
+    },
+    "bypassed": "Skipped"
+  },
+  "tools": {
+    "title": "Node tools",
+    "marks": "Edit with marks",
+    "editVideo": "Edit video",
+    "align": "Align",
+    "fullscreen": "Full screen",
+    "undo": "Undo",
+    "redo": "Redo",
+    "more": "More tools"
+  },
+  "results": {
+    "joined": "Joined video",
+    "part": "Part {number}",
+    "title": "All results",
+    "previous": "Previous result",
+    "next": "Next result",
+    "use": "Use result {number}"
+  },
+  "history": {
+    "title": "Version history",
+    "version": "Version {number}",
+    "undo": "Undo",
+    "redo": "Redo",
+    "noUndo": "Nothing to undo",
+    "noRedo": "Nothing to redo",
+    "conflict": "Can't undo or redo. This content has changed since",
+    "failed": "Couldn't undo or redo this step"
   },
   "labels": {
     "composition": "Composition",
     "variation": "Variation",
     "upload": "Upload",
-    "draft": "Draft"
+    "draft": "Draft",
+    "text": "Text",
+    "script": "Script"
   },
   "edges": {
     "ref": "Ref {index}",
@@ -80,12 +132,16 @@
       "start": "Start frame",
       "end": "End frame",
       "video": "Reference video",
-      "remove": "Remove input"
+      "audio": "Reference audio",
+      "remove": "Remove input",
+      "prompt": "Added to prompt"
     },
     "removed": {
       "one": "Removed {count} input the model can't use",
       "other": "Removed {count} inputs the model can't use"
-    }
+    },
+    "audio": "Audio",
+    "prompt": "Prompt"
   },
   "plus": {
     "continue": "Continue",
@@ -96,7 +152,97 @@
     "refused": "A generated result keeps its inputs. Drag to empty space to start a new node",
     "addInput": "Add input",
     "loop": "This connection would form a loop",
-    "audio": "Audio can't be used as an input"
+    "audio": "Audio can't be used as an input",
+    "menu": {
+      "image": "Generate image",
+      "start": "Generate video from start frame",
+      "end": "Generate video from end frame",
+      "ref": "Generate video from reference image",
+      "video": "Generate video from reference video",
+      "audio": "Generate video from reference audio",
+      "prompt": "Generate video",
+      "speech": "Generate speech",
+      "effect": "Generate sound effect",
+      "music": "Generate music",
+      "dub": "Generate video sound",
+      "separate": "Separate voices"
+    }
+  },
+  "cut": {
+    "title": "Timeline",
+    "empty": "Select nodes on the canvas and choose Add to timeline",
+    "loadFailed": "Couldn't load the timeline",
+    "expand": "Expand",
+    "dock": "Dock below the canvas",
+    "close": "Close timeline",
+    "ratio": "Aspect ratio",
+    "ratioFollow": "Same as the first clip",
+    "updated": "The source node has a new result",
+    "updates": {
+      "one": "{count} clip has a new result",
+      "other": "{count} clips have new results"
+    },
+    "replace": "Replace",
+    "replaceAll": "Replace all",
+    "exported": "Exported {name} and added it to the canvas"
+  },
+  "stale": {
+    "label": "Source updated",
+    "from": {
+      "one": "Updated source: {names}",
+      "other": "Updated sources: {names}"
+    },
+    "refresh": "New version from updated sources",
+    "count": {
+      "one": "{count} node has an updated source",
+      "other": "{count} nodes have updated sources"
+    }
+  },
+  "run": {
+    "title": "Generate in sequence",
+    "start": {
+      "one": "Generate {count} node",
+      "other": "Generate {count} nodes"
+    },
+    "total": "Total",
+    "balance": "Balance",
+    "active": "A sequence is already generating on this canvas. Stop it first",
+    "tooMany": "Generate up to {max} nodes at a time",
+    "startFailed": "Couldn't start generating",
+    "stopFailed": "Couldn't stop generating",
+    "stop": "Stop",
+    "retry": "Review nodes that didn't generate",
+    "reconfirm": "Confirm again",
+    "reload": "Reload page",
+    "progress": "Generate in sequence: {launched} of {total} started",
+    "removedNode": "Removed node",
+    "freeShort": "Free credits don't work on some of these models or settings",
+    "locked": "Waiting to start in a sequence. It can't be edited until it starts",
+    "inQueue": "In sequence: {state}",
+    "blocked": {
+      "label": "Blocked",
+      "prompt": "The prompt is empty",
+      "marks": "It has marks. Select the node and generate it on its own",
+      "running": "This node is still generating",
+      "source": "A source node is blocked"
+    },
+    "state": {
+      "waiting": "Waiting for sources",
+      "limited": "Waiting for a generation slot",
+      "launching": "Starting",
+      "skipped": "Skipped",
+      "failed": "Couldn't start"
+    },
+    "reason": {
+      "rejected": "Couldn't start: {message}",
+      "changed": "Couldn't start: it changed after it was confirmed",
+      "error": "Couldn't start after several attempts",
+      "sourceFailed": "Skipped: a source failed",
+      "sourceSkipped": "Skipped: a source didn't generate",
+      "sourceDraft": "Skipped: a source draft wasn't included",
+      "stopped": "Stopped before it started",
+      "removed": "Skipped: the node was removed"
+    }
   },
   "paste": {
     "unsupported": "Paste images, videos or audio files"
@@ -121,13 +267,17 @@
     "inputRunning": "Waiting for its input to finish",
     "inputFailed": "Its input failed. Connect another node",
     "showInput": "Show",
-    "placeholder": "Describe what to generate…",
+    "placeholder": "Describe what to generate, \"/\" for presets",
     "placeholderChange": "Describe the change…",
     "prompt": "Prompt",
     "forkHint": "Editing this prompt starts a new version next to this one",
     "variation": "Variation",
     "continue": "Continue",
-    "edit": "Edit"
+    "edit": "Edit",
+    "newVersion": "New version",
+    "regenerate": "Regenerate",
+    "discard": "Discard changes",
+    "inputText": "Add text to its input first"
   },
   "draft": {
     "createFailed": "Couldn't create the draft",
@@ -203,7 +353,39 @@
     "addSelected": "Add {count} selected",
     "removeSelected": "Remove selected from group",
     "useAs": "Use as",
-    "addFromLibrary": "Add from Library"
+    "addFromLibrary": "Add from Library",
+    "toTimeline": {
+      "one": "Add to timeline",
+      "other": "Add {count} clips to timeline"
+    },
+    "deleteVersion": "Delete this version",
+    "downloadSelected": "Download selected",
+    "alignLeft": "Align left",
+    "alignTop": "Align top",
+    "alignMiddle": "Align vertical centers",
+    "distribute": "Distribute horizontally",
+    "generateTo": "Generate up to this node",
+    "generateDownstream": "Generate downstream drafts",
+    "generateSelected": {
+      "one": "Generate {count} selected draft",
+      "other": "Generate {count} selected drafts"
+    },
+    "matchFrame": "Match ratio to start frame",
+    "copy": "Copy",
+    "paste": "Paste",
+    "duplicateSelected": "Duplicate",
+    "bypass": "Skip",
+    "unbypass": "Stop skipping",
+    "frame": "Put in new frame",
+    "newFrame": "New frame",
+    "moveToFrame": "Move to frame…",
+    "moveToFrameTitle": "Move to frame",
+    "removeFromFrame": "Remove from frame",
+    "generateFrame": {
+      "one": "Generate {count} draft",
+      "other": "Generate {count} drafts"
+    },
+    "saveTemplate": "Save as template"
   },
   "remove": {
     "title": {
@@ -222,21 +404,35 @@
     "placeholder": "Search by title, prompt or label",
     "empty": "No matching nodes"
   },
+  "list": {
+    "title": "Nodes",
+    "allKinds": "All",
+    "allStatuses": "All statuses",
+    "status": {
+      "running": "In progress",
+      "failed": "Failed",
+      "done": "Done"
+    },
+    "sort": {
+      "kind": "By type",
+      "status": "By status"
+    }
+  },
   "shortcuts": {
     "title": "Keyboard shortcuts",
     "close": "Close",
     "or": "or",
     "create": "Create",
     "select": "Select",
-    "groups": "Groups",
+    "groups": "Frames and groups",
     "canvas": "Canvas",
     "general": "General",
     "continue": "Continue from node",
     "newVersion": "New version",
     "generate": "Generate the draft",
-    "duplicate": "Duplicate as a draft",
+    "duplicate": "Duplicate",
     "link": "Link selection into a new node",
-    "paste": "Paste files as nodes",
+    "paste": "Paste nodes or files",
     "newNode": "New node",
     "marquee": "Marquee select",
     "addToSelection": "Add to selection",
@@ -268,8 +464,13 @@
     "space": "Space",
     "freeLayout": "Free layout",
     "autoLayout": "Auto layout",
-    "noUndo": "Undo isn't available on the canvas",
-    "noRedo": "Redo isn't available on the canvas"
+    "copy": "Copy nodes",
+    "dragCopy": "Drag to duplicate",
+    "bypass": "Skip or restore drafts",
+    "frame": "Put selection in a frame",
+    "minimap": "Show or hide minimap",
+    "undo": "Undo",
+    "redo": "Redo"
   },
   "mention": {
     "thisCanvas": "This canvas",
@@ -277,7 +478,10 @@
       "one": "Search {amount} node",
       "other": "Search {amount} nodes"
     },
-    "none": "No matching nodes"
+    "none": "No matching nodes",
+    "character": "Character",
+    "scene": "Scene",
+    "prop": "Prop"
   },
   "addTo": {
     "title": "Add to Canvas",
@@ -288,5 +492,406 @@
   },
   "added": "Added to {name}",
   "alreadyAdded": "Already on {name}",
-  "alreadyHere": "Already on this canvas"
+  "alreadyHere": "Already on this canvas",
+  "chat": {
+    "placeholder": "Describe what to set up, \"@\" to point at a node",
+    "emptyTitle": "Build on this canvas",
+    "emptyText": "The Agent reads this canvas, writes texts and scripts, adds drafts and connects their inputs. Selected nodes go with your message as references. You generate the drafts on the canvas, or ask the Agent to list the nodes for you to confirm.",
+    "deleteText": "\"{name}\" and its messages will be deleted. What it added stays on the canvas.",
+    "referenceLimit": "Only the first {count} selected nodes are referenced",
+    "nodesGone": "These nodes are hidden or no longer on the canvas",
+    "syncFailed": "Couldn't update the canvas. Reload the page to see the changes",
+    "loadFailed": "Couldn't load the chats",
+    "run": {
+      "nodes": {
+        "one": "{count} node",
+        "other": "{count} nodes"
+      },
+      "review": "Review and confirm",
+      "notNow": "Not now",
+      "notNowPlaceholder": "Why not now? (optional)",
+      "unavailable": "The nodes on this card are no longer on the canvas or are already generated",
+      "pending": {
+        "one": "Confirm generating {count} node",
+        "other": "Confirm generating {count} nodes"
+      },
+      "started": {
+        "one": "Started generating {count} node",
+        "other": "Started generating {count} nodes"
+      },
+      "finished": "Sequence finished",
+      "stopped": "Sequence stopped",
+      "superseded": "Replaced by a newer generation request"
+    },
+    "refine": {
+      "upscale": "Upscale",
+      "open": "Confirm {tool}",
+      "opened": "Opened {tool}",
+      "declined": "Not now",
+      "superseded": "Replaced by a newer request",
+      "action": "Open tool",
+      "notNow": "Not now",
+      "notNowPlaceholder": "Why not now? (optional)",
+      "unavailable": "This result is no longer on the canvas or can't be edited with this tool"
+    }
+  },
+  "add": {
+    "title": "Add to canvas",
+    "placeholder": "Search nodes, tools, templates and library",
+    "empty": "No matches",
+    "nodes": "Nodes",
+    "tools": "Tools",
+    "library": "Library",
+    "image": "Image",
+    "video": "Video",
+    "upload": "Upload files"
+  },
+  "batch": {
+    "failed": "Couldn't add the nodes",
+    "limit": "Up to {count} nodes at a time",
+    "modelReplaced": "Some models are unavailable and were replaced with the default model"
+  },
+  "bypass": {
+    "notice": "This draft is skipped",
+    "unavailable": "This draft can't be skipped. The next step needs its output"
+  },
+  "frames": {
+    "untitled": "Untitled frame",
+    "defaultTitle": "Frame {number}",
+    "menu": "Options for {name}",
+    "count": {
+      "one": "{count} node",
+      "other": "{count} nodes"
+    },
+    "collapse": "Collapse",
+    "expand": "Expand",
+    "lock": "Lock position",
+    "unlock": "Unlock position",
+    "tidy": "Tidy frame",
+    "color": "Color",
+    "colors": {
+      "0": "Terracotta",
+      "1": "Blue",
+      "2": "Green",
+      "3": "Purple",
+      "4": "Amber",
+      "5": "Teal",
+      "6": "Pink"
+    },
+    "rename": "Rename frame",
+    "remove": "Remove frame, keep nodes",
+    "createFailed": "Couldn't create the frame",
+    "saveFailed": "Couldn't update the frame",
+    "deleteFailed": "Couldn't remove the frame"
+  },
+  "minimap": {
+    "title": "Minimap",
+    "show": "Show minimap",
+    "hide": "Hide minimap"
+  },
+  "templates": {
+    "title": "Templates",
+    "manage": "Manage templates",
+    "nodes": {
+      "one": "{count} node",
+      "other": "{count} nodes"
+    },
+    "empty": "No templates. Select drafts or generated nodes and choose Save as template",
+    "import": "Import",
+    "export": "Export",
+    "rename": "Rename template",
+    "delete": "Delete template",
+    "deleteTitle": "Delete {name}?",
+    "deleteText": "This can't be undone. Nodes already added from it stay on the canvas.",
+    "defaultName": "Template {number}",
+    "saved": "Template saved",
+    "loadFailed": "Couldn't load the templates",
+    "saveFailed": "Couldn't save the template",
+    "renameFailed": "Couldn't rename the template",
+    "deleteFailed": "Couldn't delete the template",
+    "invalidFile": "This file isn't a canvas template",
+    "unsupportedVersion": "This template was exported from a newer version. Reload the page and try again"
+  },
+  "picture": {
+    "crop": "Crop",
+    "ratio": "Aspect ratio",
+    "free": "Free",
+    "original": "Original",
+    "split": "Split grid",
+    "columns": "Columns",
+    "rows": "Rows",
+    "fewer": "Decrease",
+    "more": "Increase",
+    "splitHint": "Drag the lines to adjust them. Click a cell to leave it out",
+    "splitInto": {
+      "one": "Split into {count} image",
+      "other": "Split into {count} images"
+    },
+    "cell": "Cell {number}",
+    "turnLeft": "Rotate left",
+    "turnRight": "Rotate right",
+    "flipHorizontal": "Flip horizontal",
+    "flipVertical": "Flip vertical",
+    "cropped": "cropped",
+    "rotated": "rotated",
+    "flipped": "flipped",
+    "failed": "Couldn't process this image"
+  },
+  "mask": {
+    "brush": "Brush",
+    "eraser": "Eraser",
+    "rect": "Rectangle",
+    "lasso": "Lasso",
+    "invert": "Invert selection",
+    "clear": "Clear selection",
+    "size": "Size",
+    "placeholder": "Describe what to change in the selected area",
+    "hint": "Select an area on the image"
+  },
+  "outpaint": {
+    "placeholder": "Describe the extended area (optional)",
+    "hint": "Drag the frame or choose a ratio",
+    "narrow": "The long side can be up to {count}× the short side"
+  },
+  "text": {
+    "clashTitle": "Someone else changed this text",
+    "clashText": "The text was saved by someone else while you were editing. Keep the text you wrote, or the text now on the canvas?",
+    "clashMine": "Keep my text",
+    "clashTheirs": "Keep the other text",
+    "new": "New text",
+    "edit": "Edit text",
+    "copy": "Copy text",
+    "placeholder": "Write text…",
+    "empty": "Double-click to write",
+    "describe": "Get prompt",
+    "describeAgain": "Get prompt again",
+    "describing": "Getting prompt…",
+    "describeFailed": "Couldn't get the prompt",
+    "createFailed": "Couldn't create the text",
+    "saveFailed": "Couldn't save the text",
+    "insert": "Insert into prompt",
+    "expand": "Expand text",
+    "polish": "Polish text",
+    "writing": "Rewriting…",
+    "writeFailed": "Couldn't rewrite the text"
+  },
+  "script": {
+    "new": "New script",
+    "edit": "Edit story",
+    "placeholder": "Write a story or paste a script…",
+    "empty": "Double-click to write a story",
+    "breakdown": "Break down",
+    "breakdownAgain": "Break down again",
+    "fromText": "Break down into shots",
+    "running": "Breaking down the story…",
+    "failed": "Couldn't break down the story",
+    "fromVideo": "Shot breakdown",
+    "fromVideoAgain": "Break down again",
+    "watching": "Breaking down the video shot by shot…",
+    "watchFailed": "Couldn't break down this video",
+    "watchNote": "Finds the cuts and writes the shot size, camera movement, light, action and recreation prompts of every shot into a script node. Takes videos up to {minutes} minutes and up to {shots} shots.",
+    "dialogue": "Recognize dialogue",
+    "dialogueNote": "Recognized lines are added to their shots. Videos without sound are not charged, and failures are refunded.",
+    "perMinute": "{count} / min",
+    "watchStart": "Start breakdown",
+    "notes": "Edit changes",
+    "notesPlaceholder": "Describe what to change, such as moving the scene to a snowy night…",
+    "notesEmpty": "Start the shot breakdown from the toolbar",
+    "expand": "Expand to canvas",
+    "characters": "Characters",
+    "scenes": "Scenes",
+    "shots": "Shots",
+    "media": "Drafts for each shot",
+    "both": "Image and video",
+    "stills": "Image only",
+    "clips": "Video only",
+    "note": "Shot images use the characters and scenes as references. Video length follows each shot. No credits are used until you generate.",
+    "tooMany": "Add up to {max} drafts at a time.",
+    "add": {
+      "one": "Add {count} draft",
+      "other": "Add {count} drafts"
+    },
+    "count": {
+      "characters": {
+        "one": "{count} character",
+        "other": "{count} characters"
+      },
+      "scenes": {
+        "one": "{count} scene",
+        "other": "{count} scenes"
+      },
+      "shots": {
+        "one": "{count} shot",
+        "other": "{count} shots"
+      }
+    }
+  },
+  "audio": {
+    "new": "New audio",
+    "unsupportedInput": "This can't be an input for this audio",
+    "needsVideo": "Connect a video first",
+    "needsAudio": "Connect an audio clip first",
+    "unknownLength": "Couldn't read the length of the input. Connect another file",
+    "sourceLength": "The input must be {min} to {max} seconds long",
+    "placeholder": {
+      "speech": "Enter the text to speak",
+      "effect": "Describe the sound",
+      "music": "Describe the genre, mood and instruments",
+      "dub": "Describe the dialogue, sound effects and music"
+    },
+    "lyrics": "Lyrics",
+    "lyricsPlaceholder": "Lyrics (optional)",
+    "price": {
+      "characters": "{credits}/1,000 characters",
+      "minute": "{credits}/min",
+      "call": "{credits} each"
+    },
+    "sources": "Inputs",
+    "voice": "Voice",
+    "searchVoices": "Search voices",
+    "noVoices": "No voices found",
+    "female": "Female",
+    "male": "Male",
+    "style": "Delivery",
+    "stylePlaceholder": "For example: calm, slow, almost a whisper",
+    "speed": "Speed",
+    "instrumental": "Instrumental",
+    "loop": "Seamless loop"
+  },
+  "videoEdit": {
+    "unsupportedInput": "This can't be an input for this video",
+    "needsPerson": "Add an image of the person to use",
+    "needsConsent": "Confirm that you have permission to use this person's likeness",
+    "noImages": "This model doesn't take reference images",
+    "formats": "This model takes {formats} videos",
+    "addPerson": "Add person image",
+    "addImage": "Add reference image",
+    "price": "{credits}/s",
+    "placeholder": {
+      "edit": "Describe what to change",
+      "extend": "Describe what happens next",
+      "swap": "Describe the result (optional)",
+      "motion": "Describe the scene (optional)"
+    },
+    "consent": "I have permission to use this person's likeness",
+    "direction": "Extend",
+    "directions": {
+      "after": "After the end",
+      "before": "Before the start"
+    },
+    "added": "Added length",
+    "keepAudio": "Keep original sound",
+    "sum": "{seconds}s × {rate} = {total} credits",
+    "extendSum": "New {added}s × {rate} + original {seconds}s × {source} = {total} credits",
+    "segments": {
+      "title": "Edit only parts",
+      "start": "Start of part {number}",
+      "end": "End of part {number}",
+      "remove": "Remove part {number}",
+      "add": "Add another part",
+      "total": "{seconds}s in total",
+      "count": {
+        "one": "{count} part",
+        "other": "{count} parts"
+      },
+      "sum": {
+        "one": "{count} part, {seconds}s × {rate} (rounded up) = {total} credits",
+        "other": "{count} parts, {seconds}s × {rate} (each rounded up) = {total} credits"
+      },
+      "tooLong": "A whole video can be up to {max} seconds long. Edit only parts of this one",
+      "outside": "Keep each part between {min} and {max} seconds, inside the video and not overlapping"
+    },
+    "at": {
+      "title": "Extend from a chosen time",
+      "after": "Keeps the video up to {time} and continues from there",
+      "before": "Keeps the video from {time} on and adds what comes before",
+      "outside": "Choose a time inside the video"
+    },
+    "tiers": {
+      "standard": "Standard",
+      "pro": "Pro"
+    }
+  },
+  "camera": {
+    "angle": "Camera angle",
+    "light": "Lighting",
+    "yaw": "Direction",
+    "pitch": "Height",
+    "shot": "Framing",
+    "brightness": "Brightness",
+    "temperature": "Color temperature",
+    "quality": "Light quality",
+    "soft": "Soft",
+    "hard": "Hard",
+    "modes": {
+      "single": "Single view",
+      "turnaround": "Turnaround",
+      "cameras": "Multi-camera"
+    },
+    "sides": {
+      "front": "Front",
+      "frontRight": "Front right",
+      "right": "Right",
+      "backRight": "Back right",
+      "back": "Back",
+      "backLeft": "Back left",
+      "left": "Left",
+      "frontLeft": "Front left"
+    },
+    "heights": {
+      "top": "Top-down",
+      "high": "High angle",
+      "level": "Eye level",
+      "low": "Low angle"
+    },
+    "shots": {
+      "closeUp": "Close-up",
+      "medium": "Medium",
+      "full": "Full",
+      "wide": "Wide"
+    },
+    "levels": {
+      "1": "very dim, most of the picture in shadow",
+      "2": "dim",
+      "3": "moderate",
+      "4": "bright",
+      "5": "very strong, with clear highlights on the lit side"
+    },
+    "tones": {
+      "warm": "warm light",
+      "neutral": "neutral white light",
+      "cool": "cool light"
+    },
+    "softLight": "soft, with gradual shadow edges",
+    "hardLight": "hard, with crisp shadow edges",
+    "viewPrompt": "{side}, {height}, {shot}: reshoot the same scene from the reference image from this camera position, moved {yaw}° horizontally around the subject with a {pitch}° tilt. Keep the faces, hair, clothing, poses, objects, setting, lighting and style the same as the reference image, and fill in what the new angle reveals so it fits the scene.",
+    "turnaroundPrompt": "{side} view: the subject in the reference image, for a character sheet. Full body in frame, standing naturally, eye level, plain light gray background, even lighting. Keep the face, hair, build, clothing and accessories the same as the reference image, and show only one subject.",
+    "lightPrompt": "Relight the reference image. Key light direction: {side} of the subject, {yaw}° horizontally, {pitch}° high; brightness: {brightness}; color: {tone} at about {temperature}K; quality: {quality}. Shadows, highlights and reflections must match the new key light. Keep the composition, camera position, faces, poses, clothing, objects and background unchanged."
+  },
+  "comments": {
+    "title": "Comments",
+    "add": "Add a comment",
+    "open": "Open {name}'s comment",
+    "placeholder": "Write a comment",
+    "reply": "Reply",
+    "send": "Send",
+    "resolve": "Mark as resolved",
+    "reopen": "Reopen",
+    "edit": "Edit comment",
+    "delete": "Delete comment",
+    "closedAccount": "Closed account",
+    "failed": "Couldn't update the comment"
+  },
+  "share": {
+    "title": "Share canvas",
+    "create": "Create link",
+    "access": "Permission",
+    "view": "View only",
+    "edit": "Can edit",
+    "viewHint": "Anyone with the link can view the canvas without signing in.",
+    "editHint": "Anyone with the link can edit the canvas after signing in, but can't generate or add files.",
+    "revoke": "Revoke link",
+    "signIn": "Sign in to edit",
+    "ownerOnly": "Only the canvas owner can add files or results"
+  }
 }

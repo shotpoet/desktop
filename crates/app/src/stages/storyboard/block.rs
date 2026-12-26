@@ -14,7 +14,7 @@ use super::logic::*;
 use super::player::ShotPlayer;
 use super::prompt::PromptState;
 use crate::i18n::t;
-use crate::store::AppStore;
+use crate::store::{AppStore, OpenCanvas};
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
 
@@ -42,7 +42,7 @@ pub struct SegmentBlock {
     name_input: Option<Entity<InputState>>,
     name_cancelled: bool,
     ask_input: Entity<TextareaState>,
-    canvas_url: Option<url::Url>,
+    canvas_target: Option<OpenCanvas>,
     pub(super) prompt: PromptState,
     pub(super) player: Option<(String, Entity<ShotPlayer>)>,
     pub(super) picking: bool,
@@ -79,7 +79,7 @@ impl SegmentBlock {
             name_input: None,
             name_cancelled: false,
             ask_input,
-            canvas_url: None,
+            canvas_target: None,
             prompt,
             player: None,
             picking: false,
@@ -243,9 +243,9 @@ impl SegmentBlock {
 
     fn send_to_canvas(&self, cx: &mut Context<Self>) {
         let block = cx.entity().downgrade();
-        let linked = move |url, cx: &mut App| {
+        let linked = move |target, cx: &mut App| {
             let _ = block.update(cx, |block, cx| {
-                block.canvas_url = Some(url);
+                block.canvas_target = Some(target);
                 cx.notify();
             });
         };
@@ -260,7 +260,7 @@ impl SegmentBlock {
             .h_flex()
             .flex_none()
             .items_center()
-            .when_some(self.canvas_url.clone(), |row, url| {
+            .when_some(self.canvas_target.clone(), |row, target| {
                 row.child(
                     div()
                         .id("open-canvas")
@@ -274,7 +274,7 @@ impl SegmentBlock {
                         .cursor_pointer()
                         .hover(|el| el.bg(p.alpha1))
                         .child(t("agent.storyboard.openCanvas"))
-                        .on_click(move |_, _, cx| cx.open_url(url.as_str())),
+                        .on_click(cx.listener(move |this, _, _, cx| this.store.update(cx, |_, cx| cx.emit(target.clone())))),
                 )
             })
             .child(

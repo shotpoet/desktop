@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-ShotPoet is a native desktop app for macOS, Windows, and Linux, built with Rust and GPUI. The workbench organizes projects into the Script, Assets, Storyboard, and Editing stages. The app syncs projects and conversations with [ShotPoet](https://shotpoet.ai). You can run generation tasks locally, preview media, and export MP4 videos.
+ShotPoet is a native desktop app for macOS, Windows, and Linux, built with Rust and GPUI. The Agent workbench organizes projects into the Script, Assets, Storyboard, and Editing stages. Canvas supports node editing, media generation, and real-time collaboration. The app syncs projects and conversations with [ShotPoet](https://shotpoet.ai). You can run generation tasks locally, preview media, and export MP4 videos.
 
 ## Disk library and team workspaces
 
@@ -16,7 +16,14 @@ Once you select a library, the app saves the original files from new Agent and C
 
 If the share disconnects, the app pauses writes and syncs missing files when you remount the original folder. Click **Sync now** to check manually. In a personal workspace, tasks that use your own channels save files locally first and copy them to the library when it reconnects. If an export cannot be written to the library, the app shows the path to the local copy.
 
-To edit a storyboard segment in the browser, select it in the Agent workbench, click **Send to Canvas**, then click **Open canvas** when the transfer finishes.
+## Native Canvas
+
+Select **Canvas** in the sidebar to open or create a project. You can link a Canvas project to an Agent project. In the storyboard, select a segment and click **Send to Canvas**, then **Open canvas** to jump to the corresponding node in the app. Use the back button in the upper-left corner to return to the previous view.
+
+- Double-click an empty area to add a node. Click a node to edit its content and generation settings. Drag from its right port to a draft node to connect them, or to an empty area to create a downstream node. Double-click generated media to preview it.
+- Drag across an empty area to select multiple nodes. Hold Space and drag to pan, or pinch on a trackpad to zoom. In **Free layout**, drag nodes to position them. **Auto layout** arranges nodes by source. Press `M` to toggle the minimap.
+- Click the Agent icon in the upper-right corner to chat about the current canvas. Teammates on the same canvas can see each other's pointers and selections. Press `C` to add a comment. Each team member’s pan and zoom settings are saved on their device.
+- Open **Disk library** in the top bar to choose where the current workspace saves files.
 
 ## Build and run
 

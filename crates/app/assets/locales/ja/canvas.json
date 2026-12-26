@@ -16,7 +16,14 @@
     "loadFailed": "プロジェクトを読み込めませんでした",
     "createFailed": "プロジェクトを作成できませんでした",
     "renameFailed": "プロジェクト名を変更できませんでした",
-    "deleteFailed": "プロジェクトを削除できませんでした"
+    "deleteFailed": "プロジェクトを削除できませんでした",
+    "link": "エージェントプロジェクトをリンク",
+    "unlink": "エージェントプロジェクトのリンクを解除",
+    "linked": "{name} にリンク済み",
+    "noLinkable": "リンクできるエージェントプロジェクトがありません",
+    "linkFailed": "プロジェクトをリンクできませんでした",
+    "unlinkFailed": "リンクを解除できませんでした",
+    "openLinked": "エージェントプロジェクト {name} を開く"
   },
   "board": {
     "loadFailed": "このプロジェクトを読み込めませんでした"
@@ -31,14 +38,16 @@
     "group": "グループ化",
     "groups": "グループ",
     "tidy": "整列",
-    "shortcuts": "ショートカット"
+    "shortcuts": "ショートカット",
+    "list": "ノード一覧"
   },
   "toolbar": {
     "position": "ツールバーの位置",
     "left": "左",
     "right": "右",
     "top": "上",
-    "bottom": "下"
+    "bottom": "下",
+    "sound": "音声"
   },
   "hud": {
     "zoomOut": "縮小",
@@ -56,13 +65,56 @@
       "other": "入力 {count} 件"
     },
     "chooseFailed": "出力を変更できませんでした",
-    "deleteFailed": "キャンバスから削除できませんでした"
+    "deleteFailed": "キャンバスから削除できませんでした",
+    "name": "素材名",
+    "renameHint": "プロンプトに設定した名前を入力すると、@ メンションが自動で挿入されます",
+    "renameFailed": "素材名を変更できませんでした",
+    "versionFailed": "バージョンを切り替えられませんでした",
+    "replace": "差し替え",
+    "replaceFailed": "このノードを差し替えられませんでした",
+    "replaceDropped": "アップロードした動画は参照動画としてのみ使えます。このノードを画像として使っていた入力を削除しました",
+    "replaceFormats": {
+      "image": "PNG、JPEG、WebP の画像を選んでください",
+      "video": "MP4、WebM の動画を選んでください",
+      "audio": "MP3、WAV、OGG の音声を選んでください"
+    },
+    "bypassed": "スキップ中"
+  },
+  "tools": {
+    "title": "ノードのツール",
+    "marks": "マークで編集",
+    "editVideo": "動画を編集",
+    "align": "整列",
+    "fullscreen": "全画面表示",
+    "undo": "元に戻す",
+    "redo": "やり直す",
+    "more": "その他のツール"
+  },
+  "results": {
+    "joined": "結合後の動画",
+    "part": "区間 {number}",
+    "title": "すべての結果",
+    "previous": "前の結果",
+    "next": "次の結果",
+    "use": "結果 {number} を使用"
+  },
+  "history": {
+    "title": "バージョン履歴",
+    "version": "バージョン {number}",
+    "undo": "元に戻す",
+    "redo": "やり直す",
+    "noUndo": "元に戻す操作はありません",
+    "noRedo": "やり直す操作はありません",
+    "conflict": "内容が変更されているため、この操作は元に戻すことも、やり直すこともできません",
+    "failed": "操作を元に戻す、またはやり直すことができませんでした"
   },
   "labels": {
     "composition": "合成",
     "variation": "バリエーション",
     "upload": "アップロード",
-    "draft": "下書き"
+    "draft": "下書き",
+    "text": "テキスト",
+    "script": "脚本"
   },
   "edges": {
     "ref": "参照 {index}",
@@ -77,11 +129,15 @@
       "start": "開始フレーム",
       "end": "終了フレーム",
       "video": "参照動画",
-      "remove": "入力を削除"
+      "audio": "参照音声",
+      "remove": "入力を削除",
+      "prompt": "プロンプトに追加"
     },
     "removed": {
       "other": "モデルが使えない入力を {count} 件削除しました"
-    }
+    },
+    "audio": "音声",
+    "prompt": "プロンプト"
   },
   "plus": {
     "continue": "続ける",
@@ -92,7 +148,93 @@
     "refused": "生成済みの結果の入力は変更できません。空いている場所にドラッグすると新しいノードを作成します",
     "addInput": "入力を追加",
     "loop": "この接続はループになります",
-    "audio": "音声は入力として使用できません"
+    "audio": "音声は入力として使用できません",
+    "menu": {
+      "image": "画像を生成",
+      "start": "開始フレームとして動画を生成",
+      "end": "終了フレームとして動画を生成",
+      "ref": "参照画像として動画を生成",
+      "video": "参照動画として動画を生成",
+      "audio": "参照音声として動画を生成",
+      "prompt": "動画を生成",
+      "speech": "読み上げ音声を生成",
+      "effect": "効果音を生成",
+      "music": "音楽を生成",
+      "dub": "動画の音声を生成",
+      "separate": "ボーカルを分離"
+    }
+  },
+  "cut": {
+    "title": "タイムライン",
+    "empty": "キャンバスのノードを選択し、メニューからタイムラインに追加します",
+    "loadFailed": "タイムラインを読み込めませんでした",
+    "expand": "展開",
+    "dock": "キャンバスの下に固定",
+    "close": "タイムラインを閉じる",
+    "ratio": "アスペクト比",
+    "ratioFollow": "最初のクリップに合わせる",
+    "updated": "元のノードに新しい結果があります",
+    "updates": {
+      "other": "{count} 件のクリップに新しい結果があります"
+    },
+    "replace": "置き換え",
+    "replaceAll": "すべて置き換え",
+    "exported": "{name} を書き出し、キャンバスに追加しました"
+  },
+  "stale": {
+    "label": "ソース更新済み",
+    "from": {
+      "other": "更新されたソース：{names}"
+    },
+    "refresh": "更新されたソースで新しいバージョンを作成",
+    "count": {
+      "other": "{count} 個のノードのソースが更新されています"
+    }
+  },
+  "run": {
+    "title": "連続生成",
+    "start": {
+      "other": "{count} 個のノードを生成"
+    },
+    "total": "合計",
+    "balance": "残高",
+    "active": "このキャンバスでは連続生成が進行中です。先に停止してください",
+    "tooMany": "一度に生成できるのは {max} ノードまでです",
+    "startFailed": "生成を開始できませんでした",
+    "stopFailed": "生成を停止できませんでした",
+    "stop": "停止",
+    "retry": "生成されなかったノードを再確認",
+    "reconfirm": "再確認",
+    "reload": "ページを再読み込み",
+    "progress": "連続生成：{total} 件中 {launched} 件を開始",
+    "removedNode": "削除されたノード",
+    "freeShort": "無料クレジットは一部のモデルまたは設定では使えません",
+    "locked": "連続生成の開始待ちです。開始するまで編集できません",
+    "inQueue": "連続生成：{state}",
+    "blocked": {
+      "label": "生成不可",
+      "prompt": "プロンプトが空です",
+      "marks": "マークがあります。ノードを選択して個別に生成してください",
+      "running": "このノードはまだ生成中です",
+      "source": "ソースノードが生成できません"
+    },
+    "state": {
+      "waiting": "ソースを待っています",
+      "limited": "生成枠の空きを待っています",
+      "launching": "開始中",
+      "skipped": "スキップ済み",
+      "failed": "開始できませんでした"
+    },
+    "reason": {
+      "rejected": "開始できませんでした：{message}",
+      "changed": "開始できませんでした：確認後に内容が変更されました",
+      "error": "複数回試しましたが開始できませんでした",
+      "sourceFailed": "スキップ：ソースの生成に失敗しました",
+      "sourceSkipped": "スキップ：ソースが生成されませんでした",
+      "sourceDraft": "スキップ：ソースの下書きが対象に含まれていません",
+      "stopped": "開始前に停止されました",
+      "removed": "スキップ：ノードが削除されました"
+    }
   },
   "paste": {
     "unsupported": "画像、動画、音声ファイルを貼り付けてください"
@@ -117,13 +259,17 @@
     "inputRunning": "入力ノードの生成完了を待っています",
     "inputFailed": "入力ノードの生成に失敗しました。別のノードを接続してください",
     "showInput": "表示",
-    "placeholder": "生成したい内容を説明してください…",
+    "placeholder": "生成したい内容を説明してください。「/」でプリセットを使用",
     "placeholderChange": "変更内容を説明してください…",
     "prompt": "プロンプト",
     "forkHint": "このプロンプトを編集すると、隣に新しいバージョンを作成します",
     "variation": "バリエーション",
     "continue": "続ける",
-    "edit": "編集"
+    "edit": "編集",
+    "newVersion": "新しいバージョン",
+    "regenerate": "再生成",
+    "discard": "変更を破棄",
+    "inputText": "先に入力テキストを記入してください"
   },
   "draft": {
     "createFailed": "下書きを作成できませんでした",
@@ -197,7 +343,36 @@
     "addSelected": "選択中の {count} 件を追加",
     "removeSelected": "選択項目をグループから外す",
     "useAs": "用途",
-    "addFromLibrary": "ライブラリから追加"
+    "addFromLibrary": "ライブラリから追加",
+    "toTimeline": {
+      "other": "{count} 件のクリップをタイムラインに追加"
+    },
+    "deleteVersion": "このバージョンを削除",
+    "downloadSelected": "選択項目をダウンロード",
+    "alignLeft": "左揃え",
+    "alignTop": "上揃え",
+    "alignMiddle": "垂直方向の中央揃え",
+    "distribute": "水平方向に等間隔で分布",
+    "generateTo": "このノードまで生成",
+    "generateDownstream": "下流の下書きを生成",
+    "generateSelected": {
+      "other": "選択した {count} 件の下書きを生成"
+    },
+    "matchFrame": "比率を開始フレームに合わせる",
+    "copy": "コピー",
+    "paste": "貼り付け",
+    "duplicateSelected": "複製",
+    "bypass": "スキップ",
+    "unbypass": "スキップを解除",
+    "frame": "新規フレームに入れる",
+    "newFrame": "新規フレーム",
+    "moveToFrame": "フレームに移動…",
+    "moveToFrameTitle": "フレームに移動",
+    "removeFromFrame": "フレームから外す",
+    "generateFrame": {
+      "other": "{count} 件の下書きをすべて生成"
+    },
+    "saveTemplate": "テンプレートとして保存"
   },
   "remove": {
     "title": {
@@ -214,21 +389,35 @@
     "placeholder": "タイトル、プロンプト、ラベルで検索",
     "empty": "一致するノードはありません"
   },
+  "list": {
+    "title": "ノード",
+    "allKinds": "すべて",
+    "allStatuses": "すべての状態",
+    "status": {
+      "running": "進行中",
+      "failed": "失敗",
+      "done": "完了"
+    },
+    "sort": {
+      "kind": "種類順",
+      "status": "状態順"
+    }
+  },
   "shortcuts": {
     "title": "キーボードショートカット",
     "close": "閉じる",
     "or": "または",
     "create": "作成",
     "select": "選択",
-    "groups": "グループ",
+    "groups": "フレームとグループ",
     "canvas": "キャンバス",
     "general": "全般",
     "continue": "ノードから続ける",
     "newVersion": "新しいバージョン",
     "generate": "下書きを生成",
-    "duplicate": "下書きとして複製",
+    "duplicate": "複製",
     "link": "選択項目を新しいノードにつなぐ",
-    "paste": "ファイルをノードとして貼り付け",
+    "paste": "ノードまたはファイルを貼り付け",
     "newNode": "新規ノード",
     "marquee": "範囲選択",
     "addToSelection": "選択に追加",
@@ -260,15 +449,23 @@
     "space": "スペース",
     "freeLayout": "自由レイアウト",
     "autoLayout": "自動レイアウト",
-    "noUndo": "キャンバスでは元に戻せません",
-    "noRedo": "キャンバスではやり直せません"
+    "copy": "ノードをコピー",
+    "dragCopy": "ドラッグして複製",
+    "bypass": "下書きのスキップを切り替え",
+    "frame": "選択項目をフレームに入れる",
+    "minimap": "ミニマップの表示切り替え",
+    "undo": "元に戻す",
+    "redo": "やり直す"
   },
   "mention": {
     "thisCanvas": "このキャンバス",
     "search": {
       "other": "{amount} 個のノードを検索"
     },
-    "none": "一致するノードはありません"
+    "none": "一致するノードはありません",
+    "character": "キャラクター",
+    "scene": "シーン",
+    "prop": "小道具"
   },
   "addTo": {
     "title": "キャンバスに追加",
@@ -279,5 +476,394 @@
   },
   "added": "{name} に追加しました",
   "alreadyAdded": "すでに {name} にあります",
-  "alreadyHere": "すでにこのキャンバスにあります"
+  "alreadyHere": "すでにこのキャンバスにあります",
+  "chat": {
+    "placeholder": "組み立てたい内容を入力。「@」でノードを参照",
+    "emptyTitle": "このキャンバスで組み立てる",
+    "emptyText": "エージェントがこのキャンバスを読み取り、テキストや脚本を書き、下書きを追加して入力をつなぎます。選択中のノードは参照としてメッセージに付きます。下書きの生成はキャンバスで行うか、エージェントに生成するノードを挙げてもらい、確認してから開始します。",
+    "deleteText": "「{name}」とそのメッセージを削除します。追加された内容はキャンバスに残ります。",
+    "referenceLimit": "参照されるのは選択中のノードのうち最初の {count} 個です",
+    "nodesGone": "これらのノードは非表示か、キャンバスにありません",
+    "syncFailed": "キャンバスを更新できませんでした。ページを再読み込みすると変更が表示されます",
+    "loadFailed": "チャットを読み込めませんでした",
+    "run": {
+      "nodes": {
+        "other": "{count} 個のノード"
+      },
+      "review": "内容を確認",
+      "notNow": "今は生成しない",
+      "notNowPlaceholder": "今は生成しない理由（任意）",
+      "unavailable": "このカードのノードはキャンバスにないか、すでに生成されています",
+      "pending": {
+        "other": "{count} 個のノードの生成の確認待ち"
+      },
+      "started": {
+        "other": "{count} 個のノードの生成を開始しました"
+      },
+      "finished": "連続生成が終了しました",
+      "stopped": "連続生成を停止しました",
+      "superseded": "新しい連続生成のリクエストに置き換えられました"
+    },
+    "refine": {
+      "upscale": "拡大",
+      "open": "確認待ち：{tool}",
+      "opened": "ツールを開きました：{tool}",
+      "declined": "今は編集しない",
+      "superseded": "新しいリクエストに置き換えられました",
+      "action": "ツールを開く",
+      "notNow": "今は編集しない",
+      "notNowPlaceholder": "今は編集しない理由（任意）",
+      "unavailable": "この結果はキャンバスにないか、このツールに対応していません"
+    }
+  },
+  "add": {
+    "title": "キャンバスに追加",
+    "placeholder": "ノード、ツール、テンプレート、ライブラリを検索",
+    "empty": "一致する項目はありません",
+    "nodes": "ノード",
+    "tools": "ツール",
+    "library": "ライブラリ",
+    "image": "画像",
+    "video": "動画",
+    "upload": "ファイルをアップロード"
+  },
+  "batch": {
+    "failed": "ノードを追加できませんでした",
+    "limit": "一度に扱えるノードは {count} 個までです",
+    "modelReplaced": "利用できないモデルをデフォルトのモデルに置き換えました"
+  },
+  "bypass": {
+    "notice": "この下書きはスキップ中です",
+    "unavailable": "スキップできません。メイン入力がないか、下流で使えない内容です"
+  },
+  "frames": {
+    "untitled": "無題のフレーム",
+    "defaultTitle": "フレーム {number}",
+    "menu": "{name} のオプション",
+    "count": {
+      "other": "{count} 個のノード"
+    },
+    "collapse": "折りたたむ",
+    "expand": "展開",
+    "lock": "位置をロック",
+    "unlock": "位置のロックを解除",
+    "tidy": "フレームを整列",
+    "color": "色",
+    "colors": {
+      "0": "テラコッタ",
+      "1": "ブルー",
+      "2": "グリーン",
+      "3": "パープル",
+      "4": "アンバー",
+      "5": "ティール",
+      "6": "ピンク"
+    },
+    "rename": "フレーム名を変更",
+    "remove": "フレームを外してノードを残す",
+    "createFailed": "フレームを作成できませんでした",
+    "saveFailed": "フレームを更新できませんでした",
+    "deleteFailed": "フレームを外せませんでした"
+  },
+  "minimap": {
+    "title": "ミニマップ",
+    "show": "ミニマップを表示",
+    "hide": "ミニマップを隠す"
+  },
+  "templates": {
+    "title": "テンプレート",
+    "manage": "テンプレートを管理",
+    "nodes": {
+      "other": "{count} 個のノード"
+    },
+    "empty": "テンプレートはありません。下書きや生成ノードを選択し、メニューの「テンプレートとして保存」を選びます",
+    "import": "読み込む",
+    "export": "書き出す",
+    "rename": "テンプレート名を変更",
+    "delete": "テンプレートを削除",
+    "deleteTitle": "「{name}」を削除しますか？",
+    "deleteText": "削除すると元に戻せません。すでに追加したノードはキャンバスに残ります。",
+    "defaultName": "テンプレート {number}",
+    "saved": "テンプレートを保存しました",
+    "loadFailed": "テンプレートを読み込めませんでした",
+    "saveFailed": "テンプレートを保存できませんでした",
+    "renameFailed": "テンプレート名を変更できませんでした",
+    "deleteFailed": "テンプレートを削除できませんでした",
+    "invalidFile": "このファイルはキャンバスのテンプレートではありません",
+    "unsupportedVersion": "このテンプレートは新しいバージョンで書き出されています。ページを再読み込みしてもう一度お試しください"
+  },
+  "picture": {
+    "crop": "切り抜き",
+    "ratio": "アスペクト比",
+    "free": "自由",
+    "original": "元画像",
+    "split": "グリッド分割",
+    "columns": "列",
+    "rows": "行",
+    "fewer": "減らす",
+    "more": "増やす",
+    "splitHint": "線をドラッグして位置を調整できます。セルをクリックすると出力から外せます",
+    "splitInto": {
+      "other": "{count} 枚に分割"
+    },
+    "cell": "セル {number}",
+    "turnLeft": "左に回転",
+    "turnRight": "右に回転",
+    "flipHorizontal": "左右反転",
+    "flipVertical": "上下反転",
+    "cropped": "切り抜き",
+    "rotated": "回転",
+    "flipped": "反転",
+    "failed": "この画像を処理できませんでした"
+  },
+  "mask": {
+    "brush": "ブラシ",
+    "eraser": "消しゴム",
+    "rect": "長方形",
+    "lasso": "投げ縄",
+    "invert": "選択範囲を反転",
+    "clear": "選択範囲を消去",
+    "size": "サイズ",
+    "placeholder": "選択した範囲をどう変えるか入力",
+    "hint": "画像上で範囲を選択"
+  },
+  "outpaint": {
+    "placeholder": "拡張する範囲の内容を入力（任意）",
+    "hint": "枠をドラッグするか比率を選択",
+    "narrow": "長辺は短辺の {count} 倍までです"
+  },
+  "text": {
+    "clashTitle": "他の人がこのテキストを変更しました",
+    "clashText": "編集中に他の人が新しいテキストを保存しました。自分が書いたテキストと、現在キャンバスにあるテキストのどちらを残しますか？",
+    "clashMine": "自分のテキストを残す",
+    "clashTheirs": "相手のテキストを残す",
+    "new": "新規テキスト",
+    "edit": "テキストを編集",
+    "copy": "テキストをコピー",
+    "placeholder": "テキストを入力…",
+    "empty": "ダブルクリックして入力",
+    "describe": "プロンプトを抽出",
+    "describeAgain": "プロンプトを再抽出",
+    "describing": "プロンプトを抽出中…",
+    "describeFailed": "プロンプトを抽出できませんでした",
+    "createFailed": "テキストを作成できませんでした",
+    "saveFailed": "テキストを保存できませんでした",
+    "insert": "プロンプトに挿入",
+    "expand": "加筆",
+    "polish": "推敲",
+    "writing": "書き直しています…",
+    "writeFailed": "テキストを書き直せませんでした"
+  },
+  "script": {
+    "new": "脚本を作成",
+    "edit": "ストーリーを編集",
+    "placeholder": "ストーリーを入力するか、脚本を貼り付け…",
+    "empty": "ダブルクリックしてストーリーを入力",
+    "breakdown": "分解",
+    "breakdownAgain": "もう一度分解",
+    "fromText": "脚本に分解",
+    "running": "ストーリーを分解しています…",
+    "failed": "ストーリーを分解できませんでした",
+    "fromVideo": "ショット分析",
+    "fromVideoAgain": "もう一度分析",
+    "watching": "動画をショットごとに分析しています…",
+    "watchFailed": "この動画を分析できませんでした",
+    "watchNote": "カットを検出し、各ショットのサイズ、カメラワーク、光、動作、再現用プロンプトを脚本ノードに書き出します。{minutes} 分までの動画、最大 {shots} ショットに対応しています。",
+    "dialogue": "セリフを認識",
+    "dialogueNote": "認識したセリフは該当するショットに入ります。音声のない動画では消費されず、失敗した場合は返還されます。",
+    "perMinute": "{count} / 分",
+    "watchStart": "分析を開始",
+    "notes": "変更内容を編集",
+    "notesPlaceholder": "変更したい内容を入力（例：場面を雪の夜にする）…",
+    "notesEmpty": "ツールバーからショット分析を開始",
+    "expand": "キャンバスに展開",
+    "characters": "キャラクター",
+    "scenes": "シーン",
+    "shots": "ショット",
+    "media": "各ショットの下書き",
+    "both": "画像と動画",
+    "stills": "画像のみ",
+    "clips": "動画のみ",
+    "note": "ショットの画像はキャラクターとシーンを参照画像に使います。動画の長さは各ショットの秒数に合わせます。生成するまでクレジットは消費されません。",
+    "tooMany": "一度に追加できる下書きは {max} 件までです。",
+    "add": {
+      "other": "下書きを {count} 件追加"
+    },
+    "count": {
+      "characters": {
+        "other": "キャラクター {count}"
+      },
+      "scenes": {
+        "other": "シーン {count}"
+      },
+      "shots": {
+        "other": "ショット {count}"
+      }
+    }
+  },
+  "audio": {
+    "new": "新規音声",
+    "unsupportedInput": "この内容はこの音声の入力に使えません",
+    "needsVideo": "先に動画を接続してください",
+    "needsAudio": "先に音声を接続してください",
+    "unknownLength": "入力の長さを読み取れませんでした。別のファイルを接続してください",
+    "sourceLength": "入力の長さは {min}～{max} 秒にしてください",
+    "placeholder": {
+      "speech": "読み上げるテキストを入力",
+      "effect": "ほしい音を説明してください",
+      "music": "ジャンル、雰囲気、楽器を説明してください",
+      "dub": "セリフ、効果音、音楽を説明してください"
+    },
+    "lyrics": "歌詞",
+    "lyricsPlaceholder": "歌詞（任意）",
+    "price": {
+      "characters": "{credits}/1,000 文字",
+      "minute": "{credits}/分",
+      "call": "{credits}/回"
+    },
+    "sources": "入力",
+    "voice": "声",
+    "searchVoices": "声を検索",
+    "noVoices": "声が見つかりません",
+    "female": "女性",
+    "male": "男性",
+    "style": "話し方",
+    "stylePlaceholder": "例：落ち着いてゆっくり、ささやくように",
+    "speed": "速度",
+    "instrumental": "インストゥルメンタル",
+    "loop": "シームレスループ"
+  },
+  "videoEdit": {
+    "unsupportedInput": "この動画の入力には使用できません",
+    "needsPerson": "使用する人物の画像を追加してください",
+    "needsConsent": "この人物の肖像を使用する権利があることを確認してください",
+    "noImages": "このモデルは参照画像に対応していません",
+    "formats": "このモデルは {formats} の動画に対応しています",
+    "addPerson": "人物の画像を追加",
+    "addImage": "参照画像を追加",
+    "price": "{credits}/秒",
+    "placeholder": {
+      "edit": "変更する内容を入力",
+      "extend": "続きの内容を入力",
+      "swap": "仕上がりを入力（任意）",
+      "motion": "シーンを入力（任意）"
+    },
+    "consent": "この人物の肖像を使用する権利があります",
+    "direction": "追加する位置",
+    "directions": {
+      "after": "終わりの後",
+      "before": "始まりの前"
+    },
+    "added": "追加する長さ",
+    "keepAudio": "元の音声を残す",
+    "sum": "{seconds} 秒 × {rate} = {total} クレジット",
+    "extendSum": "追加 {added} 秒 × {rate} + 元の動画 {seconds} 秒 × {source} = {total} クレジット",
+    "segments": {
+      "title": "一部の区間だけ編集",
+      "start": "区間 {number} の開始",
+      "end": "区間 {number} の終了",
+      "remove": "区間 {number} を削除",
+      "add": "区間を追加",
+      "total": "合計 {seconds} 秒",
+      "count": {
+        "other": "{count} 区間"
+      },
+      "sum": {
+        "other": "{count} 区間、合計 {seconds} 秒 × {rate}（区間ごとに切り上げ）= {total} クレジット"
+      },
+      "tooLong": "動画全体を編集できるのは {max} 秒までです。この動画は一部の区間だけ編集してください",
+      "outside": "各区間は {min}～{max} 秒で、動画の範囲内かつ重ならないようにしてください"
+    },
+    "at": {
+      "title": "指定した時点から延長",
+      "after": "{time} までを残し、そこから続きを生成します",
+      "before": "{time} 以降を残し、その前を生成します",
+      "outside": "動画の範囲内の時点を選択してください"
+    },
+    "tiers": {
+      "standard": "標準",
+      "pro": "プロ"
+    }
+  },
+  "camera": {
+    "angle": "カメラアングル",
+    "light": "ライティング",
+    "yaw": "水平方向",
+    "pitch": "高さ",
+    "shot": "ショットサイズ",
+    "brightness": "明るさ",
+    "temperature": "色温度",
+    "quality": "光の質",
+    "soft": "ソフト",
+    "hard": "ハード",
+    "modes": {
+      "single": "1 つの視点",
+      "turnaround": "三面図",
+      "cameras": "マルチカメラ"
+    },
+    "sides": {
+      "front": "正面",
+      "frontRight": "右前",
+      "right": "右側",
+      "backRight": "右後ろ",
+      "back": "背面",
+      "backLeft": "左後ろ",
+      "left": "左側",
+      "frontLeft": "左前"
+    },
+    "heights": {
+      "top": "真上",
+      "high": "俯瞰",
+      "level": "目線の高さ",
+      "low": "あおり"
+    },
+    "shots": {
+      "closeUp": "クローズアップ",
+      "medium": "ミディアム",
+      "full": "フル",
+      "wide": "ワイド"
+    },
+    "levels": {
+      "1": "とても暗く、画面の大部分が影",
+      "2": "やや暗い",
+      "3": "標準",
+      "4": "明るい",
+      "5": "とても強く、光の当たる面がはっきり明るい"
+    },
+    "tones": {
+      "warm": "暖色光",
+      "neutral": "自然な白色光",
+      "cool": "寒色光"
+    },
+    "softLight": "柔らかく、影の輪郭がなだらか",
+    "hardLight": "硬く、影の輪郭がくっきり",
+    "viewPrompt": "{side}・{height}・{shot}：参考画像と同じ場面を、このカメラ位置から撮り直してください。被写体の周りを水平に {yaw}° 回り、上下の傾きは {pitch}°。人物の顔、髪型、服装、動作、物、環境、光、画風は参考画像と同じに保ち、新しい角度で見える部分は場面に合うように補ってください。",
+    "turnaroundPrompt": "{side}図：参考画像の被写体。キャラクター設定画として使用します。全身を画面に収め、自然に立ち、目線の高さ、薄いグレーの無地背景、均一な光。顔、髪型、体型、服装、装飾品は参考画像と同じにし、被写体は 1 人だけ描いてください。",
+    "lightPrompt": "参考画像のライティングを変更してください。主光源の方向：被写体の{side}、水平 {yaw}°、高さ {pitch}°、明るさ：{brightness}、色：約 {temperature}K の{tone}、光の質：{quality}。影、ハイライト、反射は新しい主光源に合わせてください。構図、カメラ位置、人物の顔と動作、服装、物、背景は変えないでください。"
+  },
+  "comments": {
+    "title": "コメント",
+    "add": "コメントを追加",
+    "open": "{name} さんのコメントを開く",
+    "placeholder": "コメントを入力",
+    "reply": "返信",
+    "send": "送信",
+    "resolve": "解決済みにする",
+    "reopen": "再開する",
+    "edit": "コメントを編集",
+    "delete": "コメントを削除",
+    "closedAccount": "退会したアカウント",
+    "failed": "コメントを更新できませんでした"
+  },
+  "share": {
+    "title": "キャンバスを共有",
+    "create": "リンクを作成",
+    "access": "権限",
+    "view": "閲覧のみ",
+    "edit": "編集可能",
+    "viewHint": "リンクを知っている人は、ログインせずにキャンバスを閲覧できます。",
+    "editHint": "リンクを知っている人は、ログインするとキャンバスを編集できます。生成とファイルの追加はできません。",
+    "revoke": "リンクを取り消す",
+    "signIn": "ログインして編集",
+    "ownerOnly": "ファイルや生成結果を追加できるのはキャンバスの所有者だけです"
+  }
 }

@@ -38,6 +38,24 @@ impl Drop for Local {
     }
 }
 
+/// 从画布列表或故事板打开原生画布，保留指定的节点选择
+#[derive(Clone)]
+pub struct OpenCanvas {
+    pub slug: String,
+    pub selected: Vec<String>,
+}
+
+impl OpenCanvas {
+    pub fn new(slug: String, selected: Vec<String>) -> Option<Self> {
+        if slug.is_empty() || !slug.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) {
+            return None;
+        }
+        Some(Self { slug, selected })
+    }
+}
+
+impl EventEmitter<OpenCanvas> for AppStore {}
+
 /// 从工作台打开资源库设置
 pub struct OpenLibrary;
 impl EventEmitter<OpenLibrary> for AppStore {}
@@ -89,6 +107,10 @@ pub enum StoreEvent {
 }
 
 impl EventEmitter<StoreEvent> for AppStore {}
+
+/// 团队工作区不可用，重新读取当前账号的工作区
+pub struct WorkspaceGone;
+impl EventEmitter<WorkspaceGone> for AppStore {}
 
 /// 登录会话失效，根视图回到登录页
 pub struct SessionExpired;

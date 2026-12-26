@@ -1,0 +1,382 @@
+//! 节点面板按所选节点显示输入、设置与当前版本
+
+use super::super::layout::{media, output};
+use super::controls::{label, section, toggle};
+use super::*;
+use crate::ui::{dialog, tooltip};
+
+fn token_chip(token: &gpui_kit::component::input::InlineTokenContext, _: &mut Window, cx: &mut App) -> AnyElement {
+    let p = cx.theme();
+    div()
+        .h(token.line_height())
+        .rounded(px(6.))
+        .px(px(4.))
+        .bg(if token.is_selected() { p.surface_pressed } else { p.surface_hover })
+        .text_color(p.accent)
+        .t_small()
+        .child(token.token().label().clone())
+        .into_any_element()
+}
+
+fn script_title(part: &Value, index: usize) -> String {
+    let title = string(&part["name"]);
+    if !title.is_empty() {
+        return title.to_owned();
+    }
+    let detail = [&part["action"], &part["image"], &part["video"]].into_iter().map(string).find(|s| !s.is_empty()).unwrap_or_default();
+    format!("{}. {detail}", index + 1)
+}
+
+impl Canvas {
+    fn conflict(&self, edit: &Edit, cx: &Context<Self>) -> Div {
+        let p = cx.theme();
+        let is_text = matches!(edit.kind.as_str(), "text" | "script");
+        let (warning, save, discard) = match (edit.save_error, is_text) {
+            (Some(SaveError::Conflict), true) => ("canvas.text.clashText", "canvas.text.clashMine", "canvas.text.clashTheirs"),
+            (Some(SaveError::Conflict), false) => ("canvasInspector.clashDraft", "canvasInspector.keepMine", "canvasInspector.keepTheirs"),
+            _ => (if is_text { "canvas.text.saveFailed" } else { "canvas.draft.saveFailed" }, "common.retry", "canvas.composer.discard"),
+        };
+        section()
+            .p(px(10.))
+            .rounded(px(12.))
+            .bg(p.background)
+            .child(div().t_small().text_color(p.warning).child(t(warning)))
+            .child(button::dark("keep-edits", t(save)).small().disabled(self.busy || self.loading).on_click(cx.listener(
+                |this, _, _, cx| {
+                    let Some(edit) = this.inspector.active.as_mut() else { return };
+                    let Some(node) = this.nodes.iter().find(|n| n["key"] == edit.key) else { return };
+                    edit.base = fields(node);
+                    edit.save_error = None;
+                    this.flush_inspector(cx);
+                    cx.notify();
+                },
+            )))
+            .child(button::outline("discard-edits", t(discard)).small().on_click(cx.listener(|this, _, _, cx| {
+                this.inspector.active = None;
+                cx.notify();
+            })))
+    }
+
+    fn version_controls(&self, node: &Value, edit: &Edit, cx: &Context<Self>) -> Div {
+        let versions = array(&node["versions"]);
+        let current = if edit.kind == "generation" { &node["generation"]["key"] } else { &node["output"] };
+        let options = versions
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(i, key)| (t_with("canvas.history.version", &[("number", (i + 1).to_string())]), key.clone()))
+            .collect();
+        section().child(self.pick("version", t("canvas.history.title"), current, options, cx)).when(!self.read_only, |row| {
+            row.child(
+                button::outline("delete-node-version", t("canvas.menu.deleteVersion"))
+                    .small()
+                    .disabled(self.busy || running(node))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let target = cx.entity().downgrade();
+                        let selected = this.selected.clone();
+                        dialog::confirm(
+                            cx,
+                            dialog::Confirm {
+                                title: t("canvas.menu.deleteVersion").into(),
+                                text: t("canvasInspector.removeVersion").into(),
+                                ok: t("common.delete").into(),
+                                danger: true,
+                                on_ok: std::rc::Rc::new(move |_, cx| {
+                                    let _ = target.update(cx, |this, cx| {
+                                        if this.selected == selected {
+                                            this.save_and_send(Method::DELETE, "version", Value::Null, cx);
+                                        }
+                                    });
+                                }),
+                            },
+                        );
+                    })),
+            )
+        })
+    }
+
+    fn script_expansion(&self, script: &Value, edit: &Edit, cx: &Context<Self>) -> Div {
+        let p = cx.theme();
+        let mut block = section().child(div().t_body_strong().child(t("canvas.script.expand")));
+        let mut expansion = json!({"stills":edit.media!="clips","clips":edit.media!="stills","image":self.default_draft("image",cx),"video":self.default_draft("video",cx)});
+        let mut titles = Vec::new();
+        let mut count = 0;
+        for field in ["characters", "scenes", "shots"] {
+            let title = t(&format!("canvas.script.{field}"));
+            titles.push(title.clone());
+            let items = array(&script[field]);
+            let mut included = Vec::new();
+            if !items.is_empty() {
+                block = block.child(label(title, p));
+            }
+            for (index, item) in items.iter().enumerate() {
+                let id = string(&item["id"]).to_owned();
+                let checked = !edit.hidden.contains(&id);
+                if checked {
+                    included.push(id.clone());
+                    count += if field == "shots" && edit.media == "both" { 2 } else { 1 };
+                }
+                let title = script_title(item, index);
+                let note = [&item["prompt"], &item["image"], &item["video"], &item["dialogue"]]
+                    .into_iter()
+                    .map(string)
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                block = block.child(
+                    div()
+                        .id((field, index))
+                        .h_flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .h(px(24.))
+                        .cursor_pointer()
+                        .child(icon(
+                            if checked { "checkbox-checked" } else { "checkbox" },
+                            16,
+                            if checked { p.accent } else { p.secondary },
+                        ))
+                        .child(div().min_w_0().flex_1().truncate().t_small().child(title.clone()))
+                        .tooltip(tooltip::text(if note.is_empty() { title } else { note }))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(edit) = this.inspector.active.as_mut()
+                                && !edit.hidden.remove(&id)
+                            {
+                                edit.hidden.insert(id.clone());
+                            }
+                            cx.notify();
+                        })),
+                );
+            }
+            expansion[field] = json!(included);
+        }
+        expansion["titles"] = json!(titles);
+        let media = ["both", "stills", "clips"].iter().map(|k| (t(&format!("canvas.script.{k}")), json!(k))).collect();
+        block
+            .child(self.pick("media", t("canvas.script.media"), &json!(edit.media), media, cx))
+            .when(count > 100, |b| b.child(label(t_with("canvas.script.tooMany", &[("max", "100".to_owned())]), p)))
+            .child(
+                button::dark("canvas-expand-script", t_with("canvas.script.add", &[("count", count.to_string())]))
+                    .disabled(count == 0 || count > 100 || self.busy || edit.save_error.is_some())
+                    .on_click(cx.listener(move |this, _, _, cx| this.save_and_send(Method::POST, "expand", expansion.clone(), cx))),
+            )
+    }
+
+    fn text_actions(&self, node: &Value, edit: &Edit, cx: &Context<Self>) -> Div {
+        let blank = string(&edit.value["text"]).trim().is_empty();
+        let disabled = self.busy || edit.save_error.is_some();
+        if edit.kind == "script" {
+            let video = array(&node["inputs"]).iter().any(|i| i["role"] == "video");
+            let script = &node["script"];
+            let action = match (video, script.is_object()) {
+                (true, true) => "canvas.script.fromVideoAgain",
+                (true, false) => "canvas.script.fromVideo",
+                (false, true) => "canvas.script.breakdownAgain",
+                (false, false) => "canvas.script.breakdown",
+            };
+            return section()
+                .when(video, |b| b.child(self.pick("dialogue", t("canvas.script.dialogue"), &json!(edit.dialogue), toggle(), cx)))
+                .child(
+                    button::primary("canvas-breakdown", t(action))
+                        .disabled(disabled || (blank && !video))
+                        .on_click(cx.listener(|this, _, _, cx| this.generate_selected(cx))),
+                )
+                .when(script.is_object(), |b| b.child(self.script_expansion(script, edit, cx)));
+        }
+        let tools = ["expand", "polish"].into_iter().map(|action| {
+            button::outline(action, t(&format!("canvas.text.{action}")))
+                .small()
+                .disabled(disabled || blank)
+                .on_click(cx.listener(move |this, _, _, cx| this.save_and_send(Method::POST, "write", json!({"action":action}), cx)))
+        });
+        div().h_flex().gap(px(6.)).flex_wrap().children(tools).when(!array(&node["inputs"]).is_empty(), |b| {
+            b.child(button::outline("canvas-describe", t("canvas.text.describe")).small().disabled(disabled).on_click(
+                cx.listener(|this, _, _, cx| this.save_and_send(Method::POST, "describe", json!({"language":language().code()}), cx)),
+            ))
+        })
+    }
+
+    fn generation_footer(&self, node: &Value, edit: &Edit, cx: &Context<Self>) -> Div {
+        let p = cx.theme();
+        let mut footer = section().border_t_1().border_color(p.border).p(px(16.));
+        if running(node) {
+            let path = format!("/api/generations/{}/cancel", edit.version);
+            return footer.child(
+                button::outline("canvas-cancel-generation", t("agent.assets.cancelGeneration"))
+                    .disabled(self.busy)
+                    .on_click(cx.listener(move |this, _, _, cx| this.send(Method::POST, path.clone(), json!({}), cx))),
+            );
+        }
+        if node["bypass"] == true {
+            return footer.child(label(t("canvas.node.bypassed"), p));
+        }
+        let problem = self.blocked(edit, cx);
+        let disabled = edit.save_error.is_some() || self.busy || problem.is_some();
+        if let Some(problem) = problem {
+            footer = footer.child(label(problem, p));
+        }
+        let action = if edit.modified() {
+            "canvas.composer.newVersion"
+        } else if edit.kind == "generation" {
+            "create.rerun"
+        } else {
+            "composer.generate"
+        };
+        let title = if let Some(credits) = self.credit_label(edit, cx) { format!("{} · {credits}", t(action)) } else { t(action) };
+        footer
+            .when(edit.modified(), |b| {
+                b.child(button::outline("canvas-discard", t("canvas.composer.discard")).small().on_click(cx.listener(|this, _, _, cx| {
+                    this.flush_inspector(cx);
+                    this.inspector.active = None;
+                    cx.notify();
+                })))
+            })
+            .child(
+                button::primary("canvas-generate", title)
+                    .disabled(disabled)
+                    .fill()
+                    .on_click(cx.listener(|this, _, _, cx| this.generate_selected(cx))),
+            )
+    }
+
+    pub(in crate::canvas) fn inspector(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(node) = self.selected.first().and_then(|id| self.node(id)).cloned() else { return div().into_any_element() };
+        let p = cx.theme();
+        let kind = media(&node);
+        if matches!(kind, "audio" | "video") && !self.read_only {
+            self.fetch_fixed_models(kind, cx);
+        }
+        self.bind_editor(&node, window, cx);
+        let edit = self.inspector.active.as_ref().unwrap();
+        let textual = matches!(edit.kind.as_str(), "text" | "script");
+        let generation = matches!(edit.kind.as_str(), "draft" | "generation") && !tool(&node);
+        let draft = &edit.value["draft"];
+        let fixed = draft["audio"].is_object() || draft["videoEdit"].is_object();
+        let title = match kind {
+            "text" => t("canvas.labels.text"),
+            "script" => t("canvas.labels.script"),
+            _ => t(&format!("common.{kind}")),
+        };
+        let header = div()
+            .h_flex()
+            .h(px(52.))
+            .px(px(16.))
+            .gap(px(8.))
+            .flex_none()
+            .items_center()
+            .child(div().t_body_strong().flex_1().truncate().child(title))
+            .when(edit.kind == "draft", |b| b.child(label(t("canvas.labels.draft"), p)))
+            .child(
+                div()
+                    .id("canvas-inspector-close")
+                    .cursor_pointer()
+                    .rounded_full()
+                    .p(px(5.))
+                    .hover(|s| s.bg(p.surface_hover))
+                    .child(icon("close", 16, p.secondary))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.select(Vec::new(), cx);
+                        this.focus.focus(window, cx);
+                    })),
+            );
+        let mut body = div()
+            .id(SharedString::from(format!("canvas-inspector-{}", edit.key)))
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .v_flex()
+            .gap(px(14.))
+            .px(px(16.))
+            .pb(px(20.));
+        let locked = self.in_run(&edit.key);
+        if locked {
+            body = body.child(label(t("canvas.run.locked"), p));
+        }
+        if !self.read_only && !locked && edit.save_error.is_some() {
+            body = body.child(self.conflict(edit, cx));
+        }
+        if edit.kind != "draft" && !self.read_only {
+            body = body.child(section().child(label(t("canvas.node.name"), p)).child(field::input(&edit.name, window, cx)));
+        }
+        if array(&node["versions"]).len() > 1 {
+            body = body.child(self.version_controls(&node, edit, cx));
+        }
+        let outputs = array(&node["generation"]["outputs"]);
+        if outputs.len() > 1 {
+            let choices = outputs
+                .iter()
+                .enumerate()
+                .filter(|(_, o)| o["status"] == "succeeded" && o["deletedAt"].is_null())
+                .map(|(i, _)| (t_with("canvas.results.use", &[("number", (i + 1).to_string())]), json!(i)))
+                .collect();
+            body = body.child(self.pick("chosen", t("canvas.results.title"), &node["chosen"], choices, cx));
+        }
+        if self.read_only || locked || tool(&node) || edit.kind == "asset" {
+            let text = if textual { string(&node["text"]).to_owned() } else { super::super::layout::prompt(&node) };
+            if !text.is_empty() {
+                body = body.child(div().flex_none().t_body().child(text));
+            }
+            for (field_name, name) in [
+                (if edit.kind == "asset" { &node["upload"]["title"] } else { &node["generation"]["model"] }, "common.info"),
+                (&output(&node)["resolution"], "common.resolution"),
+                (&node["generation"]["ratio"], "common.ratio"),
+            ] {
+                if !string(field_name).is_empty() {
+                    body = body.child(section().child(label(t(name), p)).child(div().t_body().child(string(field_name).to_owned())));
+                }
+            }
+        } else {
+            if !array(&edit.value["inputs"]).is_empty() {
+                body = body.child(self.inputs_panel(edit, cx));
+            }
+            if generation && matches!(kind, "audio" | "video") && (edit.kind == "draft" || fixed) {
+                body = body.children(self.operation_control(edit, cx));
+            }
+            if (textual || generation) && draft["audio"]["operation"] != "separate" {
+                let label_text = if edit.kind == "script" {
+                    "canvas.script.edit"
+                } else if textual {
+                    "canvas.text.edit"
+                } else {
+                    "common.prompt"
+                };
+                body = body.child(
+                    section()
+                        .child(label(t(label_text), p))
+                        .child(Textarea::new(&edit.editor).h(px(if textual { 176. } else { 108. })).token(token_chip)),
+                );
+            }
+            if textual {
+                body = body.child(self.text_actions(&node, edit, cx));
+            } else if generation {
+                body = body.child(if fixed { self.fixed_controls(edit, cx) } else { self.visual_controls(edit, cx) });
+            }
+        }
+        let popup = self.inspector.menu.as_ref().map(|(bounds, view, _)| {
+            let target = cx.entity().downgrade();
+            menu::show(window, cx, view, *bounds, Place::new(Side::Below, Align::End, 4.).menu(), move |_, cx| {
+                let _ = target.update(cx, |this, cx| {
+                    this.inspector.menu = None;
+                    cx.notify();
+                });
+            })
+        });
+        div()
+            .id("canvas-inspector")
+            .w(px(310.))
+            .h_full()
+            .v_flex()
+            .flex_none()
+            .min_h_0()
+            .border_l_1()
+            .border_color(p.border)
+            .bg(p.surface)
+            .text_color(p.primary)
+            .occlude()
+            .child(header)
+            .child(body)
+            .when(generation && !self.read_only && !locked, |b| b.child(self.generation_footer(&node, edit, cx)))
+            .children(popup)
+            .into_any_element()
+    }
+}

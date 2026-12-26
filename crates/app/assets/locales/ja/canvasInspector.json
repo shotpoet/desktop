@@ -1,0 +1,21 @@
+{
+  "audioTools": {
+    "speech": "音声読み上げ",
+    "effect": "効果音",
+    "music": "音楽",
+    "dub": "動画の音声",
+    "separate": "ボーカル分離"
+  },
+  "videoEditTools": {
+    "edit": "映像を変更",
+    "extend": "続きを生成",
+    "swap": "人物を置き換え",
+    "motion": "動きを転写"
+  },
+  "audioUse": "用途",
+  "removeVersion": "生成結果はライブラリに残ります。",
+  "clashDraft": "編集中に他の人が下書きを保存しました。どちらを残しますか？",
+  "keepMine": "自分の下書きを残す",
+  "keepTheirs": "相手の下書きを残す",
+  "leaveUnsaved": "未保存のノードの変更があります。キャンバスを閉じると破棄されます。"
+}

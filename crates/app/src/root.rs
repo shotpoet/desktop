@@ -108,6 +108,7 @@ impl Root {
         }
 
         let busy = store.local.as_ref().is_some_and(|local| local.tasks.busy() || local.saver.status().pending > 0)
+            || self.shell.as_ref().is_some_and(|shell| shell.read(cx).canvas_busy(cx))
             || store.acct.choosing
             || store.export.job.as_ref().is_some_and(|job| job.busy())
             || store.export.zip.is_some()
@@ -125,6 +126,11 @@ impl Root {
             return;
         }
 
+        self.reload_workspace(source, Some(team.to_owned()), cx);
+    }
+
+    fn reload_workspace(&mut self, source: Entity<AppStore>, team: Option<String>, cx: &mut Context<Self>) {
+        let store = source.read(cx);
         if let Some(local) = &store.local {
             local.saver.stop();
             local.tasks.stop();
@@ -132,7 +138,7 @@ impl Root {
         self.status = Status::Switching;
         self.shell = None;
         self.client = Arc::new(self.client.transfer_session());
-        self.restore(Some(team.to_owned()), cx);
+        self.restore(team, cx);
         cx.notify();
     }
 
@@ -227,6 +233,13 @@ impl Render for Root {
                     })
                     .detach();
                     cx.subscribe(&store, |this, source, event: &SwitchWorkspace, cx| this.switch_workspace(source, &event.0, cx)).detach();
+                    cx.subscribe(&store, |this, source, _: &crate::store::WorkspaceGone, cx| {
+                        let store = source.read(cx);
+                        if store.account.workspace.is_some() && Arc::ptr_eq(&store.client, &this.client) {
+                            this.reload_workspace(source, None, cx);
+                        }
+                    })
+                    .detach();
                     let created = cx.new(|cx| Shell::new(store, sign_out, window, cx));
                     self.shell = Some(created.clone());
                     created

@@ -45,6 +45,7 @@ pub struct Footer {
     loading_teams: bool,
     /// 当前页面是项目的工作台：积分入口打开项目的积分抽屉，否则打开账户的用量
     in_project: bool,
+    dialog_only: bool,
     account_cell: BoundsCell,
     pill_cell: BoundsCell,
     menu: Option<(Entity<MenuView>, Subscription)>,
@@ -64,6 +65,7 @@ impl Footer {
             teams: Vec::new(),
             loading_teams: false,
             in_project: false,
+            dialog_only: false,
             account_cell: BoundsCell::default(),
             pill_cell: BoundsCell::default(),
             menu: None,
@@ -81,6 +83,14 @@ impl Footer {
             self.drawer = false;
             cx.notify();
         }
+    }
+
+    /// 画布占满窗口时，账户区域仅承载磁盘资源库等弹窗
+    pub fn set_dialog_only(&mut self, active: bool, cx: &mut Context<Self>) {
+        self.dialog_only = active;
+        self.menu = None;
+        self.drawer = false;
+        cx.notify();
     }
 
     fn request(&mut self, request: Request, cx: &mut Context<Self>) {
@@ -459,6 +469,10 @@ impl Render for Footer {
                 });
             })
         });
+
+        if self.dialog_only {
+            return div().absolute().children(dialog);
+        }
 
         div()
             .v_flex()

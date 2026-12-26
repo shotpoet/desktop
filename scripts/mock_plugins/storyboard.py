@@ -188,9 +188,6 @@ def handle(method, path, query, body, state):
         bump(ws)
         return 200, {'session': SESSION}
 
-    if path == f'/api/agent/projects/{project}/canvas' and method == 'POST':
-        return 200, {'project': {'key': 'cv1', 'slug': 'cv1', 'name': '画布', 'board': 'b1'}, 'nodes': body.get('shots', []), 'created': len(body.get('shots', []))}
-
     if path == f'/api/agent/projects/{project}/episodes/insert' and method == 'POST':
         state['sb_counter'] += 1
         episode = {'key': 'e%d' % state['sb_counter'], 'number': body['index'] + 1, 'title': body.get('title', ''), 'synopsis': ''}

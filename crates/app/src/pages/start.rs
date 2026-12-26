@@ -10,7 +10,7 @@ use shotpoet_core::agent::Project;
 
 use super::composer::StartComposer;
 use super::nav::OpenProject;
-use super::widgets::{cover, date_medium};
+use super::widgets::{date_medium, project_covers};
 use crate::i18n::{language, t, t_with};
 use crate::store::AppStore;
 use crate::theme::{Palette, ThemeExt, Typography};
@@ -224,39 +224,6 @@ impl StartPage {
         });
     }
 
-    /// 封面：最近的至多四张产物，一张时铺满，两张并排，三张时第一张占左侧整列，四张为 2 x 2
-    fn covers(&self, p: Palette, project: &Project, width: f32, height: f32, cx: &App) -> AnyElement {
-        let images = self.store.read(cx).images.clone();
-        let items: Vec<&str> = project.covers.iter().filter_map(|output| output.image.as_deref()).take(4).collect();
-
-        if items.is_empty() {
-            return div().size_full().flex().items_center().justify_center().child(icon("nav-agent", 20, p.tertiary)).into_any_element();
-        }
-
-        let gap = 2.;
-        let half_w = (width - gap) / 2.;
-        let half_h = (height - gap) / 2.;
-        let tile =
-            |index: usize, w: f32, h: f32| div().w(px(w)).h(px(h)).flex_none().overflow_hidden().child(cover(&images, Some(items[index])));
-
-        match items.len() {
-            1 => tile(0, width, height).into_any_element(),
-            2 => div().h_flex().gap(px(gap)).child(tile(0, half_w, height)).child(tile(1, half_w, height)).into_any_element(),
-            3 => div()
-                .h_flex()
-                .gap(px(gap))
-                .child(tile(0, half_w, height))
-                .child(div().v_flex().gap(px(gap)).child(tile(1, half_w, half_h)).child(tile(2, half_w, half_h)))
-                .into_any_element(),
-            _ => div()
-                .h_flex()
-                .gap(px(gap))
-                .child(div().v_flex().gap(px(gap)).child(tile(0, half_w, half_h)).child(tile(2, half_w, half_h)))
-                .child(div().v_flex().gap(px(gap)).child(tile(1, half_w, half_h)).child(tile(3, half_w, half_h)))
-                .into_any_element(),
-        }
-    }
-
     fn card(
         &self,
         p: Palette,
@@ -382,7 +349,7 @@ impl StartPage {
                     .bg(if has_image { p.surface } else { p.surface_hover })
                     .cursor_pointer()
                     .hover(|cover| cover.shadow(p.popover()))
-                    .child(self.covers(p, project, width, height, cx))
+                    .child(project_covers(&self.store.read(cx).images, &project.covers, "nav-agent", width, height, p))
                     .on_click(cx.listener({
                         let key = key.clone();
                         move |this, _, _, cx| this.open(&key, cx)
