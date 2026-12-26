@@ -70,7 +70,11 @@ jobs:
             echo "::error::请配置对 $GH_REPO 有内容写入权限的 RELEASES_TOKEN"
             exit 1
           fi
-          notes="packaging/notes/$TAG.md"
+          notes="$RUNNER_TEMP/release-notes.md"
+          cp "packaging/notes/$TAG.md" "$notes"
+          printf '\n\n[对应源码](%s/%s/archive/%s.tar.gz) · [AGPL-3.0-only](%s/%s/blob/%s/LICENSE)\n' \
+            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SHA" \
+            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SHA" >> "$notes"
           if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
             if [[ "$draft" != true ]]; then
               echo "::error::$TAG 已经发布"

@@ -1,10 +1,10 @@
 #!/bin/bash
-# 生成 macOS 发行包：ShotPoet.app、ShotPoet-<版本>[-arm64].dmg 与 ShotPoet-<版本>[-arm64]-mac.zip（x64 的文件名不带架构，与更新检查的识别规则一致）。
-# 用法：packaging/macos/build.sh [--arch arm64|x64]（默认取本机架构）；产物在 packaging/dist/macos-<架构>/。
+# 生成 macOS 发行包：ShotPoet.app、ShotPoet-<版本>[-arm64].dmg 与 ShotPoet-<版本>[-arm64]-mac.zip（x64 的文件名不带架构，与更新检查的识别规则一致）
+# 用法：packaging/macos/build.sh [--arch arm64|x64]（默认取本机架构）；产物在 packaging/dist/macos-<架构>/
 # 签名与公证（环境变量）：
-#   CODESIGN_IDENTITY   签名身份，如 "Developer ID Application: …"；未设置或为 - 时做 ad-hoc 签名（不启用 hardened runtime，不公证）
+#   CODESIGN_IDENTITY   签名身份，如 `Developer ID Application: …`；未设置或为 - 时做 ad-hoc 签名（不启用 hardened runtime，不公证）
 #   公证（仅在真实身份下执行）：NOTARY_PROFILE（notarytool 的钥匙串配置名），或 APPLE_ID + APPLE_TEAM_ID + APPLE_APP_PASSWORD
-# 其他：SKIP_BUILD=1 复用已有的 release 构建；FFMPEG_DIR 指定 ffmpeg 目录（默认 packaging/ffmpeg/out/macos-<架构>，不存在时调用 fetch.sh 准备）。
+# 其他：SKIP_BUILD=1 复用已有的 release 构建；FFMPEG_DIR 指定 ffmpeg 目录（默认 packaging/ffmpeg/out/macos-<架构>，不存在时调用 fetch.sh 准备）
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -48,7 +48,7 @@ cp "$ffmpeg_dir/bin/ffmpeg" "$ffmpeg_dir/bin/ffprobe" "$macos/"
 cp "$root/packaging/icons/ShotPoet.icns" "$app/Contents/Resources/ShotPoet.icns"
 sed "s/@VERSION@/$version/g" "$root/packaging/macos/Info.plist.in" > "$app/Contents/Info.plist"
 mkdir -p "$app/Contents/Resources/licenses"
-cp "$root/packaging/ffmpeg/NOTICE.md" "$root/packaging/ffmpeg/LICENSE-LGPL-3.0.txt" "$app/Contents/Resources/licenses/"
+cp "$root/LICENSE" "$root/packaging/ffmpeg/NOTICE.md" "$root/packaging/ffmpeg/LICENSE-LGPL-3.0.txt" "$app/Contents/Resources/licenses/"
 
 # 收集非系统的动态库：递归读取依赖，复制到 Frameworks，并把引用改成 @rpath
 collect() {

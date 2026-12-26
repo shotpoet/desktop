@@ -1,6 +1,6 @@
 # 界面开发指南
 
-目标：把旧客户端（Electron + React，`~/projects/shotpoet/desktop`）的界面与功能在 GPUI 上原样还原，视觉与交互与旧界面一致，功能逐项对齐。
+目标：把旧客户端（Electron + React，`~/projects/shotpoet/desktop-electron`）的界面与功能在 GPUI 上原样还原，视觉与交互与旧界面一致，功能逐项对齐。
 旧代码只读，不要改。云端是 `~/projects/shotpoet/shotpoet`（只读参考，不要改）。
 
 ## 代码结构（`crates/app/src`）
@@ -22,7 +22,7 @@ pages/                                   整页内容：新建项目起始页、
 
 ## 还原界面的方法
 
-1. 对照旧界面源码：`~/projects/shotpoet/desktop/ui/src/`（Tailwind 类名换算：间距单位 4px，`h-13`=52px，`w-62`=248px，`gap-2`=8px，`rounded-12` 即 12px；字号与行高见 `theme.rs` 的 `Typography`，取值同 `index.css`；颜色见 `theme.rs` 的 `Palette`，深浅色跟随系统）。
+1. 对照旧界面源码：`~/projects/shotpoet/desktop-electron/ui/src/`（Tailwind 类名换算：间距单位 4px，`h-13`=52px，`w-62`=248px，`gap-2`=8px，`rounded-12` 即 12px；字号与行高见 `theme.rs` 的 `Typography`，取值同 `index.css`；颜色见 `theme.rs` 的 `Palette`，深浅色跟随系统）。
 2. 对照旧界面的实际渲染：`REFERENCE_PORT=<你的端口> MOCK_PORT=<你的端口> scripts/reference.sh start` 在 `http://127.0.0.1:<REFERENCE_PORT>` 提供按桌面客户端布局渲染的旧界面，接本机模拟站点。在内置浏览器里**自己新开一个标签页**（`tabs_create`，不要动别人的标签），访问一次 `http://127.0.0.1:<REFERENCE_PORT>/agent` 后执行
    `document.cookie='sp_session=mock-session-token; path=/'; localStorage.setItem('sp-language','zh-CN')`，视口设为 1280x800（`resize_window`），再访问 `http://127.0.0.1:<REFERENCE_PORT>/agent/p1`。截图并排对比：尺寸、间距、字号、颜色、圆角、阴影、图标、动效、悬停与选中态都要一致。数据不够时给模拟站点加插件数据（见下）。
 3. 原生界面的截图用界面驱动，不依赖屏幕解锁，不抢焦点（见下）。每个页面、每种状态都截图，与旧界面对照后再改，直到肉眼看不出差别。

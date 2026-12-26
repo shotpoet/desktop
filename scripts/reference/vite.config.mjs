@@ -1,10 +1,10 @@
 import { resolve } from 'node:path'
 const home = process.env.HOME
-const { default: tailwindcss } = await import(`${home}/projects/shotpoet/desktop/ui/node_modules/@tailwindcss/vite/dist/index.mjs`)
-const { default: react } = await import(`${home}/projects/shotpoet/desktop/ui/node_modules/@vitejs/plugin-react/dist/index.js`)
+const { default: tailwindcss } = await import(`${home}/projects/shotpoet/desktop-electron/ui/node_modules/@tailwindcss/vite/dist/index.mjs`)
+const { default: react } = await import(`${home}/projects/shotpoet/desktop-electron/ui/node_modules/@vitejs/plugin-react/dist/index.js`)
 
 // 参照用的旧客户端渲染层：注入桌面桥的占位，让界面按桌面客户端的布局渲染
-const root = `${home}/projects/shotpoet/desktop/ui`
+const root = `${home}/projects/shotpoet/desktop-electron/ui`
 const stub = `<script>
 const make = (path) => new Proxy(function () {}, {
   get: (_, key) => {

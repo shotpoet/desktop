@@ -1,7 +1,7 @@
-# 生成 Windows 安装包：ShotPoet-Setup-<版本>.exe（NSIS，仅 x64）。产物在 packaging/dist/windows-x64/。
-# 需要：Rust、makensis（choco install nsis）、bash（Git for Windows，用于 fetch.sh）、LLVM（bindgen 的 libclang）。
+# 生成 Windows 安装包：ShotPoet-Setup-<版本>.exe（NSIS，仅 x64）。产物在 packaging/dist/windows-x64/
+# 需要：Rust、makensis（choco install nsis）、bash（Git for Windows，用于 fetch.sh）、LLVM（bindgen 的 libclang）
 # 环境变量：SKIP_BUILD=1 复用已有的 release 构建；FFMPEG_DIR 指定 ffmpeg 目录（默认 packaging/ffmpeg/out/windows-x64，不存在时调用 fetch.sh 准备）；
-#           签名（可选）：WINDOWS_CERT_PFX_BASE64 与 WINDOWS_CERT_PASSWORD，设置后用 signtool 给 shotpoet.exe 与安装程序签名。
+#           签名（可选）：WINDOWS_CERT_PFX_BASE64 与 WINDOWS_CERT_PASSWORD，设置后用 signtool 给 shotpoet.exe 与安装程序签名
 param()
 $ErrorActionPreference = 'Stop'
 
@@ -33,7 +33,7 @@ Copy-Item (Join-Path $ffmpeg 'bin\*.dll') $stage
 Remove-Item (Join-Path $stage 'ffplay.exe') -ErrorAction SilentlyContinue
 $licenses = Join-Path $stage 'licenses'
 New-Item -ItemType Directory -Force $licenses | Out-Null
-Copy-Item (Join-Path $root 'packaging\ffmpeg\NOTICE.md'), (Join-Path $root 'packaging\ffmpeg\LICENSE-LGPL-3.0.txt') $licenses
+Copy-Item (Join-Path $root 'LICENSE'), (Join-Path $root 'packaging\ffmpeg\NOTICE.md'), (Join-Path $root 'packaging\ffmpeg\LICENSE-LGPL-3.0.txt') $licenses
 
 function Sign($file) {
   if (-not $env:WINDOWS_CERT_PFX_BASE64) { return }

@@ -8,7 +8,7 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")" && pwd)"
 case "${1:-start}" in
   start)
-    cd "$HOME/projects/shotpoet/desktop/ui"
+    cd "$HOME/projects/shotpoet/desktop-electron/ui"
     SHOTPOET_BACKEND="http://127.0.0.1:${MOCK_PORT:-29021}" nohup npx vite --config "$root/reference/vite.config.mjs" >/tmp/vite-reference.log 2>&1 &
     echo "reference renderer starting on :${REFERENCE_PORT:-2904}"
     ;;
