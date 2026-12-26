@@ -72,9 +72,9 @@ jobs:
           fi
           notes="$RUNNER_TEMP/release-notes.md"
           cp "packaging/notes/$TAG.md" "$notes"
-          printf '\n\n[对应源码](%s/%s/archive/%s.tar.gz) · [AGPL-3.0-only](%s/%s/blob/%s/LICENSE)\n' \
-            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SHA" \
-            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SHA" >> "$notes"
+          repo_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          printf '\n\n[浏览源码](%s/tree/%s) · [下载源码](%s/archive/%s.tar.gz) · [AGPL-3.0-only](%s/blob/%s/LICENSE)\n' \
+            "$repo_url" "$GITHUB_SHA" "$repo_url" "$GITHUB_SHA" "$repo_url" "$GITHUB_SHA" >> "$notes"
           if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
             if [[ "$draft" != true ]]; then
               echo "::error::$TAG 已经发布"
