@@ -645,7 +645,7 @@ impl Render for Canvas {
                 .when(self.failed, |d| {
                     d.child(button::outline("board-retry", t("common.retry")).on_click(cx.listener(|this, _, _, cx| this.load(true, cx))))
                 });
-        } else if !self.studio.active() && !self.cut.full() {
+        } else if !self.studio.editing() && !self.cut.full() {
             self.load_video_poster(cx);
             area =
                 area.child(self.surface(p, cx)).child(self.live_overlay(window, cx)).child(self.toolbar(p, cx)).child(self.controls(p, cx));
@@ -688,7 +688,7 @@ impl Render for Canvas {
             }
         }
         let mut content = div().h_flex().flex_1().min_h_0();
-        if self.chat_open && self.owner() && !self.studio.active() && !self.cut.full() {
+        if self.chat_open && self.owner() && !self.studio.editing() && !self.cut.full() {
             content = content.child(self.assistant_panel(window, cx));
         }
         let canvas = div()
@@ -786,8 +786,8 @@ impl Render for Canvas {
                     cx.notify();
                 }
             }))
-            .when(!self.cut.full() && !self.studio.active(), |d| d.child(self.topbar(window, cx)).child(content.child(area)))
-            .when(!self.studio.active(), |d| d.children(self.cut_view(window, cx)).children(self.resize_cut(cx)))
+            .when(!self.cut.full() && !self.studio.editing(), |d| d.child(self.topbar(window, cx)).child(content.child(area)))
+            .when(!self.studio.editing(), |d| d.children(self.cut_view(window, cx)).children(self.resize_cut(cx)))
             .children(self.photo_view(window, cx))
             .children(self.run_dialog(window, cx))
             .children(self.watch_dialog(window, cx))

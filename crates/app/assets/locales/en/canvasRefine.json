@@ -1,0 +1,12 @@
+{
+  "layerCount": "Layers",
+  "layerHint": "Includes a filled-in background. Every layer matches the original in size and position",
+  "retry": "Reload refinement pricing",
+  "noQuote": "Could not load refinement pricing",
+  "checking": "Checking the source and credit cost…",
+  "processing": "Submitting refinement…",
+  "unavailable": "These settings are unavailable. Choose different settings.",
+  "noPrompt": "Only automatic cutout is available. Clear the description.",
+  "promptLimit": "Describe what to keep in up to 500 characters.",
+  "tooLong": "Video upscaling supports videos up to 10 minutes long."
+}

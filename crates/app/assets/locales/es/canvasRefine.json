@@ -1,0 +1,12 @@
+{
+  "layerCount": "Capas",
+  "layerHint": "Incluye un fondo completado. Cada capa coincide con el original en tamaño y posición",
+  "retry": "Actualizar tarifas de retoque",
+  "noQuote": "No se pudieron cargar las tarifas de retoque",
+  "checking": "Comprobando el archivo y los créditos…",
+  "processing": "Enviando el retoque…",
+  "unavailable": "Estos ajustes no están disponibles. Elige otros.",
+  "noPrompt": "Solo se admite el recorte automático. Borra la descripción.",
+  "promptLimit": "Describe lo que quieres conservar en un máximo de 500 caracteres.",
+  "tooLong": "Solo se puede mejorar la resolución de vídeos de hasta 10 minutos."
+}

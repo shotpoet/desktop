@@ -121,13 +121,30 @@ impl Canvas {
                         .on_click(cx.listener(move |this, _, window, cx| this.reveal(target.clone(), window, cx))),
                 );
             }
-            if open && self.boxes.contains_key(&id) && matches!(tool.as_str(), "inpaint" | "erase" | "outpaint") {
+            if open && self.boxes.contains_key(&id) && self.missing_agent_quote() {
+                actions = actions.child(
+                    button::outline(("chat-refine-retry", m.seq as usize), t("canvasRefine.retry"))
+                        .small()
+                        .on_click(cx.listener(|this, _, _, cx| this.fetch_refinement(cx))),
+                );
+            } else if open
+                && (data["index"].is_null() || index.is_some())
+                && let Some(source) = self.agent_photo_source(&id, &tool, index)
+            {
+                let seq = m.seq;
+                let expected = data.clone();
                 actions = actions.child(
                     button::primary(("chat-refine", m.seq as usize), t("canvas.chat.refine.action"))
                         .small()
                         .disabled(self.assistant.saving || self.busy || self.fetching)
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            if !this.owner() || this.assistant.saving || !this.boxes.contains_key(&id) {
+                            if !this.owner() || this.assistant.saving || this.busy || this.fetching {
+                                return;
+                            }
+                            if !this.assistant.messages.iter().any(|m| m.seq == seq && m.content == expected)
+                                || this.agent_photo_source(&id, &tool, index).as_ref() != Some(&source)
+                            {
+                                toast::error(cx, t("canvas.history.changed"));
                                 return;
                             }
                             this.reveal(id.clone(), window, cx);

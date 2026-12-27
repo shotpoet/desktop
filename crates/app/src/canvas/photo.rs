@@ -1,8 +1,11 @@
 //! 画布原生图片编辑。选区按节点、源文件和工具保留，镜头和画笔共用原图视口
 
+mod refine;
+
 use super::*;
 use crate::ui::{menu, popup::BoundsCell};
 use media::Original;
+use refine::Tool;
 use repaint::Picture;
 use std::sync::Arc;
 
@@ -11,6 +14,12 @@ struct Target {
     node: String,
     file: String,
     tool: &'static str,
+}
+
+struct Pin {
+    index: u64,
+    chosen: Value,
+    generation: Value,
 }
 
 #[derive(Clone)]
@@ -22,8 +31,12 @@ enum Editor {
 #[derive(Default)]
 pub(super) struct Studio {
     quote: Value,
+    quoting: Option<Task<()>>,
+    quote_failed: bool,
+    review: Option<refine::Review>,
     camera_settings: Value,
     active: Option<Target>,
+    pin: Option<Pin>,
     editors: HashMap<Target, Editor>,
     image: Option<Arc<Image>>,
     saving: bool,
@@ -34,8 +47,11 @@ pub(super) struct Studio {
 }
 
 impl Studio {
-    pub(super) fn active(&self) -> bool {
+    pub(super) fn editing(&self) -> bool {
         self.active.is_some()
+    }
+    pub(super) fn active(&self) -> bool {
+        self.editing() || self.review.is_some()
     }
     fn editor(&self) -> Option<Editor> {
         self.editors.get(self.active.as_ref()?).cloned()
@@ -61,31 +77,72 @@ fn label(mode: &str) -> &'static str {
 }
 
 impl Canvas {
-    pub(super) fn fetch_refinement(&self, cx: &mut Context<Self>) {
+    pub(super) fn fetch_refinement(&mut self, cx: &mut Context<Self>) {
+        if !self.owner() {
+            return;
+        }
         let client = self.store.read(cx).client.clone();
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(quote)) = shotpoet_core::spawn(async move { client.get::<Value>("/api/refinement").await }).await {
-                let _ = this.update(cx, |this, cx| {
-                    for editor in this.studio.editors.values() {
-                        if let Editor::Paint(paint) = editor {
-                            paint.update(cx, |s, cx| s.update_quote(&quote, cx));
+        self.studio.quoting = Some(cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move { client.get::<Value>("/api/refinement").await }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.studio.quoting = None;
+                if !this.owner() {
+                    return;
+                }
+                this.studio.quote_failed = false;
+                match result {
+                    Ok(Ok(quote)) if quote.is_object() => {
+                        for editor in this.studio.editors.values() {
+                            if let Editor::Paint(paint) = editor {
+                                paint.update(cx, |s, cx| s.update_quote(&quote, cx));
+                            }
                         }
+                        if let Some(form) = &mut this.studio.review {
+                            form.select_defaults(&quote);
+                        }
+                        this.studio.quote = quote;
                     }
-                    this.studio.quote = quote;
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+                    Ok(Err(Error::Unauthorized)) => this.store.update(cx, |_, cx| cx.emit(SessionExpired)),
+                    _ => this.studio.quote_failed = true,
+                }
+                cx.notify();
+            });
+        }));
     }
 
     pub(super) fn photo_tools(&self, node: &Value, p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
         let out = output(node);
-        if !self.owner() || media(node) != "image" || !out["id"].is_string() || out["status"] != "succeeded" || !out["deletedAt"].is_null()
+        if !self.owner()
+            || !matches!(media(node), "image" | "video")
+            || !out["id"].is_string()
+            || out["status"] != "succeeded"
+            || !out["deletedAt"].is_null()
         {
             return None;
         }
         let mut tools = div().h_flex().flex_none().gap(px(6.)).px(px(16.)).pb(px(6.));
+        if self.studio.quote_failed && self.studio.quoting.is_none() {
+            tools = tools.child(
+                tool("refine-retry-quote", "retry", "canvasRefine.retry", false, p)
+                    .on_click(cx.listener(|this, _, _, cx| this.fetch_refinement(cx))),
+            );
+        }
+        if media(node) == "video" {
+            if !Tool::Video.available(out, &self.studio.quote) {
+                return self.studio.quote_failed.then(|| tools.into_any_element());
+            }
+            let asset = out["id"].clone();
+            let id = key(node).to_owned();
+            return Some(
+                tools
+                    .child(button::outline("upscale-video", t(Tool::Video.title())).icon("enlarge").small().on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            this.open_output_tool(&id, &asset, Tool::Video, window, cx);
+                        },
+                    )))
+                    .into_any_element(),
+            );
+        }
         let camera = angle::can_reshoot(&self.store.read(cx).acct.models);
         for (mode, glyph) in
             [("inpaint", "inpaint"), ("erase", "eraser"), ("outpaint", "outpaint"), ("angle", "cube"), ("light", "theme-light")]
@@ -96,7 +153,7 @@ impl Canvas {
             }
             tools = tools.child(
                 tool(mode, glyph, label(mode), false, p)
-                    .on_click(cx.listener(move |this, _, window, cx| this.open_photo(mode, window, cx))),
+                    .on_click(cx.listener(move |this, _, window, cx| this.open_photo(mode, None, window, cx))),
             );
         }
         let anchor = BoundsCell::default();
@@ -110,6 +167,21 @@ impl Canvas {
                             return;
                         }
                         let mut entries = vec![];
+                        let Some(item) = this.node(&id).filter(|node| output(node)["id"] == asset) else { return };
+                        for operation in [Tool::Cutout, Tool::Image, Tool::Layers] {
+                            if !operation.available(output(item), &this.studio.quote) {
+                                continue;
+                            }
+                            let target = cx.weak_entity();
+                            let id = id.clone();
+                            let asset = asset.clone();
+                            entries.push(menu::Entry::Item(menu::Item::new(t(operation.title()), move |window, cx| {
+                                let _ = target.update(cx, |this, cx| this.open_output_tool(&id, &asset, operation, window, cx));
+                            })));
+                        }
+                        if !entries.is_empty() {
+                            entries.push(menu::Entry::Separator);
+                        }
                         for (op, action) in [
                             ("crop", None),
                             ("split", None),
@@ -136,7 +208,7 @@ impl Canvas {
                                     if let Some(action) = &action {
                                         this.transform_picture(action.clone(), None, cx);
                                     } else {
-                                        this.open_photo(op, window, cx);
+                                        this.open_photo(op, None, window, cx);
                                     }
                                 });
                             })));
@@ -154,45 +226,80 @@ impl Canvas {
         )
     }
 
+    fn open_output_tool(&mut self, id: &str, asset: &Value, tool: Tool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected.first().is_none_or(|key| key != id) || self.node(id).is_none_or(|node| &output(node)["id"] != asset) {
+            toast::error(cx, t("canvas.history.changed"));
+        } else if !self.open_refine_dialog(tool, None, window, cx) {
+            toast::error(cx, t("canvas.chat.refine.unavailable"));
+        }
+    }
+
+    pub(super) fn missing_agent_quote(&self) -> bool {
+        self.studio.quote_failed && self.studio.quoting.is_none()
+    }
+
+    pub(super) fn agent_photo_source(&self, id: &str, tool: &str, index: Option<u64>) -> Option<Value> {
+        if !self.owner() || self.closing || !self.boxes.contains_key(id) || self.studio.quote_failed {
+            return None;
+        }
+        let node = self.node(id)?;
+        let out = refine::selected(node, index)?;
+        let quote = &self.studio.quote;
+        let available = match tool {
+            "inpaint" | "erase" | "outpaint" => media(node) == "image" && repaint::can_edit(tool, out, quote),
+            "layers" => Tool::Layers.available(out, quote),
+            "cutout" => Tool::Cutout.available(out, quote),
+            "upscale" => Tool::Image.available(out, quote) || Tool::Video.available(out, quote),
+            _ => false,
+        };
+        available.then(|| json!([node["generation"]["key"], node["chosen"], out["id"], out["video"], out["file"], out["image"]]))
+    }
+
     pub(super) fn open_agent_photo(&mut self, tool: &str, index: Option<u64>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.studio.active() || self.selected.len() != 1 || self.agent_photo_source(&self.selected[0], tool, index).is_none() {
+            return false;
+        }
         let mode = match tool {
+            "cutout" => return self.open_refine_dialog(Tool::Cutout, index, window, cx),
+            "layers" => return self.open_refine_dialog(Tool::Layers, index, window, cx),
+            "upscale" => {
+                let video = self.node(&self.selected[0]).is_some_and(|n| media(n) == "video");
+                return self.open_refine_dialog(if video { Tool::Video } else { Tool::Image }, index, window, cx);
+            }
             "inpaint" => "inpaint",
             "erase" => "erase",
             "outpaint" => "outpaint",
             _ => return false,
         };
-        if !self.owner() || self.studio.active() || self.selected.len() != 1 {
-            return false;
-        }
-        let Some(node) = self.node(&self.selected[0]) else { return false };
-        let out = output(node);
-        if media(node) != "image"
-            || !out["id"].is_string()
-            || out["status"] != "succeeded"
-            || !out["deletedAt"].is_null()
-            || !repaint::can_edit(mode, out, &self.studio.quote)
-        {
-            return false;
-        }
-        if let Some(index) = index {
-            let matches = if node["kind"] == "asset" {
-                index == 0
-            } else {
-                array(&node["generation"]["outputs"]).get(index as usize).is_some_and(|item| item["id"] == out["id"])
-            };
-            if !matches {
-                return false;
-            }
-        }
-        self.open_photo(mode, window, cx);
-        self.studio.active()
+        self.open_photo(mode, index, window, cx);
+        self.studio.editing()
     }
 
-    fn open_photo(&mut self, mode: &'static str, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.owner() || self.fetching || self.studio.saving || self.studio.active() {
+    fn photo_output(&self, target: &Target) -> Option<&Value> {
+        let node = self.node(&target.node)?;
+        if let Some(pin) = &self.studio.pin
+            && (node["generation"]["key"] != pin.generation || node["chosen"] != pin.chosen)
+        {
+            return None;
+        }
+        refine::selected(node, self.studio.pin.as_ref().map(|p| p.index)).filter(|out| out["id"] == target.file)
+    }
+
+    fn open_photo(&mut self, mode: &'static str, index: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.owner() || self.fetching || self.studio.saving || self.studio.active() || self.closing {
             return;
         }
-        let Some(node) = self.selected.first().and_then(|id| self.node(id)).cloned() else { return };
+        let Some(mut node) = self.selected.first().and_then(|id| self.node(id)).cloned() else { return };
+        if refine::selected(&node, index).is_none() {
+            return;
+        }
+        let pin = index.map(|index| Pin { index, chosen: node["chosen"].clone(), generation: node["generation"]["key"].clone() });
+        // 卡片可以指定非主图。仅调整编辑器读取的副本，画布与队友的选用结果保持不变
+        if let Some(index) = index
+            && node["kind"] == "generation"
+        {
+            node["chosen"] = json!(index);
+        }
         let out = output(&node);
         let Some(file) = out["id"].as_str() else { return };
         let Some(original) = Original::picture(&node) else {
@@ -206,6 +313,7 @@ impl Canvas {
         self.panel = None;
         self.anchor = None;
         self.studio.reset();
+        self.studio.pin = pin;
         self.studio.active = Some(target.clone());
         let store = self.store.read(cx);
         let image = preview(&node).and_then(|path| store.image(path));
@@ -234,8 +342,9 @@ impl Canvas {
                 cx.subscribe(&paint, |this, paint, event: &repaint::Submit, cx| this.refine(paint, event, cx)).detach();
                 cx.subscribe(&paint, |this, paint, event: &Picture, cx| this.transform_picture(event.clone(), Some(paint), cx)).detach();
                 cx.subscribe_in(&paint, window, move |this, _, _: &repaint::Retry, window, cx| {
+                    let index = this.studio.pin.as_ref().map(|p| p.index);
                     this.close_photo(false, cx);
-                    this.open_photo(mode, window, cx);
+                    this.open_photo(mode, index, window, cx);
                 })
                 .detach();
                 cx.observe(&paint, |_, _, cx| cx.notify()).detach();
@@ -291,6 +400,8 @@ impl Canvas {
         if !done && (self.studio.saving || !self.reshoot_pending.is_empty()) {
             return;
         }
+        self.studio.review = None;
+        self.studio.pin = None;
         if let Some(target) = self.studio.active.take()
             && done
         {
@@ -302,9 +413,13 @@ impl Canvas {
     }
 
     pub(super) fn sync_photo(&mut self) {
-        let valid = |target: &Target| self.nodes.iter().any(|n| key(n) == target.node && output(n)["id"] == target.file);
-        if !self.owner() || self.studio.active.as_ref().is_some_and(|t| !valid(t) || !self.boxes.contains_key(&t.node)) {
+        if !self.owner() {
+            self.studio.review = None;
+        }
+        if !self.owner() || self.studio.active.as_ref().is_some_and(|t| self.photo_output(t).is_none() || !self.boxes.contains_key(&t.node))
+        {
             self.studio.active = None;
+            self.studio.pin = None;
             self.studio.image = None;
             self.studio.reset();
         }
@@ -322,12 +437,36 @@ impl Canvas {
         });
     }
 
+    fn receive_refinement(&mut self, reply: &Value, node: &str, cx: &mut Context<Self>) -> bool {
+        let Some(id) = reply["generation"]["key"].as_str().filter(|s| !s.is_empty()) else { return false };
+        self.store.update(cx, |s, cx| {
+            if let Some(credits) = reply["credits"].as_i64() {
+                if let Some(team) = &mut s.account.workspace {
+                    team.credits = credits;
+                } else {
+                    s.account.credits = credits;
+                }
+            }
+            if let Some(local) = &s.local {
+                local.saver.canvas_result(&self.name, id);
+            }
+            s.load_profile(cx);
+            cx.notify();
+        });
+        self.close_photo(true, cx);
+        if let Some(rect) = self.boxes.get(node) {
+            self.anchor = Some(self.screen(rect.x + rect.w + 160., rect.y));
+        }
+        self.place(json!({"kind":"generation","generation":id}), cx);
+        true
+    }
+
     fn refine(&mut self, paint: Entity<repaint::Repaint>, event: &repaint::Submit, cx: &mut Context<Self>) {
         let Some(target) = self.studio.active.clone() else { return };
         if self.studio.saving {
             return;
         }
-        if !self.owner() || self.node(&target.node).is_none_or(|n| output(n)["id"] != target.file) {
+        if !self.owner() || self.photo_output(&target).is_none() {
             paint.update(cx, |paint, cx| paint.reset_busy(cx));
             toast::error(cx, t("canvas.run.reason.changed"));
             return;
@@ -358,28 +497,9 @@ impl Canvas {
                     return;
                 }
                 if let Ok(Ok(ref reply)) = result
-                    && let Some(id) = reply["generation"]["key"].as_str()
+                    && this.receive_refinement(reply, &target.node, cx)
                 {
-                    this.store.update(cx, |s, cx| {
-                        if let Some(credits) = reply["credits"].as_i64() {
-                            if let Some(team) = &mut s.account.workspace {
-                                team.credits = credits;
-                            } else {
-                                s.account.credits = credits;
-                            }
-                        }
-                        if let Some(local) = &s.local {
-                            local.saver.canvas_result(&this.name, id);
-                        }
-                        s.load_profile(cx);
-                        cx.notify();
-                    });
                     this.studio.editors.remove(&target);
-                    this.close_photo(true, cx);
-                    if let Some(rect) = this.boxes.get(&target.node) {
-                        this.anchor = Some(this.screen(rect.x + rect.w + 160., rect.y));
-                    }
-                    this.place(json!({"kind":"generation","generation":id}), cx);
                 } else {
                     paint.update(cx, |paint, cx| paint.reset_busy(cx));
                     let message = match result {
@@ -412,6 +532,13 @@ impl Canvas {
 
     pub(super) fn photo_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke.key;
+        if self.studio.review.is_some() {
+            if key == "escape" {
+                self.close_photo(false, cx);
+                self.focus.focus(window, cx);
+            }
+            return;
+        }
         if key == "escape" {
             self.close_photo(false, cx);
             self.focus.focus(window, cx);
@@ -442,10 +569,12 @@ impl Canvas {
     }
 
     pub(super) fn photo_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.studio.review.is_some() {
+            return self.refinement_dialog(window, cx);
+        }
         let target = self.studio.active.as_ref()?;
         let editor = self.studio.editor()?;
-        let node = self.node(&target.node)?;
-        let out = output(node);
+        let out = self.photo_output(target)?;
         let (mut w, mut h) = (num(&out["width"]).max(1.), num(&out["height"]).max(1.));
         let p = cx.theme();
         let (layer, content, body_height, frame) = match editor {

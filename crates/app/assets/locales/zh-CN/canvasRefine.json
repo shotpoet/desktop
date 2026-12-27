@@ -1,0 +1,12 @@
+{
+  "layerCount": "层数",
+  "layerHint": "含一张补全的背景，各层与原图等大并对齐",
+  "retry": "重新获取精修报价",
+  "noQuote": "无法获取精修报价",
+  "checking": "正在核对原件和积分…",
+  "processing": "正在提交精修…",
+  "unavailable": "当前设置不可用，请更换设置",
+  "noPrompt": "当前仅支持自动抠图，请清空保留内容",
+  "promptLimit": "保留内容不能超过 500 个字符",
+  "tooLong": "视频超分最多支持 10 分钟的视频"
+}
