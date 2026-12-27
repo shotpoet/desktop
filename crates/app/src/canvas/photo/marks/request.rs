@@ -175,6 +175,11 @@ impl Marks {
         }
         let mut body = self.draft.clone();
         let mut parts = self.parts(cx);
+        if let Some((expected, key)) = &self.enhanced
+            && *expected == parts
+        {
+            body["enhancement"] = json!(key);
+        }
         let list = parts.as_array_mut().unwrap();
         let length = list.len();
         for (index, part) in list.iter_mut().enumerate() {
@@ -350,7 +355,7 @@ impl Canvas {
             return;
         }
         let state = editor.read(cx);
-        if !state.ready || state.busy || state.prompt.read(cx).is_composing() {
+        if !state.ready || state.busy || state.enhancing || state.prompt.read(cx).is_composing() {
             return;
         }
         let order = match state.order(action, cx) {

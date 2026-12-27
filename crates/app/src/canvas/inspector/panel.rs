@@ -261,7 +261,7 @@ impl Canvas {
                 );
             }
         }
-        let disabled = edit.save_error.is_some() || self.busy || problem.is_some();
+        let disabled = edit.save_error.is_some() || self.busy || problem.is_some() || self.enhancing(edit.editor.entity_id());
         if let Some(problem) = problem {
             footer = footer.child(label(problem, p));
         }
@@ -490,7 +490,13 @@ impl Canvas {
                     input =
                         input.on_paste(move |item, _, cx| canvas.update(cx, |this, cx| this.paste_input(&key, item, cx)).unwrap_or(false));
                 }
-                body = body.child(section().child(label(t(label_text), p)).child(input));
+                let heading = div()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .child(label(t(label_text), p))
+                    .when(generation && !fixed && !locked, |d| d.children(self.enhancement_controls(cx)));
+                body = body.child(section().child(heading).child(input));
             }
             if edit.value["script"].is_object() {
                 body = body.child(
@@ -512,6 +518,7 @@ impl Canvas {
                 d.capture_action(cx.listener(|this, action: &gpui_kit::component::input::Enter, window, cx| {
                     let Some(edit) = this.inspector.active.as_ref() else { return };
                     if this.inspector.menu.is_some()
+                        || this.enhancing(edit.editor.entity_id())
                         || edit.composing(cx)
                         || ![&edit.editor, &edit.audio_input].iter().any(|e| e.read(cx).focus_handle(cx).is_focused(window))
                     {

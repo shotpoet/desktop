@@ -233,7 +233,7 @@ impl Render for Marks {
         let p = cx.theme();
         let current = self.cost(self.store.read(cx));
         self.quote = current.as_ref().ok().copied();
-        let mut can_submit = self.ready && !self.busy && self.drag.is_none() && !self.prompt.read(cx).is_composing();
+        let mut can_submit = self.ready && !self.busy && !self.enhancing && self.drag.is_none() && !self.prompt.read(cx).is_composing();
         let validation = self.order(Submit::Generate, cx).err();
         can_submit &= validation.is_none();
         let issue = validation.filter(|e| self.ready && *e != t("canvas.run.blocked.prompt"));

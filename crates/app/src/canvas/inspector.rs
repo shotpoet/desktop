@@ -22,6 +22,7 @@ use crate::ui::{
 
 mod changes;
 mod controls;
+pub(super) mod enhance;
 mod fixed;
 mod history;
 mod info;
@@ -46,6 +47,7 @@ fn string(value: &Value) -> &str {
 #[derive(Default)]
 pub(super) struct Inspector {
     active: Option<Edit>,
+    enhance: enhance::Enhancement,
     motion_new: Option<String>,
     motion: Option<motion::Studio>,
     motion_requests: HashMap<String, Entity<TextareaState>>,
@@ -256,6 +258,9 @@ impl Canvas {
     }
 
     fn bind_editor(&mut self, node: &Value, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(super::layout::media(node), "image" | "video") {
+            self.load_enhancement(cx);
+        }
         let key = string(&node["key"]);
         let kind = string(&node["kind"]);
         let version = version_key(node);

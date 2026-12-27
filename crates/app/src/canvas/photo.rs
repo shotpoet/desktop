@@ -667,6 +667,7 @@ impl Canvas {
                                 }),
                             ),
                     )
+                    .when(target.tool == "marks", |d| d.children(self.enhancement_controls(cx)))
                     .child(tool("close-photo", "close", "common.close", false, p).on_click(cx.listener(|this, _, window, cx| {
                         this.close_photo(false, cx);
                         this.focus.focus(window, cx);

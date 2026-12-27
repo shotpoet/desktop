@@ -6,7 +6,7 @@ mod request;
 mod video;
 
 use super::*;
-use crate::canvas::inspector::{params, prompt};
+use crate::canvas::inspector::{enhance::Prompt, params, prompt};
 use crate::stages::storyboard::player::ShotPlayer;
 use gpui_kit::component::input::TextareaState;
 use shotpoet_core::api::models::{InputMode, Kind, Model};
@@ -97,6 +97,8 @@ pub(super) struct Marks {
     busy: bool,
     ready: bool,
     error: Option<String>,
+    enhanced: Option<(Value, String)>,
+    enhancing: bool,
     quote: Option<(i64, i64)>,
     sent: Option<(request::Order, String)>,
     loading: Option<Task<()>>,
@@ -111,6 +113,9 @@ enum Submit {
     Reference,
 }
 impl EventEmitter<Submit> for Marks {}
+
+struct PromptActionsChanged;
+impl EventEmitter<PromptActionsChanged> for Marks {}
 
 fn mark_id(part: &Value) -> Option<u32> {
     part["mark"].as_u64().and_then(|id| id.try_into().ok())
@@ -146,9 +151,20 @@ impl Marks {
         })
         .detach();
         let input = cx.new(|cx| TextareaState::new(window, cx).placeholder(t("canvasMarks.placeholder")));
-        cx.subscribe_in(&input, window, |this, input, event: &InputEvent, _, cx| {
+        let mut has_text = false;
+        cx.subscribe_in(&input, window, move |this, input, event: &InputEvent, _, cx| {
             if matches!(event, InputEvent::Change) && !this.busy && !input.read(cx).is_composing() {
-                this.reconcile(cx);
+                let parts = this.parts(cx);
+                let text = array(&parts).iter().any(|p| p.as_str().is_some_and(|s| !s.trim().is_empty()));
+                let changed = this.enhanced.as_ref().is_some_and(|(expected, _)| *expected != parts);
+                if changed {
+                    this.enhanced = None;
+                }
+                if has_text != text || changed {
+                    has_text = text;
+                    cx.emit(PromptActionsChanged);
+                }
+                this.reconcile(&parts);
                 this.error = None;
                 cx.notify();
             }
@@ -186,6 +202,8 @@ impl Marks {
             busy: false,
             ready: false,
             error: None,
+            enhanced: None,
+            enhancing: false,
             quote: None,
             sent: None,
             loading: None,
@@ -206,8 +224,8 @@ impl Marks {
     }
 
     // 输入框里删除或撤销标注令牌时同步画面，区域移动不改变原文
-    fn reconcile(&mut self, cx: &App) {
-        let ids: HashSet<_> = array(&self.parts(cx)).iter().filter_map(mark_id).collect();
+    fn reconcile(&mut self, parts: &Value) {
+        let ids: HashSet<_> = array(parts).iter().filter_map(mark_id).collect();
         let mut next: Vec<_> = self.items.iter().copied().filter(|m| ids.contains(&m.id)).collect();
         for id in ids {
             if !next.iter().any(|m| m.id == id)
@@ -315,6 +333,7 @@ impl Marks {
     }
 
     pub(super) fn close(&mut self, cx: &mut Context<Self>) {
+        self.enhancing = false;
         self.loading = None;
         self.pending = None;
         self.drag = None;
@@ -346,6 +365,50 @@ impl Studio {
 }
 
 impl Canvas {
+    pub(in crate::canvas) fn marked_prompt(&self, cx: &App) -> Option<Prompt> {
+        let Editor::Marks(editor) = self.studio.editor()? else { return None };
+        let state = editor.read(cx);
+        if state.busy
+            || state.prompt.read(cx).is_composing()
+            || self.node(&state.source.node).and_then(Asset::from).as_ref() != Some(&state.source)
+        {
+            return None;
+        }
+        Some(Prompt {
+            id: state.prompt.entity_id(),
+            node: state.source.node.clone(),
+            parts: state.parts(cx),
+            draft: state.draft.clone(),
+            inputs: state.inputs(),
+        })
+    }
+
+    pub(in crate::canvas) fn apply_marked_prompt(
+        &mut self,
+        parts: Value,
+        record: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(Editor::Marks(editor)) = self.studio.editor() {
+            editor.update(cx, |s, cx| {
+                s.enhanced = record.filter(|id| !id.is_empty()).map(|id| (parts.clone(), id));
+                s.set_parts(parts, window, cx);
+                s.error = None;
+                cx.notify();
+            });
+        }
+    }
+
+    pub(in crate::canvas) fn mark_enhancing(&mut self, field: Option<EntityId>, cx: &mut Context<Self>) {
+        if let Some(Editor::Marks(editor)) = self.studio.editor() {
+            editor.update(cx, |s, cx| {
+                s.enhancing = field == Some(s.prompt.entity_id());
+                cx.notify();
+            });
+        }
+    }
+
     pub(super) fn open_marks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.owner() || self.fetching || self.studio.saving || self.studio.active() || self.closing || self.selected.len() != 1 {
             return;
@@ -364,6 +427,7 @@ impl Canvas {
             _ => {
                 let editor = cx.new(|cx| Marks::new(source.clone(), &node, store.clone(), window, cx));
                 cx.subscribe(&editor, |this, editor, action: &Submit, cx| this.submit_marks(editor, *action, cx)).detach();
+                cx.subscribe(&editor, |_, _, _: &PromptActionsChanged, cx| cx.notify()).detach();
                 self.studio.editors.insert(target.clone(), Editor::Marks(editor.clone()));
                 editor
             }
