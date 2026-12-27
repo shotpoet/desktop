@@ -18,15 +18,6 @@ fn token_chip(token: &gpui_kit::component::input::InlineTokenContext, _: &mut Wi
         .into_any_element()
 }
 
-fn script_title(part: &Value, index: usize) -> String {
-    let title = string(&part["name"]);
-    if !title.is_empty() {
-        return title.to_owned();
-    }
-    let detail = [&part["action"], &part["image"], &part["video"]].into_iter().map(string).find(|s| !s.is_empty()).unwrap_or_default();
-    format!("{}. {detail}", index + 1)
-}
-
 impl Canvas {
     pub(super) fn conflict(&self, edit: &Edit, cx: &Context<Self>) -> Div {
         let p = cx.theme();
@@ -128,77 +119,6 @@ impl Canvas {
                 .busy(self.busy || self.failed || running(node) || self.in_run(&edit.key) || edit.save_error.is_some())
                 .on_click(cx.listener(|this, _, _, cx| this.confirm_node_version_deletion(cx))),
         )
-    }
-
-    pub(super) fn script_expansion(&self, script: &Value, edit: &Edit, cx: &Context<Self>) -> Div {
-        let p = cx.theme();
-        let mut block = section().child(div().t_body_strong().child(t("canvas.script.expand")));
-        let mut expansion = json!({"stills":edit.media!="clips","clips":edit.media!="stills","image":self.default_draft("image",cx),"video":self.default_draft("video",cx)});
-        let mut titles = Vec::new();
-        let mut count = 0;
-        for field in ["characters", "scenes", "shots"] {
-            let title = t(&format!("canvas.script.{field}"));
-            titles.push(title.clone());
-            let items = array(&script[field]);
-            let mut included = Vec::new();
-            if !items.is_empty() {
-                block = block.child(label(title, p));
-            }
-            for (index, item) in items.iter().enumerate() {
-                let id = string(&item["id"]).to_owned();
-                let checked = !edit.hidden.contains(&id);
-                if checked {
-                    included.push(id.clone());
-                    count += if field == "shots" && edit.media == "both" { 2 } else { 1 };
-                }
-                let title = script_title(item, index);
-                let note = [&item["prompt"], &item["image"], &item["video"], &item["dialogue"]]
-                    .into_iter()
-                    .map(string)
-                    .filter(|s| !s.is_empty())
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                block = block.child(
-                    div()
-                        .id((field, index))
-                        .h_flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .h(px(24.))
-                        .cursor_pointer()
-                        .child(icon(
-                            if checked { "checkbox-checked" } else { "checkbox" },
-                            16,
-                            if checked { p.accent } else { p.secondary },
-                        ))
-                        .child(div().min_w_0().flex_1().truncate().t_small().child(title.clone()))
-                        .tooltip(tooltip::text(if note.is_empty() { title } else { note }))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(edit) = this.inspector.active.as_mut()
-                                && !edit.hidden.remove(&id)
-                            {
-                                edit.hidden.insert(id.clone());
-                            }
-                            cx.notify();
-                        })),
-                );
-            }
-            expansion[field] = json!(included);
-        }
-        expansion["titles"] = json!(titles);
-        let media = ["both", "stills", "clips"].iter().map(|k| (t(&format!("canvas.script.{k}")), json!(k))).collect();
-        block
-            .child(self.pick("media", t("canvas.script.media"), &json!(edit.media), media, cx))
-            .when(count > 100, |b| b.child(label(t_with("canvas.script.tooMany", &[("max", "100".to_owned())]), p)))
-            .child(
-                button::dark("canvas-expand-script", t_with("canvas.script.add", &[("count", count.to_string())]))
-                    .disabled(count == 0 || count > 100 || self.busy || edit.save_error.is_some())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.inspector.sheet = None;
-                        this.focus.focus(window, cx);
-                        this.save_and_send(Method::POST, "expand", expansion.clone(), cx);
-                    })),
-            )
     }
 
     fn text_actions(&self, node: &Value, edit: &Edit, cx: &Context<Self>) -> Div {

@@ -1,5 +1,7 @@
 //! 同一画布的写入按序提交。增量读取与写入交错时从原游标重读，拖动期间保留本机坐标
 
+mod expansion;
+
 use super::*;
 
 pub(super) fn editable(client: &shotpoet_core::api::Client, content: &Content) -> bool {
@@ -37,6 +39,7 @@ enum Guard {
     Derive(media::Derivative),
     Choice(results::Choice),
     Launch(inspector::Launch),
+    Expansion(expansion::History),
 }
 
 impl Guard {
@@ -65,6 +68,7 @@ impl Guard {
             Self::Derive(source) => source.matches(snapshot),
             Self::Choice(choice) => choice.matches(content),
             Self::Launch(review) => review.matches(&content.nodes),
+            Self::Expansion(expansion) => expansion.matches(content),
             Self::Group { id, name, hidden } => {
                 content.groups.iter().any(|g| key(g) == id && g["name"] == *name && (g["hidden"] == true) == *hidden)
             }
@@ -729,6 +733,12 @@ impl Canvas {
             (if undo { &mut self.undo } else { &mut self.redo }).push(command);
             return toast::error(cx, t("canvas.run.locked"));
         }
+        if let Some(Guard::Expansion(group)) = command.guard.as_deref()
+            && group.pending(self)
+        {
+            (if undo { &mut self.undo } else { &mut self.redo }).push(command);
+            return toast::error(cx, t("canvas.history.changed"));
+        }
         self.writes.push_back((command, if undo { Direction::Undo } else { Direction::Redo }));
         self.run_next(cx);
     }
@@ -764,8 +774,8 @@ impl Canvas {
                 }
                 if let Some(guard) = request.guard.as_deref() {
                     let snapshot = client.canvas_snapshot(&id, &slug, team.as_deref()).await?;
-                    let frame = matches!(guard, Guard::Frame(_) | Guard::Placement { .. });
-                    let owner = matches!(guard, Guard::Launch(_) | Guard::Derive(_));
+                    let frame = matches!(guard, Guard::Frame(_) | Guard::Placement { .. } | Guard::Expansion(_));
+                    let owner = matches!(guard, Guard::Launch(_) | Guard::Derive(_) | Guard::Expansion(_));
                     if (owner && client.is_canvas_guest())
                         || (frame || owner || matches!(guard, Guard::Choice(_)))
                             && (!editable(&client, &snapshot.content) || (frame && snapshot.content.at == 0))
@@ -790,7 +800,10 @@ impl Canvas {
                     return choice.write(&client, &id, &board, &slug, team.as_deref()).await;
                 }
                 if realtime {
-                    let reply = client.canvas_write(&id, request.method.clone(), &request.path, &request.body).await?;
+                    let mut reply = client.canvas_write(&id, request.method.clone(), &request.path, &request.body).await?;
+                    if let Some(Guard::Expansion(group)) = request.guard.as_deref() {
+                        group.finish(&client, &id, &slug, team.as_deref(), &board, &mut reply.1).await;
+                    }
                     if let Some(Guard::Frame(guard)) = request.guard.as_deref()
                         && let Some(body) = guard.restore()
                     {
@@ -1040,9 +1053,13 @@ impl Canvas {
             if reply["kind"] == "tool" {
                 self.open_director(id, cx);
             }
+        } else if let Some(Guard::Expansion(group)) = command.guard.as_deref() {
+            group.apply(self, reply, cx);
         } else if path.ends_with("/removals") {
             self.selected.clear();
-        } else if path.ends_with("/nodes/batch") || path.ends_with("/restore") || path.ends_with("/expand") {
+        } else if let Some(source) = path.strip_suffix("/expand").and_then(|p| p.rsplit('/').next()) {
+            self.expansion_created(source, reply, cx);
+        } else if path.ends_with("/nodes/batch") || path.ends_with("/restore") {
             let mut attaching = if let Some(Completion::Attach(link)) = command.on_success.as_deref() {
                 self.imports.ready = Some(link.clone());
                 true
@@ -1131,6 +1148,21 @@ impl Canvas {
                 Method::PUT if path.ends_with("/members") => Some(Command::new(Method::POST, self.endpoint("groups"), group.clone())),
                 _ => None,
             };
+        }
+        if self.realtime()
+            && let Some(source) = path.strip_suffix("/expand").and_then(|p| p.rsplit('/').next())
+        {
+            let group = expansion::History::capture(source, reply)?;
+            return Some(remove(array(&reply["nodes"]))?.guarded(Guard::Expansion(group)));
+        }
+        if let Some(Guard::Expansion(group)) = cmd.guard.as_deref() {
+            let inverse = if path.ends_with("/removals") {
+                let token = reply["removal"].as_str()?;
+                Command::new(Method::POST, format!("{path}/{token}/restore"), Value::Null)
+            } else {
+                remove(array(&reply["nodes"]))?
+            };
+            return Some(inverse.guarded(Guard::Expansion(group.reversed())));
         }
         if path.ends_with("/removals") {
             let token = reply["removal"].as_str()?;

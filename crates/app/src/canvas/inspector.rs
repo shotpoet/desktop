@@ -23,6 +23,7 @@ use crate::ui::{
 mod changes;
 mod controls;
 pub(super) mod enhance;
+mod expansion;
 mod fixed;
 mod history;
 mod info;
@@ -51,6 +52,7 @@ pub(super) struct Inspector {
     inline: Option<EntityId>,
     pub(super) pending_reveal: Option<(bool, Task<()>)>,
     enhance: enhance::Enhancement,
+    expansion_models: HashMap<String, Value>,
     motion_new: Option<String>,
     motion: Option<motion::Studio>,
     motion_requests: HashMap<String, Entity<TextareaState>>,
@@ -92,7 +94,7 @@ struct Edit {
     value: Value,
     save_error: Option<SaveError>,
     saving: usize,
-    hidden: HashSet<String>,
+    selected_parts: Option<HashSet<String>>,
     media: &'static str,
     portrait: Option<String>,
 }
@@ -410,7 +412,7 @@ impl Canvas {
             value,
             save_error: None,
             saving: 0,
-            hidden: HashSet::new(),
+            selected_parts: None,
             media: "both",
             portrait: None,
         });
