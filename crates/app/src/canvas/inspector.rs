@@ -35,6 +35,7 @@ mod rename;
 mod run;
 pub(super) mod script;
 pub(super) mod sources;
+mod stale;
 pub(super) mod wiring;
 pub(super) use launch::Launch;
 
@@ -88,6 +89,7 @@ struct Edit {
     saving: usize,
     hidden: HashSet<String>,
     media: &'static str,
+    portrait: Option<String>,
 }
 
 pub(super) fn fields(node: &Value) -> Value {
@@ -276,6 +278,7 @@ impl Canvas {
                 self.inspector.active = Some(self.inspector.held.swap_remove(index));
             }
         }
+        self.check_portrait();
         if let Some(edit) = self.inspector.active.as_mut() {
             if edit.version.is_empty() && !version.is_empty() {
                 edit.version = version.to_owned();
@@ -389,6 +392,7 @@ impl Canvas {
             saving: 0,
             hidden: HashSet::new(),
             media: "both",
+            portrait: None,
         });
     }
 
@@ -463,7 +467,8 @@ impl Canvas {
         if self.busy || !self.owner() || self.selected.len() != 1 || self.in_run(&self.selected[0]) {
             return;
         }
-        let Some(node) = self.nodes.iter().find(|n| n["key"] == self.selected[0]) else { return };
+        self.check_portrait();
+        let Some(node) = self.node(&self.selected[0]) else { return };
         let Some(edit) = self.inspector.active.as_ref().filter(|edit| edit.matches(node) && edit.save_error.is_none()) else {
             return;
         };
@@ -480,11 +485,12 @@ impl Canvas {
         if !matches!(edit.kind.as_str(), "draft" | "generation") || node["bypass"] == true || running(node) || tool(node) {
             return;
         }
-        if let Some(problem) = self.blocked(edit, cx) {
+        let value = self.launch_fields(edit);
+        if let Some(problem) = self.blocked(&value, cx) {
             toast::error(cx, problem);
             return;
         }
-        let price = self.unit_price(edit, cx);
+        let price = self.price_of(&value, cx);
         let draft = &edit.value["draft"];
         if !self.realtime() && edit.kind == "draft" {
             let mut member = json!({"node":edit.key});
@@ -523,8 +529,8 @@ impl Canvas {
         }
     }
 
-    fn blocked(&self, edit: &Edit, cx: &App) -> Option<String> {
-        self.blocked_draft(&edit.value, &[], cx).or_else(|| self.credit_issue(std::iter::once(&edit.value), cx))
+    fn blocked(&self, value: &Value, cx: &App) -> Option<String> {
+        self.blocked_draft(value, &[], cx).or_else(|| self.credit_issue(std::iter::once(value), cx))
     }
 
     fn blocked_draft(&self, value: &Value, members: &[String], cx: &App) -> Option<String> {

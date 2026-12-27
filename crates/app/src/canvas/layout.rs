@@ -59,6 +59,10 @@ pub(super) fn output(node: &Value) -> &Value {
     displayed(node).1
 }
 
+pub(super) fn output_seconds(item: &Value) -> Option<f64> {
+    [&item["seconds"], &item["duration"]].into_iter().filter_map(Value::as_f64).find(|n| *n > 0.)
+}
+
 pub(super) fn media(node: &Value) -> &str {
     match node["kind"].as_str().unwrap_or_default() {
         "draft" => node["draft"]["kind"].as_str().unwrap_or("image"),

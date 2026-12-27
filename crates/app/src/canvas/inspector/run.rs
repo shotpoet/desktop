@@ -331,23 +331,13 @@ impl Canvas {
                     blocked_ids.insert(id);
                     continue;
                 }
-                let edit = self.inspector.active.as_ref().filter(|edit| edit.key == id);
-                let value = if node["kind"] == "draft" { self.copy_fields(node) } else { fields(node) };
-                let blocked = if self.in_run(id) || running(node) {
-                    Some(t("canvas.run.blocked.running"))
-                } else if edit.is_some_and(|edit| edit.save_error.is_some())
-                    || self.inspector.held.iter().any(|e| e.matches(node) && e.save_error.is_some())
-                {
-                    Some(t("canvas.history.conflict"))
-                } else if self.inspector.active.iter().chain(&self.inspector.held).any(|e| e.matches(node) && e.modified()) {
-                    Some(t("canvas.run.unsentVersion"))
-                } else if inputs.iter().any(|i| self.input_source(i).is_none_or(|(n, _)| blocked_ids.contains(key(n)))) {
-                    Some(t("canvas.run.blocked.source"))
-                } else if array(&value["draft"]["prompt"]).iter().any(|part| part["mark"].is_number()) {
-                    Some(t("canvas.run.blocked.marks"))
-                } else {
-                    self.blocked_draft(&value, ids, cx)
-                };
+                let value = self.run_fields(node);
+                let blocked =
+                    if array(&value["inputs"]).iter().any(|i| self.input_source(i).is_none_or(|(n, _)| blocked_ids.contains(key(n)))) {
+                        Some(t("canvas.run.blocked.source"))
+                    } else {
+                        self.run_blocked(node, &value, ids, cx)
+                    };
                 if blocked.is_some() {
                     blocked_ids.insert(id);
                 }
@@ -475,7 +465,7 @@ impl Canvas {
             list = list.child(div().t_body().text_color(p.secondary).child(t("canvas.run.removedNode")));
         }
         let issue = self.plan_issue(&rows, cx);
-        let disabled = count == 0 || issue.is_some() || self.busy || self.loading || self.inspector.fetching;
+        let disabled = issue.is_some() || self.busy || self.loading || self.inspector.fetching;
         let panel = div()
             .v_flex()
             .w(px(560f32.min(f32::from(size.width) - 32.)))
@@ -504,15 +494,19 @@ impl Canvas {
                     .h_flex()
                     .gap(px(8.))
                     .justify_end()
-                    .child(button::outline("cancel-plan", t("common.cancel")).on_click(cx.listener(|this, _, window, cx| {
-                        this.dismiss_run(cx);
-                        this.focus.focus(window, cx);
-                    })))
-                    .child(
-                        button::dark("confirm-plan", t_with("canvas.run.start", &[("count", count.to_string())]))
-                            .disabled(disabled)
-                            .on_click(cx.listener(move |this, _, _, cx| this.start_plan(&rows, cx))),
-                    ),
+                    .child(button::outline("cancel-plan", t(if count == 0 { "common.close" } else { "common.cancel" })).on_click(
+                        cx.listener(|this, _, window, cx| {
+                            this.dismiss_run(cx);
+                            this.focus.focus(window, cx);
+                        }),
+                    ))
+                    .when(count > 0, |panel| {
+                        panel.child(
+                            button::dark("confirm-plan", t_with("canvas.run.start", &[("count", count.to_string())]))
+                                .disabled(disabled)
+                                .on_click(cx.listener(move |this, _, _, cx| this.start_plan(&rows, cx))),
+                        )
+                    }),
             );
         let target = cx.entity().downgrade();
         Some(dialog::modal(window, p, panel, move |window, cx| {

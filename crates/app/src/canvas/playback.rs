@@ -158,9 +158,7 @@ impl Canvas {
         let duration = wave
             .map(|wave| wave.duration)
             .or_else(|| {
-                output(node)["duration"]
-                    .as_f64()
-                    .filter(|n| *n > 0.)
+                layout::output_seconds(output(node))
                     .or_else(|| self.video_posters.get(node).map(|p| p.seconds))
                     .or_else(|| node["generation"]["duration"].as_f64())
             })

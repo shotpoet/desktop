@@ -65,9 +65,7 @@ fn clip(node: &Value, posters: &super::posters::Posters) -> Option<Material> {
     let seconds = if image {
         0.
     } else {
-        out["duration"]
-            .as_f64()
-            .filter(|v| *v > 0.)
+        layout::output_seconds(out)
             .or_else(|| posters.get(node).map(|v| v.seconds))
             .or_else(|| node["generation"]["duration"].as_f64())
             .unwrap_or_default()

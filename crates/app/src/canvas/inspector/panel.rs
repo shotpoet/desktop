@@ -248,7 +248,8 @@ impl Canvas {
         if node["bypass"] == true {
             return footer.child(label(t("canvas.node.bypassed"), p));
         }
-        let problem = self.blocked(edit, cx);
+        let value = self.launch_fields(edit);
+        let problem = self.blocked(&value, cx);
         if edit.kind == "draft" && problem.is_some() {
             let ids = self.ancestors(&edit.key);
             if ids.len() > 1 {
@@ -275,7 +276,7 @@ impl Canvas {
         } else {
             "composer.generate"
         };
-        let title = if let Some(credits) = self.credit_label(edit, cx) { format!("{} · {credits}", t(action)) } else { t(action) };
+        let title = if let Some(credits) = self.quote_label(&value, cx) { format!("{} · {credits}", t(action)) } else { t(action) };
         footer
             .when(edit.modified(), |b| {
                 b.child(button::outline("canvas-discard", t("canvas.composer.discard")).small().on_click(cx.listener(|this, _, _, cx| {
@@ -417,17 +418,14 @@ impl Canvas {
             }
             let changed = self.stale_sources(&node);
             if !changed.is_empty() {
-                let names = changed.iter().filter_map(|k| self.node(k)).map(super::super::edit::title).collect::<Vec<_>>().join(" · ");
                 let id = edit.key.clone();
                 body = body.child(
-                    section()
-                        .child(label(t_with("canvas.stale.from", &[("names", names), ("count", changed.len().to_string())]), p))
-                        .child(
-                            button::outline("refresh-node", t("canvas.stale.refresh"))
-                                .small()
-                                .disabled(self.busy || running(&node) || edit.modified())
-                                .on_click(cx.listener(move |this, _, _, cx| this.plan_nodes(vec![id.clone()], cx))),
-                        ),
+                    section().child(label(self.stale_label(&changed), p)).child(
+                        button::outline("refresh-node", t("canvas.stale.refresh"))
+                            .small()
+                            .disabled(self.busy || running(&node) || edit.modified())
+                            .on_click(cx.listener(move |this, _, _, cx| this.plan_nodes(vec![id.clone()], cx))),
+                    ),
                 );
             }
         }

@@ -345,7 +345,8 @@ impl Canvas {
                     .when(n["bypass"] == true, |d| d.opacity(0.45))
                     .child(content)
                     .children(self.node_playback(n, (w, h), selected, p, cx))
-                    .children(self.result_pager(n, (w, h), p, cx)),
+                    .children(self.result_pager(n, (w, h), p, cx))
+                    .children(self.stale_badge(n, (w, h), selected, p, cx)),
             );
         let frame = n["frame"].as_str().and_then(|id| self.frame_boxes.get(id));
         if w > 52. && frame.is_none_or(|frame| (r.y - frame.y) * self.scale >= HEAD) {
@@ -422,7 +423,7 @@ impl Canvas {
             .map(|path| self.store.read(cx).client.file_source(path));
         let workspace = self.store.read(cx).local.as_ref().map(|l| l.workspace.clone());
         let r = self.boxes[&id];
-        let duration = num(&out["duration"]) as f64;
+        let duration = layout::output_seconds(out).unwrap_or_default();
         cx.spawn(async move |this, cx| {
             let local = shotpoet_core::spawn(async move { workspace?.locate(&asset, None).await.ok().flatten() }).await.ok().flatten();
             let _ = this.update(cx, |this, cx| {

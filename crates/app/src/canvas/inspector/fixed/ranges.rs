@@ -119,7 +119,7 @@ impl Canvas {
             if !node["draft"]["videoEdit"].is_object() && !node["generation"]["videoEdit"].is_object() {
                 return None;
             }
-            let value = if node["kind"] == "draft" { self.copy_fields(node) } else { fields(node) };
+            let value = self.run_fields(node);
             if self.video_length(&value).is_some() {
                 return None;
             }
@@ -146,7 +146,7 @@ impl Canvas {
             self.inspector.ranges.current = None;
             return;
         };
-        let Some(movie) = self.movie(&edit.value) else {
+        let Some(movie) = self.movie(&self.launch_fields(edit)) else {
             self.inspector.ranges.current = None;
             return;
         };
@@ -260,7 +260,7 @@ impl Canvas {
         if let Some(view) = self.inspector.ranges.current.as_ref()
             && (view.editor != edit.editor.entity_id()
                 || view.spec != edit.value["draft"]["videoEdit"]
-                || self.movie(&edit.value).as_ref() != Some(&view.movie))
+                || self.movie(&self.launch_fields(edit)).as_ref() != Some(&view.movie))
         {
             return;
         }

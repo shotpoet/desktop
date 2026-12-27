@@ -162,6 +162,7 @@ impl Canvas {
         self.viewport_dirty = false;
         self.viewport_timer = None;
         self.nodes.clear();
+        self.node_index.clear();
         self.frames.clear();
         self.groups.clear();
         self.reset_editors(cx);
@@ -343,6 +344,7 @@ impl Canvas {
             self.camera = (num(&viewport["x"]), num(&viewport["y"]));
         }
         self.nodes = std::mem::take(&mut snapshot.content.nodes);
+        self.reindex_nodes();
         let positions = |nodes: &[Value]| {
             nodes
                 .iter()
@@ -407,13 +409,12 @@ impl Canvas {
         }
         self.name = delta.name;
         self.auto = delta.mode == "auto";
-        self.nodes.retain(|n| !removed.contains(key(n)));
-        let indices: HashMap<_, _> = self.nodes.iter().enumerate().map(|(i, n)| (key(n).to_owned(), i)).collect();
+        if !removed.is_empty() {
+            self.nodes.retain(|n| !removed.contains(key(n)));
+            self.reindex_nodes();
+        }
         for node in std::mem::take(&mut delta.content.nodes) {
-            match indices.get(key(&node)) {
-                Some(&i) => self.nodes[i] = node,
-                None => self.nodes.push(node),
-            }
+            self.merge_node(node);
         }
         self.finish_read(delta.content, cx);
         true
@@ -966,9 +967,9 @@ impl Canvas {
             }
             for updated in array(&reply["nodes"]) {
                 if updated["kind"].is_string()
-                    && let Some(node) = self.nodes.iter_mut().find(|n| key(n) == key(updated))
+                    && let Some(&i) = self.node_index.get(key(updated))
                 {
-                    *node = updated.clone();
+                    self.nodes[i] = updated.clone();
                 }
             }
             for patch in array(&command.body["nodes"]) {
@@ -988,11 +989,7 @@ impl Canvas {
         if let Some((input, reply)) = added.filter(|(_, node)| !key(node).is_empty()) {
             self.published(&input["asset"], cx);
             let id = key(reply).to_owned();
-            if let Some(node) = self.nodes.iter_mut().find(|n| key(n) == id) {
-                *node = reply.clone();
-            } else {
-                self.nodes.push(reply.clone());
-            }
+            self.merge_node(reply.clone());
             self.relayout();
             let keep_library = self.panel == Some(Panel::Library) && matches!(input["kind"].as_str(), Some("asset" | "generation"));
             self.select(vec![id.clone()], cx);
@@ -1015,7 +1012,9 @@ impl Canvas {
             };
             if path.ends_with("/nodes/batch") {
                 self.frames.extend_from_slice(array(&command.body["frames"]));
-                self.nodes.extend_from_slice(array(&reply["nodes"]));
+                for node in array(&reply["nodes"]) {
+                    self.merge_node(node.clone());
+                }
                 self.finish_fork(cx);
                 self.relayout();
                 if !attaching {

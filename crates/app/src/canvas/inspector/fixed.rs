@@ -171,10 +171,6 @@ impl Canvas {
         }
     }
 
-    pub(super) fn unit_price(&self, edit: &Edit, cx: &App) -> Option<i64> {
-        self.price_of(&edit.value, cx)
-    }
-
     pub(super) fn price_of(&self, value: &Value, cx: &App) -> Option<i64> {
         let draft = &value["draft"];
         if draft["audio"].is_object() {
@@ -188,10 +184,6 @@ impl Canvas {
         }
         let model = self.store.read(cx).model(string(&draft["model"]))?;
         params::unit_price(model, draft, &value["inputs"])
-    }
-
-    pub(super) fn credit_label(&self, edit: &Edit, cx: &App) -> Option<String> {
-        self.quote_label(&edit.value, cx)
     }
 
     pub(super) fn quote_label(&self, value: &Value, cx: &App) -> Option<String> {
@@ -381,7 +373,7 @@ impl Canvas {
                     cx,
                 ));
             }
-            if let Some(sum) = quote::sum(model, spec, self.video_length(&edit.value)) {
+            if let Some(sum) = quote::sum(model, spec, self.video_length(&self.launch_fields(edit))) {
                 block = block.child(label(sum, cx.theme()));
             }
             if matches!(string(&spec["operation"]), "swap" | "motion") {

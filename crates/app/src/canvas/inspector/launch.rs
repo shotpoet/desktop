@@ -67,7 +67,7 @@ fn result(output: &Value) -> Value {
         output["image"],
         output["video"],
         output["audio"],
-        output["duration"].as_f64(),
+        super::super::layout::output_seconds(output),
         output["status"],
         !output["deletedAt"].is_null(),
         output["pending"] == true

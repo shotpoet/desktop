@@ -81,6 +81,7 @@ impl Canvas {
             edit.value["inputs"].clone(),
             edit.value["draft"]["model"].clone(),
             edit.value["draft"]["videoEdit"].clone(),
+            (id == "videoEdit.authorized").then(|| self.portrait_source(edit)).flatten(),
         ));
         let entries = choices
             .iter()
@@ -97,11 +98,19 @@ impl Canvas {
                             if edit.value["inputs"] != before.0
                                 || edit.value["draft"]["model"] != before.1
                                 || edit.value["draft"]["videoEdit"] != before.2
+                                || (id == "videoEdit.authorized"
+                                    && choice == true
+                                    && (before.3.is_none() || before.3 != this.portrait_source(edit)))
                             {
                                 toast::error(cx, t("canvas.history.changed"));
                                 return;
                             }
                             this.choose_parameter(&id, choice.clone(), window, cx);
+                            if id == "videoEdit.authorized"
+                                && let Some(edit) = this.inspector.active.as_mut()
+                            {
+                                edit.portrait = if choice == true { before.3.clone() } else { None };
+                            }
                         });
                     })
                     .checked(selected),

@@ -1,8 +1,21 @@
 //! 解析草稿实际使用的来源、结果与文本，连续生成按同一套规则检查依赖
 
-use super::super::layout::{key, media, output};
+use super::super::layout::{key, media, output, output_ready};
 use super::*;
 use shotpoet_core::api::models::InputMode;
+
+fn input_result<'a>(node: &'a Value, input: &Value) -> &'a Value {
+    if node["kind"] == "asset" {
+        return output(node);
+    }
+    let index = input["index"].as_u64().unwrap_or(0) as usize;
+    let result = &node["generation"]["outputs"][index];
+    if result.is_object() && result["deletedAt"].is_null() && !output_ready(result) && output_ready(output(node)) {
+        output(node)
+    } else {
+        result
+    }
+}
 
 pub(in crate::canvas) fn primary_input(node: &Value) -> Option<&Value> {
     ["video", "start", "ref"].iter().find_map(|role| array(&node["inputs"]).iter().find(|input| input["role"] == *role))
@@ -63,23 +76,14 @@ impl Canvas {
                 current = primary_input(node)?;
                 continue;
             }
-            let index = current["index"].as_u64().unwrap_or(0) as usize;
-            let mut result = if node["kind"] == "asset" { output(node) } else { &node["generation"]["outputs"][index] };
-            if result.is_object()
-                && result["deletedAt"].is_null()
-                && result["status"] != "succeeded"
-                && output(node)["status"] == "succeeded"
-            {
-                result = output(node);
-            }
-            return Some((node, result));
+            return Some((node, input_result(node, current)));
         }
         None
     }
 
     pub(super) fn source_seconds(&self, input: &Value) -> Option<f64> {
         let (source, result) = self.input_source(input)?;
-        [&result["duration"], &source["generation"]["duration"], &source["draft"]["duration"]]
+        [&result["seconds"], &result["duration"], &source["generation"]["duration"], &source["draft"]["duration"]]
             .into_iter()
             .filter_map(Value::as_f64)
             .find(|n| *n > 0.)
@@ -87,18 +91,18 @@ impl Canvas {
 
     pub(in crate::canvas) fn stale_sources(&self, node: &Value) -> Vec<String> {
         let record = &node["generation"];
-        if node["kind"] != "generation" || tool(node) || string(&record["source"]).is_empty() {
+        if node["kind"] != "generation" || tool(node) || record["sending"] == true || string(&record["source"]).is_empty() {
             return vec![];
         }
         let known = array(&record["sources"]);
         let mut stale = Vec::new();
         for input in array(&node["inputs"]) {
-            let Some((source, result)) = self.input_source(input) else { continue };
-            if source["kind"] != "generation" {
+            let Some(source) = self.node(string(&input["node"])) else { continue };
+            if source["kind"] != "generation" || !source["generation"].is_object() {
                 continue;
             }
-            let id = &result["id"];
-            if (id.is_null() || (*id != record["source"] && !known.contains(id))) && !stale.iter().any(|k| k == key(source)) {
+            let id = &input_result(source, input)["id"];
+            if (string(id).is_empty() || (*id != record["source"] && !known.contains(id))) && !stale.iter().any(|k| k == key(source)) {
                 stale.push(key(source).to_owned());
             }
             if known.is_empty() {

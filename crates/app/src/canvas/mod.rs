@@ -104,6 +104,7 @@ pub struct Canvas {
     name: String,
     title: title::Title,
     nodes: Vec<Value>,
+    node_index: HashMap<String, usize>,
     groups: Vec<Value>,
     frames: Vec<Value>,
     selected: Vec<String>,
@@ -215,6 +216,7 @@ impl Canvas {
             name: String::new(),
             title: Default::default(),
             nodes: vec![],
+            node_index: HashMap::new(),
             groups: vec![],
             frames: vec![],
             at: 0,
@@ -339,7 +341,21 @@ impl Canvas {
         self.boxes.get(id).map(|r| (r.x, r.y, r.w, r.h))
     }
     fn node(&self, id: &str) -> Option<&Value> {
-        self.nodes.iter().find(|n| key(n) == id)
+        self.nodes.get(*self.node_index.get(id)?)
+    }
+
+    fn reindex_nodes(&mut self) {
+        self.node_index.clear();
+        self.node_index.extend(self.nodes.iter().enumerate().map(|(i, node)| (key(node).to_owned(), i)));
+    }
+
+    fn merge_node(&mut self, node: Value) {
+        if let Some(&i) = self.node_index.get(key(&node)) {
+            self.nodes[i] = node;
+        } else {
+            self.node_index.insert(key(&node).to_owned(), self.nodes.len());
+            self.nodes.push(node);
+        }
     }
     fn center(&self) -> XY {
         ((self.size.0 - self.inspector_width() + 56.) * 0.5, self.size.1 * 0.5)
