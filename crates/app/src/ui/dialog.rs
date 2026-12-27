@@ -67,6 +67,18 @@ pub fn host(cx: &mut App) -> Entity<Confirms> {
     entity
 }
 
+pub fn current(cx: &App) -> Option<WindowCallback> {
+    let host = cx.try_global::<Host>()?;
+    Some(host.0.read(cx).current.as_ref()?.on_ok.clone())
+}
+
+pub fn cancel(cx: &mut App) {
+    host(cx).update(cx, |confirms, cx| {
+        confirms.current = None;
+        cx.notify();
+    });
+}
+
 /// 打开确认框：确认按钮在 `danger` 时为危险色，确认后调用 `on_ok` 并关闭
 pub fn confirm(cx: &mut App, request: Confirm) {
     let host = host(cx);

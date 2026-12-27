@@ -14,7 +14,7 @@ pub(super) struct Cut {
     view: CutView,
     height: Option<f32>,
     resize: Option<(f32, f32)>,
-    closing: bool,
+    pub(super) closing: bool,
     published: Option<CanvasFilm>,
     sync: Option<Task<()>>,
 }
@@ -258,12 +258,13 @@ impl Canvas {
                 return;
             }
             this.drain_clips(cx);
-            if this.cut.closing
+            if this.closing
+                && this.cut.closing
                 && (store.read(cx).editing.save_retrying() || (!this.cut.queue.is_empty() && store.read(cx).editing.cuts_failed))
             {
-                this.cut.closing = false;
+                this.cancel_close();
                 this.set_cut_view(CutView::Dock, cx);
-            } else if this.cut.closing && this.cut.queue.is_empty() && !store.read(cx).has_pending_edits() {
+            } else if this.closing && this.cut.closing && this.cut.queue.is_empty() && !store.read(cx).has_pending_edits() {
                 this.cut.closing = false;
                 this.close(cx);
             }
@@ -388,7 +389,7 @@ impl Canvas {
         cx.notify();
     }
 
-    pub(super) fn wait_for_cut(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn wait_for_cut(&mut self, destination: &close::Destination, cx: &mut Context<Self>) -> bool {
         let Some(store) = &self.cut.store else { return false };
         let s = store.read(cx);
         if s.export.job.as_ref().is_some_and(|job| job.busy()) || s.editing.roughing || s.editing.erasing || s.editing.uploading > 0 {
@@ -396,36 +397,33 @@ impl Canvas {
             return true;
         }
         if !self.cut.queue.is_empty() {
-            self.cut.closing = !s.editing.cuts_failed;
-            if !self.cut.closing {
+            if s.editing.cuts_failed {
                 self.set_cut_view(CutView::Dock, cx);
-                let target = cx.entity().downgrade();
-                ui::dialog::confirm(
-                    cx,
-                    ui::dialog::Confirm {
-                        title: t("canvasCuts.cancelQueue").into(),
-                        text: t("canvasCuts.queue").into(),
-                        ok: t("canvasCuts.cancelAdd").into(),
-                        danger: true,
-                        on_ok: Rc::new(move |_, cx| {
-                            let _ = target.update(cx, |this, cx| {
-                                this.cut.queue.clear();
-                                this.close(cx);
-                            });
-                        }),
+                let destination = destination.clone();
+                self.confirm_close(
+                    t("canvasCuts.cancelQueue"),
+                    t("canvasCuts.queue"),
+                    t("canvasCuts.cancelAdd"),
+                    move |this, cx| {
+                        this.cut.queue.clear();
+                        this.request_close(destination.clone(), None, cx);
                     },
+                    cx,
                 );
+            } else {
+                self.cut.closing = true;
+                self.after_save(destination.clone());
             }
             return true;
         }
         if s.has_pending_edits() {
             if s.editing.save_retrying() {
-                self.cut.closing = false;
                 self.set_cut_view(CutView::Dock, cx);
                 return true;
             }
             self.cut.closing = true;
             store.update(cx, AppStore::flush_all);
+            self.after_save(destination.clone());
             return true;
         }
         false

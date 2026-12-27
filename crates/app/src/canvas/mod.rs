@@ -28,6 +28,7 @@ use std::{
 };
 
 mod assistant;
+mod close;
 mod edges;
 mod edit;
 mod imports;
@@ -112,6 +113,7 @@ pub struct Canvas {
     undo: Vec<Command>,
     redo: Vec<Command>,
     closing: bool,
+    close_guard: close::Guard,
     auto: bool,
     boxes: HashMap<String, Rect>,
     frame_boxes: HashMap<String, Rect>,
@@ -205,6 +207,7 @@ impl Canvas {
             undo: vec![],
             redo: vec![],
             closing: false,
+            close_guard: close::Guard::new(window, cx),
             auto: false,
             boxes: HashMap::new(),
             frame_boxes: HashMap::new(),
@@ -289,39 +292,6 @@ impl Canvas {
             warnings.push(t("canvasMotion.leaveUnsaved"));
         }
         (!warnings.is_empty()).then(|| warnings.join("\n"))
-    }
-
-    fn close(&mut self, cx: &mut Context<Self>) {
-        if self.studio.active() {
-            self.close_photo(false, cx);
-            return;
-        }
-        self.flush_inspector(cx);
-        self.save_viewport(cx);
-        if self.wait_for_cut(cx) {
-            return;
-        }
-        if self.busy || self.fetching || self.comment_saving() || self.assistant_saving() || self.library.saving() {
-            self.closing = true;
-        } else if let Some(warning) = self.leave_warning(cx) {
-            self.closing = false;
-            let target = cx.entity().downgrade();
-            let agent = self.title.open_agent.take();
-            ui::dialog::confirm(
-                cx,
-                ui::dialog::Confirm {
-                    title: t("canvas.composer.discard").into(),
-                    text: warning.into(),
-                    ok: t("canvas.composer.discard").into(),
-                    danger: true,
-                    on_ok: Rc::new(move |_, cx| {
-                        let _ = target.update(cx, |_, cx| cx.emit(CloseCanvas(agent.clone())));
-                    }),
-                },
-            );
-        } else {
-            cx.emit(CloseCanvas(self.title.open_agent.take()));
-        }
     }
 
     fn world(&self, x: f32, y: f32) -> XY {

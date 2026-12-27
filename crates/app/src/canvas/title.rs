@@ -14,6 +14,10 @@ pub(super) struct Title {
 }
 
 impl Canvas {
+    pub(super) fn rename_input(&self) -> Option<&Entity<InputState>> {
+        self.title.input.as_ref().or_else(|| self.manage.rename.as_ref().map(|(_, _, input)| input))
+    }
+
     fn rename_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.owner() || self.title.project.is_empty() {
             return;
@@ -38,6 +42,7 @@ impl Canvas {
                         cx,
                     );
                 } else {
+                    this.cancel_close();
                     toast::error(cx, t("canvasCollab.projectChanged"));
                 }
             }

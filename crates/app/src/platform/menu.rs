@@ -107,7 +107,7 @@ pub fn init(cx: &mut App, raise: impl Fn() + 'static) {
     .on_action(|_: &Hide, cx| cx.hide())
     .on_action(|_: &HideOthers, cx| cx.hide_other_apps())
     .on_action(|_: &ShowAll, cx| cx.unhide_other_apps())
-    .on_action(|_: &Quit, cx| cx.quit())
+    .on_action(|_: &Quit, cx| crate::canvas::Canvas::quit(cx))
     .on_action(|_: &NewProject, cx| {
         if let Some(footer) = sidebar(cx) {
             footer.update(cx, Footer::dismiss_dialog);
