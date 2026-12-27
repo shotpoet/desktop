@@ -1,0 +1,7 @@
+{
+  "retry": "Unable to confirm the erase request. Try again later.",
+  "retryQuote": "Retry erase pricing",
+  "changed": "The erase rate changed. Check the updated cost before submitting again.",
+  "library": "The task started, but the source video could not be verified on the canvas. Check the library for the result.",
+  "submitting": "Submitting…"
+}

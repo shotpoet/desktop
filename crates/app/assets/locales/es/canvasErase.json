@@ -1,0 +1,7 @@
+{
+  "retry": "No se pudo confirmar la solicitud de borrado. Vuelve a intentarlo más tarde.",
+  "retryQuote": "Actualizar precio de borrado",
+  "changed": "La tarifa de borrado ha cambiado. Comprueba el nuevo coste antes de volver a enviar.",
+  "library": "La tarea ha comenzado, pero no se pudo verificar el vídeo original en el lienzo. Consulta el resultado en la biblioteca.",
+  "submitting": "Enviando…"
+}

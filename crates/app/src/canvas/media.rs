@@ -6,6 +6,8 @@ use shotpoet_core::api::library::{Upload, UploadFile};
 mod download;
 mod video;
 
+pub(super) use video::erase::EraseState;
+
 fn ready(node: &Value) -> bool {
     let out = output(node);
     out["status"] == "succeeded" && out["deletedAt"].is_null() && out["id"].is_string()
@@ -77,7 +79,7 @@ impl Canvas {
                         .on_click(cx.listener(|this, _, _, cx| this.download_media(cx))),
                 );
         }
-        Some(tools.into_any_element())
+        Some(div().v_flex().flex_none().children(self.erase_tools(node, cx)).child(tools).into_any_element())
     }
 
     fn favorite_output(&mut self, id: String, favorite: bool, cx: &mut Context<Self>) {

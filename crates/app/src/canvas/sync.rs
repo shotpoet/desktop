@@ -205,11 +205,12 @@ impl Canvas {
         self.results = None;
         self.assistant = Default::default();
         self.library = Default::default();
+        self.eraser = Default::default();
         self.inspector = Default::default();
         self.reshoot_pending.clear();
     }
 
-    fn downgrade(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn downgrade(&mut self, cx: &mut Context<Self>) {
         self.retain_guest_text(cx);
         self.read_only = true;
         self.reset_editors(cx);

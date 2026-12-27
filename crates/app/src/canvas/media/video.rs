@@ -1,5 +1,6 @@
 //! 从视频取得静帧、片段和声音，素材保留来源与结果序号
 
+pub(super) mod erase;
 mod local;
 mod picker;
 

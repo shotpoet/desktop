@@ -3,7 +3,7 @@
 use super::*;
 
 const MIN_SECONDS: f64 = 0.5;
-const MAX_RANGES: usize = 5;
+pub(super) const MAX_RANGES: usize = 5;
 
 #[derive(Clone, Copy)]
 pub(super) enum Drag {

@@ -154,6 +154,7 @@ pub struct Canvas {
     chat_open: bool,
     assistant: assistant::Assistant,
     viewer: Option<AnyView>,
+    eraser: media::EraseState,
     reshoot_pending: Vec<String>,
     studio: photo::Studio,
     watch: Option<Task<()>>,
@@ -265,6 +266,7 @@ impl Canvas {
             chat_open: false,
             assistant: Default::default(),
             viewer: None,
+            eraser: Default::default(),
             reshoot_pending: vec![],
             studio: Default::default(),
             watch: None,
@@ -854,6 +856,7 @@ impl Render for Canvas {
             .when(!self.cut.full() && !self.studio.editing(), |d| d.child(self.topbar(window, cx)).child(content.child(area)))
             .when(!self.studio.editing(), |d| d.children(self.cut_view(window, cx)).children(self.resize_cut(cx)))
             .children(self.photo_view(window, cx))
+            .children(self.erase_dialog(cx))
             .children(self.run_dialog(window, cx))
             .children(self.watch_dialog(window, cx))
             .children(self.node_history_dialog(window, cx))

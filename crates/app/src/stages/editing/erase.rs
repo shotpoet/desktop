@@ -19,7 +19,10 @@ use crate::store::{AppStore, material_of};
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::{icon, popup::BoundsCell};
 
+mod node;
 mod selection;
+
+pub(crate) use node::{Action, Draft, Request, precise_rate};
 
 const MAX_BOXES: usize = 20;
 
@@ -30,10 +33,12 @@ enum Mode {
     Precise,
 }
 
-pub(in crate::stages) struct EraseDialog {
+pub(crate) struct EraseDialog {
     store: Entity<AppStore>,
-    edit: String,
-    item: Item,
+    clip: Option<(String, Item)>,
+    name: String,
+    pending: bool,
+    error: Option<String>,
     quote: EraseQuote,
     mode: Mode,
     decoder: Option<Decoder>,
@@ -54,7 +59,7 @@ pub(in crate::stages) struct EraseDialog {
     opened: bool,
 }
 
-struct Close;
+pub(crate) struct Close;
 impl EventEmitter<Close> for EraseDialog {}
 
 impl EditingStage {
@@ -133,15 +138,33 @@ impl EraseDialog {
         let quote = state.editing.erase_quote.clone().expect("erase quote");
         let material = state.board.as_ref().and_then(|board| material_of(board, &item));
         let materials = state.materials();
+        let source = async move {
+            let path = shotpoet_core::spawn(async move { materials?.file_of(&material?).await }).await.ok().flatten()?;
+            Some(Source::path(path))
+        };
+        let name = item.upload.clone().unwrap_or_default();
+        let mut dialog = Self::from_source(store, name, source, quote, Draft::new(false, 0.), cx);
+        dialog.clip = Some((edit, item));
+        dialog
+    }
+
+    pub(crate) fn from_source(
+        store: Entity<AppStore>,
+        name: String,
+        source: impl Future<Output = Option<Source>> + 'static,
+        quote: EraseQuote,
+        draft: Draft,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.observe(&store, |_, _, cx| cx.notify()).detach();
         cx.spawn(async move |this, cx| {
-            let path = shotpoet_core::spawn(async move { materials?.file_of(&material?).await }).await.ok().flatten();
             let decoder =
-                if let Some(path) = path { shotpoet_player::spawn(move || Decoder::open(Source::path(path))).await.ok() } else { None };
+                if let Some(source) = source.await { shotpoet_player::spawn(move || Decoder::open(source)).await.ok() } else { None };
             let _ = this.update(cx, |this, cx| {
-                if let Some(decoder) = decoder.filter(|decoder| decoder.info().duration > 0.) {
+                if let Some(decoder) = decoder.filter(|decoder| decoder.info().duration.is_finite() && decoder.info().duration > 0.) {
                     this.duration = decoder.info().duration;
                     this.decoder = Some(decoder);
-                    this.seek(0., cx);
+                    this.seek(this.time, cx);
                 } else {
                     this.failed = true;
                 }
@@ -157,23 +180,25 @@ impl EraseDialog {
         .detach();
         Self {
             store,
-            edit,
-            item,
+            clip: None,
+            name,
+            pending: false,
+            error: None,
             quote,
-            mode: Mode::Auto,
+            mode: draft.mode,
             decoder: None,
             image: None,
             stale: vec![],
             failed: false,
             loading: None,
-            time: 0.0,
+            time: draft.time,
             duration: 0.0,
             picture: BoundsCell::default(),
             slider: BoundsCell::default(),
             strip: BoundsCell::default(),
-            boxes: vec![],
+            boxes: draft.boxes,
             drawing: None,
-            ranges: vec![],
+            ranges: draft.ranges,
             drag: None,
             focus: cx.focus_handle(),
             opened: false,
@@ -201,11 +226,11 @@ impl EraseDialog {
 
     fn rate(&self) -> i64 {
         if self.mode != Mode::Precise {
-            return self.quote.credits_per_minute;
+            return if self.quote.available { self.quote.credits_per_minute } else { 0 };
         }
         let Some(info) = self.decoder.as_ref().map(Decoder::info) else { return 0 };
         let edge = info.width.min(info.height);
-        self.quote.precise.iter().find(|tier| tier.edge == 0 || edge <= tier.edge).map_or(0, |tier| tier.credits_per_minute)
+        precise_rate(&self.quote, edge)
     }
 }
 
@@ -222,7 +247,7 @@ impl Render for EraseDialog {
         let entity = cx.entity();
         let mut options =
             vec![(t("common.erase.auto"), self.mode == Mode::Auto, false), (t("common.erase.areas"), self.mode == Mode::Areas, false)];
-        if self.quote.precise.iter().any(|tier| tier.credits_per_minute > 0) {
+        if self.clip.is_some() && self.quote.precise.iter().any(|tier| tier.credits_per_minute > 0) {
             options.push((t("common.erasePrecise"), self.mode == Mode::Precise, false));
         }
         let modes = segmented("erase-mode", p, options, {
@@ -230,6 +255,7 @@ impl Render for EraseDialog {
             move |index, _, cx| {
                 entity.update(cx, |this, cx| {
                     this.mode = [Mode::Auto, Mode::Areas, Mode::Precise][index];
+                    this.error = None;
                     this.drag = None;
                     this.drawing = None;
                     cx.notify();
@@ -237,9 +263,12 @@ impl Render for EraseDialog {
             }
         });
         let precise = self.mode == Mode::Precise;
+        let precise_only = precise && self.clip.is_none();
         let rate = self.rate();
-        let credits = (((self.duration - 1e-6).ceil() * rate as f64 / 60.).ceil() as i64).max(1);
-        let ready = self.image.is_some() && !self.failed && rate > 0 && (self.mode == Mode::Auto || !self.boxes.is_empty());
+        let credits = self.credits();
+        let ready = self.ready(cx);
+        let issue = self.issue(cx).or_else(|| self.error.clone());
+        let retry = self.clip.is_none() && !self.pending && issue.is_some() && !ready;
         let hint = match self.mode {
             Mode::Auto => "common.erase.autoHint",
             Mode::Areas => "common.erase.areasHint",
@@ -250,34 +279,31 @@ impl Render for EraseDialog {
         let size = window.viewport_size();
         let width = 576_f32.min(f32::from(size.width) - 96.).min(f32::from(size.height) * 0.5 * aspect).max(1.);
         let body = div()
+            .relative()
             .v_flex()
             .track_focus(&self.focus)
             .key_context("EraseDialog")
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                cx.stop_propagation();
+                if this.pending {
+                    return;
+                }
                 match event.keystroke.key.as_str() {
-                    "escape" => cx.emit(Close),
+                    "escape" => this.dismiss(cx),
                     "left" => this.seek(this.time - 0.05, cx),
                     "right" => this.seek(this.time + 0.05, cx),
                     _ => {}
                 }
-                cx.stop_propagation();
             }))
             .child(self.capture(cx))
-            .child(div().t_title().child(t("common.eraseSubtitles")))
-            .child(div().mt_5().child(modes))
+            .child(div().t_title().child(t(if precise_only { "common.erasePrecise" } else { "common.eraseSubtitles" })))
+            .when(!precise_only, |body| body.child(div().mt_5().child(modes)))
             .child(div().mt_3().t_caption().text_color(p.secondary).child(t_with(hint, &[("count", MAX_BOXES.to_string())])))
             .child(div().t_caption().text_color(p.tertiary).child(t("common.erase.rights")))
             .child(div().mt_3().h_flex().justify_center().child(self.picture_view(width, width / aspect, p, cx)))
             .child(self.time_slider(p, cx))
             .when(precise && self.duration >= 1., |body| body.child(self.ranges_view(p, cx)))
-            .when(self.failed || (precise && self.duration > 0. && rate == 0), |body| {
-                let error = if self.failed {
-                    t_with("agent.editing.sourceFailed.video", &[("name", self.item.upload.clone().unwrap_or_default())])
-                } else {
-                    t("errors.generation.preciseUnavailable")
-                };
-                body.child(div().mt_2().text_color(p.warning).t_caption().child(error))
-            })
+            .when_some(issue, |body, error| body.child(div().mt_2().text_color(p.warning).t_caption().child(error)))
             .child(
                 div()
                     .mt_6()
@@ -298,17 +324,27 @@ impl Render for EraseDialog {
                                 .child(t_with("common.erase.cost", &[("count", credits.to_string())])),
                         )
                     })
-                    .child(outline_button("erase-cancel", p, t("common.cancel"), false).on_click(cx.listener(|_, _, _, cx| cx.emit(Close))))
-                    .child(solid_button("erase-confirm", p, t("common.erase.confirm"), !ready).when(ready, |button| {
-                        button.on_click(cx.listener(move |this, _, _, cx| {
-                            let boxes = if this.mode == Mode::Auto { vec![] } else { this.boxes.clone() };
-                            let ranges = if precise { this.ranges.clone() } else { vec![] };
-                            this.store
-                                .update(cx, |store, cx| store.erase_clip(this.edit.clone(), this.item.clone(), boxes, precise, ranges, cx));
-                            cx.emit(Close);
-                        }))
-                    })),
-            );
-        modal(window, p, 640., 20., 32., body, move |_, cx| entity.update(cx, |_, cx| cx.emit(Close)))
+                    .when(retry, |row| {
+                        row.child(
+                            outline_button("erase-retry", p, t("common.retry"), false)
+                                .on_click(cx.listener(|_, _, _, cx| cx.emit(Action::Retry))),
+                        )
+                    })
+                    .child(
+                        outline_button("erase-cancel", p, t("common.cancel"), self.pending)
+                            .on_click(cx.listener(|this, _, _, cx| this.dismiss(cx))),
+                    )
+                    .child(
+                        solid_button(
+                            "erase-confirm",
+                            p,
+                            t(if self.pending { "canvasErase.submitting" } else { "common.erase.confirm" }),
+                            !ready,
+                        )
+                        .when(ready, |button| button.on_click(cx.listener(|this, _, _, cx| this.confirm(cx)))),
+                    ),
+            )
+            .when(self.pending, |body| body.child(div().absolute().inset_0().occlude()));
+        modal(window, p, 640., 20., 32., body, move |_, cx| entity.update(cx, |this, cx| this.dismiss(cx)))
     }
 }

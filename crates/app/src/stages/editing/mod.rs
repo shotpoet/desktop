@@ -18,7 +18,7 @@ use crate::ui::icon;
 
 mod bar;
 mod cut;
-mod erase;
+pub(crate) mod erase;
 mod rough;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
