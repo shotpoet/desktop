@@ -470,7 +470,7 @@ impl Canvas {
                 d.child(
                     button::primary("canvas-guest-sign-in", t("canvas.share.signIn"))
                         .small()
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(SignInForCanvas))),
+                        .on_click(cx.listener(|this, _, _, cx| this.request_close(close::Destination::SignIn, None, cx))),
                 )
             });
         }

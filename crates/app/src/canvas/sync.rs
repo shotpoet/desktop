@@ -408,7 +408,7 @@ impl Canvas {
         // 升级成功后重新读取整张画布，换算完成前不允许用新版坐标修改旧版布局
         self.read_only = !editable || self.legacy_layout;
         self.denied = false;
-        self.sign_in = self.guest && content.sign_in && !self.client(cx).has_session();
+        self.sign_in = self.guest && content.sign_in && !editable;
         self.update_live_access(cx);
         self.failed = false;
         self.finish_fork(cx);

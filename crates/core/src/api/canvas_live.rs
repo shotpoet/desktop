@@ -168,14 +168,10 @@ impl Room {
 
     async fn listen(&self, sender: &mpsc::Sender<Signal>) -> Result<(), Error> {
         let request = self.request(Method::GET, "live")?.query(&[("client", &self.key)]).header("Accept", "text/event-stream");
-        let Ok(response) = tokio::time::timeout(Duration::from_secs(20), request.send()).await else { return Ok(()) };
+        let Ok(response) = tokio::time::timeout(Duration::from_secs(20), self.client.send(request)).await else { return Ok(()) };
         let mut response = response?;
         if !response.status().is_success() {
             let status = response.status();
-            if status == reqwest::StatusCode::UNAUTHORIZED {
-                self.client.forget()?;
-                return Err(Error::Unauthorized);
-            }
             let headers = response.headers().clone();
             let body = if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
                 tokio::time::timeout(Duration::from_secs(5), response.bytes()).await.ok().and_then(Result::ok).unwrap_or_default().to_vec()

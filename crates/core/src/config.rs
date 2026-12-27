@@ -4,7 +4,7 @@ use url::Url;
 pub const LINK_SCHEME: &str = "shotpoet";
 
 /// 默认的平台站点
-const DEFAULT_SITE: &str = "https://shotpoet.ai";
+pub(crate) const DEFAULT_SITE: &str = "https://shotpoet.ai";
 
 /// 平台站点：界面的接口、本地任务与交接登录都发到这里。
 /// 安装版固定为线上站点，调试构建可用环境变量 `SHOTPOET_URL` 指向本机站点

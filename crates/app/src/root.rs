@@ -31,7 +31,7 @@ pub struct Root {
     client: Arc<Client>,
     status: Status,
     /// 进行中的交接：状态值用于核对深链接来自这一次登录
-    pending: Option<Pending>,
+    pending: Option<Arc<Pending>>,
     shell: Option<Entity<Shell>>,
     link_entry: Entity<LinkEntry>,
     pending_link: Option<CanvasLink>,
@@ -89,6 +89,7 @@ impl Root {
     /// 以当前会话重新读取账户，切换工作区失败时也按服务端的实际工作区重建界面
     fn restore(&mut self, team: Option<String>, cx: &mut Context<Self>) {
         let client = self.client.clone();
+        let source = Arc::downgrade(&client);
 
         cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move {
@@ -104,6 +105,9 @@ impl Root {
             })
             .await;
             let _ = this.update(cx, |this, cx| {
+                if !source.ptr_eq(&Arc::downgrade(&this.client)) || !matches!(this.status, Status::Loading | Status::Switching) {
+                    return;
+                }
                 this.status = match result {
                     Ok(Ok((account, failed))) => {
                         if failed {
@@ -117,6 +121,7 @@ impl Root {
                 };
                 if !matches!(this.status, Status::SignedIn(_)) {
                     this.pending_link = None;
+                    this.client = Arc::new(this.client.disconnect());
                 }
                 cx.notify();
             });
@@ -155,15 +160,20 @@ impl Root {
 
     fn sign_in(&mut self, cx: &mut Context<Self>) {
         let (pending, url) = Pending::begin();
+        let pending = Arc::new(pending);
+        self.client = Arc::new(self.client.disconnect());
+        self.shell = None;
         cx.open_url(url.as_str());
-        self.pending = Some(pending);
+        self.pending = Some(pending.clone());
         self.status = Status::SignedOut(LoginState::Waiting { retry: false });
         cx.notify();
 
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(login::RETRY_DELAY).await;
             let _ = this.update(cx, |this, cx| {
-                if let Status::SignedOut(LoginState::Waiting { retry }) = &mut this.status {
+                if this.pending.as_ref().is_some_and(|active| Arc::ptr_eq(active, &pending))
+                    && let Status::SignedOut(LoginState::Waiting { retry }) = &mut this.status
+                {
                     *retry = true;
                     cx.notify();
                 }
@@ -180,14 +190,14 @@ impl Root {
     }
 
     pub fn sign_out(&mut self, cx: &mut Context<Self>) {
+        drop(shotpoet_core::spawn(self.client.sign_out()));
+        self.client = Arc::new(self.client.disconnect());
         self.guest = None;
+        self.pending = None;
         self.pending_link = None;
-        let client = self.client.clone();
         self.status = Status::SignedOut(LoginState::Idle);
         self.shell = None;
         cx.notify();
-
-        drop(shotpoet_core::spawn(async move { client.sign_out().await }));
     }
 
     /// 处理深链接：只接受属于进行中交接的 `shotpoet://auth`，其他链接忽略
@@ -199,9 +209,13 @@ impl Root {
         cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move { client.exchange(&handoff).await }).await;
             let _ = this.update(cx, |this, cx| {
-                match result {
-                    Ok(Ok(account)) => {
+                if !this.pending.as_ref().is_some_and(|active| Arc::ptr_eq(active, &pending)) {
+                    return;
+                }
+                match result.map(|result| result.and_then(|login| this.client.activate(login))) {
+                    Ok(Ok((client, account))) => {
                         this.pending = None;
+                        this.client = Arc::new(client);
                         this.status = Status::SignedIn(account);
                     }
                     // 交接码无效或已过期：交接仍在进行，用户可重新确认
@@ -210,7 +224,10 @@ impl Root {
                         this.pending = None;
                         this.status = Status::SignedOut(LoginState::Failed(error.to_string()));
                     }
-                    Err(error) => this.status = Status::SignedOut(LoginState::Failed(error.to_string())),
+                    Err(error) => {
+                        this.pending = None;
+                        this.status = Status::SignedOut(LoginState::Failed(error.to_string()));
+                    }
                 }
                 cx.notify();
             });
@@ -243,8 +260,13 @@ impl Render for Root {
                 Some(shell) => shell.clone(),
                 None => {
                     let root = cx.entity().downgrade();
+                    let source = Arc::downgrade(&self.client);
                     let sign_out = move |cx: &mut App| {
-                        let _ = root.update(cx, |root, cx| root.sign_out(cx));
+                        let _ = root.update(cx, |root, cx| {
+                            if source.ptr_eq(&Arc::downgrade(&root.client)) {
+                                root.sign_out(cx);
+                            }
+                        });
                     };
                     let client = self.client.clone();
                     let account = account.clone();

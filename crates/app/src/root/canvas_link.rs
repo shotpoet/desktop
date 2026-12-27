@@ -13,7 +13,14 @@ impl Root {
             return;
         }
         if let Some(store) = &store {
+            if !Arc::ptr_eq(&store.read(cx).client, &self.client) || !matches!(self.status, Status::SignedIn(_)) {
+                return;
+            }
             store.update(cx, |store, _| store.start.navigation += 1);
+        } else if matches!(self.status, Status::SignedOut(LoginState::Idle | LoginState::Failed(_))) {
+            self.pending_link = None;
+        } else {
+            return;
         }
         match link {
             CanvasLink::Guest(target) => {
@@ -21,13 +28,14 @@ impl Root {
                     return toast::error(cx, t("canvasLink.invalid"));
                 };
                 let guest = cx.new(|_| AppStore::guest(client));
-                cx.subscribe(&guest, |this, _, _: &SessionExpired, cx| {
-                    if this.guest.is_some() && !this.client.has_session() {
+                let canvas = cx.new(|cx| Canvas::new(guest.clone(), &target, window, cx));
+                let id = canvas.entity_id();
+                cx.subscribe(&guest, move |this, _, _: &SessionExpired, cx| {
+                    if this.guest.as_ref().is_some_and(|current| current.entity_id() == id) && !this.client.has_session() {
                         this.sign_out(cx);
                     }
                 })
                 .detach();
-                let canvas = cx.new(|cx| Canvas::new(guest, &target, window, cx));
                 cx.subscribe(&canvas, |this, source, _: &CloseCanvas, cx| {
                     if this.guest.as_ref() != Some(&source) {
                         return;

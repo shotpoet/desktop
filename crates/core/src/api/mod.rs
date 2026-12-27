@@ -89,6 +89,13 @@ pub struct Client {
     persist: bool,
 }
 
+/// 已完成兑换、待界面确认的登录。取消或重试时直接丢弃
+pub struct Login {
+    account: Account,
+    token: String,
+    site: Url,
+}
+
 /// 一次请求的完整响应：非 2xx 不转成错误，供需要读取错误响应体的接口自行处理
 #[derive(Debug)]
 pub struct Reply {
@@ -173,9 +180,10 @@ impl Client {
             .user_agent(concat!("ShotPoet-Desktop/", env!("CARGO_PKG_VERSION")))
             .build()
             .expect("valid http client");
-        let token = session_file::get();
+        let site = config::site();
+        let (token, persist) = session_file::load(&site);
 
-        Self { http, site: config::site(), token: Arc::new(Mutex::new(token)), shared: None, persist: true }
+        Self { http, site, token: Arc::new(Mutex::new(token)), shared: None, persist }
     }
 
     /// 指定站点与会话令牌的客户端，不读写本机的 `session` 文件；用于测试与不经本机会话的场景
@@ -200,13 +208,17 @@ impl Client {
 
     /// 将会话移交给新客户端，旧工作区的后台任务无法再发起带会话的请求
     pub fn transfer_session(&self) -> Self {
-        Self {
-            http: self.http.clone(),
-            site: self.site.clone(),
-            token: Arc::new(Mutex::new(self.token.lock().unwrap().take())),
-            shared: None,
-            persist: self.persist,
-        }
+        self.with_token(self.token.lock().unwrap().take())
+    }
+
+    /// 释放旧工作区持有的会话，回到匿名界面。网络故障或取消登录时保留站点的本机文件
+    pub fn disconnect(&self) -> Self {
+        self.token.lock().unwrap().take();
+        self.with_token(None)
+    }
+
+    fn with_token(&self, token: Option<String>) -> Self {
+        Self { http: self.http.clone(), site: self.site.clone(), token: Arc::new(Mutex::new(token)), shared: None, persist: self.persist }
     }
 
     /// 站内路径的完整地址与带登录会话的请求头，供播放器等直接读取站内文件的组件使用；没有保存会话时请求头为空
@@ -227,8 +239,8 @@ impl Client {
         self.token.lock().unwrap().as_ref().map(|token| format!("{SESSION_COOKIE}={token}"))
     }
 
-    /// 用交接码换取登录会话，成功后保存会话令牌并返回账户
-    pub async fn exchange(&self, handoff: &Handoff) -> Result<Account, Error> {
+    /// 交接码兑换与本机登录分开，响应返回时原登录请求可能已取消
+    pub async fn exchange(&self, handoff: &Handoff) -> Result<Login, Error> {
         let response = self
             .http
             .post(self.url("/api/desktop/session"))
@@ -253,38 +265,41 @@ impl Client {
             .filter_map(|value| value.to_str().ok())
             .find_map(|value| value.strip_prefix(&format!("{SESSION_COOKIE}=")))
             .and_then(|value| value.split(';').next())
+            .filter(|value| !value.trim().is_empty())
             .map(str::to_owned)
             .ok_or_else(|| Error::Server(String::new()))?;
 
-        session_file::set(&token)?;
-        *self.token.lock().unwrap() = Some(token);
-
-        Ok(response.json().await?)
+        Ok(Login { account: response.json().await?, token, site: self.site.clone() })
     }
 
-    /// 读取当前账户；会话失效时清除本机保存的令牌
+    /// 确认本次登录，为新账户创建独立客户端，旧工作区和访客无法使用新令牌
+    pub fn activate(&self, login: Login) -> Result<(Self, Account), Error> {
+        if login.site.origin() != self.site.origin() || self.shared.is_some() {
+            return Err(Error::Expired);
+        }
+        let mut old = self.token.lock().unwrap();
+        if self.persist {
+            session_file::save(&self.site, &login.token)?;
+        }
+        old.take();
+        Ok((self.with_token(Some(login.token)), login.account))
+    }
+
+    /// 读取当前账户，服务端拒绝本次会话时清除对应令牌
     pub async fn account(&self) -> Result<Account, Error> {
-        let Some(cookie) = self.cookie() else {
-            return Err(Error::Unauthorized);
-        };
-
-        let response = self.http.get(self.url("/api/session")).header(header::COOKIE, cookie).send().await?;
-
-        if response.status() == StatusCode::UNAUTHORIZED {
-            self.forget()?;
-            return Err(Error::Unauthorized);
-        }
-
-        Ok(response.error_for_status()?.json().await?)
+        self.get("/api/session").await
     }
 
-    /// 退出登录：通知站点注销会话，并清除本机保存的令牌
-    pub async fn sign_out(&self) -> Result<(), Error> {
-        if let Some(cookie) = self.cookie() {
-            let _ = self.http.delete(self.url("/api/session")).header(header::COOKIE, cookie).send().await;
+    /// 调用时同步移除本机会话，返回的任务只向站点注销本次登录
+    pub fn sign_out(&self) -> impl Future<Output = Result<(), Error>> + Send + 'static + use<> {
+        let request = self.cookie().map(|cookie| self.http.delete(self.url("/api/session")).header(header::COOKIE, cookie));
+        let result = self.forget();
+        async move {
+            if let Some(request) = request {
+                let _ = request.send().await;
+            }
+            result
         }
-
-        self.forget()
     }
 
     /// 构造带登录会话的请求，路径相对平台站点；没有保存会话时返回 `Unauthorized`
@@ -297,16 +312,26 @@ impl Client {
         Ok(self.http.request(method, self.url(path)).header(header::COOKIE, cookie))
     }
 
-    /// 发送请求并读出完整响应：401 清除本机保存的令牌并返回 `Unauthorized`，其余状态码都原样返回
-    pub async fn exec(&self, request: reqwest::RequestBuilder) -> Result<Reply, Error> {
-        let response = request.send().await?;
-        let status = response.status();
-
-        if status == StatusCode::UNAUTHORIZED {
+    /// 仅在服务端拒绝当前请求携带的会话时退出。匿名文件和公开接口的响应保留状态码
+    async fn send(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response, Error> {
+        let (http, request) = request.build_split();
+        let request = request?;
+        let cookie = request.headers().get(header::COOKIE).cloned();
+        let response = http.execute(request).await?;
+        if response.status() == StatusCode::UNAUTHORIZED
+            && let Some(cookie) = cookie
+            && self.cookie().is_some_and(|current| current.as_bytes() == cookie.as_bytes())
+        {
             self.forget()?;
             return Err(Error::Unauthorized);
         }
+        Ok(response)
+    }
 
+    /// 发送请求并读出完整响应，当前会话失效时返回 `Unauthorized`
+    pub async fn exec(&self, request: reqwest::RequestBuilder) -> Result<Reply, Error> {
+        let response = self.send(request).await?;
+        let status = response.status();
         let headers = response.headers().clone();
         let body = response.bytes().await?.to_vec();
 
@@ -356,13 +381,8 @@ impl Client {
             return Err(Error::Server("invalid file path".to_owned()));
         }
 
-        let response = self.request(reqwest::Method::GET, path)?.send().await?;
+        let response = self.send(self.request(reqwest::Method::GET, path)?).await?;
         let status = response.status();
-
-        if status == StatusCode::UNAUTHORIZED {
-            self.forget()?;
-            return Err(Error::Unauthorized);
-        }
 
         if !status.is_success() {
             return Err(Error::Status { status: status.as_u16(), message: status.canonical_reason().unwrap_or_default().to_owned() });
@@ -379,8 +399,10 @@ impl Client {
 
     /// 清除本机的登录会话
     fn forget(&self) -> Result<(), Error> {
-        if self.token.lock().unwrap().take().is_some() && self.persist {
-            session_file::remove()?;
+        if let Some(token) = self.token.lock().unwrap().take()
+            && self.persist
+        {
+            session_file::remove_if(&self.site, Some(&token))?;
         }
 
         Ok(())

@@ -5,6 +5,7 @@ use super::*;
 #[derive(Clone)]
 pub(super) enum Destination {
     Back(Option<String>),
+    SignIn,
     Window(AnyWindowHandle),
     #[cfg(target_os = "macos")]
     Quit,
@@ -154,6 +155,11 @@ impl Canvas {
         }
         match destination {
             Destination::Back(agent) => cx.emit(CloseCanvas(agent)),
+            Destination::SignIn => {
+                if self.guest && self.sign_in && !self.denied {
+                    cx.emit(SignInForCanvas);
+                }
+            }
             Destination::Window(handle) => {
                 // 原生关窗回调结束后再移除窗口
                 cx.spawn(async move |canvas, cx| {
