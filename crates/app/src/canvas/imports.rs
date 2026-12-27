@@ -1,5 +1,6 @@
 //! 拖放、粘贴和资源库共用素材摆放规则。上传结束后核对目标节点，再接入指定的结果
 
+use super::inspector::mentions::Pending;
 use super::*;
 use crate::store::chat::FileKind;
 use shotpoet_core::api::library::{UploadFile, UploadSource};
@@ -43,6 +44,7 @@ struct Target {
 pub(super) struct Attachment {
     target: Target,
     links: Vec<Value>,
+    mention: Option<Box<Pending>>,
 }
 
 #[derive(Default)]
@@ -155,12 +157,17 @@ impl Canvas {
         if self.panel != Some(Panel::Inputs) {
             self.imports.picker = None;
         }
-        let Some(Attachment { target, links }) = self.imports.ready.take() else { return };
+        let Some(Attachment { target, links, mention }) = self.imports.ready.take() else { return };
         if self.selected != [target.key.as_str()] || self.import_target(&target.key).as_ref() != Some(&target) || self.closing {
             toast::error(cx, t("canvas.wire.detached"));
             return;
         }
-        self.connect(&links, &target.key, window, cx);
+        if let Some(pending) = mention {
+            let Some(link) = links.first() else { return toast::error(cx, t("canvas.wire.detached")) };
+            self.finish_prompt_link(*pending, link, window, cx);
+        } else {
+            self.connect(&links, &target.key, window, cx);
+        }
     }
 
     pub(super) fn pick_files(&mut self, for_input: bool, cx: &mut Context<Self>) {
@@ -317,7 +324,7 @@ impl Canvas {
                 this.fetching = false;
                 this.imports.progress = None;
                 if this.owner() && !this.denied && !this.client(cx).workspace_gone() {
-                    this.import_media(entries, origin, target, wire, cx);
+                    this.import_media(entries, origin, target, wire, None, cx);
                 }
                 if this.closing {
                     this.close(cx);
@@ -338,7 +345,14 @@ impl Canvas {
         }
         let (x, y) = self.center();
         let wire = self.wire_drop.take();
-        self.import_media(vec![value.clone()], self.world(x, y), Some(target), wire, cx);
+        self.import_media(vec![value.clone()], self.world(x, y), Some(target), wire, None, cx);
+        cx.notify();
+    }
+
+    pub(super) fn import_prompt_item(&mut self, key: &str, value: &Value, mention: Pending, cx: &mut Context<Self>) {
+        let Some(target) = self.import_target(key) else { return toast::error(cx, t("canvas.wire.detached")) };
+        let (x, y) = self.center();
+        self.import_media(vec![value.clone()], self.world(x, y), Some(target), None, Some(Box::new(mention)), cx);
         cx.notify();
     }
 
@@ -348,6 +362,7 @@ impl Canvas {
         origin: XY,
         target: Option<Target>,
         wire: Option<edit::Landing>,
+        mention: Option<Box<Pending>>,
         cx: &mut Context<Self>,
     ) {
         if !self.owner() || self.denied || entries.is_empty() {
@@ -411,13 +426,13 @@ impl Canvas {
         self.flush_inspector(cx);
         if nodes.is_empty() {
             if let Some(target) = target {
-                self.imports.ready = Some(Attachment { target, links });
+                self.imports.ready = Some(Attachment { target, links, mention });
             } else {
                 self.select(links.iter().filter_map(|i| i["node"].as_str().map(str::to_owned)).collect(), cx);
                 self.bring_into_view();
             }
         } else {
-            let attachment = target.map(|target| Attachment { target, links });
+            let attachment = target.map(|target| Attachment { target, links, mention });
             self.send_import(nodes, attachment, cx);
         }
     }

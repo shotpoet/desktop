@@ -29,6 +29,7 @@ mod history;
 mod info;
 mod inline;
 mod launch;
+pub(super) mod mentions;
 mod motion;
 mod panel;
 pub(super) mod params;
@@ -50,6 +51,7 @@ fn string(value: &Value) -> &str {
 pub(super) struct Inspector {
     active: Option<Edit>,
     inline: Option<EntityId>,
+    mentions: mentions::Picker,
     pub(super) pending_reveal: Option<(bool, Task<()>)>,
     enhance: enhance::Enhancement,
     expansion_models: HashMap<String, Value>,
@@ -283,6 +285,7 @@ impl Canvas {
         let switched = self.inspector.active.as_ref().is_none_or(|e| !e.matches(node));
         if switched {
             self.inspector.inline = None;
+            self.inspector.mentions = mentions::Picker::default();
             if let Some(old) = self.inspector.active.take().filter(Edit::keep) {
                 self.inspector.held.push(old);
             }
@@ -388,13 +391,19 @@ impl Canvas {
                             edit.value["text"] = json!(input.read(cx).value().to_string());
                         } else {
                             edit.value["draft"]["prompt"] = prompt::parts(&input.read(cx).content());
+                            this.update_prompt_picker(window, cx);
                         }
                         this.schedule_save(cx);
                     }
                     InputEvent::PressEnter { secondary: true, .. } if !inline && edit.kind == "script" && !edit.composing(cx) => {
                         this.generate_selected(cx)
                     }
-                    InputEvent::Blur => this.schedule_save(cx),
+                    InputEvent::Blur => {
+                        if edit.editor == *input && !input.read(cx).focus_handle(cx).is_focused(window) {
+                            this.inspector.mentions = mentions::Picker::default();
+                        }
+                        this.schedule_save(cx);
+                    }
                     _ => {}
                 }
             })

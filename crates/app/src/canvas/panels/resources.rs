@@ -62,8 +62,12 @@ impl Item {
         }
     }
 
-    fn input(&self) -> Value {
+    pub(in crate::canvas) fn input(&self) -> Value {
         json!({"entry":self.entry(), "id":self.id(), "media":self.kind, "width":self.output["width"], "height":self.output["height"]})
+    }
+
+    pub(in crate::canvas) fn bytes(&self) -> u64 {
+        self.output["storageBytes"].as_u64().unwrap_or_default()
     }
 
     fn from_output(owner: &Value, output: &Value, index: usize, generated: bool) -> Option<Self> {
@@ -134,13 +138,18 @@ pub(in crate::canvas) struct Library {
 }
 
 impl Library {
+    pub(in crate::canvas) fn mention_entry(media: &Value) -> Option<Value> {
+        Item::from_character(media, String::new()).map(|item| item.input())
+    }
+
     pub(in crate::canvas) fn reference_files<'a>(&'a self, query: &'a str) -> impl Iterator<Item = &'a Item> {
+        self.prompt_files(query).filter(|item| matches!(item.kind.as_str(), "image" | "video"))
+    }
+
+    pub(in crate::canvas) fn prompt_files<'a>(&'a self, query: &'a str) -> impl Iterator<Item = &'a Item> {
         self.files.iter().filter(move |item| {
             let source = if item.generation.is_empty() { Source::Uploaded } else { Source::Generated };
-            !self.failed.contains(&source)
-                && matches!(item.kind.as_str(), "image" | "video")
-                && item.original().is_some()
-                && (query.is_empty() || item.search.contains(query))
+            !self.failed.contains(&source) && item.original().is_some() && (query.is_empty() || item.search.contains(query))
         })
     }
 
@@ -330,6 +339,7 @@ impl Canvas {
                 }
                 this.load_thumbnails(cx);
                 this.load_mention_thumbnails(cx);
+                this.load_prompt_images(cx);
                 cx.notify();
             });
         }));

@@ -67,7 +67,7 @@ impl Canvas {
                 && matches!(media(node), "image" | "video"))
     }
 
-    fn creates_cycle(&self, source: &str, target: &str) -> bool {
+    pub(super) fn creates_cycle(&self, source: &str, target: &str) -> bool {
         let mut seen = HashSet::new();
         let mut stack = vec![source];
         while let Some(id) = stack.pop() {
@@ -119,7 +119,7 @@ impl Canvas {
                 toast::error(cx, t("canvas.wire.loop"));
                 return;
             }
-            if let Err(message) = self.append_source(&mut value, link.clone(), edit.kind == "draft", cx) {
+            if let Err(message) = self.append_source(&mut value, link.clone(), edit.kind == "draft", false, cx) {
                 toast::error(cx, message);
                 return;
             }
@@ -133,7 +133,7 @@ impl Canvas {
         self.flush_inspector(cx);
     }
 
-    fn append_source(&self, value: &mut Value, mut link: Value, is_draft: bool, cx: &App) -> Result<(), String> {
+    pub(super) fn append_source(&self, value: &mut Value, link: Value, is_draft: bool, video: bool, cx: &App) -> Result<(), String> {
         let unavailable = || t("canvas.run.blocked.source");
         let (from, result) = self.input_source(&link).ok_or_else(unavailable)?;
         let role = match media(from) {
@@ -143,6 +143,11 @@ impl Canvas {
             "image" => "ref",
             _ => return Err(t("canvas.wire.refused")),
         };
+        let still = !video && matches_role(from, "ref", result);
+        self.append_role(value, link, role, still, cx)
+    }
+
+    pub(super) fn append_role(&self, value: &mut Value, mut link: Value, role: &str, still: bool, cx: &App) -> Result<(), String> {
         let mut inputs = array(&value["inputs"]).to_vec();
         let draft = &mut value["draft"];
         let fixed = draft["audio"].is_object() || draft["videoEdit"].is_object();
@@ -175,7 +180,7 @@ impl Canvas {
                 draft["videoEdit"]["authorized"] = json!(false);
             }
             role
-        } else if matches!(role, "ref" | "video") && matches_role(from, "ref", result) {
+        } else if matches!(role, "ref" | "video") && still {
             if draft["kind"] == "video" && draft["subjects"] != true && !inputs.iter().any(|i| i["role"] == "start") {
                 "start"
             } else {

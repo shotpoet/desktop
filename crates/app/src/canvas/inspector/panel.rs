@@ -424,7 +424,7 @@ impl Canvas {
                     .justify_between()
                     .child(label(t(label_text), p))
                     .when(generation && !fixed && !locked, |d| d.children(self.enhancement_controls(cx)));
-                body = body.child(section().child(heading).child(input));
+                body = body.child(section().child(heading).child(input).children(self.prompt_picker(p, cx)));
             }
             if edit.value["script"].is_object() {
                 body = body.child(
@@ -446,6 +446,7 @@ impl Canvas {
                 d.capture_action(cx.listener(|this, action: &gpui_kit::component::input::Enter, window, cx| {
                     let Some(edit) = this.inspector.active.as_ref() else { return };
                     if this.inspector.menu.is_some()
+                        || this.prompt_picker_active(cx)
                         || this.enhancing(edit.editor.entity_id())
                         || edit.composing(cx)
                         || ![&edit.editor, &edit.audio_input].iter().any(|e| e.read(cx).focus_handle(cx).is_focused(window))
