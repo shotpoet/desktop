@@ -1,14 +1,15 @@
 //! 编组、画框、模板的名称与成员管理
 
 mod groups;
+pub(super) mod templates;
 
 use super::surface::tool;
 use super::*;
-use crate::ui::dialog;
 
 #[derive(Default)]
 pub(super) struct Manage {
     pub(super) list: panels::List,
+    templates: templates::Templates,
     pub(super) frame: String,
     pub(super) group: Option<Value>,
     pub(super) created: Option<String>,
@@ -57,7 +58,7 @@ impl Canvas {
             match panel {
                 Panel::Groups => this.send(Method::PATCH, format!("/api/canvas/groups/{id}"), json!({"name":value,"expectName":old}), cx),
                 Panel::Templates if this.owner() => {
-                    this.send(Method::PATCH, format!("/api/canvas/templates/{id}"), json!({"name":value}), cx)
+                    this.send(Method::PATCH, format!("/api/canvas/templates/{id}"), json!({"name":value,"expectName":old}), cx)
                 }
                 Panel::Frame => this.change(json!({"frames":[{"key":id,"title":value,"expect":{"title":old}}]}), cx),
                 _ => {}
@@ -193,107 +194,5 @@ impl Canvas {
                 this.send(Method::DELETE, this.endpoint(&format!("frames/{id}")), Value::Null, cx);
             },
         )))
-    }
-
-    pub(super) fn template_panel(&self, window: &Window, cx: &Context<Self>) -> Div {
-        let p = cx.theme();
-        let mut list = div().v_flex().flex_none().gap(px(6.));
-        if !self.owner() {
-            return list;
-        }
-        list = list.child(
-            button::outline("import-template", t("canvas.templates.import"))
-                .small()
-                .icon("upload")
-                .on_click(cx.listener(|this, _, _, cx| this.import_template(cx))),
-        );
-        if self.templates.is_empty() {
-            list = list.child(div().t_body().p(px(10.)).child(t(if self.fetching {
-                "canvas.addTo.loading"
-            } else {
-                "canvas.templates.empty"
-            })));
-        }
-        for (i, temp) in self.templates.iter().enumerate() {
-            let id = key(temp).to_owned();
-            if let Some(editor) = self.rename_field(Panel::Templates, &id, window, cx) {
-                list = list.child(editor);
-                continue;
-            }
-            let name = temp["name"].as_str().unwrap_or_default().to_owned();
-            let content = temp["content"].clone();
-            let path = format!("/api/canvas/templates/{id}");
-            let title = t_with("canvas.templates.deleteTitle", &[("name", name.clone())]);
-            let copy = temp.clone();
-            list = list.child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .flex_none()
-                    .gap(px(4.))
-                    .child(
-                        div()
-                            .id(("template", i))
-                            .flex_1()
-                            .min_w_0()
-                            .v_flex()
-                            .cursor_pointer()
-                            .p(px(6.))
-                            .rounded(px(8.))
-                            .hover(|d| d.bg(p.alpha1))
-                            .child(div().t_body().truncate().child(name.clone()))
-                            .child(
-                                div()
-                                    .t_small()
-                                    .text_color(p.tertiary)
-                                    .child(t_with("canvas.templates.nodes", &[("count", array(&content["nodes"]).len().to_string())])),
-                            )
-                            .on_click(cx.listener(move |this, _, _, cx| this.insert_pieces(&content, None, cx))),
-                    )
-                    .child(
-                        tool(("export-template", i), "download", "canvas.templates.export", false, p)
-                            .on_click(cx.listener(move |this, _, _, cx| this.export_template(&copy, cx))),
-                    )
-                    .child(tool(("rename-template", i), "edit", "canvas.templates.rename", false, p).on_click(
-                        cx.listener(move |this, _, window, cx| this.start_rename(Panel::Templates, id.clone(), name.clone(), window, cx)),
-                    ))
-                    .child(tool(("delete-template", i), "delete", "canvas.templates.delete", false, p).on_click(cx.listener(
-                        move |_, _, _, cx| {
-                            let target = cx.entity().downgrade();
-                            let path = path.clone();
-                            dialog::confirm(
-                                cx,
-                                dialog::Confirm {
-                                    title: title.clone().into(),
-                                    text: t("canvas.templates.deleteText").into(),
-                                    ok: t("common.delete").into(),
-                                    danger: true,
-                                    on_ok: Rc::new(move |_, cx| {
-                                        let _ = target.update(cx, |this, cx| {
-                                            if this.owner() {
-                                                this.send(Method::DELETE, path.clone(), Value::Null, cx)
-                                            }
-                                        });
-                                    }),
-                                },
-                            );
-                        },
-                    ))),
-            );
-        }
-        list
-    }
-
-    pub(super) fn template_changed(&mut self, method: &Method, path: &str, reply: &Value, cx: &mut Context<Self>) {
-        let id = path.rsplit('/').next().unwrap_or_default();
-        if method == Method::DELETE {
-            self.templates.retain(|item| key(item) != id);
-        } else if method == Method::POST {
-            self.templates.insert(0, reply.clone());
-            toast::show(cx, t("canvas.templates.saved"), true);
-        } else if let Some(template) = self.templates.iter_mut().find(|item| key(item) == id) {
-            *template = reply.clone();
-        }
-        cx.notify();
     }
 }

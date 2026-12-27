@@ -1,4 +1,5 @@
 {
+  "templateChanged": "模板已改名或删除。请核对列表后重试。",
   "projectChanged": "项目已更改或删除。请核对项目后重试。",
   "linkChanged": "关联项目已更改。请核对后重试。",
   "shareChanged": "访客链接或权限已更改。请核对后重试。",

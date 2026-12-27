@@ -1,4 +1,5 @@
 {
+  "templateChanged": "範本已重新命名或刪除。請核對清單後重試。",
   "projectChanged": "專案已變更或刪除。請確認專案後再試一次。",
   "linkChanged": "關聯專案已變更。請確認後再試一次。",
   "shareChanged": "訪客連結或權限已變更。請確認後再試一次。",

@@ -1,4 +1,5 @@
 {
+  "templateChanged": "Se ha cambiado el nombre de la plantilla o se ha eliminado. Revisa la lista e inténtalo de nuevo.",
   "projectChanged": "El proyecto se ha modificado o eliminado. Compruébalo antes de volver a intentarlo.",
   "linkChanged": "El proyecto vinculado ha cambiado. Comprueba el vínculo antes de volver a intentarlo.",
   "shareChanged": "El enlace de invitados o sus permisos han cambiado. Revisa el enlace antes de volver a intentarlo.",

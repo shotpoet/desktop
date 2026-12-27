@@ -54,29 +54,6 @@ impl Canvas {
         cx.notify();
     }
 
-    fn fetch_templates(&mut self, cx: &mut Context<Self>) {
-        if self.fetching || !self.owner() {
-            return;
-        }
-        self.fetching = true;
-        let client = self.client(cx);
-        cx.spawn(async move |this, cx| {
-            let result = shotpoet_core::spawn(async move { client.get::<Vec<Value>>("/api/canvas/templates").await }).await;
-            let _ = this.update(cx, |this, cx| {
-                this.fetching = false;
-                match result {
-                    Ok(Ok(items)) => this.templates = items,
-                    _ => toast::error(cx, t("canvas.addTo.loadFailed")),
-                }
-                if this.closing {
-                    this.close(cx);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     pub(super) fn panel_view(&self, panel: Panel, window: &Window, cx: &Context<Self>) -> AnyElement {
         let p = cx.theme();
         let label = match panel {

@@ -1,4 +1,5 @@
 {
+  "templateChanged": "This template was renamed or deleted. Check the list and try again.",
   "projectChanged": "This project changed or was deleted. Check the project before trying again.",
   "linkChanged": "The linked project changed. Check the link before trying again.",
   "shareChanged": "The guest link or its permissions changed. Check the link before trying again.",

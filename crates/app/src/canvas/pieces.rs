@@ -126,11 +126,6 @@ impl Canvas {
 
     fn create_template(&mut self, name: String, content: Value, cx: &mut Context<Self>) {
         let name: String = name.trim().chars().take(60).collect();
-        let name = if name.is_empty() {
-            t_with("canvas.templates.defaultName", &[("number", (self.templates.len() + 1).to_string())])
-        } else {
-            name
-        };
         self.send(Method::POST, "/api/canvas/templates".into(), json!({"name":name,"content":content}), cx);
     }
 

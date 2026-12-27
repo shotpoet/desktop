@@ -574,6 +574,9 @@ impl Canvas {
             let command = std::sync::Arc::new(command);
             let request = command.clone();
             let result = shotpoet_core::spawn(async move {
+                if manage::templates::is_template(&request.path) {
+                    return manage::templates::write(&client, &id, request.method.clone(), &request.path, &request.body).await;
+                }
                 if let Some(guard) = request.guard.as_deref() {
                     let snapshot = client.canvas_snapshot(&id, &slug, team.as_deref()).await?;
                     if key(&snapshot.board) != board || !guard.matches(&snapshot.content) {
@@ -610,6 +613,13 @@ impl Canvas {
                         }
                         this.complete(&command, direction, code, &reply, cx);
                         this.run_next(cx);
+                    }
+                    Err(err) if manage::templates::is_template(&command.path) => {
+                        this.closing = false;
+                        this.template_error(&command.method, &err, cx);
+                        if !matches!(err, Error::Unauthorized) {
+                            this.run_next(cx);
+                        }
                     }
                     Err(err) => {
                         if command.body["onlyUnplaced"] == true && command.body["mode"].is_null() {
@@ -715,7 +725,7 @@ impl Canvas {
         if path.ends_with("/breakdown") && command.body["dialogue"] == true {
             self.store.update(cx, |s, cx| s.load_profile(cx));
         }
-        if path == "/api/canvas/templates" || path.starts_with("/api/canvas/templates/") {
+        if manage::templates::is_template(path) {
             self.template_changed(&command.method, path, reply, cx);
             return;
         }

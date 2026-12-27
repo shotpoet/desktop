@@ -1,0 +1,215 @@
+//! 当前工作区的模板列表与名称校验
+
+use super::*;
+use crate::ui::dialog;
+use shotpoet_core::api::Client;
+
+const BASE: &str = "/api/canvas/templates";
+
+#[derive(Default)]
+pub(super) struct Templates {
+    items: Vec<Value>,
+    loading: Option<Task<()>>,
+    failed: bool,
+}
+
+async fn list(client: &Client) -> Result<Vec<Value>, Error> {
+    Ok(client.get::<Option<Vec<Value>>>(BASE).await?.unwrap_or_default())
+}
+
+pub(in crate::canvas) fn is_template(path: &str) -> bool {
+    path == BASE || path.starts_with("/api/canvas/templates/")
+}
+
+pub(in crate::canvas) async fn write(client: &Client, id: &str, method: Method, path: &str, body: &Value) -> Result<(u16, Value), Error> {
+    if method == Method::POST {
+        if !body["name"].as_str().unwrap_or_default().is_empty() {
+            return client.canvas_write(id, method, path, body).await;
+        }
+        let items = list(client).await?;
+        let mut number = items.len() + 1;
+        let name = loop {
+            let name = t_with("canvas.templates.defaultName", &[("number", number.to_string())]);
+            if !items.iter().any(|item| item["name"] == name) {
+                break name;
+            }
+            number += 1;
+        };
+        return client.canvas_write(id, method, path, &json!({"name":name,"content":body["content"]})).await;
+    }
+    let target = path.rsplit('/').next().unwrap_or_default();
+    let current = list(client).await?;
+    if !current.iter().any(|item| key(item) == target && item["name"] == body["expectName"]) {
+        return Err(Error::Status { status: 409, message: String::new() });
+    }
+    let data = if method == Method::DELETE { Value::Null } else { json!({"name":body["name"]}) };
+    client.canvas_write(id, method, path, &data).await
+}
+
+impl Canvas {
+    pub(in crate::canvas) fn fetch_templates(&mut self, cx: &mut Context<Self>) {
+        if !self.owner() || self.panel != Some(Panel::Templates) {
+            return;
+        }
+        let client = self.client(cx);
+        let state = &mut self.manage.templates;
+        state.failed = false;
+        state.items.clear();
+        state.loading = Some(cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move { list(&client).await }).await;
+            let _ = this.update(cx, |this, cx| {
+                let state = &mut this.manage.templates;
+                state.loading = None;
+                match result {
+                    Ok(Ok(items)) => state.items = items,
+                    Ok(Err(Error::Unauthorized)) => this.store.update(cx, |_, cx| cx.emit(SessionExpired)),
+                    _ => state.failed = true,
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    pub(in crate::canvas) fn template_changed(&mut self, method: &Method, path: &str, reply: &Value, cx: &mut Context<Self>) {
+        if *method == Method::POST {
+            toast::show(cx, t("canvas.templates.saved"), true);
+        }
+        if self.panel != Some(Panel::Templates) {
+            return;
+        }
+        let state = &mut self.manage.templates;
+        let id = path.rsplit('/').next().unwrap_or_default();
+        if state.loading.is_some() || state.failed || (*method != Method::DELETE && key(reply).is_empty()) {
+            self.fetch_templates(cx);
+        } else if *method == Method::DELETE {
+            state.items.retain(|item| key(item) != id);
+        } else if *method == Method::POST {
+            state.items.insert(0, reply.clone());
+        } else if let Some(item) = state.items.iter_mut().find(|item| key(item) == id) {
+            *item = reply.clone();
+        }
+        cx.notify();
+    }
+
+    pub(in crate::canvas) fn template_error(&mut self, method: &Method, error: &Error, cx: &mut Context<Self>) {
+        if matches!(error, Error::Unauthorized) {
+            self.store.update(cx, |_, cx| cx.emit(SessionExpired));
+            return;
+        }
+        let message = match error {
+            Error::Status { status: 404 | 409, .. } => t("canvasCollab.templateChanged"),
+            _ if *method == Method::DELETE => t("canvas.templates.deleteFailed"),
+            _ if *method == Method::PATCH => t("canvas.templates.renameFailed"),
+            _ => t("canvas.templates.saveFailed"),
+        };
+        toast::error(cx, message);
+        self.fetch_templates(cx);
+    }
+
+    pub(in crate::canvas) fn template_panel(&self, window: &Window, cx: &Context<Self>) -> Div {
+        let p = cx.theme();
+        let mut list = div().v_flex().flex_none().gap(px(6.));
+        if !self.owner() {
+            return list;
+        }
+        list = list.child(
+            button::outline("import-template", t("canvas.templates.import"))
+                .small()
+                .icon("upload")
+                .on_click(cx.listener(|this, _, _, cx| this.import_template(cx))),
+        );
+        let state = &self.manage.templates;
+        if state.loading.is_some() {
+            return list.child(div().t_body().p(px(10.)).child(t("canvas.addTo.loading")));
+        }
+        if state.failed {
+            return list.child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .p(px(10.))
+                    .child(div().flex_1().t_body().child(t("canvas.templates.loadFailed")))
+                    .child(
+                        button::outline("retry-templates", t("common.retry"))
+                            .small()
+                            .on_click(cx.listener(|this, _, _, cx| this.fetch_templates(cx))),
+                    ),
+            );
+        }
+        if state.items.is_empty() {
+            return list.child(div().t_body().p(px(10.)).child(t("canvas.templates.empty")));
+        }
+        for (i, temp) in state.items.iter().enumerate() {
+            let id = key(temp).to_owned();
+            if let Some(editor) = self.rename_field(Panel::Templates, &id, window, cx) {
+                list = list.child(editor);
+                continue;
+            }
+            let name = temp["name"].as_str().unwrap_or_default().to_owned();
+            let content = temp["content"].clone();
+            let path = format!("/api/canvas/templates/{id}");
+            let title = t_with("canvas.templates.deleteTitle", &[("name", name.clone())]);
+            let copy = temp.clone();
+            let expected = json!({"expectName":name});
+            list = list.child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .flex_none()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .id(("template", i))
+                            .flex_1()
+                            .min_w_0()
+                            .v_flex()
+                            .cursor_pointer()
+                            .p(px(6.))
+                            .rounded(px(8.))
+                            .hover(|d| d.bg(p.alpha1))
+                            .child(div().t_body().truncate().child(name.clone()))
+                            .child(
+                                div()
+                                    .t_small()
+                                    .text_color(p.tertiary)
+                                    .child(t_with("canvas.templates.nodes", &[("count", array(&content["nodes"]).len().to_string())])),
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| this.insert_pieces(&content, None, cx))),
+                    )
+                    .child(
+                        tool(("export-template", i), "download", "canvas.templates.export", false, p)
+                            .on_click(cx.listener(move |this, _, _, cx| this.export_template(&copy, cx))),
+                    )
+                    .child(tool(("rename-template", i), "edit", "canvas.templates.rename", false, p).on_click(
+                        cx.listener(move |this, _, window, cx| this.start_rename(Panel::Templates, id.clone(), name.clone(), window, cx)),
+                    ))
+                    .child(tool(("delete-template", i), "delete", "canvas.templates.delete", false, p).on_click(cx.listener(
+                        move |_, _, _, cx| {
+                            let target = cx.entity().downgrade();
+                            let path = path.clone();
+                            let expected = expected.clone();
+                            dialog::confirm(
+                                cx,
+                                dialog::Confirm {
+                                    title: title.clone().into(),
+                                    text: t("canvas.templates.deleteText").into(),
+                                    ok: t("common.delete").into(),
+                                    danger: true,
+                                    on_ok: Rc::new(move |_, cx| {
+                                        let _ = target.update(cx, |this, cx| {
+                                            if this.owner() {
+                                                this.send(Method::DELETE, path.clone(), expected.clone(), cx)
+                                            }
+                                        });
+                                    }),
+                                },
+                            );
+                        },
+                    ))),
+            );
+        }
+        list
+    }
+}
