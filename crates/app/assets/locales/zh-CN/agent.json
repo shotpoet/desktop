@@ -4,6 +4,7 @@
   "description": "描述你的目标，Agent 会规划提示词、挑选模型，并和你一起打磨结果。",
   "goCreate": "前往创作",
   "projects": {
+    "untitled": "未命名项目",
     "new": "新建项目",
     "open": "打开 {name}",
     "options": "{name} 的选项",

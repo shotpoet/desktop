@@ -315,9 +315,10 @@ impl AppStore {
     pub fn load_projects(&mut self, cx: &mut Context<Self>) {
         let client = self.client.clone();
 
-        cx.spawn(async move |this, cx| {
+        self.start.loading = Some(cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move { client.projects().await }).await;
             let _ = this.update(cx, |this, cx| {
+                this.start.loading = None;
                 this.start.loaded = true;
                 match result {
                     Ok(Ok(projects)) => {
@@ -330,11 +331,13 @@ impl AppStore {
                         this.start.failed = true;
                         this.fail(&error, cx);
                     }
-                    Err(_) => {}
+                    Err(_) => {
+                        this.start.failed = true;
+                        cx.notify();
+                    }
                 }
             });
-        })
-        .detach();
+        }));
     }
 
     fn reset_project(&mut self, project: Option<&str>, cx: &mut Context<Self>) {

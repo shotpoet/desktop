@@ -20,7 +20,7 @@ The first time you select a folder, the app binds it to the current site and wor
 
 ## Native Canvas
 
-Select **Canvas** in the sidebar to open or create a project. You can link a Canvas project to an Agent project. In the storyboard, select a segment and click **Send to Canvas**, then **Open canvas** to jump to the corresponding node in the app. Use the back button in the upper-left corner to return to the previous view.
+Select **New project** and choose **Canvas** or **Agent**. You can also pick either type directly on the home page. **All projects** lists both types by recent activity. Filter by type or use the badges on the cards and in the sidebar. The **Canvas** page includes the link entry for shared boards. You can link a Canvas project to an Agent project. In the storyboard, select a segment and click **Send to Canvas**, then **Open canvas** to jump to the corresponding node in the app. Use the back button in the upper-left corner to return to the previous view.
 
 - Double-click an empty area to add a node. Click a node to edit its content and generation settings. Drag from its right port to a draft node to connect them, or to an empty area to create a downstream node. Double-click generated media to preview it.
 - Drag across an empty area to select multiple nodes. Hold Space and drag to pan, or pinch on a trackpad to zoom. In **Free layout**, drag nodes to position them. **Auto layout** arranges nodes by source. Press `M` to toggle the minimap.

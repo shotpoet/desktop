@@ -13,7 +13,7 @@ async fn manages_canvas_projects_and_agent_links() {
         match (request.method.as_str(), request.route()) {
             ("GET", "/api/canvas/projects") => Canned::ok(json!([project])),
             ("GET", "/api/canvas/agent-projects") => Canned::ok(json!([agent])),
-            ("POST", "/api/canvas/projects") if request.json() == json!({"name":""}) => Canned::json(201, project),
+            ("POST", "/api/canvas/projects") if request.json() == json!({"name":"Sky"}) => Canned::json(201, project),
             ("PATCH", "/api/canvas/projects/a1") if request.json() == json!({"name":"Sky"}) => Canned::ok(project),
             ("PUT", "/api/canvas/projects/a1/agent") if request.json() == json!({"project":"p1"}) => {
                 let mut linked = project;
@@ -27,7 +27,7 @@ async fn manages_canvas_projects_and_agent_links() {
     })
     .await;
     let client = mock.client();
-    let project = client.create_canvas_project().await.unwrap();
+    let project = client.create_canvas_project("Sky").await.unwrap();
     assert_eq!(project.slug, "blue-sky");
     let projects = client.canvas_projects().await.unwrap();
     assert_eq!(projects[0].nodes, 2);

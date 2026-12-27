@@ -4,6 +4,7 @@
   "description": "Describe a goal and the agent plans prompts, picks models and refines the results with you.",
   "goCreate": "Go to Create",
   "projects": {
+    "untitled": "Untitled project",
     "new": "New project",
     "open": "Open {name}",
     "options": "Options for {name}",

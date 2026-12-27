@@ -10,6 +10,7 @@ use super::*;
 /// 起始页与项目管理的状态
 #[derive(Default)]
 pub struct StartState {
+    pub(super) loading: Option<Task<()>>,
     /// 项目列表读到过一次（成功或失败）
     pub loaded: bool,
     pub failed: bool,
@@ -18,7 +19,7 @@ pub struct StartState {
     /// 风格库，没读到前为 `None`
     pub styles: Option<Vec<AgentStyle>>,
     pub styles_failed: bool,
-    /// 正在新建项目（点击新建格或发送起始输入框）
+    /// 正在新建空白画布或 Agent 项目
     pub creating: bool,
     /// 起始输入框正在发送
     pub sending: bool,
@@ -79,10 +80,31 @@ impl AppStore {
         crate::ui::toast::error(cx, text);
     }
 
-    /// 起始页项目列表的新建格：新建空项目并打开
+    fn project_created(&mut self, result: Result<Project, Error>, done: impl FnOnce(String, &mut App), cx: &mut Context<Self>) {
+        cx.notify();
+        match result {
+            Ok(project) => {
+                let key = project.key.clone();
+                self.projects.retain(|item| item.key != key);
+                self.projects.insert(0, project);
+                self.refresh_if_loading(cx);
+                done(key, cx);
+            }
+            Err(Error::Unauthorized) => cx.emit(SessionExpired),
+            Err(error) => self.toast(error_text(&error, "agent.projects.createFailed"), cx),
+        }
+    }
+
+    fn refresh_if_loading(&mut self, cx: &mut Context<Self>) {
+        if self.start.loading.is_some() {
+            self.load_projects(cx);
+        }
+    }
+
+    /// 新建空白 Agent 项目并打开
     pub fn create_blank_project(&mut self, done: impl FnOnce(&str, &mut App) + 'static, cx: &mut Context<Self>) {
         let done = later(move |key: String, cx: &mut App| done(&key, cx));
-        if self.start.creating {
+        if self.start.creating || self.start.sending {
             return;
         }
 
@@ -91,19 +113,10 @@ impl AppStore {
 
         let client = self.client.clone();
         cx.spawn(async move |this, cx| {
-            let result = shotpoet_core::spawn(async move { client.create_project("Untitled").await }).await;
+            let result = shotpoet_core::spawn(async move { client.create_project(&t("agent.projects.untitled")).await }).await;
             let _ = this.update(cx, |this, cx| {
                 this.start.creating = false;
-                match result {
-                    Ok(Ok(project)) => {
-                        let key = project.key.clone();
-                        this.projects.insert(0, project);
-                        cx.notify();
-                        done(key.clone(), cx);
-                    }
-                    Ok(Err(error)) => this.toast(error_text(&error, "agent.projects.createFailed"), cx),
-                    Err(_) => this.start.creating = false,
-                }
+                this.project_created(result.unwrap_or_else(|_| Err(Error::Server(t("agent.projects.createFailed")))), done, cx);
             });
         })
         .detach();
@@ -118,7 +131,7 @@ impl AppStore {
         cx: &mut Context<Self>,
     ) {
         let done = later(move |key: String, cx: &mut App| done(&key, cx));
-        if self.start.sending {
+        if self.start.sending || self.start.creating {
             return;
         }
 
@@ -170,16 +183,7 @@ impl AppStore {
 
             let _ = this.update(cx, |this, cx| {
                 this.start.sending = false;
-                match result {
-                    Ok(Ok(project)) => {
-                        let key = project.key.clone();
-                        this.projects.insert(0, project);
-                        cx.notify();
-                        done(key.clone(), cx);
-                    }
-                    Ok(Err(error)) => this.toast(error_text(&error, "agent.projects.createFailed"), cx),
-                    Err(_) => {}
-                }
+                this.project_created(result.unwrap_or_else(|_| Err(Error::Server(t("agent.projects.createFailed")))), done, cx);
             });
         })
         .detach();
@@ -203,8 +207,10 @@ impl AppStore {
                     if this.project.as_deref() == Some(key.as_str()) {
                         this.rename_current(&name_for_board);
                     }
+                    let previous = this.project_of(&key);
                     this.projects.retain(|item| item.key != key);
-                    this.projects.insert(0, merge_project(project, this.project_of(&key)));
+                    this.projects.insert(0, merge_project(project, previous));
+                    this.refresh_if_loading(cx);
                     cx.notify();
                     done(true, cx);
                 }
@@ -234,6 +240,7 @@ impl AppStore {
             let _ = this.update(cx, |this, cx| match result {
                 Ok(Ok(())) => {
                     this.projects.retain(|item| item.key != key);
+                    this.refresh_if_loading(cx);
                     if this.project.as_deref() == Some(key.as_str()) {
                         this.clear_project(cx);
                     }

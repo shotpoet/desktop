@@ -4,6 +4,7 @@
   "description": "Describe un objetivo y el agente planifica los prompts, elige los modelos y perfecciona los resultados contigo.",
   "goCreate": "Ir a Crear",
   "projects": {
+    "untitled": "Proyecto sin título",
     "new": "Nuevo proyecto",
     "open": "Abrir {name}",
     "options": "Opciones de {name}",

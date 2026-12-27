@@ -2,18 +2,27 @@
 
 use std::rc::Rc;
 
+use super::projects::Kind;
 use gpui_kit::*;
 
 /// 按项目标识打开项目的回调
 pub type OpenProject = Rc<dyn Fn(&str, &mut App)>;
+pub type CreateProject = Rc<dyn Fn(Option<Kind>, &mut App)>;
 
 #[derive(Clone)]
 pub struct Nav {
     pub projects: Rc<dyn Fn(&mut App)>,
     pub project: OpenProject,
+    pub create: CreateProject,
 }
 
 impl Global for Nav {}
+
+pub fn new_project(kind: Option<Kind>, cx: &mut App) {
+    if let Some(nav) = cx.try_global::<Nav>().cloned() {
+        (nav.create)(kind, cx);
+    }
+}
 
 /// 回到项目列表（起始页）
 pub fn go_projects(cx: &mut App) {

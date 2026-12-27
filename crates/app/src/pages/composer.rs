@@ -68,7 +68,8 @@ impl StartComposer {
     }
 
     fn ready(&self, cx: &App) -> bool {
-        (!self.text(cx).is_empty() || !self.files.is_empty() || self.skill.is_some()) && !self.store.read(cx).start.sending
+        let start = &self.store.read(cx).start;
+        (!self.text(cx).is_empty() || !self.files.is_empty() || self.skill.is_some()) && !start.sending && !start.creating
     }
 
     /// 添加本机文件：格式与大小不合要求的提示原因

@@ -392,7 +392,7 @@ impl Canvas {
                 this.title.open_agent = None;
                 this.close(cx);
             })))
-            .child(icon("nav-canvas", 18, p.secondary))
+            .child(crate::pages::projects::Kind::Canvas.badge(p))
             .child(self.board_title(p, cx))
             .children(scope.map(|name| {
                 div()

@@ -15,6 +15,7 @@ use shotpoet_core::api::{
 };
 
 use super::widgets::{date_medium, project_covers};
+use super::{nav, projects::Kind};
 use crate::chat::time::{ago_of, now_millis};
 use crate::i18n::{t, t_with};
 use crate::store::{AppStore, OpenCanvas, OpenLibrary, SessionExpired, storyboard::failure_text};
@@ -36,8 +37,8 @@ pub struct CanvasProjects {
     store: Entity<AppStore>,
     projects: Vec<CanvasProject>,
     link: Entity<LinkEntry>,
-    loading: bool,
-    failed: bool,
+    loading: Option<Task<()>>,
+    pub(super) failed: bool,
     released: bool,
     writing: bool,
     menu: Option<(String, Entity<MenuView>)>,
@@ -55,7 +56,7 @@ enum Change {
 impl Change {
     async fn apply(&self, client: &Client) -> Result<Option<CanvasProject>, Error> {
         match self {
-            Self::Create => client.create_canvas_project().await.map(Some),
+            Self::Create => client.create_canvas_project(&t("agent.projects.untitled")).await.map(Some),
             Self::Rename { key, name, .. } => client.rename_canvas_project(key, name).await.map(Some),
             Self::Delete(key) => client.delete_canvas_project(key).await.map(|_| None),
             Self::Link { key, agent } => client.link_canvas_project(key, agent.as_deref()).await.map(Some),
@@ -99,7 +100,7 @@ impl CanvasProjects {
             link,
             store,
             projects: Vec::new(),
-            loading: false,
+            loading: None,
             failed: false,
             released: false,
             writing: false,
@@ -115,16 +116,35 @@ impl CanvasProjects {
         self.writing
     }
 
-    pub fn reload(&mut self, cx: &mut Context<Self>) {
-        if self.loading || self.writing {
+    pub fn projects(&self) -> &[CanvasProject] {
+        &self.projects
+    }
+
+    pub fn create(&mut self, cx: &mut Context<Self>) {
+        let start = &self.store.read(cx).start;
+        if self.writing || start.creating || start.sending {
             return;
         }
-        self.loading = true;
+        self.store.update(cx, |store, cx| {
+            store.start.creating = true;
+            cx.notify();
+        });
+        self.write(Change::Create, cx);
+    }
+
+    pub(super) fn project_card(&self, index: usize, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.card(&self.projects[index], width, cx.theme(), window, cx)
+    }
+
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
+        if self.loading.is_some() || self.writing {
+            return;
+        }
         self.failed = false;
         cx.notify();
 
         let client = self.store.read(cx).client.clone();
-        cx.spawn(async move |this, cx| {
+        self.loading = Some(cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move {
                 match client.canvas_projects().await {
                     Err(Error::Network(_) | Error::Status { status: 502..=504, .. }) => {
@@ -136,7 +156,7 @@ impl CanvasProjects {
             })
             .await;
             let _ = this.update(cx, |this, cx| {
-                this.loading = false;
+                this.loading = None;
                 match result {
                     Ok(Ok(projects)) => {
                         this.projects = projects;
@@ -149,11 +169,10 @@ impl CanvasProjects {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
-    fn open(&self, slug: String, cx: &mut Context<Self>) {
+    pub fn open(&self, slug: String, cx: &mut Context<Self>) {
         if self.writing {
             return;
         }
@@ -164,9 +183,11 @@ impl CanvasProjects {
     }
 
     fn write(&mut self, change: Change, cx: &mut Context<Self>) {
-        if self.writing || self.loading {
+        if self.writing {
             return;
         }
+        let interrupted = self.loading.take().is_some();
+        let creating = matches!(change, Change::Create);
         self.menu = None;
         self.writing = true;
         cx.notify();
@@ -179,6 +200,15 @@ impl CanvasProjects {
             .await;
             let _ = this.update(cx, |this, cx| {
                 this.writing = false;
+                if creating {
+                    this.store.update(cx, |store, cx| {
+                        store.start.creating = false;
+                        cx.notify();
+                    });
+                }
+                if interrupted {
+                    this.reload(cx);
+                }
                 cx.notify();
                 let Ok((change, result)) = result else {
                     return toast::error(cx, t("canvas.projects.loadFailed"));
@@ -217,7 +247,7 @@ impl CanvasProjects {
     }
 
     fn rename(&mut self, key: &str, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.writing || self.loading {
+        if self.writing || self.loading.is_some() {
             return;
         }
         let input = cx.new(|cx| InputState::new(window, cx).default_value(name.to_owned()).validate(|text, _| text.chars().count() <= 120));
@@ -245,7 +275,7 @@ impl CanvasProjects {
     }
 
     fn menu(&mut self, key: &str, cx: &mut Context<Self>) {
-        if self.writing || self.loading {
+        if self.writing || self.loading.is_some() {
             return;
         }
         if self.menu.as_ref().is_some_and(|(owner, _)| owner == key) {
@@ -450,7 +480,14 @@ impl CanvasProjects {
                             .v_flex()
                             .flex_1()
                             .min_w_0()
-                            .child(title)
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(Kind::Canvas.badge(p))
+                                    .child(div().flex_1().min_w_0().child(title)),
+                            )
                             .child(div().mt(px(2.)).truncate().t_caption().text_color(p.tertiary).child(info.join(" · "))),
                     )
                     .child(options),
@@ -478,7 +515,7 @@ impl Render for CanvasProjects {
                 .child(t("canvas.projects.loadFailed"))
                 .child(button::outline("canvas-retry", t("common.retry")).on_click(cx.listener(|this, _, _, cx| this.reload(cx))))
                 .into_any_element()
-        } else if self.projects.is_empty() && self.loading {
+        } else if self.projects.is_empty() && self.loading.is_some() {
             grid.children((0..4).map(|_| {
                 div()
                     .w(px(card))
@@ -533,8 +570,8 @@ impl Render for CanvasProjects {
                                 .child(
                                     button::dark("canvas-new", t("canvas.projects.new"))
                                         .icon("plus")
-                                        .busy(self.writing || self.loading)
-                                        .on_click(cx.listener(|this, _, _, cx| this.write(Change::Create, cx))),
+                                        .busy(self.writing)
+                                        .on_click(|_, _, cx| nav::new_project(None, cx)),
                                 ),
                         )
                         .child(content),

@@ -39,8 +39,8 @@ impl Client {
         Ok(self.get::<Option<Vec<LinkedProject>>>("/api/canvas/agent-projects").await?.unwrap_or_default())
     }
 
-    pub async fn create_canvas_project(&self) -> Result<CanvasProject, Error> {
-        self.post(PROJECTS, &json!({ "name": "" })).await
+    pub async fn create_canvas_project(&self, name: &str) -> Result<CanvasProject, Error> {
+        self.post(PROJECTS, &json!({ "name": name })).await
     }
 
     pub async fn rename_canvas_project(&self, key: &str, name: &str) -> Result<CanvasProject, Error> {

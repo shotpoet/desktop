@@ -41,6 +41,8 @@ impl ChatPanel {
                 .cursor_pointer()
                 .hover(|s| s.bg(p.surface_hover))
                 .when(project_open, |s| s.bg(p.surface_hover))
+                .gap(px(6.))
+                .child(crate::pages::projects::Kind::Agent.badge(p))
                 .child(div().truncate().child(snap.project_name.clone()))
                 .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
                     let at = event.position();

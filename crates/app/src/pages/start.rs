@@ -8,8 +8,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use shotpoet_core::agent::Project;
 
+use super::canvas_projects::CanvasProjects;
 use super::composer::StartComposer;
-use super::nav::OpenProject;
+use super::nav;
+use super::projects::{self, Kind};
 use super::widgets::{date_medium, project_covers};
 use crate::i18n::{language, t, t_with};
 use crate::store::AppStore;
@@ -26,10 +28,6 @@ const CARD_MIN: f32 = 280.;
 const GRID_GAP: f32 = 16.;
 const GUTTER: f32 = 32.;
 
-/// 页面登记后才有的打开项目回调，登记前为空
-type Opener = Box<dyn Fn(&str, &mut App)>;
-type SharedOpener = Rc<std::cell::RefCell<Option<Opener>>>;
-
 pub struct StartPage {
     store: Entity<AppStore>,
     composer: Entity<StartComposer>,
@@ -43,22 +41,15 @@ pub struct StartPage {
     cells: CellMap,
     removing: Vec<String>,
     saving: bool,
-    opener: SharedOpener,
+    canvases: Entity<CanvasProjects>,
+    pub(crate) filter: Option<Kind>,
 }
 
 impl StartPage {
-    pub fn new(store: Entity<AppStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let opener: SharedOpener = Rc::default();
-        let shared = opener.clone();
-        let open: OpenProject = Rc::new(move |key, cx| {
-            if let Some(open) = shared.borrow().as_ref() {
-                open(key, cx);
-            }
-        });
-        let composer = cx.new(|cx| StartComposer::new(store.clone(), open, window, cx));
-
+    pub fn new(store: Entity<AppStore>, canvases: Entity<CanvasProjects>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let composer = cx.new(|cx| StartComposer::new(store.clone(), Rc::new(nav::go_project), window, cx));
+        cx.observe(&canvases, |_, _, cx| cx.notify()).detach();
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
-        store.update(cx, |store, cx| store.reload_projects(cx));
 
         Self {
             store,
@@ -69,33 +60,9 @@ impl StartPage {
             cells: CellMap::default(),
             removing: Vec::new(),
             saving: false,
-            opener,
+            canvases,
+            filter: None,
         }
-    }
-
-    pub fn set_opener(&mut self, opener: Opener) {
-        *self.opener.borrow_mut() = Some(opener);
-    }
-
-    fn open(&self, key: &str, cx: &mut App) {
-        if let Some(open) = self.opener.borrow().as_ref() {
-            open(key, cx);
-        }
-    }
-
-    fn create(&mut self, cx: &mut Context<Self>) {
-        let opener = self.opener.clone();
-
-        self.store.update(cx, |store, cx| {
-            store.create_blank_project(
-                move |key, cx| {
-                    if let Some(open) = opener.borrow().as_ref() {
-                        open(key, cx);
-                    }
-                },
-                cx,
-            )
-        });
     }
 
     fn start_rename(&mut self, key: &str, name: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -224,16 +191,7 @@ impl StartPage {
         });
     }
 
-    fn card(
-        &self,
-        p: Palette,
-        project: &Project,
-        width: f32,
-        window_height: f32,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let _ = window_height;
+    fn card(&self, p: Palette, project: &Project, width: f32, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let height = (width * 9. / 16.).round();
         let key = project.key.clone();
         let removing = self.removing.contains(&project.key);
@@ -352,7 +310,7 @@ impl StartPage {
                     .child(project_covers(&self.store.read(cx).images, &project.covers, "nav-agent", width, height, p))
                     .on_click(cx.listener({
                         let key = key.clone();
-                        move |this, _, _, cx| this.open(&key, cx)
+                        move |_, _, _, cx| nav::go_project(&key, cx)
                     })),
             )
             .child(
@@ -367,7 +325,14 @@ impl StartPage {
                             .v_flex()
                             .flex_1()
                             .min_w_0()
-                            .child(title)
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(Kind::Agent.badge(p))
+                                    .child(div().flex_1().min_w_0().child(title)),
+                            )
                             .child(div().mt(px(2.)).truncate().t_caption().text_color(p.tertiary).child(date)),
                     )
                     .child(menu_button),
@@ -375,34 +340,43 @@ impl StartPage {
     }
 
     fn new_card(&self, p: Palette, width: f32, cx: &mut Context<Self>) -> impl IntoElement {
-        let creating = self.store.read(cx).start.creating;
-        let height = (width * 9. / 16.).round();
-
+        let start = &self.store.read(cx).start;
+        let busy = start.creating || start.sending || self.canvases.read(cx).saving();
         div()
             .id("project-new")
-            .group("project-new")
             .v_flex()
             .items_start()
             .gap(px(12.))
             .w(px(width))
             .flex_none()
             .t_body()
-            .cursor_pointer()
+            .child(div().w_full().h(px((width * 9. / 16.).round())).child(projects::choices(p, None, busy)))
             .child(
                 div()
-                    .w(px(width))
-                    .h(px(height))
-                    .flex()
+                    .id("project-new-title")
+                    .h_flex()
+                    .gap(px(5.))
                     .items_center()
-                    .justify_center()
-                    .rounded(px(16.))
-                    .bg(p.surface_hover)
-                    .group_hover("project-new", |tile| tile.bg(p.surface_pressed))
-                    .when(creating, |tile| tile.opacity(0.6))
-                    .child(icon("plus", 20, p.secondary).size(px(24.))),
+                    .cursor_pointer()
+                    .child(icon("plus", 16, p.secondary))
+                    .child(t("agent.projects.new"))
+                    .on_click(|_, _, cx| nav::new_project(None, cx)),
             )
-            .child(t("agent.projects.new"))
-            .on_click(cx.listener(|this, _, _, cx| this.create(cx)))
+    }
+
+    fn project_filter(&self, cx: &Context<Self>) -> Div {
+        let view = cx.weak_entity();
+        let options = vec![
+            (None, t("canvas.list.allKinds").into()),
+            (Some(Kind::Canvas), Kind::Canvas.label().into()),
+            (Some(Kind::Agent), Kind::Agent.label().into()),
+        ];
+        div().w(px(222.)).child(crate::ui::segmented::segmented("project-type", options, &self.filter, cx, move |choice, _, cx| {
+            let _ = view.update(cx, |this, cx| {
+                this.filter = choice;
+                cx.notify();
+            });
+        }))
     }
 
     fn skills(&self, p: Palette, width: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -551,54 +525,52 @@ impl Render for StartPage {
         let area = (f32::from(window.viewport_size().width) - rail - GUTTER * 2.).clamp(280., 1296.);
         let columns = (((area + GRID_GAP) / (CARD_MIN + GRID_GAP)).floor() as usize).max(1);
         let card_width = ((area - GRID_GAP * (columns as f32 - 1.)) / columns as f32).floor();
-        let height = f32::from(window.viewport_size().height);
-
-        let grid: AnyElement = if !loaded || (failed && projects.is_empty()) {
-            if failed {
-                div()
-                    .mt(px(48.))
-                    .v_flex()
-                    .items_center()
-                    .gap(px(16.))
-                    .text_center()
-                    .child(div().t_lead().text_color(p.secondary).child(t("agent.projects.loadFailed")))
-                    .child(
-                        div()
-                            .id("projects-retry")
-                            .h(px(36.))
-                            .px(px(16.))
-                            .flex()
-                            .items_center()
-                            .rounded_full()
-                            .bg(p.surface_hover)
-                            .t_body_strong()
-                            .cursor_pointer()
-                            .hover(|b| b.bg(p.surface_pressed))
-                            .child(t("common.retry"))
-                            .on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |store, cx| store.reload_projects(cx)))),
-                    )
-                    .into_any_element()
-            } else {
+        let space = f32::from(window.viewport_size().height) - card_width * 9. / 16.;
+        let canvases = self.canvases.read(cx);
+        let order = projects::recent(&projects, canvases.projects());
+        let canvas_failed = canvases.failed && self.filter != Some(Kind::Agent);
+        let agent_failed = failed && self.filter != Some(Kind::Canvas);
+        let mut cards = vec![self.new_card(p, card_width, cx).into_any_element()];
+        for (kind, index) in order {
+            if self.filter.is_some_and(|chosen| chosen != kind) {
+                continue;
+            }
+            cards.push(match kind {
+                Kind::Agent => self.card(p, &projects[index], card_width, window, cx).into_any_element(),
+                Kind::Canvas => self.canvases.update(cx, |page, cx| page.project_card(index, card_width, window, cx)),
+            });
+        }
+        if !loaded && self.filter != Some(Kind::Canvas) {
+            cards.extend((0..2).map(|_| {
+                div().w(px(card_width)).h(px((card_width * 9. / 16.).round())).rounded(px(16.)).bg(p.surface_hover).into_any_element()
+            }));
+        }
+        let grid = div().h_flex().items_start().flex_wrap().gap_x(px(GRID_GAP)).gap_y(px(32.)).children(cards);
+        let failures = [(agent_failed, Kind::Agent), (canvas_failed, Kind::Canvas)]
+            .into_iter()
+            .filter(|(failed, _)| *failed)
+            .map(|(_, kind)| {
+                let (id, label) = match kind {
+                    Kind::Agent => ("projects-retry", "agent.projects.loadFailed"),
+                    Kind::Canvas => ("canvas-retry", "canvas.projects.loadFailed"),
+                };
                 div()
                     .h_flex()
-                    .flex_wrap()
-                    .gap_x(px(GRID_GAP))
-                    .gap_y(px(32.))
-                    .children((0..4).map(|_| {
-                        div()
-                            .v_flex()
-                            .w(px(card_width))
-                            .child(div().w(px(card_width)).h(px((card_width * 9. / 16.).round())).rounded(px(16.)).bg(p.surface_hover))
-                            .child(div().mt(px(12.)).h(px(20.)).w(px(card_width * 0.4)).rounded_full().bg(p.surface_hover))
-                    }))
-                    .into_any_element()
-            }
-        } else {
-            let mut cards: Vec<AnyElement> = vec![self.new_card(p, card_width, cx).into_any_element()];
-            cards.extend(projects.iter().map(|project| self.card(p, project, card_width, height, window, cx).into_any_element()));
-
-            div().h_flex().items_start().flex_wrap().gap_x(px(GRID_GAP)).gap_y(px(32.)).children(cards).into_any_element()
-        };
+                    .items_center()
+                    .mt(px(12.))
+                    .gap(px(10.))
+                    .text_color(p.secondary)
+                    .t_body()
+                    .child(kind.badge(p))
+                    .child(t(label))
+                    .child(crate::ui::button::outline(id, t("common.retry")).small().on_click(cx.listener(
+                        move |this, _, _, cx| match kind {
+                            Kind::Agent => this.store.update(cx, |store, cx| store.reload_projects(cx)),
+                            Kind::Canvas => this.canvases.update(cx, |page, cx| page.reload(cx)),
+                        },
+                    )))
+            })
+            .collect::<Vec<_>>();
 
         div()
             .id("start-page")
@@ -624,7 +596,7 @@ impl Render for StartPage {
                     div()
                         .v_flex()
                         .px(px(GUTTER))
-                        .pt(px(120.))
+                        .pt(px((space - 500.).clamp(16., 120.)))
                         .pb(px(48.))
                         .child(
                             div()
@@ -640,10 +612,18 @@ impl Render for StartPage {
                         .child(
                             div()
                                 .mx_auto()
-                                .mt(px(60.))
+                                .mt(px((space - 452.).clamp(24., 60.)))
                                 .w_full()
                                 .max_w(px(1296.))
-                                .child(div().t_heading().child(t("agent.start.myProjects")))
+                                .child(
+                                    div()
+                                        .h_flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(div().t_heading().child(t("agent.start.myProjects")))
+                                        .child(self.project_filter(cx)),
+                                )
+                                .children(failures)
                                 .child(div().mt(px(16.)).child(grid)),
                         ),
                 ),

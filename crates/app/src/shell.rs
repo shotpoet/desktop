@@ -6,8 +6,11 @@ use gpui_kit::*;
 
 use crate::canvas::{Canvas, CloseCanvas};
 use crate::i18n::t;
-use crate::pages::StartPage;
 use crate::pages::canvas_projects::CanvasProjects;
+use crate::pages::{
+    StartPage, nav,
+    projects::{self, Kind},
+};
 use crate::store::{AppStore, OpenCanvas};
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
@@ -27,7 +30,7 @@ enum Page {
     /// 项目列表与「新建项目」起始页
     Projects,
     Workspace,
-    Canvases(Entity<CanvasProjects>),
+    Canvases,
 }
 
 pub struct Shell {
@@ -36,20 +39,31 @@ pub struct Shell {
     start: Entity<StartPage>,
     footer: Entity<crate::account::Footer>,
     page: Page,
+    canvases: Entity<CanvasProjects>,
+    choosing: Option<Kind>,
+    chooser_focus: FocusHandle,
     canvas: Option<Entity<Canvas>>,
 }
 
 impl Shell {
     pub fn new(store: Entity<AppStore>, sign_out: impl Fn(&mut App) + 'static, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let workspace = cx.new(|cx| WorkspaceView::new(store.clone(), window, cx));
-        let start = cx.new(|cx| StartPage::new(store.clone(), window, cx));
+        let canvases = cx.new(|cx| CanvasProjects::new(store.clone(), cx));
+        cx.observe(&canvases, |_, _, cx| cx.notify()).detach();
+        let start = cx.new(|cx| StartPage::new(store.clone(), canvases.clone(), window, cx));
         let shell = cx.entity().downgrade();
 
-        cx.set_global(crate::pages::nav::Nav {
+        cx.set_global(nav::Nav {
+            create: std::rc::Rc::new({
+                let shell = shell.clone();
+                move |kind, cx| {
+                    let _ = shell.update(cx, |this, cx| this.create(kind, cx));
+                }
+            }),
             projects: std::rc::Rc::new({
                 let shell = shell.clone();
                 move |cx| {
-                    let _ = shell.update(cx, |this, cx| this.new_project(cx));
+                    let _ = shell.update(cx, |this, cx| this.all_projects(cx));
                 }
             }),
             project: std::rc::Rc::new({
@@ -68,31 +82,109 @@ impl Shell {
         let collapsed = Layout::get(cx).sidebar_collapsed;
         crate::ui::toast::set_inset(cx, if collapsed { 0. } else { SIDEBAR_WIDTH });
         store.update(cx, |store, cx| store.load_start(cx));
-        start.update(cx, |start, _| {
-            start.set_opener(Box::new(move |key, cx| {
-                let _ = shell.update(cx, |this, cx| this.open_project(key, cx));
-            }))
-        });
-
         let sign_out: std::rc::Rc<dyn Fn(&mut App)> = std::rc::Rc::new(sign_out);
         let footer = cx.new(|cx| crate::account::Footer::new(store.clone(), sign_out, cx));
 
-        Self { store, workspace, start, footer, page: Page::Projects, canvas: None }
+        Self {
+            store,
+            workspace,
+            start,
+            footer,
+            page: Page::Projects,
+            canvas: None,
+            canvases,
+            choosing: None,
+            chooser_focus: cx.focus_handle(),
+        }
     }
 
     pub fn canvas_busy(&self, cx: &App) -> bool {
-        self.canvas.is_some() || matches!(&self.page, Page::Canvases(page) if page.read(cx).saving())
+        self.canvas.is_some() || self.canvases.read(cx).saving()
+    }
+
+    fn create(&mut self, kind: Option<Kind>, cx: &mut Context<Self>) {
+        let start = &self.store.read(cx).start;
+        if self.canvas_busy(cx) || start.creating || start.sending {
+            return;
+        }
+        self.choosing = None;
+        if let Some(kind) = kind
+            && self.start.read(cx).filter.is_some_and(|selected| selected != kind)
+        {
+            self.start.update(cx, |start, cx| {
+                start.filter = None;
+                cx.notify();
+            });
+        }
+        match kind {
+            None => self.choosing = Some(Kind::Canvas),
+            Some(Kind::Canvas) => self.canvases.update(cx, CanvasProjects::create),
+            Some(Kind::Agent) => self.store.update(cx, |store, cx| store.create_blank_project(nav::go_project, cx)),
+        }
+        cx.notify();
+    }
+
+    fn chooser(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let selected = self.choosing?;
+        if !self.chooser_focus.is_focused(window) {
+            self.chooser_focus.focus(window, cx);
+        }
+        let p = cx.theme();
+        let panel = div()
+            .id("project-chooser")
+            .track_focus(&self.chooser_focus)
+            .w(px(416.))
+            .v_flex()
+            .p(px(24.))
+            .gap(px(20.))
+            .rounded(px(20.))
+            .bg(p.surface)
+            .shadow(p.dialog())
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                match event.keystroke.key.as_str() {
+                    "escape" => this.choosing = None,
+                    "left" | "right" | "tab" => this.choosing = Some(if selected == Kind::Canvas { Kind::Agent } else { Kind::Canvas }),
+                    "space" | "enter" => this.create(Some(selected), cx),
+                    _ => return,
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }))
+            .child(
+                div().h_flex().items_center().justify_between().child(div().t_title().child(t("agent.projects.new"))).child(
+                    div()
+                        .id("cancel-creation")
+                        .cursor_pointer()
+                        .rounded_full()
+                        .p(px(5.))
+                        .hover(|el| el.bg(p.surface_hover))
+                        .child(icon("close", 16, p.secondary))
+                        .tooltip(crate::ui::tooltip::text(t("common.close")))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.choosing = None;
+                            cx.notify();
+                        })),
+                ),
+            )
+            .child(div().h(px(122.)).child(projects::choices(p, Some(selected), false)));
+        let shell = cx.weak_entity();
+        Some(crate::ui::dialog::modal(window, p, panel, move |_, cx| {
+            let _ = shell.update(cx, |this, cx| {
+                this.choosing = None;
+                cx.notify();
+            });
+        }))
     }
 
     fn canvas_projects(&mut self, cx: &mut Context<Self>) {
-        if let Page::Canvases(page) = &self.page {
-            page.update(cx, |page, cx| page.reload(cx));
+        self.choosing = None;
+        self.canvases.update(cx, CanvasProjects::reload);
+        if matches!(self.page, Page::Canvases) {
             return;
         }
-
         self.footer.update(cx, |footer, cx| footer.set_in_project(false, cx));
         self.store.update(cx, |store, cx| store.clear_project(cx));
-        self.page = Page::Canvases(cx.new(|cx| CanvasProjects::new(self.store.clone(), cx)));
+        self.page = Page::Canvases;
         cx.notify();
     }
 
@@ -109,13 +201,13 @@ impl Shell {
             crate::ui::toast::set_inset(cx, if collapsed { 0. } else { SIDEBAR_WIDTH });
             if let Some(key) = &event.0 {
                 this.open_project(key, cx);
-            } else if let Page::Canvases(page) = &this.page {
-                page.update(cx, |page, cx| page.reload(cx));
             }
+            this.canvases.update(cx, CanvasProjects::reload);
             cx.notify();
         })
         .detach();
 
+        self.choosing = None;
         self.canvas = Some(canvas);
         self.footer.update(cx, |footer, cx| footer.set_dialog_only(true, cx));
         crate::ui::toast::set_inset(cx, 0.);
@@ -123,6 +215,7 @@ impl Shell {
     }
 
     pub fn open_project(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.choosing = None;
         self.page = Page::Workspace;
         self.footer.update(cx, |footer, cx| footer.set_in_project(true, cx));
         self.workspace.update(cx, |workspace, cx| workspace.set_stage(crate::stages::Stage::Script, cx));
@@ -130,9 +223,14 @@ impl Shell {
         cx.notify();
     }
 
-    /// 进入「新建项目」起始页，并重新读取项目列表
-    fn new_project(&mut self, cx: &mut Context<Self>) {
+    fn all_projects(&mut self, cx: &mut Context<Self>) {
+        self.choosing = None;
         self.page = Page::Projects;
+        self.start.update(cx, |start, cx| {
+            start.filter = None;
+            cx.notify();
+        });
+        self.canvases.update(cx, CanvasProjects::reload);
         self.footer.update(cx, |footer, cx| footer.set_in_project(false, cx));
         self.store.update(cx, |store, cx| {
             store.clear_project(cx);
@@ -173,13 +271,36 @@ impl Shell {
             }
         };
         let current = if matches!(self.page, Page::Workspace) { store.project.clone() } else { None };
-        let new_active = matches!(self.page, Page::Projects);
-        let canvas_active = matches!(self.page, Page::Canvases(_));
+        let all_active = matches!(self.page, Page::Projects);
+        let canvas_active = matches!(self.page, Page::Canvases);
 
-        let projects = store
-            .projects
-            .iter()
-            .map(|project| {
+        let canvases = self.canvases.read(cx).projects();
+        let projects = projects::recent(&store.projects, canvases)
+            .into_iter()
+            .map(|(kind, index)| {
+                if kind == Kind::Canvas {
+                    let project = &canvases[index];
+                    let slug = project.slug.clone();
+                    return div().child(
+                        div()
+                            .id(SharedString::from(format!("sidebar-canvas-{}", project.key)))
+                            .h(px(32.))
+                            .h_flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .px(px(8.))
+                            .rounded(px(8.))
+                            .t_body()
+                            .cursor_pointer()
+                            .text_color(p.secondary)
+                            .hover(|row| row.bg(p.alpha1).text_color(p.primary))
+                            .child(icon(kind.glyph(), 16, p.accent))
+                            .child(div().flex_1().min_w_0().truncate().child(project.name.clone()))
+                            .child(kind.badge(p))
+                            .on_click(cx.listener(move |this, _, _, cx| this.canvases.update(cx, |page, cx| page.open(slug.clone(), cx)))),
+                    );
+                }
+                let project = &store.projects[index];
                 let key = project.key.clone();
                 let active = current.as_deref() == Some(project.key.as_str());
                 let group = SharedString::from(format!("project-group-{}", project.key));
@@ -243,12 +364,12 @@ impl Shell {
                                     .rounded(px(8.))
                                     .t_body()
                                     .cursor_pointer()
-                                    .group_hover(group.clone(), |row| row.pr(px(36.)))
                                     .text_color(if active { p.primary } else { p.secondary })
                                     .when(active, |row| row.font_weight(FontWeight::MEDIUM))
                                     .when(!active, |row| row.group_hover(group.clone(), |row| row.bg(p.alpha1).text_color(p.primary)))
-                                    .child(icon("agent-storyboard", 16, if active { p.primary } else { p.secondary }))
+                                    .child(icon(kind.glyph(), 16, if active { p.primary } else { p.secondary }))
                                     .child(div().flex_1().min_w_0().truncate().child(project.name.clone()))
+                                    .child(div().flex_none().group_hover(group.clone(), |badge| badge.opacity(0.)).child(kind.badge(p)))
                                     .on_click(cx.listener({
                                         let key = key.clone();
                                         move |this, _, _, cx| this.open_project(&key, cx)
@@ -308,7 +429,6 @@ impl Shell {
                     .gap(px(2.))
                     .px(px(8.))
                     .pb(px(8.))
-                    .overflow_y_scroll()
                     .child(
                         div()
                             .id("new-project")
@@ -320,12 +440,30 @@ impl Shell {
                             .rounded(px(8.))
                             .t_body()
                             .cursor_pointer()
-                            .text_color(if new_active { p.primary } else { p.secondary })
-                            .when(new_active, |item| item.bg(p.alpha1))
+                            .text_color(p.primary)
+                            .hover(|item| item.bg(p.alpha1))
+                            .child(icon("plus", 16, p.primary))
+                            .child(div().flex_1().truncate().child(t("agent.projects.new")))
+                            .child(icon("chevron-right", 14, p.secondary))
+                            .on_click(cx.listener(|this, _, _, cx| this.create(None, cx))),
+                    )
+                    .child(
+                        div()
+                            .id("all-projects")
+                            .h(px(32.))
+                            .h_flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .px(px(8.))
+                            .rounded(px(8.))
+                            .t_body()
+                            .cursor_pointer()
+                            .text_color(if all_active { p.primary } else { p.secondary })
+                            .when(all_active, |item| item.bg(p.alpha1))
                             .hover(|item| item.bg(p.alpha1).text_color(p.primary))
-                            .child(icon("edit", 16, if new_active { p.primary } else { p.secondary }))
-                            .child(div().truncate().child(t("agent.projects.new")))
-                            .on_click(cx.listener(|this, _, _, cx| this.new_project(cx))),
+                            .child(icon("view-masonry", 16, if all_active { p.primary } else { p.secondary }))
+                            .child(div().truncate().child(t("agent.workspace.allProjects")))
+                            .on_click(cx.listener(|this, _, _, cx| this.all_projects(cx))),
                     )
                     .child(
                         div()
@@ -350,7 +488,14 @@ impl Shell {
                             .on_click(cx.listener(|this, _, _, cx| this.canvas_projects(cx))),
                     )
                     .child(div().mt(px(16.)).mb(px(4.)).px(px(8.)).t_caption().text_color(p.tertiary).child(t("desktop.sidebar.projects")))
-                    .children(projects),
+                    .child(
+                        div()
+                            .id("sidebar-project-list")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(div().v_flex().gap(px(2.)).children(projects)),
+                    ),
             )
             // 新版本提示的挂载位置：账户区域在这里插入更新提示
             .child(self.footer.clone());
@@ -371,7 +516,7 @@ impl Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.theme();
         let layout = Layout::get(cx);
 
@@ -389,9 +534,10 @@ impl Render for Shell {
                 shell.child(self.sidebar(p, &layout, cx)).child(div().relative().flex_1().min_w_0().h_full().child(match &self.page {
                     Page::Projects => self.start.clone().into_any_element(),
                     Page::Workspace => self.workspace.clone().into_any_element(),
-                    Page::Canvases(page) => page.clone().into_any_element(),
+                    Page::Canvases => self.canvases.clone().into_any_element(),
                 }))
             })
+            .children(self.chooser(window, cx))
             .child(crate::ui::overlays(cx))
     }
 }

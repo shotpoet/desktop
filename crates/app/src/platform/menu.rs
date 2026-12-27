@@ -111,7 +111,7 @@ pub fn init(cx: &mut App, raise: impl Fn() + 'static) {
     .on_action(|_: &NewProject, cx| {
         if let Some(footer) = sidebar(cx) {
             footer.update(cx, Footer::dismiss_dialog);
-            nav::go_projects(cx);
+            nav::new_project(None, cx);
             cx.defer(|cx| cx.dispatch_action(&ShowWindow));
         }
     })

@@ -5,6 +5,7 @@ pub mod composer;
 pub mod dialogs;
 pub mod models;
 pub mod nav;
+pub mod projects;
 pub mod start;
 pub mod styles;
 pub mod widgets;
