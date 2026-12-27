@@ -37,6 +37,8 @@ impl Canvas {
             .filter(|node| framed.map_or_else(|| self.selected.iter().any(|k| k == key(node)), |id| node["frame"] == id))
             .collect();
         members.sort_by_key(|n| (n["order"].as_i64(), n["createdAt"].as_i64(), key(n)));
+        // 完整画框按原选区判定，模板中的引用仅保留实际保存的节点
+        let selected: HashSet<_> = members.iter().copied().map(key).collect();
         for n in members {
             let r = self.boxes.get(key(n)).copied().unwrap_or_else(|| Rect::from_node(n));
             let mut item = json!({"id":key(n),"x":r.x,"y":r.y,"inputs":array(&n["inputs"])});
@@ -80,7 +82,7 @@ impl Canvas {
         let mut frames = vec![];
         for frame in &self.frames {
             let members: HashSet<_> = self.nodes.iter().filter(|n| n["frame"] == frame["key"]).map(key).collect();
-            if framed != Some(key(frame)) && (members.len() < 2 || !members.iter().all(|&s| ids.contains_key(s))) {
+            if framed != Some(key(frame)) && (members.len() < 2 || !members.is_subset(&selected)) {
                 continue;
             }
             let Some(mut r) = self.frame_boxes.get(key(frame)).copied() else { continue };

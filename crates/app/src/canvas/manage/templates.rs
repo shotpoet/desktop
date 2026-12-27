@@ -113,6 +113,10 @@ impl Canvas {
         if !self.owner() {
             return list;
         }
+        if let Some(team) = &self.store.read(cx).account.workspace {
+            list =
+                list.child(div().t_caption().text_color(p.tertiary).child(t_with("canvasLink.teamShared", &[("team", team.name.clone())])));
+        }
         list = list.child(
             button::outline("import-template", t("canvas.templates.import"))
                 .small()

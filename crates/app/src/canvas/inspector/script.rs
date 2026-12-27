@@ -6,6 +6,7 @@ use crate::canvas::{
     surface::tool,
 };
 use crate::workspace::chrome;
+use gpui_kit::component::input::{MoveDown, MoveUp};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -22,13 +23,18 @@ struct Cell {
     field: &'static str,
 }
 
+enum CellInput {
+    Text(Entity<TextareaState>),
+    Seconds(Entity<InputState>),
+}
+
 pub(super) struct Sheet {
     node: String,
     editor: EntityId,
     session: Arc<()>,
     closing: bool,
     tab: &'static str,
-    input: Option<(Cell, Entity<TextareaState>)>,
+    input: Option<(Cell, CellInput)>,
     before: Vec<Value>,
     after: Vec<Value>,
     writing: Option<(Cell, Instant)>,
@@ -307,15 +313,15 @@ impl Canvas {
             state.set_value(value, window, cx);
             state.focus(window, cx);
         });
-        sheet.input = Some((cell, input.clone()));
+        sheet.input = Some((cell, CellInput::Text(input.clone())));
         sheet.closing = false;
         sheet.writing = None;
         cx.subscribe(&input, |this, field, event: &InputEvent, cx| {
-            let Some(cell) =
-                this.inspector.sheet.as_ref().and_then(|s| s.input.as_ref()).filter(|(_, i)| *i == field).map(|(cell, _)| *cell)
-            else {
+            let Some((cell, CellInput::Text(bound))) = this.inspector.sheet.as_ref().and_then(|s| s.input.as_ref()) else { return };
+            if *bound != field {
                 return;
-            };
+            }
+            let cell = *cell;
             if matches!(event, InputEvent::Change) {
                 let value = field.read(cx).value().to_string();
                 this.edit_script(Some(cell), cx, |doc| {
@@ -330,6 +336,69 @@ impl Canvas {
         })
         .detach();
         cx.notify();
+    }
+
+    fn start_seconds(&mut self, shot: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sheet) = self.inspector.sheet.as_mut().filter(|s| !s.closing && !self.read_only && s.tab == SHOTS) else { return };
+        let Some(edit) = self.inspector.active.as_ref().filter(|e| sheet.matches(e)) else { return };
+        let doc = &edit.value["script"];
+        let Some(row) = array(&doc[SHOTS]).iter().position(|record| id(record) == shot) else { return };
+        let cell = Cell { group: SHOTS, row, field: "seconds" };
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(cell.read(doc))
+                .validate(|s, _| s.len() <= 16 && s.chars().all(|ch| ch.is_ascii_digit() || matches!(ch, '.' | '-' | '+')))
+        });
+        sheet.input = Some((cell, CellInput::Seconds(input.clone())));
+        sheet.writing = None;
+        cx.subscribe_in(&input, window, |this, source, event: &InputEvent, window, cx| {
+            let Some(sheet) = &mut this.inspector.sheet else { return };
+            let Some((cell, CellInput::Seconds(bound))) = &sheet.input else { return };
+            if bound != source || source.read(cx).is_composing() {
+                return;
+            }
+            match event {
+                InputEvent::Change => {
+                    let cell = *cell;
+                    if let Ok(value) = source.read(cx).value().parse::<f64>() {
+                        let seconds = value.round().clamp(2., 15.) as i64;
+                        this.edit_script(Some(cell), cx, |doc| doc[SHOTS][cell.row]["seconds"] = json!(seconds));
+                    }
+                }
+                InputEvent::PressEnter { .. } | InputEvent::Blur => {
+                    sheet.input = None;
+                    if matches!(event, InputEvent::PressEnter { .. }) {
+                        this.focus.focus(window, cx);
+                    }
+                    cx.notify();
+                }
+                _ => {}
+            }
+        })
+        .detach();
+        input.update(cx, |state, cx| {
+            state.focus(window, cx);
+            state.select_all(window, cx);
+        });
+        cx.notify();
+    }
+
+    fn step_seconds(&mut self, delta: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.inspector.sheet else { return };
+        let Some((cell, CellInput::Seconds(input))) = &sheet.input else { return };
+        if sheet.composing(cx) || self.read_only || !input.read(cx).focus_handle(cx).is_focused(window) {
+            return;
+        }
+        let Some(edit) = self.inspector.active.as_ref().filter(|e| sheet.matches(e)) else { return };
+        let cell = *cell;
+        let value = edit.value["script"][SHOTS][cell.row]["seconds"].as_i64().unwrap_or(5);
+        let seconds = (value + delta).clamp(2, 15);
+        input.update(cx, |state, cx| {
+            state.set_value(seconds.to_string(), window, cx);
+            state.select_all(window, cx);
+        });
+        self.edit_script(Some(cell), cx, |doc| doc[SHOTS][cell.row]["seconds"] = json!(seconds));
+        cx.stop_propagation();
     }
 
     fn add_script_row(&mut self, group: &'static str, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -364,7 +433,10 @@ impl Sheet {
     }
 
     pub(super) fn composing(&self, cx: &App) -> bool {
-        self.input.as_ref().is_some_and(|(_, field)| field.read(cx).is_composing())
+        self.input.as_ref().is_some_and(|(_, field)| match field {
+            CellInput::Text(input) => input.read(cx).is_composing(),
+            CellInput::Seconds(input) => input.read(cx).is_composing(),
+        })
     }
 
     pub(super) fn reconcile(&mut self, previous: &Value, doc: &Value) {
@@ -393,6 +465,9 @@ impl Sheet {
 
 impl Cell {
     fn read(self, doc: &Value) -> String {
+        if self.field == "seconds" {
+            return doc[self.group][self.row][self.field].as_i64().unwrap_or(5).to_string();
+        }
         let value = string(if self.group.is_empty() { &doc[self.field] } else { &doc[self.group][self.row][self.field] });
         if self.field == "image" { mentions(doc, value, false) } else { value.to_owned() }
     }
@@ -401,7 +476,7 @@ impl Cell {
         let p = cx.theme();
         let h = if self.group.is_empty() { 48. } else { 86. };
         let block = div().w(px(w)).h(px(h)).flex_none().p(px(3.));
-        if let Some((_, input)) = sheet.input.as_ref().filter(|(cell, _)| *cell == self) {
+        if let Some((_, CellInput::Text(input))) = sheet.input.as_ref().filter(|(cell, _)| *cell == self) {
             return block.child(Textarea::new(input).h(px(h - 6.)));
         }
         let value = self.read(doc);
@@ -474,6 +549,44 @@ fn row_tools(group: &'static str, i: usize, n: usize, cx: &Context<Canvas>) -> D
     row
 }
 
+fn seconds_field(sheet: &Sheet, record: &Value, i: usize, w: f32, cx: &Context<Canvas>) -> Div {
+    let p = cx.theme();
+    let seconds = record["seconds"].as_i64().unwrap_or(5);
+    let adjust = |op: &'static str, icon: &str, delta: i64| {
+        let shot = id(record).to_owned();
+        tool((op, i), icon, "common.duration", false, p).on_click(cx.listener(move |this, _, window, cx| {
+            this.focus.focus(window, cx);
+            this.edit_script(None, cx, |doc| {
+                if let Some(row) = doc[SHOTS].get_mut(i).filter(|row| id(row) == shot) {
+                    let value = row["seconds"].as_i64().unwrap_or(5);
+                    row["seconds"] = json!((value + delta).clamp(2, 15));
+                }
+            });
+        }))
+    };
+    let value = if let Some((_, CellInput::Seconds(input))) = sheet.input.as_ref().filter(|(cell, _)| cell.row == i) {
+        field::inline(input, w - 68., cx)
+            .capture_action(cx.listener(|this, _: &MoveUp, window, cx| this.step_seconds(1, window, cx)))
+            .capture_action(cx.listener(|this, _: &MoveDown, window, cx| this.step_seconds(-1, window, cx)))
+            .into_any_element()
+    } else {
+        let shot = id(record).to_owned();
+        div()
+            .id(("script-seconds", i))
+            .flex_1()
+            .text_center()
+            .t_small()
+            .py(px(6.))
+            .rounded(px(7.))
+            .cursor_text()
+            .hover(|d| d.bg(p.surface_hover))
+            .child(format!("{seconds} s"))
+            .on_click(cx.listener(move |this, _, window, cx| this.start_seconds(&shot, window, cx)))
+            .into_any_element()
+    };
+    div().w(px(w)).flex_none().h_flex().items_center().child(adjust("shorter", "minus", -1)).child(value).child(adjust("longer", "plus", 1))
+}
+
 fn table(sheet: &Sheet, doc: &Value, cx: &Context<Canvas>) -> impl IntoElement {
     let p = cx.theme();
     let group = sheet.tab;
@@ -522,22 +635,7 @@ fn table(sheet: &Sheet, doc: &Value, cx: &Context<Canvas>) -> impl IntoElement {
                     };
                     div().w(px(w)).flex_none().p(px(8.)).t_caption().text_color(p.secondary).child(title)
                 }
-                "seconds" => {
-                    let seconds = record["seconds"].as_i64().unwrap_or(5);
-                    let adjust = |op: &'static str, icon: &str, delta: i64| {
-                        tool((op, i), icon, "common.duration", false, p).on_click(cx.listener(move |this, _, _, cx| {
-                            this.edit_script(None, cx, |d| d[SHOTS][i]["seconds"] = json!((seconds + delta).clamp(2, 15)))
-                        }))
-                    };
-                    div()
-                        .w(px(w))
-                        .flex_none()
-                        .h_flex()
-                        .items_center()
-                        .child(adjust("shorter", "minus", -1))
-                        .child(div().flex_1().text_center().t_small().child(format!("{seconds} s")))
-                        .child(adjust("longer", "plus", 1))
-                }
+                "seconds" => seconds_field(sheet, record, i, w, cx),
                 _ => Cell { group, row: i, field }.render(doc, sheet, w, cx),
             };
             row = row.child(cell);

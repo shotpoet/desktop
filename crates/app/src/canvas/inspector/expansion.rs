@@ -106,7 +106,14 @@ impl Canvas {
     pub(super) fn expansion_option(&mut self, id: &str, value: Value, cx: &mut Context<Self>) {
         let Some((kind, field)) = id.split_once('.') else { return };
         let Some(edit) = self.inspector.active.as_ref().filter(|e| e.kind == "script") else { return };
-        if !self.owner() || !matches!(kind, "image" | "video") || !matches!(field, "model" | "resolution" | "ratio" | "quality" | "sound") {
+        if !self.owner()
+            || !matches!(
+                (kind, field),
+                ("image" | "video", "model" | "resolution" | "ratio" | "quality" | "outputs")
+                    | ("image", "transparent")
+                    | ("video", "sound")
+            )
+        {
             return;
         }
         let mut spec = self.expansion_plan(edit, cx).body[kind].clone();

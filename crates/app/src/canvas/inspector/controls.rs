@@ -341,12 +341,9 @@ impl Canvas {
             if caps.sound == "optional" {
                 box_ = box_.child(pick("sound", t("common.sound"), &json!(draft["sound"] == true), toggle()));
             }
-        } else if !expansion && caps.transparent {
+        } else if caps.transparent {
             let choices = vec![(t("composer.background.opaque"), json!(false)), (t("composer.background.transparent"), json!(true))];
             box_ = box_.child(pick("transparent", t("composer.background.title"), &json!(draft["transparent"] == true), choices));
-        }
-        if expansion {
-            return box_;
         }
         let counts = (1..=4).map(|n| (n.to_string(), json!(n))).collect();
         box_.child(pick("outputs", t("common.output"), &json!(draft["outputs"].as_u64().unwrap_or(1).max(1)), counts))
