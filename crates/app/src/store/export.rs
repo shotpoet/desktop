@@ -3,11 +3,12 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, LazyLock, Mutex, Weak},
     time::Duration,
 };
 
 use futures::future::{Either, select};
+use sha2::{Digest, Sha256};
 use shotpoet_core::{
     agent::{ExportRecord, ExportUpload, LocalExportRecord, Workspace as Board},
     api::Error as ApiError,
@@ -76,8 +77,19 @@ pub enum ZipEvent {
 
 impl EventEmitter<ZipEvent> for AppStore {}
 
+/// 剪辑存储释放时终止仍在下载的素材
+#[derive(Default)]
+struct MediaAccess(CancellationToken);
+
+impl Drop for MediaAccess {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
+}
+
 #[derive(Default)]
 pub struct ExportHub {
+    media: MediaAccess,
     /// 打包进度：已完成与总数
     pub zip: Option<(usize, usize)>,
     pub preview: PreviewState,
@@ -87,6 +99,13 @@ pub struct ExportHub {
 }
 
 impl ExportHub {
+    pub(crate) fn revoke_media(&self) {
+        self.media.0.cancel();
+        if let Some(job) = &self.job {
+            job.cancel.cancel();
+        }
+    }
+
     pub fn new() -> Self {
         Self { volume: 1.0, ..Self::default() }
     }
@@ -217,7 +236,7 @@ pub fn output_of<'a>(
 }
 
 /// 片段素材的云端文件：`id` 是产物标识（本机产物按它登记），`file` 是站内路径
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Material {
     pub id: String,
     pub file: String,
@@ -255,15 +274,15 @@ pub fn material_of_output(output: &shotpoet_core::agent::Output) -> Option<Mater
     let file = if output.location.as_deref() == Some("local") {
         Some(String::new())
     } else if output.kind == "image" {
-        output.file.clone().or_else(|| output.image.clone())
+        output.file.clone().filter(|s| !s.is_empty()).or_else(|| output.image.clone()).filter(|s| !s.is_empty())
     } else {
-        output.video.clone().or_else(|| output.file.clone())
+        output.video.clone().filter(|s| !s.is_empty()).or_else(|| output.file.clone()).filter(|s| !s.is_empty())
     }?;
 
     Some(Material { id: output.id.clone(), file })
 }
 
-/// 应用缓存目录里的云端素材
+/// 云端成片的临时导出目录
 fn cache_dir() -> PathBuf {
     directories::ProjectDirs::from("ai", "shotpoet", "ShotPoet")
         .map_or_else(|| std::env::temp_dir().join("shotpoet"), |dirs| dirs.cache_dir().to_path_buf())
@@ -272,9 +291,16 @@ fn cache_dir() -> PathBuf {
 /// 解析素材文件所需的一切：云端客户端、本机工作目录与工作台快照，可在任意线程使用
 #[derive(Clone)]
 pub struct Materials {
-    client: Arc<Client>,
-    workspace: Option<Arc<Workspace>>,
+    files: MediaFiles,
     board: Arc<Board>,
+}
+
+#[derive(Clone)]
+pub(crate) struct MediaFiles {
+    client: Arc<Client>,
+    cache: PathBuf,
+    access: CancellationToken,
+    workspace: Option<Arc<Workspace>>,
 }
 
 impl Materials {
@@ -290,93 +316,165 @@ impl Materials {
         let mut unique: Vec<&Material> = Vec::new();
 
         for (_, material) in &items {
-            if !unique.iter().any(|known| known.id == material.id) {
+            if !unique.contains(&material) {
                 unique.push(material);
             }
         }
 
-        let mut files: HashMap<String, PathBuf> = HashMap::new();
+        let mut files = HashMap::new();
         let total = unique.len();
 
         progress(0, total);
 
         for (done, material) in unique.into_iter().enumerate() {
             if let Some(path) = self.file_of(material).await {
-                files.insert(material.id.clone(), path);
+                files.insert(material.clone(), path);
             }
 
             progress(done + 1, total);
         }
 
-        items.into_iter().filter_map(|(item, material)| Some((item.key.clone(), files.get(&material.id)?.clone()))).collect()
+        if !self.files.active() {
+            return HashMap::new();
+        }
+        items.into_iter().filter_map(|(item, material)| Some((item.key.clone(), files.get(&material)?.clone()))).collect()
     }
 
-    /// 一个素材的本机文件
     pub async fn file_of(&self, material: &Material) -> Option<PathBuf> {
-        if let Some(workspace) = &self.workspace
-            && let Ok(Some(path)) = workspace.locate(&material.id, None).await
-        {
-            return Some(path);
-        }
-        if material.file.is_empty() {
-            return None;
-        }
+        self.files.file_of(material).await
+    }
+}
 
-        let extension = Path::new(material.file.split('?').next().unwrap_or_default())
+impl MediaFiles {
+    pub(crate) fn active(&self) -> bool {
+        !self.access.is_cancelled() && self.client.has_session() && !self.client.workspace_gone() && !self.client.is_canvas_guest()
+    }
+
+    pub(crate) async fn revoked(&self) {
+        let mut gone = self.client.watch_workspace(None);
+        if self.active() {
+            tokio::select! {
+                _ = self.access.cancelled() => {},
+                _ = gone.changed() => {},
+            }
+        }
+    }
+
+    /// 素材栏的未入轨视频只探测元数据，时间线和导出共用原件
+    pub(crate) async fn preview_source(&self, material: &Material, card: bool) -> Option<shotpoet_player::Source> {
+        if card && !material.file.is_empty() && self.active() {
+            let (path, target) = self.remote(material)?;
+            if !cached(&target) {
+                let (url, headers) = self.client.file_source(&path);
+                return (!url.is_empty()).then(|| shotpoet_player::Source::url(url, headers));
+            }
+        }
+        self.file_of(material).await.map(shotpoet_player::Source::path)
+    }
+
+    /// 原件按产物标识和站内路径区分，查询参数中的临时签名只用于本次请求
+    fn remote(&self, material: &Material) -> Option<(String, PathBuf)> {
+        let path = self.client.media_path(&material.file)?;
+        let ext = Path::new(path.split('?').next()?)
             .extension()
             .and_then(|value| value.to_str())
-            .unwrap_or("bin")
-            .to_owned();
-        let safe: String =
-            material.id.chars().map(|char| if char.is_ascii_alphanumeric() || char == '-' || char == '_' { char } else { '_' }).collect();
-        let target = cache_dir().join("media").join(format!("{safe}.{extension}"));
-
-        if target.metadata().is_ok_and(|meta| meta.len() > 0) {
-            return Some(target);
-        }
-
-        self.download(&material.file, &target).await.ok().map(|()| target)
+            .filter(|value| value.len() <= 10 && !value.is_empty() && value.bytes().all(|b| b.is_ascii_alphanumeric()))
+            .unwrap_or("bin");
+        let key = Sha256::digest(media_identity(material, &path));
+        let target = self.cache.join(format!("{key:x}.{ext}"));
+        Some((path, target))
     }
 
-    /// 把站内文件下载到 `target`：先写 `.part`，写完改名
-    async fn download(&self, path: &str, target: &Path) -> Result<(), String> {
-        let path = if path.starts_with('/') && !path.starts_with("//") {
-            path.to_owned()
-        } else {
-            url_path(self.client.site().as_str(), path).ok_or_else(|| "unsupported file address".to_owned())?
-        };
-        let request = self.client.request(reqwest_get(), &path).map_err(|error| error.to_string())?;
-        let mut response = self.client.send(request).await.map_err(|error| error.to_string())?;
-
-        if !response.status().is_success() {
-            return Err(format!("status {}", response.status()));
+    /// 本机产物查工作目录，云端原件只读当前工作区的文件缓存
+    pub async fn file_of(&self, material: &Material) -> Option<PathBuf> {
+        if !self.active() || material.id.is_empty() {
+            return None;
         }
-
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        if material.file.is_empty() {
+            let path = self.workspace.as_ref()?.locate(&material.id, None).await.ok()??;
+            return self.active().then_some(path);
         }
-
-        let part = target.with_extension(format!("part-{}", client_key()));
-        let mut file = std::fs::File::create(&part).map_err(|error| error.to_string())?;
-
-        while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
-            std::io::Write::write_all(&mut file, &chunk).map_err(|error| error.to_string())?;
+        let (path, target) = self.remote(material)?;
+        if !cached(&target) {
+            tokio::select! {
+                _ = self.revoked() => return None,
+                result = self.download(&path, &target) => result?,
+            }
         }
+        self.active().then_some(target)
+    }
 
+    async fn download(&self, path: &str, target: &Path) -> Option<()> {
+        use tokio::io::AsyncWriteExt;
+        let _guard = download_lock(target).lock_owned().await;
+        if cached(target) {
+            return Some(());
+        }
+        let mut response = self.client.media_response(path).await.ok()?;
+        if response.status() != reqwest::StatusCode::OK || !self.active() {
+            return None;
+        }
+        let expected = response.content_length();
+        tokio::fs::create_dir_all(&self.cache).await.ok()?;
+        let path = target.with_extension(format!("part-{}", client_key()));
+        let handle = std::fs::File::create_new(&path).ok()?;
+        let part = PartialDownload(path);
+        let mut file = tokio::fs::File::from_std(handle);
+        let mut size = 0;
+        while let Some(chunk) = response.chunk().await.ok()? {
+            if !self.active() {
+                return None;
+            }
+            size += chunk.len() as u64;
+            file.write_all(&chunk).await.ok()?;
+        }
+        file.flush().await.ok()?;
         drop(file);
-        std::fs::rename(&part, target).map_err(|error| error.to_string())
+        if !self.active() || size == 0 || expected.is_some_and(|n| n != size) {
+            return None;
+        }
+        std::fs::rename(&part.0, target).ok()
     }
 }
 
-/// 站内绝对地址折成路径；其他站点的地址不支持
-fn url_path(site: &str, address: &str) -> Option<String> {
-    let rest = address.strip_prefix(site.trim_end_matches('/'))?;
-
-    rest.starts_with('/').then(|| rest.to_owned())
+/// 区分原件、标识副本和不同规格的预览图，临时签名不保存在缓存中
+fn media_identity(material: &Material, path: &str) -> String {
+    let (base, query) = path.split_once('?').unwrap_or((path, ""));
+    let mut identity = format!("{}\n{base}", material.id);
+    let mut fields: Vec<_> =
+        url::form_urlencoded::parse(query.as_bytes()).filter(|(k, _)| matches!(k.as_ref(), "aigc" | "w" | "format")).collect();
+    if !fields.is_empty() {
+        fields.sort_by(|a, b| a.0.cmp(&b.0));
+        identity.push('?');
+        identity.push_str(&url::form_urlencoded::Serializer::new(String::new()).extend_pairs(fields).finish());
+    }
+    identity
 }
 
-fn reqwest_get() -> reqwest::Method {
-    reqwest::Method::GET
+fn cached(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+}
+
+/// 多个预览和导出同时请求相同原件时只下载一次
+fn download_lock(path: &Path) -> Arc<tokio::sync::Mutex<()>> {
+    type Locks = HashMap<PathBuf, Weak<tokio::sync::Mutex<()>>>;
+    static LOCKS: LazyLock<Mutex<Locks>> = LazyLock::new(Mutex::default);
+    let mut locks = LOCKS.lock().unwrap();
+    if let Some(lock) = locks.get(path).and_then(Weak::upgrade) {
+        return lock;
+    }
+    locks.retain(|_, lock| lock.strong_count() > 0);
+    let lock = Arc::new(tokio::sync::Mutex::new(()));
+    locks.insert(path.to_owned(), Arc::downgrade(&lock));
+    lock
+}
+
+struct PartialDownload(PathBuf);
+
+impl Drop for PartialDownload {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
 
 /// 导出失败的原因，已转成界面文案；`Cancelled` 为用户停止
@@ -521,7 +619,7 @@ async fn run(context: Pipeline, request: ExportRequest, shared: Shared, cancel: 
     let files =
         context.materials.resolve(&request.timeline, move |done, total| set(&progress, ExportPhase::Preparing { done, total })).await;
 
-    if cancel.is_cancelled() {
+    if cancel.is_cancelled() || !context.materials.files.active() {
         return Err(Failure::Cancelled);
     }
 
@@ -588,6 +686,10 @@ async fn run(context: Pipeline, request: ExportRequest, shared: Shared, cancel: 
         eprintln!("export warning: {warning}");
     }
 
+    if !context.materials.files.active() {
+        let _ = std::fs::remove_file(&output);
+        return Err(Failure::Cancelled);
+    }
     let result = publish(&context, &request, &shared, &tools, &output, &report.width, &report.height).await;
     let remove = if context.destination.is_some() {
         matches!(result, Err(Failure::Cancelled))
@@ -732,11 +834,29 @@ impl AppStore {
 
     /// 解析素材文件用的快照
     pub fn materials(&self) -> Option<Materials> {
-        Some(Materials {
+        Some(Materials { files: self.media_files(), board: Arc::new(self.board.clone()?) })
+    }
+
+    pub(crate) fn media_files(&self) -> MediaFiles {
+        let key = Sha256::digest(self.storage_scope());
+        MediaFiles {
             client: self.client.clone(),
+            cache: shotpoet_core::paths::data_dir().join("media-cache").join(format!("{key:x}")),
+            access: self.export.media.0.clone(),
             workspace: self.local.as_ref().map(|local| local.workspace.clone()),
-            board: Arc::new(self.board.clone()?),
-        })
+        }
+    }
+
+    pub(crate) fn media_cache_key(&self, material: &Material) -> Option<String> {
+        if self.export.media.0.is_cancelled() || self.client.workspace_gone() || self.client.is_canvas_guest() || !self.client.has_session()
+        {
+            return None;
+        }
+        if material.file.is_empty() {
+            return Some(media_identity(material, ""));
+        }
+        let path = self.client.media_path(&material.file)?;
+        Some(media_identity(material, &path))
     }
 
     // ---------- 提示 ----------
@@ -776,7 +896,7 @@ impl AppStore {
         let handle = shotpoet_core::spawn(async move {
             let destination = if let Some(root) = root {
                 let error = || Failure::Message(t("agent.editing.exportWriteFailed"));
-                let workspace = materials.workspace.clone().ok_or_else(error)?;
+                let workspace = materials.files.workspace.clone().ok_or_else(error)?;
                 let library = workspace.export_library(&root).await.map_err(|_| error())?;
                 Some((workspace, library))
             } else {

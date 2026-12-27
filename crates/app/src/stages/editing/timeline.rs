@@ -1491,7 +1491,9 @@ impl EditingStage {
         let key = item.key.clone();
         let dimmed = track.hidden.unwrap_or(false) || (audio && track.muted.unwrap_or(false));
         let silent = match (&source, &file) {
-            (Some(source), Some(file)) if source.kind == SourceKind::Video => self.media_info(file, cx).is_some_and(|info| !info.has_audio),
+            (Some(source), Some(file)) if source.kind == SourceKind::Video => {
+                self.media_info(file, false, cx).is_some_and(|info| !info.has_audio)
+            }
             _ => false,
         };
         let height = lane.height as f32;
@@ -1524,8 +1526,8 @@ impl EditingStage {
                     _ => div().into_any_element(),
                 }
             } else {
-                let strip = file.as_deref().and_then(|file| self.media_strip(file, cx));
-                let duration_total = file.as_deref().and_then(|file| self.media_info(file, cx)).map_or(0.0, |info| info.duration);
+                let strip = file.as_ref().and_then(|file| self.media_strip(file, cx));
+                let duration_total = file.as_ref().and_then(|file| self.media_info(file, false, cx)).map_or(0.0, |info| info.duration);
 
                 match strip {
                     Some((frames, ratio)) => {
@@ -1561,7 +1563,7 @@ impl EditingStage {
             };
 
             Some(strip_area.child(content).into_any_element())
-        } else if audio && let Some(file) = file.as_deref() {
+        } else if audio && let Some(file) = file.as_ref() {
             match self.media_peaks(file, cx) {
                 Some(peaks) if !peaks.is_empty() => {
                     let color = if muted { p.tertiary } else { p.accent };

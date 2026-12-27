@@ -13,7 +13,7 @@ use crate::images::Thumb;
 use crate::theme::{Palette, Typography};
 use crate::ui::icon;
 
-/// 素材栏里的一项：`poster` 为预览图地址，`file` 为原文件地址，`item` 为加入时间线时的片段（不含标识）
+/// 素材栏里的一项：`poster` 为预览图地址，`item` 为加入时间线时的片段（不含标识）
 #[derive(Clone)]
 pub struct MaterialView {
     pub key: String,
@@ -22,7 +22,6 @@ pub struct MaterialView {
     pub version: Option<String>,
     pub kind: MaterialKind,
     pub poster: Option<String>,
-    pub file: Option<String>,
     pub seconds: f64,
     pub item: Item,
 }
@@ -111,7 +110,6 @@ impl EditingStage {
                     version: Some(t_with("agent.editing.version", &[("version", media.number.to_string())])),
                     kind: MaterialKind::Video,
                     poster: Some(source.src.clone()).filter(|src| !src.is_empty()),
-                    file: board.source_file(&item),
                     seconds: source.duration,
                     item: Item { shot: Some(shot.key.clone()), media: Some(media.key.clone()), source_in: Some(0.0), ..Item::default() },
                 });
@@ -131,7 +129,6 @@ impl EditingStage {
             version: None,
             kind: MaterialKind::Audio,
             poster: None,
-            file: upload.output.file.clone(),
             seconds: upload.output.duration as f64,
             item: Item { upload: Some(upload.output.id.clone()), source_in: Some(0.0), ..Item::default() },
         }));
@@ -388,8 +385,8 @@ impl EditingStage {
 
     fn material_card(&mut self, material: MaterialView, height: f32, held: Option<&str>, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let silent = material.kind == MaterialKind::Video
-            && match material.file.as_deref() {
-                Some(file) => self.media_info(file, cx).is_some_and(|info| !info.has_audio),
+            && match super::media::file_of(self.store.read(cx), &material.item) {
+                Some(file) => self.media_info(&file, true, cx).is_some_and(|info| !info.has_audio),
                 None => false,
             };
         let image = material.poster.as_deref().and_then(|path| self.store.read(cx).images.get(path));

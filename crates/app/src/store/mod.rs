@@ -281,13 +281,19 @@ impl AppStore {
         cx.notify();
     }
 
+    /// 资源库、剪辑方案与媒体缓存共用的站点、账号与工作区标识
+    fn storage_scope(&self) -> String {
+        let team = self.account.workspace.as_ref().map(|team| team.key.as_str()).unwrap_or_default();
+        format!("{}\n{}\n{}", self.client.site(), self.account.email, team)
+    }
+
     /// 每个站点、账号与工作区分别记录所选资源库
     pub fn start_local(&mut self, cx: &mut Context<Self>) {
         use sha2::{Digest, Sha256};
 
         let client = self.client.clone();
         let team = self.account.workspace.as_ref().map(|team| team.key.clone());
-        let scope = format!("{}\n{}\n{}", client.site(), self.account.email, team.as_deref().unwrap_or(""));
+        let scope = self.storage_scope();
         let owner = match team.as_deref() {
             Some(key) => format!("team/{key}"),
             None => format!("email/{}", self.account.email),

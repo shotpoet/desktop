@@ -1289,28 +1289,35 @@ impl AppStore {
     /// 读取工作台里片段素材的预览图（缩略图与封面）
     pub fn prefetch_clip_images(&mut self, cx: &mut Context<Self>) {
         let Some(board) = self.board.as_ref() else { return };
-        let paths: HashSet<String> =
-            self.sources.values().map(|source| source.src.clone()).filter(|src| !src.is_empty()).collect::<HashSet<_>>();
-        let _ = board;
-
-        for path in paths {
-            if !self.images.claim(&path) {
-                continue;
-            }
-
-            let client = self.client.clone();
-            let key = path.clone();
-
+        let visible: HashSet<_> = self
+            .sources
+            .values()
+            .filter(|source| source.kind != shotpoet_editor::SourceKind::Audio && !source.src.is_empty())
+            .map(|source| source.src.as_str())
+            .collect();
+        let outputs = board.uploads.iter().map(|upload| &upload.output).chain(board.generations.iter().flat_map(|g| &g.outputs));
+        for output in outputs {
+            let path = match output.kind.as_str() {
+                "image" => output.image.as_ref().or(output.file.as_ref()),
+                "video" => output.image.as_ref(),
+                _ => None,
+            };
+            let Some(path) = path.filter(|path| output.deleted_at.is_none() && visible.contains(path.as_str())) else { continue };
+            let Some(finish) = self.images.request(path) else { continue };
+            let files = self.media_files();
+            let image = super::Material { id: output.id.clone(), file: path.clone() };
             cx.spawn(async move |this, cx| {
-                let result = shotpoet_core::spawn(async move { client.bytes(&key).await }).await;
-                let image = match result {
-                    Ok(Ok((bytes, content_type))) => images::decode(bytes, content_type.as_deref()),
-                    _ => None,
-                };
-
+                let result = shotpoet_core::spawn(async move {
+                    let path = files.file_of(&image).await?;
+                    let bytes = tokio::fs::read(path).await.ok()?;
+                    files.active().then_some(bytes)
+                })
+                .await;
+                let image = result.ok().flatten().and_then(|bytes| images::decode(bytes, None));
                 let _ = this.update(cx, |this, cx| {
-                    this.images.finish(&path, image);
-                    cx.notify();
+                    if finish(&this.images, image) {
+                        cx.notify()
+                    }
                 });
             })
             .detach();

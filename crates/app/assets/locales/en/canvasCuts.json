@@ -16,6 +16,7 @@
   "subtitleLocked": "Unlock the subtitle track first.",
   "speechResume": "Use existing transcription",
   "speechSync": "Sync transcription status",
+  "speechWritten": "Applied {count} of {total} existing subtitles.",
   "speechConfirm": "This edit already has a transcription. Applying it replaces the current subtitles. Review the video, audio and subtitles first. No additional credits are required.",
   "speechWrite": "Replace subtitles",
   "speechChanged": "The edit changed during transcription. Review it in the Text panel before applying subtitles.",

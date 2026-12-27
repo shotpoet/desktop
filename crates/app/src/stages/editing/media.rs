@@ -6,7 +6,7 @@ use gpui_kit::*;
 use shotpoet_player::{Frame, MediaInfo, Source, filmstrip_async, probe_async, waveform_async};
 
 use super::EditingStage;
-use crate::store::AppStore;
+use crate::store::{AppStore, Material, material_of};
 
 /// 缩略图条里的帧数与高度（像素）
 const STRIP_FRAMES: usize = 12;
@@ -48,16 +48,29 @@ pub fn render_image(frame: &Frame) -> Option<Arc<RenderImage>> {
 }
 
 impl EditingStage {
-    fn source_of_file(&self, path: &str, cx: &App) -> Source {
-        let (url, headers) = self.store.read(cx).client.file_source(path);
-
-        Source::url(url, headers)
+    fn read_media<T: Send + 'static>(
+        &self,
+        file: &Material,
+        card: bool,
+        cx: &App,
+        start: impl FnOnce(Source) -> shotpoet_player::Pending<T> + Send + 'static,
+    ) -> tokio::task::JoinHandle<Option<T>> {
+        let files = self.store.read(cx).media_files();
+        let file = file.clone();
+        shotpoet_core::spawn(async move {
+            let source = files.preview_source(&file, card).await?;
+            tokio::select! {
+                _ = files.revoked() => None,
+                result = start(source) => result.ok().filter(|_| files.active()),
+            }
+        })
     }
 
     /// 素材的探测结果，没有读过时在后台读取
-    pub fn media_info(&mut self, path: &str, cx: &mut Context<Self>) -> Option<MediaInfo> {
+    pub fn media_info(&mut self, file: &Material, card: bool, cx: &mut Context<Self>) -> Option<MediaInfo> {
+        let key = self.store.read(cx).media_cache_key(file)?;
         let mut cache = self.media.borrow_mut();
-        let entry = cache.entry(path.to_owned()).or_default();
+        let entry = cache.entry(key.clone()).or_default();
 
         if let Some(info) = entry.info.clone() {
             return Some(info);
@@ -67,19 +80,17 @@ impl EditingStage {
             entry.requested.info = true;
             drop(cache);
 
-            let source = self.source_of_file(path, cx);
-            let pending = probe_async(source);
-            let key = path.to_owned();
+            let pending = self.read_media(file, card, cx, probe_async);
 
             cx.spawn(async move |this, cx| {
-                let result = pending.await;
+                let result = pending.await.ok().flatten();
                 let _ = this.update(cx, |this, cx| {
                     let mut cache = this.media.borrow_mut();
                     let entry = cache.entry(key).or_default();
 
                     match result {
-                        Ok(info) => entry.info = Some(info),
-                        Err(_) => entry.info_failed = true,
+                        Some(info) => entry.info = Some(info),
+                        None => entry.info_failed = true,
                     }
 
                     cx.notify();
@@ -92,9 +103,10 @@ impl EditingStage {
     }
 
     /// 视频素材的缩略图条，没有读过时在后台读取
-    pub fn media_strip(&mut self, path: &str, cx: &mut Context<Self>) -> Option<(Vec<Arc<RenderImage>>, f32)> {
+    pub fn media_strip(&mut self, file: &Material, cx: &mut Context<Self>) -> Option<(Vec<Arc<RenderImage>>, f32)> {
+        let key = self.store.read(cx).media_cache_key(file)?;
         let mut cache = self.media.borrow_mut();
-        let entry = cache.entry(path.to_owned()).or_default();
+        let entry = cache.entry(key.clone()).or_default();
 
         if let Some(strip) = entry.strip.clone() {
             return Some((strip, entry.strip_ratio));
@@ -104,14 +116,12 @@ impl EditingStage {
             entry.requested.strip = true;
             drop(cache);
 
-            let source = self.source_of_file(path, cx);
-            let pending = filmstrip_async(source, STRIP_FRAMES, STRIP_HEIGHT);
-            let key = path.to_owned();
+            let pending = self.read_media(file, false, cx, |source| filmstrip_async(source, STRIP_FRAMES, STRIP_HEIGHT));
 
             cx.spawn(async move |this, cx| {
-                let result = pending.await;
+                let result = pending.await.ok().flatten();
                 let _ = this.update(cx, |this, cx| {
-                    if let Ok(frames) = result {
+                    if let Some(frames) = result {
                         let ratio = frames.first().map_or(16.0 / 9.0, |frame| frame.width as f32 / frame.height.max(1) as f32);
                         let images: Vec<_> = frames.iter().filter_map(render_image).collect();
 
@@ -134,10 +144,11 @@ impl EditingStage {
     }
 
     /// 音频波形的峰值（每秒 `PEAKS_PER_SECOND` 个），没有读过时在后台读取
-    pub fn media_peaks(&mut self, path: &str, cx: &mut Context<Self>) -> Option<Vec<f32>> {
-        let duration = self.media_info(path, cx)?.duration;
+    pub fn media_peaks(&mut self, file: &Material, cx: &mut Context<Self>) -> Option<Vec<f32>> {
+        let duration = self.media_info(file, false, cx)?.duration;
+        let key = self.store.read(cx).media_cache_key(file)?;
         let mut cache = self.media.borrow_mut();
-        let entry = cache.entry(path.to_owned()).or_default();
+        let entry = cache.entry(key.clone()).or_default();
 
         if let Some(peaks) = entry.peaks.clone() {
             return Some(peaks);
@@ -147,30 +158,25 @@ impl EditingStage {
             entry.requested.peaks = true;
             drop(cache);
 
-            let source = self.source_of_file(path, cx);
             let bins = ((duration * PEAKS_PER_SECOND) as usize).clamp(1, 36_000);
-            let pending = waveform_async(source, bins);
-            let key = path.to_owned();
+            let pending = self.read_media(file, false, cx, move |source| waveform_async(source, bins));
 
             cx.spawn(async move |this, cx| {
-                let result = pending.await;
+                let result = pending.await.ok().flatten();
                 let _ = this.update(cx, |this, cx| {
                     let mut cache = this.media.borrow_mut();
                     let entry = cache.entry(key).or_default();
 
-                    entry.peaks = Some(result.map_or_else(
-                        |_| Vec::new(),
-                        |mut peaks| {
-                            // 按整段的最大峰值放大，音量小的文件也能看出起伏
-                            let loudest = peaks.iter().fold(0.0f32, |top, value| top.max(*value));
+                    entry.peaks = Some(result.map_or_else(Vec::new, |mut peaks| {
+                        // 按整段的最大峰值放大，音量小的文件也能看出起伏
+                        let loudest = peaks.iter().fold(0.0f32, |top, value| top.max(*value));
 
-                            if loudest > 0.0 {
-                                peaks.iter_mut().for_each(|value| *value /= loudest);
-                            }
+                        if loudest > 0.0 {
+                            peaks.iter_mut().for_each(|value| *value /= loudest);
+                        }
 
-                            peaks
-                        },
-                    ));
+                        peaks
+                    }));
                     cx.notify();
                 });
             })
@@ -181,7 +187,7 @@ impl EditingStage {
     }
 }
 
-/// 素材文件的地址：片段的素材在工作台里的原文件
-pub fn file_of(store: &AppStore, item: &shotpoet_editor::Item) -> Option<String> {
-    store.board.as_ref().and_then(|board| board.source_file(item))
+/// 片段引用的原件，包含存储标识与本机或云端来源
+pub fn file_of(store: &AppStore, item: &shotpoet_editor::Item) -> Option<Material> {
+    material_of(store.board.as_ref()?, item)
 }

@@ -16,6 +16,7 @@
   "subtitleLocked": "Desbloquea la pista de subtítulos.",
   "speechResume": "Usar transcripción existente",
   "speechSync": "Sincronizar estado",
+  "speechWritten": "Se aplicaron {count} de {total} subtítulos existentes.",
   "speechConfirm": "Este montaje ya tiene una transcripción. Al aplicarla se sustituirán los subtítulos actuales. Revisa antes el vídeo, el audio y los subtítulos. No se cobrarán créditos adicionales.",
   "speechWrite": "Sustituir subtítulos",
   "speechChanged": "El montaje cambió durante la transcripción. Revísalo en el panel Texto antes de aplicar los subtítulos.",

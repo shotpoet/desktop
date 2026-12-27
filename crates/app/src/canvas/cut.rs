@@ -215,6 +215,9 @@ impl Canvas {
 
     pub(super) fn sync_clips(&mut self, cx: &mut Context<Self>) {
         if !self.owner() {
+            if let Some(store) = &self.cut.store {
+                store.read(cx).export.revoke_media();
+            }
             self.cut = Cut::default();
             return;
         }

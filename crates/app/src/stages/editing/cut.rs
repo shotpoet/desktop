@@ -210,7 +210,6 @@ impl EditingStage {
                     version: m.item.version.filter(|&v| v > 1).map(|v| format!("V{v}")),
                     kind: m.kind,
                     poster: upload.output.image.clone(),
-                    file: board.source_file(&m.item),
                     item: m.item.clone(),
                     seconds: m.seconds,
                 })

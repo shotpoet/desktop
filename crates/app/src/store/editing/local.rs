@@ -14,8 +14,7 @@ pub(super) struct LocalFile(PathBuf);
 impl AppStore {
     pub(super) fn cut_file(&self) -> Option<PathBuf> {
         let board = self.canvas_board.as_deref()?;
-        let team = self.account.workspace.as_ref().map(|team| team.key.as_str()).unwrap_or_default();
-        let scope = format!("{}\n{}\n{}\n{}", self.client.site(), self.account.email, team, board);
+        let scope = format!("{}\n{board}", self.storage_scope());
         Some(shotpoet_core::paths::data_dir().join("canvas-edits").join(format!("{:x}.json", Sha256::digest(scope))))
     }
 

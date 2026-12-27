@@ -332,10 +332,7 @@ impl AppStore {
                     });
                     return;
                 }
-                changed = receipt.map_or_else(
-                    || edit.timeline.tracks.iter().any(|t| t.subtitles == Some(true) && !t.items.is_empty()),
-                    |row| row.revision != edit.revision,
-                );
+                changed = receipt.is_none_or(|row| row.revision.is_none() || row.revision != edit.revision);
             }
             let mut result = None;
             for attempt in 0..TRANSCRIBE_TIMEOUT_SECONDS / TRANSCRIBE_POLL_SECONDS {
@@ -421,7 +418,7 @@ impl AppStore {
                             this.editing.cuts.paused.insert(key);
                             return;
                         }
-                        this.write_transcription(target, key, found, cx);
+                        this.write_transcription(target, key, found, follow, cx);
                     }
                     _ => this.notify_editing(t("agent.editing.transcribeFailed"), false, cx),
                 }
@@ -430,7 +427,7 @@ impl AppStore {
         .detach();
     }
 
-    fn write_transcription(&mut self, target: String, key: String, found: Transcription, cx: &mut Context<Self>) {
+    fn write_transcription(&mut self, target: String, key: String, found: Transcription, follow: Follow, cx: &mut Context<Self>) {
         let Some(edit) = self.board.as_ref().and_then(|board| board.edits.iter().find(|edit| edit.key == target)).cloned() else { return };
         let latest = edit.timeline;
         let total = found.segments.len();
@@ -460,7 +457,11 @@ impl AppStore {
             this.editing.transcribing = false;
             if let Some(saved) = saved {
                 this.mark_applied(saved.key, key, cx);
-                let message = if count < total { "agent.editing.transcribedPartly" } else { "agent.editing.transcribed" };
+                let message = match (follow, count < total) {
+                    (Follow::Started, true) => "agent.editing.transcribedPartly",
+                    (Follow::Started, false) => "agent.editing.transcribed",
+                    _ => "canvasCuts.speechWritten",
+                };
                 this.notify_editing(
                     t_with(message, &[("count", count.to_string()), ("total", total.to_string()), ("credits", found.credits.to_string())]),
                     true,

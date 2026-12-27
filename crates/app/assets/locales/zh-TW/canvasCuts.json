@@ -16,6 +16,7 @@
   "subtitleLocked": "請先解鎖字幕軌。",
   "speechResume": "寫入已有的辨識結果",
   "speechSync": "同步辨識狀態",
+  "speechWritten": "已寫入已有字幕 {count}/{total} 條",
   "speechConfirm": "此方案已有辨識結果，寫入會取代目前的字幕軌。請先核對畫面、配音和字幕。這次操作不扣點數。",
   "speechWrite": "取代字幕",
   "speechChanged": "辨識期間方案有變動，請在文字面板核對後寫入字幕。",
