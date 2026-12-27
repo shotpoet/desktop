@@ -37,6 +37,7 @@ enum Guard {
     Frame(manage::frames::Guard),
     Placement { frames: Vec<Value>, auto: bool, source: Option<String>, import: bool },
     Derive(media::Derivative),
+    Director(director::output::Source),
     Choice(results::Choice),
     Launch(inspector::Launch),
     Expansion(expansion::History),
@@ -66,6 +67,7 @@ impl Guard {
                     })
             }
             Self::Derive(source) => source.matches(snapshot),
+            Self::Director(source) => source.matches(snapshot),
             Self::Choice(choice) => choice.matches(content),
             Self::Launch(review) => review.matches(&content.nodes),
             Self::Expansion(expansion) => expansion.matches(content),
@@ -682,21 +684,19 @@ impl Canvas {
     }
 
     pub(super) fn send_derived(&mut self, nodes: Vec<Value>, source: media::Derivative, marked: bool, cx: &mut Context<Self>) {
-        self.enqueue_import(nodes, marked.then_some(Completion::MarkedStill), Some(source), cx);
+        self.enqueue_import(nodes, marked.then_some(Completion::MarkedStill), Some(Guard::Derive(source)), cx);
     }
 
-    fn enqueue_import(
-        &mut self,
-        nodes: Vec<Value>,
-        completion: Option<Completion>,
-        source: Option<media::Derivative>,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn send_director_outputs(&mut self, nodes: Vec<Value>, source: director::output::Source, cx: &mut Context<Self>) {
+        self.enqueue_import(nodes, None, Some(Guard::Director(source)), cx);
+    }
+
+    fn enqueue_import(&mut self, nodes: Vec<Value>, completion: Option<Completion>, source: Option<Guard>, cx: &mut Context<Self>) {
         let ids: HashSet<_> = nodes.iter().filter_map(|n| n["frame"].as_str().filter(|id| !id.is_empty())).collect();
         let body = json!({"nodes":nodes,"frames":[],"layoutVersion":LAYOUT_VERSION});
         let mut command = Command::new(Method::POST, self.endpoint("nodes/batch"), body);
         if let Some(source) = source {
-            command = command.guarded(Guard::Derive(source));
+            command = command.guarded(source);
         } else if !ids.is_empty() {
             let frames: Vec<_> = self.frames.iter().filter(|f| ids.contains(key(f))).cloned().collect();
             if frames.len() != ids.len() {
@@ -775,7 +775,7 @@ impl Canvas {
                 if let Some(guard) = request.guard.as_deref() {
                     let snapshot = client.canvas_snapshot(&id, &slug, team.as_deref()).await?;
                     let frame = matches!(guard, Guard::Frame(_) | Guard::Placement { .. } | Guard::Expansion(_));
-                    let owner = matches!(guard, Guard::Launch(_) | Guard::Derive(_) | Guard::Expansion(_));
+                    let owner = matches!(guard, Guard::Launch(_) | Guard::Derive(_) | Guard::Director(_) | Guard::Expansion(_));
                     if (owner && client.is_canvas_guest())
                         || (frame || owner || matches!(guard, Guard::Choice(_)))
                             && (!editable(&client, &snapshot.content) || (frame && snapshot.content.at == 0))
@@ -855,7 +855,7 @@ impl Canvas {
                         let conflict = matches!(err, Error::Status { status: 409, .. });
                         let project_conflict = conflict && command.path.starts_with("/api/canvas/projects/");
                         let launch_conflict = conflict && matches!(command.guard.as_deref(), Some(Guard::Launch(_)));
-                        let derived = matches!(command.guard.as_deref(), Some(Guard::Derive(_)));
+                        let derived = matches!(command.guard.as_deref(), Some(Guard::Derive(_) | Guard::Director(_)));
                         let retry = this.retry_inspector(&err, cx);
                         this.director_error(&err, cx);
                         if matches!(command.on_success.as_deref(), Some(Completion::MarkedStill)) {

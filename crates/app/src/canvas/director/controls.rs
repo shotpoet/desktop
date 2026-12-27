@@ -372,6 +372,9 @@ impl Canvas {
                 );
             }
             panel = panel.child(label(title("color"), p)).child(colors);
+            if figure {
+                panel = panel.child(label(title("character"), p)).child(self.character_picker(item, p, cx));
+            }
             let mut modes = chips();
             for (name, mode) in [
                 ("handles.translate", Mode::Translate),
@@ -471,27 +474,7 @@ impl Canvas {
                                 this.open_pose(cx);
                             })),
                     )
-                    .child(self.action_controls(array(&item["steps"]).len(), p, cx))
-                    .child(label(title("character"), p));
-                let mut sources = chips();
-                for node in self.nodes.iter().filter(|n| media(n) == "image" && output(n)["status"] == "succeeded") {
-                    let id = key(node).to_owned();
-                    let index = array(&node["generation"]["outputs"]).iter().position(|o| o == output(node)).unwrap_or(0);
-                    let selected = item["source"]["node"] == id;
-                    sources = sources.child(choice(SharedString::from(format!("source-{id}")), edit::title(node), selected, p).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.edit_scene(cx, |d| {
-                                let item = &mut d.scene["items"][i];
-                                if selected {
-                                    item.as_object_mut().unwrap().remove("source");
-                                } else {
-                                    item["source"] = json!({"node":id,"index":index});
-                                }
-                            })
-                        }),
-                    ));
-                }
-                panel = panel.child(sources);
+                    .child(self.action_controls(array(&item["steps"]).len(), p, cx));
             }
             panel = panel.child(
                 chips()
@@ -640,6 +623,7 @@ impl Canvas {
         if self.director.as_ref().is_some_and(|d| d.preview.is_none() && d.rendering.is_none()) {
             self.focus.focus(window, cx);
         }
+        self.prepare_character(cx);
         let name = editable.then(|| self.director_name(window, cx));
         let (at, frame) = self.director.as_mut().unwrap().frame(window);
         self.director_preview(&at, frame, cx);
@@ -878,6 +862,9 @@ impl Canvas {
                         let count = array(&item["steps"]).len();
                         side.child(label(title("name"), p))
                             .child(item["name"].as_str().unwrap_or_default().to_owned())
+                            .when(item["kind"] == "figure" && !item["source"].is_null(), |side| {
+                                side.child(label(title("character"), p)).child(self.character_picker(item, p, cx))
+                            })
                             .when(count > 0, |side| side.child(self.action_controls(count, p, cx)))
                     })
             })
@@ -900,7 +887,8 @@ impl Canvas {
             .text_color(p.primary)
             .child(header.child(chrome::window_controls()))
             .child(div().h_flex().flex_1().min_h_0().child(self.object_list(p, cx)).child(center).child(side))
-            .children(self.pose_dialog(window, p, cx));
+            .children(self.pose_dialog(window, p, cx))
+            .children(self.character_popup(window, p, cx));
         self.director_gestures(editor, cx)
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                 let key = &e.keystroke;

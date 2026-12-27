@@ -9,6 +9,9 @@ use shotpoet_core::api::{
 use shotpoet_exporter::{CancellationToken, Resolution, frame_size};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+mod source;
+pub(in crate::canvas) use source::Source;
+
 pub(in crate::canvas) struct Job {
     cancel: CancellationToken,
     progress: Arc<AtomicUsize>,
@@ -80,6 +83,11 @@ impl Canvas {
         if self.fetching || !self.owner() || self.node(&id).is_none() || kinds.is_empty() {
             return;
         }
+        let drafts = drafts && self.director_draftable(&kinds, cx);
+        let Some(source) = Source::capture(self, &id, scene, drafts) else {
+            return toast::error(cx, t("canvas.history.changed"));
+        };
+        let scope = media::Scope::new(self, cx);
         self.fetching = true;
         let cancel = CancellationToken::new();
         let progress = Arc::new(AtomicUsize::new(0));
@@ -95,10 +103,11 @@ impl Canvas {
             }
         })
         .detach();
-        let render_scene = scene.clone();
+        let render_scene = source.scene.clone();
         let stop = cancel.clone();
-        let client = self.client(cx);
+        let ticket = progress.clone();
         cx.spawn(async move |this, cx| {
+            let active = |canvas: &Canvas| canvas.director_job.as_ref().is_some_and(|job| Arc::ptr_eq(&job.progress, &ticket));
             let result = shotpoet_core::spawn(async move {
                 tokio::task::spawn_blocking(move || files(&render_scene, shot, frame, &kinds, &stop, &progress)).await
             })
@@ -106,81 +115,101 @@ impl Canvas {
             let mut uploaded = vec![];
             let mut error = None;
             if let Ok(Ok(Ok(files))) = result {
-                let ready = this
-                    .update(cx, |this, cx| {
+                if !cancel.is_cancelled() {
+                    let verify = scope.clone();
+                    let snapshot = shotpoet_core::spawn(async move {
+                        verify.profile().await?;
+                        verify.snapshot().await
+                    })
+                    .await
+                    .unwrap_or_else(|_| Err(Error::Server(title("renderFailed"))));
+                    let Ok(check) = this.update(cx, |this, cx| {
+                        if !active(this) || !Arc::ptr_eq(&scope.client, &this.client(cx)) {
+                            return Err(Error::WorkspaceGone);
+                        }
+                        if matches!(snapshot, Err(Error::Unauthorized)) {
+                            this.store.update(cx, |_, cx| cx.emit(SessionExpired));
+                        }
+                        let snapshot = this.check_media_access(snapshot, cx)?;
+                        if !scope.current(this, cx) {
+                            return Err(Error::WorkspaceGone);
+                        }
+                        if !source.current(this) || !source.matches(&snapshot) {
+                            this.load(true, cx);
+                            return Err(Error::Server(t("canvas.history.changed")));
+                        }
                         if let Some(job) = &mut this.director_job {
                             job.uploading = true;
                         }
                         cx.notify();
-                        this.owner() && this.node(&id).is_some()
-                    })
-                    .unwrap_or(false);
-                if !ready && !cancel.is_cancelled() {
-                    error = Some(title("renderFailed"))
+                        Ok(())
+                    }) else {
+                        return;
+                    };
+                    error = check.err();
                 }
                 for (kind, file) in files {
-                    if !ready || cancel.is_cancelled() {
+                    if error.is_some() || cancel.is_cancelled() {
                         break;
                     }
-                    let client = client.clone();
+                    let client = scope.client.clone();
                     let result = shotpoet_core::spawn(async move { client.upload(&file).await }).await;
                     match result {
-                        Ok(Ok(item)) => {
-                            let ok = this
-                                .update(cx, |this, cx| {
-                                    if !this.owner() {
-                                        return false;
-                                    }
-                                    let store = this.store.read(cx);
-                                    if let (Some(local), Some(root), Some(path)) = (&store.local, &store.root, &item.output.file) {
-                                        let media = if is_video(&kind) { "video" } else { "image" };
-                                        local.saver.save_copy(
-                                            root.clone(),
-                                            this.name.clone(),
-                                            item.output.id.clone(),
-                                            media.to_owned(),
-                                            path.clone(),
-                                        );
-                                    }
-                                    true
-                                })
-                                .unwrap_or(false);
-                            if !ok {
-                                break;
+                        Ok(Ok(upload)) => {
+                            let Ok(attached) = this.update(cx, |this, cx| {
+                                if !active(this) || !scope.current(this, cx) {
+                                    return false;
+                                }
+                                this.save_uploaded(&upload, cx);
+                                source.current(this)
+                            }) else {
+                                return;
+                            };
+                            uploaded.push((kind, upload));
+                            if !attached {
+                                error = Some(Error::Server(t("canvas.extract.detached")));
                             }
-                            uploaded.push((kind, item));
                         }
-                        Ok(Err(Error::Unauthorized)) => {
-                            let _ = this.update(cx, |this, cx| this.store.update(cx, |_, cx| cx.emit(SessionExpired)));
-                            break;
-                        }
-                        Ok(Err(e)) => {
-                            let message = e.to_string();
-                            error = Some(if message.is_empty() { title("renderFailed") } else { translate_server(&message) });
-                            break;
-                        }
-                        _ => {
-                            error = Some(title("renderFailed"));
-                            break;
-                        }
+                        Ok(Err(e)) => error = Some(e),
+                        Err(_) => error = Some(Error::Server(title("renderFailed"))),
                     }
                 }
             } else if !cancel.is_cancelled() {
-                error = Some(title("renderFailed"))
+                error = Some(Error::Server(title("renderFailed")));
             }
             let _ = this.update(cx, |this, cx| {
+                if !active(this) {
+                    return;
+                }
+                let cancelled = cancel.is_cancelled();
                 this.director_job = None;
                 this.fetching = false;
-                if let Some(reason) = error {
-                    toast::error(cx, reason)
+                cx.notify();
+                if !Arc::ptr_eq(&scope.client, &this.client(cx)) {
+                    return;
                 }
-                if !uploaded.is_empty() && this.owner() {
-                    this.place_outputs(&id, &scene, uploaded, drafts, cx);
+                if matches!(error, Some(Error::Unauthorized)) {
+                    this.store.update(cx, |_, cx| cx.emit(SessionExpired));
+                }
+                if !scope.current(this, cx) || matches!(error, Some(Error::Unauthorized | Error::WorkspaceGone)) {
+                    return this.deny_access(cx);
+                }
+                if !uploaded.is_empty() && (!source.current(this) || cancelled) {
+                    this.cancel_close();
+                    this.load(true, cx);
+                    return toast::error(cx, t("canvas.extract.detached"));
+                }
+                let drafts = drafts && error.is_none();
+                if let Some(reason) = error {
+                    this.cancel_close();
+                    toast::error(cx, crate::store::chat::failure_text(&reason, &title("renderFailed")));
+                }
+                if !uploaded.is_empty() {
+                    this.place_outputs(source, uploaded, drafts, cx);
                 }
                 if this.closing {
                     this.close(cx);
                 }
-                cx.notify();
             });
         })
         .detach();
@@ -232,9 +261,10 @@ impl Canvas {
         )
     }
 
-    fn place_outputs(&mut self, id: &str, scene: &Value, uploaded: Vec<(String, Upload)>, drafts: bool, cx: &mut Context<Self>) {
-        let Some(source) = self.node(id) else { return toast::error(cx, t("canvas.run.reason.changed")) };
-        let frame = source["frame"].clone();
+    fn place_outputs(&mut self, source: Source, uploaded: Vec<(String, Upload)>, drafts: bool, cx: &mut Context<Self>) {
+        let id = &source.placement.id;
+        let Some(node) = self.node(id) else { return toast::error(cx, t("canvas.run.reason.changed")) };
+        let frame = node["frame"].clone();
         let origin = self.boxes.get(id).copied();
         let mut placed: Vec<_> = self.boxes.values().copied().collect();
         let mut nodes = Vec::new();
@@ -269,13 +299,13 @@ impl Canvas {
             let at = append(asset, origin, size);
             if drafts
                 && matches!(kind.as_str(), "color" | "video")
-                && let Some(draft) = self.scene_draft(scene, &key, kind == "video", cx)
+                && let Some(draft) = self.scene_draft(&source.scene, &key, kind == "video", cx)
             {
                 let size = Rect::from_node(&draft);
                 append(draft, at, size);
             }
         }
-        self.send(Method::POST, self.endpoint("nodes/batch"), json!({"nodes":nodes,"frames":[],"layoutVersion":LAYOUT_VERSION}), cx);
+        self.send_director_outputs(nodes, source, cx);
     }
 
     fn scene_draft(&self, scene: &Value, asset: &str, video: bool, cx: &App) -> Option<Value> {
@@ -286,19 +316,9 @@ impl Canvas {
         let max = (caps.max_references - i64::from(!video)).max(0) as usize;
         let mut cast: Vec<(String, usize, Vec<String>)> = vec![];
         for item in array(&scene["items"]) {
-            let source = &item["source"];
-            let Some(id) = source["node"].as_str() else { continue };
-            let Some(node) = self.node(id) else { continue };
-            let outputs = array(&node["generation"]["outputs"]);
-            let wanted = source["index"].as_u64().unwrap_or_default() as usize;
-            let mut index = wanted;
-            if outputs.get(wanted).is_none_or(|v| !v["image"].is_string() || !v["deletedAt"].is_null()) {
-                let file = output(node);
-                if !file["image"].is_string() {
-                    continue;
-                }
-                index = outputs.iter().position(|v| v == file).unwrap_or_default();
-            }
+            let Some(picture) = characters::Picture::bound(item, &self.nodes) else { continue };
+            let id = picture.node.as_str();
+            let index = picture.index;
             let color = item["color"].as_str().unwrap_or_default();
             let names = ["red", "blue", "yellow", "green", "purple", "orange", "cyan", "pink", "gray"];
             let label = scene::COLORS

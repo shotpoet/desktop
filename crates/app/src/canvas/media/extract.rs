@@ -3,29 +3,25 @@
 use super::*;
 
 #[derive(Clone)]
-pub(in crate::canvas) struct Derivative {
-    original: Original,
+pub(in crate::canvas) struct Placement {
+    pub(in crate::canvas) id: String,
     frame: Option<Value>,
     auto: bool,
 }
 
-impl Derivative {
-    pub(in crate::canvas) fn capture(canvas: &Canvas, original: Original) -> Option<Self> {
-        if !original.present(canvas) {
-            return None;
-        }
-        let node = canvas.node(&original.node)?;
+impl Placement {
+    pub(in crate::canvas) fn capture(canvas: &Canvas, id: &str) -> Option<Self> {
+        let node = canvas.node(id)?;
         let frame = if let Some(id) = node["frame"].as_str().filter(|id| !id.is_empty()) {
             Some(canvas.frames.iter().find(|f| key(f) == id && f["collapsed"] != true)?.clone())
         } else {
             None
         };
-        Some(Self { original, frame, auto: canvas.auto })
+        Some(Self { id: id.to_owned(), frame, auto: canvas.auto })
     }
 
-    fn checks(&self, auto: bool, node: Option<&Value>, frames: &[Value]) -> bool {
-        let Some(node) = node else { return false };
-        if auto != self.auto || !self.original.matches(node) {
+    fn checks(&self, auto: bool, node: &Value, frames: &[Value]) -> bool {
+        if auto != self.auto {
             return false;
         }
         let id = node["frame"].as_str().unwrap_or_default();
@@ -39,14 +35,42 @@ impl Derivative {
             })
     }
 
+    pub(in crate::canvas) fn local<'a>(&self, canvas: &'a Canvas) -> Option<&'a Value> {
+        let node = canvas.node(&self.id)?;
+        (canvas.owner()
+            && !canvas.in_run(&self.id)
+            && canvas.boxes.contains_key(&self.id)
+            && self.checks(canvas.auto, node, &canvas.frames))
+        .then_some(node)
+    }
+
+    pub(in crate::canvas) fn remote<'a>(&self, snapshot: &'a Snapshot) -> Option<&'a Value> {
+        let node = snapshot.content.nodes.iter().find(|n| key(n) == self.id)?;
+        self.checks(snapshot.board["mode"] == "auto", node, &snapshot.content.frames).then_some(node)
+    }
+}
+
+#[derive(Clone)]
+pub(in crate::canvas) struct Derivative {
+    original: Original,
+    placement: Placement,
+}
+
+impl Derivative {
+    pub(in crate::canvas) fn capture(canvas: &Canvas, original: Original) -> Option<Self> {
+        if !original.present(canvas) {
+            return None;
+        }
+        let placement = Placement::capture(canvas, &original.node)?;
+        Some(Self { original, placement })
+    }
+
     fn current(&self, canvas: &Canvas) -> bool {
-        let id = &self.original.node;
-        canvas.owner() && !canvas.in_run(id) && canvas.boxes.contains_key(id) && self.checks(canvas.auto, canvas.node(id), &canvas.frames)
+        self.placement.local(canvas).is_some_and(|node| self.original.matches(node))
     }
 
     pub(in crate::canvas) fn matches(&self, snapshot: &Snapshot) -> bool {
-        let node = snapshot.content.nodes.iter().find(|n| key(n) == self.original.node);
-        self.checks(snapshot.board["mode"] == "auto", node, &snapshot.content.frames)
+        self.placement.remote(snapshot).is_some_and(|node| self.original.matches(node))
     }
 }
 

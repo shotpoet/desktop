@@ -8,7 +8,7 @@ mod extract;
 mod tasks;
 mod video;
 
-pub(super) use extract::Derivative;
+pub(super) use extract::{Derivative, Placement};
 pub(super) use tasks::{Scope, member_limit};
 pub(super) use video::erase::EraseState;
 
