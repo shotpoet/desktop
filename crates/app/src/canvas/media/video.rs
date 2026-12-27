@@ -96,20 +96,31 @@ impl Canvas {
             .and_then(|path| self.store.read(cx).image(path))
             .map(ImageSource::from)
             .or_else(|| poster.map(|p| ImageSource::from(p.image.clone())));
-        let workspace = self.store.read(cx).local.as_ref().map(|l| l.workspace.clone());
-        let (url, headers) = self.client(cx).file_source(&video.url);
+        let Some(input) = self.playback_input(&video.url, cx) else { return };
+        let position = self.playback.take_position(&id, &video.output, &video.url, cx);
+        let start = if clip { 0. } else { position };
+        let epoch = self.access_epoch;
         self.panel = None;
         self.flush_inspector(cx);
         self.pause_cut(cx);
         let asset = video.output.clone();
         cx.spawn(async move |this, cx| {
-            let local = shotpoet_core::spawn(async move { workspace?.locate(&asset, None).await.ok().flatten() }).await.ok().flatten();
-            let source = local.map(Source::path).unwrap_or_else(|| Source::url(url, headers));
+            let Ok(_permit) = input.gate.clone().acquire_owned().await else { return };
+            let source = input.resolve(asset).await;
             let _ = this.update(cx, |this, cx| {
-                if !video.present(this) || !this.selected.contains(&id) {
+                if !this.owner()
+                    || this.viewer.is_some()
+                    || this.closing
+                    || this.access_epoch != epoch
+                    || !this.selected.contains(&id)
+                    || this
+                        .node(&id)
+                        .and_then(Original::video)
+                        .is_none_or(|current| current.output != video.output || current.url != video.url)
+                {
                     return;
                 }
-                let display = cx.new(|cx| picker::Picker::new(source.clone(), image, size.w / size.h, duration, clip, cx));
+                let display = cx.new(|cx| picker::Picker::new(source.clone(), image, size.w / size.h, duration, clip, start, cx));
                 cx.subscribe(&display, move |this, picker, event: &Vec<Extract>, cx| {
                     if !picker.read(cx).saving && !this.fetching {
                         this.submit_extract(video.clone(), Some(source.clone()), event.clone(), Some(picker.clone()), cx);

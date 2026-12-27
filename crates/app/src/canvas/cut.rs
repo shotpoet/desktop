@@ -180,6 +180,10 @@ impl Canvas {
         }
     }
 
+    pub(super) fn cut_playing(&self, cx: &App) -> bool {
+        self.cut.store.as_ref().is_some_and(|store| store.read(cx).editing.playing)
+    }
+
     pub(super) fn pause_cut(&self, cx: &mut Context<Self>) {
         if let Some(store) = &self.cut.store {
             store.update(cx, |store, cx| {

@@ -40,10 +40,18 @@ pub(super) struct Picker {
 impl EventEmitter<Vec<Extract>> for Picker {}
 
 impl Picker {
-    pub(super) fn new(source: Source, image: Option<ImageSource>, ratio: f32, duration: f64, clips: bool, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(
+        source: Source,
+        image: Option<ImageSource>,
+        ratio: f32,
+        duration: f64,
+        clips: bool,
+        start: f64,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let player = cx.new(|cx| ShotPlayer::new(source.clone(), image, ratio, duration, cx));
         cx.observe(&player, |this, _, cx| this.advance(cx)).detach();
-        player.update(cx, |p, cx| p.preview_at(0., false, cx));
+        player.update(cx, |p, cx| p.preview_at(start, false, cx));
         let mut this = Self {
             player,
             source,

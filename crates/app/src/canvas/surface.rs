@@ -134,6 +134,7 @@ impl Canvas {
         let pos = self.local(event.position);
         let world = self.world(pos.0, pos.1);
         self.presence(Some(pos));
+        self.scrub(event, cx);
         match &mut self.drag {
             None => return,
             Some(Drag::Pan { start, origin }) => self.camera = (origin.0 + pos.0 - start.0, origin.1 + pos.1 - start.1),
@@ -172,6 +173,7 @@ impl Canvas {
     }
 
     fn release(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.end_scrub(event, window, cx);
         let pos = self.local(event.position);
         let world = self.world(pos.0, pos.1);
         match self.drag.take() {
@@ -317,13 +319,7 @@ impl Canvas {
                     .border_color(if selected { p.accent } else { p.border })
                     .when(n["bypass"] == true, |d| d.opacity(0.45))
                     .child(content)
-                    .when(matches!(media, "video" | "audio") && !out.is_null(), |d| {
-                        d.child(div().absolute().inset_0().flex().items_center().justify_center().child(icon(
-                            "play-circle",
-                            36,
-                            p.on_image,
-                        )))
-                    }),
+                    .children(self.node_playback(n, (w, h), selected, p, cx)),
             );
         let frame = n["frame"].as_str().and_then(|id| self.frame_boxes.get(id));
         if w > 52. && frame.is_none_or(|frame| (r.y - frame.y) * self.scale >= HEAD) {

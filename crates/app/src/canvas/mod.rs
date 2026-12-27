@@ -42,6 +42,7 @@ mod media;
 mod minimap;
 mod panels;
 mod pieces;
+mod playback;
 mod posters;
 mod surface;
 mod sync;
@@ -159,19 +160,22 @@ pub struct Canvas {
     director: Option<director::Studio>,
     director_job: Option<director::output::Job>,
     video_posters: posters::Posters,
+    playback: playback::Playback,
     director_thumbs: std::cell::RefCell<HashMap<String, (Value, std::sync::Arc<RenderImage>)>>,
 }
 
 impl Canvas {
     pub fn new(store: Entity<AppStore>, target: &OpenCanvas, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let guest = store.read(cx).client.is_canvas_guest();
+        cx.on_release(|this, cx| this.video_posters.clear(cx)).detach();
         cx.observe_window_activation(window, |this, window, cx| {
+            this.playback.focus(window.is_window_active(), cx);
             if !window.is_window_active() {
                 this.space = false;
                 this.tools.enter_held = false;
                 this.release_tools(cx);
-                cx.notify();
             }
+            cx.notify();
         })
         .detach();
         let focus = cx.focus_handle();
@@ -264,6 +268,7 @@ impl Canvas {
             director: None,
             director_job: None,
             video_posters: Default::default(),
+            playback: Default::default(),
             director_thumbs: Default::default(),
         };
         if this.owner() {
@@ -629,15 +634,19 @@ impl Render for Canvas {
             self.size = (bounds.width.into(), bounds.height.into());
         }
         if self.director.is_some() {
+            self.playback.clear(cx);
             return self.director_view(window, cx);
         }
         if let Some(studio) = self.motion_view(window, cx) {
+            self.playback.clear(cx);
             return studio;
         }
         if let Some(table) = self.script_view(window, cx) {
+            self.playback.clear(cx);
             return table;
         }
         self.sync_follow(window);
+        self.sync_playback(cx);
         let mut area = div()
             .relative()
             .flex_1()

@@ -122,7 +122,7 @@ impl Canvas {
         self.legacy_layout = false;
         self.room = Default::default();
         self.viewer = None;
-        self.video_posters = Default::default();
+        self.video_posters.clear(cx);
         self.member_view = None;
         self.watch = None;
         self.viewport_dirty = false;
@@ -141,6 +141,7 @@ impl Canvas {
     }
 
     fn reset_editors(&mut self, cx: &mut Context<Self>) {
+        self.playback.clear(cx);
         self.access_epoch += 1;
         self.busy = false;
         self.loading = false;
@@ -425,7 +426,7 @@ impl Canvas {
     }
 
     fn sync_media(&mut self, cx: &mut Context<Self>) {
-        self.video_posters.retain(&self.nodes);
+        self.video_posters.retain(&self.nodes, cx);
         self.sync_clips(cx);
         let paths = self.nodes.iter().filter_map(preview).map(str::to_owned).collect();
         self.store.update(cx, |store, cx| store.ensure_images(paths, cx));

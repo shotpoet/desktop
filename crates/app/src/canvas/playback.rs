@@ -1,0 +1,346 @@
+//! 节点共用一条播放通道。播放状态和波形只属于当前画布，不进入协作写入或撤销队列
+
+use super::*;
+use std::sync::Arc;
+use stream::{Face, Input, Wave};
+use tokio::sync::Semaphore;
+
+mod controls;
+mod stream;
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Track {
+    node: String,
+    asset: String,
+    path: String,
+    audio: bool,
+}
+
+impl Track {
+    fn from(node: &Value) -> Option<Self> {
+        let kind = media(node);
+        if !matches!(kind, "audio" | "video") {
+            return None;
+        }
+        let out = output(node);
+        if out["status"] != "succeeded" || !out["deletedAt"].is_null() || out["pending"] == true {
+            return None;
+        }
+        let asset = out["id"].as_str().filter(|s| !s.is_empty())?;
+        let path = out[kind].as_str().or_else(|| out["file"].as_str()).filter(|s| s.starts_with("/api/"))?;
+        Some(Self { node: key(node).into(), asset: asset.into(), path: path.into(), audio: kind == "audio" })
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Action {
+    Preview,
+    Toggle,
+    Mute,
+    Seek(f64),
+}
+
+enum Gesture {
+    Wave(Rc<Track>, Point<Pixels>, f64),
+    Seek(Rc<Track>, Bounds<Pixels>),
+}
+
+fn fraction(x: Pixels, bounds: Bounds<Pixels>) -> f64 {
+    (f64::from(f32::from(x - bounds.origin.x)) / f64::from(f32::from(bounds.size.width).max(1.))).clamp(0., 1.)
+}
+
+struct Card {
+    canvas: WeakEntity<Canvas>,
+    track: Rc<Track>,
+    size: XY,
+    selected: bool,
+    capture: bool,
+    playing: bool,
+    failed: bool,
+    muted: bool,
+    duration: f64,
+    progress: f64,
+    wave: Option<Wave>,
+}
+
+#[derive(Default)]
+pub(super) struct Playback {
+    face: Option<Entity<Face>>,
+    gate: Option<Arc<Semaphore>>,
+    waves: HashMap<Rc<Track>, Wave>,
+    gesture: Option<Gesture>,
+    board: String,
+    epoch: u64,
+    muted: bool,
+    blurred: bool,
+}
+
+impl Playback {
+    fn current(&self, track: &Track, cx: &App) -> Option<&Entity<Face>> {
+        self.face.as_ref().filter(|view| view.read(cx).ui.track.as_ref() == track)
+    }
+
+    fn stop(&mut self, cx: &mut App) {
+        if let Some(view) = self.face.take() {
+            view.update(cx, |face, cx| {
+                if let Some(wave) = face.ui.wave {
+                    self.waves.insert(face.ui.track.clone(), wave);
+                }
+                face.stop(cx);
+            });
+        }
+    }
+
+    pub(super) fn clear(&mut self, cx: &mut App) {
+        self.stop(cx);
+        self.waves.clear();
+        self.gesture = None;
+    }
+
+    pub(super) fn focus(&mut self, active: bool, cx: &mut App) {
+        self.blurred = !active;
+        if !active {
+            self.stop(cx);
+            self.gesture = None;
+        }
+    }
+
+    pub(super) fn busy(&self, cx: &App) -> bool {
+        self.blurred || self.face.as_ref().is_some_and(|face| face.read(cx).decoding())
+    }
+
+    pub(super) fn take_position(&mut self, node: &str, asset: &str, path: &str, cx: &mut App) -> f64 {
+        let at = self
+            .face
+            .as_ref()
+            .map(|face| face.read(cx))
+            .filter(|face| {
+                let track = &face.ui.track;
+                track.node == node && track.asset == asset && track.path == path
+            })
+            .map_or(0., Face::position);
+        self.stop(cx);
+        self.gesture = None;
+        at
+    }
+}
+
+impl Canvas {
+    fn playback_ready(&self, cx: &App) -> bool {
+        let client = self.client(cx);
+        !self.playback.blurred
+            && !self.denied
+            && !self.closing
+            && !self.board.is_empty()
+            && self.guest == client.is_canvas_guest()
+            && (self.guest || client.has_session())
+            && self.viewer.is_none()
+            && !self.studio.active()
+            && !self.cut.full()
+            && self.director.is_none()
+            && ui::dialog::current(cx).is_none()
+    }
+
+    fn track_size(&self, track: &Track) -> Option<XY> {
+        let r = self.boxes.get(&track.node)?;
+        let (x, y) = self.screen(r.x, r.y);
+        let (w, h) = (r.w * self.scale, r.h * self.scale);
+        (x + w > 0.
+            && y + h > 0.
+            && x < self.visible_size().0
+            && y < self.size.1
+            && Track::from(self.node(&track.node)?).as_ref() == Some(track))
+        .then_some((w, h))
+    }
+
+    fn playback_card(&self, node: &Value, track: Rc<Track>, size: XY, selected: bool, cx: &Context<Self>) -> Card {
+        let wave = self.playback.waves.get(&track).copied();
+        let duration = wave
+            .map(|wave| wave.duration)
+            .or_else(|| {
+                output(node)["duration"]
+                    .as_f64()
+                    .filter(|n| *n > 0.)
+                    .or_else(|| self.video_posters.get(node).map(|p| p.seconds))
+                    .or_else(|| node["generation"]["duration"].as_f64())
+            })
+            .unwrap_or_default();
+        Card {
+            canvas: cx.weak_entity(),
+            size,
+            selected,
+            capture: self.owner(),
+            wave,
+            duration,
+            muted: !track.audio || self.playback.muted,
+            track,
+            playing: false,
+            failed: false,
+            progress: 0.,
+        }
+    }
+
+    pub(super) fn playback_input(&mut self, path: &str, cx: &App) -> Option<Input> {
+        let client = self.client(cx);
+        let url = client.site().join(path).ok()?;
+        if self.denied
+            || self.guest != client.is_canvas_guest()
+            || url.origin() != client.site().origin()
+            || !self.guest && (!client.has_session() || !url.path().starts_with("/api/files/"))
+        {
+            return None;
+        }
+        let (url, headers) = client.file_source(path);
+        if url.is_empty() || self.guest && !headers.is_empty() {
+            return None;
+        }
+        let gate = self.playback.gate.get_or_insert_with(|| Arc::new(Semaphore::new(1))).clone();
+        let local = self.store.read(cx).local.as_ref().filter(|_| !self.guest).map(|l| l.workspace.clone());
+        Some(Input { remote: shotpoet_player::Source::url(url, headers), local, gate })
+    }
+
+    fn activate_track(&mut self, track: Rc<Track>, cx: &mut Context<Self>) -> Option<Entity<Face>> {
+        if !self.playback_ready(cx) {
+            return None;
+        }
+        let size = self.track_size(&track)?;
+        if let Some(view) = self.playback.current(&track, cx) {
+            return Some(view.clone());
+        }
+        let input = self.playback_input(&track.path, cx)?;
+        self.playback.stop(cx);
+        let selected = self.selected.contains(&track.node);
+        let card = self.playback_card(self.node(&track.node)?, track, size, selected, cx);
+        let view = cx.new(|cx| Face::new(card, input, cx));
+        self.playback.face = Some(view.clone());
+        Some(view)
+    }
+
+    fn play_action(&mut self, track: Rc<Track>, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+        if self.space || self.hand || self.track_size(&track).is_none() || !self.playback_ready(cx) {
+            return;
+        }
+        self.focus.focus(window, cx);
+        if !self.selected.contains(&track.node) {
+            self.select(vec![track.node.clone()], cx);
+        }
+        if self.cut_playing(cx) {
+            self.pause_cut(cx);
+        }
+        if let Some(view) = self.activate_track(track, cx) {
+            view.update(cx, |face, cx| {
+                face.command(action, cx);
+                if matches!(action, Action::Mute) {
+                    self.playback.muted = face.ui.muted;
+                }
+            });
+            cx.notify();
+        }
+    }
+
+    fn hover_track(&mut self, track: Rc<Track>, over: bool, cx: &mut Context<Self>) {
+        if !over {
+            if self.playback.current(&track, cx).is_some_and(|face| !face.read(cx).manual) {
+                self.playback.stop(cx);
+                cx.notify();
+            }
+            return;
+        }
+        if self.drag.is_some()
+            || self.space
+            || self.hand
+            || self.panel.is_some()
+            || self.cut_playing(cx)
+            || self.playback.face.as_ref().is_some_and(|face| face.read(cx).manual)
+        {
+            return;
+        }
+        if let Some(view) = self.activate_track(track, cx) {
+            view.update(cx, |face, cx| face.command(Action::Preview, cx));
+            cx.notify();
+        }
+    }
+
+    pub(super) fn scrub(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if let Some(Gesture::Seek(track, bounds)) = &self.playback.gesture
+            && let Some(face) = self.playback.current(track, cx)
+        {
+            let progress = fraction(event.position.x, *bounds);
+            face.update(cx, |face, cx| face.command(Action::Seek(progress), cx));
+        }
+    }
+
+    pub(super) fn end_scrub(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.button != MouseButton::Left {
+            return;
+        }
+        match self.playback.gesture.take() {
+            Some(Gesture::Wave(track, start, progress))
+                if f32::from(start.x - event.position.x).hypot(f32::from(start.y - event.position.y)) < 4. =>
+            {
+                self.play_action(track, Action::Seek(progress), window, cx);
+            }
+            Some(Gesture::Seek(track, bounds)) => {
+                self.play_action(track, Action::Seek(fraction(event.position.x, bounds)), window, cx);
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn sync_playback(&mut self, cx: &mut Context<Self>) {
+        if self.playback.board != self.board || self.playback.epoch != self.access_epoch {
+            self.playback.clear(cx);
+            self.playback.board.clone_from(&self.board);
+            self.playback.epoch = self.access_epoch;
+        }
+        if !self.playback_ready(cx) || self.cut_playing(cx) {
+            self.playback.stop(cx);
+            self.playback.gesture = None;
+            return;
+        }
+        if let Some(view) = &self.playback.face {
+            let face = view.read(cx);
+            let selected = self.selected.contains(&face.ui.track.node);
+            if let Some(size) = self.track_size(&face.ui.track)
+                && (selected || !face.manual && !face.ui.track.audio)
+                && (face.manual || matches!(self.drag, None | Some(Drag::Move { .. })) || face.ui.track.audio)
+            {
+                if face.ui.selected != selected || face.ui.size != size || face.ui.capture != self.owner() {
+                    view.update(cx, |face, cx| {
+                        face.ui.selected = selected;
+                        face.ui.size = size;
+                        face.ui.capture = self.owner();
+                        cx.notify();
+                    });
+                }
+                return;
+            }
+            self.playback.stop(cx);
+        }
+        if self.drag.is_none()
+            && let [id] = self.selected.as_slice()
+            && let Some(track) = self.node(id).and_then(Track::from)
+            && track.audio
+            && !self.playback.waves.contains_key(&track)
+        {
+            self.activate_track(Rc::new(track), cx);
+        }
+    }
+
+    pub(super) fn node_playback(&self, node: &Value, size: XY, selected: bool, p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
+        let track = Rc::new(Track::from(node)?);
+        let mut layer = div().id("node-media").absolute().inset_0();
+        if !track.audio {
+            let track = track.clone();
+            layer = layer.on_hover(cx.listener(move |this, over: &bool, _, cx| this.hover_track(track.clone(), *over, cx)));
+        }
+        if let Some(face) = self.playback.current(&track, cx) {
+            layer = layer.child(face.clone().cached(StyleRefinement::default().size_full()));
+        } else if track.audio || selected {
+            layer = layer.child(self.playback_card(node, track, size, selected, cx).view(None, p));
+        } else {
+            layer = layer.flex().items_center().justify_center().child(icon("play-circle", 36, p.on_image));
+        }
+        Some(layer.into_any_element())
+    }
+}

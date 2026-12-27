@@ -112,6 +112,7 @@ impl Canvas {
     }
 
     pub(super) fn request_close(&mut self, destination: Destination, discard: Option<&str>, cx: &mut Context<Self>) {
+        self.playback.clear(cx);
         self.cancel_close();
         if self.studio.active() {
             self.close_photo(false, cx);
