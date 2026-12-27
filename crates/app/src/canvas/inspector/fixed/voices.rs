@@ -85,6 +85,10 @@ pub(super) fn fit(draft: &mut Value, model: &Value) {
 }
 
 impl Entry {
+    fn matches_query(&self, query: &str) -> bool {
+        query.split_whitespace().all(|word| self.search.contains(word))
+    }
+
     fn builtin(voice: &Value) -> Option<Self> {
         let id = voice["id"].as_str()?.to_owned();
         let label = voice["name"].as_str()?.to_owned();
@@ -159,11 +163,27 @@ impl Voices {
 
     fn rows(&self, cx: &App) -> Vec<&Entry> {
         let query = self.query.read(cx).value().trim().to_lowercase();
-        self.roles.iter().chain(&self.builtin).filter(|row| query.split_whitespace().all(|word| row.search.contains(word))).collect()
+        self.roles.iter().chain(&self.builtin).filter(|row| row.matches_query(&query)).collect()
     }
 }
 
 impl Canvas {
+    pub(in crate::canvas) fn builtin_voices(voices: &[Value], query: &str) -> Vec<(String, String, String)> {
+        let query = query.trim().to_lowercase();
+        voices
+            .iter()
+            .filter_map(Entry::builtin)
+            .filter(|entry| entry.matches_query(&query))
+            .map(|entry| (entry.voice, entry.label, entry.note))
+            .collect()
+    }
+
+    pub(in crate::canvas) fn voice_row(row: Stateful<Div>, name: String, note: String, selected: bool, p: Palette) -> Stateful<Div> {
+        row.child(div().min_w_0().max_w(px(164.)).truncate().t_small().child(name))
+            .child(div().flex_1().min_w_0().t_caption().truncate().text_color(p.tertiary).child(note))
+            .when(selected, |row| row.child(icon("check", 16, p.accent)))
+    }
+
     pub(in crate::canvas::inspector) fn open_voices(&mut self, target: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(edit) = &self.inspector.active else { return };
         let draft = &edit.value["draft"];
@@ -395,13 +415,9 @@ impl Canvas {
                 });
             }
             let choice = entry.clone();
-            let row = row
-                .child(div().min_w_0().max_w(px(164.)).truncate().t_small().child(name))
-                .child(div().flex_1().min_w_0().t_caption().truncate().text_color(p.tertiary).child(note))
-                .when(selected, |row| row.child(icon("check", 16, p.accent)))
-                .when(!picker.checking, |row| {
-                    row.on_click(cx.listener(move |this, _, window, cx| this.select_voice(choice.clone(), window, cx)))
-                });
+            let row = Self::voice_row(row, name, note, selected, p).when(!picker.checking, |row| {
+                row.on_click(cx.listener(move |this, _, window, cx| this.select_voice(choice.clone(), window, cx)))
+            });
             list = list.child(
                 div()
                     .v_flex()

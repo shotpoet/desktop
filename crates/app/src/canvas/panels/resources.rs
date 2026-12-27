@@ -5,6 +5,7 @@ use crate::store::assets::thumb;
 
 mod characters;
 mod editor;
+mod look;
 mod view;
 
 use editor::{Editor, Pick};
@@ -132,6 +133,7 @@ pub(in crate::canvas) struct Library {
     character_error: bool,
     loading_characters: Option<Task<()>>,
     editor: Option<Editor>,
+    picture: Option<look::Picture>,
     saving: Option<Task<()>>,
     preview: Option<Task<()>>,
     grab: Option<Grab>,
@@ -201,6 +203,7 @@ impl Library {
 impl Canvas {
     pub(super) fn open_resources(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.library.grab = None;
+        self.library.picture = None;
         if self.library.search.is_none() {
             let input = cx.new(|cx| InputState::new(window, cx).placeholder(t("library.search")));
             cx.subscribe(&input, |this, _, event: &InputEvent, cx| {

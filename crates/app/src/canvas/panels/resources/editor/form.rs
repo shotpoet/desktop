@@ -6,7 +6,7 @@ fn label(key: &str, p: Palette) -> Div {
     div().t_caption().text_color(p.secondary).child(t(key))
 }
 
-fn input(state: &Entity<InputState>, saving: bool, p: Palette) -> Div {
+pub(super) fn input(state: &Entity<InputState>, saving: bool, p: Palette) -> Div {
     div()
         .min_w_0()
         .flex_1()
@@ -37,6 +37,7 @@ impl Canvas {
     pub(in crate::canvas::panels::resources) fn character_editor(&self, edit: &Editor, cx: &Context<Self>) -> Div {
         let p = cx.theme();
         let saving = self.library.saving();
+        let changed = edit.origin.as_ref().is_some_and(|origin| !origin.current(self));
         let mut fields = div()
             .v_flex()
             .gap(px(8.))
@@ -133,7 +134,11 @@ impl Canvas {
                                 if let Some(edit) = &mut this.library.editor
                                     && i < edit.looks.len()
                                 {
-                                    edit.looks.remove(i);
+                                    let removed = edit.looks.remove(i);
+                                    if edit.origin.as_ref().is_some_and(|origin| removed.file.as_ref().is_some_and(|f| f.id() == origin.id))
+                                    {
+                                        edit.origin = None;
+                                    }
                                     cx.notify();
                                 }
                             },
@@ -191,6 +196,7 @@ impl Canvas {
             .min_h_0()
             .gap(px(6.))
             .child(div().id("character-fields").track_scroll(&edit.scroll).overflow_y_scroll().min_h_0().child(fields))
+            .when(changed, |d| d.child(div().flex_none().t_caption().text_color(p.warning).child(t("canvasLibrary.sourceChanged"))))
             .child(
                 div()
                     .h_flex()
@@ -216,7 +222,7 @@ impl Canvas {
                     .child(
                         button::primary("save-character", t("common.save"))
                             .small()
-                            .disabled(saving || !edit.valid(cx))
+                            .disabled(saving || changed || !edit.valid(cx))
                             .on_click(cx.listener(|this, _, _, cx| this.save_character(false, cx))),
                     ),
             )
@@ -273,9 +279,10 @@ impl Canvas {
                 .child(div().flex_1().min_w_0().t_body().truncate().child(name))
                 .child(icon("chevron-down", 14, p.secondary))
                 .when(!saving, |el| {
-                    el.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                    el.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
                         if let Some(form) = &mut this.library.editor {
                             form.choices = (form.choices != Some(choice)).then_some(choice);
+                            form.voice_search = (form.choices == Some(Choices::Voices)).then(|| voices::Search::new(window, cx));
                             form.scroll.scroll_to_bottom();
                             cx.notify();
                         }
@@ -290,38 +297,32 @@ impl Canvas {
         if !voices.is_empty() {
             body = body.child(label("canvasLibrary.voice", p)).child(choice("character-voice", current.to_owned(), Choices::Voices));
         }
-        if let Some(choices) = edit.choices
+        if let Some(search) = &edit.voice_search
             && !saving
         {
-            let options: Vec<_> = if choices == Choices::Models {
-                std::iter::once((t("canvasLibrary.noVoice"), Value::Null))
-                    .chain(self.library.speech.iter().map(|model| {
-                        (
-                            text(&model["name"]).to_owned(),
-                            json!({"model":model["id"],"spec":{"operation":"speech","voice":model["voices"][0]["id"]}}),
-                        )
-                    }))
-                    .collect()
-            } else {
-                voices.iter().map(|v| (text(&v["name"]).to_owned(), v["id"].clone())).collect()
-            };
-            body = body.child(div().id("voice-choices").max_h(px(154.)).overflow_y_scroll().children(options.into_iter().enumerate().map(
+            body = body.child(search.list(voices, &edit.voice["spec"]["voice"], p, cx));
+        } else if edit.choices == Some(Choices::Models) && !saving {
+            let options = std::iter::once((t("canvasLibrary.noVoice"), Value::Null)).chain(self.library.speech.iter().map(|model| {
+                (
+                    text(&model["name"]).to_owned(),
+                    json!({"model":model["id"],"spec":{"operation":"speech","voice":model["voices"][0]["id"]}}),
+                )
+            }));
+            body = body.child(div().id("voice-choices").max_h(px(154.)).overflow_y_scroll().children(options.enumerate().map(
                 |(i, (name, value))| {
-                    row(("voice-choice", i), "voice", name, p).on_click(cx.listener(move |this, _, window, cx| {
-                        if let Some(form) = &mut this.library.editor {
-                            if choices == Choices::Models {
+                    row(("voice-choice", i), "voice", name, p)
+                        .when(edit.voice["model"] == value["model"], |row| row.child(icon("check", 16, p.accent)))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if let Some(form) = &mut this.library.editor {
                                 if form.voice["model"] != value["model"] {
                                     form.voice = value.clone();
                                     form.style.update(cx, |s, cx| s.set_value("", window, cx));
                                 }
-                            } else {
-                                form.voice["spec"]["voice"] = value.clone();
+                                form.choices = None;
+                                form.scroll.scroll_to_bottom();
+                                cx.notify();
                             }
-                            form.choices = None;
-                            form.scroll.scroll_to_bottom();
-                            cx.notify();
-                        }
-                    }))
+                        }))
                 },
             )));
         }

@@ -66,7 +66,7 @@ def handle(method, path, query, body, state):
         image = library(state)['files']['look-rain']['file']
         assets = [{'key': 'asset-rain', 'name': '旅客', 'kind': 'character', 'file': image, 'updatedAt': now()}]
         return 200, {'project': project, 'assets': assets if project else []}
-    match = re.fullmatch(r'/api/characters(?:/([^/]+))?', path)
+    match = re.fullmatch(r'/api/characters(?:/([^/]+)(/looks)?)?', path)
     if not match:
         return None
     lib = library(state)
@@ -74,6 +74,20 @@ def handle(method, path, query, body, state):
     role = next((c for c in roles if c['key'] == match[1]), None)
     if match[1] and not role:
         return 404, {}
+    if match[2]:
+        if method != 'POST':
+            return 405, {}
+        name = body.get('name', '').strip()
+        media = lib['files'].get(body.get('asset'))
+        if len(name) > 40 or not media or media['file']['kind'] != 'image' or media['file'].get('deletedAt'):
+            return 400, {}
+        if any((look.get('media') or {}).get('file', {}).get('id') == body['asset'] for look in role['looks']):
+            return 200, role
+        if len(role['looks']) >= 20:
+            return 400, {}
+        role['looks'].append({'key': f'look{time.time_ns()}', 'name': name, 'media': media})
+        role['updatedAt'] = max(now(), role['updatedAt'] + 1)
+        return 200, role
     if method == 'GET' and not match[1]:
         return 200, roles
     if method == 'DELETE' and role:

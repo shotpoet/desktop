@@ -285,6 +285,7 @@ impl Canvas {
                             body = body.child(item("agent-script", "canvas.script.fromVideo").on_click(source("script")));
                         }
                         if media(node) == "image" {
+                            body = body.children(self.save_look_action(node, p, cx));
                             body = body.child(item("type-video", "canvas.menu.animate").on_click(cx.listener(|this, _, _, cx| {
                                 this.sources = this.selected.clone();
                                 this.anchor = None;

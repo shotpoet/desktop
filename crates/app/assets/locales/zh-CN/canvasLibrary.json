@@ -1,5 +1,12 @@
 {
   "title": "角色库",
+  "saveLook": "存入角色库",
+  "chooseRole": "选择角色，将图片添加为造型。",
+  "lookAdded": "造型已添加",
+  "full": "已满 20 个造型",
+  "sourceChanged": "原图已更换或移除，请重新选择。",
+  "finishEditing": "请先保存或放弃当前角色的修改。",
+  "teamShared": "与「{team}」全体成员共享",
   "new": "新建角色",
   "edit": "编辑角色",
   "empty": "还没有角色",

@@ -3,11 +3,13 @@
 use super::*;
 use shotpoet_core::api::library::{Upload, UploadFile};
 
+mod asset;
 mod download;
 mod extract;
 mod tasks;
 mod video;
 
+pub(super) use asset::Asset;
 pub(super) use extract::{Derivative, Placement};
 pub(super) use tasks::{Scope, member_limit};
 pub(super) use video::erase::EraseState;

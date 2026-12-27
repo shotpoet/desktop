@@ -1,5 +1,12 @@
 {
   "title": "Personajes",
+  "saveLook": "Guardar en personajes",
+  "chooseRole": "Elige un personaje para añadir la imagen como apariencia.",
+  "lookAdded": "Apariencia añadida",
+  "full": "Límite de 20 apariencias",
+  "sourceChanged": "La imagen original cambió o se eliminó. Vuelve a elegirla.",
+  "finishEditing": "Primero guarda o descarta los cambios del personaje actual.",
+  "teamShared": "Compartido con todo el equipo {team}",
   "new": "Nuevo personaje",
   "edit": "Editar personaje",
   "empty": "Todavía no hay personajes",

@@ -5,6 +5,7 @@ use gpui_kit::component::input::{Input, Textarea, TextareaState};
 use shotpoet_core::api::library::UploadFile;
 
 mod form;
+mod voices;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Pick {
@@ -30,6 +31,7 @@ pub(super) struct Editor {
     pub name: Entity<InputState>,
     pub picking: Option<Pick>,
     pub conflict: bool,
+    pub origin: Option<media::Asset>,
     original: Value,
     description: Entity<TextareaState>,
     looks: Vec<Look>,
@@ -38,6 +40,7 @@ pub(super) struct Editor {
     voice: Value,
     style: Entity<TextareaState>,
     choices: Option<Choices>,
+    voice_search: Option<voices::Search>,
     previous_search: String,
     previous_source: Source,
     scroll: ScrollHandle,
@@ -85,7 +88,9 @@ impl Editor {
             sample,
             picking: None,
             conflict: false,
+            origin: None,
             choices: None,
+            voice_search: None,
             previous_search: String::new(),
             previous_source: Source::default(),
             scroll: ScrollHandle::new(),
@@ -99,6 +104,14 @@ impl Editor {
 
     pub(super) fn existing(&self) -> bool {
         !self.key.is_empty()
+    }
+
+    pub(super) fn with_picture(picture: look::Picture, window: &mut Window, cx: &mut Context<Canvas>) -> Self {
+        let mut edit = Self::new(None, window, cx);
+        edit.name.update(cx, |name, cx| name.set_value(picture.name, window, cx));
+        edit.origin = Some(picture.origin);
+        edit.looks.push(Look { key: String::new(), name: field("", "canvasLibrary.lookName", 40, window, cx), file: Some(picture.item) });
+        edit
     }
 
     pub(super) fn set_conflict(&mut self, conflict: bool) {

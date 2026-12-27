@@ -1,5 +1,12 @@
 {
   "title": "Characters",
+  "saveLook": "Save to characters",
+  "chooseRole": "Choose a character to add this image as a look.",
+  "lookAdded": "Look added",
+  "full": "20 looks reached",
+  "sourceChanged": "The original image changed or was removed. Choose it again.",
+  "finishEditing": "Save or discard the current character edits first.",
+  "teamShared": "Shared with everyone in {team}",
   "new": "New character",
   "edit": "Edit character",
   "empty": "No characters yet",

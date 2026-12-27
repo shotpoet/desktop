@@ -42,6 +42,7 @@ impl Canvas {
         let characters = lib.tab(panel);
         let picking = lib.picker(panel);
         let editor = lib.editor.as_ref().filter(|_| characters && picking.is_none());
+        let picture = lib.picture.as_ref().filter(|_| characters && editor.is_none());
         let Rect { x, y, w, h } = self.flyout_rect(panel);
         let left = x.min(self.size.0 - w - 14. - self.inspector_width()).max(8.);
         let top = y.min(self.size.1 - h - 20.).max(8.);
@@ -78,7 +79,9 @@ impl Canvas {
                 }
             }));
         let mut header = div().h_flex().items_center().flex_none().gap(px(4.));
-        if let Some(edit) = editor {
+        if picture.is_some() {
+            header = header.child(div().pl(px(8.)).flex_1().truncate().t_body_strong().child(t("canvasLibrary.saveLook")));
+        } else if let Some(edit) = editor {
             header = header.child(div().pl(px(8.)).flex_1().truncate().t_body_strong().child(t(if edit.existing() {
                 "canvasLibrary.edit"
             } else {
@@ -116,7 +119,7 @@ impl Canvas {
         }
         let list_characters = characters && editor.is_none() && picking.is_none();
         let files = if editor.is_none() && !list_characters { self.resource_items(panel, cx) } else { Vec::new() };
-        let rows = if list_characters { self.matching_characters(cx) } else { Vec::new() };
+        let rows = if list_characters && !(picture.is_some() && lib.character_error) { self.matching_characters(cx) } else { Vec::new() };
         if editor.is_none() {
             let count = if list_characters { rows.len() } else { files.len() };
             header = header.child(div().t_caption().text_color(p.tertiary).child(count.to_string())).child(
@@ -138,6 +141,38 @@ impl Canvas {
                 cx.notify();
             },
         ))));
+        if characters && let Some(team) = &self.store.read(cx).account.workspace {
+            let name = if team.name.is_empty() { &team.key } else { &team.name };
+            card = card.child(
+                div()
+                    .flex_none()
+                    .px(px(6.))
+                    .t_caption()
+                    .truncate()
+                    .text_color(p.secondary)
+                    .child(t_with("canvasLibrary.teamShared", &[("team", name.clone())])),
+            );
+        }
+        if let Some(source) = picture {
+            let current = source.origin.current(self);
+            card = card.child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(4.))
+                    .flex_none()
+                    .child(div().size(px(46.)).rounded(px(8.)).overflow_hidden().child(self.resource_cover(&source.item, p, cx)))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .t_caption()
+                            .text_color(if current { p.secondary } else { p.warning })
+                            .child(t(if current { "canvasLibrary.chooseRole" } else { "canvasLibrary.sourceChanged" })),
+                    ),
+            );
+        }
         if let Some(edit) = editor {
             card = card.child(self.character_editor(edit, cx));
         } else {
@@ -149,6 +184,7 @@ impl Canvas {
                 search = search.child(
                     button::outline("new-character", t("canvasLibrary.new"))
                         .small()
+                        .disabled(lib.saving() || picture.is_some_and(|source| !source.origin.current(self)))
                         .on_click(cx.listener(|this, _, window, cx| this.edit_character(None, window, cx))),
                 );
             } else if panel != Panel::Library || picking.is_some() {
@@ -210,7 +246,11 @@ impl Canvas {
                 card = card.child(div().p(px(8.)).t_caption().text_color(p.tertiary).child(message));
             }
             let mut list = div().id("library-grid").min_h_0().overflow_y_scroll().track_scroll(&lib.scroll);
-            if list_characters {
+            if let Some(source) = picture {
+                list = list.children(
+                    rows.into_iter().enumerate().map(|(index, character)| self.look_destination(index, character, source, p, cx)),
+                );
+            } else if list_characters {
                 list = list
                     .children(rows.into_iter().enumerate().map(|(index, character)| self.character_row(index, character, w - 16., p, cx)));
             } else {
@@ -290,7 +330,7 @@ impl Canvas {
             .into_any_element()
     }
 
-    fn clear_search(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn clear_search(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(input) = &self.library.search {
             input.update(cx, |s, cx| s.set_value("", window, cx));
         }

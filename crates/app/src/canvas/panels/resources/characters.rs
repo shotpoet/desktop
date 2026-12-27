@@ -1,6 +1,13 @@
 //! 角色的造型图和参考音频可以单独放置，画布只记录各自的文件来源
 
 use super::*;
+use crate::canvas::media::Scope;
+
+enum Change {
+    Save,
+    Delete,
+    Append(String),
+}
 
 fn voice_name<'a>(character: &'a Value, models: &'a [Value]) -> &'a str {
     let voice = &character["voice"];
@@ -15,10 +22,11 @@ fn voice_name<'a>(character: &'a Value, models: &'a [Value]) -> &'a str {
 
 impl Canvas {
     pub(super) fn fetch_characters(&mut self, cx: &mut Context<Self>) {
-        if !self.owner() || self.denied || self.library.loading_characters.is_some() || self.library.saving() {
+        if !self.can_import(cx) || self.library.loading_characters.is_some() || self.library.saving() {
             return;
         }
-        let client = self.client(cx);
+        let scope = Scope::new(self, cx);
+        let client = scope.client.clone();
         self.library.loading_characters = Some(cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move {
                 tokio::join!(client.get::<Option<Vec<Value>>>("/api/characters"), client.get::<Option<Vec<Value>>>("/api/audio-models"))
@@ -26,7 +34,7 @@ impl Canvas {
             .await;
             let _ = this.update(cx, |this, cx| {
                 this.library.loading_characters = None;
-                if !this.owner() || this.denied {
+                if !scope.current(this, cx) {
                     return;
                 }
                 let lib = &mut this.library;
@@ -129,6 +137,17 @@ impl Canvas {
         if !self.owner() || self.denied || self.library.saving() {
             return;
         }
+        if id.is_none()
+            && let Some(source) = self.library.picture.take()
+        {
+            if source.origin.current(self) && self.can_import(cx) {
+                self.library.editor = Some(Editor::with_picture(source, window, cx));
+            } else {
+                toast::error(cx, t("canvas.history.changed"));
+            }
+            cx.notify();
+            return;
+        }
         let character = id.and_then(|id| self.library.characters.iter().find(|role| key(role) == id));
         if id.is_some() && character.is_none() {
             return;
@@ -163,38 +182,94 @@ impl Canvas {
             return;
         }
         let Some(edit) = &self.library.editor else { return };
-        if delete && !edit.existing() || !delete && !edit.valid(cx) {
+        if delete && !edit.existing() || !delete && (!edit.valid(cx) || edit.origin.as_ref().is_some_and(|origin| !origin.current(self))) {
             return;
         }
-        let body = edit.body(cx);
-        let id = edit.key.clone();
-        let client = self.client(cx);
+        let change = if delete { Change::Delete } else { Change::Save };
+        self.write_character(edit.key.clone(), edit.body(cx), change, edit.origin.clone(), cx);
+    }
+
+    pub(super) fn append_look(&mut self, id: &str, cx: &mut Context<Self>) {
+        let lib = &self.library;
+        if lib.character_error || lib.loading_characters.is_some() || lib.editor.is_some() || self.panel != Some(Panel::Library) {
+            return;
+        }
+        let Some(source) = &lib.picture else { return };
+        let Some(role) = lib.characters.iter().find(|role| key(role) == id) else { return };
+        let body = json!({"name":"","asset":source.item.id()});
+        self.write_character(id.to_owned(), body, Change::Append(text(&role["name"]).to_owned()), Some(source.origin.clone()), cx);
+    }
+
+    fn write_character(&mut self, id: String, body: Value, change: Change, origin: Option<media::Asset>, cx: &mut Context<Self>) {
+        if !self.can_import(cx) || self.library.saving() {
+            return;
+        }
+        let scope = Scope::new(self, cx);
+        let delete = matches!(change, Change::Delete);
+        let append = matches!(change, Change::Append(_));
         self.library.loading_characters = None;
         self.library.saving = Some(cx.spawn(async move |this, cx| {
-            let key_for_request = id.clone();
-            let result = shotpoet_core::spawn(async move {
-                let path = format!("/api/characters/{key_for_request}");
-                if delete {
-                    let latest = client.get::<Vec<Value>>("/api/characters").await?;
-                    if !latest.iter().any(|item| key(item) == key_for_request && item["updatedAt"] == body["updatedAt"]) {
+            let review = scope.clone();
+            let verify = origin.is_some();
+            let target = id.clone();
+            let version = body["updatedAt"].clone();
+            let review = shotpoet_core::spawn(async move {
+                review.profile().await?;
+                if delete || append {
+                    let latest = review.client.get::<Option<Vec<Value>>>("/api/characters").await?.unwrap_or_default();
+                    let role = latest.iter().find(|item| key(item) == target);
+                    let matches = role.is_some_and(|item| match &change {
+                        Change::Append(name) => text(&item["name"]) == name,
+                        _ => item["updatedAt"] == version,
+                    });
+                    if !matches {
                         return Err(Error::Status { status: 409, message: String::new() });
                     }
-                    client.call::<Value>(Method::DELETE, &path).await
-                } else if key_for_request.is_empty() {
-                    client.post::<_, Value>("/api/characters", &body).await
-                } else {
-                    client.put::<_, Value>(&path, &body).await
                 }
+                Ok(if verify { Some(review.snapshot().await) } else { None })
             })
-            .await;
+            .await
+            .unwrap_or_else(|_| Err(Error::Server(String::new())));
+            let Ok(ready) = this.update(cx, |this, cx| {
+                if !scope.current(this, cx) {
+                    return Err(Error::WorkspaceGone);
+                }
+                if let (Some(origin), Some(snapshot)) = (origin, review?) {
+                    origin.verify(this, snapshot, cx)?;
+                }
+                Ok(())
+            }) else {
+                return;
+            };
+            let client = scope.client.clone();
+            let path = format!("/api/characters/{id}");
+            let create = id.is_empty();
+            let result = match ready {
+                Err(error) => Err(error),
+                Ok(()) => shotpoet_core::spawn(async move {
+                    if delete {
+                        client.call::<Value>(Method::DELETE, &path).await
+                    } else if append {
+                        client.post::<_, Value>(&format!("{path}/looks"), &body).await
+                    } else if create {
+                        client.post::<_, Value>("/api/characters", &body).await
+                    } else {
+                        client.put::<_, Value>(&path, &body).await
+                    }
+                })
+                .await
+                .unwrap_or_else(|_| Err(Error::Server(String::new()))),
+            };
             let _ = this.update(cx, |this, cx| {
                 this.library.saving = None;
-                if !this.owner() || this.denied {
+                if !scope.current(this, cx) {
+                    this.cancel_close();
+                    cx.notify();
                     return;
                 }
                 let lib = &mut this.library;
                 match result {
-                    Ok(Ok(item)) if delete || !key(&item).is_empty() => {
+                    Ok(item) if delete || (!key(&item).is_empty() && (create || key(&item) == id)) => {
                         if delete {
                             lib.characters.retain(|role| key(role) != id);
                         } else {
@@ -203,8 +278,9 @@ impl Canvas {
                             } else {
                                 lib.characters.insert(0, item);
                             }
-                            toast::show(cx, t("canvasLibrary.saved"), true);
+                            toast::show(cx, t(if append { "canvasLibrary.lookAdded" } else { "canvasLibrary.saved" }), true);
                         }
+                        lib.picture = None;
                         lib.editor = None;
                         lib.reset_page();
                         this.load_thumbnails(cx);
@@ -213,19 +289,23 @@ impl Canvas {
                         }
                     }
                     failure => {
-                        this.closing = false;
+                        this.cancel_close();
                         match failure {
-                            Ok(Err(Error::Unauthorized)) => {
+                            Err(Error::Unauthorized) => {
                                 this.library = Library::default();
                                 this.store.update(cx, |_, cx| cx.emit(SessionExpired));
                             }
-                            Ok(Err(Error::Status { status: 409 | 404, .. })) if !id.is_empty() => {
-                                if let Some(edit) = &mut lib.editor {
+                            Err(Error::Status { status: 409 | 404, .. }) if !id.is_empty() => {
+                                if let Some(edit) = &mut this.library.editor {
                                     edit.set_conflict(true);
+                                } else {
+                                    toast::error(cx, t("canvas.history.changed"));
                                 }
                                 this.fetch_characters(cx);
                             }
-                            Ok(Err(Error::Status { message, .. })) if !message.is_empty() => toast::error(cx, translate_server(&message)),
+                            Err(Error::Status { status: 400..=499, message } | Error::Server(message)) if !message.is_empty() => {
+                                toast::error(cx, translate_server(&message))
+                            }
                             _ => toast::error(cx, t(if delete { "canvasLibrary.deleteFailed" } else { "canvasLibrary.saveFailed" })),
                         }
                     }
