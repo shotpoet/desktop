@@ -639,6 +639,7 @@ impl Render for Canvas {
             self.mode_change = None;
         }
         self.finish_import(window, cx);
+        self.resume_edits(window, cx);
         if self.loose {
             self.place_loose(cx);
         }

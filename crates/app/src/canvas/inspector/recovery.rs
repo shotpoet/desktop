@@ -127,7 +127,13 @@ impl Canvas {
             .p(px(14.))
             .t_body()
             .text_color(p.primary)
-            .child(t(if exists { "canvasInspector.unsaved" } else { "canvasInspector.detached" }))
+            .child(t(if !exists {
+                "canvasInspector.detached"
+            } else if edit.save_error == Some(SaveError::Retrying) {
+                "canvasInspector.retrying"
+            } else {
+                "canvasInspector.unsaved"
+            }))
             .when(!preview.is_empty(), |d| d.child(div().truncate().t_small().text_color(p.secondary).child(preview)))
             .child(
                 div()

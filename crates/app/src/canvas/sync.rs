@@ -2,6 +2,15 @@
 
 use super::*;
 
+pub(super) fn save_retry_delay(error: &Error, failures: u8) -> Option<Duration> {
+    let seconds = match error {
+        Error::RateLimited { retry_after, .. } => retry_after.unwrap_or(60).max(1),
+        Error::Network(_) | Error::Status { status: 408 | 500..=599, .. } => (2_u64 << failures.min(4)).min(30),
+        _ => return None,
+    };
+    Some(Duration::from_secs(seconds))
+}
+
 #[derive(Clone)]
 pub(super) struct Command {
     method: Method,
@@ -303,7 +312,7 @@ impl Canvas {
         self.finish_fork(cx);
         self.relayout();
         self.sync_photo();
-        self.director_sync();
+        self.director_sync(cx);
         if self.owner() {
             self.refresh_run(cx);
             self.watch_outputs(cx);
@@ -559,14 +568,15 @@ impl Canvas {
                         this.reshoot_pending.clear();
                         this.closing = false;
                         let conflict = matches!(err, Error::Status { status: 409, .. });
-                        this.director_error();
+                        let retry = this.retry_inspector(&err, cx);
+                        this.director_error(&err, cx);
                         while let Some((pending, origin)) = this.writes.pop_back() {
                             if let Direction::Inspector(id) = origin {
-                                this.inspector_result(id, Some(&pending.body));
+                                this.inspector_result(id, Some((&pending.body, retry)));
                             }
                         }
                         match direction {
-                            Direction::Inspector(id) => this.inspector_result(id, Some(&command.body)),
+                            Direction::Inspector(id) => this.inspector_result(id, Some((&command.body, retry))),
                             Direction::Undo | Direction::Redo if !conflict => {
                                 let history = if direction == Direction::Undo { &mut this.undo } else { &mut this.redo };
                                 history.push(std::sync::Arc::unwrap_or_clone(command));
@@ -587,6 +597,10 @@ impl Canvas {
                         } else {
                             translate_server(&err.to_string())
                         };
+                        if retry && matches!(direction, Direction::Inspector(_)) {
+                            cx.notify();
+                            return;
+                        }
                         toast::error(cx, message);
                         this.load(true, cx);
                     }

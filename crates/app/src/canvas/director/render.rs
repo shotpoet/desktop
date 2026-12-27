@@ -1,6 +1,7 @@
 //! 3D 导演台的透视投影、骨架和实体渲染
 
-use serde_json::{Value, json};
+use super::motion::Frame;
+use serde_json::Value;
 use tiny_skia::Pixmap;
 
 mod body;
@@ -50,28 +51,6 @@ fn clip(a: V, b: V) -> V {
     p
 }
 
-pub(super) fn camera_at(camera: &Value, progress: f32) -> Value {
-    let keys = camera["keys"].as_array().map_or(&[][..], Vec::as_slice);
-    if keys.len() < 2 {
-        return keys.first().cloned().unwrap_or_default();
-    }
-    let last = keys.len() - 1;
-    let t = progress.clamp(0., 1.);
-    let along = t * t * (3. - 2. * t) * last as f32;
-    let i = (along as usize).min(last - 1);
-    let u = along - i as f32;
-    let curve = |field: &str| -> V {
-        let [a, b, c, d] = [i.saturating_sub(1), i, i + 1, (i + 2).min(last)].map(|index| vec(&keys[index][field]));
-        std::array::from_fn(|j| {
-            0.5 * (2. * b[j]
-                + (c[j] - a[j]) * u
-                + (2. * a[j] - 5. * b[j] + 4. * c[j] - d[j]) * u * u
-                + (3. * b[j] - a[j] - 3. * c[j] + d[j]) * u * u * u)
-        })
-    };
-    json!({"position":curve("position"), "target":curve("target")})
-}
-
 const NEAR: f32 = 0.05;
 struct View {
     eye: V,
@@ -103,25 +82,72 @@ pub(super) fn project(scene: &Value, camera_key: &Value, point: V, width: f32, h
     let local = camera.local(point);
     (local[2] > NEAR).then(|| camera.screen(local))
 }
+
+pub(super) fn trails(image: &mut Pixmap, scene: &Value, key: &Value) {
+    use super::{active, array, motion};
+    use tiny_skia::{LineCap, Paint, PathBuilder, Stroke, Transform};
+    let view = View::new(scene, key, image.width() as f32, image.height() as f32);
+    let mut line = |color: u32, sample: &dyn Fn(f32) -> V| {
+        let mut path = PathBuilder::new();
+        let mut visible = false;
+        for i in 0..=64 {
+            let local = view.local(sample(i as f32 / 64.));
+            if local[2] <= NEAR {
+                visible = false;
+                continue;
+            }
+            let (x, y) = view.screen(local);
+            if visible {
+                path.line_to(x, y)
+            } else {
+                path.move_to(x, y)
+            }
+            visible = true;
+        }
+        if let Some(path) = path.finish() {
+            let [_, r, g, b] = color.to_be_bytes();
+            let mut paint = Paint::default();
+            paint.set_color_rgba8(r, g, b, 200);
+            let stroke = Stroke { width: 2., line_cap: LineCap::Round, ..Default::default() };
+            image.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+        }
+    };
+    let camera = active(scene);
+    if array(&camera["keys"]).len() > 1 {
+        line(0xc8553d, &|t| vec(&motion::camera_at(camera, t)["position"]));
+    }
+    for item in array(&scene["items"]) {
+        if array(&item["steps"]).is_empty() {
+            continue;
+        }
+        let color = u32::from_str_radix(item["color"].as_str().unwrap_or_default().trim_start_matches('#'), 16).unwrap_or(0xb9b4aa);
+        line(color, &|t| {
+            let [x, _, z] = motion::position_at(item, t);
+            [x, 0.02, z]
+        });
+    }
+}
+
 pub(super) struct World {
     meshes: Vec<mesh::Mesh>,
     marks: Vec<[V; 18]>,
 }
 
 impl World {
-    pub fn new(scene: &Value) -> Self {
+    pub fn new(scene: &Value, frame: Frame) -> Self {
         let mut meshes = vec![];
         let mut marks = vec![];
-        for item in scene["items"].as_array().into_iter().flatten().take(60) {
+        for (i, item) in scene["items"].as_array().into_iter().flatten().take(60).enumerate() {
+            let item = frame.item(i, item);
             let text = item["color"].as_str().unwrap_or("#b9b4aa");
             let [_, r, g, b] = u32::from_str_radix(text.trim_start_matches('#'), 16).unwrap_or(0xb9b4aa).to_be_bytes();
             let color = [r as f32, g as f32, b as f32];
             if item["kind"] == "figure" {
-                let figure = body::figure(item);
+                let figure = body::figure(&item);
                 meshes.extend(figure.bones.iter().map(|bone| mesh::Mesh::capsule(bone, color)));
                 marks.push(figure.marks);
             } else {
-                meshes.push(mesh::Mesh::block(item, color));
+                meshes.push(mesh::Mesh::block(&item, color));
             }
         }
         Self { meshes, marks }
@@ -137,8 +163,4 @@ impl World {
         }
         image
     }
-}
-
-pub(super) fn picture(scene: &Value, camera_key: &Value, kind: &str, width: u32, height: u32) -> Pixmap {
-    World::new(scene).draw(scene, camera_key, kind, width, height)
 }

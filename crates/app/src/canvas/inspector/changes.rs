@@ -14,14 +14,16 @@ fn merge(base: &mut Value, local: &mut Value, remote: &Value, theirs: bool) -> b
     false
 }
 
+const GROUPS: [&str; 3] = ["shots", "characters", "scenes"];
+
+fn same_ids(a: &[Value], b: &[Value]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a["id"].is_string() && a["id"] == b["id"])
+}
+
 pub(super) fn same_rows(old: &Value, next: &Value) -> bool {
-    ["shots", "scenes", "characters"].into_iter().all(|group| {
-        if !old[group].is_array() || !next[group].is_array() {
-            return old.get(group) == next.get(group);
-        }
-        let a = array(&old[group]);
-        let b = array(&next[group]);
-        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a["id"].is_string() && a["id"] == b["id"])
+    GROUPS.iter().all(|&group| match (old[group].as_array(), next[group].as_array()) {
+        (Some(a), Some(b)) => same_ids(a, b),
+        _ => old.get(group) == next.get(group),
     })
 }
 
@@ -51,19 +53,78 @@ fn merge_cells(base: &mut Value, local: &mut Value, remote: &Value, theirs: bool
     conflict
 }
 
-// 镜头或角色增删、换序时按完整脚本处理。行标识一致时分别合并单元格
+// 一方插入行或调整顺序时，将另一方的单元格修改按行标识放回新位置
+fn merge_reordered(base: &Value, local: &Value, remote: &Value) -> Option<Value> {
+    let mut merged = local.clone();
+    if merge_cells(&mut base.clone(), &mut merged, remote, false, &GROUPS) {
+        return None;
+    }
+    for group in GROUPS {
+        if base.get(group).is_none() && local.get(group).is_none() && remote.get(group).is_none() {
+            continue;
+        }
+        let old = base[group].as_array()?;
+        let mine = local[group].as_array()?;
+        let next = remote[group].as_array()?;
+        let (ordered, edits) = if same_ids(old, mine) {
+            (next, mine)
+        } else if same_ids(old, next) {
+            (mine, next)
+        } else {
+            return None;
+        };
+        let mut rows = ordered.clone();
+        let mut ids = HashMap::new();
+        for (i, row) in ordered.iter().enumerate() {
+            let id = row["id"].as_str()?;
+            if id.is_empty() || ids.insert(id, i).is_some() {
+                return None;
+            }
+        }
+        // 删除角色会联动修改镜头引用，遇到删除、标识重复或同一单元格冲突时保留两份脚本
+        for (before, edited) in old.iter().zip(edits) {
+            let index = ids.remove(before["id"].as_str()?)?;
+            if merge_cells(&mut before.clone(), &mut rows[index], edited, false, &[]) {
+                return None;
+            }
+        }
+        merged[group] = Value::Array(rows);
+    }
+    Some(merged)
+}
+
 fn merge_script(base: &mut Value, local: &mut Value, remote: &Value, theirs: bool) -> bool {
-    if base == remote || base == local || local == remote || !same_rows(base, local) || !same_rows(base, remote) {
+    if base == remote || base == local || local == remote {
         return merge(base, local, remote, theirs);
     }
-    let groups = ["shots", "characters", "scenes"];
-    let mut conflict = merge_cells(base, local, remote, theirs, &groups);
-    for group in groups {
+    if !same_rows(base, local) || !same_rows(base, remote) {
+        if let Some(merged) = merge_reordered(base, local, remote) {
+            *base = remote.clone();
+            *local = merged;
+            return false;
+        }
+        return merge(base, local, remote, theirs);
+    }
+    let mut conflict = merge_cells(base, local, remote, theirs, &GROUPS);
+    for group in GROUPS {
         for (i, row) in array(&remote[group]).iter().enumerate() {
             conflict |= merge_cells(&mut base[group][i], &mut local[group][i], row, theirs, &[]);
         }
     }
     conflict
+}
+
+pub(super) fn update_history(stack: &mut Vec<Value>, previous: &Value, current: &Value) {
+    for i in (0..stack.len()).rev() {
+        if merge_script(&mut previous.clone(), &mut stack[i], current, false) {
+            stack.drain(..=i);
+            break;
+        }
+    }
+    stack.dedup();
+    if stack.last() == Some(current) {
+        stack.pop();
+    }
 }
 
 impl Edit {
@@ -122,12 +183,24 @@ impl Edit {
         conflict
     }
 
-    pub(super) fn reconcile(&mut self, remote: &Value, theirs: bool, window: &mut Window, cx: &mut Context<Canvas>) {
+    pub(super) fn reconcile(
+        &mut self,
+        remote: &Value,
+        theirs: bool,
+        sheet: Option<&mut script::Sheet>,
+        window: &mut Window,
+        cx: &mut Context<Canvas>,
+    ) {
+        let previous =
+            sheet.filter(|s| s.matches(self) && self.base["script"] != remote["script"]).map(|s| (s, self.value["script"].clone()));
         let conflict = self.combine(remote, theirs);
+        if let Some((sheet, previous)) = previous {
+            sheet.reconcile(&previous, &self.value["script"]);
+        }
         self.save_error = if conflict {
             Some(SaveError::Conflict)
-        } else if self.dirty() && self.save_error == Some(SaveError::Failed) && !theirs {
-            Some(SaveError::Failed)
+        } else if self.dirty() && matches!(self.save_error, Some(SaveError::Failed | SaveError::Retrying)) && !theirs {
+            self.save_error
         } else {
             None
         };
@@ -146,7 +219,7 @@ impl Edit {
     }
 
     // 同一节点连续提交时，从后向前恢复各字段的编辑起点，保留输入框中的最新内容
-    fn failed(&mut self, patch: &Value) {
+    fn failed(&mut self, patch: &Value, retry: bool) {
         for (field, expected) in [("name", "expectName"), ("text", "expectText"), ("script", "expectScript")] {
             if let Some(value) = patch.get(expected) {
                 self.base[field] = value.clone();
@@ -156,7 +229,7 @@ impl Edit {
             self.base["inputs"] = expected["inputs"].clone();
             self.base["draft"] = expected["draft"].clone();
         }
-        self.save_error = self.dirty().then_some(SaveError::Failed);
+        self.save_error = self.dirty().then_some(if retry { SaveError::Retrying } else { SaveError::Failed });
     }
 }
 
@@ -178,31 +251,85 @@ impl Canvas {
         inspector.held.retain(Edit::keep);
     }
 
-    pub(in crate::canvas) fn inspector_result(&mut self, id: EntityId, failed: Option<&Value>) {
+    pub(in crate::canvas) fn inspector_result(&mut self, id: EntityId, failed: Option<(&Value, bool)>) {
         let inspector = &mut self.inspector;
         if let Some(edit) = inspector.active.iter_mut().chain(&mut inspector.held).find(|e| e.editor.entity_id() == id) {
             edit.saving = edit.saving.saturating_sub(1);
-            if let Some(body) = failed {
-                edit.failed(&body["nodes"][0]);
+            if let Some((body, retry)) = failed {
+                edit.failed(&body["nodes"][0], retry);
+            } else {
+                inspector.failures = 0;
             }
         }
         inspector.held.retain(Edit::keep);
+    }
+
+    pub(in crate::canvas) fn retry_inspector(&mut self, error: &shotpoet_core::api::Error, cx: &mut Context<Self>) -> bool {
+        let Some(delay) = super::super::sync::save_retry_delay(error, self.inspector.failures) else { return false };
+        if !self.inspector.active.iter().chain(&self.inspector.held).any(|edit| edit.saving > 0) {
+            return false;
+        }
+        self.inspector.failures = self.inspector.failures.saturating_add(1);
+        self.inspector.retry = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |this, cx| {
+                this.inspector.retry = None;
+                if this.inspector.active.iter().chain(&this.inspector.held).any(|e| e.save_error == Some(SaveError::Retrying)) {
+                    this.load(true, cx);
+                }
+            });
+        }));
+        true
+    }
+
+    /// 重试前先读取画布，核对版本并合并队友的修改。只重试带有期望值的节点编辑
+    pub(in crate::canvas) fn resume_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only || self.failed || self.busy || self.loading || self.refresh_pending || self.inspector.retry.is_some() {
+            return;
+        }
+        let inspector = &mut self.inspector;
+        let mut pending = vec![];
+        for edit in inspector.active.iter_mut().chain(&mut inspector.held) {
+            if edit.save_error != Some(SaveError::Retrying) || edit.saving > 0 || edit.composing(cx) {
+                continue;
+            }
+            let Some(node) = self.nodes.iter().find(|n| edit.matches(n)) else {
+                edit.save_error = Some(SaveError::Failed);
+                continue;
+            };
+            let sheet = inspector.sheet.as_mut().filter(|s| s.matches(edit));
+            if sheet.as_ref().is_some_and(|s| s.composing(cx)) {
+                continue;
+            }
+            let latest = fields(node);
+            edit.save_error = None;
+            edit.reconcile(&latest, false, sheet, window, cx);
+            if edit.save_error.is_none() && edit.dirty() {
+                pending.push(edit.begin_save());
+            }
+        }
+        inspector.held.retain(Edit::keep);
+        for (id, patch) in pending {
+            self.send_edit(id, patch, cx);
+        }
     }
 
     pub(super) fn resolve_edit(&mut self, mine: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(edit) = self.inspector.active.as_mut() else { return };
         let Some(node) = self.nodes.iter().find(|n| edit.matches(n)) else { return };
         let latest = fields(node);
+        if mine && edit.save_error == Some(SaveError::Failed) {
+            edit.save_error = Some(SaveError::Retrying);
+            self.load(true, cx);
+            return;
+        }
         if !mine && edit.save_error != Some(SaveError::Conflict) {
             self.inspector.active = None;
             self.inspector.sheet = None;
         } else {
-            edit.reconcile(&latest, !mine, window, cx);
+            edit.reconcile(&latest, !mine, self.inspector.sheet.as_mut(), window, cx);
             edit.base = latest;
             edit.save_error = None;
-            if let Some(sheet) = &mut self.inspector.sheet {
-                sheet.reconcile(&edit.value["script"], cx);
-            }
             self.flush_inspector(cx);
         }
         cx.notify();

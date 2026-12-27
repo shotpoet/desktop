@@ -34,6 +34,13 @@ fn script_title(part: &Value, index: usize) -> String {
 impl Canvas {
     pub(super) fn conflict(&self, edit: &Edit, cx: &Context<Self>) -> Div {
         let p = cx.theme();
+        if edit.save_error == Some(SaveError::Retrying) {
+            return section()
+                .p(px(10.))
+                .rounded(px(12.))
+                .bg(p.background)
+                .child(div().t_small().text_color(p.warning).child(t("canvasInspector.retrying")));
+        }
         let is_text = matches!(edit.kind.as_str(), "text" | "script");
         let id = edit.editor.entity_id();
         let current = self.node(&edit.key).filter(|n| edit.matches(n) && edit.save_error == Some(SaveError::Conflict)).map(fields);

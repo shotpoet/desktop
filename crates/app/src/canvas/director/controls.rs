@@ -58,7 +58,17 @@ impl Studio {
 
     fn deselect(&mut self) {
         self.item = None;
+        self.action = 0;
         self.mode = Mode::Translate;
+    }
+
+    fn select_item(&mut self, i: usize) {
+        if self.item != Some(i) {
+            self.action = 0;
+            self.mode = Mode::Translate;
+        }
+        self.item = Some(i);
+        self.playing = None;
     }
 
     fn duplicate_item(&mut self) {
@@ -70,6 +80,9 @@ impl Studio {
         let mut copy = items[i].clone();
         copy["id"] = json!(new_key());
         copy["position"][0] = json!((num(&copy["position"][0]) + 0.6).min(1000.));
+        for step in copy.get_mut("steps").and_then(Value::as_array_mut).into_iter().flatten() {
+            step["position"][0] = json!((num(&step["position"][0]) + 0.6).min(1000.));
+        }
         copy.as_object_mut().unwrap().remove("source");
         let kind = match copy["kind"].as_str() {
             Some("figure") => "figure",
@@ -80,6 +93,7 @@ impl Studio {
         };
         copy["name"] = json!(name_for(items, kind));
         self.item = Some(items.len());
+        self.action = 0;
         items.push(copy);
     }
 
@@ -155,8 +169,7 @@ impl Canvas {
                     this.focus.focus(window, cx);
                     this.edit_scene(cx, |d| {
                         add_object(&mut d.scene, kind);
-                        d.item = Some(array(&d.scene["items"]).len() - 1);
-                        d.mode = Mode::Translate;
+                        d.select_item(array(&d.scene["items"]).len() - 1);
                     })
                 })));
             }
@@ -192,8 +205,7 @@ impl Canvas {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.focus.focus(window, cx);
                         if let Some(d) = &mut this.director {
-                            d.item = Some(i);
-                            d.mode = Mode::Translate;
+                            d.select_item(i);
                             cx.notify();
                         }
                     })),
@@ -234,7 +246,7 @@ impl Canvas {
                             let id = new_key();
                             let name = name_for(array(&d.scene["cameras"]), "camera");
                             let fov = if d.free { 45. } else { num(&active(&d.scene)["fov"]) };
-                            let camera = json!({"id":id,"name":name,"fov":fov,"keys":[d.frame(window)],"seconds":5});
+                            let camera = json!({"id":id,"name":name,"fov":fov,"keys":[d.frame(window).0],"seconds":5});
                             d.select_view(false);
                             d.scene["cameras"].as_array_mut().unwrap().push(camera);
                             d.item = None;
@@ -247,6 +259,92 @@ impl Canvas {
             ));
         }
         left
+    }
+
+    fn action_controls(&self, count: usize, p: Palette, cx: &Context<Self>) -> Div {
+        let d = self.director.as_ref().unwrap();
+        let mut section = div().v_flex().gap(px(4.)).child(
+            div()
+                .h_flex()
+                .items_center()
+                .child(div().flex_1().t_caption().text_color(p.secondary).child(t("canvasDirector.steps")))
+                .child(
+                    tool("d-step-remove", "remove", "canvasDirector.removeStep", false, p)
+                        .when(d.action == 0, |el| el.opacity(0.4).cursor_default())
+                        .when(d.action > 0, |el| el.on_click(cx.listener(|this, _, _, cx| this.edit_scene(cx, Studio::remove_step)))),
+                )
+                .child(
+                    tool("d-step-add", "plus", "canvasDirector.addStep", false, p)
+                        .when(count >= motion::MAX_STEPS, |el| el.opacity(0.4).cursor_default())
+                        .when(count < motion::MAX_STEPS, |el| {
+                            el.on_click(cx.listener(|this, _, window, cx| {
+                                this.focus.focus(window, cx);
+                                this.edit_scene(cx, Studio::add_step);
+                            }))
+                        }),
+                ),
+        );
+        if count <= 12 {
+            let mut steps = chips();
+            for index in 0..=count {
+                let label = if index == 0 { t("canvasDirector.stepStart") } else { index.to_string() };
+                steps = steps.child(choice(("d-step", index), label, d.action == index, p).on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        this.focus.focus(window, cx);
+                        if let Some(d) = &mut this.director {
+                            d.select_step(index);
+                            cx.notify();
+                        }
+                    },
+                )));
+            }
+            return section.child(steps);
+        }
+        let name = if d.action == 0 {
+            t("canvasDirector.stepStart")
+        } else {
+            t_with("canvasDirector.stepName", &[("number", d.action.to_string())])
+        };
+        let fraction = d.action as f32 / count as f32;
+        let track = div()
+            .id("d-step-slider")
+            .w_full()
+            .relative()
+            .h(px(24.))
+            .cursor_ew_resize()
+            .role(Role::Slider)
+            .aria_label(t("canvasDirector.steps"))
+            .aria_min_numeric_value(0.)
+            .aria_max_numeric_value(count as f64)
+            .aria_numeric_value(d.action as f64)
+            .aria_numeric_value_step(1.)
+            .aria_value(name.clone())
+            .child(d.action_bounds.track())
+            .child(
+                div()
+                    .absolute()
+                    .left(px(7.))
+                    .right(px(7.))
+                    .top(px(10.))
+                    .h(px(4.))
+                    .rounded_full()
+                    .bg(p.surface_pressed)
+                    .child(div().h_full().w(relative(fraction)).rounded_full().bg(p.accent))
+                    .child(div().absolute().left(relative(fraction)).ml(px(-7.)).top(px(-5.)).size(px(14.)).rounded_full().bg(p.accent)),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.focus.focus(window, cx);
+                    if let Some(d) = &mut this.director {
+                        d.scrubbing = true;
+                        d.scrub(event.position);
+                        cx.notify();
+                    }
+                }),
+            );
+        section = section.child(div().t_caption().tabular().child(format!("{name} / {count}"))).child(track);
+        section
     }
 
     fn properties(&self, p: Palette, cx: &Context<Self>) -> Div {
@@ -307,7 +405,12 @@ impl Canvas {
                 Mode::Joint => ("pose", 5.),
                 _ => ("position", 0.1),
             };
-            let v = vector(if field == "pose" { &item["pose"][d.joint] } else { &item[field] });
+            let current = motion::step(item, d.action);
+            let v = vector(match field {
+                "pose" => &current["pose"][d.joint],
+                "scale" => &item[field],
+                _ => &current[field],
+            });
             for (n, axis) in ["X", "Y", "Z"].into_iter().enumerate() {
                 let name = if field == "pose" { title(&format!("axes.{}", ["bend", "twist", "tilt"][n])) } else { axis.to_owned() };
                 if field == "scale" && figure && n != 1 {
@@ -320,7 +423,8 @@ impl Canvas {
                     p,
                     cx,
                     move |d, delta| {
-                        let target = &mut d.scene["items"][i];
+                        let step_index = if field == "scale" { 0 } else { d.action };
+                        let target = motion::step_mut(&mut d.scene["items"][i], step_index);
                         let mut xyz = if field == "pose" { vector(&target["pose"][d.joint]) } else { vector(&target[field]) };
                         xyz[n] = (xyz[n] + delta * step).clamp(if field == "scale" { 0.05 } else { -1000. }, 1000.);
                         if field == "scale" && figure {
@@ -337,12 +441,17 @@ impl Canvas {
             if figure {
                 let mut poses = chips();
                 for name in POSES {
-                    poses = poses
-                        .child(choice(name, title(&format!("poses.{name}")), item["pose"] == pose(name), p).on_click(
-                            cx.listener(move |this, _, _, cx| this.edit_scene(cx, |d| d.scene["items"][i]["pose"] = pose(name))),
-                        ));
+                    poses = poses.child(choice(name, title(&format!("poses.{name}")), current["pose"] == pose(name), p).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.edit_scene(cx, |d| motion::step_mut(&mut d.scene["items"][i], d.action)["pose"] = pose(name))
+                        }),
+                    ));
                 }
-                panel = panel.child(label(title("pose"), p)).child(poses).child(label(title("character"), p));
+                panel = panel
+                    .child(label(title("pose"), p))
+                    .child(poses)
+                    .child(self.action_controls(array(&item["steps"]).len(), p, cx))
+                    .child(label(title("character"), p));
                 let mut sources = chips();
                 for node in self.nodes.iter().filter(|n| media(n) == "image" && output(n)["status"] == "succeeded") {
                     let id = key(node).to_owned();
@@ -465,11 +574,15 @@ impl Canvas {
                 }),
             );
         if d.playing.is_none() && !self.read_only {
-            let scene = d.preview_scene();
+            let mut key = at.clone();
+            if d.free {
+                key["fov"] = json!(45);
+            }
             for (i, item) in array(&d.scene["items"]).iter().enumerate() {
-                let mut point = vector(&item["position"]);
+                let step = if d.item == Some(i) { d.action } else { 0 };
+                let mut point = vector(&motion::step(item, step)["position"]);
                 point[1] += num(&item["scale"][1]) * 0.5;
-                let Some((x, y)) = render::project(&scene, at, point, width, height) else { continue };
+                let Some((x, y)) = render::project(&d.scene, &key, point, width, height) else { continue };
                 stage = stage.child(
                     div()
                         .id(("d-hit", i))
@@ -501,10 +614,7 @@ impl Canvas {
                                 cx.stop_propagation();
                                 this.focus.focus(window, cx);
                                 if let Some(d) = &mut this.director {
-                                    if d.item != Some(i) {
-                                        d.mode = Mode::Translate;
-                                    }
-                                    d.item = Some(i);
+                                    d.select_item(i);
                                     d.drag = Some(Movement {
                                         start: event.position,
                                         mode: d.mode,
@@ -556,12 +666,12 @@ impl Canvas {
         let p = cx.theme();
         let editable = !self.read_only;
         let owner = self.owner();
-        if self.director.as_ref().is_some_and(|d| d.preview.is_none() && !d.rendering) {
+        if self.director.as_ref().is_some_and(|d| d.preview.is_none() && d.rendering.is_none()) {
             self.focus.focus(window, cx);
         }
         let name = editable.then(|| self.director_name(window, cx));
-        let at = self.director.as_mut().unwrap().frame(window);
-        self.director_preview(&at, cx);
+        let (at, frame) = self.director.as_mut().unwrap().frame(window);
+        self.director_preview(&at, frame, cx);
         let d = self.director.as_ref().unwrap();
         let keys = array(&active(&d.scene)["keys"]);
         let frame_ratio = aspect(&d.scene);
@@ -585,39 +695,54 @@ impl Canvas {
             })))
             .child(div().t_body_strong().child(title("label")))
             .child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag));
-        if d.failed && editable {
-            let conflict = self.node(&d.id).is_none_or(|node| node["scene"] != d.original);
+        let conflict = d.failed && self.node(&d.id).is_none_or(|node| !merge::same(&node["scene"], &d.original));
+        if (d.failed || d.failures > 0) && editable {
+            let message =
+                if d.failures > 0 { t("canvasInspector.retrying") } else { title(if conflict { "conflict" } else { "saveFailed" }) };
             header = header
-                .child(div().t_caption().text_color(p.warning).child(title(if conflict { "conflict" } else { "saveFailed" })))
-                .child(button::outline("d-discard", t("canvas.composer.discard")).small().on_click(cx.listener(|this, _, _, cx| {
-                    this.director = None;
-                    this.refresh(cx);
-                    cx.notify();
-                })))
-                .child(button::outline("d-fork", title("fork")).small().on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(d) = this.director.take() {
-                        this.place(json!({"kind":"tool","scene":d.scene}), cx);
-                    }
-                })));
+                .child(div().t_caption().text_color(p.warning).child(message))
+                .child(button::outline("d-discard", t("canvas.composer.discard")).small().disabled(d.forking || d.saving).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.director = None;
+                        this.refresh(cx);
+                        cx.notify();
+                    }),
+                ))
+                .when(d.failures == 0, |el| {
+                    el.child(
+                        button::outline("d-fork", title("fork"))
+                            .small()
+                            .disabled(d.forking || self.busy)
+                            .on_click(cx.listener(|this, _, _, cx| this.fork_director(cx))),
+                    )
+                });
         }
         for (undo, glyph, label) in [(true, "undo", "canvas.history.undo"), (false, "redo", "canvas.history.redo")] {
             if !editable {
                 break;
             }
             header = header.child(tool(glyph, glyph, label, false, p).on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(d) = &mut this.director {
+                if let Some(d) = &mut this.director
+                    && !d.forking
+                {
                     d.step(undo);
+                    if d.failed {
+                        this.director_sync(cx);
+                    }
                     this.plan_save(cx);
                 }
             })));
         }
         if editable {
-            header = header.child(button::outline("d-save", t("common.save")).small().disabled(d.finish.is_some()).on_click(cx.listener(
-                |this, _, window, cx| {
-                    this.focus.focus(window, cx);
-                    this.save_director(Some(false), cx);
-                },
-            )));
+            header = header.child(
+                button::outline("d-save", t("common.save"))
+                    .small()
+                    .disabled(d.finish.is_some() || d.forking || d.retry.is_some() || conflict)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.focus.focus(window, cx);
+                        this.save_director(Some(false), cx);
+                    })),
+            );
         }
         let mut ratios = chips();
         for (id, free) in [("free", true), ("camera", false)] {
@@ -643,23 +768,42 @@ impl Canvas {
                     this.edit_scene(cx, |d| d.scene["ratio"] = json!(ratio));
                 })));
         }
-        let mut shots = chips().items_center().child(
-            tool(
-                "d-play",
-                if playing { "pause" } else { "play" },
-                if playing { "canvas.director.stop" } else { "canvas.director.play" },
-                playing,
-                p,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                if let Some(d) = &mut this.director {
-                    let start = d.playing.is_none();
-                    d.select_view(false);
-                    d.playing = start.then(Instant::now);
-                    cx.notify();
-                }
-            })),
-        );
+        let mut shots = chips().items_center();
+        if motion::playable(&d.scene) {
+            let progress = if let Frame::At(t) = frame { t } else { 0. };
+            let duration = num(&active(&d.scene)["seconds"]).to_string();
+            shots = shots
+                .child(
+                    tool(
+                        "d-play",
+                        if playing { "pause" } else { "play" },
+                        if playing { "canvas.director.stop" } else { "canvasDirector.play" },
+                        playing,
+                        p,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(d) = &mut this.director {
+                            d.playing = d.playing.is_none().then(|| (Instant::now(), Arc::new(d.scene.clone())));
+                            cx.notify();
+                        }
+                    })),
+                )
+                .child(
+                    div()
+                        .w(px(86.))
+                        .h(px(4.))
+                        .rounded_full()
+                        .bg(p.surface_pressed)
+                        .child(div().h_full().w(relative(progress)).rounded_full().bg(p.accent)),
+                )
+                .child(
+                    div()
+                        .t_caption()
+                        .tabular()
+                        .text_color(p.secondary)
+                        .child(t_with("canvas.director.secondsValue", &[("count", duration)])),
+                );
+        }
         for i in 0..keys.len() {
             shots = shots.child(choice(("d-shot", i), (i + 1).to_string(), i == d.shot, p).on_click(cx.listener(
                 move |this, _, window, cx| {
@@ -697,19 +841,19 @@ impl Canvas {
         }
         let mut choices = chips();
         let draftable = owner && self.director_draftable(&d.outputs, cx);
-        for kind in ["color", "depth", "skeleton", "video", "drafts"] {
+        for kind in ["color", "depth", "skeleton", "video", "bones", "drafts"] {
             if kind == "drafts" && !draftable {
                 choices = choices.child(div().px(px(9.)).py(px(6.)).t_caption().text_color(p.secondary).opacity(0.55).child(title(kind)));
                 continue;
             }
             let active = if kind == "drafts" { d.drafts } else { d.outputs.iter().any(|k| k == kind) };
-            let text = if kind == "drafts" { title("drafts") } else { title(&format!("outputs.{kind}")) };
+            let text = if kind == "drafts" { title("drafts") } else { output::label(kind) };
             choices = choices.child(choice(kind, text, active, p).on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(d) = &mut this.director {
                     if kind == "drafts" {
                         d.drafts = !d.drafts;
-                    } else if kind == "video" && array(&super::active(&d.scene)["keys"]).len() < 2 {
-                        toast::error(cx, title("videoNeedsKeys"));
+                    } else if output::is_video(kind) && !motion::playable(&d.scene) {
+                        toast::error(cx, t("canvasDirector.videoNeedsKeys"));
                     } else if active {
                         d.outputs.retain(|k| k != kind);
                     } else {
@@ -762,7 +906,7 @@ impl Canvas {
             .when(owner, |side| {
                 side.child(choices).child(
                     button::primary("d-render", t_with("canvas.director.renderCount", &[("count", d.outputs.len().to_string())]))
-                        .disabled(d.outputs.is_empty() || d.finish.is_some() || self.fetching || d.failed)
+                        .disabled(d.outputs.is_empty() || d.finish.is_some() || self.fetching || d.failed || d.failures > 0)
                         .fill()
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.focus.focus(window, cx);
@@ -786,16 +930,17 @@ impl Canvas {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
-                    if let Some(d) = &mut this.director
-                        && let Some(move_op) = d.drag.take()
-                    {
-                        d.last_frame = Value::Null;
+                    if let Some(d) = &mut this.director {
+                        d.scrubbing = false;
+                        let Some(move_op) = d.drag.take() else { return };
+                        d.last_frame = None;
                         if !this.read_only && d.scene != move_op.base {
                             d.checkpoint(move_op.base);
                             this.plan_save(cx);
                         } else {
                             cx.notify();
                         }
+                        this.director_sync(cx);
                     }
                 }),
             )
@@ -805,7 +950,7 @@ impl Canvas {
                     return;
                 }
                 let Some(d) = &mut this.director else { return };
-                if d.drag.is_some() || d.finish.is_some() {
+                if d.drag.is_some() || d.finish.is_some() || d.forking {
                     return;
                 }
                 let command = key.modifiers.platform || key.modifiers.control;
@@ -815,10 +960,17 @@ impl Canvas {
                     _ if this.read_only => return,
                     (true, "z") => {
                         d.step(!key.modifiers.shift);
+                        if d.failed {
+                            this.director_sync(cx);
+                        }
                         this.plan_save(cx);
                     }
                     (true, "d") if d.item.is_some() => this.edit_scene(cx, Studio::duplicate_item),
+                    (false, "delete" | "backspace") if d.item.is_some() && d.action > 0 => this.edit_scene(cx, Studio::remove_step),
                     (false, "delete" | "backspace") if d.selected() => this.edit_scene(cx, Studio::remove_selection),
+                    (false, "left" | "right") if d.item.is_some() => {
+                        d.select_step(if key.key == "left" { d.action.saturating_sub(1) } else { d.action + 1 });
+                    }
                     (false, "w") if d.item.is_some() => d.mode = Mode::Translate,
                     (false, "e") if d.item.is_some() => d.mode = Mode::Rotate,
                     (false, "r") if d.item.is_some() => d.mode = Mode::Scale,

@@ -1,4 +1,5 @@
 {
+  "retrying": "Cambios sin guardar. Se reintentará automáticamente.",
   "resume": "Continuar editando",
   "unsaved": "Hay cambios sin guardar en un nodo",
   "detached": "El nodo original ha cambiado o se ha eliminado. Estos cambios siguen sin guardar.",

@@ -42,6 +42,8 @@ pub(super) struct Inspector {
     sheet: Option<script::Sheet>,
     pub(super) focus_new: Option<String>,
     timer: Option<Task<()>>,
+    retry: Option<Task<()>>,
+    failures: u8,
     pub(super) menu: Option<(Bounds<Pixels>, Entity<MenuView>, Subscription)>,
     held: Vec<Edit>,
     pub(super) pending_wire: Option<(EntityId, Vec<Value>, Value)>,
@@ -57,6 +59,7 @@ pub(super) struct Inspector {
 enum SaveError {
     Conflict,
     Failed,
+    Retrying,
 }
 
 struct Edit {
@@ -146,6 +149,17 @@ impl Edit {
             patch["expectName"] = self.base["name"].clone();
         }
         patch
+    }
+
+    fn begin_save(&mut self) -> (EntityId, Value) {
+        let patch = self.patch();
+        if self.kind == "generation" {
+            self.base["name"] = self.value["name"].clone();
+        } else {
+            self.base.clone_from(&self.value);
+        }
+        self.saving += 1;
+        (self.editor.entity_id(), patch)
     }
 }
 
@@ -263,12 +277,17 @@ impl Canvas {
                 edit.value["draft"] = normal["draft"].clone();
                 edit.value["draft"]["prompt"] = prompt;
             }
-            if edit.saving > 0 || self.loading || self.failed || edit.composing(cx) {
+            if edit.saving > 0
+                || self.loading
+                || self.failed
+                || edit.composing(cx)
+                || self.inspector.sheet.as_ref().is_some_and(|s| s.composing(cx))
+            {
                 return;
             }
             let changed = edit.base != base || edit.save_error == Some(SaveError::Conflict);
             if changed {
-                edit.reconcile(&base, false, window, cx);
+                edit.reconcile(&base, false, self.inspector.sheet.as_mut(), window, cx);
             }
             if edit.save_error.is_some() {
                 self.inspector.timer = None;
@@ -351,8 +370,9 @@ impl Canvas {
         if self.read_only || !self.inspector.active.as_ref().is_some_and(|e| e.dirty() && e.save_error.is_none()) {
             return;
         }
+        let pause = if self.inspector.sheet.is_some() { 800 } else { 500 };
         self.inspector.timer = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(500)).await;
+            cx.background_executor().timer(Duration::from_millis(pause)).await;
             let _ = this.update(cx, |this, cx| this.flush_inspector(cx));
         }));
     }
@@ -378,18 +398,12 @@ impl Canvas {
             || !edit.dirty()
             || edit.save_error.is_some()
             || edit.composing(cx)
+            || self.inspector.sheet.as_ref().is_some_and(|s| s.composing(cx))
             || !self.nodes.iter().any(|node| edit.matches(node))
         {
             return;
         }
-        let patch = edit.patch();
-        if edit.kind == "generation" {
-            edit.base["name"] = edit.value["name"].clone();
-        } else {
-            edit.base = edit.value.clone();
-        }
-        edit.saving += 1;
-        let id = edit.editor.entity_id();
+        let (id, patch) = edit.begin_save();
         self.send_edit(id, patch, cx);
     }
 

@@ -4,17 +4,20 @@ use shotpoet_exporter::{CancellationToken, Resolution, Toolchain, frame_size};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-use super::super::{active, aspect, new_key};
-use super::{Value, World, camera_at};
+use super::super::{active, aspect, motion, new_key};
+use super::{Frame, Value, World};
 
 pub(in crate::canvas::director) fn video(
     world: &mut World,
     scene: &Value,
+    skeleton: bool,
     cancel: &CancellationToken,
     mut progress: impl FnMut(f32),
 ) -> anyhow::Result<Vec<u8>> {
     let camera = active(scene);
-    anyhow::ensure!(camera["keys"][1].is_object());
+    let moving = motion::moving(scene);
+    anyhow::ensure!(moving || camera["keys"][1].is_object());
+    let kind = if skeleton { "skeleton" } else { "color" };
     let (w, h) = frame_size(f64::from(aspect(scene)), Resolution::P720);
     let frames = camera["seconds"].as_u64().unwrap_or(5).clamp(1, 15) * 24;
     let tools = Toolchain::locate(None)?;
@@ -75,8 +78,10 @@ pub(in crate::canvas::director) fn video(
         let mut input = child.stdin.take().ok_or_else(|| anyhow::anyhow!("ffmpeg stdin"))?;
         for i in 0..frames {
             anyhow::ensure!(!cancel.is_cancelled());
-            let key = camera_at(camera, i as f32 / (frames - 1) as f32);
-            let image = world.draw(scene, &key, "color", w, h);
+            let time = i as f32 / (frames - 1) as f32;
+            let key = motion::camera_at(camera, time);
+            let mut sampled = moving.then(|| World::new(scene, Frame::At(time)));
+            let image = sampled.as_mut().unwrap_or(world).draw(scene, &key, kind, w, h);
             input.write_all(image.data())?;
             progress((i + 1) as f32 / frames as f32);
         }

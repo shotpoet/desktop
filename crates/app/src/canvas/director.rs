@@ -1,10 +1,13 @@
 //! 导演台的本机预览、运镜与场景协作
 
 use super::*;
+use motion::Frame;
 use scene::{aspect, camera_index, vector};
 use std::{sync::Arc, time::Instant};
 
 mod controls;
+mod merge;
+mod motion;
 pub(super) mod output;
 mod render;
 mod scene;
@@ -40,31 +43,41 @@ pub(super) struct Studio {
     before: Vec<Value>,
     after: Vec<Value>,
     item: Option<usize>,
+    action: usize,
+    action_bounds: ui::popup::BoundsCell,
+    scrubbing: bool,
     shot: usize,
     free: bool,
     view: Value,
     mode: Mode,
     joint: &'static str,
     drag: Option<Movement>,
-    playing: Option<Instant>,
+    playing: Option<(Instant, Arc<Value>)>,
     saving: bool,
+    forking: bool,
     finish: Option<bool>,
     failed: bool,
+    failures: u8,
+    retry: Option<Task<()>>,
     timer: Option<Task<()>>,
     outputs: Vec<String>,
     drafts: bool,
     naming: Option<(String, Entity<InputState>)>,
     preview: Option<Arc<RenderImage>>,
     inset: Option<Arc<RenderImage>>,
-    last_frame: Value,
-    rendering: bool,
+    last_frame: Option<(Value, Frame)>,
+    rendering: Option<Task<()>>,
 }
 
-fn preview(scene: &Value, at: &Value, edge: f32) -> Arc<RenderImage> {
+fn preview(world: &mut render::World, scene: &Value, at: &Value, edge: f32, guides: bool) -> Arc<RenderImage> {
     let ratio = aspect(scene);
     let width = (edge * ratio.min(1.)).round() as u32;
     let height = (edge / ratio.max(1.)).round() as u32;
-    let mut pixels = render::picture(scene, at, "color", width, height).take();
+    let mut image = world.draw(scene, at, "color", width, height);
+    if guides {
+        render::trails(&mut image, scene, at);
+    }
+    let mut pixels = image.take();
     for pixel in pixels.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2)
     }
@@ -78,6 +91,9 @@ impl Studio {
             id,
             original: scene.clone(),
             item: None,
+            action: 0,
+            action_bounds: Default::default(),
+            scrubbing: false,
             free: true,
             view: active(&scene)["keys"][0].clone(),
             scene,
@@ -89,27 +105,30 @@ impl Studio {
             drag: None,
             playing: None,
             saving: false,
+            forking: false,
             finish: None,
             failed: false,
+            failures: 0,
+            retry: None,
             timer: None,
             outputs: vec!["color".to_owned()],
             drafts: false,
             naming: None,
             preview: None,
             inset: None,
-            last_frame: Value::Null,
-            rendering: false,
+            last_frame: None,
+            rendering: None,
         }
     }
 
     fn normalize(&mut self) {
         self.shot = self.shot.min(array(&active(&self.scene)["keys"]).len().saturating_sub(1));
         self.item = self.item.filter(|&i| i < array(&self.scene["items"]).len());
-        if array(&active(&self.scene)["keys"]).len() < 2 {
-            self.outputs.retain(|k| k != "video");
+        self.select_step(self.action);
+        if !motion::playable(&self.scene) {
+            self.outputs.retain(|k| !output::is_video(k));
         }
-        self.last_frame = Value::Null;
-        self.playing = None;
+        self.last_frame = None;
     }
 
     fn checkpoint(&mut self, old: Value) {
@@ -130,33 +149,25 @@ impl Studio {
     fn select_view(&mut self, free: bool) {
         self.free = free;
         self.playing = None;
-        self.last_frame = Value::Null;
+        self.last_frame = None;
     }
 
     fn view_key(&self) -> &Value {
         if self.free { &self.view } else { self.current() }
     }
 
-    fn preview_scene(&self) -> std::borrow::Cow<'_, Value> {
-        let mut scene = std::borrow::Cow::Borrowed(&self.scene);
-        if self.free && num(&active(&self.scene)["fov"]) != 45. {
-            scene.to_mut()["cameras"][camera_index(&self.scene)]["fov"] = json!(45);
-        }
-        scene
-    }
-
-    fn frame(&mut self, window: &mut Window) -> Value {
-        if let Some(start) = self.playing {
+    fn frame(&mut self, window: &mut Window) -> (Value, Frame) {
+        if let Some((start, _)) = &self.playing {
             let camera = active(&self.scene);
             let progress = start.elapsed().as_secs_f32() / num(&camera["seconds"]).max(1.);
             if progress < 1. {
                 window.request_animation_frame();
-                return render::camera_at(camera, progress);
+                let key = if self.free { self.view.clone() } else { motion::camera_at(camera, progress) };
+                return (key, Frame::At(progress));
             }
-            self.shot = array(&camera["keys"]).len().saturating_sub(1);
             self.playing = None;
         }
-        self.view_key().clone()
+        (self.view_key().clone(), self.still())
     }
 
     fn camera(&mut self) -> &mut Value {
@@ -165,11 +176,11 @@ impl Studio {
     }
 
     fn step(&mut self, undo: bool) {
-        let (from, to) = if undo { (&mut self.before, &mut self.after) } else { (&mut self.after, &mut self.before) };
+        let from = if undo { &mut self.before } else { &mut self.after };
         if let Some(scene) = from.pop() {
-            to.push(std::mem::replace(&mut self.scene, scene));
-            self.naming = None;
-            self.normalize();
+            let old = self.replace_scene(scene);
+            let to = if undo { &mut self.after } else { &mut self.before };
+            to.push(old);
         }
     }
 }
@@ -205,7 +216,7 @@ impl Canvas {
         {
             return Some(image.clone());
         }
-        let image = preview(scene, at, 320.);
+        let image = preview(&mut render::World::new(scene, Frame::Start), scene, at, 320., false);
         if cache.len() >= 128 {
             cache.clear();
         }
@@ -215,6 +226,10 @@ impl Canvas {
 
     fn plan_save(&mut self, cx: &mut Context<Self>) {
         let Some(d) = &mut self.director else { return };
+        if d.retry.is_some() || d.forking {
+            cx.notify();
+            return;
+        }
         d.timer = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(650)).await;
             let _ = this.update(cx, |this, cx| this.save_director(None, cx));
@@ -226,23 +241,32 @@ impl Canvas {
         if self.read_only {
             return;
         }
-        let Some(d) = self.director.as_mut().filter(|d| d.finish.is_none()) else { return };
+        let Some(d) = self.director.as_mut().filter(|d| d.finish.is_none() && !d.forking) else { return };
         let old = d.scene.clone();
         edit(d);
         d.checkpoint(old);
+        if d.failed {
+            self.director_sync(cx);
+        }
         self.plan_save(cx);
     }
 
     fn save_director(&mut self, finish: Option<bool>, cx: &mut Context<Self>) {
         let editable = !self.read_only;
+        if self.director.as_ref().is_some_and(|d| d.failed && self.node(&d.id).is_none_or(|n| !merge::same(&d.original, &n["scene"]))) {
+            return;
+        }
         let Some(d) = self.director.as_mut() else { return };
+        if d.forking || d.retry.is_some() {
+            return;
+        }
         if finish.is_some() {
             d.finish = finish;
         }
         if d.saving || d.drag.is_some() || (d.failed && finish.is_none()) {
             return;
         }
-        if editable && d.original != d.scene {
+        if editable && !merge::same(&d.original, &d.scene) {
             d.saving = true;
             d.failed = false;
             let patch = json!({"nodes":[{"key":d.id,"scene":d.scene,"expectScene":d.original}]});
@@ -250,7 +274,7 @@ impl Canvas {
         } else if let Some(export) = d.finish {
             let d = self.director.take().unwrap();
             if self.owner() && export {
-                self.render_director(d.id, d.scene, d.shot, d.outputs, d.drafts, cx);
+                self.render_director(d, cx);
             }
         }
         cx.notify();
@@ -264,45 +288,111 @@ impl Canvas {
         {
             d.original = change["scene"].clone();
             d.saving = false;
+            d.failures = 0;
             self.save_director(None, cx);
         }
     }
 
-    pub(super) fn director_error(&mut self) {
-        if let Some(d) = self.director.as_mut()
-            && d.saving
-        {
-            d.saving = false;
-            d.finish = None;
-            d.failed = true;
+    pub(super) fn director_error(&mut self, error: &Error, cx: &mut Context<Self>) {
+        let Some(d) = &mut self.director else { return };
+        if d.forking {
+            d.forking = false;
+            return;
         }
+        if !d.saving {
+            return;
+        }
+        d.saving = false;
+        d.finish = None;
+        d.failed = true;
+        d.timer = None;
+        let Some(delay) = super::sync::save_retry_delay(error, d.failures) else {
+            d.failures = 0;
+            return;
+        };
+        d.failures = d.failures.saturating_add(1);
+        d.retry = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(d) = &mut this.director {
+                    d.retry = None;
+                    this.load(true, cx);
+                }
+            });
+        }));
     }
 
-    pub(super) fn director_sync(&mut self) {
+    fn fork_director(&mut self, cx: &mut Context<Self>) {
+        let Some(d) = &mut self.director else { return };
+        if self.read_only || d.forking || d.saving || self.busy || !d.failed {
+            return;
+        }
+        d.forking = true;
+        d.retry = None;
+        d.failures = 0;
+        let body = json!({"kind":"tool","scene":d.scene,"inputs":[]});
+        self.place(body, cx);
+    }
+
+    pub(super) fn director_sync(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.director.as_ref() else { return };
+        if d.saving || d.forking || d.drag.is_some() {
+            return;
+        }
         let Some(node) = self.node(&d.id).filter(|n| n["kind"] == "tool") else {
-            if !self.read_only && d.scene != d.original {
+            if !self.read_only && !merge::same(&d.scene, &d.original) {
                 let d = self.director.as_mut().unwrap();
                 d.failed = true;
                 d.saving = false;
+                d.failures = 0;
+                d.retry = None;
                 d.finish = None;
             } else {
                 self.director = None;
             }
             return;
         };
-        let scene = node["scene"].clone();
-        if !d.saving && d.original != scene && !array(&active(&scene)["keys"]).is_empty() {
-            if self.read_only || d.scene == d.original || d.scene == scene {
-                self.director = Some(Studio::new(d.id.clone(), scene));
-            } else {
-                self.director.as_mut().unwrap().failed = true;
+        let scene = &node["scene"];
+        if array(&active(scene)["keys"]).is_empty() {
+            return;
+        }
+        let update = !merge::same(&d.original, scene);
+        let resume = d.failures > 0 && d.retry.is_none() && !self.failed && !self.loading;
+        if !update && !resume {
+            return;
+        }
+        let next = update.then(|| scene.clone());
+        let d = self.director.as_mut().unwrap();
+        if let Some(scene) = next {
+            d.sync(scene, self.read_only);
+            if d.failed {
+                d.failures = 0;
+                d.retry = None;
+                return;
             }
+        }
+        if self.read_only || merge::same(&d.scene, &d.original) {
+            d.failed = false;
+            d.failures = 0;
+            d.retry = None;
+        } else if resume {
+            d.failed = false;
+            self.save_director(None, cx);
+        } else {
+            self.plan_save(cx);
         }
     }
 
     fn move_object(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(d) = &mut self.director else { return };
+        if d.forking {
+            return;
+        }
+        if d.scrubbing {
+            d.scrub(pos);
+            cx.notify();
+            return;
+        }
         let Some(drag) = &d.drag else { return };
         let dx = f32::from(pos.x - drag.start.x);
         let dy = f32::from(pos.y - drag.start.y);
@@ -316,8 +406,9 @@ impl Canvas {
             let i = camera_index(&drag.base);
             d.scene["cameras"][i]["keys"][d.shot] = scene::orbit(key, -dx * 0.008, dy * 0.008, 1.);
         } else if let Some(n) = d.item {
-            let src = &drag.base["items"][n];
-            let obj = &mut d.scene["items"][n];
+            let step = if mode == Mode::Scale { 0 } else { d.action };
+            let src = motion::step(&drag.base["items"][n], step);
+            let obj = motion::step_mut(&mut d.scene["items"][n], step);
             match mode {
                 Mode::Translate => {
                     let [x, y, z] = vector(&src["position"]);
@@ -345,38 +436,43 @@ impl Canvas {
                 _ => {}
             }
         }
-        d.last_frame = Value::Null;
+        d.last_frame = None;
         cx.notify();
     }
 
-    fn director_preview(&mut self, at: &Value, cx: &mut Context<Self>) {
+    fn director_preview(&mut self, at: &Value, frame: Frame, cx: &mut Context<Self>) {
         let d = self.director.as_mut().unwrap();
-        if d.rendering || d.last_frame == *at {
+        if d.rendering.is_some() || d.last_frame.as_ref().is_some_and(|(key, old)| key == at && *old == frame) {
             return;
         }
-        d.rendering = true;
-        d.last_frame = at.clone();
-        let scene = d.preview_scene().into_owned();
-        let inset = d.free.then(|| (d.scene.clone(), d.current().clone()));
-        let at = at.clone();
-        let id = d.id.clone();
+        d.last_frame = Some((at.clone(), frame));
+        let scene = d.playing.as_ref().map_or_else(|| Arc::new(d.scene.clone()), |(_, scene)| Arc::clone(scene));
+        let inset = d.free.then(|| match frame {
+            Frame::At(progress) => motion::camera_at(active(&scene), progress),
+            _ => d.current().clone(),
+        });
+        let mut at = at.clone();
+        if d.free {
+            at["fov"] = json!(45);
+        }
         let edge = if d.playing.is_some() || d.drag.is_some() { 560. } else { 1024. };
-        cx.spawn(async move |this, cx| {
+        d.rendering = Some(cx.spawn(async move |this, cx| {
             let (image, inset) = cx
                 .background_executor()
-                .spawn(async move { (preview(&scene, &at, edge), inset.map(|(scene, key)| preview(&scene, &key, 240.))) })
+                .spawn(async move {
+                    let mut world = render::World::new(&scene, frame);
+                    let image = preview(&mut world, &scene, &at, edge, inset.is_some());
+                    (image, inset.map(|key| preview(&mut world, &scene, &key, 240., false)))
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if let Some(d) = &mut this.director
-                    && d.id == id
-                {
-                    d.rendering = false;
+                if let Some(d) = &mut this.director {
+                    d.rendering = None;
                     d.preview = Some(image);
                     d.inset = inset;
                     cx.notify();
                 }
             });
-        })
-        .detach();
+        }));
     }
 }

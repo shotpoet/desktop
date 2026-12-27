@@ -1,0 +1,11 @@
+{
+  "play": "Reproducir",
+  "steps": "Movimiento",
+  "stepStart": "Inicio",
+  "stepName": "Paso {number}",
+  "addStep": "Añadir un paso desde la pose actual",
+  "removeStep": "Eliminar paso",
+  "videoNeedsKeys": "Añade un segundo fotograma clave o un movimiento de figura para renderizar un vídeo",
+  "videoMotionPrompt": "{video} es una toma previsualizada con figuras 3D. Genera el vídeo con la misma trayectoria de cámara, velocidad y composición, y haz que las personas sigan en cada momento el recorrido, la orientación y los movimientos de las figuras. Sustituye las figuras y los bloques por personas, objetos y entornos reales, sin conservar sus colores ni su material.",
+  "bones": "Vídeo del esqueleto"
+}

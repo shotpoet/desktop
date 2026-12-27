@@ -1,4 +1,5 @@
 {
+  "retrying": "Changes not saved. Retrying automatically.",
   "resume": "Resume editing",
   "unsaved": "A node has unsaved changes",
   "detached": "The original node changed or was removed. These edits are unsaved.",

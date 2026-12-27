@@ -1,0 +1,11 @@
+{
+  "play": "Play",
+  "steps": "Motion",
+  "stepStart": "Start",
+  "stepName": "Step {number}",
+  "addStep": "Add a step from the current pose",
+  "removeStep": "Delete step",
+  "videoNeedsKeys": "Add a second keyframe or a figure motion to render a video",
+  "videoMotionPrompt": "{video} is a shot previewed with 3D figures. Generate the video with the same camera path, speed and composition, and have the people follow the figures' paths, facing and movements moment by moment. Replace the figures and blocks with real people, objects and surroundings, and don't keep their colors or material.",
+  "bones": "Skeleton video"
+}

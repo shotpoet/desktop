@@ -6,6 +6,7 @@ use crate::canvas::{
     surface::tool,
 };
 use crate::workspace::chrome;
+use std::time::Instant;
 
 const SHOTS: &str = "shots";
 const SCENES: &str = "scenes";
@@ -22,11 +23,12 @@ struct Cell {
 
 pub(super) struct Sheet {
     node: String,
+    editor: EntityId,
     tab: &'static str,
     input: Option<(Cell, Entity<TextareaState>)>,
     before: Vec<Value>,
     after: Vec<Value>,
-    writing: Option<Cell>,
+    writing: Option<(Cell, Instant)>,
     expansion: bool,
 }
 
@@ -194,10 +196,12 @@ impl Canvas {
         }
         let Some(node) = self.node(&self.selected[0]).filter(|node| node["script"].is_object()).cloned() else { return };
         self.bind_editor(&node, window, cx);
+        let Some(editor) = self.inspector.active.as_ref().map(|e| e.editor.entity_id()) else { return };
         self.pause_cut(cx);
         self.panel = None;
         self.inspector.sheet = Some(Sheet {
             node: key(&node).to_owned(),
+            editor,
             tab: SHOTS,
             input: None,
             before: vec![],
@@ -222,15 +226,16 @@ impl Canvas {
             return;
         }
         let Some(sheet) = &mut self.inspector.sheet else { return };
-        let Some(edit) = self.inspector.active.as_mut().filter(|e| e.key == sheet.node) else { return };
+        let Some(edit) = self.inspector.active.as_mut().filter(|e| sheet.matches(e)) else { return };
         let doc = &mut edit.value["script"];
         let before = doc.clone();
         change(doc);
         if *doc == before {
             return;
         }
-        if cell.is_none() || sheet.writing != cell {
-            if sheet.before.len() >= 80 {
+        let joined = sheet.writing.is_some_and(|(last, time)| Some(last) == cell && time.elapsed() < Duration::from_millis(800));
+        if !joined {
+            if sheet.before.len() >= 100 {
                 sheet.before.remove(0);
             }
             sheet.before.push(before);
@@ -239,13 +244,13 @@ impl Canvas {
             sheet.input = None
         }
         sheet.after.clear();
-        sheet.writing = cell;
+        sheet.writing = cell.map(|c| (c, Instant::now()));
         self.schedule_save(cx);
     }
 
     fn step_script(&mut self, undo: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(sheet) = &mut self.inspector.sheet else { return };
-        let Some(edit) = self.inspector.active.as_mut() else { return };
+        let Some(edit) = self.inspector.active.as_mut().filter(|e| sheet.matches(e)) else { return };
         let (from, to) = if undo { (&mut sheet.before, &mut sheet.after) } else { (&mut sheet.after, &mut sheet.before) };
         if let Some(value) = from.pop() {
             to.push(std::mem::replace(&mut edit.value["script"], value));
@@ -267,10 +272,12 @@ impl Canvas {
         });
         sheet.input = Some((cell, input.clone()));
         sheet.writing = None;
-        cx.subscribe(&input, move |this, field, event: &InputEvent, cx| {
-            if this.inspector.sheet.as_ref().and_then(|s| s.input.as_ref()).is_none_or(|(_, i)| *i != field) {
+        cx.subscribe(&input, |this, field, event: &InputEvent, cx| {
+            let Some(cell) =
+                this.inspector.sheet.as_ref().and_then(|s| s.input.as_ref()).filter(|(_, i)| *i == field).map(|(cell, _)| *cell)
+            else {
                 return;
-            }
+            };
             if matches!(event, InputEvent::Change) {
                 let value = field.read(cx).value().to_string();
                 this.edit_script(Some(cell), cx, |doc| {
@@ -294,15 +301,32 @@ impl Canvas {
 }
 
 impl Sheet {
-    pub(super) fn reconcile(&mut self, doc: &Value, cx: &App) {
-        self.before.clear();
-        self.after.clear();
+    pub(super) fn matches(&self, edit: &Edit) -> bool {
+        self.editor == edit.editor.entity_id()
+    }
+
+    pub(super) fn composing(&self, cx: &App) -> bool {
+        self.input.as_ref().is_some_and(|(_, field)| field.read(cx).is_composing())
+    }
+
+    pub(super) fn reconcile(&mut self, previous: &Value, doc: &Value) {
+        if previous == doc {
+            return;
+        }
+        for stack in [&mut self.before, &mut self.after] {
+            super::changes::update_history(stack, previous, doc);
+        }
         self.writing = None;
-        if let Some((cell, input)) = &self.input
-            && !input.read(cx).is_composing()
-            && input.read(cx).value().as_ref() != cell.read(doc)
-        {
-            self.input = None;
+        if let Some((cell, input)) = self.input.take() {
+            let mut next = cell;
+            if !cell.group.is_empty() {
+                let id = &previous[cell.group][cell.row]["id"];
+                let Some(row) = array(&doc[cell.group]).iter().position(|r| id.is_string() && r["id"] == *id) else { return };
+                next.row = row;
+            }
+            if cell.read(previous) == next.read(doc) {
+                self.input = Some((next, input));
+            }
         }
     }
 }
@@ -476,16 +500,12 @@ impl Canvas {
             self.inspector.sheet = None;
             return None;
         };
-        let incoming = !self.busy
-            && !self.loading
-            && self.inspector.active.as_ref().is_none_or(|e| e.base["script"] != node["script"] && e.save_error.is_none());
-        self.bind_editor(&node, window, cx);
-        if incoming
-            && let Some(sheet) = &mut self.inspector.sheet
-            && let Some(edit) = &self.inspector.active
-        {
-            sheet.reconcile(&edit.value["script"], cx);
+        if self.inspector.active.as_ref().is_none_or(|edit| !edit.matches(&node) || !self.inspector.sheet.as_ref().unwrap().matches(edit)) {
+            self.inspector.sheet = None;
+            self.inspector.menu = None;
+            return None;
         }
+        self.bind_editor(&node, window, cx);
         let sheet = self.inspector.sheet.as_ref()?;
         let edit = self.inspector.active.as_ref()?;
         let doc = &edit.value["script"];

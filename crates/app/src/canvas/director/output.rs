@@ -21,9 +21,18 @@ impl Drop for Job {
     }
 }
 
+pub(super) fn is_video(kind: &str) -> bool {
+    matches!(kind, "video" | "bones")
+}
+
+pub(super) fn label(kind: &str) -> String {
+    if kind == "bones" { t("canvasDirector.bones") } else { title(&format!("outputs.{kind}")) }
+}
+
 fn files(
     scene: &Value,
     shot: usize,
+    frame: Frame,
     kinds: &[String],
     cancel: &CancellationToken,
     progress: &AtomicUsize,
@@ -32,17 +41,17 @@ fn files(
     let key = array(&camera["keys"]).get(shot).unwrap_or(&camera["keys"][0]);
     let name = camera["name"].as_str().unwrap_or_default();
     let (w, h) = frame_size(f64::from(aspect(scene)), Resolution::P1080);
-    let mut world = render::World::new(scene);
+    let mut world = render::World::new(scene, frame);
     let mut files = Vec::new();
     for (i, kind) in kinds.iter().enumerate() {
         anyhow::ensure!(!cancel.is_cancelled());
         let report = |frame: f32| progress.store(((i as f32 + frame) * 100. / kinds.len() as f32) as usize, Ordering::Relaxed);
         let (extension, bytes) = match kind.as_str() {
-            "video" => ("mp4", render::video::video(&mut world, scene, cancel, report)?),
+            "video" | "bones" => ("mp4", render::video::video(&mut world, scene, kind == "bones", cancel, report)?),
             "color" | "depth" | "skeleton" => ("png", world.draw(scene, key, kind, w, h).encode_png()?),
             _ => continue,
         };
-        let label = title(&format!("outputs.{kind}"));
+        let label = label(kind);
         let file = UploadFile::bytes(format!("{label} {name}.{extension}"), bytes);
         files.push((kind.to_owned(), file));
         report(1.);
@@ -65,15 +74,9 @@ impl Canvas {
         kinds.iter().any(|kind| matches!(kind.as_str(), "color" | "video") && scene_model(models, kind == "video").is_some())
     }
 
-    pub(in crate::canvas) fn render_director(
-        &mut self,
-        id: String,
-        scene: Value,
-        shot: usize,
-        kinds: Vec<String>,
-        drafts: bool,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn render_director(&mut self, studio: Studio, cx: &mut Context<Self>) {
+        let frame = studio.still();
+        let Studio { id, scene, shot, outputs: kinds, drafts, .. } = studio;
         if self.fetching || !self.owner() || self.node(&id).is_none() || kinds.is_empty() {
             return;
         }
@@ -97,7 +100,7 @@ impl Canvas {
         let client = self.client(cx);
         cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move {
-                tokio::task::spawn_blocking(move || files(&render_scene, shot, &kinds, &stop, &progress)).await
+                tokio::task::spawn_blocking(move || files(&render_scene, shot, frame, &kinds, &stop, &progress)).await
             })
             .await;
             let mut uploaded = vec![];
@@ -130,7 +133,7 @@ impl Canvas {
                                     }
                                     let store = this.store.read(cx);
                                     if let (Some(local), Some(root), Some(path)) = (&store.local, &store.root, &item.output.file) {
-                                        let media = if kind == "video" { "video" } else { "image" };
+                                        let media = if is_video(&kind) { "video" } else { "image" };
                                         local.saver.save_copy(
                                             root.clone(),
                                             this.name.clone(),
@@ -311,7 +314,11 @@ impl Canvas {
         let mut prompt = vec![];
         mention(
             &mut prompt,
-            title(if video { "videoPrompt" } else { "imagePrompt" }),
+            if video && motion::moving(scene) {
+                t("canvasDirector.videoMotionPrompt")
+            } else {
+                title(if video { "videoPrompt" } else { "imagePrompt" })
+            },
             if video { "{video}" } else { "{image}" },
             if video { json!({"video":1}) } else { json!({"ref":1}) },
         );
