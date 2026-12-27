@@ -293,8 +293,9 @@ impl Canvas {
                         }
                     }
                 }
-                if self.owner() && self.selected.iter().filter_map(|key| self.node(key)).any(|n| output(n)["status"] == "succeeded") {
-                    body = body.child(item("download", "common.download").on_click(cx.listener(|this, _, _, cx| this.download_media(cx))));
+                if self.can_download_selection() {
+                    let label = if self.selected.len() > 1 { "canvas.menu.downloadSelected" } else { "common.download" };
+                    body = body.child(item("download", label).on_click(cx.listener(|this, _, _, cx| this.download_media(cx))));
                     if self.selected.len() == 1 && self.node(&self.selected[0]).is_some_and(|n| output(n)["video"].is_string()) {
                         body = body
                             .child(
@@ -435,24 +436,11 @@ impl Canvas {
                 if !self.auto {
                     body = body.child(item("tidy", "canvas.header.tidy").on_click(cx.listener(|this, _, _, cx| {
                         this.panel = None;
-                        this.tidy("all", cx);
+                        this.tidy(cx);
                     })));
                 }
                 if self.selected.len() > 1 && !self.auto {
-                    for (how, label) in [
-                        ("left", "canvas.menu.alignLeft"),
-                        ("top", "canvas.menu.alignTop"),
-                        ("middle", "canvas.menu.alignMiddle"),
-                        ("distribute", "canvas.menu.distribute"),
-                    ] {
-                        if how == "distribute" && self.selected.len() < 3 {
-                            continue;
-                        }
-                        body = body.child(item("more-lines", label).on_click(cx.listener(move |this, _, _, cx| {
-                            this.panel = None;
-                            this.tidy(how, cx);
-                        })));
-                    }
+                    body = body.children(self.alignment_rows(p, cx));
                 }
                 body = body.child(
                     item("delete", "canvas.menu.removeFromCanvas")

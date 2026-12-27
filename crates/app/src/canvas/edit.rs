@@ -400,49 +400,69 @@ impl Canvas {
         self.send(Method::PUT, self.endpoint("layout"), body, cx);
     }
 
-    pub(super) fn tidy(&mut self, how: &str, cx: &mut Context<Self>) {
+    pub(super) fn tidy(&mut self, cx: &mut Context<Self>) {
+        if self.read_only || self.busy || self.closing {
+            return;
+        }
         if self.auto {
             self.fit(false);
             self.viewport_changed(cx);
             return;
         }
-        if how == "all" && self.selected.is_empty() && self.realtime() && !self.frames.is_empty() {
+        if self.selected.is_empty() && self.realtime() && !self.frames.is_empty() {
             return self.tidy_frames(cx);
         }
         let mut changes = Vec::new();
         let mut visible = self.visible_nodes();
-        visible.retain(|n| (self.selected.is_empty() || self.selected.iter().any(|k| k == key(n))) && !self.locked(n));
+        let selected: HashSet<_> = self.selected.iter().map(String::as_str).collect();
+        visible.retain(|n| (selected.is_empty() || selected.contains(key(n))) && !self.locked(n));
         let extent = visible.iter().filter_map(|n| self.boxes.get(key(n))).copied().reduce(Rect::union);
         let Some(rect) = extent else {
             return;
         };
         let layout = layout::arrange(&self.nodes, &visible, None);
-        let mut step = 0.;
-        if how == "distribute" {
-            if visible.len() < 3 {
-                return;
-            }
-            visible.sort_by(|a, b| self.boxes[key(a)].x.total_cmp(&self.boxes[key(b)].x));
-            step = (self.boxes[key(visible.last().unwrap())].x - rect.x) / (visible.len() - 1) as f32;
-        }
-        for (i, node) in visible.into_iter().enumerate() {
+        for node in visible {
             let id = key(node);
-            let current = self.boxes[id];
-            let (x, y) = match how {
-                "left" => (rect.x, current.y),
-                "top" => (current.x, rect.y),
-                "distribute" => (rect.x + step * i as f32, current.y),
-                "middle" => (current.x, rect.y + (rect.h - current.h) / 2.),
-                _ => (rect.x + layout[id].x, rect.y + layout[id].y - HEAD),
-            };
-            if !layout::positioned(node) || num(&node["x"]) != x.round() || num(&node["y"]) != y.round() {
-                changes.push(json!({"key":id,"x":x.round(),"y":y.round(),"expectPosition":{"x":node["x"],"y":node["y"]}}));
-            }
+            let (x, y) = (rect.x + layout[id].x, rect.y + layout[id].y - HEAD);
+            changes.push((node, x.round() as f64, y.round() as f64));
         }
-        if !changes.is_empty() {
+        if let Some(body) = self.placement_changes(changes) {
             self.flush_inspector(cx);
-            self.change(json!({"nodes":changes}), cx);
+            self.change(body, cx);
         }
+    }
+
+    /// 对齐只移动坐标。实时画布同时核对未移动的基准节点、各节点所属画框和画框锁定状态
+    pub(super) fn placement_changes(&self, targets: Vec<(&Value, f64, f64)>) -> Option<Value> {
+        let mut changed = false;
+        let mut involved = HashSet::new();
+        let mut nodes = vec![];
+        for (node, x, y) in targets {
+            let moved = node["x"].as_f64() != Some(x) || node["y"].as_f64() != Some(y);
+            if !moved && !self.realtime() {
+                continue;
+            }
+            let mut patch = json!({"key":key(node),"expectPosition":{"x":node["x"],"y":node["y"]}});
+            if self.realtime() {
+                let frame = node["frame"].as_str().unwrap_or_default();
+                if !frame.is_empty() {
+                    involved.insert(frame);
+                }
+                patch["expectFrame"] = json!(frame);
+            }
+            if moved {
+                changed = true;
+                patch["x"] = json!(x);
+                patch["y"] = json!(y);
+            }
+            nodes.push(patch);
+        }
+        if !changed {
+            return None;
+        }
+        let frames =
+            self.frames.iter().filter(|f| involved.contains(key(f))).map(|f| manage::frames::geometry(f, None)).collect::<Vec<_>>();
+        Some(json!({"nodes":nodes,"frames":frames}))
     }
 
     pub(super) fn locked(&self, n: &Value) -> bool {

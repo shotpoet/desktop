@@ -72,6 +72,10 @@ impl Download {
 }
 
 impl Canvas {
+    pub(in crate::canvas) fn can_download_selection(&self) -> bool {
+        self.owner() && self.selected.iter().filter_map(|k| self.node(k)).any(|node| Download::from_node(node).is_some())
+    }
+
     pub(in crate::canvas) fn download_media(&mut self, cx: &mut Context<Self>) {
         if !self.owner() {
             return;

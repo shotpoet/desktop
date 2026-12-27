@@ -211,7 +211,10 @@ impl Canvas {
             denied: false,
             access_epoch: 0,
             guest_notes: Default::default(),
-            selected: target.selected.clone(),
+            selected: {
+                let mut seen = HashSet::new();
+                target.selected.iter().filter(|key| seen.insert(key.as_str())).cloned().collect()
+            },
             client_key: new_key(),
             board: String::new(),
             name: String::new(),
@@ -573,7 +576,7 @@ impl Canvas {
             .shadow(p.tile())
             .occlude();
         if !self.selected.is_empty() && !self.read_only {
-            let count = if self.owner() { self.clips().len() } else { 0 };
+            let count = if self.owner() && self.selected.len() == 1 { self.clips().len() } else { 0 };
             hud = hud
                 .when(count > 0, |d| {
                     d.child(
@@ -681,6 +684,7 @@ impl Render for Canvas {
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| this.move_tools(e, cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.release_tools(cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.release_tools(cx)));
+        let selection_tools = self.selection_tools(window, cx);
         if self.board.is_empty() || (self.failed && self.nodes.is_empty()) {
             area = area
                 .flex()
@@ -702,7 +706,7 @@ impl Render for Canvas {
             self.load_video_poster(cx);
             area =
                 area.child(self.surface(p, cx)).child(self.live_overlay(window, cx)).child(self.toolbar(p, cx)).child(self.controls(p, cx));
-            area = area.children(self.map_view(p, cx));
+            area = area.children(self.map_view(p, cx)).children(selection_tools);
             if self.nodes.is_empty() && !self.read_only {
                 area = area.child(
                     div().absolute().left(px(self.size.0 / 2. - 72.)).top(px(self.size.1 / 2. - 18.)).child(

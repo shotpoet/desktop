@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::ui::popup::BoundsCell;
+mod selection;
 
 const EDGE: f32 = 16.;
 const TOP: f32 = 12.;
@@ -13,6 +14,8 @@ pub(super) struct Toolbar {
     pub(super) enter_sends: bool,
     pub(super) enter_held: bool,
     pub(super) map_drag: Option<minimap::Projection>,
+    aligning: Option<selection::AlignmentMenu>,
+    alignment_context: Option<Rc<Vec<selection::Target>>>,
     dock: &'static str,
     at: Option<XY>,
     drag: Option<(XY, XY)>,
@@ -43,6 +46,8 @@ impl Toolbar {
             enter_sends: state["enterSends"] == true,
             enter_held: false,
             map_drag: None,
+            aligning: None,
+            alignment_context: None,
         }
     }
 
@@ -227,7 +232,7 @@ impl Canvas {
             );
             items.push(
                 tool("board-tidy", "tidy", "canvas.header.tidy", false, p)
-                    .when(!self.auto, |b| b.on_click(cx.listener(|this, _, _, cx| this.tidy("all", cx))))
+                    .when(!self.auto, |b| b.on_click(cx.listener(|this, _, _, cx| this.tidy(cx))))
                     .when(self.auto, |b| b.opacity(0.45).cursor_default()),
             );
         }
