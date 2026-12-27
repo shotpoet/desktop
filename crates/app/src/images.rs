@@ -38,6 +38,22 @@ impl Images {
         self.inner.borrow_mut().insert(path.to_owned(), image.map_or(Thumb::Failed, Thumb::Ready));
     }
 
+    /// 访客权限撤销后，旧请求既不持有图片缓存，也不能写进新缓存
+    pub fn request(&self, path: &str) -> Option<impl FnOnce(&Self, Option<Arc<Image>>) -> bool + use<>> {
+        if !self.claim(path) {
+            return None;
+        }
+        let cache = Rc::downgrade(&self.inner);
+        let path = path.to_owned();
+        Some(move |current: &Self, image| {
+            if !cache.ptr_eq(&Rc::downgrade(&current.inner)) {
+                return false;
+            }
+            current.finish(&path, image);
+            true
+        })
+    }
+
     /// 读取失败的路径清出缓存，下次刷新时重试
     pub fn forget_failed(&self) {
         self.inner.borrow_mut().retain(|_, thumb| !matches!(thumb, Thumb::Failed));

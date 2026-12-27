@@ -391,6 +391,8 @@ impl Canvas {
         }
         let out = output(n);
         let asset = out["id"].as_str().unwrap_or_default().to_owned();
+        let expected = asset.clone();
+        let epoch = self.access_epoch;
         let url = out["video"]
             .as_str()
             .or_else(|| out["file"].as_str())
@@ -402,6 +404,13 @@ impl Canvas {
         cx.spawn(async move |this, cx| {
             let local = shotpoet_core::spawn(async move { workspace?.locate(&asset, None).await.ok().flatten() }).await.ok().flatten();
             let _ = this.update(cx, |this, cx| {
+                if this.denied
+                    || this.access_epoch != epoch
+                    || this.viewer.is_some()
+                    || this.node(&id).is_none_or(|node| output(node)["id"].as_str().unwrap_or_default() != expected)
+                {
+                    return;
+                }
                 let source = local
                     .map(|file| Source::path(file.to_string_lossy().into_owned()))
                     .or_else(|| url.map(|(url, headers)| Source::url(url, headers)));

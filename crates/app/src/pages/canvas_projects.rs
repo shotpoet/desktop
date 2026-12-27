@@ -227,6 +227,7 @@ impl CanvasProjects {
         }
         let interrupted = self.loading.take().is_some();
         let creating = matches!(change, Change::Create);
+        let navigation = self.store.read(cx).start.navigation;
         self.menu = None;
         self.writing = true;
         cx.notify();
@@ -260,7 +261,7 @@ impl CanvasProjects {
                                 *item = project;
                             }
                         } else {
-                            if matches!(change, Change::Create) {
+                            if creating && this.store.read(cx).start.navigation == navigation {
                                 this.open(project.slug.clone(), cx);
                             }
                             this.projects.retain(|item| item.key != project.key);

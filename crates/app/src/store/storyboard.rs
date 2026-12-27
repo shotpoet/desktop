@@ -717,23 +717,21 @@ impl AppStore {
     /// 读取还没缓存的预览图
     pub fn ensure_images(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
         for path in paths {
-            if !self.images.claim(&path) {
-                continue;
-            }
+            let Some(finish) = self.images.request(&path) else { continue };
 
             let client = self.client.clone();
-            let key = path.clone();
 
             cx.spawn(async move |this, cx| {
-                let result = shotpoet_core::spawn(async move { client.bytes(&key).await }).await;
+                let result = shotpoet_core::spawn(async move { client.bytes(&path).await }).await;
                 let image = match result {
                     Ok(Ok((bytes, content_type))) => images::decode(bytes, content_type.as_deref()),
                     _ => None,
                 };
 
                 let _ = this.update(cx, |this, cx| {
-                    this.images.finish(&path, image);
-                    cx.notify();
+                    if finish(&this.images, image) {
+                        cx.notify();
+                    }
                 });
             })
             .detach();

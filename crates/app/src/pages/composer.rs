@@ -137,6 +137,7 @@ impl StartComposer {
             files: self.files.clone(),
         };
         let opener = self.opener.clone();
+        let navigation = self.store.read(cx).start.navigation;
         let editor = self.editor.clone();
         let entity = cx.entity();
         let _ = window;
@@ -146,7 +147,9 @@ impl StartComposer {
                 input,
                 skill_name,
                 move |key, cx| {
-                    opener(key, cx);
+                    if entity.read(cx).store.read(cx).start.navigation == navigation {
+                        opener(key, cx);
+                    }
                     // 发出后清空输入框，回到起始页时是空白的
                     entity.update(cx, |this, cx| {
                         this.files.clear();

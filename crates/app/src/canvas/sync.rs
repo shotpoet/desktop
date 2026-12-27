@@ -77,6 +77,15 @@ enum Read {
     Delta(Delta),
 }
 
+impl Read {
+    fn content(&self) -> &Content {
+        match self {
+            Self::Snapshot(snapshot) => &snapshot.content,
+            Self::Delta(delta) => &delta.content,
+        }
+    }
+}
+
 impl Canvas {
     pub(super) fn endpoint(&self, part: &str) -> String {
         format!("/api/canvas/boards/{}/{part}", self.board)
@@ -94,6 +103,10 @@ impl Canvas {
         self.failed = true;
         self.denied = true;
         self.read_only = true;
+        self.sign_in = false;
+        self.refresh_pending = false;
+        self.full_pending = false;
+        self.requested_asset = None;
         self.board.clear();
         self.name.clear();
         self.title = Default::default();
@@ -108,14 +121,28 @@ impl Canvas {
         self.nodes.clear();
         self.frames.clear();
         self.groups.clear();
-        self.reset_editors();
+        self.reset_editors(cx);
+        if self.guest {
+            self.store.update(cx, |store, _| store.images = Default::default());
+        }
         self.relayout();
         self.sync_photo();
         self.sync_clips(cx);
         cx.notify();
     }
 
-    fn reset_editors(&mut self) {
+    fn reset_editors(&mut self, cx: &mut Context<Self>) {
+        self.access_epoch += 1;
+        self.busy = false;
+        self.loading = false;
+        self.fetching = false;
+        self.cancel_close();
+        if self.guest && ui::dialog::current(cx).is_some() {
+            ui::dialog::cancel(cx);
+        }
+        self.anchor = None;
+        self.sources.clear();
+        self.copy = Default::default();
         self.imports = imports::Imports::default();
         self.director = None;
         self.director_job = None;
@@ -136,8 +163,23 @@ impl Canvas {
         self.reshoot_pending.clear();
     }
 
+    fn can_edit(&self, content: &Content, cx: &App) -> bool {
+        if self.guest {
+            content.access.as_deref() == Some("edit") && self.client(cx).has_session()
+        } else {
+            content.access.as_deref().is_none_or(|s| s.is_empty() || s == "own")
+        }
+    }
+
+    fn downgrade(&mut self, cx: &mut Context<Self>) {
+        self.read_only = true;
+        self.reset_editors(cx);
+        self.update_live_access(cx);
+        cx.notify();
+    }
+
     pub(super) fn load(&mut self, full: bool, cx: &mut Context<Self>) {
-        if self.busy || self.loading || self.drag.is_some() {
+        if self.loading || (!self.guest && (self.busy || self.drag.is_some())) {
             self.refresh_pending = true;
             self.full_pending |= full;
             return;
@@ -153,6 +195,7 @@ impl Canvas {
         let board = self.board.clone();
         let since = self.at;
         let revision = self.revision;
+        let epoch = self.access_epoch;
         let initial = board.is_empty();
         cx.spawn(async move |this, cx| {
             let reply = shotpoet_core::spawn(async move {
@@ -164,11 +207,32 @@ impl Canvas {
             })
             .await;
             let _ = this.update(cx, |this, cx| {
-                this.loading = false;
-                if this.denied && !initial {
+                if epoch != this.access_epoch {
                     return;
                 }
-                if this.revision != revision || this.drag.is_some() || this.busy {
+                this.loading = false;
+                // 撤销或降级立即生效，拖动和写入只推迟合并节点
+                match &reply {
+                    Ok(Err(Error::Status { status: 403 | 404, .. })) => return this.deny_access(cx),
+                    Ok(Err(Error::Unauthorized)) => {
+                        this.deny_access(cx);
+                        return this.store.update(cx, |_, cx| cx.emit(SessionExpired));
+                    }
+                    Ok(Ok(data)) if !this.read_only && !this.can_edit(data.content(), cx) => {
+                        let interrupted = this.drag.is_some() || this.busy || this.revision != revision;
+                        this.downgrade(cx);
+                        if interrupted {
+                            return this.load(true, cx);
+                        }
+                    }
+                    _ => {}
+                }
+                if this.drag.is_some() || this.busy {
+                    this.refresh_pending = true;
+                    this.full_pending |= full;
+                    return;
+                }
+                if this.revision != revision {
                     this.load(full, cx);
                     return;
                 }
@@ -179,11 +243,8 @@ impl Canvas {
                     }
                     result => {
                         this.failed = true;
-                        match result {
-                            Ok(Err(Error::Unauthorized)) => this.store.update(cx, |_, cx| cx.emit(SessionExpired)),
-                            Ok(Err(Error::Status { status: 403 | 404, .. })) => this.deny_access(cx),
-                            Ok(Err(err)) if !initial => this.retry_live(full, err, cx),
-                            _ => {}
+                        if !initial && let Ok(Err(err)) = result {
+                            this.retry_live(full, err, cx);
                         }
                     }
                 }
@@ -290,7 +351,7 @@ impl Canvas {
         }
         if self.realtime() {
             self.join_room(cx);
-        } else if self.store.read(cx).account.workspace.is_some() {
+        } else if self.guest || self.store.read(cx).account.workspace.is_some() {
             self.poll_snapshot(cx);
         }
     }
@@ -329,17 +390,13 @@ impl Canvas {
             self.mode_change = None;
             toast::error(cx, t("canvas.history.changed"));
         }
+        let editable = self.can_edit(&content, cx);
+        if !editable && !self.read_only {
+            self.downgrade(cx);
+        }
         self.at = content.at;
         self.groups = content.groups;
         self.frames = content.frames;
-        let editable = if self.guest {
-            content.access.as_deref() == Some("edit") && self.client(cx).has_session()
-        } else {
-            content.access.as_deref().is_none_or(|s| s.is_empty() || s == "own")
-        };
-        if !editable && !self.read_only {
-            self.reset_editors();
-        }
         self.read_only = !editable;
         self.denied = false;
         self.sign_in = self.guest && content.sign_in && !self.client(cx).has_session();
@@ -578,6 +635,7 @@ impl Canvas {
         };
         self.busy = true;
         self.revision += 1;
+        let epoch = self.access_epoch;
         cx.notify();
         let client = self.store.read(cx).client.clone();
         let id = self.client_key.clone();
@@ -634,10 +692,10 @@ impl Canvas {
             .await
             .unwrap_or_else(|_| Err(Error::Server(t("canvas.layout.saveFailed"))));
             let _ = this.update(cx, |this, cx| {
-                this.busy = false;
-                if this.denied {
+                if this.denied || this.access_epoch != epoch {
                     return;
                 }
+                this.busy = false;
                 match result {
                     Ok((code, reply)) => {
                         if let Direction::Inspector(id) = direction {

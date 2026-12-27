@@ -199,6 +199,7 @@ impl Canvas {
         let client = self.client(cx);
         let Ok(request) = client.request(Method::HEAD, &path) else { return };
         let board = self.board.clone();
+        let epoch = self.access_epoch;
         cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move {
                 let response = request.timeout(Duration::from_secs(10)).send().await.ok()?.error_for_status().ok()?;
@@ -207,7 +208,7 @@ impl Canvas {
             .await;
             if let Ok(Some(size)) = result {
                 let _ = this.update(cx, |this, cx| {
-                    if !this.denied && this.board == board {
+                    if !this.denied && this.access_epoch == epoch && this.board == board {
                         this.inspector.info.sizes.insert(path, size);
                         cx.notify();
                     }
@@ -226,6 +227,7 @@ impl Canvas {
             return;
         }
         let client = self.client(cx);
+        let epoch = self.access_epoch;
         if !picture {
             let (url, headers) = client.file_source(&path);
             if url.is_empty() {
@@ -244,7 +246,7 @@ impl Canvas {
             let _ = this.update_in(cx, |this, window, cx| {
                 let Some(opened) = &mut this.inspector.info.opened else { return };
                 opened.preview = None;
-                if this.denied || this.viewer.is_some() {
+                if this.denied || this.access_epoch != epoch || this.viewer.is_some() {
                     return;
                 }
                 if let Some(image) =

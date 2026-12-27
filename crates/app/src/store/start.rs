@@ -10,6 +10,8 @@ use super::*;
 /// 起始页与项目管理的状态
 #[derive(Default)]
 pub struct StartState {
+    /// 选择新页面后，旧的创建请求只更新项目列表
+    pub(crate) navigation: u64,
     pub(super) loading: Option<Task<()>>,
     /// 项目列表读到过一次（成功或失败）
     pub loaded: bool,
@@ -103,11 +105,17 @@ impl AppStore {
 
     /// 新建空白 Agent 项目并打开
     pub fn create_blank_project(&mut self, done: impl FnOnce(&str, &mut App) + 'static, cx: &mut Context<Self>) {
-        let done = later(move |key: String, cx: &mut App| done(&key, cx));
         if self.start.creating || self.start.sending {
             return;
         }
 
+        let origin = cx.weak_entity();
+        let navigation = self.start.navigation;
+        let done = later(move |key: String, cx: &mut App| {
+            if origin.upgrade().is_some_and(|store| store.read(cx).start.navigation == navigation) {
+                done(&key, cx);
+            }
+        });
         self.start.creating = true;
         cx.notify();
 

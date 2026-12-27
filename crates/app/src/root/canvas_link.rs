@@ -12,6 +12,9 @@ impl Root {
         if self.guest.is_some() || self.shell.as_ref().is_some_and(|shell| shell.read(cx).canvas_busy(cx)) {
             return;
         }
+        if let Some(store) = &store {
+            store.update(cx, |store, _| store.start.navigation += 1);
+        }
         match link {
             CanvasLink::Guest(target) => {
                 let Some(client) = self.client.canvas_guest(&target.slug) else {
@@ -25,18 +28,28 @@ impl Root {
                 })
                 .detach();
                 let canvas = cx.new(|cx| Canvas::new(guest, &target, window, cx));
-                cx.subscribe(&canvas, |this, _, _: &CloseCanvas, cx| {
+                cx.subscribe(&canvas, |this, source, _: &CloseCanvas, cx| {
+                    if this.guest.as_ref() != Some(&source) {
+                        return;
+                    }
                     this.guest = None;
+                    if this.shell.is_some() && !crate::workspace::layout::Layout::get(cx).sidebar_collapsed {
+                        toast::set_inset(cx, crate::workspace::layout::SIDEBAR_WIDTH);
+                    }
                     cx.notify();
                 })
                 .detach();
-                cx.subscribe(&canvas, move |this, _, _: &SignInForCanvas, cx| {
+                cx.subscribe(&canvas, move |this, source, _: &SignInForCanvas, cx| {
+                    if this.guest.as_ref() != Some(&source) {
+                        return;
+                    }
                     this.guest = None;
                     this.pending_link = Some(CanvasLink::Guest(target.clone()));
                     this.sign_in(cx);
                 })
                 .detach();
                 self.guest = Some(canvas);
+                toast::set_inset(cx, 0.);
                 cx.notify();
             }
             CanvasLink::Project { target, team } => {
@@ -51,10 +64,17 @@ impl Root {
                     return;
                 }
                 let client = self.client.clone();
+                let navigation = store.read(cx).start.navigation;
                 cx.spawn(async move |this, cx| {
                     let result = shotpoet_core::spawn(async move { client.teams().await }).await;
                     let _ = this.update(cx, |this, cx| {
-                        if !Arc::ptr_eq(&store.read(cx).client, &this.client) || !matches!(this.status, Status::SignedIn(_)) {
+                        if !Arc::ptr_eq(&store.read(cx).client, &this.client)
+                            || !matches!(this.status, Status::SignedIn(_))
+                            || store.read(cx).start.navigation != navigation
+                            || this.guest.is_some()
+                            || this.shell.as_ref().is_some_and(|shell| shell.read(cx).canvas_busy(cx))
+                            || crate::ui::dialog::current(cx).is_some()
+                        {
                             return;
                         }
                         let teams = match result {
@@ -75,6 +95,9 @@ impl Root {
                                 danger: false,
                                 on_ok: Rc::new(move |_, cx| {
                                     let _ = root.update(cx, |this, cx| {
+                                        if this.guest.is_some() || store.read(cx).start.navigation != navigation {
+                                            return;
+                                        }
                                         this.switch_workspace(store.clone(), &workspace.key, cx);
                                         if matches!(this.status, Status::Switching) {
                                             this.pending_link = Some(CanvasLink::Project { target: target.clone(), team: team.clone() });

@@ -130,7 +130,7 @@ impl Root {
             return;
         }
 
-        if store.workspace_busy() || self.shell.as_ref().is_some_and(|shell| shell.read(cx).canvas_busy(cx)) {
+        if self.guest.is_some() || store.workspace_busy() || self.shell.as_ref().is_some_and(|shell| shell.read(cx).canvas_busy(cx)) {
             toast::error(cx, t("team.busy"));
             return;
         }
@@ -229,7 +229,13 @@ impl Render for Root {
         }
 
         if let Some(view) = &self.guest {
-            return div().size_full().child(view.clone()).into_any_element();
+            return div()
+                .relative()
+                .size_full()
+                .font_family(crate::theme::FONT)
+                .child(view.clone())
+                .child(crate::ui::overlays(cx))
+                .into_any_element();
         }
 
         if let Status::SignedIn(account) = &self.status {

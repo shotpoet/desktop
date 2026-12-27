@@ -178,6 +178,7 @@ impl Shell {
 
     fn canvas_projects(&mut self, cx: &mut Context<Self>) {
         self.choosing = None;
+        self.store.update(cx, |store, _| store.start.navigation += 1);
         self.canvases.update(cx, CanvasProjects::reload);
         if matches!(self.page, Page::Canvases) {
             return;
@@ -193,6 +194,7 @@ impl Shell {
             return;
         }
 
+        self.store.update(cx, |store, _| store.start.navigation += 1);
         let canvas = cx.new(|cx| Canvas::new(self.store.clone(), target, window, cx));
         cx.subscribe(&canvas, |this, _, event: &CloseCanvas, cx| {
             this.canvas = None;
@@ -219,7 +221,10 @@ impl Shell {
         self.page = Page::Workspace;
         self.footer.update(cx, |footer, cx| footer.set_in_project(true, cx));
         self.workspace.update(cx, |workspace, cx| workspace.set_stage(crate::stages::Stage::Script, cx));
-        self.store.update(cx, |store, cx| store.select_project(key, cx));
+        self.store.update(cx, |store, cx| {
+            store.start.navigation += 1;
+            store.select_project(key, cx);
+        });
         cx.notify();
     }
 
@@ -233,6 +238,7 @@ impl Shell {
         self.canvases.update(cx, CanvasProjects::reload);
         self.footer.update(cx, |footer, cx| footer.set_in_project(false, cx));
         self.store.update(cx, |store, cx| {
+            store.start.navigation += 1;
             store.clear_project(cx);
             store.reload_projects(cx);
         });
@@ -245,6 +251,7 @@ impl Shell {
         let target = key.clone();
 
         self.store.update(cx, |store, cx| {
+            store.start.navigation += 1;
             store.new_session_in(
                 &key,
                 move |cx| {
@@ -339,7 +346,10 @@ impl Shell {
                                 })
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let key = session_key.clone();
-                                    this.store.update(cx, |store, cx| store.select_session(&key, cx));
+                                    this.store.update(cx, |store, cx| {
+                                        store.start.navigation += 1;
+                                        store.select_session(&key, cx);
+                                    });
                                 }))
                         })
                         .collect::<Vec<_>>()
