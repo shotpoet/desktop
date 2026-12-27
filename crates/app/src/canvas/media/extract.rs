@@ -65,7 +65,7 @@ impl Derivative {
         Some(Self { original, placement })
     }
 
-    fn current(&self, canvas: &Canvas) -> bool {
+    pub(in crate::canvas) fn current(&self, canvas: &Canvas) -> bool {
         self.placement.local(canvas).is_some_and(|node| self.original.matches(node))
     }
 

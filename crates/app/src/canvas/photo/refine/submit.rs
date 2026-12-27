@@ -95,8 +95,7 @@ impl Canvas {
         };
         let total = event.body["maxUnitCredits"].as_i64().unwrap_or_default();
         let bill = Bill { body: event.body.clone(), total };
-        let index = self.studio.pin.as_ref().map(|p| p.index);
-        self.send_refinement(target.node.clone(), index, bill, Some((paint, event.prepare.clone())), cx);
+        self.send_refinement(target.node.clone(), Some(target.index), bill, Some((paint, event.prepare.clone())), cx);
     }
 
     pub(super) fn send_refinement(

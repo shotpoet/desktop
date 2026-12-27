@@ -855,7 +855,8 @@ impl Canvas {
                         let conflict = matches!(err, Error::Status { status: 409, .. });
                         let project_conflict = conflict && command.path.starts_with("/api/canvas/projects/");
                         let launch_conflict = conflict && matches!(command.guard.as_deref(), Some(Guard::Launch(_)));
-                        let derived = matches!(command.guard.as_deref(), Some(Guard::Derive(_) | Guard::Director(_)));
+                        let derived = matches!(command.guard.as_deref(), Some(Guard::Derive(_) | Guard::Director(_)))
+                            && command.body["nodes"][0]["kind"] == "asset";
                         let retry = this.retry_inspector(&err, cx);
                         this.director_error(&err, cx);
                         if matches!(command.on_success.as_deref(), Some(Completion::MarkedStill)) {
@@ -1085,7 +1086,11 @@ impl Canvas {
                 if self.reshoot_pending.first().is_some_and(|id| id == key(&command.body["nodes"][0])) {
                     self.reshoot_pending.clear();
                     self.close_photo(true, cx);
-                    self.request_run(cx);
+                    if matches!(command.guard.as_deref(), Some(Guard::Derive(source)) if source.current(self)) {
+                        self.request_run(cx);
+                    } else {
+                        toast::error(cx, t("canvas.run.reason.changed"));
+                    }
                 }
             }
         }

@@ -14,13 +14,43 @@ use std::sync::Arc;
 struct Target {
     node: String,
     file: String,
+    generation: String,
+    path: String,
+    size: (u64, u64),
+    index: u64,
     tool: &'static str,
 }
 
-struct Pin {
-    index: u64,
-    chosen: Value,
-    generation: Value,
+impl Target {
+    fn size(out: &Value) -> (u64, u64) {
+        (out["width"].as_u64().unwrap_or_default(), out["height"].as_u64().unwrap_or_default())
+    }
+
+    fn path(out: &Value) -> &str {
+        out["video"].as_str().or_else(|| out["file"].as_str()).or_else(|| out["image"].as_str()).unwrap_or_default()
+    }
+
+    fn new(node: &Value, tool: &'static str) -> Self {
+        let out = output(node);
+        Self {
+            node: key(node).to_owned(),
+            file: out["id"].as_str().unwrap_or_default().to_owned(),
+            generation: key(&node["generation"]).to_owned(),
+            path: Self::path(out).to_owned(),
+            size: Self::size(out),
+            index: layout::output_index(node) as u64,
+            tool,
+        }
+    }
+
+    fn output<'a>(&self, node: &'a Value) -> Option<&'a Value> {
+        let out = refine::selected(node, Some(self.index))?;
+        (key(&node["generation"]) == self.generation
+            && out["id"] == self.file
+            && Self::path(out) == self.path
+            && Self::size(out) == self.size)
+            .then_some(out)
+    }
 }
 
 #[derive(Clone)]
@@ -40,7 +70,7 @@ pub(super) struct Studio {
     sent: Option<(Value, Option<repaint::Prepare>, String)>,
     camera_settings: Value,
     active: Option<Target>,
-    pin: Option<Pin>,
+    chosen: (Value, usize),
     editors: HashMap<Target, Editor>,
     image: Option<Arc<Image>>,
     saving: bool,
@@ -300,12 +330,10 @@ impl Canvas {
 
     fn photo_output(&self, target: &Target) -> Option<&Value> {
         let node = self.node(&target.node)?;
-        if let Some(pin) = &self.studio.pin
-            && (node["generation"]["key"] != pin.generation || node["chosen"] != pin.chosen)
-        {
+        if node["chosen"] != self.studio.chosen.0 || layout::output_index(node) != self.studio.chosen.1 {
             return None;
         }
-        refine::selected(node, self.studio.pin.as_ref().map(|p| p.index)).filter(|out| out["id"] == target.file)
+        target.output(node)
     }
 
     fn open_photo(&mut self, mode: &'static str, index: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
@@ -316,27 +344,29 @@ impl Canvas {
         if self.in_run(key(&node)) || refine::selected(&node, index).is_none() {
             return;
         }
-        let pin = index.map(|index| Pin { index, chosen: node["chosen"].clone(), generation: node["generation"]["key"].clone() });
+        let chosen = (node["chosen"].clone(), layout::output_index(&node));
         // 卡片可以指定非主图。仅调整编辑器读取的副本，画布与队友的选用结果保持不变
         if let Some(index) = index
             && node["kind"] == "generation"
         {
             node["chosen"] = json!(index);
+            if layout::output_index(&node) as u64 != index {
+                return;
+            }
         }
         let out = output(&node);
-        let Some(file) = out["id"].as_str() else { return };
         let Some(original) = Original::picture(&node) else {
             toast::error(cx, t("canvas.picture.failed"));
             return;
         };
-        let target = Target { node: key(&node).to_owned(), file: file.to_owned(), tool: mode };
+        let target = Target::new(&node, mode);
         self.flush_inspector(cx);
         self.pause_cut(cx);
         self.focus.focus(window, cx);
         self.panel = None;
         self.anchor = None;
         self.studio.reset();
-        self.studio.pin = pin;
+        self.studio.chosen = chosen;
         self.studio.active = Some(target.clone());
         let store = self.store.read(cx);
         let image = preview(&node).and_then(|path| store.image(path));
@@ -350,7 +380,15 @@ impl Canvas {
                 let camera = cx.new(|cx| {
                     angle::Camera::new(mode == "light", &node, &models, &self.studio.camera_settings, image, window, cx).with_icons(icons)
                 });
-                cx.subscribe(&camera, |this, _, event: &angle::Reshoot, cx| this.reshoot(event, cx)).detach();
+                cx.subscribe(&camera, |this, camera, event: &angle::Reshoot, cx| {
+                    if let Some(active) = this.studio.active.as_ref()
+                        && matches!(this.studio.editor(), Some(Editor::Camera(current)) if current == camera)
+                        && this.photo_output(active).is_some()
+                    {
+                        this.reshoot(&active.node.clone(), event, cx);
+                    }
+                })
+                .detach();
                 cx.observe(&camera, |this, camera, cx| {
                     let draft = &camera.read(cx).draft;
                     if draft != &this.studio.camera_settings {
@@ -365,7 +403,7 @@ impl Canvas {
                 cx.subscribe(&paint, |this, paint, event: &repaint::Submit, cx| this.refine(paint, event, cx)).detach();
                 cx.subscribe(&paint, |this, paint, event: &Picture, cx| this.transform_picture(event.clone(), Some(paint), cx)).detach();
                 cx.subscribe_in(&paint, window, move |this, _, _: &repaint::Retry, window, cx| {
-                    let index = this.studio.pin.as_ref().map(|p| p.index);
+                    let index = this.studio.active.as_ref().map(|target| target.index);
                     this.close_photo(false, cx);
                     this.open_photo(mode, index, window, cx);
                 })
@@ -427,7 +465,7 @@ impl Canvas {
             editor.update(cx, |s, cx| s.close(cx));
         }
         self.studio.review = None;
-        self.studio.pin = None;
+        self.studio.chosen = Default::default();
         if let Some(target) = self.studio.active.take()
             && done
         {
@@ -448,22 +486,16 @@ impl Canvas {
                 self.studio.editors.remove(active);
             }
             self.studio.active = None;
-            self.studio.pin = None;
+            self.studio.chosen = Default::default();
             self.studio.image = None;
             self.studio.reset();
         }
         let nodes = &self.nodes;
+        let indices = &self.node_index;
         let owner = self.owner();
-        self.studio.editors.retain(|target, _| {
-            owner
-                && nodes.iter().any(|n| {
-                    key(n) == target.node
-                        && (output(n)["id"] == target.file
-                            || array(&n["generation"]["outputs"])
-                                .iter()
-                                .any(|item| item["id"] == target.file && item["deletedAt"].is_null()))
-                })
-        });
+        self.studio
+            .editors
+            .retain(|target, _| owner && indices.get(&target.node).and_then(|i| nodes.get(*i)).and_then(|n| target.output(n)).is_some());
     }
 }
 
@@ -736,7 +768,8 @@ impl Canvas {
                 .active
                 .as_ref()
                 .filter(|_| matches!(self.studio.editor(), Some(Editor::Paint(current)) if current == *editor))
-                .and_then(|target| self.node(&target.node).filter(|node| output(node)["id"] == target.file))
+                .filter(|target| self.photo_output(target).is_some())
+                .and_then(|target| self.node(&target.node).filter(|node| layout::output_index(node) as u64 == target.index))
         } else {
             self.selected.first().and_then(|id| self.node(id))
         }

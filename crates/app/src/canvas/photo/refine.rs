@@ -38,7 +38,7 @@ pub(super) fn selected(node: &Value, index: Option<u64>) -> Option<&Value> {
         ("generation", Some(index)) => array(&node["generation"]["outputs"]).get(usize::try_from(index).ok()?)?,
         _ => return None,
     };
-    (out["status"] == "succeeded" && out["deletedAt"].is_null() && out["id"].is_string()).then_some(out)
+    layout::output_ready(out).then_some(out)
 }
 
 fn poster(out: &Value) -> Option<&str> {

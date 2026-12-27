@@ -194,6 +194,19 @@ def launch(db, nodes, target, options):
     return result
 
 
+def marked_generation(db, body):
+    request = body.get('requestId')
+    if not request or body.get('kind') not in ('image', 'video') or not body.get('maxUnitCredits'):
+        return 400, {'message': '标注生成参数无效'}
+    result = next((g for g in db['generated'] if g.get('requestId') == request), None)
+    if not result:
+        result = generation(len(db['generated']) + 1, body)
+        for field in ('refs', 'videos', 'audios'):
+            result[field] = [item['url'] for item in body.get(field, [])]
+        db['generated'].append(result)
+    return 201, {'generation': result, 'credits': 108}
+
+
 def init(state):
     if 'canvas' in state:
         return state['canvas']
@@ -228,10 +241,11 @@ def add_node(db, data, values):
     if 'generation' in options:
         record = find(db['generated'] + [db['original']], options['generation'])
         options['generation'] = record or db['original']
-        if record and record.get('refined') and record.get('refs'):
+        if record and (record.get('source') or (record.get('refined') and record.get('refs'))):
+            field, value = ('id', record['source']) if record.get('source') else ('file', record['refs'][0])
             for source in data['nodes']:
                 results = source.get('generation', {}).get('outputs') or [source.get('upload', {}).get('output', {})]
-                match = next((i for i, item in enumerate(results) if item.get('file') == record['refs'][0]), None)
+                match = next((i for i, item in enumerate(results) if item.get(field) == value), None)
                 if match is not None:
                     options['inputs'] = [{'node': source['key'], 'role': 'ref', 'index': match}]
                     break
@@ -643,6 +657,8 @@ def handle_http(method, path, query, body, state, headers):
         if payload:
             body = json.loads(payload.group(1))
         key = body.get('canvas', {}).get('node')
+        if not key and body.get('source') and body.get('sources') and not body.get('finalize'):
+            return marked_generation(db, body)
         if not key:
             return None
         path = f'/api/canvas/nodes/{key}/launch'

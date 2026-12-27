@@ -15,7 +15,7 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 use shotpoet_core::api::models::{InputMode, Kind, Model};
 
-use super::{Canvas, HEAD, LAYOUT_VERSION, Rect, key, layout, new_key, output};
+use super::{Canvas, Rect, key, layout, media, new_key, output};
 use crate::{
     i18n::{t, t_with},
     images::Images,
@@ -87,10 +87,6 @@ pub(super) fn can_reshoot(models: &[Model]) -> bool {
 }
 
 pub(super) struct Reshoot {
-    source: String,
-    index: usize,
-    version: Value,
-    image_id: Value,
     draft: Value,
     prompts: Vec<String>,
 }
@@ -98,10 +94,6 @@ pub(super) struct Reshoot {
 impl EventEmitter<Reshoot> for Camera {}
 
 pub(super) struct Camera {
-    source: String,
-    version: Value,
-    image_id: Value,
-    index: usize,
     image: Option<Arc<Image>>,
     mode: Mode,
     yaw: i32,
@@ -143,10 +135,6 @@ impl Camera {
         })
         .detach();
         Self {
-            source: key(node).to_owned(),
-            version: node["generation"]["key"].clone(),
-            image_id: output(node)["id"].clone(),
-            index: layout::output_index(node),
             image,
             mode: if light { Mode::Light } else { Mode::Single },
             yaw: 45,
@@ -364,14 +352,7 @@ impl Render for Camera {
         let add = button::dark("camera-add", t_with("canvas.script.add", &[("count", count.to_string())]))
             .disabled(count == 0 || self.models.is_empty())
             .on_click(cx.listener(|this, _, _, cx| {
-                cx.emit(Reshoot {
-                    source: this.source.clone(),
-                    index: this.index,
-                    version: this.version.clone(),
-                    image_id: this.image_id.clone(),
-                    draft: this.draft.clone(),
-                    prompts: this.prompts(),
-                });
+                cx.emit(Reshoot { draft: this.draft.clone(), prompts: this.prompts() });
             }));
         body.child(main)
             .child(div().h_flex().mt(px(16.)).gap(px(4.)).child(self.buttons(cx)).child(div().flex_1()).child(add))
@@ -381,42 +362,36 @@ impl Render for Camera {
 }
 
 impl Canvas {
-    pub(super) fn reshoot(&mut self, event: &Reshoot, cx: &mut Context<Self>) {
-        if self.busy || !self.owner() || self.board.is_empty() || !self.reshoot_pending.is_empty() || event.prompts.is_empty() {
+    pub(super) fn reshoot(&mut self, id: &str, event: &Reshoot, cx: &mut Context<Self>) {
+        if self.busy || !self.can_import(cx) || self.board.is_empty() || !self.reshoot_pending.is_empty() || event.prompts.is_empty() {
             return;
         }
-        let Some(source) = self.nodes.iter().find(|n| {
-            key(n) == event.source
-                && n["generation"]["key"] == event.version
-                && layout::output_index(n) == event.index
-                && output(n)["id"] == event.image_id
-                && output(n)["status"] == "succeeded"
-                && output(n)["deletedAt"].is_null()
-        }) else {
-            toast::error(cx, t("canvas.run.reason.changed"));
-            return;
+        let Some(source) = self.node(id) else { return };
+        let Some(guard) = media::Original::picture(source).and_then(|original| media::Derivative::capture(self, original)) else {
+            return toast::error(cx, t("canvas.run.reason.changed"));
         };
+        let models = &self.store.read(cx).acct.models;
+        if !models.iter().any(|m| m.id == event.draft["model"] && editable(m)) {
+            return toast::error(cx, t("canvas.run.reason.changed"));
+        }
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as i64;
         let order = self.nodes.iter().filter_map(|n| n["order"].as_i64()).fold(now, |next, v| next.max(v.saturating_add(1)));
-        let inputs = json!([{"node":event.source,"role":"ref","index":event.index}]);
-        let free = |node: &Value| node["x"].is_number() && node["y"].is_number();
-        let mut placed = self.nodes.iter().filter(|n| free(n)).map(Rect::from_node).collect::<Vec<_>>();
-        let origin = Rect::from_node(source);
+        let inputs = json!([{"node":id,"role":"ref","index":layout::output_index(source)}]);
+        let frame = source["frame"].as_str().filter(|id| !id.is_empty() && !self.locked(source));
+        let mut placed = self.boxes.values().copied().collect::<Vec<_>>();
+        let origin = self.boxes[id];
         let mut nodes = Vec::with_capacity(event.prompts.len());
         for (i, prompt) in event.prompts.iter().enumerate() {
             let mut node = json!({"key":new_key(),"kind":"draft","draft":event.draft,"inputs":inputs,
                 "chosen":0,"x":null,"y":null,"order":order.saturating_add(i as i64),"createdAt":now+i as i64});
             node["draft"]["prompt"] = json!([prompt]);
-            if source["frame"].as_str().is_some_and(|s| !s.is_empty()) {
-                node["frame"] = source["frame"].clone();
+            self.normalize_draft(&mut node, cx);
+            if let Some(frame) = frame {
+                node["frame"] = json!(frame);
             }
-            if !self.auto && free(source) {
-                let mut at = Rect { x: origin.x + origin.w + 160., y: origin.y, ..Rect::from_node(&node) };
-                while let Some(other) = placed.iter().find(|b| {
-                    at.x < b.x + b.w + 16. && at.x + at.w + 16. > b.x && at.y - HEAD < b.y + b.h + 16. && at.y + at.h + 16. > b.y - HEAD
-                }) {
-                    at.y += ((other.y + other.h + 16. + HEAD - at.y) / 40.).ceil().max(1.) * 40.;
-                }
+            if !self.auto && layout::positioned(source) {
+                let start = Rect { x: origin.x + origin.w + 160., y: origin.y, ..Rect::from_node(&node) };
+                let at = layout::free_spot(start, placed.iter().copied());
                 node["x"] = json!(at.x);
                 node["y"] = json!(at.y);
                 placed.push(at);
@@ -425,11 +400,6 @@ impl Canvas {
         }
         self.flush_inspector(cx);
         self.reshoot_pending = nodes.iter().map(|node| key(node).to_owned()).collect();
-        self.send(
-            reqwest::Method::POST,
-            self.endpoint("nodes/batch"),
-            json!({"nodes":nodes,"frames":[],"layoutVersion":LAYOUT_VERSION}),
-            cx,
-        );
+        self.send_derived(nodes, guard, false, cx);
     }
 }

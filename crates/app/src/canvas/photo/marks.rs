@@ -405,7 +405,7 @@ impl Canvas {
             return;
         }
         let Some(source) = Asset::from(&node).filter(|a| a.kind != "audio") else { return };
-        let target = Target { node: source.node.clone(), file: source.id.clone(), tool: "marks" };
+        let target = Target::new(&node, "marks");
         let store = self.store.clone();
         let models = store.read(cx).acct.models.clone();
         let poster = preview(&node).and_then(|path| store.read(cx).image(path));
@@ -433,7 +433,7 @@ impl Canvas {
         self.panel = None;
         self.anchor = None;
         self.studio.reset();
-        self.studio.pin = Some(Pin { index: source.index as u64, chosen: node["chosen"].clone(), generation: source.generation.clone() });
+        self.studio.chosen = (node["chosen"].clone(), layout::output_index(&node));
         self.studio.active = Some(target.clone());
         self.studio.image = poster.clone();
         editor.update(cx, |s, cx| {
