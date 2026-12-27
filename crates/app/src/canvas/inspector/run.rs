@@ -393,11 +393,12 @@ impl Canvas {
         if !self.owner() {
             return None;
         }
-        let (ids, _) = self.inspector.run.planning.as_ref()?;
+        let ids = self.inspector.run.planning.as_ref()?.0.clone();
         if !self.focus.is_focused(window) {
             self.focus.focus(window, cx);
         }
-        let rows = self.plan_rows(ids, cx);
+        self.probe_run_videos(&ids, cx);
+        let rows = self.plan_rows(&ids, cx);
         for (kind, needs) in [("audio", self.inspector.audio.is_none()), ("videoEdit", self.inspector.video.is_none())] {
             if needs && rows.iter().any(|row| row.value["draft"][kind].is_object()) {
                 self.fetch_fixed_models(cx);

@@ -77,7 +77,11 @@ impl Canvas {
     fn parameter_menu(&mut self, id: &str, current: &Value, choices: &[(String, Value)], at: Bounds<Pixels>, cx: &mut Context<Self>) {
         let Some(edit) = &self.inspector.active else { return };
         let editor = edit.editor.entity_id();
-        let before = std::rc::Rc::new((edit.value["inputs"].clone(), edit.value["draft"]["model"].clone()));
+        let before = std::rc::Rc::new((
+            edit.value["inputs"].clone(),
+            edit.value["draft"]["model"].clone(),
+            edit.value["draft"]["videoEdit"].clone(),
+        ));
         let entries = choices
             .iter()
             .map(|(title, value)| {
@@ -90,7 +94,10 @@ impl Canvas {
                     menu::Item::new(title.clone(), move |window, cx| {
                         let _ = target.update(cx, |this, cx| {
                             let Some(edit) = this.inspector.active.as_ref().filter(|e| e.editor.entity_id() == editor) else { return };
-                            if edit.value["inputs"] != before.0 || edit.value["draft"]["model"] != before.1 {
+                            if edit.value["inputs"] != before.0
+                                || edit.value["draft"]["model"] != before.1
+                                || edit.value["draft"]["videoEdit"] != before.2
+                            {
                                 toast::error(cx, t("canvas.history.changed"));
                                 return;
                             }
@@ -186,7 +193,7 @@ impl Canvas {
         let mut reset_text = false;
         let mut reset_extra = false;
         if let Some(index) = id.strip_prefix("result-").and_then(|s| s.parse::<usize>().ok()) {
-            if value["inputs"][index].is_null() {
+            if value["inputs"][index].is_null() || value["inputs"][index]["index"] == choice {
                 return;
             }
             value["inputs"][index]["index"] = choice;
@@ -235,6 +242,9 @@ impl Canvas {
             let draft = &mut value["draft"];
             let operation = string(&choice);
             let key = if draft["kind"] == "audio" { "audio" } else { "videoEdit" };
+            if draft[key]["operation"] == choice || (operation == "normal" && draft[key].is_null()) {
+                return;
+            }
             if operation == "normal" {
                 let prompt = draft["prompt"].clone();
                 *draft = self.default_draft("video", cx);
@@ -247,9 +257,16 @@ impl Canvas {
             reset_text = true;
             reset_extra = true;
         } else if let Some((root, key)) = id.split_once('.') {
+            if id == "videoEdit.direction" && value["draft"][root][key] != choice {
+                fixed::remove(&mut value["draft"][root], "at");
+            }
             value["draft"][root][key] = choice;
         } else {
             value["draft"][id] = choice;
+        }
+        if id == "model" && value["draft"]["videoEdit"].is_object() && edit.value["draft"]["model"] != value["draft"]["model"] {
+            self.fit_video_model(&mut value);
+            self.remember_video_model(&value["draft"]);
         }
         self.normalize_draft(&mut value, cx);
         self.set_parameters(value, reset_text, reset_extra, window, cx);

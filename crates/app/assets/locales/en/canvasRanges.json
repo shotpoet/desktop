@@ -1,0 +1,10 @@
+{
+  "added": "Choose an available direction and add {min} to {max} seconds",
+  "invalid": "Choose up to 5 non-overlapping segments",
+  "loading": "Reading the video duration…",
+  "source": "Source {seconds}s",
+  "hint": "Drag to adjust. Arrow keys move {step}s. Hold Shift for five steps.",
+  "images": "This model takes up to {count} reference images",
+  "tooLong": "Use a video up to 120 seconds long to edit parts of it",
+  "unavailable": "No preview. Adjust the time with the arrow keys."
+}

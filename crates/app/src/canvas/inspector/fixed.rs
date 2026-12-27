@@ -1,5 +1,12 @@
 //! 音频和视频编辑的型号与计价独立于图片和视频生成目录
 
+mod picker;
+mod quote;
+mod ranges;
+mod segments;
+
+pub(super) use ranges::Ranges;
+
 use super::controls::{label, seconds, section, toggle};
 use super::*;
 
@@ -17,7 +24,36 @@ fn bounded(value: &Value, default: i64, min: &Value, max: &Value) -> Value {
     json!(value.as_i64().unwrap_or(default).clamp(lower, max.as_i64().unwrap_or(default).max(lower)))
 }
 
+pub(super) fn remove(spec: &mut Value, key: &str) {
+    if let Some(object) = spec.as_object_mut() {
+        object.remove(key);
+    }
+}
+
 impl Canvas {
+    pub(super) fn remember_video_model(&mut self, draft: &Value) {
+        let operation = string(&draft["videoEdit"]["operation"]);
+        self.inspector.ranges.preferred.insert(operation.to_owned(), string(&draft["model"]).to_owned());
+    }
+
+    pub(super) fn fit_video_model(&self, value: &mut Value) {
+        let Some(model) = self.video_edit_model(&value["draft"]) else { return };
+        let duration = self.video_length(value).unwrap_or(f64::INFINITY);
+        let spec = &mut value["draft"]["videoEdit"];
+        if let Some(parts) = segments::read(spec).filter(|v| !v.is_empty()) {
+            spec["segments"] = json!(segments::Limits::of(model).adjusted(&parts, duration));
+        }
+        if let Some(at) = spec["at"].as_f64().filter(|t| *t > 0.)
+            && duration.is_finite()
+        {
+            if let Some(range) = segments::Limits::of(model).extend(spec["direction"] == "before", duration) {
+                spec["at"] = json!(at.clamp(range.start, range.end));
+            } else {
+                remove(spec, "at");
+            }
+        }
+    }
+
     pub(in crate::canvas) fn operation_available(&self, op: &str, video: bool) -> bool {
         let models = if video { &self.inspector.video } else { &self.inspector.audio };
         models.as_ref().is_some_and(|items| items.iter().any(|m| m["operation"] == op))
@@ -84,26 +120,51 @@ impl Canvas {
             }
         } else if draft["videoEdit"].is_object() {
             let models = self.inspector.video.as_deref().unwrap_or_default();
-            let Some(model) = models
-                .iter()
-                .find(|m| m["id"] == draft["model"] && m["operation"] == draft["videoEdit"]["operation"])
-                .or_else(|| models.iter().find(|m| m["operation"] == draft["videoEdit"]["operation"]))
+            let operation = string(&draft["videoEdit"]["operation"]);
+            let preferred = self.inspector.ranges.preferred.get(operation);
+            let mut choices = models.iter().filter(|m| m["operation"] == operation);
+            let Some(model) = choices
+                .clone()
+                .find(|m| m["id"] == draft["model"])
+                .or_else(|| choices.clone().find(|m| preferred.is_some_and(|id| m["id"] == *id)))
+                .or_else(|| choices.next())
             else {
                 return;
             };
+            params::video_edit_fields(draft);
             draft["model"] = model["id"].clone();
             let spec = &mut draft["videoEdit"];
             if let Some(tier) = choose(array(&model["tiers"]), "key", &spec["tier"]) {
                 spec["tier"] = tier["key"].clone();
             }
+            if !segments::editable(string(&model["operation"])) || array(&spec["segments"]).is_empty() {
+                remove(spec, "segments");
+            }
             if model["operation"] == "extend" {
                 if !array(&model["directions"]).contains(&spec["direction"]) {
-                    spec["direction"] = model["directions"][0].clone();
+                    if let Some(first) = array(&model["directions"]).first() {
+                        spec["direction"] = first.clone();
+                    } else {
+                        remove(spec, "direction");
+                    }
+                    remove(spec, "at");
                 }
-                spec["added"] = bounded(&spec["added"], 5, &model["minAdded"], &model["maxAdded"]);
+                let max = model["maxAdded"].as_i64().unwrap_or(1);
+                spec["added"] = bounded(&spec["added"], 5, &model["minAdded"], &json!(max));
+            } else {
+                for key in ["direction", "added", "at"] {
+                    remove(spec, key);
+                }
             }
-            if model["keepAudio"] == true && spec["keepAudio"].is_null() {
-                spec["keepAudio"] = json!(true);
+            if model["keepAudio"] == true || !array(&spec["segments"]).is_empty() {
+                if spec["keepAudio"].is_null() {
+                    spec["keepAudio"] = json!(true);
+                }
+            } else {
+                remove(spec, "keepAudio");
+            }
+            if !matches!(string(&model["operation"]), "motion" | "swap") || spec["authorized"] != true {
+                remove(spec, "authorized");
             }
         } else {
             params::normalize(draft, &inputs, &self.store.read(cx).acct.models);
@@ -121,9 +182,9 @@ impl Canvas {
             return model["credits"].as_i64();
         }
         if draft["videoEdit"].is_object() {
-            let model = self.inspector.video.as_ref()?.iter().find(|m| m["id"] == draft["model"])?;
-            let tier = array(&model["tiers"]).iter().find(|tier| string(&tier["key"]) == string(&draft["videoEdit"]["tier"]))?;
-            return Some(tier["credits"].as_i64()? + tier["sourceCredits"].as_i64().unwrap_or(0));
+            let model = self.video_edit_model(draft)?;
+            let tier = quote::tier(model, &draft["videoEdit"])?;
+            return tier["credits"].as_i64()?.checked_add(tier["sourceCredits"].as_i64().unwrap_or(0));
         }
         let model = self.store.read(cx).model(string(&draft["model"]))?;
         params::unit_price(model, draft, &value["inputs"])
@@ -179,24 +240,7 @@ impl Canvas {
         }
         let spec = &draft["videoEdit"];
         if spec.is_object() {
-            let model = self.inspector.video.as_ref()?.iter().find(|m| m["id"] == draft["model"])?;
-            let tier = array(&model["tiers"]).iter().find(|t| string(&t["key"]) == string(&spec["tier"]))?;
-            let price = tier["credits"].as_f64()?;
-            let segments = array(&spec["segments"]);
-            if !segments.is_empty() {
-                return segments
-                    .iter()
-                    .try_fold(0i64, |total, item| total.checked_add(whole((item["end"].as_f64()? - item["start"].as_f64()?) * price)));
-            }
-            let mut secs = media_seconds()?;
-            if let Some(at) = spec["at"].as_f64().filter(|t| *t > 0.) {
-                secs = if spec["direction"] == "before" { secs - at } else { secs.min(at) };
-            }
-            if spec["operation"] == "extend" {
-                let span = model["sourceCap"].as_f64().filter(|s| *s > 0.).unwrap_or(secs).min(secs);
-                return Some(whole(price * spec["added"].as_f64()? + span * tier["sourceCredits"].as_f64().unwrap_or_default()));
-            }
-            return Some(whole(price * secs));
+            return quote::video_cost(self.video_edit_model(draft)?, spec, self.video_length(value));
         }
         let model = self.store.read(cx).model(string(&draft["model"]))?;
         let mut duration = 1;
@@ -246,7 +290,10 @@ impl Canvas {
         let audio = draft["kind"] == "audio";
         let models = if audio { self.inspector.audio.as_deref() } else { self.inspector.video.as_deref() }.unwrap_or_default();
         let mut block = section().child(self.pick("model", t("common.model"), &draft["model"], offers(models, draft), cx));
-        let Some(model) = models.iter().find(|m| m["id"] == draft["model"]) else { return block };
+        let Some(model) = models.iter().find(|m| m["id"] == draft["model"] && (audio || m["operation"] == draft["videoEdit"]["operation"]))
+        else {
+            return block;
+        };
         if audio {
             let spec = &draft["audio"];
             if !array(&model["voices"]).is_empty() {
@@ -312,15 +359,20 @@ impl Canvas {
                 block = block.child(self.pick("videoEdit.tier", t("common.quality"), &spec["tier"], choices, cx));
             }
             if spec["operation"] == "extend" {
-                let choices = array(&model["directions"])
+                let choices: Vec<_> = array(&model["directions"])
                     .iter()
                     .map(|d| (t(&format!("canvas.videoEdit.directions.{}", string(d))), d.clone()))
                     .collect();
-                block = block.child(self.pick("videoEdit.direction", t("canvas.videoEdit.direction"), &spec["direction"], choices, cx));
+                if choices.len() > 1 {
+                    block = block.child(self.pick("videoEdit.direction", t("canvas.videoEdit.direction"), &spec["direction"], choices, cx));
+                }
                 let added = seconds(model["minAdded"].as_i64().unwrap_or(1)..=model["maxAdded"].as_i64().unwrap_or(1).min(180));
                 block = block.child(self.pick("videoEdit.added", t("canvas.videoEdit.added"), &spec["added"], added, cx));
             }
-            if model["keepAudio"] == true {
+            if segments::editable(string(&spec["operation"])) || spec["operation"] == "extend" {
+                block = block.child(self.range_controls(edit, model, cx));
+            }
+            if model["keepAudio"] == true || !array(&spec["segments"]).is_empty() {
                 block = block.child(self.pick(
                     "videoEdit.keepAudio",
                     t("canvas.videoEdit.keepAudio"),
@@ -328,6 +380,9 @@ impl Canvas {
                     toggle(),
                     cx,
                 ));
+            }
+            if let Some(sum) = quote::sum(model, spec, self.video_length(&edit.value)) {
+                block = block.child(label(sum, cx.theme()));
             }
             if matches!(string(&spec["operation"]), "swap" | "motion") {
                 block = block.child(label(t("canvas.videoEdit.consent"), cx.theme())).child(self.pick(

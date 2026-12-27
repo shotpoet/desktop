@@ -343,6 +343,7 @@ impl Canvas {
             self.fetch_fixed_models(cx);
         }
         self.bind_editor(&node, window, cx);
+        self.bind_video_ranges(cx);
         if !self.inspector.fetching
             && let Some((id, sources, before)) = self.inspector.pending_wire.take()
             && let Some(edit) = self.inspector.active.as_ref().filter(|edit| edit.editor.entity_id() == id)
@@ -505,7 +506,7 @@ impl Canvas {
             if generation && matches!(kind, "audio" | "video") && (edit.kind == "draft" || fixed) {
                 body = body.children(self.operation_control(edit, cx));
             }
-            if (textual || generation) && draft["audio"]["operation"] != "separate" {
+            if (textual || generation) && draft["audio"]["operation"] != "separate" && self.video_prompt_enabled(draft) {
                 let label_text = if edit.kind == "script" && self.script_video(&node) {
                     "canvas.script.notes"
                 } else if edit.kind == "script" {

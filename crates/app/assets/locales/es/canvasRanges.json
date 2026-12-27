@@ -1,0 +1,10 @@
+{
+  "added": "Elige una dirección disponible y añade de {min} a {max} segundos",
+  "invalid": "Elige hasta 5 segmentos que no se solapen",
+  "loading": "Leyendo la duración del vídeo…",
+  "source": "Original {seconds} s",
+  "hint": "Arrastra para ajustar. Las flechas mueven {step} s. Con Mayús avanzan cinco pasos.",
+  "images": "Este modelo admite hasta {count} imágenes de referencia",
+  "tooLong": "Usa un vídeo de 120 segundos como máximo para editar solo algunas partes",
+  "unavailable": "Sin vista previa. Ajusta el tiempo con las flechas."
+}

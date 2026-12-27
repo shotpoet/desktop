@@ -36,8 +36,12 @@ impl Client {
             if let Some(url) = self.shared_file(path) {
                 return Ok(self.http.get(url));
             }
-            if matches!(path, "/api/models" | "/api/audio-models" | "/api/video-edit-models") {
+            if path == "/api/models" {
                 return Ok(self.http.get(self.url(path)));
+            }
+            if matches!(path, "/api/audio-models" | "/api/video-edit-models") {
+                let cookie = self.cookie().ok_or(Error::Unauthorized)?;
+                return Ok(self.http.get(self.url(path)).header(header::COOKIE, cookie));
             }
         }
         let route = path.strip_prefix("/api/canvas/").ok_or_else(denied)?;

@@ -51,6 +51,7 @@ pub(super) struct Inspector {
     pub(super) fork: Option<(EntityId, String)>,
     audio: Option<Vec<Value>>,
     video: Option<Vec<Value>>,
+    ranges: fixed::Ranges,
     fetching: bool,
     run: run::RunState,
 }
@@ -488,6 +489,11 @@ impl Canvas {
         if string(&draft["model"]).is_empty() || self.price_of(value, cx).is_none() {
             return Some(t("composer.references.unavailable"));
         }
+        if !video_edit.is_empty()
+            && let Some(issue) = self.video_edit_issue(value, members)
+        {
+            return Some(issue);
+        }
         if matches!(video_edit, "motion" | "swap") && draft["videoEdit"]["authorized"] != true {
             return Some(t("canvas.videoEdit.needsConsent"));
         }
@@ -501,6 +507,7 @@ impl Canvas {
             return Some(t("canvas.audio.needsAudio"));
         }
         if audio != "separate"
+            && self.video_prompt_enabled(draft)
             && !matches!(video_edit, "swap" | "motion")
             && !inputs.iter().any(|i| i["role"] == "prompt")
             && !array(&draft["prompt"]).iter().any(|p| !string(p).trim().is_empty() || p.is_object())

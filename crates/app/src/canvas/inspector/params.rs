@@ -100,6 +100,18 @@ pub(super) fn unit_price(model: &Model, draft: &Value, inputs: &Value) -> Option
     Some(price + extra)
 }
 
+pub(super) fn video_edit_fields(draft: &mut Value) {
+    if let Some(fields) = draft.as_object_mut() {
+        for key in ["duration", "sound", "transparent", "subjects"] {
+            fields.remove(key);
+        }
+    }
+    draft["ratio"] = json!("auto");
+    draft["resolution"] = json!("");
+    draft["quality"] = json!("");
+    draft["outputs"] = json!(1);
+}
+
 pub(super) fn from_record(record: &Value) -> Value {
     let mut draft = json!({"outputs":array(&record["outputs"]).len().max(1)});
     for field in ["kind", "model", "prompt", "ratio", "resolution", "quality", "duration", "sound", "transparent", "videoEdit", "audio"] {
@@ -114,7 +126,16 @@ pub(super) fn from_record(record: &Value) -> Value {
         for field in ["authorized", "length", "seconds"] {
             spec.remove(field);
         }
-        draft["outputs"] = json!(1);
+        if let Some(items) = spec.get_mut("segments").and_then(Value::as_array_mut) {
+            for item in items {
+                if let Some(segment) = item.as_object_mut() {
+                    segment.retain(|key, _| matches!(key.as_str(), "start" | "end"));
+                }
+            }
+        }
+        let prompt: String = array(&record["prompt"]).iter().filter_map(Value::as_str).collect();
+        draft["prompt"] = json!([prompt]);
+        video_edit_fields(&mut draft);
     }
     if let Some(spec) = draft["audio"].as_object_mut() {
         spec.remove("characters");
