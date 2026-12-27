@@ -15,6 +15,8 @@ use crate::ui::menu::{Entry, Item, MenuEvent, MenuView};
 use crate::ui::popup::{Align, BoundsCell, CellMap, Place, Side, popup};
 use crate::ui::{button, field, icon};
 
+mod members;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Period {
     All,
@@ -76,6 +78,7 @@ const LOT_ROWS: usize = 5;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Open {
+    Member,
     Kind,
     Period,
     Redeem,
@@ -85,12 +88,14 @@ enum Open {
 pub struct UsagePanel {
     store: Entity<AppStore>,
     page: u32,
+    member: Option<(String, String)>,
     kind: String,
     period: Period,
     expanded: bool,
     exporting: bool,
     open: Option<Open>,
     menu: Option<(Entity<MenuView>, Subscription)>,
+    member_cell: BoundsCell,
     kind_cell: BoundsCell,
     period_cell: BoundsCell,
     redeem_cell: BoundsCell,
@@ -104,7 +109,16 @@ pub struct UsagePanel {
 
 impl UsagePanel {
     pub fn new(store: Entity<AppStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        cx.observe(&store, |this, store, cx| {
+            if !store.read(cx).can_manage_billing() {
+                this.member = None;
+                this.open = None;
+                this.menu = None;
+                this.focus_pending = None;
+            }
+            cx.notify();
+        })
+        .detach();
 
         let code = cx.new(|cx| InputState::new(window, cx).placeholder("SP-XXXXX-XXXXX-XXXXX-XXXXX-XXXXXX"));
         cx.subscribe_in(&code, window, |this, _, event: &InputEvent, _, cx| {
@@ -117,12 +131,14 @@ impl UsagePanel {
         Self {
             store,
             page: 1,
+            member: None,
             kind: String::new(),
             period: Period::All,
             expanded: false,
             exporting: false,
             open: None,
             menu: None,
+            member_cell: BoundsCell::default(),
             kind_cell: BoundsCell::default(),
             period_cell: BoundsCell::default(),
             redeem_cell: BoundsCell::default(),
@@ -141,7 +157,7 @@ impl UsagePanel {
             kind: (!self.kind.is_empty()).then(|| self.kind.clone()),
             from: range.as_ref().map(|range| range.0.clone()),
             to: range.map(|range| range.1),
-            member: None,
+            member: self.member.as_ref().map(|(key, _)| key.clone()),
         }
     }
 
@@ -154,6 +170,7 @@ impl UsagePanel {
     /// 进入分页时回到第一页并重新读取
     pub fn reset(&mut self, cx: &mut Context<Self>) {
         self.page = 1;
+        self.member = None;
         self.expanded = false;
         self.open = None;
         self.menu = None;
@@ -268,6 +285,7 @@ impl UsagePanel {
                             Ok(()) => {
                                 this.open = None;
                                 this.kind.clear();
+                                this.member = None;
                                 this.period = Period::All;
                                 this.page = 1;
                                 this.load(cx);
@@ -295,6 +313,7 @@ impl UsagePanel {
         let filter = self.filter();
         let store = self.store.clone();
         let models = store.read(cx).acct.models.clone();
+        let team = store.read(cx).account.workspace.is_some();
 
         store.update(cx, |store, cx| {
             store.export_logs(
@@ -307,7 +326,7 @@ impl UsagePanel {
 
                     match result {
                         Ok(items) => {
-                            let headers = [
+                            let mut headers = vec![
                                 t_with("account.usage.exportDate", &[("zone", utc_offset())]),
                                 t("common.type"),
                                 t("account.usage.detail"),
@@ -317,6 +336,10 @@ impl UsagePanel {
                                 t("account.usage.spent"),
                                 t("account.usage.balanceAfter"),
                             ];
+                            if team {
+                                headers.insert(4, t("account.usage.member"));
+                                headers.insert(5, t("account.usage.memberEmail"));
+                            }
                             let mut text = String::from('\u{feff}');
                             text.push_str(&headers.iter().map(|header| csv_cell(header)).collect::<Vec<_>>().join(","));
 
@@ -326,7 +349,7 @@ impl UsagePanel {
                                     .iter()
                                     .find(|model| model.id == item.model)
                                     .map_or_else(|| item.model.clone(), |model| model.name.clone());
-                                let row = [
+                                let mut row = vec![
                                     csv_cell(&format_seconds(&item.created_at)),
                                     csv_cell(&if LOG_KINDS.contains(&item.kind.as_str()) {
                                         t(&format!("account.usage.kinds.{}", item.kind))
@@ -340,6 +363,11 @@ impl UsagePanel {
                                     if charge { (item.amount + item.refunded).to_string() } else { String::new() },
                                     item.balance.to_string(),
                                 ];
+                                if team {
+                                    let member = item.member.as_ref();
+                                    row.insert(4, csv_cell(member.map_or("", |member| &member.name)));
+                                    row.insert(5, csv_cell(member.map_or("", |member| &member.email)));
+                                }
                                 text.push_str("\r\n");
                                 text.push_str(&row.join(","));
                             }
@@ -378,7 +406,7 @@ fn log_detail(kind: &str, title: &str, transcription: bool) -> String {
 impl Render for UsagePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.theme();
-        let (credits, lots, logs, models, site) = {
+        let (credits, lots, logs, models, site, team) = {
             let store = self.store.read(cx);
 
             (
@@ -387,11 +415,12 @@ impl Render for UsagePanel {
                 store.acct.logs.clone(),
                 store.acct.models.clone(),
                 store.client.site().clone(),
+                store.account.workspace.is_some() && store.can_manage_billing(),
             )
         };
         let weak = cx.entity().downgrade();
         let model_name = |id: &str| models.iter().find(|model| model.id == id).map(|model| model.name.clone()).unwrap_or_default();
-        let filtered = !self.kind.is_empty() || self.period != Period::All;
+        let filtered = !self.kind.is_empty() || self.period != Period::All || self.member.is_some();
 
         let top = div().child(div().mb(px(8.)).t_caption().text_color(p.secondary).child(t("account.usage.balance"))).child(
             div()
@@ -506,71 +535,77 @@ impl Render for UsagePanel {
                     ),
             );
 
-        let cols = [Col::Fr(253.), Col::Fr(109.), Col::Fr(154.), Col::Fr(60.)];
+        let cols: &[Col] = if team {
+            &[Col::Fr(200.), Col::Fr(110.), Col::Fr(96.), Col::Fr(140.), Col::Fr(70.)]
+        } else {
+            &[Col::Fr(253.), Col::Fr(109.), Col::Fr(154.), Col::Fr(60.)]
+        };
         let kind_label = if self.kind.is_empty() { t("account.usage.all") } else { t(&format!("account.usage.kinds.{}", self.kind)) };
-        let header = table_header(
-            &cols,
-            vec![
-                div().child(t("account.usage.detail")).into_any_element(),
-                div()
-                    .child(
-                        filter_trigger("kind-filter", kind_label, self.open == Some(Open::Kind), &self.kind_cell, p)
-                            .on_click(cx.listener(|this, _, _, cx| this.open_kind_menu(cx))),
-                    )
-                    .into_any_element(),
-                div().child(t("common.date")).into_any_element(),
-                div().child(t("account.usage.change")).into_any_element(),
-            ],
-            true,
-            p,
-        );
+        let mut labels = vec![
+            div().child(t("account.usage.detail")).into_any_element(),
+            div()
+                .child(
+                    filter_trigger("kind-filter", kind_label, self.open == Some(Open::Kind), &self.kind_cell, p)
+                        .on_click(cx.listener(|this, _, _, cx| this.open_kind_menu(cx))),
+                )
+                .into_any_element(),
+            div().child(t("common.date")).into_any_element(),
+            div().child(t("account.usage.change")).into_any_element(),
+        ];
+        if team {
+            let label = self.member.as_ref().map_or_else(|| t("account.usage.member"), |(_, name)| name.clone());
+            let trigger = filter_trigger("member-filter", label, self.open == Some(Open::Member), &self.member_cell, p)
+                .on_click(cx.listener(|this, _, _, cx| this.open_member_menu(cx)));
+            labels.insert(1, trigger.into_any_element());
+        }
+        let header = table_header(cols, labels, true, p);
 
         let mut table = div().mt(px(16.)).child(header);
         let mut pager = None;
 
         match &logs {
             Load::Ready(page) => {
-                for item in &page.items {
+                for (index, item) in page.items.iter().enumerate() {
                     let known = LOG_KINDS.contains(&item.kind.as_str());
                     let model = model_name(&item.model);
                     let positive = item.amount > 0;
 
-                    table = table.child(table_row(
-                        &cols,
-                        vec![
-                            div()
-                                .w_full()
-                                .pr(px(16.))
-                                .child(div().truncate().child(log_detail(&item.kind, &item.title, item.transcription)))
-                                .children((!model.is_empty()).then(|| div().truncate().text_color(p.tertiary).child(model)))
-                                .into_any_element(),
-                            div()
-                                .truncate()
-                                .pr(px(16.))
-                                .child(if known { t(&format!("account.usage.kinds.{}", item.kind)) } else { String::new() })
-                                .into_any_element(),
-                            div().tabular().child(format_datetime(&item.created_at)).into_any_element(),
-                            div()
-                                .tabular()
-                                .child(div().text_color(if positive { p.accent } else { p.primary }).child(if positive {
-                                    format!("+{}", group(item.amount))
-                                } else {
-                                    group(item.amount)
-                                }))
-                                .children((item.kind == "charge" && item.refunded > 0).then(|| {
-                                    div()
-                                        .whitespace_nowrap()
-                                        .text_color(p.tertiary)
-                                        .child(t_with("account.usage.net", &[("amount", group(item.amount + item.refunded))]))
-                                }))
-                                .into_any_element(),
-                        ],
-                        p,
-                    ));
+                    let mut cells = vec![
+                        div()
+                            .w_full()
+                            .pr(px(16.))
+                            .child(div().truncate().child(log_detail(&item.kind, &item.title, item.transcription)))
+                            .children((!model.is_empty()).then(|| div().truncate().text_color(p.tertiary).child(model)))
+                            .into_any_element(),
+                        div()
+                            .truncate()
+                            .pr(px(16.))
+                            .child(if known { t(&format!("account.usage.kinds.{}", item.kind)) } else { String::new() })
+                            .into_any_element(),
+                        div().tabular().child(format_datetime(&item.created_at)).into_any_element(),
+                        div()
+                            .tabular()
+                            .child(div().text_color(if positive { p.accent } else { p.primary }).child(if positive {
+                                format!("+{}", group(item.amount))
+                            } else {
+                                group(item.amount)
+                            }))
+                            .children((item.kind == "charge" && item.refunded > 0).then(|| {
+                                div()
+                                    .whitespace_nowrap()
+                                    .text_color(p.tertiary)
+                                    .child(t_with("account.usage.net", &[("amount", group(item.amount + item.refunded))]))
+                            }))
+                            .into_any_element(),
+                    ];
+                    if team {
+                        cells.insert(1, members::cell(index, item.member.as_ref()));
+                    }
+                    table = table.child(table_row(cols, cells, p));
                 }
 
                 if page.items.is_empty() {
-                    let text = if !self.kind.is_empty() && self.period == Period::All {
+                    let text = if !self.kind.is_empty() && self.period == Period::All && self.member.is_none() {
                         t("account.usage.emptyKind")
                     } else if filtered {
                         t("account.usage.emptyFiltered")
@@ -597,8 +632,10 @@ impl Render for UsagePanel {
 
         // 弹层：筛选菜单、兑换与免费积分的适用模型
         let overlay = match self.open {
-            Some(Open::Kind) | Some(Open::Period) => self.menu.as_ref().map(|(view, _)| {
-                let (target, place) = if self.open == Some(Open::Kind) {
+            Some(Open::Member | Open::Kind | Open::Period) => self.menu.as_ref().map(|(view, _)| {
+                let (target, place) = if self.open == Some(Open::Member) {
+                    (self.member_cell.get(), Place::new(Side::Below, Align::Start, 4.).menu())
+                } else if self.open == Some(Open::Kind) {
                     (self.kind_cell.get(), Place::new(Side::Below, Align::Start, 4.).menu())
                 } else {
                     (self.period_cell.get(), Place::new(Side::Below, Align::End, 4.).menu())

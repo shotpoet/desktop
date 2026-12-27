@@ -12,6 +12,7 @@ use shotpoet_core::{
         models::Model,
         referral::Referral,
         site::SupportLinks,
+        teams::Member,
     },
     credentials::{Entry, Params},
     update::{Outcome, Release, Updater},
@@ -59,6 +60,7 @@ pub struct AccountState {
     pub logs: Load<LogPage>,
     pub orders: Load<OrderPage>,
     billing_epoch: u64,
+    logs_request: u64,
     pub referral: Load<Referral>,
     pub devices: Load<Vec<Device>>,
     mcp_request: u64,
@@ -203,6 +205,7 @@ impl AppStore {
 
     fn clear_billing(&mut self) {
         self.acct.billing_epoch += 1;
+        self.acct.logs_request += 1;
         self.acct.lots = Load::Idle;
         self.acct.logs = Load::Idle;
         self.acct.orders = Load::Idle;
@@ -455,6 +458,7 @@ impl AppStore {
             if matches!(result, Err(Error::Status { status: 403, .. })) && this.account.workspace.is_some() {
                 this.clear_billing();
                 this.load_profile(cx);
+                cx.notify();
             }
             done(this, result, cx);
         });
@@ -472,15 +476,38 @@ impl AppStore {
         });
     }
 
-    /// 读取一页积分流水，读取期间保留上一页
+    /// 只读取当前团队管理员可选的成员
+    pub fn load_log_members(&mut self, done: impl FnOnce(Reply<Vec<Member>>, &mut App) + 'static, cx: &mut Context<Self>) {
+        let Some(team) = self.account.workspace.as_ref().map(|team| team.key.clone()) else { return };
+        let client = self.client.clone();
+        self.billing_task(
+            cx,
+            async move {
+                let detail = client.team_detail(&team).await?;
+                if detail.team.key != team || !matches!(detail.team.role.as_str(), "owner" | "admin") {
+                    return Err(Error::Status { status: 403, message: String::new() });
+                }
+                Ok(detail.members)
+            },
+            move |_, result, cx| done(result.map_err(|error| message(&error)), cx),
+        );
+    }
+
+    /// 切换筛选条件时从第一页重新读取，只采用最后一次请求的结果
     pub fn load_logs(&mut self, page: u32, filter: LogFilter, cx: &mut Context<Self>) {
         let client = self.client.clone();
+        self.acct.logs_request += 1;
+        let request = self.acct.logs_request;
 
-        if !matches!(self.acct.logs, Load::Ready(_)) {
+        if page == 1 || !matches!(self.acct.logs, Load::Ready(_)) {
             self.acct.logs = Load::Loading;
+            cx.notify();
         }
 
-        self.billing_task(cx, async move { client.credit_logs(page, &filter).await }, |this, result, cx| {
+        self.billing_task(cx, async move { client.credit_logs(page, &filter).await }, move |this, result, cx| {
+            if request != this.acct.logs_request {
+                return;
+            }
             match result {
                 Ok(page) => this.acct.logs = Load::Ready(page),
                 Err(_) if !matches!(this.acct.logs, Load::Ready(_)) => this.acct.logs = Load::Failed,
