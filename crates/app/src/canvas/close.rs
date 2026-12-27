@@ -1,14 +1,14 @@
 //! 画布返回、原生关窗和退出共用保存队列与草稿确认
 
 use super::*;
+use crate::root::NativeExit;
 
 #[derive(Clone)]
 pub(super) enum Destination {
     Back(Option<String>),
     SignIn,
-    Window(AnyWindowHandle),
-    #[cfg(target_os = "macos")]
-    Quit,
+    Native(NativeExit),
+    RemoveDevices { sign_out: Rc<dyn Fn(&mut App)>, hold: Rc<()> },
 }
 
 type Prompt = std::rc::Weak<dyn Fn(&mut Window, &mut App)>;
@@ -19,21 +19,9 @@ pub(super) struct Guard {
     _keys: Subscription,
 }
 
-#[cfg(target_os = "macos")]
-struct Active(WeakEntity<Canvas>);
-
-#[cfg(target_os = "macos")]
-impl Global for Active {}
-
 impl Guard {
     pub(super) fn new(window: &Window, cx: &mut Context<Canvas>) -> Self {
-        let canvas = cx.weak_entity();
-        #[cfg(target_os = "macos")]
-        cx.set_global(Active(canvas.clone()));
         let handle = window.window_handle();
-        window.on_window_should_close(cx, move |_, cx| {
-            canvas.update(cx, |this, cx| this.native_close(Destination::Window(handle), cx)).is_err()
-        });
         cx.on_release(|this, cx| {
             if this.close_guard.confirming(cx) {
                 ui::dialog::cancel(cx);
@@ -69,16 +57,24 @@ impl Guard {
 }
 
 impl Canvas {
-    #[cfg(target_os = "macos")]
-    pub(crate) fn quit(cx: &mut App) {
-        if let Some(canvas) = cx.try_global::<Active>().and_then(|active| active.0.upgrade()) {
-            canvas.update(cx, |this, cx| this.native_close(Destination::Quit, cx));
-        } else {
-            cx.quit();
-        }
+    pub(crate) fn native_close(&mut self, exit: NativeExit, cx: &mut Context<Self>) {
+        self.begin_exit(Destination::Native(exit), cx);
     }
 
-    fn native_close(&mut self, destination: Destination, cx: &mut Context<Self>) {
+    pub(crate) fn remove_devices(&mut self, sign_out: Rc<dyn Fn(&mut App)>, cx: &mut Context<Self>) {
+        let store = self.store.read(cx);
+        if self.guest || store.acct.removing_devices || store.client.workspace_gone() || !store.client.has_session() {
+            return;
+        }
+        if store.agent_sending() {
+            toast::error(cx, t("agentExit.sending"));
+            return;
+        }
+        let hold = store.agent_exit.clone();
+        self.begin_exit(Destination::RemoveDevices { sign_out, hold }, cx);
+    }
+
+    fn begin_exit(&mut self, destination: Destination, cx: &mut Context<Self>) {
         if self.closing || ui::dialog::current(cx).is_some() {
             return;
         }
@@ -143,16 +139,35 @@ impl Canvas {
             self.after_save(destination);
             return;
         }
-        if let Some(warning) = self.leave_warning(cx)
+        let mut warning = self.leave_warning(cx);
+        let (title, ok) = match &destination {
+            Destination::Native(exit) => {
+                if !exit.ready(cx) {
+                    return;
+                }
+                if exit.unsent(cx) {
+                    let message = t("agentExit.warning");
+                    warning = Some(warning.map_or_else(|| message.clone(), |other| format!("{other}\n{message}")));
+                }
+                exit.buttons()
+            }
+            Destination::RemoveDevices { .. } => {
+                let store = self.store.read(cx);
+                if store.acct.removing_devices || store.client.workspace_gone() || !store.client.has_session() {
+                    return;
+                }
+                if store.agent_sending() {
+                    toast::error(cx, t("agentExit.sending"));
+                    return;
+                }
+                (t("account.profile.removeAll"), t("agentExit.remove"))
+            }
+            _ => (t("canvas.composer.discard"), t("canvas.composer.discard")),
+        };
+        if let Some(warning) = warning
             && discard != Some(warning.as_str())
         {
-            self.confirm_close(
-                t("canvas.composer.discard"),
-                warning.clone(),
-                t("canvas.composer.discard"),
-                move |this, cx| this.request_close(destination.clone(), Some(&warning), cx),
-                cx,
-            );
+            self.confirm_close(title, warning.clone(), ok, move |this, cx| this.request_close(destination.clone(), Some(&warning), cx), cx);
             return;
         }
         match destination {
@@ -162,17 +177,11 @@ impl Canvas {
                     cx.emit(SignInForCanvas);
                 }
             }
-            Destination::Window(handle) => {
-                // 原生关窗回调结束后再移除窗口
-                cx.spawn(async move |canvas, cx| {
-                    if canvas.upgrade().is_some() {
-                        let _ = handle.update(cx, |_, window, _| window.remove_window());
-                    }
-                })
-                .detach();
+            Destination::Native(exit) => exit.finish(cx),
+            Destination::RemoveDevices { sign_out, hold } => {
+                self.store.update(cx, |store, cx| store.remove_all_devices(move |cx| sign_out(cx), cx));
+                drop(hold);
             }
-            #[cfg(target_os = "macos")]
-            Destination::Quit => cx.quit(),
         }
     }
 

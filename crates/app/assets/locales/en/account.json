@@ -14,6 +14,7 @@
   "loadFailed": "Unable to load, try again later",
   "saveFailed": "Unable to save, try again later",
   "profile": {
+    "removingAll": "Removing all devices…",
     "accountInfo": "Account Info",
     "changeAvatar": "Change avatar",
     "userName": "User Name",

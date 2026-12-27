@@ -865,7 +865,7 @@ impl Canvas {
                         this.run_next(cx);
                     }
                     Err(err) if manage::templates::is_template(&command.path) => {
-                        this.closing = false;
+                        this.cancel_close();
                         this.template_error(&command.method, &err, cx);
                         if !matches!(err, Error::Unauthorized) {
                             this.run_next(cx);
@@ -886,7 +886,7 @@ impl Canvas {
                             return;
                         }
                         this.reshoot_pending.clear();
-                        this.closing = false;
+                        this.cancel_close();
                         let conflict = matches!(err, Error::Status { status: 409, .. });
                         let project_conflict = conflict && command.path.starts_with("/api/canvas/projects/");
                         let launch_conflict = conflict && matches!(command.guard.as_deref(), Some(Guard::Launch(_)));

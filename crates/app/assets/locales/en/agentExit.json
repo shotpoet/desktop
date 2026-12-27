@@ -1,8 +1,13 @@
 {
-  "warning": "Continuing will discard unsent Agent messages, attachments, and queued instructions in this workspace.",
+  "warning": "Continuing will discard unsent messages, attachments, and queued instructions on the home page and in Agent projects.",
   "switchTitle": "Switch workspaces?",
   "switch": "Discard and switch",
   "leave": "Discard and leave",
   "logOut": "Discard and log out",
-  "remove": "Discard and remove"
+  "remove": "Discard and remove",
+  "closeTitle": "Close window?",
+  "close": "Discard and close",
+  "quitTitle": "Quit ShotPoet?",
+  "quit": "Discard and quit",
+  "sending": "An Agent request is in progress. Try again when it finishes."
 }

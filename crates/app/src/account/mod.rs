@@ -40,6 +40,11 @@ pub(crate) struct SwitchWorkspace(pub String);
 
 impl EventEmitter<SwitchWorkspace> for AppStore {}
 
+pub(crate) struct RemoveDevices {
+    _hold: Rc<()>,
+}
+impl EventEmitter<RemoveDevices> for AppStore {}
+
 /// 将未发提醒合并到原操作确认框。取消或失去工作区时随确认框释放队列
 pub(crate) fn confirm_agent_exit(store: &Entity<AppStore>, mut request: crate::ui::dialog::Confirm, cx: &mut App) {
     let hold = store.read(cx).agent_exit.clone();
@@ -109,6 +114,8 @@ impl Footer {
     /// 画布占满窗口时，账户区域仅承载磁盘资源库等弹窗
     pub fn set_dialog_only(&mut self, active: bool, cx: &mut Context<Self>) {
         self.dialog_only = active;
+        self.dialog = None;
+        self.request = None;
         #[cfg(target_os = "macos")]
         crate::platform::menu::refresh(cx);
         self.menu = None;
@@ -117,6 +124,9 @@ impl Footer {
     }
 
     fn request(&mut self, request: Request, cx: &mut Context<Self>) {
+        if self.store.read(cx).acct.removing_devices {
+            return;
+        }
         self.request = Some(request);
         cx.notify();
     }
@@ -409,6 +419,10 @@ impl Footer {
             Entry::Separator,
             Entry::Item(
                 Item::new(t("nav.logOut"), move |_, cx| {
+                    if store.read(cx).agent_sending() {
+                        crate::ui::toast::error(cx, t("agentExit.sending"));
+                        return;
+                    }
                     if !store.read(cx).unsent_agent(cx) {
                         sign_out(cx);
                         return;
@@ -441,8 +455,7 @@ impl Footer {
             Some((dialog, _)) => dialog.update(cx, |dialog, cx| dialog.select(tab, cx)),
             None => {
                 let store = self.store.clone();
-                let sign_out = self.sign_out.clone();
-                let dialog = cx.new(|cx| AccountDialog::new(store, tab, sign_out, self.dialog_only, window, cx));
+                let dialog = cx.new(|cx| AccountDialog::new(store, tab, self.dialog_only, window, cx));
                 let subscription = cx.subscribe(&dialog, |this, _, _: &DialogEvent, cx| this.dismiss_dialog(cx));
 
                 self.dialog = Some((dialog, subscription));

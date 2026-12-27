@@ -14,6 +14,7 @@
   "loadFailed": "加载失败，请稍后重试",
   "saveFailed": "保存失败，请稍后重试",
   "profile": {
+    "removingAll": "正在移除全部设备……",
     "accountInfo": "账户信息",
     "changeAvatar": "更换头像",
     "userName": "用户名",

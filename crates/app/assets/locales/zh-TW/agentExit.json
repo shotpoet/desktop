@@ -1,8 +1,13 @@
 {
-  "warning": "繼續將捨棄目前工作區內尚未傳送的 Agent 訊息、附件和排隊指令。",
+  "warning": "繼續將捨棄首頁和 Agent 專案中尚未傳送的訊息、附件和排隊指令。",
   "switchTitle": "切換工作區？",
   "switch": "捨棄並切換",
   "leave": "捨棄並退出團隊",
   "logOut": "捨棄並登出",
-  "remove": "捨棄並移除"
+  "remove": "捨棄並移除",
+  "closeTitle": "關閉視窗？",
+  "close": "捨棄並關閉",
+  "quitTitle": "結束 ShotPoet？",
+  "quit": "捨棄並結束",
+  "sending": "Agent 正在傳送訊息或處理操作，請稍後再試。"
 }

@@ -1,7 +1,5 @@
 //! 账户管理弹窗：900 x 600，左侧 220 宽的导航，右侧为当前分页
 
-use std::rc::Rc;
-
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -92,21 +90,14 @@ pub struct AccountDialog {
 }
 
 impl AccountDialog {
-    pub fn new(
-        store: Entity<AppStore>,
-        tab: Tab,
-        sign_out: Rc<dyn Fn(&mut App)>,
-        canvas: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(store: Entity<AppStore>, tab: Tab, canvas: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
         let tab = tab.accessible(store.read(cx));
 
         let mut this = Self {
             tab,
             focus: cx.focus_handle(),
-            profile: cx.new(|cx| ProfilePanel::new(store.clone(), sign_out, window, cx)),
+            profile: cx.new(|cx| ProfilePanel::new(store.clone(), window, cx)),
             usage: cx.new(|cx| UsagePanel::new(store.clone(), window, cx)),
             billing: cx.new(|cx| BillingPanel::new(store.clone(), cx)),
             team: cx.new(|cx| TeamPanel::new(store.clone(), canvas, cx)),

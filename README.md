@@ -12,6 +12,8 @@ To join a team, paste the invitation link from your email into **Join team** and
 
 Switching workspaces, following a team canvas link, leaving the active team, or signing out prompts you to discard unsent content from the home page and Agent chats. Queues pause during confirmation. Cancel to keep your drafts.
 
+Closing the window or quitting checks the home page, Agent projects, and the active canvas for unsent content. Queues pause during confirmation. Wait for pending Agent requests to finish. Removing all devices also checks the canvas for unsaved work.
+
 If a team workspace becomes unavailable, the app stops writes to that workspace, refreshes the account, and shows the current workspace. A canvas opened through a guest link keeps its own access. The switch takes effect when you leave that canvas.
 
 Select a personal or team workspace in the account menu. Open **Disk library** from the same menu or the lower-right corner of the workbench. Each workspace has its own save location. Team members who choose the same shared folder can access files synced by their teammates. Use separate folders for personal and team workspaces.

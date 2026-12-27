@@ -113,6 +113,7 @@ impl Canvas {
         self.chat_open
             && !self.assistant.menu
             && !self.closing
+            && !self.store.read(cx).agent_exit_pending()
             && !self.studio.editing()
             && !self.cut.full()
             && self.viewer.is_none()

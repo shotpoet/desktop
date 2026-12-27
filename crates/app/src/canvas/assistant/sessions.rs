@@ -166,7 +166,7 @@ impl Canvas {
             .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if !this.owner() || this.assistant.request_id() != request {
-                    this.closing = false;
+                    this.cancel_close();
                     return;
                 }
                 let chat = &mut this.assistant;
@@ -177,7 +177,7 @@ impl Canvas {
                         let rewound = chat.session().is_some_and(|s| s.key == id && s.rewinds != session.rewinds);
                         if let Some(key) = restore {
                             if id.is_empty() || chat.sessions.iter().any(|s| s.key == id) {
-                                this.closing = false;
+                                this.cancel_close();
                                 toast::error(cx, t("agent.chat.createFailed"));
                                 cx.notify();
                                 return;
@@ -234,7 +234,7 @@ impl Canvas {
                                 if matches!(err, Error::Status { status: 408 | 500.., .. } | Error::Decode(_) | Error::Network(_)) {
                                     chat.composer.mark_unconfirmed(queued);
                                 }
-                                this.closing = false;
+                                this.cancel_close();
                                 toast::error(cx, failure_text(&err, &t(fallback)));
                                 this.assistant_error(Some(&err), true, cx);
                             }
@@ -252,7 +252,7 @@ impl Canvas {
                         this.choose_conversation(id, cx);
                     }
                     Ok(Ok(ChatReply::Changed(sessions))) => {
-                        this.closing = false;
+                        this.cancel_close();
                         toast::error(cx, t("canvasAgent.activity.changed"));
                         this.update_conversations(sessions, true, cx);
                     }
@@ -270,10 +270,10 @@ impl Canvas {
                         this.poll_assistant(false, cx);
                     }
                     Ok(Err(err)) => {
-                        this.closing = false;
                         if verify {
                             chat.activity.failed(Some(&err));
                         }
+                        this.cancel_close();
                         toast::error(cx, failure_text(&err, &t(fallback)));
                         this.assistant_error(Some(&err), session_request, cx);
                         this.poll_assistant(false, cx);
@@ -281,7 +281,7 @@ impl Canvas {
                     Err(_) => {
                         chat.composer.mark_unconfirmed(queued);
                         chat.pause_queues();
-                        this.closing = false;
+                        this.cancel_close();
                         toast::error(cx, t(fallback));
                     }
                 }

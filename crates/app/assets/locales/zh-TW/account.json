@@ -14,6 +14,7 @@
   "loadFailed": "載入失敗，請稍後再試",
   "saveFailed": "儲存失敗，請稍後再試",
   "profile": {
+    "removingAll": "正在移除所有裝置……",
     "accountInfo": "帳戶資訊",
     "changeAvatar": "更換大頭貼",
     "userName": "使用者名稱",

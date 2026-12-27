@@ -14,6 +14,7 @@
   "loadFailed": "読み込めませんでした。しばらくしてからお試しください",
   "saveFailed": "保存できませんでした。しばらくしてからお試しください",
   "profile": {
+    "removingAll": "すべてのデバイスを削除しています…",
     "accountInfo": "アカウント情報",
     "changeAvatar": "アイコンを変更",
     "userName": "ユーザー名",

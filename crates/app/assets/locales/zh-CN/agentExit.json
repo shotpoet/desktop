@@ -1,8 +1,13 @@
 {
-  "warning": "继续将放弃当前工作区内尚未发送的 Agent 消息、附件和排队指令。",
+  "warning": "继续将放弃首页和 Agent 项目中尚未发送的消息、附件和排队指令。",
   "switchTitle": "切换工作区？",
   "switch": "放弃并切换",
   "leave": "放弃并退出团队",
   "logOut": "放弃并退出登录",
-  "remove": "放弃并移除"
+  "remove": "放弃并移除",
+  "closeTitle": "关闭窗口？",
+  "close": "放弃并关闭",
+  "quitTitle": "退出 ShotPoet？",
+  "quit": "放弃并退出",
+  "sending": "Agent 正在发送消息或处理操作，请稍后再试。"
 }

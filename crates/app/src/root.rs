@@ -1,8 +1,10 @@
 //! 根视图：登录页与登录后的框架，深浅色跟随系统
 
 mod canvas_link;
+mod close;
 
 use canvas_link::PendingLink;
+pub(crate) use close::NativeExit;
 use std::sync::Arc;
 
 use gpui_kit::*;
@@ -37,6 +39,7 @@ pub struct Root {
     link_entry: Entity<LinkEntry>,
     pending_link: Option<PendingLink>,
     guest: Option<Entity<crate::canvas::Canvas>>,
+    close_guard: close::Guard,
 }
 
 impl Root {
@@ -55,6 +58,7 @@ impl Root {
             link_entry,
             pending_link: None,
             guest: None,
+            close_guard: close::Guard::new(window, cx),
         };
 
         cx.observe_window_appearance(window, |_, window, cx| {

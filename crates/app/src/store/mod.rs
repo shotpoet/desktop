@@ -153,6 +153,10 @@ impl AppStore {
         self.acct.removing_devices || Rc::strong_count(&self.agent_exit) > 1
     }
 
+    pub(crate) fn agent_sending(&self) -> bool {
+        self.start.sending || self.chat.busy || self.chat.sending()
+    }
+
     pub(crate) fn workspace_busy(&self) -> bool {
         self.local.as_ref().is_some_and(|local| local.tasks.busy() || local.saver.status().pending > 0)
             || self.acct.choosing
@@ -164,9 +168,7 @@ impl AppStore {
             || !self.storyboard.sending_to_canvas.is_empty()
             || !self.assets.relocating.is_empty()
             || self.start.creating
-            || self.start.sending
-            || self.chat.busy
-            || self.chat.sending()
+            || self.agent_sending()
             || self.acct.changing_team
             || self.acct.removing_devices
     }

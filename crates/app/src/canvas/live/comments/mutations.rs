@@ -173,7 +173,7 @@ impl Canvas {
                         }
                     }
                 } else {
-                    this.closing = false;
+                    this.cancel_close();
                     if let Ok(Err(ref error)) = result {
                         this.check_room_access(error, cx);
                     }

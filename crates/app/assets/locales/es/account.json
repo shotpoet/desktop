@@ -14,6 +14,7 @@
   "loadFailed": "No se pudo cargar, inténtalo más tarde",
   "saveFailed": "No se pudo guardar, inténtalo más tarde",
   "profile": {
+    "removingAll": "Eliminando todos los dispositivos…",
     "accountInfo": "Información de la cuenta",
     "changeAvatar": "Cambiar avatar",
     "userName": "Nombre de usuario",

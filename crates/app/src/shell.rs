@@ -90,7 +90,29 @@ impl Shell {
         crate::ui::toast::set_inset(cx, if collapsed { 0. } else { SIDEBAR_WIDTH });
         store.update(cx, |store, cx| store.load_start(cx));
         let sign_out: std::rc::Rc<dyn Fn(&mut App)> = std::rc::Rc::new(sign_out);
-        let footer = cx.new(|cx| crate::account::Footer::new(store.clone(), sign_out, cx));
+        let footer = cx.new(|cx| crate::account::Footer::new(store.clone(), sign_out.clone(), cx));
+        cx.subscribe(&store, move |this, source, _: &crate::account::RemoveDevices, cx| {
+            let state = source.read(cx);
+            if state.acct.removing_devices || state.client.workspace_gone() {
+                return;
+            }
+            if state.agent_sending() {
+                crate::ui::toast::error(cx, t("agentExit.sending"));
+                return;
+            }
+            if state.acct.changing_team || state.start.creating || this.canvases.read(cx).saving() {
+                crate::ui::toast::error(cx, t("team.busy"));
+                return;
+            }
+            this.footer.update(cx, crate::account::Footer::dismiss_dialog);
+            let sign_out = sign_out.clone();
+            if let Some(canvas) = &this.canvas {
+                canvas.update(cx, |canvas, cx| canvas.remove_devices(sign_out, cx));
+            } else {
+                source.update(cx, |store, cx| store.remove_all_devices(move |cx| sign_out(cx), cx));
+            }
+        })
+        .detach();
 
         Self {
             store,
@@ -109,9 +131,17 @@ impl Shell {
         self.canvas.is_some() || self.canvases.read(cx).saving()
     }
 
+    pub(crate) fn close_targets(&self) -> (Entity<AppStore>, Option<Entity<Canvas>>) {
+        (self.store.clone(), self.canvas.clone())
+    }
+
     fn create(&mut self, kind: Option<Kind>, cx: &mut Context<Self>) {
         let start = &self.store.read(cx).start;
-        if self.canvas_busy(cx) || start.creating || start.sending || (kind == Some(Kind::Agent) && !self.store.read(cx).agent_available())
+        if self.store.read(cx).acct.removing_devices
+            || self.canvas_busy(cx)
+            || start.creating
+            || start.sending
+            || (kind == Some(Kind::Agent) && !self.store.read(cx).agent_available())
         {
             return;
         }
@@ -198,7 +228,7 @@ impl Shell {
     }
 
     fn open_canvas(&mut self, target: &OpenCanvas, window: &mut Window, cx: &mut Context<Self>) {
-        if self.canvas.is_some() {
+        if self.canvas.is_some() || self.store.read(cx).acct.removing_devices {
             return;
         }
 
@@ -225,7 +255,7 @@ impl Shell {
     }
 
     pub fn open_project(&mut self, key: &str, cx: &mut Context<Self>) {
-        if !self.store.read(cx).agent_available() {
+        if self.store.read(cx).acct.removing_devices || !self.store.read(cx).agent_available() {
             return;
         }
         self.choosing = None;
@@ -240,6 +270,9 @@ impl Shell {
     }
 
     fn all_projects(&mut self, cx: &mut Context<Self>) {
+        if self.store.read(cx).acct.removing_devices {
+            return;
+        }
         self.choosing = None;
         self.page = Page::Projects;
         self.start.update(cx, |start, cx| {
@@ -539,6 +572,22 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.theme();
+        if self.store.read(cx).acct.removing_devices {
+            if !self.chooser_focus.is_focused(window) {
+                self.chooser_focus.focus(window, cx);
+            }
+            return div()
+                .id("removing-devices")
+                .track_focus(&self.chooser_focus)
+                .size_full()
+                .h_flex()
+                .items_center()
+                .justify_center()
+                .bg(p.background)
+                .text_color(p.secondary)
+                .t_body()
+                .child(t("account.profile.removingAll"));
+        }
         let layout = Layout::get(cx);
 
         div()
