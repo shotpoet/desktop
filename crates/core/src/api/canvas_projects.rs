@@ -19,6 +19,8 @@ pub struct LinkedProject {
 #[serde(rename_all = "camelCase")]
 pub struct CanvasProject {
     pub key: String,
+    #[serde(default)]
+    pub board: String,
     pub slug: String,
     pub name: String,
     #[serde(default)]

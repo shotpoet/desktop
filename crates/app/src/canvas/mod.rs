@@ -49,6 +49,7 @@ mod surface;
 mod sync;
 mod title;
 mod toolbar;
+mod transfer;
 use layout::{HEAD, Rect, XY, array, key, media, num, output, preview, prompt, snap};
 use sync::{Command, Direction};
 
@@ -154,6 +155,7 @@ pub struct Canvas {
     chat_open: bool,
     assistant: assistant::Assistant,
     viewer: Option<AnyView>,
+    transfer: Option<transfer::Transfer>,
     eraser: media::EraseState,
     reshoot_pending: Vec<String>,
     studio: photo::Studio,
@@ -272,6 +274,7 @@ impl Canvas {
             chat_open: false,
             assistant: Default::default(),
             viewer: None,
+            transfer: None,
             eraser: Default::default(),
             reshoot_pending: vec![],
             studio: Default::default(),
@@ -780,6 +783,7 @@ impl Render for Canvas {
                     && !self.studio.active()
                     && !self.cut.full()
                     && self.viewer.is_none()
+                    && self.transfer.is_none()
                     && self.panel.is_none()
                     && self.drag.is_none(),
                 |el| el.key_context("CanvasSelected").on_action(cx.listener(|this, _: &ContinueFrom, _, cx| this.continue_from(cx))),
@@ -792,6 +796,7 @@ impl Render for Canvas {
                 && !self.planning()
                 && !self.inspector_focused(window, cx)
                 && self.viewer.is_none()
+                && self.transfer.is_none()
                 && !self.studio.active()
                 && !self.cut.full()
                 && self.panel != Some(Panel::Help)
@@ -817,6 +822,13 @@ impl Render for Canvas {
 
         canvas
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.transfer.is_some() {
+                    if event.keystroke.key == "escape" {
+                        this.dismiss_transfer(window, cx);
+                        cx.stop_propagation();
+                    }
+                    return;
+                }
                 if this.gallery_key(event, cx) {
                     return;
                 }
@@ -884,6 +896,7 @@ impl Render for Canvas {
             .children(self.guest_notes_dialog(window, cx))
             .children(self.director_progress(cx))
             .children(gallery)
+            .children(self.transfer_dialog(window, cx))
             .into_any_element()
     }
 }

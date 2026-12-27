@@ -1,0 +1,9 @@
+{
+  "create": "Add to new canvas",
+  "search": "Search canvas names or slugs",
+  "empty": "No matching canvases",
+  "adding": "Adding media…",
+  "refresh": "Refresh list",
+  "partial": "Created “{name}”. Couldn’t confirm that the media was added. Retry uses this canvas.",
+  "checkResult": "Added to “{name}”. Check the selected result."
+}

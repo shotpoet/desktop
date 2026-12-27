@@ -154,6 +154,7 @@ impl Canvas {
     pub(super) fn deny_access(&mut self, cx: &mut Context<Self>) {
         self.failed = true;
         self.denied = true;
+        self.transfer = None;
         self.guest_notes = Default::default();
         self.read_only = true;
         self.sign_in = false;

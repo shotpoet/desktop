@@ -414,6 +414,32 @@ impl Canvas {
                     .cursor_pointer()
                     .tooltip(ui::tooltip::text(title))
                     .child(self.resource_cover(&item, p, cx))
+                    .when(panel == Panel::Library && self.library.picker(panel).is_none() && self.can_import(cx), |el| {
+                        let entry = item.entry();
+                        let id = item.id().to_owned();
+                        el.child(
+                            div()
+                                .id(("lib-transfer", index))
+                                .absolute()
+                                .bottom(px(4.))
+                                .right(px(4.))
+                                .size(px(23.))
+                                .rounded_full()
+                                .bg(p.overlay_image)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .opacity(0.)
+                                .group_hover("library-tile", |d| d.opacity(1.))
+                                .child(icon("nav-canvas", 14, p.on_image))
+                                .tooltip(ui::tooltip::text(t("canvas.addTo.title")))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.open_transfer(None, entry.clone(), id.clone(), window, cx);
+                                })),
+                        )
+                    })
                     .when(item.kind == "video", |el| {
                         let seconds = num(&item.output["duration"]) as u32;
                         el.child(

@@ -1,0 +1,9 @@
+{
+  "create": "Añadir a un lienzo nuevo",
+  "search": "Buscar lienzos por nombre o identificador",
+  "empty": "No hay lienzos que coincidan",
+  "adding": "Añadiendo contenido…",
+  "refresh": "Actualizar lista",
+  "partial": "Se creó «{name}». No se pudo confirmar si se añadió el contenido. Al reintentar se usará este lienzo.",
+  "checkResult": "Se añadió a «{name}». Comprueba el resultado seleccionado."
+}

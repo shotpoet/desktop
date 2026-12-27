@@ -27,6 +27,19 @@ impl Gallery {
         }
     }
 
+    fn add_to_canvas(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let item = &self.items[self.index];
+        let id = cx.entity_id();
+        if let Some(player) = &self.player {
+            player.update(cx, |face, cx| face.suspend(cx));
+        }
+        let _ = self.parent.update(cx, |canvas, cx| {
+            if canvas.viewer.as_ref().is_some_and(|v| v.entity_id() == id) {
+                canvas.transfer_output(&item.track.node, item.index, &item.track.asset, window, cx);
+            }
+        });
+    }
+
     pub(super) fn load_info(&self, cx: &mut Context<Self>) {
         let item = &self.items[self.index];
         if !self.info || item.track.asset.is_empty() {
@@ -283,7 +296,7 @@ impl Render for Gallery {
                     .absolute()
                     .top(px(12.))
                     .left(px(ui::TRAFFIC_LIGHTS + 16.))
-                    .max_w(px((w - ui::TRAFFIC_LIGHTS - 132.).max(64.)))
+                    .max_w(px((w - ui::TRAFFIC_LIGHTS - 172.).max(64.)))
                     .h(px(34.))
                     .px(px(12.))
                     .rounded(px(12.))
@@ -312,6 +325,12 @@ impl Render for Gallery {
                     .occlude()
                     .rounded(px(12.))
                     .bg(p.surface)
+                    .when(!item.track.asset.is_empty() && self.parent.upgrade().is_some_and(|c| c.read(cx).can_import(cx)), |bar| {
+                        bar.child(
+                            tool("preview-transfer", "nav-canvas", "canvas.addTo.title", false, p)
+                                .on_click(cx.listener(Self::add_to_canvas)),
+                        )
+                    })
                     .when(!item.track.asset.is_empty(), |bar| {
                         bar.child(
                             tool("preview-info", "info", "common.info", self.info, p)

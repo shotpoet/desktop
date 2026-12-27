@@ -452,6 +452,11 @@ def board_request(method, part, body, db, data):
         return 204, None
     if part == 'nodes':
         if method == 'POST':
+            for item in nodes:
+                if body.get('generation') and item.get('generation', {}).get('key') == body['generation']:
+                    return 200, item
+                if body.get('asset') and item.get('upload', {}).get('output', {}).get('id') == body['asset']:
+                    return 200, item
             return 201, add_node(db, data, body)
         return patch_nodes(data, body)
     if part == 'nodes/batch':
