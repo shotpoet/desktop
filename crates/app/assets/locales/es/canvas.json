@@ -233,6 +233,7 @@
     }
   },
   "run": {
+    "unsentVersion": "Genera o descarta primero los cambios pendientes de esta versión.",
     "title": "Generar en secuencia",
     "start": {
       "one": "Generar {count} nodo",

@@ -172,8 +172,7 @@ impl Canvas {
             self.save_and_send(Method::POST, "breakdown", body, cx);
         } else {
             let id = new_key();
-            self.place(json!({"key": id, "kind":"script","text":"","inputs":[target.input]}), cx);
-            self.send(Method::POST, format!("/api/canvas/nodes/{id}/breakdown"), body, cx);
+            self.place_and_run(json!({"key": id, "kind":"script","text":"","inputs":[target.input]}), "breakdown", body, cx);
         }
     }
 

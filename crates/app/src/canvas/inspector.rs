@@ -25,6 +25,7 @@ mod controls;
 mod fixed;
 mod history;
 mod info;
+mod launch;
 mod motion;
 mod panel;
 pub(super) mod params;
@@ -35,6 +36,7 @@ mod run;
 pub(super) mod script;
 pub(super) mod sources;
 pub(super) mod wiring;
+pub(super) use launch::Launch;
 
 fn string(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
@@ -446,9 +448,15 @@ impl Canvas {
         if self.busy || !self.owner() || edit.save_error.is_some() {
             return;
         }
-        let key = edit.key.clone();
-        self.flush_inspector(cx);
-        self.send(method, format!("/api/canvas/nodes/{key}/{action}"), body, cx);
+        let path = format!("/api/canvas/nodes/{}/{action}", edit.key);
+        if method == Method::POST && action != "version" {
+            let review = Launch::capture(self, [edit.key.as_str()]);
+            self.flush_inspector(cx);
+            self.send_launch(path, body, review, None, cx);
+        } else {
+            self.flush_inspector(cx);
+            self.send(method, path, body, cx);
+        }
     }
 
     pub(super) fn generate_selected(&mut self, cx: &mut Context<Self>) {
@@ -483,8 +491,9 @@ impl Canvas {
             if let Some(price) = price {
                 member["maxUnitCredits"] = json!(price);
             }
+            let review = Launch::capture(self, [edit.key.as_str()]);
             self.flush_inspector(cx);
-            self.send(Method::POST, self.endpoint("runs"), json!({"members":[member]}), cx);
+            self.send_launch(self.endpoint("runs"), json!({"members":[member]}), review, None, cx);
         } else if edit.kind == "generation"
             && (edit.modified() || (!self.realtime() && draft["audio"].is_null() && draft["videoEdit"].is_null()))
         {
@@ -502,8 +511,9 @@ impl Canvas {
                 (format!("/api/canvas/nodes/{}/launch", edit.key), body)
             };
             let submission = (edit.editor.entity_id(), edit.value.clone());
+            let review = Launch::capture(self, [edit.key.as_str()]);
             self.flush_inspector(cx);
-            self.send_version(path, body, submission, cx);
+            self.send_launch(path, body, review, Some(submission), cx);
         } else {
             let mut body = json!({});
             if let Some(price) = price {

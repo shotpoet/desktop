@@ -1,0 +1,115 @@
+//! 发起前核对节点和实际输入，位置、名称与评论不参与比较
+
+use super::super::layout::{key, media, output};
+use super::*;
+
+#[derive(Clone, PartialEq)]
+pub(in crate::canvas) struct Launch(HashMap<String, Value>);
+
+impl Launch {
+    pub(super) fn capture<'a>(canvas: &'a Canvas, ids: impl IntoIterator<Item = &'a str>) -> Self {
+        Self::collect(canvas, ids.into_iter().filter_map(|id| canvas.node(id)))
+    }
+
+    pub(in crate::canvas) fn new_node(canvas: &Canvas, node: &Value) -> Self {
+        Self::collect(canvas, std::iter::once(node))
+    }
+
+    fn collect<'a>(canvas: &'a Canvas, roots: impl IntoIterator<Item = &'a Value>) -> Self {
+        let mut checks = HashMap::new();
+        let mut inputs = Vec::new();
+        for root in roots {
+            let edit = canvas.copy_fields(root);
+            checks.insert(key(root).to_owned(), state(root, &edit));
+            inputs.extend(array(&edit["inputs"]).iter().map(|i| string(&i["node"]).to_owned()));
+            if root["kind"] == "generation" && edit["inputs"] != root["inputs"] {
+                inputs.extend(array(&root["inputs"]).iter().map(|i| string(&i["node"]).to_owned()));
+            }
+        }
+        while let Some(id) = inputs.pop() {
+            if checks.contains_key(&id) {
+                continue;
+            }
+            let Some(source) = canvas.node(&id) else {
+                checks.insert(id, Value::Null);
+                continue;
+            };
+            let edit = canvas.copy_fields(source);
+            if source["kind"] == "draft"
+                && source["bypass"] == true
+                && let Some(input) = sources::primary_input(&edit)
+            {
+                inputs.push(string(&input["node"]).to_owned());
+            }
+            checks.insert(id, state(source, &edit));
+        }
+        Self(checks)
+    }
+
+    pub(in crate::canvas) fn matches(&self, nodes: &[Value]) -> bool {
+        let mut found = 0;
+        for node in nodes {
+            if let Some(expected) = self.0.get(key(node)) {
+                if state(node, node) != *expected {
+                    return false;
+                }
+                found += 1;
+            }
+        }
+        found == self.0.len() && found != 0
+    }
+}
+
+fn result(output: &Value) -> Value {
+    json!([
+        output["id"],
+        output["file"],
+        output["image"],
+        output["video"],
+        output["audio"],
+        output["duration"].as_f64(),
+        output["status"],
+        !output["deletedAt"].is_null(),
+        output["pending"] == true
+    ])
+}
+
+// 服务端省略音视频参数的零值。数组中的顺序、索引与提示词片段保留原样
+fn normalize(value: &mut Value) {
+    if let Some(fields) = value.as_object_mut() {
+        fields.retain(|name, item| {
+            if name != "prompt" {
+                normalize(item);
+            }
+            !(item.is_null() || *item == false || *item == "" || item.as_f64() == Some(0.) || item.as_array().is_some_and(Vec::is_empty))
+        });
+    } else if let Some(items) = value.as_array_mut() {
+        items.iter_mut().for_each(normalize);
+    } else if let Some(n) = value.as_f64() {
+        *value = json!(n);
+    }
+}
+
+fn state(node: &Value, edit: &Value) -> Value {
+    let kind = string(&node["kind"]);
+    let fields = if kind == "generation" { node } else { edit };
+    let inputs: Vec<_> = array(&fields["inputs"]).iter().map(|i| json!([i["node"], i["role"], i["index"].as_u64().unwrap_or(0)])).collect();
+    let value = match kind {
+        "draft" => {
+            let mut draft = edit["draft"].clone();
+            if let Some(map) = draft.as_object_mut() {
+                map.remove("session");
+            }
+            normalize(&mut draft);
+            draft
+        }
+        "generation" => {
+            let g = &node["generation"];
+            let outputs: Vec<_> = array(&g["outputs"]).iter().map(result).collect();
+            json!([key(g), media(node), node["chosen"].as_u64().unwrap_or(0), g["sending"] == true, outputs])
+        }
+        "asset" => json!([media(node), result(output(node))]),
+        _ => json!([string(&edit["text"]), edit["script"]]),
+    };
+    json!([kind, node["bypass"] == true, inputs, value])
+}

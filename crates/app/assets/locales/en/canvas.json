@@ -233,6 +233,7 @@
     }
   },
   "run": {
+    "unsentVersion": "Generate or discard the pending changes to this version first.",
     "title": "Generate in sequence",
     "start": {
       "one": "Generate {count} node",

@@ -16,6 +16,16 @@ impl Landing {
 }
 
 impl Canvas {
+    pub(in crate::canvas) fn place_and_run(&mut self, node: Value, action: &str, body: Value, cx: &mut Context<Self>) {
+        if !self.owner() || self.denied || self.board.is_empty() {
+            return;
+        }
+        let path = format!("/api/canvas/nodes/{}/{action}", key(&node));
+        let review = inspector::Launch::new_node(self, &node);
+        self.place(node, cx);
+        self.send_launch(path, body, review, None, cx);
+    }
+
     pub(in crate::canvas) fn occupied_nodes(&self) -> Vec<Rect> {
         let mut sizes = layout::NodeSizes::new(&self.nodes);
         self.nodes.iter().filter_map(|n| self.boxes.get(key(n)).copied().or_else(|| layout::positioned(n).then(|| sizes.rect(n)))).collect()

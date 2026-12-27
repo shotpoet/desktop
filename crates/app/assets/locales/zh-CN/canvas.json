@@ -225,6 +225,7 @@
     }
   },
   "run": {
+    "unsentVersion": "此节点有未提交的版本，请先生成或放弃修改。",
     "title": "连续生成",
     "start": {
       "other": "生成 {count} 个节点"

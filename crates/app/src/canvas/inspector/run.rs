@@ -12,7 +12,13 @@ pub(super) struct RunState {
     again: bool,
     timer: Option<Task<()>>,
     closed: String,
-    planning: Option<(Vec<String>, String)>,
+    planning: Option<Plan>,
+}
+
+struct Plan {
+    ids: Vec<String>,
+    path: String,
+    review: Launch,
 }
 
 impl Canvas {
@@ -233,7 +239,8 @@ impl Canvas {
             return;
         }
         self.panel = None;
-        self.inspector.run.planning = Some((ids, path));
+        let review = Launch::capture(self, ids.iter().map(String::as_str));
+        self.inspector.run.planning = Some(Plan { ids, path, review });
         self.store.update(cx, |s, cx| s.load_profile(cx));
         cx.notify();
     }
@@ -332,6 +339,8 @@ impl Canvas {
                     || self.inspector.held.iter().any(|e| e.matches(node) && e.save_error.is_some())
                 {
                     Some(t("canvas.history.conflict"))
+                } else if self.inspector.active.iter().chain(&self.inspector.held).any(|e| e.matches(node) && e.modified()) {
+                    Some(t("canvas.run.unsentVersion"))
                 } else if inputs.iter().any(|i| self.input_source(i).is_none_or(|(n, _)| blocked_ids.contains(key(n)))) {
                     Some(t("canvas.run.blocked.source"))
                 } else if array(&value["draft"]["prompt"]).iter().any(|part| part["mark"].is_number()) {
@@ -370,22 +379,24 @@ impl Canvas {
     }
 
     fn start_plan(&mut self, shown: &[PlanRow], cx: &mut Context<Self>) {
-        let Some((ids, path)) = &self.inspector.run.planning else { return };
+        let Some(Plan { ids, path, review }) = &self.inspector.run.planning else { return };
         if !self.owner() || self.busy || self.loading {
             return;
         }
         let rows = self.plan_rows(ids, cx);
-        if shown != rows || self.plan_issue(&rows, cx).is_some() {
+        if shown != rows || *review != Launch::capture(self, ids.iter().map(String::as_str)) || self.plan_issue(&rows, cx).is_some() {
+            self.dismiss_run(cx);
             toast::error(cx, t("canvas.run.reason.changed"));
             return;
         }
-        let members: Vec<_> =
-            rows.iter().filter(|row| row.blocked.is_none()).map(|row| json!({"node":row.id,"maxUnitCredits":row.unit})).collect();
+        let ready = rows.iter().filter(|row| row.blocked.is_none());
+        let members: Vec<_> = ready.clone().map(|row| json!({"node":row.id,"maxUnitCredits":row.unit})).collect();
         if !members.is_empty() {
             let path = path.clone();
+            let review = Launch::capture(self, ready.map(|row| row.id.as_str()));
             self.dismiss_run(cx);
             self.flush_inspector(cx);
-            self.send(Method::POST, path, json!({"members":members}), cx);
+            self.send_launch(path, json!({"members":members}), review, None, cx);
         }
     }
 
@@ -393,7 +404,7 @@ impl Canvas {
         if !self.owner() {
             return None;
         }
-        let ids = self.inspector.run.planning.as_ref()?.0.clone();
+        let ids = self.inspector.run.planning.as_ref()?.ids.clone();
         if !self.focus.is_focused(window) {
             self.focus.focus(window, cx);
         }

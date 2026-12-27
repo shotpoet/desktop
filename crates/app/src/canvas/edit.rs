@@ -149,10 +149,10 @@ impl Canvas {
                 None
             };
             body["inputs"] = json!(inputs);
-            let id = body["key"].as_str().unwrap_or_default().to_owned();
-            self.place(body, cx);
             if let Some(action) = follow {
-                self.send(Method::POST, format!("/api/canvas/nodes/{id}/{action}"), json!({"language":crate::i18n::language().code()}), cx);
+                self.place_and_run(body, action, json!({"language":crate::i18n::language().code()}), cx);
+            } else {
+                self.place(body, cx);
             }
             return;
         } else {

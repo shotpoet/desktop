@@ -35,6 +35,7 @@ enum Guard {
     Frame(manage::frames::Guard),
     Placement { frames: Vec<Value>, auto: bool, source: Option<String>, import: bool },
     Choice(results::Choice),
+    Launch(inspector::Launch),
 }
 
 impl Guard {
@@ -61,6 +62,7 @@ impl Guard {
                     })
             }
             Self::Choice(choice) => choice.matches(content),
+            Self::Launch(review) => review.matches(&content.nodes),
             Self::Group { id, name, hidden } => {
                 content.groups.iter().any(|g| key(g) == id && g["name"] == *name && (g["hidden"] == true) == *hidden)
             }
@@ -642,9 +644,19 @@ impl Canvas {
         self.run_next(cx);
     }
 
-    pub(super) fn send_version(&mut self, path: String, body: Value, submission: (EntityId, Value), cx: &mut Context<Self>) {
-        let mut command = Command::new(Method::POST, path, body);
-        command.on_success = Some(Box::new(Completion::Version(submission.0, submission.1)));
+    pub(super) fn send_launch(
+        &mut self,
+        path: String,
+        body: Value,
+        review: inspector::Launch,
+        submission: Option<(EntityId, Value)>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.owner() || self.denied || self.board.is_empty() {
+            return;
+        }
+        let mut command = Command::new(Method::POST, path, body).guarded(Guard::Launch(review));
+        command.on_success = submission.map(|(id, value)| Box::new(Completion::Version(id, value)));
         self.writes.push_back((command, Direction::Normal));
         self.run_next(cx);
     }
@@ -722,8 +734,9 @@ impl Canvas {
                 if let Some(guard) = request.guard.as_deref() {
                     let snapshot = client.canvas_snapshot(&id, &slug, team.as_deref()).await?;
                     let frame = matches!(guard, Guard::Frame(_) | Guard::Placement { .. });
-                    if (frame || matches!(guard, Guard::Choice(_)))
-                        && (!editable(&client, &snapshot.content) || (frame && snapshot.content.at == 0))
+                    if (matches!(guard, Guard::Launch(_)) && client.is_canvas_guest())
+                        || (frame || matches!(guard, Guard::Choice(_) | Guard::Launch(_)))
+                            && (!editable(&client, &snapshot.content) || (frame && snapshot.content.at == 0))
                     {
                         return Err(Error::Status { status: 403, message: String::new() });
                     }
@@ -796,6 +809,7 @@ impl Canvas {
                         this.closing = false;
                         let conflict = matches!(err, Error::Status { status: 409, .. });
                         let project_conflict = conflict && command.path.starts_with("/api/canvas/projects/");
+                        let launch_conflict = conflict && matches!(command.guard.as_deref(), Some(Guard::Launch(_)));
                         let retry = this.retry_inspector(&err, cx);
                         this.director_error(&err, cx);
                         while let Some((pending, origin)) = this.writes.pop_back() {
@@ -816,6 +830,8 @@ impl Canvas {
                         }
                         let message = if project_conflict {
                             t("canvasCollab.projectChanged")
+                        } else if launch_conflict {
+                            t("canvas.run.reason.changed")
                         } else if conflict {
                             t(if !matches!(direction, Direction::Undo | Direction::Redo) {
                                 "canvas.history.changed"
