@@ -60,7 +60,20 @@ pub struct TeamPanel {
 
 impl TeamPanel {
     pub fn new(store: Entity<AppStore>, canvas: bool, cx: &mut Context<Self>) -> Self {
-        cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        let mut role = store.read(cx).account.workspace.as_ref().map(|w| w.role.clone());
+        cx.observe(&store, move |this, store, cx| {
+            let workspace = store.read(cx).account.workspace.as_ref();
+            if workspace.map(|w| &w.role) != role.as_ref() {
+                role = workspace.map(|w| w.role.clone());
+                if workspace.is_some_and(|w| this.selected.as_ref() == Some(&w.key)) {
+                    this.detail = None;
+                    this.editor = None;
+                    this.reload(cx);
+                }
+            }
+            cx.notify();
+        })
+        .detach();
         Self { store, canvas, teams: vec![], selected: None, detail: None, editor: None, loading: false, error: None }
     }
 
@@ -88,6 +101,7 @@ impl TeamPanel {
         let client = store.client.clone();
         let selected = self.selected.clone();
         let workspace = store.account.workspace.as_ref().map(|w| w.key.clone());
+        let role = store.account.workspace.as_ref().map(|w| w.role.clone());
         cx.notify();
         cx.spawn(async move |this, cx| {
             let read = shotpoet_core::spawn(async move {
@@ -101,6 +115,9 @@ impl TeamPanel {
             .unwrap_or_else(|_| Err(Error::Server(String::new())));
             let _ = this.update(cx, |this, cx| {
                 this.loading = false;
+                if this.store.read(cx).account.workspace.as_ref().map(|w| &w.role) != role.as_ref() {
+                    return this.reload(cx);
+                }
                 match read {
                     Ok((teams, detail)) => {
                         this.selected = detail.as_ref().map(|d| d.team.key.clone());
@@ -173,6 +190,7 @@ impl TeamPanel {
     fn confirm(&self, change: Change, action: &str, params: &[(&str, String)], cx: &mut Context<Self>) {
         let panel = cx.entity().downgrade();
         let team = self.selected.clone();
+        let role = self.detail.as_ref().map(|d| d.team.role.clone());
         dialog::confirm(
             cx,
             dialog::Confirm {
@@ -182,7 +200,7 @@ impl TeamPanel {
                 danger: action != "transfer",
                 on_ok: Rc::new(move |_, cx| {
                     let _ = panel.update(cx, |this, cx| {
-                        if this.selected == team {
+                        if this.selected == team && this.detail.as_ref().map(|d| &d.team.role) == role.as_ref() {
                             this.change(change.clone(), cx);
                         }
                     });

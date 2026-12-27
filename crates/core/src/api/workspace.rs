@@ -37,6 +37,8 @@ fn creates(request: &Request) -> bool {
                 | "/api/subtitle-erasures"
                 | "/api/collections"
                 | "/api/presets"
+                | "/api/gift-cards/redeem"
+                | "/api/credit-orders"
         )
 }
 
@@ -58,8 +60,8 @@ impl Client {
     }
 
     /// 播放器等独立下载的请求也可能首先收到工作区失效通知，写入前按站点当前工作区核对
-    pub async fn check_workspace(&self) -> Result<(), Error> {
-        let Some(team) = self.scope.team.get() else { return Ok(()) };
+    pub async fn check_workspace(&self) -> Result<Option<Workspace>, Error> {
+        let Some(team) = self.scope.team.get() else { return Ok(None) };
         let request = self.request(Method::GET, "/api/workspace")?.timeout(Duration::from_secs(12)).build()?;
         let response = self.dispatch(&self.http, request).await?.error_for_status()?;
         let workspace = response.json::<Option<Workspace>>().await?;
@@ -67,7 +69,7 @@ impl Client {
             self.suspend_workspace();
             return Err(Error::WorkspaceGone);
         }
-        Ok(())
+        Ok(workspace)
     }
 
     /// 发送站内请求，保留响应流供事件订阅与文件下载使用

@@ -6,7 +6,7 @@ ShotPoet is a native desktop app for macOS, Windows, and Linux, built with Rust 
 
 ## Disk library and team workspaces
 
-Open **Members and invitations** in the account menu, click the team name on a canvas, or use the share menu. Owners and admins can invite members by email, manage pending invitations, remove members and set monthly credit limits. Owners can also rename the team, appoint admins and transfer ownership. Members can view their own usage. A limit of zero pauses generation.
+Open **Members and invitations** in the account menu, click the team name on a canvas, or use the share menu. Owners and admins can invite members by email, manage pending invitations, remove members and set monthly credit limits. Owners can also rename the team, appoint admins and transfer ownership. Members can view their own usage and remaining allowance. Only owners and admins can purchase team credits or open team billing and credit logs. A limit of zero pauses generation.
 
 To join a team, paste the invitation link from your email into **Join team** and confirm the team and inviter. The link must match the site and the signed-in account. When you join from a canvas, the canvas stays open in its original workspace. Switch workspaces from the account menu after closing it.
 

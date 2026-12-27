@@ -58,6 +58,7 @@ pub struct AccountState {
     pub lots: Load<CreditLots>,
     pub logs: Load<LogPage>,
     pub orders: Load<OrderPage>,
+    billing_epoch: u64,
     pub referral: Load<Referral>,
     pub devices: Load<Vec<Device>>,
     mcp_request: u64,
@@ -77,6 +78,7 @@ pub struct AccountState {
     pub choosing: bool,
     pub folder_error: Option<String>,
     profile_request: u64,
+    workspace_revision: u64,
 }
 
 /// 服务端的错误原因，换成当前语言
@@ -189,22 +191,74 @@ impl AppStore {
         self.account.workspace.as_ref().map_or(self.account.credits, |team| team.credits)
     }
 
+    pub(crate) fn spendable_credits(&self) -> i64 {
+        let balance = self.generation_balance();
+        let Some(team) = &self.account.workspace else { return balance };
+        team.cap.map_or(balance, |cap| balance.min(cap.saturating_sub(team.used).max(0)))
+    }
+
+    pub(crate) fn can_manage_billing(&self) -> bool {
+        self.account.workspace.as_ref().is_none_or(|team| matches!(team.role.as_str(), "owner" | "admin"))
+    }
+
+    fn clear_billing(&mut self) {
+        self.acct.billing_epoch += 1;
+        self.acct.lots = Load::Idle;
+        self.acct.logs = Load::Idle;
+        self.acct.orders = Load::Idle;
+    }
+
+    /// 新资料或额度已到达时丢弃旧读数，工作区变更由主监听处理
+    pub(super) fn refresh_workspace(&mut self, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let previous = self.account.workspace.clone();
+        let request = self.acct.profile_request;
+        self.task(cx, async move { client.check_workspace().await }, move |this, result, cx| match result {
+            Ok(Some(team)) if request == this.acct.profile_request && this.account.workspace == previous => {
+                this.acct.workspace_revision += 1;
+                if previous.as_ref() == Some(&team) {
+                    return;
+                }
+                this.account.credits = team.credits;
+                this.account.workspace = Some(team);
+                if let Some(profile) = &mut this.acct.profile {
+                    profile.credits = this.account.credits;
+                    profile.workspace.clone_from(&this.account.workspace);
+                }
+                if !this.can_manage_billing() {
+                    this.clear_billing();
+                }
+                cx.notify();
+            }
+            Err(Error::Unauthorized) => cx.emit(SessionExpired),
+            _ => {}
+        });
+    }
+
     /// 读取账户资料并同步侧栏的名称与积分，头像变化时重新读取头像
     pub fn load_profile(&mut self, cx: &mut Context<Self>) {
         let client = self.client.clone();
 
         self.acct.profile_request += 1;
         let request = self.acct.profile_request;
+        let workspace = self.acct.workspace_revision;
         self.task(cx, async move { client.profile().await }, move |this, result, cx| {
             if request != this.acct.profile_request {
                 return;
             }
-            if let Ok(profile) = result {
+            if let Ok(mut profile) = result {
+                if workspace != this.acct.workspace_revision {
+                    profile.workspace.clone_from(&this.account.workspace);
+                    profile.credits = this.generation_balance();
+                }
                 if profile.workspace.as_ref().map(|w| &w.key) != this.account.workspace.as_ref().map(|w| &w.key) {
                     cx.emit(WorkspaceGone);
                     return;
                 }
                 this.account.workspace.clone_from(&profile.workspace);
+                if !this.can_manage_billing() {
+                    this.clear_billing();
+                }
                 this.apply_profile(profile, cx);
             }
         });
@@ -380,10 +434,36 @@ impl AppStore {
         });
     }
 
+    /// 账单与积分明细只对个人工作区、团队所有者和管理员开放
+    fn billing_task<T: Send + 'static>(
+        &mut self,
+        cx: &mut Context<Self>,
+        future: impl Future<Output = Result<T, Error>> + Send + 'static,
+        done: impl FnOnce(&mut Self, Result<T, Error>, &mut Context<Self>) + 'static,
+    ) {
+        let forbidden = || Error::Status { status: 403, message: t("errors.team.managersOnly") };
+        if !self.can_manage_billing() {
+            done(self, Err(forbidden()), cx);
+            return;
+        }
+        let epoch = self.acct.billing_epoch;
+        self.task(cx, future, move |this, result, cx| {
+            if epoch != this.acct.billing_epoch || !this.can_manage_billing() {
+                done(this, Err(forbidden()), cx);
+                return;
+            }
+            if matches!(result, Err(Error::Status { status: 403, .. })) && this.account.workspace.is_some() {
+                this.clear_billing();
+                this.load_profile(cx);
+            }
+            done(this, result, cx);
+        });
+    }
+
     pub fn load_lots(&mut self, cx: &mut Context<Self>) {
         let client = self.client.clone();
 
-        self.task(cx, async move { client.credit_lots().await }, |this, result, cx| {
+        self.billing_task(cx, async move { client.credit_lots().await }, |this, result, cx| {
             this.acct.lots = match result {
                 Ok(lots) => Load::Ready(lots),
                 Err(_) => Load::Failed,
@@ -400,7 +480,7 @@ impl AppStore {
             self.acct.logs = Load::Loading;
         }
 
-        self.task(cx, async move { client.credit_logs(page, &filter).await }, |this, result, cx| {
+        self.billing_task(cx, async move { client.credit_logs(page, &filter).await }, |this, result, cx| {
             match result {
                 Ok(page) => this.acct.logs = Load::Ready(page),
                 Err(_) if !matches!(this.acct.logs, Load::Ready(_)) => this.acct.logs = Load::Failed,
@@ -414,7 +494,7 @@ impl AppStore {
     pub fn redeem(&mut self, code: String, done: impl FnOnce(Reply<()>, &mut App) + 'static, cx: &mut Context<Self>) {
         let client = self.client.clone();
 
-        self.task(cx, async move { client.redeem_gift(code.trim()).await }, move |this, result, cx| match result {
+        self.billing_task(cx, async move { client.redeem_gift(code.trim()).await }, move |this, result, cx| match result {
             Ok(redeemed) => {
                 this.account.credits = redeemed.balance;
                 this.load_profile(cx);
@@ -434,7 +514,7 @@ impl AppStore {
     ) {
         let client = self.client.clone();
 
-        self.task(cx, async move { client.export_credit_logs(&filter).await }, move |_, result, cx| {
+        self.billing_task(cx, async move { client.export_credit_logs(&filter).await }, move |_, result, cx| {
             done(result.map_err(|error| message(&error)), cx)
         });
     }
@@ -446,7 +526,7 @@ impl AppStore {
             self.acct.orders = Load::Loading;
         }
 
-        self.task(cx, async move { client.orders(page).await }, |this, result, cx| {
+        self.billing_task(cx, async move { client.orders(page).await }, |this, result, cx| {
             match result {
                 Ok(page) => this.acct.orders = Load::Ready(page),
                 Err(_) if !matches!(this.acct.orders, Load::Ready(_)) => this.acct.orders = Load::Failed,
@@ -460,7 +540,7 @@ impl AppStore {
     pub fn invoice(&mut self, payment_id: String, done: impl FnOnce(Reply<Vec<u8>>, &mut App) + 'static, cx: &mut Context<Self>) {
         let client = self.client.clone();
 
-        self.task(cx, async move { client.invoice(&payment_id).await }, move |_, result, cx| {
+        self.billing_task(cx, async move { client.invoice(&payment_id).await }, move |_, result, cx| {
             done(result.map(|(bytes, _)| bytes).map_err(|error| message(&error)), cx)
         });
     }
@@ -603,6 +683,9 @@ impl AppStore {
 
     /// 读取本机的凭证状态与钥匙串可用性，以及云端的渠道、供应商与自定义模型
     pub fn load_channels(&mut self, cx: &mut Context<Self>) {
+        if self.account.workspace.is_some() {
+            return;
+        }
         self.refresh_saved(cx);
 
         let client = self.client.clone();

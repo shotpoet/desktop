@@ -34,7 +34,7 @@ pub struct Team {
 }
 
 /// 会话所在的团队工作区，个人工作区时没有；有它时积分与免费积分是团队账户的
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 pub struct Workspace {
     pub key: String,
     #[serde(default)]

@@ -243,30 +243,30 @@ impl Footer {
             }
         };
 
-        let header = {
-            let store = store.clone();
+        let header =
+            {
+                let store = store.clone();
 
-            Entry::Custom(Rc::new(move |_, cx, _| {
-                let p = cx.theme();
-                let store = store.read(cx);
-                let name = account_name(&store.account.name, &store.account.email);
+                Entry::Custom(Rc::new(move |_, cx, _| {
+                    let p = cx.theme();
+                    let store = store.read(cx);
+                    let name = account_name(&store.account.name, &store.account.email);
 
-                div()
-                    .h(px(52.))
-                    .p(px(8.))
-                    .h_flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(avatar(36., &name, store.acct.avatar.clone(), Tone::Secondary, p))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .child(div().truncate().t_body_strong().child(name))
-                            .child(div().truncate().t_caption().text_color(p.disabled).child(store.account.email.clone())),
-                    )
-                    .into_any_element()
-            }))
-        };
+                    div()
+                        .h(px(52.))
+                        .p(px(8.))
+                        .h_flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(avatar(36., &name, store.acct.avatar.clone(), Tone::Secondary, p))
+                        .child(div().min_w_0().child(div().truncate().t_body_strong().child(name)).child(
+                            div().truncate().t_caption().text_color(p.disabled).child(
+                                store.account.workspace.as_ref().map_or_else(|| store.account.email.clone(), |team| team.name.clone()),
+                            ),
+                        ))
+                        .into_any_element()
+                }))
+            };
 
         let credit = {
             let store = store.clone();
@@ -275,7 +275,8 @@ impl Footer {
 
             Entry::Custom(Rc::new(move |window, cx, dismiss| {
                 let p = cx.theme();
-                let credits = i18n_number(crate::ui::motion::tween_int(window, "menu-credits", store.read(cx).generation_balance()));
+                let credits = i18n_number(crate::ui::motion::tween_int(window, "menu-credits", store.read(cx).spendable_credits()));
+                let buyer = store.clone();
                 let (usage, buy, close_usage, close_buy) = (usage.clone(), buy.clone(), dismiss.clone(), dismiss);
 
                 div()
@@ -302,25 +303,29 @@ impl Footer {
                                 close_usage(window, cx);
                             }),
                     )
-                    .child(
-                        div()
-                            .id("menu-buy")
-                            .h(px(28.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(12.))
-                            .bg(p.primary)
-                            .text_color(p.inverse)
-                            .t_caption_strong()
-                            .cursor_pointer()
-                            .hover(|button| button.opacity(0.88))
-                            .child(t("nav.buyCredit"))
-                            .on_click(move |_, window, cx| {
-                                buy(window, cx);
-                                close_buy(window, cx);
-                            }),
-                    )
+                    .when(store.read(cx).can_manage_billing(), |column| {
+                        column.child(
+                            div()
+                                .id("menu-buy")
+                                .h(px(28.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(12.))
+                                .bg(p.primary)
+                                .text_color(p.inverse)
+                                .t_caption_strong()
+                                .cursor_pointer()
+                                .hover(|button| button.opacity(0.88))
+                                .child(t("nav.buyCredit"))
+                                .on_click(move |_, window, cx| {
+                                    if buyer.read(cx).can_manage_billing() {
+                                        buy(window, cx);
+                                    }
+                                    close_buy(window, cx);
+                                }),
+                        )
+                    })
                     .into_any_element()
             }))
         };
@@ -373,7 +378,11 @@ impl Footer {
         entries.extend([
             Entry::Item(Item::new(t("account.team.membership"), open_tab(Tab::Team)).icon("group")),
             Entry::Item(Item::new(t("nav.folder"), open_tab(Tab::Folder)).icon("download")),
-            Entry::Item(Item::new(t("nav.channels"), open_tab(Tab::Channels)).icon("layers")),
+        ]);
+        if store.read(cx).account.workspace.is_none() {
+            entries.push(Entry::Item(Item::new(t("nav.channels"), open_tab(Tab::Channels)).icon("layers")));
+        }
+        entries.extend([
             Entry::Submenu { icon: Some("theme"), label: t("common.theme").into(), trail: None, width: 196., entries: themes },
             Entry::Submenu { icon: Some("globe"), label: t("common.language").into(), trail: None, width: 196., entries: languages },
             Entry::Submenu {
@@ -457,7 +466,7 @@ impl Render for Footer {
 
             (
                 account_name(&store.account.name, &store.account.email),
-                store.generation_balance(),
+                store.spendable_credits(),
                 store.acct.avatar.clone(),
                 store.account.workspace.as_ref().map(|workspace| workspace.name.clone()),
             )

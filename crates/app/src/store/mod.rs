@@ -175,13 +175,7 @@ impl AppStore {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(30)).await;
-                let Ok(client) = this.update(cx, |store, _| store.client.clone()) else { break };
-                let result = shotpoet_core::spawn(async move { client.check_workspace().await }).await;
-                if matches!(result, Ok(Err(Error::Unauthorized))) {
-                    let _ = this.update(cx, |_, cx| cx.emit(SessionExpired));
-                    break;
-                }
-                if matches!(result, Ok(Err(Error::WorkspaceGone))) {
+                if this.update(cx, |store, cx| store.refresh_workspace(cx)).is_err() {
                     break;
                 }
             }

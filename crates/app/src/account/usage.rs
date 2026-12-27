@@ -382,7 +382,7 @@ impl Render for UsagePanel {
             let store = self.store.read(cx);
 
             (
-                store.account.credits,
+                store.generation_balance(),
                 store.acct.lots.clone(),
                 store.acct.logs.clone(),
                 store.acct.models.clone(),

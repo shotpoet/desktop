@@ -34,6 +34,15 @@ pub enum Tab {
 impl Tab {
     pub const ALL: [Tab; 8] = [Tab::Profile, Tab::Usage, Tab::Billing, Tab::Team, Tab::Referral, Tab::Mcp, Tab::Folder, Tab::Channels];
 
+    fn accessible(self, store: &AppStore) -> Self {
+        match self {
+            Self::Usage | Self::Billing if !store.can_manage_billing() => Self::Team,
+            Self::Channels if store.account.workspace.is_some() => Self::Profile,
+            Self::Mcp if !store.mcp_enabled() => Self::Profile,
+            tab => tab,
+        }
+    }
+
     /// 语言包 `account.tabs` 中的键
     pub fn key(self) -> &'static str {
         match self {
@@ -92,6 +101,7 @@ impl AccountDialog {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        let tab = tab.accessible(store.read(cx));
 
         let mut this = Self {
             tab,
@@ -114,6 +124,7 @@ impl AccountDialog {
     }
 
     pub fn select(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        let tab = tab.accessible(self.store.read(cx));
         if self.tab == Tab::Mcp && tab != Tab::Mcp {
             self.mcp.update(cx, |panel, cx| panel.close(cx));
         }
@@ -153,11 +164,9 @@ impl AccountDialog {
         }
     }
 
-    /// MCP 分页只对已开放的账户显示
     fn visible(&self, cx: &App) -> Vec<Tab> {
-        let mcp = self.store.read(cx).mcp_enabled();
-
-        Tab::ALL.into_iter().filter(|tab| *tab != Tab::Mcp || mcp).collect()
+        let store = self.store.read(cx);
+        Tab::ALL.into_iter().filter(|tab| tab.accessible(store) == *tab).collect()
     }
 }
 
@@ -173,7 +182,7 @@ impl Render for AccountDialog {
         let height = 600f32.min(f32::from(size.height) - 32.);
         let tabs = self.visible(cx);
         if !tabs.contains(&self.tab) {
-            self.tab = Tab::Profile;
+            self.select(self.tab, cx);
         }
         let current = self.tab;
 
