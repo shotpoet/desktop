@@ -1,0 +1,13 @@
+{
+  "scope": "Mentioned items only",
+  "send": {
+    "one": "Send {count} selected segment to Canvas",
+    "other": "Send {count} selected segments to Canvas"
+  },
+  "pick": "Select to mention. Shift-click to select a range.",
+  "removed": "Some items were removed. Review the selection.",
+  "missing": "An item is no longer available. Remove it or select it again.",
+  "required": "Mention an asset or segment, or turn off the scope limit.",
+  "changed": "A segment or reference changed. Review it before sending again.",
+  "confirm": "Confirm"
+}

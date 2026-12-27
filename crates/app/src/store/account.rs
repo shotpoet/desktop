@@ -284,6 +284,9 @@ impl AppStore {
                 if previous.as_ref() == Some(&team) {
                     return;
                 }
+                if previous.as_ref().is_some_and(|old| old.role != team.role) {
+                    this.chat.pause_queues();
+                }
                 this.account.credits = team.credits;
                 this.account.workspace = Some(team);
                 if let Some(profile) = &mut this.acct.profile {
@@ -321,6 +324,9 @@ impl AppStore {
                     return;
                 }
                 let enabled = this.agent_available();
+                if profile.workspace.as_ref().map(|team| &team.role) != this.account.workspace.as_ref().map(|team| &team.role) {
+                    this.chat.pause_queues();
+                }
                 this.account.workspace.clone_from(&profile.workspace);
                 this.account.features.clone_from(&profile.features);
                 this.agent_access_changed(enabled, cx);

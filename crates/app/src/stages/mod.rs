@@ -5,11 +5,47 @@ use gpui_kit::*;
 
 use crate::i18n::local_short_time;
 use crate::images::{Images, Thumb};
+use crate::store::AppStore;
+use crate::theme::Palette;
 
 pub mod assets;
 pub mod editing;
 pub mod script;
 pub mod storyboard;
+
+fn pick(store: Entity<AppStore>, key: String, selected: bool, p: Palette) -> impl IntoElement {
+    use gpui_kit::prelude::FluentBuilder as _;
+
+    div()
+        .id(SharedString::from(format!("pick-{key}")))
+        .flex_none()
+        .size(px(24.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .cursor_pointer()
+        .hover(|el| el.bg(p.alpha1))
+        .tooltip(crate::ui::tooltip::text(crate::i18n::t("agentSelection.pick")))
+        .child(
+            div()
+                .size(px(16.))
+                .rounded(px(5.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(selected, |el| el.bg(p.accent).child(crate::ui::icon("check", 12, p.inverse)))
+                .when(!selected, |el| el.bg(p.surface).border_1().border_color(p.border_strong)),
+        )
+        .on_click(move |event, _, cx| {
+            cx.stop_propagation();
+            store.update(cx, |store, cx| store.toggle_selection(&key, event.modifiers().shift, cx));
+        })
+}
+
+fn selection_ring(p: Palette) -> Vec<BoxShadow> {
+    vec![BoxShadow { color: p.accent.into(), offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(2.), inset: true }]
+}
 
 /// 剧本与资产版本的本地时间
 fn version_time(iso: &str) -> Option<String> {

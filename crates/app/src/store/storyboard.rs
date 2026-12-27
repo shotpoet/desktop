@@ -13,6 +13,8 @@ use super::*;
 use crate::i18n::{t, t_with, translate_server};
 use crate::stages::storyboard::logic;
 
+mod transfer;
+
 /// 故事板的状态
 #[derive(Default)]
 pub struct StoryboardState {
@@ -333,6 +335,7 @@ impl AppStore {
             Ok(()) => {
                 if let Some(board) = this.board.as_mut() {
                     logic::remove_shot(&mut board.shots, &key);
+                    this.selection.prune(board);
                 }
                 this.reload_board(cx);
                 done(true, this, cx);
@@ -415,6 +418,7 @@ impl AppStore {
                         item.number = position as i64 + 1;
                     }
                     board.shots.retain(|shot| shot.episode != key);
+                    this.selection.prune(board);
                 }
                 this.reload_board(cx);
                 done(true, this, cx);
@@ -558,48 +562,6 @@ impl AppStore {
                 cx.notify();
             },
         );
-    }
-
-    /// 发送当前段落及其引用的素材，站点返回关联画布与选中的节点
-    pub fn send_to_canvas(&mut self, shot: &str, done: impl FnOnce(OpenCanvas, &mut App) + 'static, cx: &mut Context<Self>) {
-        let Some(board) = &self.board else { return };
-        let project = board.project.key.clone();
-        if self.project.as_ref() != Some(&project)
-            || !board.shots.iter().any(|item| item.key == shot)
-            || !self.storyboard.sending_to_canvas.insert(shot.to_owned())
-        {
-            return;
-        }
-        cx.notify();
-
-        let key = shot.to_owned();
-        let shots = [key.clone()];
-        let target = project.clone();
-        let client = self.client.clone();
-
-        cx.spawn(async move |this, cx| {
-            let result = shotpoet_core::spawn(async move { client.send_segments_to_canvas(&target, &shots).await }).await;
-            let _ = this.update(cx, |this, cx| {
-                this.storyboard.sending_to_canvas.remove(&key);
-                cx.notify();
-                if this.project.as_ref() != Some(&project) {
-                    return;
-                }
-
-                let failure = t("agent.storyboard.sendToCanvasFailed");
-                let sent = match result {
-                    Ok(Ok(sent)) => sent,
-                    Ok(Err(error)) => return this.toast(failure_text(&error, &failure), cx),
-                    Err(_) => return this.toast(failure, cx),
-                };
-                let Some(target) = OpenCanvas::new(sent.project.slug, sent.nodes) else { return this.toast(failure, cx) };
-                let label = if sent.created > 0 { "agent.storyboard.sentToCanvas" } else { "canvas.alreadyAdded" };
-                let message = t_with(label, &[("name", sent.project.name), ("count", sent.created.to_string())]);
-                crate::ui::toast::show(cx, message, true);
-                cx.defer(move |cx| done(target, cx));
-            });
-        })
-        .detach();
     }
 
     /// 请 Agent 按最新的剧本更新故事板

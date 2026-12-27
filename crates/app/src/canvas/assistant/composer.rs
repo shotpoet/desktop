@@ -130,7 +130,7 @@ impl Canvas {
                 .map(|span| (span.range(), span.token().id().to_string(), span.token().label().to_string()))
                 .collect(),
             files: composer.files.clone(),
-            skill: None,
+            ..Default::default()
         };
         let mut mentions = vec![];
         for token in draft.tokens.iter().map(|(_, id, _)| id.as_str()) {

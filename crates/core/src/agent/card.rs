@@ -60,6 +60,8 @@ pub struct TextContent {
     pub checkpoint: Option<String>,
     #[serde(default)]
     pub mode: Option<String>,
+    #[serde(default)]
+    pub scope: Option<String>,
 }
 
 /// 操作记录涉及的对象：`kind` 为 `script`、`asset`、`shot`、`plan`

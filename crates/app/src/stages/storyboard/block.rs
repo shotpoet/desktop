@@ -13,7 +13,7 @@ use super::kit::{Tip, dropdown, popup_box};
 use super::logic::*;
 use super::player::ShotPlayer;
 use super::prompt::PromptState;
-use crate::i18n::t;
+use crate::i18n::{t, t_with};
 use crate::store::{AppStore, OpenCanvas};
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
@@ -242,6 +242,15 @@ impl SegmentBlock {
     }
 
     fn send_to_canvas(&self, cx: &mut Context<Self>) {
+        let host = self.host.clone();
+        let saved = move |shot: &shotpoet_core::agent::Shot, cx: &App| {
+            let Some(host) = host.upgrade() else { return false };
+            let Some(block) = host.read(cx).blocks.get(&shot.key) else { return true };
+            let block = block.read(cx);
+            let prompt = if block.prompt.dialog_editing { &block.prompt.dialog } else { &block.prompt.editor };
+            block.name_input.as_ref().is_none_or(|input| input.read(cx).value().trim() == shot.name)
+                && super::prompt::serialize_prompt(&prompt.read(cx).content()) == shot.prompt
+        };
         let block = cx.entity().downgrade();
         let linked = move |target, cx: &mut App| {
             let _ = block.update(cx, |block, cx| {
@@ -250,11 +259,18 @@ impl SegmentBlock {
             });
         };
 
-        self.store.update(cx, |store, cx| store.send_to_canvas(&self.key, linked, cx));
+        self.store.update(cx, |store, cx| store.send_to_canvas(&self.key, saved, linked, cx));
     }
 
     fn canvas_actions(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
-        let sending = self.store.read(cx).storyboard.sending_to_canvas.contains(&self.key);
+        let state = self.store.read(cx);
+        let shots = state.selection.shots(&self.key);
+        let sending = shots.iter().any(|key| state.storyboard.sending_to_canvas.contains(key));
+        let label = if shots.len() > 1 {
+            t_with("agentSelection.send", &[("count", shots.len().to_string())])
+        } else {
+            t("agent.storyboard.sendToCanvas")
+        };
 
         div()
             .h_flex()
@@ -280,13 +296,15 @@ impl SegmentBlock {
             .child(
                 div()
                     .id("send-to-canvas")
-                    .size(px(24.))
+                    .h(px(24.))
+                    .min_w(px(24.))
                     .h_flex()
                     .items_center()
                     .justify_center()
                     .rounded_full()
-                    .tip(t("agent.storyboard.sendToCanvas"), p)
+                    .tip(label, p)
                     .child(icon("nav-canvas", 16, p.secondary))
+                    .when(shots.len() > 1, |el| el.gap(px(3.)).px(px(6.)).t_caption().text_color(p.accent).child(shots.len().to_string()))
                     .when(sending, |el| el.opacity(0.6))
                     .when(!sending, |el| {
                         el.cursor_pointer().hover(|el| el.bg(p.alpha1)).on_click(cx.listener(|this, _, _, cx| this.send_to_canvas(cx)))
@@ -381,6 +399,8 @@ impl Render for SegmentBlock {
         let prompt_panel = self.render_prompt(&shot, window, cx);
         let video_panel = self.render_video(&shot, window, cx);
         let enlarged = self.render_enlarged(&shot, window, cx);
+        let mention = format!("shot:{}", self.key);
+        let selected = self.store.read(cx).selection.contains(&mention);
 
         div()
             .id("segment-block")
@@ -409,6 +429,7 @@ impl Render for SegmentBlock {
             .w_full()
             .rounded(px(18.))
             .bg(p.background)
+            .when(selected, |el| el.shadow(crate::stages::selection_ring(p)))
             .when(shot.status == "skipped", |el| el.opacity(0.6))
             .child(
                 div()
@@ -418,6 +439,7 @@ impl Render for SegmentBlock {
                     .items_center()
                     .pr(px(12.))
                     .pl(px(14.))
+                    .child(crate::stages::pick(self.store.clone(), mention, selected, p))
                     .child(name)
                     .child(div().ml(px(8.)).px(px(6.)).flex_none().t_caption().text_color(p.tertiary).child(duration_label(shot.seconds)))
                     .child(div().min_w(px(8.)).flex_1())

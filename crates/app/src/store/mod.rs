@@ -21,6 +21,8 @@ pub mod chat;
 pub mod editing;
 mod export;
 pub mod script;
+mod selection;
+pub use selection::Selection;
 pub mod start;
 pub mod storyboard;
 
@@ -95,6 +97,7 @@ pub struct AppStore {
     pub assets: assets::AssetsState,
     pub storyboard: storyboard::StoryboardState,
     pub chat: chat::ChatState,
+    pub selection: Selection,
     pub editing: editing::EditingState,
 }
 
@@ -217,6 +220,7 @@ impl AppStore {
             assets: Default::default(),
             storyboard: Default::default(),
             chat: chat::ChatState::default(),
+            selection: Selection::default(),
             editing: editing::EditingState::default(),
         }
     }
@@ -396,6 +400,7 @@ impl AppStore {
     fn reset_project(&mut self, project: Option<&str>, cx: &mut Context<Self>) {
         if self.project.as_deref() != project {
             self.chat.toasts.clear();
+            self.selection = Selection::default();
             self.storyboard.focus = None;
             self.storyboard.notice = None;
             self.storyboard.quotes = None;
@@ -457,6 +462,7 @@ impl AppStore {
         self.sources.clear();
 
         let Some(board) = self.board.as_ref() else { return };
+        self.selection.prune(board);
 
         // 复制画布方案会沿用片段标识，当前时间线与其他方案的同名片段可以指向不同的素材
         let current = self.canvas_board.as_ref().and_then(|_| self.current_edit_ref().map(editing::edit_id));

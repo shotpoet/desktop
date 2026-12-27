@@ -126,7 +126,7 @@ pub struct ScreenplayStats {
 }
 
 /// 镜头的一个版本（图片或视频）：`status` 为 `pending`、`ready`、`failed`、`missing`
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct Media {
     pub key: String,
     #[serde(default)]
@@ -150,7 +150,7 @@ pub struct Media {
 }
 
 /// 故事板的段落：`status` 为 `planned` 或 `skipped`
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct Shot {
     pub key: String,
     #[serde(default)]
@@ -186,7 +186,7 @@ pub struct Shot {
 }
 
 /// 资产版本：来自一次生成的某个产物，或一个上传文件
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct Version {
     #[serde(default)]
     pub key: String,
@@ -274,7 +274,7 @@ pub struct Upload {
 }
 
 /// 资产：`kind` 为 `character`、`scene`、`prop`
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct Asset {
     pub key: String,
     #[serde(default)]

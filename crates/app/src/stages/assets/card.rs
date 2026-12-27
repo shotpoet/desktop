@@ -305,6 +305,8 @@ impl AssetsStage {
         });
 
         let asking = self.asking.as_deref() == Some(key.as_str());
+        let mention = format!("asset:{key}");
+        let selected = source.selection.contains(&mention);
 
         div()
             .id(SharedString::from(format!("card-{key}")))
@@ -316,9 +318,9 @@ impl AssetsStage {
             .p(px(12.))
             .rounded(px(16.))
             .bg(p.surface)
-            .shadow(ring(p))
+            .shadow(if selected { crate::stages::selection_ring(p) } else { ring(p) })
             .cursor_pointer()
-            .hover(|card| card.shadow(p.tile()))
+            .when(!selected, |card| card.hover(|card| card.shadow(p.tile())))
             .on_click({
                 let this = this.clone();
                 let key = key.clone();
@@ -360,7 +362,22 @@ impl AssetsStage {
                     }),
             )
             .child(
-                div().mt(px(12.)).truncate().t_heading().font_weight(FontWeight::SEMIBOLD).text_color(p.primary).child(asset.name.clone()),
+                div()
+                    .mt(px(12.))
+                    .h_flex()
+                    .items_center()
+                    .min_w_0()
+                    .gap(px(4.))
+                    .child(crate::stages::pick(store.clone(), mention, selected, p))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .t_heading()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.primary)
+                            .child(asset.name.clone()),
+                    ),
             )
             .child(describe)
             .child(div().flex_1().min_h(px(12.)))

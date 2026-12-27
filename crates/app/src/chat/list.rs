@@ -29,6 +29,12 @@ const PIN_GAP: f32 = 48.;
 /// 消息正文的上限：6 万个字符（按 Unicode 码点计），与服务端一致
 const MAX_TEXT: usize = 60_000;
 
+struct MessageReference {
+    key: String,
+    visual: Visual,
+    image: Option<std::sync::Arc<Image>>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     User,
@@ -467,14 +473,19 @@ impl ChatPanel {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let store = self.store.read(cx);
-        let all: Vec<(String, Visual)> = content
+        let (inline, loose): (Vec<_>, Vec<_>) = content
             .mentions
             .iter()
-            .map(|mention| (visuals::mention_key(mention), visuals::visual(store, &visuals::mention_key(mention))))
-            .collect();
-        let inline: Vec<&(String, Visual)> =
-            all.iter().filter(|(_, visual)| !visual.name.is_empty() && content.text.contains(&format!("@{}", visual.name))).collect();
-        let loose: Vec<&(String, Visual)> = all.iter().filter(|item| !inline.iter().any(|found| found.0 == item.0)).collect();
+            .map(|mention| {
+                let key = visuals::mention_key(mention);
+                let visual = visuals::visual(store, &key);
+                if let Some(path) = &visual.image {
+                    wanted.push(path.clone());
+                }
+                let image = visual.image.as_deref().and_then(|path| store.image(path));
+                MessageReference { key, visual, image }
+            })
+            .partition(|item| !item.visual.name.is_empty() && content.text.contains(&format!("@{}", item.visual.name)));
 
         let files: Vec<(Option<std::sync::Arc<Image>>, &'static str)> = content
             .files
@@ -493,29 +504,9 @@ impl ChatPanel {
             })
             .collect();
 
-        let loose_images: Vec<(Option<std::sync::Arc<Image>>, Visual)> = loose
-            .iter()
-            .map(|(_, visual)| {
-                if let Some(path) = &visual.image {
-                    wanted.push(path.clone());
-                }
-
-                (visual.image.as_deref().and_then(|path| store.image(path)), visual.clone())
-            })
-            .collect();
         let results = content.results.as_ref().map(|results| self.results_title(snap, results, cx));
         let skill = content.skill.as_ref().map(|skill| if skill.name.is_empty() { skill.key.clone() } else { skill.name.clone() });
-        let inline_items: Vec<(String, Option<std::sync::Arc<Image>>, &'static str)> = inline
-            .iter()
-            .map(|(_, visual)| {
-                if let Some(path) = &visual.image {
-                    wanted.push(path.clone());
-                }
-
-                (visual.name.clone(), visual.image.as_deref().and_then(|path| store.image(path)), visual.icon)
-            })
-            .collect();
-        let _ = key;
+        let scoped = content.scope.as_deref() == Some("mentions");
 
         let pill = |label: String, name: &'static str, image: Option<std::sync::Arc<Image>>| {
             div()
@@ -560,8 +551,8 @@ impl ChatPanel {
                         .children(files.into_iter().map(|(image, fallback)| thumb(image, px(64.), px(64.), 8., fallback, p))),
                 )
             })
-            .when(!content.text.is_empty(), |bubble| bubble.child(self.inline_text(&content.text, &inline_items, p)))
-            .when(!loose_images.is_empty() || skill.is_some() || results.is_some(), |bubble| {
+            .when(!content.text.is_empty(), |bubble| bubble.child(self.inline_text(key, &content.text, &inline, p, cx)))
+            .when(!loose.is_empty() || skill.is_some() || results.is_some() || scoped, |bubble| {
                 bubble.child(
                     div()
                         .h_flex()
@@ -569,14 +560,18 @@ impl ChatPanel {
                         .gap(px(4.))
                         .children(results.map(|(label, name)| pill(label, name, None)))
                         .children(skill.map(|name| pill(name, "skill", None)))
-                        .children(loose_images.into_iter().map(|(image, visual)| pill(format!("@{}", visual.name), visual.icon, image))),
+                        .children(loose.into_iter().enumerate().map(|(index, item)| {
+                            let chip = pill(format!("@{}", item.visual.name), item.visual.icon, item.image);
+                            self.reference_link(format!("pill-{key}-{index}"), &item.key, chip, p, cx)
+                        }))
+                        .when(scoped, |row| row.child(pill(t("agentSelection.scope"), "lock", None))),
                 )
             })
             .into_any_element()
     }
 
     /// 用户消息的文字：文字里的 @ 名称换成引用的胶囊（16 缩略图加 `accent` 8% 底的名称），其余文字按字或词换行排列
-    fn inline_text(&self, text: &str, mentions: &[(String, Option<std::sync::Arc<Image>>, &'static str)], p: Palette) -> impl IntoElement {
+    fn inline_text(&self, key: &str, text: &str, mentions: &[MessageReference], p: Palette, cx: &Context<Self>) -> impl IntoElement {
         let mut pieces: Vec<AnyElement> = Vec::new();
         let mut rest = text;
 
@@ -593,55 +588,81 @@ impl ChatPanel {
         while !rest.is_empty() {
             let next = mentions
                 .iter()
-                .filter_map(|item| rest.find(&format!("@{}", item.0)).map(|at| (at, item)))
-                .min_by_key(|(at, item)| (*at, std::cmp::Reverse(item.0.len())));
-            let Some((at, (name, image, icon_name))) = next else {
+                .filter_map(|item| rest.find(&format!("@{}", item.visual.name)).map(|at| (at, item)))
+                .min_by_key(|(at, item)| (*at, std::cmp::Reverse(item.visual.name.len())));
+            let Some((at, item)) = next else {
                 push_text(&mut pieces, rest);
                 break;
             };
 
             push_text(&mut pieces, &rest[..at]);
-            pieces.push(
-                div()
-                    .flex_none()
-                    .max_w(px(240.))
-                    .h_flex()
-                    .items_center()
-                    .gap(px(2.))
-                    .mx(px(2.))
-                    .child(match image {
-                        Some(image) => img(ImageSource::Image(image.clone()))
-                            .size(px(16.))
-                            .rounded(px(4.))
-                            .object_fit(ObjectFit::Cover)
-                            .into_any_element(),
-                        None => div()
-                            .size(px(16.))
-                            .flex_none()
-                            .rounded(px(4.))
-                            .bg(p.surface)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(icon(icon_name, 12, p.secondary))
-                            .into_any_element(),
-                    })
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .rounded(px(4.))
-                            .px(px(2.))
-                            .bg(alpha(p.accent, 0.08))
-                            .text_color(p.accent)
-                            .child(name.clone()),
-                    )
-                    .into_any_element(),
-            );
+            let name = &item.visual.name;
+            let chip = div()
+                .flex_none()
+                .max_w(px(240.))
+                .h_flex()
+                .items_center()
+                .gap(px(2.))
+                .mx(px(2.))
+                .child(match &item.image {
+                    Some(image) => {
+                        img(ImageSource::Image(image.clone())).size(px(16.)).rounded(px(4.)).object_fit(ObjectFit::Cover).into_any_element()
+                    }
+                    None => div()
+                        .size(px(16.))
+                        .flex_none()
+                        .rounded(px(4.))
+                        .bg(p.surface)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon(item.visual.icon, 12, p.secondary))
+                        .into_any_element(),
+                })
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .rounded(px(4.))
+                        .px(px(2.))
+                        .bg(alpha(p.accent, 0.08))
+                        .text_color(p.accent)
+                        .child(name.clone()),
+                );
+            pieces.push(self.reference_link(format!("inline-{key}-{}", pieces.len()), &item.key, chip, p, cx));
             rest = &rest[at + 1 + name.len()..];
         }
 
         div().min_w_0().flex().flex_wrap().items_center().children(pieces)
+    }
+
+    fn reference_link(&self, id: String, key: &str, chip: Div, p: Palette, cx: &Context<Self>) -> AnyElement {
+        let Some((kind @ ("asset" | "shot"), target)) = key.split_once(':') else { return chip.into_any_element() };
+        let project = self.store.read(cx).project.clone();
+        let kind = kind.to_owned();
+        let target = target.to_owned();
+        chip.id(SharedString::from(id))
+            .cursor_pointer()
+            .hover(|el| el.bg(alpha(p.accent, 0.16)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                let store = this.store.read(cx);
+                if store.project != project || !store.agent_available() {
+                    return;
+                }
+                let Some(board) = &store.board else { return };
+                let exists = if kind == "asset" {
+                    board.assets.iter().any(|asset| asset.key == target)
+                } else {
+                    board.shots.iter().any(|shot| shot.key == target)
+                };
+                if exists {
+                    this.locate(&kind, &target, None, cx);
+                } else {
+                    this.store.update(cx, |store, cx| store.chat_toast(t("agent.chat.missing"), false, cx));
+                }
+            }))
+            .into_any_element()
     }
 
     /// 消息下方的操作按钮：24 的圆形，悬停这条消息时淡入；用户消息的在右侧，Agent 文字的在左侧

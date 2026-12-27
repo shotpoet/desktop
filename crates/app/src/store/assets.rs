@@ -879,6 +879,7 @@ impl AppStore {
 
                     if let Some(board) = this.board.as_mut() {
                         board.assets.retain(|item| item.key != asset);
+                        this.selection.prune(board);
 
                         for shot in &mut board.shots {
                             shot.assets.retain(|item| item != &asset);

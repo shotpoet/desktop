@@ -1,0 +1,13 @@
+{
+  "scope": "Solo los elementos mencionados",
+  "send": {
+    "one": "Enviar {count} segmento seleccionado al lienzo",
+    "other": "Enviar {count} segmentos seleccionados al lienzo"
+  },
+  "pick": "Seleccionar para mencionar. Pulsa Mayús al hacer clic para seleccionar un intervalo.",
+  "removed": "Se han eliminado algunos elementos. Revisa la selección.",
+  "missing": "Un elemento ya no está disponible. Elimínalo o vuelve a seleccionarlo.",
+  "required": "Menciona un recurso o segmento, o desactiva el límite de alcance.",
+  "changed": "Un segmento o referencia ha cambiado. Revísalo antes de volver a enviarlo.",
+  "confirm": "Confirmar"
+}

@@ -109,6 +109,7 @@ pub struct Draft {
     pub tokens: Vec<(std::ops::Range<usize>, String, String)>,
     pub files: Vec<Attached>,
     pub skill: Option<String>,
+    pub selection: super::Selection,
 }
 
 /// 排队的消息：Agent 工作时选择排队的消息，会话空闲后依次发出
@@ -756,13 +757,17 @@ impl AppStore {
         requeue: Option<Queued>,
         cx: &mut Context<Self>,
     ) {
-        if !self.agent_available() {
+        let issue = self.mention_issue(&input);
+        if !self.agent_available() || issue.is_some() {
             if let Some(draft) = draft {
                 cx.emit(StoreEvent::SendFailed(Box::new(draft)));
             }
             if let (Some(item), Some(key)) = (requeue, target) {
                 self.chat.dispatching.remove(&key);
                 self.chat.queue_requeue(&key, item);
+            }
+            if let Some(issue) = issue {
+                self.chat_toast(issue, false, cx);
             }
             return;
         }
@@ -785,6 +790,9 @@ impl AppStore {
             let mut content = serde_json::json!({ "text": input.text, "local": true });
             if !input.mentions.is_empty() {
                 content["mentions"] = serde_json::to_value(&input.mentions).unwrap_or_default();
+            }
+            if !input.scope.is_empty() {
+                content["scope"] = serde_json::json!(input.scope);
             }
             if !placeholders.is_empty() {
                 content["files"] = serde_json::json!(placeholders);
@@ -991,10 +999,15 @@ impl AppStore {
             files: content.files.clone(),
             skill: content.skill.as_ref().map(|skill| skill.key.clone()).unwrap_or_default(),
             mode: content.mode.clone().unwrap_or_default(),
+            scope: content.scope.clone().unwrap_or_default(),
             results: content.results.clone().unwrap_or_default(),
             replace: seq,
             ..MessageInput::default()
         };
+        if let Some(issue) = self.mention_issue(&input) {
+            self.chat_toast(issue, false, cx);
+            return;
+        }
         let client = self.client.clone();
 
         let target = session.clone();

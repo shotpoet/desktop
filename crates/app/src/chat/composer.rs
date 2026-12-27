@@ -22,7 +22,7 @@ use crate::{
         chat::{AttachError, Attached, Draft, FileKind, check_attachment},
     },
     theme::{Palette, ThemeExt, Typography},
-    ui::icon,
+    ui::{icon, switch},
 };
 
 /// 要求修改的结果卡：输入框上方显示它的胶囊，发送时随消息带上卡的标识
@@ -171,7 +171,13 @@ impl Composer {
         let tokens =
             editor.tokens().iter().map(|span| (span.range(), span.token().id().to_string(), span.token().label().to_string())).collect();
 
-        Draft { text: editor.value().to_string(), tokens, files: self.attachments.clone(), skill: self.skill.clone() }
+        Draft {
+            text: editor.value().to_string(),
+            tokens,
+            files: self.attachments.clone(),
+            skill: self.skill.clone(),
+            selection: self.store.read(cx).selection.clone(),
+        }
     }
 
     fn apply(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
@@ -189,26 +195,45 @@ impl Composer {
         self.editor.update(cx, |editor, cx| editor.set_value(content, window, cx));
         self.attachments = draft.files;
         self.skill = draft.skill;
+        self.store.update(cx, |store, cx| {
+            store.selection = draft.selection;
+            if let Some(board) = &store.board {
+                store.selection.prune(board);
+            }
+            cx.notify();
+        });
         cx.notify();
     }
 
-    /// 草稿转成消息：文字里的引用保留 @ 名称，引用的对象按出现顺序去重写入 `mentions`
-    fn message(&self, cx: &App) -> MessageInput {
-        let draft = self.snapshot(cx);
+    /// 文字里的引用排在工作台的勾选之前，同一对象只传一次
+    fn message(&self, draft: &Draft, cx: &mut Context<Self>) -> Option<MessageInput> {
         let mut seen = HashSet::new();
-        let mentions = draft.tokens.iter().filter(|(_, id, _)| seen.insert(id.clone())).map(|(_, id, _)| to_mention(id)).collect();
-
-        MessageInput {
+        let mentions = draft
+            .tokens
+            .iter()
+            .map(|(_, id, _)| id)
+            .chain(&draft.selection.picked)
+            .filter(|id| seen.insert(*id))
+            .map(|id| to_mention(id))
+            .collect();
+        let input = MessageInput {
             text: draft.text.trim().to_owned(),
             mentions,
+            scope: if draft.selection.scoped { "mentions".into() } else { String::new() },
             skill: draft.skill.clone().unwrap_or_default(),
             results: self.results.as_ref().map(|results| results.key.clone()).unwrap_or_default(),
             ..MessageInput::default()
+        };
+        let issue = if draft.selection.changed { Some(t("agentSelection.removed")) } else { self.store.read(cx).mention_issue(&input) };
+        if let Some(issue) = issue {
+            self.store.update(cx, |store, cx| store.chat_toast(issue, false, cx));
+            return None;
         }
+        Some(input)
     }
 
     fn ready(&self, cx: &App) -> bool {
-        !self.message(cx).text.is_empty() || !self.attachments.is_empty() || self.skill.is_some()
+        !self.editor.read(cx).value().trim().is_empty() || !self.attachments.is_empty() || self.skill.is_some()
     }
 
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -216,12 +241,15 @@ impl Composer {
             return;
         }
 
-        let input = self.message(cx);
         let draft = self.snapshot(cx);
+        let Some(input) = self.message(&draft, cx) else { return };
         let had_results = self.results.is_some();
 
         self.clear(window, cx);
-        self.store.update(cx, |store, cx| store.deliver(input, Some(draft), cx));
+        self.store.update(cx, |store, cx| {
+            store.selection = Default::default();
+            store.deliver(input, Some(draft), cx);
+        });
 
         if had_results {
             cx.emit(ComposerEvent::ResultsSent);
@@ -237,20 +265,28 @@ impl Composer {
     }
 
     /// 发送失败：输入框已有新内容时保留新内容，否则放回发出的内容
-    fn restore_failed(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
+    fn restore_failed(&mut self, mut draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
         if !self.ready(cx) {
+            draft.selection.merge(self.store.read(cx).selection.clone());
             self.apply(draft, window, cx);
         } else {
             let known: Vec<u64> = self.attachments.iter().map(|item| item.id).collect();
             self.attachments.extend(draft.files.into_iter().filter(|file| !known.contains(&file.id)));
             self.skill = self.skill.take().or(draft.skill);
+            self.store.update(cx, |store, cx| {
+                store.selection.merge(draft.selection);
+                if let Some(board) = &store.board {
+                    store.selection.prune(board);
+                }
+                cx.notify();
+            });
             cx.notify();
         }
     }
 
     /// 回退到一条用户消息之前，它的内容放回输入框（输入框里已有内容时接在后面）
     fn restore_content(&mut self, content: TextContent, window: &mut Window, cx: &mut Context<Self>) {
-        let current = self.snapshot(cx);
+        let mut current = self.snapshot(cx);
         let mut text = current.text.clone();
         let mut tokens = current.tokens.clone();
 
@@ -259,7 +295,7 @@ impl Composer {
         }
 
         let visuals = self.store.read(cx);
-        let mut body = content.text.clone();
+        let body = content.text;
         let mut found: Vec<(std::ops::Range<usize>, String, String)> = Vec::new();
 
         // 文字里的 @ 名称换回引用，找不到的引用与附件接在末尾
@@ -290,8 +326,22 @@ impl Composer {
             tokens.push((range.start + offset..range.end + offset, key, name));
         }
 
-        for file in &content.files {
-            let key = format!("file:{file}");
+        current.selection.scoped |= content.scope.as_deref() == Some("mentions");
+        let mut remaining = Vec::new();
+        for mention in &content.mentions {
+            let key = mention_key(mention);
+            if tokens.iter().skip(current.tokens.len()).any(|(_, id, _)| *id == key) {
+                continue;
+            }
+            if mention.asset.is_some() || mention.shot.is_some() {
+                if !current.selection.contains(&key) {
+                    current.selection.picked.push(key);
+                }
+            } else {
+                remaining.push(key);
+            }
+        }
+        for key in remaining.into_iter().chain(content.files.iter().map(|file| format!("file:{file}"))) {
             let name = visuals::visual(visuals, &key).name;
             let token = format!("@{name}");
 
@@ -301,8 +351,7 @@ impl Composer {
             tokens.push((start..text.len(), key, name));
         }
 
-        body.clear();
-        self.apply(Draft { text, tokens, files: current.files, skill: current.skill }, window, cx);
+        self.apply(Draft { text, tokens, ..current }, window, cx);
         self.focus(window, cx);
     }
 
@@ -347,7 +396,7 @@ impl Composer {
         // 输入框为空时输入「/」打开技能菜单
         if key == "/"
             && plain
-            && self.message(cx).text.is_empty()
+            && self.editor.read(cx).value().trim().is_empty()
             && self.store.read(cx).chat.skills.as_ref().is_some_and(|skills| !skills.is_empty())
         {
             self.skills_open = true;
@@ -364,11 +413,14 @@ impl Composer {
         }
 
         let Some(session) = self.store.read(cx).session.as_ref().map(|session| session.key.clone()) else { return };
-        let input = self.message(cx);
         let draft = self.snapshot(cx);
+        let Some(input) = self.message(&draft, cx) else { return };
 
         self.clear(window, cx);
-        self.store.update(cx, |store, cx| store.enqueue(&session, input, draft, cx));
+        self.store.update(cx, |store, cx| {
+            store.selection = Default::default();
+            store.enqueue(&session, input, draft, cx);
+        });
     }
 
     // ---------- @ 引用 ----------
@@ -1040,7 +1092,6 @@ async fn tokio_read(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.theme();
-        let _ = window;
         let ready = self.ready(cx);
         let store = self.store.clone();
         let skill_name = self.skill.as_ref().map(|key| {
@@ -1086,6 +1137,32 @@ impl Render for Composer {
             );
         }
 
+        let selection = store.read(cx).selection.clone();
+        let scopable = !selection.picked.is_empty()
+            || self.editor.read(cx).tokens().iter().any(|span| {
+                let id = span.token().id();
+                id.starts_with("asset:") || id.starts_with("shot:")
+            });
+        for key in selection.picked {
+            let visual = visuals::visual(store.read(cx), &key);
+            let image = visual.image.as_deref().and_then(|path| store.read(cx).image(path));
+            pills.push(
+                self.pill(
+                    SharedString::from(format!("pill-{key}")),
+                    visual.name,
+                    Some((image, visual.icon)),
+                    move |this, cx| {
+                        this.store.update(cx, |store, cx| {
+                            store.selection.remove(&key);
+                            cx.notify();
+                        });
+                    },
+                    p,
+                    cx,
+                )
+                .into_any_element(),
+            );
+        }
         for file in self.attachments.clone() {
             let id = file.id;
             let fallback = if file.kind == FileKind::Audio {
@@ -1226,7 +1303,64 @@ impl Render for Composer {
                     .pr(px(8.))
                     .pb(px(8.))
                     .pl(px(16.))
-                    .when(!pills.is_empty(), |s| s.child(div().h_flex().flex_wrap().gap(px(4.)).mb(px(8.)).pr(px(8.)).children(pills)))
+                    .when(!pills.is_empty(), |s| {
+                        s.child(
+                            div()
+                                .id("composer-references")
+                                .max_h(px(108.))
+                                .overflow_y_scroll()
+                                .mb(px(8.))
+                                .pr(px(8.))
+                                .child(div().h_flex().flex_wrap().gap(px(4.)).children(pills)),
+                        )
+                    })
+                    .when(selection.changed, |s| {
+                        s.child(
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .mb(px(8.))
+                                .pr(px(8.))
+                                .gap(px(8.))
+                                .t_caption()
+                                .text_color(p.secondary)
+                                .child(div().flex_1().min_w_0().child(t("agentSelection.removed")))
+                                .child(
+                                    div()
+                                        .id("confirm-references")
+                                        .flex_none()
+                                        .text_color(p.accent)
+                                        .cursor_pointer()
+                                        .child(t("agentSelection.confirm"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.store.update(cx, |store, cx| {
+                                                store.selection.changed = false;
+                                                cx.notify();
+                                            })
+                                        })),
+                                ),
+                        )
+                    })
+                    .when(scopable || selection.scoped, |s| {
+                        let store = store.clone();
+                        s.child(
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .mb(px(8.))
+                                .pr(px(8.))
+                                .t_caption()
+                                .text_color(p.secondary)
+                                .child(switch::switch("limit-agent-scope", selection.scoped, window, cx, move |checked, _, cx| {
+                                    store.update(cx, |store, cx| {
+                                        store.selection.scoped = checked;
+                                        cx.notify();
+                                    });
+                                }))
+                                .child(div().min_w_0().child(t(if scopable { "agentSelection.scope" } else { "agentSelection.required" }))),
+                        )
+                    })
                     .child(
                         div()
                             .relative()
@@ -1443,6 +1577,7 @@ impl Composer {
                                     }
                                     draft.files = current.files.into_iter().chain(draft.files).collect();
                                     draft.skill = current.skill.or(draft.skill);
+                                    draft.selection.merge(current.selection);
                                     this.apply(draft, window, cx);
                                     this.focus(window, cx);
                                 },
