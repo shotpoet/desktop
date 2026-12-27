@@ -4,7 +4,9 @@ use super::super::{HEAD, Rect, edit, media, preview};
 use super::*;
 
 mod files;
+mod steps;
 pub(super) use files::ChatFiles;
+pub(super) use steps::{Log, rows};
 
 #[derive(Clone)]
 pub(super) enum Target {
@@ -91,7 +93,7 @@ impl Canvas {
     }
 
     pub(super) fn locate_targets(&mut self, targets: Vec<Target>, cx: &mut Context<Self>) {
-        if !self.owner() || !self.chat_open {
+        if !self.agent_enabled(cx) || !self.chat_open || self.closing {
             return;
         }
         self.assistant.locate = None;
@@ -102,6 +104,10 @@ impl Canvas {
     }
 
     pub(super) fn finish_locate(&mut self, cx: &mut Context<Self>) {
+        if !self.agent_enabled(cx) || !self.chat_open || self.closing || self.assistant.menu {
+            self.assistant.locate = None;
+            return;
+        }
         if self.loading || self.busy || self.refresh_pending || self.drag.is_some() {
             return;
         }
@@ -150,7 +156,7 @@ impl Canvas {
             .into_any_element()
     }
 
-    pub(super) fn chat_message(&self, m: &Message, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn chat_message(&self, m: &Message, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let text = m.text().unwrap_or_default();
         if m.role == "user" {
             return self.chat_user(m, p, cx);
@@ -171,6 +177,7 @@ impl Canvas {
                     .bg(p.background)
                     .t_body()
                     .child(t(&format!("canvasAgent.end.{end}")))
+                    .children(self.assistant.unfinished(m.seq, end, p))
                     .when(proceed, |d| {
                         d.child(
                             button::outline("assistant-proceed", t("canvasAgent.end.continue"))
@@ -191,6 +198,9 @@ impl Canvas {
                 ))
                 .into_any_element();
         }
+        if pending(m) {
+            return self.card_summary(m, p, cx);
+        }
         if matches!(m.kind.as_str(), "question" | "confirmation") {
             return self.assistant_card(m, p, cx);
         }
@@ -203,21 +213,16 @@ impl Canvas {
                 .my(px(8.))
                 .t_caption()
                 .child(div().text_color(p.secondary).child(format!("{}  {completed}/{}", t("agent.timeline.todos"), items.len())))
-                .children(items.iter().filter_map(|item| {
+                .children(items.iter().enumerate().filter_map(|(index, item)| {
                     let title = item["title"].as_str()?;
-                    let (glyph, color) = match item["status"].as_str() {
-                        Some("completed") => ("checkbox-checked", p.success),
-                        Some("in_progress") => ("progress-ring", p.accent),
-                        _ => ("checkbox", p.secondary),
+                    let mark = match item["status"].as_str() {
+                        Some("completed") => icon("checkbox-checked", 14, p.success).into_any_element(),
+                        Some("in_progress") if self.assistant.log.active_todo == Some(m.seq) => {
+                            steps::spinner(("canvas-todo", index), p.accent).into_any_element()
+                        }
+                        _ => icon("checkbox", 14, p.secondary).into_any_element(),
                     };
-                    Some(
-                        div()
-                            .h_flex()
-                            .gap(px(6.))
-                            .items_center()
-                            .child(icon(glyph, 14, color))
-                            .child(div().min_w_0().child(title.to_owned())),
-                    )
+                    Some(div().h_flex().gap(px(6.)).items_center().child(mark).child(div().min_w_0().child(title.to_owned())))
                 }))
                 .into_any_element();
         }

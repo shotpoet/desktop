@@ -6,6 +6,7 @@ use super::*;
 struct Choice {
     options: Vec<String>,
     other: Option<Entity<InputState>>,
+    other_selected: bool,
     preset: bool,
 }
 
@@ -15,12 +16,38 @@ impl Choice {
         let preferred = items.iter().find(|option| option["preferred"].is_object());
         let initial = preferred.or_else(|| items.iter().find(|option| option["default"] == true));
         let options = initial.and_then(|item| item["label"].as_str()).map(str::to_owned).into_iter().collect();
-        Self { options, other: None, preset: true }
+        Self { options, preset: true, ..Default::default() }
+    }
+
+    fn other_input(&self) -> Option<&Entity<InputState>> {
+        self.other.as_ref().filter(|_| self.other_selected)
+    }
+
+    fn pick_other(&mut self, multiple: bool, key: &str, window: &mut Window, cx: &mut Context<Canvas>) {
+        self.other_selected = !multiple || !self.other_selected;
+        if self.other_selected {
+            let editor = self.other.get_or_insert_with(|| {
+                let editor = cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .placeholder(t("agent.cards.otherPlaceholder"))
+                        .validate(|text, _| text.encode_utf16().count() <= 200)
+                });
+                let card = key.to_owned();
+                cx.subscribe_in(&editor, window, move |this, input, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { shift: false, secondary: false } => this.other_answer(&card, input, window, cx),
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
+                })
+                .detach();
+                editor
+            });
+            editor.update(cx, |e, cx| e.focus(window, cx));
+        }
     }
 
     fn values(&self, cx: &App) -> Vec<String> {
         let mut values = self.options.clone();
-        if let Some(input) = &self.other {
+        if let Some(input) = self.other_input() {
             let text = input.read(cx).value().trim().to_owned();
             if !text.is_empty() {
                 values.push(text);
@@ -47,6 +74,36 @@ impl Questions {
 }
 
 impl Canvas {
+    fn other_answer(&mut self, card: &str, editor: &Entity<InputState>, window: &Window, cx: &mut Context<Self>) {
+        if !self.queue_visible(cx)
+            || !self.agent_enabled(cx)
+            || self.assistant.saving
+            || editor.read(cx).is_composing()
+            || !editor.read(cx).focus_handle(cx).is_focused(window)
+        {
+            return;
+        }
+        let Some(message) = self.assistant.messages.iter().find(|m| m.kind == "question" && pending(m) && m.content["key"] == card) else {
+            return;
+        };
+        let questions = array(&message.content["questions"]);
+        let Some(state) = self.assistant.composer.answers.get_mut(card) else { return };
+        let Some(choice) = questions.get(state.index).and_then(|q| q["key"].as_str()).and_then(|id| state.choices.get(id)) else { return };
+        if choice.other_input() != Some(editor) || choice.values(cx).is_empty() {
+            return;
+        }
+        if state.index + 1 < questions.len() {
+            state.index += 1;
+            cx.notify();
+        } else {
+            let mut values = MessageInput::default();
+            self.collect_answers(&mut values, Some(card), cx);
+            if values.answers.len() == questions.len() {
+                self.assistant_action(ChatAction::Answer(card.to_owned(), values.answers, values.defaulted), window, cx);
+            }
+        }
+    }
+
     // 提交卡片时包含预选项，直接发送消息时只带已经答过的题
     pub(super) fn collect_answers(&self, input: &mut MessageInput, card: Option<&str>, cx: &App) {
         for message in self.assistant.messages.iter().filter(|m| m.kind == "question" && m.content["status"] == "open") {
@@ -130,7 +187,7 @@ impl Canvas {
             let id = id.clone();
             let other = item.is_none();
             let label = item.and_then(|v| v["label"].as_str()).map(str::to_owned).unwrap_or_else(|| t("agent.cards.other"));
-            let selected = if other { answer.other.is_some() } else { answer.options.contains(&label) };
+            let selected = if other { answer.other_selected } else { answer.options.contains(&label) };
             let initial = answer.clone();
             let mark = if multiple { if selected { "checkbox-checked" } else { "checkbox" } } else { "check" };
             body = body.child(
@@ -147,6 +204,9 @@ impl Canvas {
                     .when(selected || multiple, |d| d.child(icon(mark, 16, if selected { p.accent } else { p.secondary })))
                     .when(!busy, |d| {
                         d.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
+                            if !this.agent_enabled(cx) || this.assistant.saving || !this.chat_open {
+                                return;
+                            }
                             let choice = this
                                 .assistant
                                 .composer
@@ -161,17 +221,11 @@ impl Canvas {
                                 choice.options.clear();
                             }
                             if other {
-                                if multiple && choice.other.is_some() {
-                                    choice.other = None;
-                                } else {
-                                    let editor = cx.new(|cx| InputState::new(window, cx).placeholder(t("agent.cards.otherPlaceholder")));
-                                    cx.subscribe(&editor, |_, _, _: &InputEvent, cx| cx.notify()).detach();
-                                    editor.update(cx, |e, cx| e.focus(window, cx));
-                                    choice.other = Some(editor);
-                                }
+                                choice.pick_other(multiple, &key, window, cx);
                             } else {
                                 if !multiple {
                                     choice.other = None;
+                                    choice.other_selected = false;
                                 }
                                 if choice.options.contains(&label) {
                                     choice.options.retain(|v| v != &label);
@@ -184,7 +238,7 @@ impl Canvas {
                     }),
             );
         }
-        if let Some(input) = &answer.other {
+        if let Some(input) = answer.other_input() {
             body = body.child(Input::new(input).disabled(busy));
         }
         let last = index + 1 == questions.len();

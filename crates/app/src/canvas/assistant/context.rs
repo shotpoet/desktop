@@ -157,14 +157,17 @@ impl Check {
         Ok(Checked { content, total, removed, same_board, same_session })
     }
 
-    pub(super) fn accept(&self, canvas: &Canvas, checked: &Checked, cx: &App) -> Option<&'static str> {
+    pub(super) fn accept(&self, canvas: &mut Canvas, checked: &Checked, cx: &mut Context<Canvas>) -> Option<&'static str> {
+        let client = canvas.client(cx);
+        if checked.same_board && !editable(&client, &checked.content) {
+            canvas.downgrade(cx);
+            return Some("errors.http.forbidden");
+        }
         if !checked.same_session {
             return Some("canvasAgent.activity.changed");
         }
-        let client = canvas.client(cx);
         let relevant = |id: &str| self.references.inputs.as_ref().is_none_or(|r| r.includes(id));
         if client.is_canvas_guest()
-            || !editable(&client, &checked.content)
             || !checked.same_board
             || checked.content.at < canvas.at
             || canvas.busy

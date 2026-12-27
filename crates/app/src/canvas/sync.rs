@@ -82,7 +82,8 @@ impl Guard {
 }
 
 #[derive(Clone)]
-enum Completion {
+pub(super) enum Completion {
+    AgentRun(Value),
     Script(std::sync::Arc<()>),
     Version(EntityId, Value),
     Attach(imports::Attachment),
@@ -369,6 +370,7 @@ impl Canvas {
         }
         self.nodes = std::mem::take(&mut snapshot.content.nodes);
         self.reindex_nodes();
+        self.settle_run_nodes(true);
         let positions = |nodes: &[Value]| {
             nodes
                 .iter()
@@ -440,6 +442,7 @@ impl Canvas {
         for node in std::mem::take(&mut delta.content.nodes) {
             self.merge_node(node);
         }
+        self.settle_run_nodes(false);
         self.finish_read(delta.content, cx);
         true
     }
@@ -736,14 +739,14 @@ impl Canvas {
         path: String,
         body: Value,
         review: inspector::Launch,
-        submission: Option<(EntityId, Value)>,
+        completion: Option<Completion>,
         cx: &mut Context<Self>,
     ) {
         if !self.owner() || self.denied || self.board.is_empty() {
             return;
         }
         let mut command = Command::new(Method::POST, path, body).guarded(Guard::Launch(review));
-        command.on_success = submission.map(|(id, value)| Box::new(Completion::Version(id, value)));
+        command.on_success = completion.map(Box::new);
         self.writes.push_back((command, Direction::Normal));
         self.run_next(cx);
     }
@@ -1065,6 +1068,12 @@ impl Canvas {
             }
         }
         let path = &command.path;
+        if let Some(Completion::AgentRun(expected)) = command.on_success.as_deref() {
+            self.accept_agent_run(expected, &reply["card"], cx);
+            self.run_written(&reply["run"], cx);
+        } else if path == &self.endpoint("runs") || (path.starts_with("/api/canvas/runs/") && path.ends_with("/stop")) {
+            self.run_written(reply, cx);
+        }
         if let Some(Guard::Frame(guard)) = command.guard.as_deref() {
             self.frame_saved(guard, reply, direction == Direction::Normal);
         }
@@ -1233,13 +1242,17 @@ impl Canvas {
             }
         }
         if self.owner()
-            && (path.ends_with("/launch") || path.starts_with("/api/generations") || path.ends_with("/runs"))
+            && (path.ends_with("/launch")
+                || path.starts_with("/api/generations")
+                || path.ends_with("/runs")
+                || matches!(command.on_success.as_deref(), Some(Completion::AgentRun(_))))
             && let Some(local) = &self.store.read(cx).local
         {
             if let Some(generation) = reply["generation"]["key"].as_str() {
                 local.saver.canvas_result(&self.name, generation);
             }
-            for member in array(&reply["members"]) {
+            let run = if reply["run"].is_object() { &reply["run"] } else { reply };
+            for member in array(&run["members"]) {
                 if let Some(generation) = member["generation"].as_str() {
                     local.saver.canvas_result(&self.name, generation);
                 }

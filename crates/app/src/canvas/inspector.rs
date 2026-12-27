@@ -572,7 +572,7 @@ impl Canvas {
                 }
                 (format!("/api/canvas/nodes/{}/launch", edit.key), body)
             };
-            let submission = (edit.editor.entity_id(), edit.value.clone());
+            let submission = super::sync::Completion::Version(edit.editor.entity_id(), edit.value.clone());
             let review = Launch::capture(self, [edit.key.as_str()]);
             self.flush_inspector(cx);
             self.send_launch(path, body, review, Some(submission), cx);

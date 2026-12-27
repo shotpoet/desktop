@@ -349,7 +349,7 @@ impl Canvas {
             body = body.child(label(status, p));
         }
         if locked {
-            body = body.child(label(t("canvas.run.locked"), p));
+            body = body.child(label(t(if self.syncing_result(&edit.key) { "canvasGeneration.syncing" } else { "canvas.run.locked" }), p));
         }
         if self.owner() && generation && !locked {
             if let Some(error) = cancel::generation_error(&node) {

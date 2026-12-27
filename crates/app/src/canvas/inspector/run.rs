@@ -1,6 +1,8 @@
 //! 连续生成按选中的草稿报价，服务端按依赖关系调度
 
-use super::super::{edit::title, layout::key};
+mod follow;
+
+use super::super::{edit::title, layout::key, sync::Completion};
 use super::*;
 use crate::i18n::translate_server;
 use crate::ui::{dialog, number::integer};
@@ -8,7 +10,10 @@ use crate::ui::{dialog, number::integer};
 #[derive(Default)]
 pub(super) struct RunState {
     latest: Value,
-    loading: bool,
+    loading: Option<Task<()>>,
+    waiting: HashSet<String>,
+    settled: HashSet<String>,
+    failures: u8,
     again: bool,
     timer: Option<Task<()>>,
     closed: String,
@@ -22,62 +27,6 @@ struct Plan {
 }
 
 impl Canvas {
-    pub(in crate::canvas) fn in_run(&self, id: &str) -> bool {
-        let run = &self.inspector.run.latest;
-        run["status"] == "running"
-            && array(&run["members"]).iter().any(|m| m["node"] == id && matches!(string(&m["status"]), "waiting" | "launching"))
-    }
-
-    pub(in crate::canvas) fn refresh_run(&mut self, cx: &mut Context<Self>) {
-        if !self.owner() || self.board.is_empty() {
-            return;
-        }
-        let path = self.endpoint("run");
-        let run = &mut self.inspector.run;
-        if run.loading {
-            run.again = true;
-            return;
-        }
-        run.loading = true;
-        run.again = false;
-        run.timer = None;
-        let client = self.store.read(cx).client.clone();
-        cx.spawn(async move |this, cx| {
-            let reply = shotpoet_core::spawn(async move { client.get::<Value>(&path).await }).await;
-            let _ = this.update(cx, |this, cx| {
-                if !this.owner() {
-                    this.inspector.run = RunState::default();
-                    return;
-                }
-                let run = &mut this.inspector.run;
-                run.loading = false;
-                let mut changed = false;
-                if let Ok(Ok(reply)) = reply
-                    && run.latest != reply["run"]
-                {
-                    changed = run.latest["status"] == "running";
-                    run.latest = reply["run"].clone();
-                    if array(&run.latest["members"]).iter().any(|m| m["reason"] == "price_changed") {
-                        this.store.update(cx, |s, cx| s.load_models(cx));
-                    }
-                    cx.notify();
-                }
-                if run.again {
-                    this.refresh_run(cx);
-                } else if run.latest["status"] == "running" {
-                    run.timer = Some(cx.spawn(async |this, cx| {
-                        cx.background_executor().timer(Duration::from_secs(2)).await;
-                        let _ = this.update(cx, |this, cx| this.refresh_run(cx));
-                    }));
-                }
-                if changed {
-                    this.refresh(cx);
-                }
-            });
-        })
-        .detach();
-    }
-
     pub(in crate::canvas) fn run_control(&self, cx: &Context<Self>) -> AnyElement {
         let run = &self.inspector.run.latest;
         if !self.owner() {
@@ -137,7 +86,7 @@ impl Canvas {
         if !self.owner() || key(run) == self.inspector.run.closed {
             return None;
         }
-        let member = array(&run["members"]).iter().find(|m| m["node"] == id && m["status"] != "launched")?;
+        let member = array(&run["members"]).iter().find(|m| m["node"] == id && m["status"] != "launched" && m["reason"] != "stopped")?;
         let state = match string(&member["reason"]) {
             "limited" => "canvas.run.state.limited",
             "price_changed" => "canvas.run.reconfirm",
@@ -392,9 +341,10 @@ impl Canvas {
         if !members.is_empty() {
             let path = card.as_ref().map_or_else(|| self.endpoint("runs"), |c| format!("/api/agent/runs/{}/start", key(c)));
             let review = Launch::capture(self, ready.map(|row| row.id.as_str()));
+            let completion = card.clone().map(Completion::AgentRun);
             self.dismiss_run(cx);
             self.flush_inspector(cx);
-            self.send_launch(path, json!({"members":members}), review, None, cx);
+            self.send_launch(path, json!({"members":members}), review, completion, cx);
         }
     }
 

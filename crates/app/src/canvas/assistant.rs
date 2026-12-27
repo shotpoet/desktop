@@ -43,6 +43,7 @@ pub(super) struct Assistant {
     activity: activity::Activity,
     current: String,
     messages: Vec<Message>,
+    log: timeline::Log,
     files: timeline::ChatFiles,
     composer: composer::Composer,
     drafts: BTreeMap<String, composer::Composer>,
@@ -71,6 +72,7 @@ pub(super) struct Assistant {
 
 impl Assistant {
     pub(super) fn pause_current_queue(&mut self) {
+        self.locate = None;
         self.queue_ready = false;
         self.queue_epoch += 1;
         self.composer.pause_queue();
@@ -94,6 +96,7 @@ impl Assistant {
         self.older = false;
         self.epoch += 1;
         self.locate = None;
+        self.log = Default::default();
         self.messages.clear();
         self.before = 0;
         self.after = 0;
@@ -131,6 +134,7 @@ impl Canvas {
         self.title.open_agent = None;
         self.chat_open = false;
         let chat = &mut self.assistant;
+        chat.locate = None;
         chat.files = Default::default();
         if chat.watch.take().is_some() {
             chat.pause_queues();
@@ -201,7 +205,13 @@ impl Canvas {
                 if this
                     .update_in(cx, |this, window, cx| {
                         let chat = &this.assistant;
-                        if !this.agent_enabled(cx) || this.closing || chat.saving || chat.loading || chat.activity.limited() {
+                        if !this.agent_enabled(cx) || this.closing {
+                            return;
+                        }
+                        if this.chat_open && !chat.menu && chat.busy() {
+                            cx.notify();
+                        }
+                        if chat.saving || chat.loading || chat.activity.limited() {
                             return;
                         }
                         if chat.queue_ready
@@ -263,6 +273,7 @@ impl Canvas {
         match error {
             Some(Error::Unauthorized) => self.store.update(cx, |_, cx| cx.emit(SessionExpired)),
             Some(Error::Status { status: 403 | 404, .. }) => {
+                self.store.update(cx, |store, cx| store.recheck_agent_access(cx));
                 if session_request {
                     self.assistant.failed = true;
                     self.fetch_conversations(false, cx);
@@ -307,9 +318,6 @@ impl Canvas {
                     chat.failed = !read_current;
                     chat.activity.list_failed = true;
                     chat.activity.failed(error.as_ref());
-                    if matches!(error, Some(Error::Status { status: 403 | 404, .. })) {
-                        this.store.update(cx, |store, cx| store.recheck_agent_access(cx));
-                    }
                     this.assistant_error(error.as_ref(), false, cx);
                     if read_current {
                         this.poll_assistant(false, cx);
@@ -430,12 +438,6 @@ impl Canvas {
                     return;
                 }
                 let changed = !older && chat.activity.observe_page(&chat.current, &page.messages);
-                let prepend = older.then(|| {
-                    page.messages
-                        .iter()
-                        .filter(|m| m.seq < before && in_log(m) && !chat.messages.iter().any(|old| old.seq == m.seq && in_log(old)))
-                        .count()
-                });
                 if older || after == 0 {
                     chat.before = page_start(&page.messages, page.has_more, MESSAGE_PAGE);
                 }
@@ -444,11 +446,25 @@ impl Canvas {
                     chat.queue_ready = true;
                     chat.after = page.messages.iter().map(|m| m.seq).max().unwrap_or(after).max(after);
                 }
-                merge_messages(&mut chat.messages, page.messages);
+                let mut updates = page.messages;
+                // 开始连续生成前发起的读取可能在确认回执之后返回
+                updates.retain(|m| {
+                    if m.kind != "confirmation"
+                        || m.content["target"] != "run"
+                        || !matches!(m.content["status"].as_str(), Some("open" | "running"))
+                    {
+                        return true;
+                    }
+                    !chat.messages.iter().any(|old| {
+                        old.seq == m.seq
+                            && key(&old.content) == key(&m.content)
+                            && (old.content["status"] == "done" || (pending(m) && !pending(old)))
+                    })
+                });
+                merge_messages(&mut chat.messages, updates);
                 chat.composer.keep_closed_replies(&chat.messages, cx);
-                if let Some(count) = prepend.filter(|n| *n > 0) {
-                    chat.reading = true;
-                    chat.scroll.scroll_to_top_of_item(count + usize::from(chat.before > 0));
+                if older {
+                    chat.anchor_history(before);
                 }
                 this.ensure_chat_files(cx);
                 if (changed || rewound) && !this.failed {
@@ -463,6 +479,7 @@ impl Canvas {
     pub(super) fn assistant_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.init_assistant(window, cx);
         self.finish_locate(cx);
+        self.assistant.sync_log();
         let p = cx.theme();
         let state = &self.assistant;
         let title = state.session().map(session_title).unwrap_or_else(|| t("agent.chat.sessionTitle"));
@@ -565,6 +582,9 @@ impl Canvas {
                 let delta = f32::from(event.delta.pixel_delta(px(20.)).y);
                 let scroll = &this.assistant.scroll;
                 this.assistant.reading = delta > 0. || f32::from(scroll.max_offset().y + scroll.offset().y) + delta > 32.;
+                if delta > 0. && f32::from(scroll.offset().y) + delta >= -2. && !this.assistant.failed {
+                    this.poll_assistant(true, cx);
+                }
                 cx.notify();
             }));
         if state.before > 0 {
@@ -587,13 +607,11 @@ impl Canvas {
                     .child(div().t_body().text_color(p.secondary).child(t("canvas.chat.emptyText"))),
             );
         }
-        for message in &state.messages {
-            if in_log(message) {
-                list = list.child(self.chat_message(message, p, cx));
-            }
+        for row in timeline::rows(&state.history()) {
+            list = list.child(self.chat_row(row, p, cx));
         }
         if let Some(session) = state.session().filter(|s| s.busy()) {
-            list = list.child(div().py(px(10.)).t_caption().text_color(p.secondary).child(step(session)));
+            list = list.child(state.working_row(session, p));
         }
         panel = panel.child(list).children(self.chat_files_notice(p, cx));
         if state.reading_history() {
@@ -655,7 +673,8 @@ fn pending(message: &Message) -> bool {
 }
 
 fn in_log(message: &Message) -> bool {
-    message.content["edit"] != true && !pending(message)
+    message.content["edit"] != true
+        && ((message.role != "event" && message.kind != "event") || !crate::chat::text::event_covered(message.text().unwrap_or_default()))
 }
 
 fn step(session: &Session) -> String {

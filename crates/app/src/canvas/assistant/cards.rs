@@ -1,6 +1,46 @@
 use super::*;
+use timeline::Target;
+
+fn refine_label(data: &Value) -> String {
+    let tool = data["tool"].as_str().unwrap_or_default();
+    let label = match tool {
+        "upscale" => t("canvas.chat.refine.upscale"),
+        "layers" => t("canvasAgent.layers"),
+        "cutout" | "erase" | "inpaint" | "outpaint" => t(&format!("common.refine.{tool}")),
+        _ => tool.to_owned(),
+    };
+    let status = match data["status"].as_str() {
+        Some("open") => "open",
+        Some("opened") => "opened",
+        Some("declined") => "declined",
+        _ => "superseded",
+    };
+    t_with(&format!("canvas.chat.refine.{status}"), &[("tool", label)])
+}
 
 impl Canvas {
+    pub(in crate::canvas) fn accept_agent_run(&mut self, expected: &Value, card: &Value, cx: &mut Context<Self>) {
+        if !self.agent_enabled(cx)
+            || self.assistant.session().is_none()
+            || key(expected).is_empty()
+            || key(card) != key(expected)
+            || card["target"] != "run"
+            || !matches!(card["status"].as_str(), Some("running" | "done"))
+        {
+            return;
+        }
+        let chat = &mut self.assistant;
+        if let Some(message) = chat
+            .messages
+            .iter_mut()
+            .find(|m| m.kind == "confirmation" && m.content["target"] == "run" && pending(m) && m.content == *expected)
+        {
+            message.content = card.clone();
+            chat.composer.keep_closed_replies(&chat.messages, cx);
+            cx.notify();
+        }
+    }
+
     pub(in crate::canvas) fn current_run_card(&self, expected: &Value) -> bool {
         let chat = &self.assistant;
         chat.session().is_some()
@@ -33,6 +73,49 @@ impl Canvas {
         cx.notify();
     }
 
+    pub(super) fn card_summary(&self, m: &Message, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let data = &m.content;
+        let (label, targets) = if m.kind == "question" {
+            (t("agent.timeline.ask"), Vec::new())
+        } else if data["target"] == "run" {
+            let ids = array(&data["nodes"]);
+            let label = match data["status"].as_str() {
+                Some("open") => "canvas.chat.run.pending",
+                Some("done") if data["stopped"] == true => "canvas.chat.run.stopped",
+                Some("running" | "confirmed") => "canvas.chat.run.started",
+                Some("superseded") => "canvas.chat.run.superseded",
+                Some("stopped") => "canvas.chat.run.stopped",
+                Some("declined") => "canvas.chat.run.notNow",
+                _ => "canvas.chat.run.finished",
+            };
+            let count = data["started"].as_u64().unwrap_or(ids.len() as u64);
+            let targets = ids.iter().filter_map(Value::as_str).filter(|id| !id.is_empty()).map(|id| Target::Node(id.to_owned())).collect();
+            (t_with(label, &[("count", count.to_string())]), targets)
+        } else {
+            let node = data["node"].as_str().filter(|id| !id.is_empty()).map(|id| Target::Node(id.to_owned()));
+            (refine_label(data), node.into_iter().collect())
+        };
+        let session = self.assistant.current.clone();
+        div()
+            .id(("chat-card-summary", m.seq as usize))
+            .h_flex()
+            .items_center()
+            .gap(px(6.))
+            .text_color(p.secondary)
+            .when(pending(m), |d| d.py(px(6.)).t_caption())
+            .child(div().min_w_0().flex_1().child(label))
+            .when(!targets.is_empty(), |d| {
+                d.child(icon("arrow-right", 14, p.secondary)).cursor_pointer().hover(move |style| style.text_color(p.accent)).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        if this.assistant.current == session {
+                            this.locate_targets(targets.clone(), cx);
+                        }
+                    }),
+                )
+            })
+            .into_any_element()
+    }
+
     pub(super) fn assistant_card(&self, m: &Message, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let data = &m.content;
         let key = data["key"].as_str().unwrap_or_default().to_owned();
@@ -56,20 +139,11 @@ impl Canvas {
         if run {
             let ids = array(&data["nodes"]);
             if !open {
-                let label = match data["status"].as_str() {
-                    Some("done") if data["stopped"] == true => "canvas.chat.run.stopped",
-                    Some("running" | "confirmed") => "canvas.chat.run.started",
-                    Some("superseded") => "canvas.chat.run.superseded",
-                    Some("stopped") => "canvas.chat.run.stopped",
-                    Some("declined") => "canvas.chat.run.notNow",
-                    _ => "canvas.chat.run.finished",
-                };
-                let count = data["started"].as_u64().unwrap_or(ids.len() as u64);
-                card = card.child(div().text_color(p.secondary).child(t_with(label, &[("count", count.to_string())])));
+                card = card.child(self.card_summary(m, p, cx));
                 if let Some(reason) = data["reason"].as_str().filter(|s| !s.is_empty()) {
                     card = card.child(div().t_caption().text_color(p.secondary).child(reason.to_owned()));
                 }
-                if data["results"].is_object() {
+                if data["status"] == "done" || data["results"].is_object() {
                     let counts =
                         ["succeeded", "failed", "skipped"].map(|k| (k, data["results"][k].as_u64().unwrap_or_default().to_string()));
                     card = card.child(div().t_caption().text_color(p.secondary).child(t_with("agent.cards.summaryCounts", &counts)));
@@ -113,19 +187,11 @@ impl Canvas {
             let id = data["node"].as_str().unwrap_or_default().to_owned();
             let tool = data["tool"].as_str().unwrap_or_default().to_owned();
             let index = data["index"].as_u64();
-            let label = match tool.as_str() {
-                "upscale" => t("canvas.chat.refine.upscale"),
-                "layers" => t("canvasAgent.layers"),
-                "cutout" | "erase" | "inpaint" | "outpaint" => t(&format!("common.refine.{tool}")),
-                _ => tool.clone(),
-            };
-            let status = match data["status"].as_str() {
-                Some("open") => "open",
-                Some("opened") => "opened",
-                Some("declined") => "declined",
-                _ => "superseded",
-            };
-            card = card.child(div().t_body_strong().child(t_with(&format!("canvas.chat.refine.{status}"), &[("tool", label)])));
+            if open {
+                card = card.child(div().t_body_strong().child(refine_label(data)));
+            } else {
+                card = card.child(self.card_summary(m, p, cx));
+            }
             if self.boxes.contains_key(&id) {
                 let target = id.clone();
                 card = card.child(
