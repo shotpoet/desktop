@@ -32,6 +32,7 @@ pub(super) struct Sheet {
     node: String,
     editor: EntityId,
     session: Arc<()>,
+    revision: usize,
     closing: bool,
     tab: &'static str,
     input: Option<(Cell, CellInput)>,
@@ -46,6 +47,25 @@ fn text(label: &str) -> String {
 }
 fn id(item: &Value) -> &str {
     string(&item["id"])
+}
+
+/// 行操作按文档版本和条目标识匹配。队友改稿后，松开鼠标不会点到移入原位置的分镜
+#[derive(Clone)]
+struct Row {
+    group: &'static str,
+    key: SharedString,
+    revision: usize,
+}
+
+impl Row {
+    fn locate(&self, canvas: &Canvas) -> Option<usize> {
+        let sheet = canvas.inspector.sheet.as_ref()?;
+        let edit = canvas.inspector.active.as_ref()?;
+        if sheet.revision != self.revision || sheet.tab != self.group || !sheet.matches(edit) || canvas.read_only || sheet.closing {
+            return None;
+        }
+        array(&edit.value["script"][self.group]).iter().position(|record| id(record) == self.key.as_ref())
+    }
 }
 
 fn mentions(script: &Value, value: &str, save: bool) -> String {
@@ -215,6 +235,7 @@ impl Canvas {
             node: key(&node).to_owned(),
             editor,
             session: Arc::new(()),
+            revision: 0,
             closing: false,
             tab: SHOTS,
             input: None,
@@ -305,8 +326,11 @@ impl Canvas {
     }
 
     fn start_cell(&mut self, cell: Cell, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(sheet) = &mut self.inspector.sheet else { return };
-        let Some(edit) = &self.inspector.active else { return };
+        let Some(sheet) = self.inspector.sheet.as_mut().filter(|s| !s.closing && !self.read_only) else { return };
+        let Some(edit) = self.inspector.active.as_ref().filter(|edit| sheet.matches(edit)) else { return };
+        if !cell.group.is_empty() && (sheet.tab != cell.group || edit.value["script"][cell.group].get(cell.row).is_none()) {
+            return;
+        }
         let value = cell.read(&edit.value["script"]);
         let input = cx.new(|cx| TextareaState::new(window, cx));
         input.update(cx, |state, cx| {
@@ -338,11 +362,10 @@ impl Canvas {
         cx.notify();
     }
 
-    fn start_seconds(&mut self, shot: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(sheet) = self.inspector.sheet.as_mut().filter(|s| !s.closing && !self.read_only && s.tab == SHOTS) else { return };
-        let Some(edit) = self.inspector.active.as_ref().filter(|e| sheet.matches(e)) else { return };
+    fn start_seconds(&mut self, target: &Row, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(row) = target.locate(self) else { return };
+        let (Some(sheet), Some(edit)) = (&mut self.inspector.sheet, &self.inspector.active) else { return };
         let doc = &edit.value["script"];
-        let Some(row) = array(&doc[SHOTS]).iter().position(|record| id(record) == shot) else { return };
         let cell = Cell { group: SHOTS, row, field: "seconds" };
         let input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -401,7 +424,14 @@ impl Canvas {
         cx.stop_propagation();
     }
 
-    fn add_script_row(&mut self, group: &'static str, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn add_script_row(&mut self, group: &'static str, below: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sheet) = self.inspector.sheet.as_ref().filter(|s| s.tab == group && !s.closing) else { return };
+        let Some(edit) = self.inspector.active.as_ref().filter(|edit| sheet.matches(edit)) else { return };
+        let count = array(&edit.value["script"][group]).len();
+        let index = below.map_or(count, |row| row + 1);
+        if index > count || count >= if group == SHOTS { MAX_SHOTS } else { MAX_ELEMENTS } {
+            return;
+        }
         self.edit_script(None, cx, |doc| add(doc, group, index));
         self.start_cell(Cell { group, row: index, field: if group == SHOTS { "action" } else { "name" } }, window, cx);
     }
@@ -421,6 +451,7 @@ impl Sheet {
 
     pub(super) fn reset_document(&mut self) {
         self.closing = false;
+        self.revision = self.revision.wrapping_add(1);
         self.session = Arc::new(());
         self.before.clear();
         self.after.clear();
@@ -443,6 +474,7 @@ impl Sheet {
         if previous == doc {
             return;
         }
+        self.revision = self.revision.wrapping_add(1);
         self.session = Arc::new(());
         self.closing = false;
         for stack in [&mut self.before, &mut self.after] {
@@ -472,7 +504,7 @@ impl Cell {
         if self.field == "image" { mentions(doc, value, false) } else { value.to_owned() }
     }
 
-    fn render(self, doc: &Value, sheet: &Sheet, w: f32, cx: &Context<Canvas>) -> Div {
+    fn render(self, doc: &Value, sheet: &Sheet, target: Option<&Row>, w: f32, cx: &Context<Canvas>) -> Div {
         let p = cx.theme();
         let h = if self.group.is_empty() { 48. } else { 86. };
         let block = div().w(px(w)).h(px(h)).flex_none().p(px(3.));
@@ -480,6 +512,7 @@ impl Cell {
             return block.child(Textarea::new(input).h(px(h - 6.)));
         }
         let value = self.read(doc);
+        let target = target.cloned();
         block.child(
             div()
                 .id(SharedString::from(format!("script-{}-{}-{}", self.group, self.row, self.field)))
@@ -491,23 +524,31 @@ impl Cell {
                 .cursor_text()
                 .hover(|d| d.bg(p.surface_hover))
                 .child(value)
-                .on_click(cx.listener(move |this, _, window, cx| this.start_cell(self, window, cx))),
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let mut cell = self;
+                    if let Some(target) = &target {
+                        let Some(index) = target.locate(this) else { return };
+                        cell.row = index;
+                    }
+                    this.start_cell(cell, window, cx);
+                })),
         )
     }
 }
 
-fn tags(doc: &Value, row: usize, group: &'static str, w: f32, cx: &Context<Canvas>) -> Div {
+fn tags(doc: &Value, row: usize, target: &Row, group: &'static str, w: f32, cx: &Context<Canvas>) -> Div {
     let p = cx.theme();
     let shot = &doc[SHOTS][row];
     let mut list = div().id((group, row)).w_full().h_full().overflow_y_scroll().h_flex().items_start().flex_wrap().gap(px(4.));
     let none = (group == SCENES).then(|| json!({"id":"","name":text("noScene")}));
-    for (i, entry) in none.iter().chain(array(&doc[group])).enumerate() {
+    for entry in none.iter().chain(array(&doc[group])) {
+        let target = target.clone();
         let value = id(entry).to_owned();
         let label = string(&entry["name"]);
         let on = if group == SCENES { string(&shot["scene"]) == value } else { array(&shot[PEOPLE]).contains(&entry["id"]) };
         list = list.child(
             div()
-                .id(("script-option", i))
+                .id(SharedString::from(format!("script-option-{value}-{on}")))
                 .px(px(6.))
                 .py(px(4.))
                 .rounded(px(7.))
@@ -516,13 +557,23 @@ fn tags(doc: &Value, row: usize, group: &'static str, w: f32, cx: &Context<Canva
                 .bg(if on { p.alpha2 } else { p.alpha1 })
                 .text_color(if on { p.accent } else { p.secondary })
                 .child(if label.is_empty() { value.clone() } else { label.to_owned() })
-                .on_click(cx.listener(move |this, _, _, cx| this.edit_script(None, cx, |doc| assign(doc, row, group, &value)))),
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let Some(row) = target.locate(this) else { return };
+                    this.edit_script(None, cx, |doc| {
+                        if (value.is_empty() && group == SCENES || array(&doc[group]).iter().any(|e| id(e) == value))
+                            && (group != PEOPLE || array(&doc[SHOTS][row][PEOPLE]).iter().any(|n| n == &value) == on)
+                        {
+                            assign(doc, row, group, &value);
+                        }
+                    });
+                })),
         );
     }
     div().p(px(6.)).w(px(w)).h(px(86.)).flex_none().child(list)
 }
 
-fn row_tools(group: &'static str, i: usize, n: usize, cx: &Context<Canvas>) -> Div {
+fn row_tools(target: &Row, i: usize, n: usize, cx: &Context<Canvas>) -> Div {
+    let group = target.group;
     let mut row = div().h_flex().items_center().flex_none().w(px(if group == SHOTS { 144. } else { 48. }));
     for (action, icon, label, enabled) in [
         ("up", "chevron-up", "composer.script.moveUp", group == SHOTS && i > 0),
@@ -531,15 +582,20 @@ fn row_tools(group: &'static str, i: usize, n: usize, cx: &Context<Canvas>) -> D
         ("delete", "delete", "common.delete", group != SHOTS || n > 1),
     ] {
         if enabled {
+            let target = target.clone();
             row = row.child(tool((action, i), icon, label, false, cx.theme()).on_click(cx.listener(move |this, _, window, cx| {
+                let Some(i) = target.locate(this) else { return };
                 if action == "insert" {
-                    this.add_script_row(group, i + 1, window, cx);
+                    this.add_script_row(group, Some(i), window, cx);
                 } else {
                     this.edit_script(None, cx, |doc| {
                         if action == "delete" {
                             remove(doc, group, i)
-                        } else if let Some(shots) = doc[SHOTS].as_array_mut() {
-                            shots.swap(i, if action == "up" { i - 1 } else { i + 1 })
+                        } else if let Some(shots) = doc[SHOTS].as_array_mut()
+                            && let Some(next) = i.checked_add_signed(if action == "up" { -1 } else { 1 })
+                            && next < shots.len()
+                        {
+                            shots.swap(i, next)
                         }
                     });
                 }
@@ -549,18 +605,17 @@ fn row_tools(group: &'static str, i: usize, n: usize, cx: &Context<Canvas>) -> D
     row
 }
 
-fn seconds_field(sheet: &Sheet, record: &Value, i: usize, w: f32, cx: &Context<Canvas>) -> Div {
+fn seconds_field(sheet: &Sheet, record: &Value, target: &Row, i: usize, w: f32, cx: &Context<Canvas>) -> Div {
     let p = cx.theme();
     let seconds = record["seconds"].as_i64().unwrap_or(5);
     let adjust = |op: &'static str, icon: &str, delta: i64| {
-        let shot = id(record).to_owned();
+        let target = target.clone();
         tool((op, i), icon, "common.duration", false, p).on_click(cx.listener(move |this, _, window, cx| {
+            let Some(row) = target.locate(this) else { return };
             this.focus.focus(window, cx);
             this.edit_script(None, cx, |doc| {
-                if let Some(row) = doc[SHOTS].get_mut(i).filter(|row| id(row) == shot) {
-                    let value = row["seconds"].as_i64().unwrap_or(5);
-                    row["seconds"] = json!((value + delta).clamp(2, 15));
-                }
+                let value = doc[SHOTS][row]["seconds"].as_i64().unwrap_or(5);
+                doc[SHOTS][row]["seconds"] = json!((value + delta).clamp(2, 15));
             });
         }))
     };
@@ -570,7 +625,7 @@ fn seconds_field(sheet: &Sheet, record: &Value, i: usize, w: f32, cx: &Context<C
             .capture_action(cx.listener(|this, _: &MoveDown, window, cx| this.step_seconds(-1, window, cx)))
             .into_any_element()
     } else {
-        let shot = id(record).to_owned();
+        let target = target.clone();
         div()
             .id(("script-seconds", i))
             .flex_1()
@@ -581,7 +636,7 @@ fn seconds_field(sheet: &Sheet, record: &Value, i: usize, w: f32, cx: &Context<C
             .cursor_text()
             .hover(|d| d.bg(p.surface_hover))
             .child(format!("{seconds} s"))
-            .on_click(cx.listener(move |this, _, window, cx| this.start_seconds(&shot, window, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| this.start_seconds(&target, window, cx)))
             .into_any_element()
     };
     div().w(px(w)).flex_none().h_flex().items_center().child(adjust("shorter", "minus", -1)).child(value).child(adjust("longer", "plus", 1))
@@ -619,10 +674,12 @@ fn table(sheet: &Sheet, doc: &Value, cx: &Context<Canvas>) -> impl IntoElement {
     }
     let mut rows = div().id(group).w(px(width)).v_flex().min_h_0().overflow_y_scroll();
     for (i, record) in values.iter().enumerate() {
-        let mut row = div().h_flex().items_center().flex_none().border_b_1().border_color(p.border);
+        let target = Row { group, key: id(record).to_owned().into(), revision: sheet.revision };
+        let mut row =
+            div().id((target.key.clone(), target.revision)).h_flex().items_center().flex_none().border_b_1().border_color(p.border);
         for &(field, w) in &columns {
             let cell = match field {
-                SCENES | PEOPLE => tags(doc, i, field, w, cx),
+                SCENES | PEOPLE => tags(doc, i, &target, field, w, cx),
                 "#" | "source" | SHOTS => {
                     let title = match field {
                         "#" => format!("{:02}", i + 1),
@@ -635,12 +692,12 @@ fn table(sheet: &Sheet, doc: &Value, cx: &Context<Canvas>) -> impl IntoElement {
                     };
                     div().w(px(w)).flex_none().p(px(8.)).t_caption().text_color(p.secondary).child(title)
                 }
-                "seconds" => seconds_field(sheet, record, i, w, cx),
-                _ => Cell { group, row: i, field }.render(doc, sheet, w, cx),
+                "seconds" => seconds_field(sheet, record, &target, i, w, cx),
+                _ => Cell { group, row: i, field }.render(doc, sheet, Some(&target), w, cx),
             };
             row = row.child(cell);
         }
-        rows = rows.child(row.child(row_tools(group, i, values.len(), cx)));
+        rows = rows.child(row.child(row_tools(&target, i, values.len(), cx)));
     }
     div()
         .id("script-columns")
@@ -753,7 +810,7 @@ impl Canvas {
         for (field, w) in [("title", 196.), ("style", 304.)] {
             actions = actions
                 .child(div().t_caption().text_color(p.secondary).child(text(field)))
-                .child(Cell { field, group: "", row: 0 }.render(doc, sheet, w, cx).rounded(px(8.)).bg(p.alpha1));
+                .child(Cell { field, group: "", row: 0 }.render(doc, sheet, None, w, cx).rounded(px(8.)).bg(p.alpha1));
         }
         let group = sheet.tab;
         let count = array(&doc[group]).len();
@@ -767,7 +824,7 @@ impl Canvas {
                 .small()
                 .icon("plus")
                 .disabled(count >= if group == SHOTS { MAX_SHOTS } else { MAX_ELEMENTS })
-                .on_click(cx.listener(move |this, _, window, cx| this.add_script_row(group, count, window, cx))),
+                .on_click(cx.listener(move |this, _, window, cx| this.add_script_row(group, None, window, cx))),
         );
         let mut body = div().size_full().v_flex().bg(p.surface).text_color(p.primary).track_focus(&self.focus).child(header).child(actions);
         if edit.save_error == Some(SaveError::Retrying) {
