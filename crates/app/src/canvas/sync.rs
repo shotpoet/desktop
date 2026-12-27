@@ -1,5 +1,6 @@
 //! 同一画布的写入按序提交。增量读取与写入交错时从原游标重读，拖动期间保留本机坐标
 
+mod document;
 mod expansion;
 
 use super::*;
@@ -80,6 +81,7 @@ impl Guard {
 
 #[derive(Clone)]
 enum Completion {
+    Script(std::sync::Arc<()>),
     Version(EntityId, Value),
     Attach(imports::Attachment),
     MarkedStill,
@@ -656,8 +658,10 @@ impl Canvas {
     }
 
     pub(super) fn send_edit(&mut self, id: EntityId, patch: Value, cx: &mut Context<Self>) {
+        let session = self.script_session(id, &patch);
         let body = json!({"nodes":[patch], "layoutVersion":LAYOUT_VERSION});
-        let command = Command::new(Method::PATCH, self.endpoint("nodes"), body);
+        let mut command = Command::new(Method::PATCH, self.endpoint("nodes"), body);
+        command.on_success = session.map(|s| Box::new(Completion::Script(s)));
         self.writes.push_back((command, Direction::Inspector(id)));
         self.run_next(cx);
     }
@@ -925,10 +929,7 @@ impl Canvas {
             node["name"] = command.body["nodes"][0]["name"].clone();
         } else if let Some(inverse) = self.inverse(command, code, reply) {
             let stack = if direction == Direction::Undo { &mut self.redo } else { &mut self.undo };
-            stack.push(inverse);
-            if stack.len() > 100 {
-                stack.remove(0);
-            }
+            command.record_inverse(inverse, direction, stack);
             if !matches!(direction, Direction::Undo | Direction::Redo) {
                 self.redo.clear();
             }

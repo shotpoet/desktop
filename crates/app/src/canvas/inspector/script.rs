@@ -6,6 +6,7 @@ use crate::canvas::{
     surface::tool,
 };
 use crate::workspace::chrome;
+use std::sync::Arc;
 use std::time::Instant;
 
 const SHOTS: &str = "shots";
@@ -24,6 +25,8 @@ struct Cell {
 pub(super) struct Sheet {
     node: String,
     editor: EntityId,
+    session: Arc<()>,
+    closing: bool,
     tab: &'static str,
     input: Option<(Cell, Entity<TextareaState>)>,
     before: Vec<Value>,
@@ -196,12 +199,17 @@ impl Canvas {
         }
         let Some(node) = self.node(&self.selected[0]).filter(|node| node["script"].is_object()).cloned() else { return };
         self.bind_editor(&node, window, cx);
+        if self.inspector.active.as_ref().is_some_and(Edit::too_long) {
+            return toast::error(cx, t("canvasText.tooLong"));
+        }
         let Some(editor) = self.inspector.active.as_ref().map(|e| e.editor.entity_id()) else { return };
         self.pause_cut(cx);
         self.panel = None;
         self.inspector.sheet = Some(Sheet {
             node: key(&node).to_owned(),
             editor,
+            session: Arc::new(()),
+            closing: false,
             tab: SHOTS,
             input: None,
             before: vec![],
@@ -213,11 +221,38 @@ impl Canvas {
         cx.notify();
     }
 
+    pub(in crate::canvas) fn script_session(&self, id: EntityId, patch: &Value) -> Option<Arc<()>> {
+        let sheet = self.inspector.sheet.as_ref()?;
+        (sheet.editor == id
+            && patch["key"] == sheet.node
+            && patch["script"].is_object()
+            && patch["expectScript"].is_object()
+            && patch.as_object()?.len() == 3)
+            .then(|| sheet.session.clone())
+    }
+
     fn end_script(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.flush_inspector(cx);
-        self.inspector.sheet = None;
+        let Some(sheet) = &mut self.inspector.sheet else { return };
+        if std::mem::take(&mut sheet.closing) {
+            cx.notify();
+            return;
+        }
+        if sheet.composing(cx) {
+            return;
+        }
         self.inspector.menu = None;
         self.focus.focus(window, cx);
+        self.flush_inspector(cx);
+        let Some(edit) = &self.inspector.active else { return };
+        if !edit.keep() {
+            self.inspector.sheet = None;
+        } else if edit.saving > 0
+            && !edit.dirty()
+            && edit.save_error.is_none()
+            && let Some(sheet) = &mut self.inspector.sheet
+        {
+            sheet.closing = true;
+        }
         cx.notify();
     }
 
@@ -233,6 +268,7 @@ impl Canvas {
         if *doc == before {
             return;
         }
+        sheet.closing = false;
         let joined = sheet.writing.is_some_and(|(last, time)| Some(last) == cell && time.elapsed() < Duration::from_millis(800));
         if !joined {
             if sheet.before.len() >= 100 {
@@ -254,6 +290,7 @@ impl Canvas {
         let (from, to) = if undo { (&mut sheet.before, &mut sheet.after) } else { (&mut sheet.after, &mut sheet.before) };
         if let Some(value) = from.pop() {
             to.push(std::mem::replace(&mut edit.value["script"], value));
+            sheet.closing = false;
             sheet.writing = None;
             sheet.input = None;
             self.focus.focus(window, cx);
@@ -271,6 +308,7 @@ impl Canvas {
             state.focus(window, cx);
         });
         sheet.input = Some((cell, input.clone()));
+        sheet.closing = false;
         sheet.writing = None;
         cx.subscribe(&input, |this, field, event: &InputEvent, cx| {
             let Some(cell) =
@@ -301,6 +339,26 @@ impl Canvas {
 }
 
 impl Sheet {
+    pub(super) fn complete_close(&mut self, edit: &Edit, failed: bool) -> bool {
+        if !self.matches(edit) || !self.closing {
+            return false;
+        }
+        if failed || edit.dirty() || edit.save_error.is_some() {
+            self.closing = false;
+            return false;
+        }
+        !edit.keep()
+    }
+
+    pub(super) fn reset_document(&mut self) {
+        self.closing = false;
+        self.session = Arc::new(());
+        self.before.clear();
+        self.after.clear();
+        self.writing = None;
+        self.input = None;
+    }
+
     pub(super) fn matches(&self, edit: &Edit) -> bool {
         self.editor == edit.editor.entity_id()
     }
@@ -313,6 +371,8 @@ impl Sheet {
         if previous == doc {
             return;
         }
+        self.session = Arc::new(());
+        self.closing = false;
         for stack in [&mut self.before, &mut self.after] {
             super::changes::update_history(stack, previous, doc);
         }
@@ -532,7 +592,11 @@ impl Canvas {
             );
         }
         header = header.child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag));
-        if self.owner() {
+        if edit.saving > 0 {
+            let status = if sheet.closing { "canvasDocument.closing" } else { "canvasDocument.saving" };
+            header = header.child(div().t_small().text_color(p.secondary).child(t(status)));
+        }
+        if self.owner() && !sheet.closing {
             header = header.child(
                 button::outline("script-expand", t("canvas.script.expand")).small().disabled(edit.save_error.is_some()).on_click(
                     cx.listener(|this, _, window, cx| {
@@ -547,12 +611,22 @@ impl Canvas {
                 ),
             );
         }
-        header = header
-            .child(
+        header = if sheet.closing {
+            header.child(button::outline("cancel-close-script", t("canvasDocument.keepOpen")).small().on_click(cx.listener(
+                |this, _, _, cx| {
+                    if let Some(sheet) = &mut this.inspector.sheet {
+                        sheet.closing = false;
+                        cx.notify();
+                    }
+                },
+            )))
+        } else {
+            header.child(
                 tool("close-script", "close", "common.close", false, p)
                     .on_click(cx.listener(|this, _, window, cx| this.end_script(window, cx))),
             )
-            .child(chrome::window_controls());
+        }
+        .child(chrome::window_controls());
         let mut actions =
             div().h_flex().items_center().flex_wrap().gap(px(7.)).px(px(12.)).py(px(8.)).flex_none().border_b_1().border_color(p.border);
         for group in [SHOTS, PEOPLE, SCENES] {
@@ -571,6 +645,7 @@ impl Canvas {
                         this.focus.focus(window, cx);
                         if let Some(sheet) = &mut this.inspector.sheet {
                             sheet.tab = group;
+                            sheet.closing = false;
                             sheet.input = None;
                             cx.notify();
                         }
@@ -597,7 +672,28 @@ impl Canvas {
                 .on_click(cx.listener(move |this, _, window, cx| this.add_script_row(group, count, window, cx))),
         );
         let mut body = div().size_full().v_flex().bg(p.surface).text_color(p.primary).track_focus(&self.focus).child(header).child(actions);
-        if edit.save_error.is_some() {
+        if edit.save_error == Some(SaveError::Retrying) {
+            body = body.child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .p(px(10.))
+                    .flex_none()
+                    .bg(p.background)
+                    .child(div().t_small().text_color(p.warning).child(t("canvasInspector.retrying")))
+                    .child(
+                        button::outline("discard-edits", t("canvas.composer.discard"))
+                            .small()
+                            .disabled(self.busy || self.loading)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                if this.inspector.active.as_ref().is_some_and(|e| e.save_error == Some(SaveError::Retrying)) {
+                                    this.resolve_edit(false, window, cx);
+                                }
+                            })),
+                    ),
+            )
+        } else if edit.save_error.is_some() {
             body = body.child(self.conflict(edit, cx))
         }
         let mut content = div().flex_1().min_h_0().h_flex().child(div().h_full().min_w_0().flex_1().v_flex().child(table(sheet, doc, cx)));
@@ -621,8 +717,12 @@ impl Canvas {
                 .children(popup)
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                     let key = &event.keystroke;
+                    if this.inspector.sheet.as_ref().is_some_and(|sheet| sheet.composing(cx)) {
+                        return;
+                    }
                     if key.key == "escape" {
                         if let Some(sheet) = &mut this.inspector.sheet
+                            && !sheet.closing
                             && sheet.input.take().is_some()
                         {
                             this.focus.focus(window, cx);

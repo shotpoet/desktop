@@ -260,6 +260,9 @@ impl Canvas {
             } else {
                 inspector.failures = 0;
             }
+            if inspector.sheet.as_mut().is_some_and(|sheet| sheet.complete_close(edit, failed.is_some())) {
+                inspector.sheet = None;
+            }
         }
         inspector.held.retain(Edit::keep);
     }
@@ -329,8 +332,15 @@ impl Canvas {
             return;
         }
         if !mine && edit.save_error != Some(SaveError::Conflict) {
-            self.inspector.active = None;
-            self.inspector.sheet = None;
+            if let Some(sheet) = self.inspector.sheet.as_mut().filter(|s| s.matches(edit)) {
+                sheet.reset_document();
+                edit.value.clone_from(&edit.base);
+                edit.reconcile(&latest, true, None, window, cx);
+                self.focus.focus(window, cx);
+            } else {
+                self.inspector.active = None;
+                self.inspector.sheet = None;
+            }
         } else {
             edit.reconcile(&latest, !mine, self.inspector.sheet.as_mut(), window, cx);
             edit.base = latest;
