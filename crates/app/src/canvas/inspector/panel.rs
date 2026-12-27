@@ -485,11 +485,14 @@ impl Canvas {
                 } else {
                     "common.prompt"
                 };
-                body = body.child(
-                    section()
-                        .child(label(t(label_text), p))
-                        .child(Textarea::new(&edit.editor).h(px(if textual { 176. } else { 108. })).token(token_chip)),
-                );
+                let mut input = Textarea::new(&edit.editor).h(px(if textual { 176. } else { 108. })).token(token_chip);
+                if generation && self.owner() && self.accepts_inputs(&node) && edit.save_error.is_none() {
+                    let canvas = cx.entity().downgrade();
+                    let key = edit.key.clone();
+                    input =
+                        input.on_paste(move |item, _, cx| canvas.update(cx, |this, cx| this.paste_input(&key, item, cx)).unwrap_or(false));
+                }
+                body = body.child(section().child(label(t(label_text), p)).child(input));
             }
             if edit.value["script"].is_object() {
                 body = body.child(

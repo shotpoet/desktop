@@ -127,8 +127,9 @@ impl Canvas {
         if value == edit.value {
             return;
         }
+        let reset_text = value["draft"]["prompt"] != edit.value["draft"]["prompt"];
         let reset_extra = value["draft"]["audio"]["operation"] != edit.value["draft"]["audio"]["operation"];
-        self.set_parameters(value, true, reset_extra, window, cx);
+        self.set_parameters(value, reset_text, reset_extra, window, cx);
         self.flush_inspector(cx);
     }
 

@@ -218,6 +218,20 @@ impl Canvas {
         self.upload_at(files, self.world(x, y), None, None, cx);
     }
 
+    pub(super) fn paste_input(&mut self, key: &str, item: &ClipboardItem, cx: &mut Context<Self>) -> bool {
+        let Some(files) = self.pasted_files(item, cx) else { return false };
+        if files.is_empty() {
+            return true;
+        }
+        let Some(target) = self.import_target(key).filter(|_| self.selected == [key]) else {
+            toast::error(cx, t("canvas.history.changed"));
+            return true;
+        };
+        let (x, y) = self.center();
+        self.upload_at(files, self.world(x, y), Some(target), None, cx);
+        true
+    }
+
     fn upload_at(
         &mut self,
         mut files: Vec<UploadFile>,
