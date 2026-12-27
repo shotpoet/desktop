@@ -4,8 +4,10 @@ mod picker;
 mod quote;
 mod ranges;
 mod segments;
+mod voices;
 
 pub(super) use ranges::Ranges;
+pub(super) use voices::Voices;
 
 use super::controls::{label, seconds, section, toggle};
 use super::*;
@@ -107,9 +109,7 @@ impl Canvas {
             };
             draft["model"] = model["id"].clone();
             draft["audio"]["operation"] = model["operation"].clone();
-            if let Some(voice) = choose(array(&model["voices"]), "id", &draft["audio"]["voice"]) {
-                draft["audio"]["voice"] = voice["id"].clone();
-            }
+            voices::fit(draft, model);
             if matches!(string(&model["operation"]), "effect" | "music") && model["maxSeconds"].is_number() {
                 draft["duration"] = bounded(
                     &draft["duration"],
@@ -292,17 +292,10 @@ impl Canvas {
                 let voices = array(&model["voices"]).iter().map(|v| (string(&v["name"]).to_owned(), v["id"].clone())).collect();
                 block = block.child(self.pick("audio.voice", t("canvas.audio.voice"), &spec["voice"], voices, cx));
             }
-            if let (Some(min), Some(max)) = (model["speed"]["min"].as_f64(), model["speed"]["max"].as_f64()) {
-                let speeds = ((min * 10.).ceil() as i32..=((max * 10.).floor() as i32).min(100))
-                    .map(|n| (format!("{:.1}×", n as f64 / 10.), json!(n as f64 / 10.)))
-                    .collect();
-                block = block.child(self.pick(
-                    "audio.speed",
-                    t("canvas.audio.speed"),
-                    &json!(spec["speed"].as_f64().unwrap_or(1.)),
-                    speeds,
-                    cx,
-                ));
+            let speed = spec["speed"].as_f64().unwrap_or(1.);
+            let speeds = voices::speeds(model, speed);
+            if !speeds.is_empty() {
+                block = block.child(self.pick("audio.speed", t("canvas.audio.speed"), &json!(speed), speeds, cx));
             }
             for key in ["instrumental", "loop"] {
                 if model[key] == true {

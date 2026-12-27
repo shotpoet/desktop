@@ -69,6 +69,7 @@ pub(super) struct Inspector {
     authors: HashMap<String, Option<String>>,
     pub(super) fork: Option<(EntityId, String)>,
     audio: Option<Vec<Value>>,
+    voices: Option<fixed::Voices>,
     video: Option<Vec<Value>>,
     ranges: fixed::Ranges,
     history: history::History,
@@ -243,6 +244,7 @@ impl Canvas {
 
     pub(super) fn inspector_focused(&self, window: &Window, cx: &App) -> bool {
         self.inspector.menu.is_some()
+            || self.inspector.voices.is_some()
             || self.inspector.active.as_ref().is_some_and(|edit| {
                 edit.editor.read(cx).focus_handle(cx).is_focused(window)
                     || edit.name.read(cx).focus_handle(cx).is_focused(window)
@@ -291,6 +293,7 @@ impl Canvas {
             }
             self.inspector.timer = None;
             self.inspector.menu = None;
+            self.inspector.voices = None;
             if let Some(index) = self.inspector.held.iter().position(|e| e.matches(node)) {
                 self.inspector.active = Some(self.inspector.held.swap_remove(index));
             }

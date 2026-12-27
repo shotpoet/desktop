@@ -65,7 +65,10 @@ impl Canvas {
                     .child(div().flex_1().min_w_0().truncate().child(text))
                     .when(enabled, |row| {
                         row.child(icon("chevron-down", 14, p.secondary)).cursor_pointer().hover(|s| s.bg(p.surface_hover)).on_click(
-                            cx.listener(move |this, _, _, cx| {
+                            cx.listener(move |this, _, window, cx| {
+                                if id == "audio.voice" {
+                                    return this.open_voices(bounds.get(), window, cx);
+                                }
                                 this.parameter_menu(&id, &current, &choices, bounds.get(), cx);
                             }),
                         )
@@ -82,6 +85,7 @@ impl Canvas {
             edit.value["draft"]["model"].clone(),
             edit.value["draft"]["videoEdit"].clone(),
             (id == "videoEdit.authorized").then(|| self.portrait_source(edit)).flatten(),
+            edit.value["draft"]["audio"].clone(),
         ));
         let entries = choices
             .iter()
@@ -98,6 +102,7 @@ impl Canvas {
                             if edit.value["inputs"] != before.0
                                 || edit.value["draft"]["model"] != before.1
                                 || edit.value["draft"]["videoEdit"] != before.2
+                                || edit.value["draft"]["audio"] != before.4
                                 || (id == "videoEdit.authorized"
                                     && choice == true
                                     && (before.3.is_none() || before.3 != this.portrait_source(edit)))
@@ -265,6 +270,7 @@ impl Canvas {
             self.fit_video_model(&mut value);
             self.remember_video_model(&value["draft"]);
         }
+        reset_extra |= id == "model" && value["draft"]["audio"].is_object();
         self.normalize_draft(&mut value, cx);
         self.set_parameters(value, reset_text, reset_extra, window, cx);
     }
@@ -283,7 +289,8 @@ impl Canvas {
             edit.editor.update(cx, |state, cx| state.set_value(display_prompt(&edit.value), window, cx));
         }
         if reset_extra {
-            edit.audio_input.update(cx, |state, cx| state.set_value(String::new(), window, cx));
+            let audio = string(&edit.value["draft"]["audio"][audio_key(&edit.value)]).to_owned();
+            edit.audio_input.update(cx, |state, cx| state.set_value(audio, window, cx));
         }
         self.schedule_save(cx);
     }

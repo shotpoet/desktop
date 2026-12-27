@@ -214,6 +214,9 @@ impl Canvas {
     }
 
     pub(super) fn inspector_popup(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if let Some(popup) = self.voice_popup(window, cx) {
+            return Some(popup);
+        }
         self.inspector.menu.as_ref().map(|(bounds, view, _)| {
             let target = cx.entity().downgrade();
             menu::show(window, cx, view, *bounds, Place::new(Side::Below, Align::End, 4.).menu(), move |_, cx| {
@@ -233,6 +236,7 @@ impl Canvas {
             self.fetch_fixed_models(cx);
         }
         self.bind_editor(&node, window, cx);
+        self.reconcile_voices(cx);
         self.bind_video_ranges(cx);
         if !self.inspector.fetching
             && let Some((id, sources, before)) = self.inspector.pending_wire.take()
@@ -446,6 +450,7 @@ impl Canvas {
                 d.capture_action(cx.listener(|this, action: &gpui_kit::component::input::Enter, window, cx| {
                     let Some(edit) = this.inspector.active.as_ref() else { return };
                     if this.inspector.menu.is_some()
+                        || this.inspector.voices.is_some()
                         || this.prompt_picker_active(cx)
                         || this.enhancing(edit.editor.entity_id())
                         || edit.composing(cx)
