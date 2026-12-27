@@ -46,6 +46,7 @@ impl Canvas {
         self.focus.focus(window, cx);
         if self.panel == Some(Panel::Nodes) {
             self.manage.list.quick = false;
+            self.manage.list.scroll.set_offset(point(px(0.), px(0.)));
             self.filter.update(cx, |s, cx| s.set_value("", window, cx));
         } else if self.panel == Some(Panel::Templates) {
             self.fetch_templates(cx);
@@ -606,6 +607,22 @@ impl Canvas {
             .bg(p.surface)
             .shadow(p.popover())
             .occlude()
+            .when(panel == Panel::Nodes && self.manage.list.quick, |d| {
+                d.on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    if this.panel == Some(Panel::Nodes) && this.manage.list.quick {
+                        this.panel = None;
+                        if this.filter.read(cx).focus_handle(cx).is_focused(window) {
+                            this.focus.focus(window, cx);
+                        }
+                        cx.notify();
+                    }
+                }))
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                    if event.keystroke.key == "escape" && this.filter.read(cx).is_composing() {
+                        cx.stop_propagation();
+                    }
+                }))
+            })
             .child(
                 div()
                     .h_flex()
@@ -615,6 +632,12 @@ impl Canvas {
                     .flex_none()
                     .t_body_strong()
                     .child(div().flex_1().min_w_0().truncate().child(label))
+                    .when(panel == Panel::Nodes && !self.manage.list.quick, |header| {
+                        header.child(
+                            tool("board-find", "search", "canvas.find.title", false, p)
+                                .on_click(cx.listener(|this, _, window, cx| this.quick_find(window, cx))),
+                        )
+                    })
                     .child(close),
             )
             .child(body)

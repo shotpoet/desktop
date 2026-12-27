@@ -1,5 +1,8 @@
 //! 画布快速查找与节点列表。列表的筛选和排序在画布内保留
 
+mod labels;
+mod locate;
+
 use super::*;
 
 const KINDS: [&str; 5] = ["canvas.list.allKinds", "common.image", "common.video", "common.audio", "canvas.labels.text"];
@@ -18,6 +21,13 @@ pub(in crate::canvas) struct List {
     kind: usize,
     status: usize,
     sort: usize,
+    pub(super) scroll: ScrollHandle,
+}
+
+struct Entry<'a> {
+    node: &'a Value,
+    label: String,
+    state: usize,
 }
 
 fn category(n: &Value) -> usize {
@@ -39,39 +49,43 @@ fn status(n: &Value) -> usize {
         Some("text") if !n["text"].is_string() => 3,
         Some("script") if !n["script"].is_object() => 3,
         Some("asset") if output(n)["pending"] == true => 1,
-        Some("generation") if inspector::running(n) || array(&n["generation"]["outputs"]).is_empty() => 1,
-        Some("generation") if output(n)["status"] != "succeeded" => 2,
+        Some("generation")
+            if array(&n["generation"]["outputs"]).iter().any(|item| {
+                item["deletedAt"].is_null()
+                    && item["error"].as_str().is_none_or(str::is_empty)
+                    && matches!(item["status"].as_str(), Some("pending" | "queued" | "running"))
+            }) =>
+        {
+            1
+        }
+        Some("generation") if !layout::output_ready(output(n)) => 2,
         _ => 4,
     }
 }
 
-fn tag(n: &Value) -> &'static str {
+fn words(n: &Value) -> String {
     match n["kind"].as_str() {
-        Some("text") => "canvas.labels.text",
-        Some("script") => "canvas.labels.script",
-        Some("draft") => "canvas.labels.draft",
-        Some("tool") => "canvas.director.label",
-        Some("asset") => "canvas.labels.upload",
-        _ if n["generation"]["editKind"].as_str().is_some_and(|s| !s.is_empty()) => "detail.nodes.editing",
-        _ if media(n) == "video" && !array(&n["inputs"]).is_empty() => "detail.nodes.animate",
-        _ if array(&n["inputs"]).len() > 1 => "canvas.labels.composition",
-        _ if !array(&n["inputs"]).is_empty() => "detail.nodes.reference",
-        _ => "detail.nodes.original",
+        Some("generation") => labels::prompt_text(&n["generation"]),
+        Some("draft") => labels::prompt_text(&n["draft"]),
+        Some("tool") => array(&n["scene"]["items"])
+            .iter()
+            .chain(array(&n["scene"]["cameras"]))
+            .filter_map(|item| item["name"].as_str())
+            .collect::<Vec<_>>()
+            .join(" "),
+        _ => prompt(n),
     }
 }
 
-fn words(n: &Value) -> String {
-    let mut result = prompt(n);
-    if let Some(text) = inspector::sources::source_text(n).filter(|_| n["kind"] == "script") {
-        result.push_str(&text);
+fn includes(node: &Value, label: &str, query: &str) -> bool {
+    let title = edit::title(node);
+    if [title, words(node), label.to_owned(), t(KINDS[category(node)])].join(" ").to_lowercase().contains(query) {
+        return true;
     }
-    if n["kind"] == "tool" {
-        for value in array(&n["scene"]["items"]).iter().chain(array(&n["scene"]["cameras"])) {
-            result.push(' ');
-            result.push_str(value["name"].as_str().unwrap_or_default());
-        }
+    if node["kind"] == "script" && inspector::sources::source_text(node).is_some_and(|s| s.to_lowercase().contains(query)) {
+        return true;
     }
-    result
+    array(&node["generation"]["prompt"]).iter().filter_map(|p| p["name"].as_str()).any(|name| name.to_lowercase().contains(query))
 }
 
 fn filter_row(id: &'static str, names: &[&str], selected: usize, p: Palette, cx: &Context<Canvas>) -> Div {
@@ -94,6 +108,7 @@ fn filter_row(id: &'static str, names: &[&str], selected: usize, p: Palette, cx:
                     "node-status" => list.status = i,
                     _ => list.sort = i,
                 }
+                list.scroll.set_offset(point(px(0.), px(0.)));
                 cx.notify();
             }))
     }))
@@ -115,32 +130,42 @@ impl Canvas {
         cx.notify();
     }
 
-    pub(in crate::canvas) fn matches(&self, cx: &App) -> Vec<&Value> {
+    fn matches(&self, cx: &App) -> Vec<Entry<'_>> {
         let filter = &self.manage.list;
         let q = if filter.quick { self.filter.read(cx).value().trim().to_lowercase() } else { String::new() };
+        let mut in_group = HashSet::new();
+        if !q.is_empty() {
+            for g in &self.groups {
+                if g["name"].as_str().is_some_and(|name| name.to_lowercase().contains(&q)) {
+                    in_group.extend(array(&g["members"]).iter().filter_map(Value::as_str));
+                }
+            }
+        }
+        let variations = labels::variations(&self.nodes);
         let mut found: Vec<_> = self
             .nodes
             .iter()
-            .filter(|n| {
-                if !self.boxes.contains_key(key(n)) {
-                    return false;
+            .filter_map(|n| {
+                if !self.boxes.contains_key(key(n)) || (filter.quick && n["kind"] == "draft") {
+                    return None;
                 }
-                if !filter.quick {
-                    return (filter.kind == 0 || category(n) == filter.kind) && (filter.status == 0 || status(n) == filter.status);
+                let state = status(n);
+                if !filter.quick && ((filter.kind != 0 && category(n) != filter.kind) || (filter.status != 0 && state != filter.status)) {
+                    return None;
                 }
-                n["kind"] != "draft"
-                    && (q.is_empty()
-                        || [edit::title(n), words(n), t(tag(n)), t(KINDS[category(n)])].join(" ").to_lowercase().contains(&q)
-                        || self.groups.iter().any(|g| {
-                            array(&g["members"]).contains(&n["key"]) && g["name"].as_str().is_some_and(|s| s.to_lowercase().contains(&q))
-                        }))
+                let label = labels::label(self, n, variations.contains(key(n)));
+                if !q.is_empty() && !in_group.contains(key(n)) && !includes(n, &label, &q) {
+                    return None;
+                }
+                Some(Entry { node: n, state, label })
             })
             .collect();
         let sort = if filter.quick { 0 } else { filter.sort };
-        found.sort_by_cached_key(|n| {
+        found.sort_by_cached_key(|item| {
+            let n = item.node;
             let rank = match sort {
                 2 => category(n),
-                3 => status(n),
+                3 => item.state,
                 _ => 0,
             };
             let date = if filter.quick {
@@ -173,15 +198,16 @@ impl Canvas {
                 .child(filter_row("node-status", &STATES, list.status, p, cx))
                 .child(filter_row("node-sort", &SORT, list.sort, p, cx));
         }
-        let mut rows = div().id("board-node-matches").v_flex().min_h_0().overflow_y_scroll();
+        let mut rows = div().id("board-node-matches").v_flex().min_h_0().track_scroll(&list.scroll).overflow_y_scroll();
         if found.is_empty() {
             rows = rows.child(div().p(px(10.)).t_caption().child(t("canvas.find.empty")))
         }
-        for node in found {
+        for Entry { node, state, mut label } in found {
             let id = key(node).to_owned();
             let selected = self.selected.last() == Some(&id);
-            let state = status(node);
-            let label = t(if !list.quick && matches!(state, 1 | 2) { STATES[state] } else { tag(node) });
+            if !list.quick && matches!(state, 1 | 2) {
+                label = t(STATES[state]);
+            }
             let glyph = match media(node) {
                 "audio" => "music",
                 "video" => "type-video",
@@ -231,10 +257,7 @@ impl Canvas {
                     .child(div().flex_1().min_w_0().truncate().t_body().child(name))
                     .child(div().t_caption().text_color(if state == 2 { p.warning } else { p.tertiary }).child(label))
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.reveal(id.clone(), window, cx);
-                        if !this.manage.list.quick {
-                            this.panel = Some(Panel::Nodes)
-                        }
+                        this.choose_match(Some(&id), window, cx);
                     })),
             );
         }

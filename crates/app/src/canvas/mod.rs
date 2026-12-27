@@ -201,11 +201,8 @@ impl Canvas {
         .detach();
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder(t("canvas.find.placeholder")));
         cx.subscribe_in(&filter, window, |this, _, event: &InputEvent, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. })
-                && this.panel == Some(Panel::Nodes)
-                && let Some(node) = this.matches(cx).first()
-            {
-                this.reveal(key(node).to_owned(), window, cx);
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                this.choose_match(None, window, cx);
             }
             cx.notify();
         })
