@@ -15,6 +15,7 @@ impl Client {
             site: self.site.clone(),
             token: self.token.clone(),
             shared: Some(format!("/api/canvas/shared/{token}/")),
+            scope: self.scope.clone(),
             persist: self.persist,
         })
     }

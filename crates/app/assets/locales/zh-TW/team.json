@@ -1,4 +1,5 @@
 {
+  "changed": "原工作區已無法使用，已切換至「{workspace}」。",
   "workspace": "工作區",
   "personal": "個人",
   "switching": "正在切換工作區",

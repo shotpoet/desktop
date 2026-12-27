@@ -202,7 +202,7 @@ impl Canvas {
         let epoch = self.access_epoch;
         cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move {
-                let response = request.timeout(Duration::from_secs(10)).send().await.ok()?.error_for_status().ok()?;
+                let response = client.send(request.timeout(Duration::from_secs(10))).await.ok()?.error_for_status().ok()?;
                 response.headers().get(reqwest::header::CONTENT_LENGTH)?.to_str().ok()?.parse::<u64>().ok().filter(|size| *size > 0)
             })
             .await;

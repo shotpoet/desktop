@@ -345,13 +345,8 @@ impl Materials {
         } else {
             url_path(self.client.site().as_str(), path).ok_or_else(|| "unsupported file address".to_owned())?
         };
-        let mut response = self
-            .client
-            .request(reqwest_get(), &path)
-            .map_err(|error| error.to_string())?
-            .send()
-            .await
-            .map_err(|error| error.to_string())?;
+        let request = self.client.request(reqwest_get(), &path).map_err(|error| error.to_string())?;
+        let mut response = self.client.send(request).await.map_err(|error| error.to_string())?;
 
         if !response.status().is_success() {
             return Err(format!("status {}", response.status()));

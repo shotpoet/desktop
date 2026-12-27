@@ -39,6 +39,7 @@ impl From<api::Error> for CloudError {
             api::Error::Status { status, message } => Self::Status { status, message },
             api::Error::RateLimited { message, .. } => Self::Status { status: 429, message },
             api::Error::Unauthorized => Self::Status { status: 401, message: error.to_string() },
+            api::Error::WorkspaceGone => Self::Status { status: 409, message: error.to_string() },
             other => Self::Network(other.to_string()),
         }
     }
@@ -103,7 +104,7 @@ impl Cloud for Client {
     }
 
     async fn download(&self, path: &str) -> Result<reqwest::Response, CloudError> {
-        let response = self.request(reqwest::Method::GET, path)?.send().await.map_err(|error| CloudError::Network(error.to_string()))?;
+        let response = self.send(self.request(reqwest::Method::GET, path)?).await?;
 
         check_status(response).await
     }

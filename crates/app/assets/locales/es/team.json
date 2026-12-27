@@ -1,4 +1,5 @@
 {
+  "changed": "El espacio de trabajo anterior no está disponible. Se ha cambiado a {workspace}.",
   "workspace": "Espacio de trabajo",
   "personal": "Personal",
   "switching": "Cambiando de espacio de trabajo",

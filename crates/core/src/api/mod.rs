@@ -16,6 +16,7 @@ pub mod models;
 pub mod referral;
 pub mod site;
 pub mod teams;
+mod workspace;
 
 use crate::{auth::Handoff, config, session_file};
 
@@ -29,6 +30,9 @@ pub enum Error {
     /// 登录会话失效
     #[error("not signed in")]
     Unauthorized,
+    /// 工作区已失效，等待重新读取账户
+    #[error("This team workspace is no longer available")]
+    WorkspaceGone,
     /// 站点返回的错误信息，可能为空
     #[error("{0}")]
     Server(String),
@@ -85,6 +89,7 @@ pub struct Client {
     token: Arc<Mutex<Option<String>>>,
     /// 访客独立使用分享链接下的画布接口
     shared: Option<String>,
+    scope: workspace::Scope,
     /// 令牌是否与本机的 `session` 文件同步；测试用的客户端不读写这个文件
     persist: bool,
 }
@@ -183,7 +188,7 @@ impl Client {
         let site = config::site();
         let (token, persist) = session_file::load(&site);
 
-        Self { http, site, token: Arc::new(Mutex::new(token)), shared: None, persist }
+        Self { http, site, token: Arc::new(Mutex::new(token)), shared: None, scope: Default::default(), persist }
     }
 
     /// 指定站点与会话令牌的客户端，不读写本机的 `session` 文件；用于测试与不经本机会话的场景
@@ -193,7 +198,7 @@ impl Client {
             .build()
             .expect("valid http client");
 
-        Self { http, site, token: Arc::new(Mutex::new(token)), shared: None, persist: false }
+        Self { http, site, token: Arc::new(Mutex::new(token)), shared: None, scope: Default::default(), persist: false }
     }
 
     /// 站点的根地址
@@ -218,13 +223,23 @@ impl Client {
     }
 
     fn with_token(&self, token: Option<String>) -> Self {
-        Self { http: self.http.clone(), site: self.site.clone(), token: Arc::new(Mutex::new(token)), shared: None, persist: self.persist }
+        Self {
+            http: self.http.clone(),
+            site: self.site.clone(),
+            token: Arc::new(Mutex::new(token)),
+            shared: None,
+            scope: Default::default(),
+            persist: self.persist,
+        }
     }
 
     /// 站内路径的完整地址与带登录会话的请求头，供播放器等直接读取站内文件的组件使用；没有保存会话时请求头为空
     pub fn file_source(&self, path: &str) -> (String, Vec<(String, String)>) {
         if self.shared.is_some() {
             return (self.shared_file(path).map(String::from).unwrap_or_default(), Vec::new());
+        }
+        if self.workspace_gone() {
+            return (String::new(), Vec::new());
         }
         let headers = self.cookie().map(|cookie| vec![("Cookie".to_owned(), cookie)]).unwrap_or_default();
 
@@ -307,25 +322,12 @@ impl Client {
         if self.shared.is_some() {
             return self.shared_request(method, path);
         }
+        if self.workspace_gone() {
+            return Err(Error::WorkspaceGone);
+        }
         let cookie = self.cookie().ok_or(Error::Unauthorized)?;
 
         Ok(self.http.request(method, self.url(path)).header(header::COOKIE, cookie))
-    }
-
-    /// 仅在服务端拒绝当前请求携带的会话时退出。匿名文件和公开接口的响应保留状态码
-    async fn send(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response, Error> {
-        let (http, request) = request.build_split();
-        let request = request?;
-        let cookie = request.headers().get(header::COOKIE).cloned();
-        let response = http.execute(request).await?;
-        if response.status() == StatusCode::UNAUTHORIZED
-            && let Some(cookie) = cookie
-            && self.cookie().is_some_and(|current| current.as_bytes() == cookie.as_bytes())
-        {
-            self.forget()?;
-            return Err(Error::Unauthorized);
-        }
-        Ok(response)
     }
 
     /// 发送请求并读出完整响应，当前会话失效时返回 `Unauthorized`

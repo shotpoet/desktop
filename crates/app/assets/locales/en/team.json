@@ -1,4 +1,5 @@
 {
+  "changed": "The previous workspace is unavailable. Switched to {workspace}.",
   "workspace": "Workspace",
   "personal": "Personal",
   "switching": "Switching workspaces",

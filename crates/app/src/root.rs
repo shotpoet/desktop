@@ -88,20 +88,25 @@ impl Root {
 
     /// 以当前会话重新读取账户，切换工作区失败时也按服务端的实际工作区重建界面
     fn restore(&mut self, team: Option<String>, cx: &mut Context<Self>) {
-        let client = self.client.clone();
+        let forced = team.is_none() && matches!(self.status, Status::Switching);
+        let mut client = self.client.clone();
         let source = Arc::downgrade(&client);
 
         cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move {
-                let failed = match team.as_deref() {
-                    Some(key) => client.switch_workspace(key).await.is_err(),
-                    None => false,
+                let switched = match team.as_deref() {
+                    Some(key) => client.switch_workspace(key).await,
+                    None => Ok(()),
                 };
+                let gone = matches!(switched, Err(api::Error::WorkspaceGone));
+                if gone {
+                    client = Arc::new(client.transfer_session());
+                }
                 let account = client.account().await?;
                 let actual = account.workspace.as_ref().map_or("", |workspace| workspace.key.as_str());
                 let mismatch = team.as_deref().is_some_and(|key| key != actual);
 
-                Ok((account, failed || mismatch))
+                Ok((client, account, switched.is_err() || mismatch, gone))
             })
             .await;
             let _ = this.update(cx, |this, cx| {
@@ -109,8 +114,13 @@ impl Root {
                     return;
                 }
                 this.status = match result {
-                    Ok(Ok((account, failed))) => {
-                        if failed {
+                    Ok(Ok((client, account, failed, gone))) => {
+                        this.client = client;
+                        if forced || gone {
+                            this.pending_link = None;
+                            let workspace = account.workspace.as_ref().map_or_else(|| t("team.personal"), |team| team.name.clone());
+                            toast::error(cx, crate::i18n::t_with("team.changed", &[("workspace", workspace)]));
+                        } else if failed {
                             this.pending_link = None;
                             toast::error(cx, t("team.switchFailed"));
                         }
@@ -145,14 +155,24 @@ impl Root {
 
     fn reload_workspace(&mut self, source: Entity<AppStore>, team: Option<String>, cx: &mut Context<Self>) {
         let store = source.read(cx);
+        store.client.suspend_workspace();
         if let Some(local) = &store.local {
             local.saver.stop();
             local.tasks.stop();
         }
-        self.guest = None;
         self.pending_link = None;
         self.status = Status::Switching;
         self.shell = None;
+        // 分享链接的权限独立于工作区。保留当前访客编辑，正常离开后再移交会话
+        if self.guest.is_some() {
+            cx.notify();
+            return;
+        }
+        crate::ui::dialog::cancel(cx);
+        self.resume_switch(team, cx);
+    }
+
+    fn resume_switch(&mut self, team: Option<String>, cx: &mut Context<Self>) {
         self.client = Arc::new(self.client.transfer_session());
         self.restore(team, cx);
         cx.notify();
@@ -281,7 +301,7 @@ impl Render for Root {
                     cx.subscribe(&store, |this, source, event: &SwitchWorkspace, cx| this.switch_workspace(source, &event.0, cx)).detach();
                     cx.subscribe(&store, |this, source, _: &crate::store::WorkspaceGone, cx| {
                         let store = source.read(cx);
-                        if Arc::ptr_eq(&store.client, &this.client) {
+                        if matches!(this.status, Status::SignedIn(_)) && Arc::ptr_eq(&store.client, &this.client) {
                             this.reload_workspace(source, None, cx);
                         }
                     })

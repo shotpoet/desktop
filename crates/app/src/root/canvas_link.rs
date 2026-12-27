@@ -41,6 +41,10 @@ impl Root {
                         return;
                     }
                     this.guest = None;
+                    if matches!(this.status, Status::Switching) {
+                        this.resume_switch(None, cx);
+                        return;
+                    }
                     if this.shell.is_some() && !crate::workspace::layout::Layout::get(cx).sidebar_collapsed {
                         toast::set_inset(cx, crate::workspace::layout::SIDEBAR_WIDTH);
                     }

@@ -10,6 +10,8 @@ Open **Members and invitations** in the account menu, click the team name on a c
 
 To join a team, paste the invitation link from your email into **Join team** and confirm the team and inviter. The link must match the site and the signed-in account. When you join from a canvas, the canvas stays open in its original workspace. Switch workspaces from the account menu after closing it.
 
+If a team workspace becomes unavailable, the app stops writes to that workspace, refreshes the account, and shows the current workspace. A canvas opened through a guest link keeps its own access. The switch takes effect when you leave that canvas.
+
 Select a personal or team workspace in the account menu. Open **Disk library** from the same menu or the lower-right corner of the workbench. Each workspace has its own save location. Team members who choose the same shared folder can access files synced by their teammates. Use separate folders for personal and team workspaces.
 
 - **Local or mounted folder** — Click **Choose folder** or enter an absolute path. You need permission to create, write, rename, and delete files in the folder.

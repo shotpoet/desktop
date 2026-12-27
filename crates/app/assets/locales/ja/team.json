@@ -1,4 +1,5 @@
 {
+  "changed": "元のワークスペースを利用できないため、「{workspace}」に切り替えました。",
   "workspace": "ワークスペース",
   "personal": "個人",
   "switching": "ワークスペースを切り替えています",

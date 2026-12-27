@@ -151,11 +151,42 @@ impl AppStore {
 
     pub fn new(client: Arc<Client>, account: Account, cx: &mut Context<Self>) -> Self {
         let mut this = Self::blank(client, account);
+        this.watch_workspace(cx);
         this.load_projects(cx);
         this.poll(cx);
         this.start_local(cx);
         this.start_account(cx);
         this
+    }
+
+    /// 工作区失效可能来自前台请求、本机保存或后台协作。访客与剪辑子视图共用主工作区的监听
+    fn watch_workspace(&self, cx: &mut Context<Self>) {
+        let team = self.account.workspace.as_ref().map(|team| team.key.as_str());
+        let mut gone = self.client.watch_workspace(team);
+        cx.spawn(async move |this, cx| {
+            if gone.wait_for(|value| *value).await.is_ok() {
+                let _ = this.update(cx, |_, cx| cx.emit(WorkspaceGone));
+            }
+        })
+        .detach();
+        if team.is_none() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(30)).await;
+                let Ok(client) = this.update(cx, |store, _| store.client.clone()) else { break };
+                let result = shotpoet_core::spawn(async move { client.check_workspace().await }).await;
+                if matches!(result, Ok(Err(Error::Unauthorized))) {
+                    let _ = this.update(cx, |_, cx| cx.emit(SessionExpired));
+                    break;
+                }
+                if matches!(result, Ok(Err(Error::WorkspaceGone))) {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     /// 访客会话独立加载画布和缩略图，不挂接个人或团队资源库
