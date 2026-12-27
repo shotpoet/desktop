@@ -1,4 +1,5 @@
 {
+  "checkDrafts": "El resultado actual o un borrador vinculado ha cambiado, se está guardando o está en la cola de generación. Revísalo antes de reintentar.",
   "remove": "¿Eliminar la versión {number}?",
   "removeText": "El nodo cambiará a una versión de texto contigua.",
   "removeScript": "El nodo cambiará a una versión de guion contigua.",

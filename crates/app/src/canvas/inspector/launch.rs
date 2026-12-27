@@ -62,6 +62,24 @@ impl Launch {
         self.0.contains_key(id)
     }
 
+    /// 切换和删除版本会改写直接引用该版本的草稿
+    pub(super) fn version_links(nodes: &[Value], source: &str) -> Self {
+        Self(
+            nodes
+                .iter()
+                .filter(|node| {
+                    (node["kind"] == "generation" && key(node) == source)
+                        || (node["kind"] == "draft" && array(&node["inputs"]).iter().any(|input| input["node"] == source))
+                })
+                .map(|node| (key(node).to_owned(), state(node, node)))
+                .collect(),
+        )
+    }
+
+    pub(super) fn queued(&self, canvas: &Canvas) -> bool {
+        self.0.keys().any(|id| canvas.in_run(id))
+    }
+
     pub(in crate::canvas) fn same_content(node: &Value, other: &Value) -> bool {
         string(&node["name"]) == string(&other["name"]) && state(node, node) == state(other, other)
     }

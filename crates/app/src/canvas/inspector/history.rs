@@ -21,6 +21,7 @@ struct Review {
     text: Option<String>,
     script: Option<Value>,
     versions: Vec<String>,
+    links: Launch,
     failed: HashSet<String>,
     action: Action,
     focus: FocusHandle,
@@ -147,6 +148,7 @@ impl Canvas {
             text: matches!(edit.kind.as_str(), "text" | "script").then(|| string(&edit.value["text"]).to_owned()),
             script: (edit.kind == "script").then(|| edit.value["script"].clone()),
             versions,
+            links: Launch::version_links(&self.nodes, key),
             failed: HashSet::new(),
             action,
             focus: cx.focus_handle(),
@@ -281,6 +283,17 @@ impl Canvas {
             })
     }
 
+    fn version_links_current(&self, review: &Review, cx: &App) -> bool {
+        review.links == Launch::version_links(&self.nodes, &review.key)
+            && !review.links.queued(self)
+            && !self.inspector.held.iter().any(|edit| {
+                edit.key != review.key
+                    && review.links.includes(&edit.key)
+                    && self.node(&edit.key).is_some_and(|node| edit.matches(node))
+                    && (edit.dirty() || edit.save_error.is_some() || edit.saving > 0 || edit.composing(cx))
+            })
+    }
+
     fn request_version(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         let history = &self.inspector.history;
         let Some(review) = &history.open else { return };
@@ -300,8 +313,12 @@ impl Canvas {
             toast::error(cx, t("canvas.history.changed"));
             return;
         }
+        if !self.version_links_current(review, cx) {
+            self.close_node_history(window, cx);
+            return toast::error(cx, t("canvasVersions.checkDrafts"));
+        }
         self.inspector.history.open.as_mut().unwrap().action = action;
-        self.refresh(cx);
+        self.load(true, cx);
         cx.notify();
     }
 
@@ -463,8 +480,11 @@ impl Canvas {
             && !self.refresh_pending
             && !self.busy
         {
+            let current = self.version_links_current(review, cx);
             self.close_node_history(window, cx);
-            if enabled {
+            if !current {
+                toast::error(cx, t("canvasVersions.checkDrafts"));
+            } else if enabled {
                 self.save_and_send(method, "version", body, cx);
             } else {
                 toast::error(cx, t(if self.failed { "canvas.node.versionFailed" } else { "canvas.history.changed" }));

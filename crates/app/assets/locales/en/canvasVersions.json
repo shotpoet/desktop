@@ -1,4 +1,5 @@
 {
+  "checkDrafts": "The current result or a linked draft has changed, is saving or is queued for generation. Check it before retrying.",
   "remove": "Delete version {number}?",
   "removeText": "The node will switch to an adjacent text version.",
   "removeScript": "The node will switch to an adjacent script version.",
