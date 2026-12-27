@@ -8,13 +8,47 @@ pub(super) struct Participant {
     pub(super) peer: Peer,
     pub(super) seen: Instant,
     start: Option<XY>,
+    badge: Badge,
+}
+
+#[derive(Clone)]
+struct Badge {
+    label: String,
+    slot: usize,
 }
 
 impl Participant {
-    pub(super) fn received(peer: Peer, previous: Option<&Self>) -> Self {
+    pub(super) fn received(peer: Peer, client: &str, peers: &BTreeMap<String, Self>) -> Self {
         let seen = Instant::now();
+        let previous = peers.get(client).filter(|p| p.peer.user == peer.user);
         let start = previous.and_then(|old| old.point(seen)).filter(|&point| peer.x.zip(peer.y) != Some(point));
-        Self { peer, seen, start }
+        let badge = previous
+            .filter(|p| p.peer.name == peer.name)
+            .or_else(|| peers.values().find(|p| p.peer.user == peer.user && p.peer.name == peer.name))
+            .map(|p| p.badge.clone())
+            .unwrap_or_else(|| {
+                let mut label = peer.name.clone();
+                let mut n = 1;
+                while peers.values().any(|p| p.badge.label == label) {
+                    n += 1;
+                    label = format!("{} · {n}", peer.name);
+                }
+                let first = color_index(&peer.name);
+                let slot = (0..7)
+                    .map(|offset| (first + offset) % 7)
+                    .find(|slot| peers.values().all(|p| p.badge.slot != *slot))
+                    .unwrap_or_else(|| color_index(&peer.user));
+                Badge { label, slot }
+            });
+        Self { peer, seen, start, badge }
+    }
+
+    pub(super) fn label(&self) -> &str {
+        &self.badge.label
+    }
+
+    pub(super) fn color(&self, p: Palette) -> Rgba {
+        group_color(self.badge.slot, p)
     }
 
     pub(super) fn moving(&self, now: Instant) -> bool {
@@ -36,10 +70,36 @@ impl Participant {
 #[derive(Default)]
 pub(super) struct Members {
     pub(super) open: bool,
-    pub(super) following: Option<String>,
+    pub(super) following: Option<Follow>,
     target: BoundsCell,
     glide: Option<Glide>,
     reduce_motion: bool,
+}
+
+pub(super) struct Follow {
+    client: String,
+    user: String,
+    badge: Badge,
+    interrupted: Option<Task<()>>,
+}
+
+impl Members {
+    pub(super) fn disconnected(&mut self, cx: &mut Context<Canvas>) {
+        self.open = false;
+        self.glide = None;
+        if let Some(follow) = &mut self.following
+            && follow.interrupted.is_none()
+        {
+            follow.interrupted = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs(15)).await;
+                let _ = this.update(cx, |this, cx| this.stop_following(cx));
+            }));
+        }
+    }
+
+    pub(super) fn is_following(&self, client: &str) -> bool {
+        self.following.as_ref().is_some_and(|follow| follow.client == client && follow.interrupted.is_none())
+    }
 }
 
 struct Glide {
@@ -59,11 +119,6 @@ impl Canvas {
         })
     }
 
-    fn following(&self) -> Option<&Participant> {
-        let client = self.room.members.following.as_ref()?;
-        self.room.peers.get(client).filter(|member| self.room.member_tag.is_empty() || member.peer.user != self.room.member_tag)
-    }
-
     pub(in crate::canvas) fn stop_following(&mut self, cx: &mut Context<Self>) {
         if self.room.members.following.take().is_some() {
             self.room.members.glide = None;
@@ -72,19 +127,75 @@ impl Canvas {
         }
     }
 
+    pub(in crate::canvas) fn selection_badge(&self, node: &str, p: Palette) -> Option<AnyElement> {
+        let users: BTreeMap<_, _> = self
+            .other_members()
+            .filter(|(_, member)| member.peer.nodes.iter().any(|v| v == node))
+            .map(|(_, member)| (&member.peer.user, member))
+            .collect();
+        if users.is_empty() {
+            return None;
+        }
+        let names = users.values().map(|m| m.label()).collect::<Vec<_>>().join(" · ");
+        let mut badge = div()
+            .id("other-selections")
+            .h_flex()
+            .items_center()
+            .tooltip(tooltip::text(format!("{}\n{names}", t("canvasLive.sharedSelection"))));
+        for (i, user) in users.values().take(3).enumerate() {
+            badge = badge.child(
+                initial(user.label(), user.color(p), p).size(px(20.)).border_1().border_color(p.surface).when(i > 0, |d| d.ml(px(-6.))),
+            );
+        }
+        Some(badge.into_any_element())
+    }
+
+    fn jump_to_presence(&mut self, client: &str, user: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(member) = self.room.peers.get(client).filter(|member| member.peer.user == user) else { return };
+        let ids: Vec<_> = member.peer.nodes.iter().filter(|id| self.boxes.contains_key(*id)).cloned().collect();
+        self.room.members.open = false;
+        if !ids.is_empty() {
+            self.stop_following(cx);
+            self.select(ids, cx);
+            self.fit(true);
+            self.viewport_changed(cx);
+        }
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
     /// 镜头按缩放倍数插值，指针和选区变化不会重新开始过渡
     pub(in crate::canvas) fn sync_follow(&mut self, window: &mut Window) {
         if self.room.members.open && self.other_members().next().is_none() {
             self.room.members.open = false;
         }
-        if self.room.members.following.is_none() {
+        let Some(follow) = &mut self.room.members.following else { return };
+        if follow.user == self.room.member_tag {
+            self.room.members.following = None;
+            self.room.members.glide = None;
             return;
         }
-        let Some(view) = self.following().and_then(Participant::view) else {
+        // 同账号多个窗口优先跟随原窗口，关闭后再接续同一成员最近共享的视角
+        let next = self
+            .room
+            .peers
+            .iter()
+            .filter(|(_, peer)| peer.peer.user == follow.user)
+            .filter_map(|(client, peer)| peer.view().map(|view| (client, peer, view)))
+            .max_by_key(|(client, peer, _)| (*client == &follow.client, peer.seen));
+        let Some((client, peer, view)) = next else {
+            if follow.interrupted.is_some() {
+                return;
+            }
             self.room.members.following = None;
             self.room.members.glide = None;
             return;
         };
+        if follow.client != *client || follow.interrupted.is_some() || follow.badge.label != peer.badge.label {
+            follow.client.clone_from(client);
+            follow.badge.clone_from(&peer.badge);
+            follow.interrupted = None;
+        }
         let (width, height) = self.visible_size();
         let scale = (width / view.width).min(height / view.height).clamp(0.05, 8.);
         let camera = (width / 2. - view.x * scale, height / 2. - view.y * scale);
@@ -130,15 +241,16 @@ impl Canvas {
             .h(px(32.))
             .px(px(4.))
             .hover(move |el| el.bg(p.surface_hover));
-        if let Some(member) = self.following() {
-            let name = &member.peer.name;
+        if let Some(member) = &self.room.members.following {
+            let name = &member.badge.label;
+            let label = if member.interrupted.is_some() { "canvasLive.waiting" } else { "canvas.room.following" };
             return Some(
                 button
                     .gap(px(6.))
                     .max_w(px(160.))
                     .bg(p.surface_hover)
-                    .child(initial(name, user_color(name, p), p))
-                    .child(div().min_w_0().t_caption().truncate().child(t_with("canvas.room.following", &[("name", name.clone())])))
+                    .child(initial(name, group_color(member.badge.slot, p), p))
+                    .child(div().min_w_0().t_caption().truncate().child(t_with(label, &[("name", name.clone())])))
                     .child(icon("close", 12, p.secondary))
                     .tooltip(tooltip::text(t("canvas.room.stop")))
                     .on_click(cx.listener(|this, _, _, cx| this.stop_following(cx)))
@@ -160,9 +272,8 @@ impl Canvas {
             return None;
         }
         for (index, (_, member)) in users.values().take(3).enumerate() {
-            let name = &member.peer.name;
-            button =
-                button.child(initial(name, user_color(name, p), p).when(index > 0, |el| el.ml(px(-6.))).border_2().border_color(p.surface));
+            button = button
+                .child(initial(member.label(), member.color(p), p).when(index > 0, |el| el.ml(px(-6.))).border_2().border_color(p.surface));
         }
         if users.len() > 3 {
             button = button.child(
@@ -186,7 +297,7 @@ impl Canvas {
         if self.room.members.open {
             let mut menu = div()
                 .id("canvas-members-list")
-                .w(px(240.))
+                .w(px(288.))
                 .max_h(px(360.))
                 .overflow_y_scroll()
                 .v_flex()
@@ -197,12 +308,37 @@ impl Canvas {
                 .child(div().p(px(8.)).t_caption().text_color(p.tertiary).child(format!("{label} · {}", users.len())));
             for (index, (client, member)) in users.into_values().enumerate() {
                 let client = client.to_owned();
-                let name = &member.peer.name;
+                let user = member.peer.user.clone();
+                let name = member.label().to_owned();
                 let enabled = member.view().is_some();
+                let selected = member.peer.nodes.iter().filter(|id| self.boxes.contains_key(*id)).collect::<Vec<_>>();
+                let mut info = div().flex_1().min_w_0().v_flex().child(div().t_body().truncate().child(name.clone()));
+                let mut jump = None;
+                if let Some(node) = selected.last().and_then(|id| self.node(id)) {
+                    let title = super::super::edit::title(node);
+                    let title = if selected.len() > 1 { format!("{title}  +{}", selected.len() - 1) } else { title };
+                    info = info.child(div().t_caption().text_color(p.secondary).truncate().child(title));
+                    let key = client.clone();
+                    let actor = user.clone();
+                    jump = Some(
+                        div()
+                            .id(("peer-selection", index))
+                            .p(px(5.))
+                            .rounded(px(8.))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(p.surface_pressed))
+                            .tooltip(tooltip::text(t("canvasLive.jump")))
+                            .child(icon("zoom-focus", 16, p.primary))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.jump_to_presence(&key, &actor, window, cx);
+                            })),
+                    );
+                }
                 menu = menu.child(
                     div()
                         .id(("canvas-follow", index))
-                        .h(px(38.))
+                        .h(px(if jump.is_some() { 52. } else { 38. }))
                         .flex_none()
                         .h_flex()
                         .px(px(8.))
@@ -210,18 +346,24 @@ impl Canvas {
                         .items_center()
                         .rounded(px(10.))
                         .text_color(p.primary)
-                        .child(initial(name, user_color(name, p), p))
-                        .child(div().flex_1().min_w_0().t_body().truncate().child(name.clone()))
-                        .when(!enabled, |el| el.opacity(0.55))
+                        .child(initial(&name, member.color(p), p))
+                        .child(info)
+                        .children(jump)
                         .when(enabled, |el| {
                             el.cursor_pointer()
                                 .hover(move |el| el.bg(p.surface_hover))
                                 .child(div().t_caption().text_color(p.secondary).child(t("canvas.room.follow")))
                                 .on_click(cx.listener(move |this, _, window, cx| {
+                                    let Some(peer) = this.room.peers.get(&client).filter(|m| m.peer.user == user && m.view().is_some())
+                                    else {
+                                        return;
+                                    };
+                                    let badge = peer.badge.clone();
                                     this.room.members.open = false;
                                     this.save_viewport(cx);
                                     this.room.members.reduce_motion = cx.reduce_motion();
-                                    this.room.members.following = Some(client.clone());
+                                    this.room.members.following =
+                                        Some(Follow { client: client.clone(), user: user.clone(), badge, interrupted: None });
                                     this.focus.focus(window, cx);
                                     this.announce(false);
                                     cx.notify();

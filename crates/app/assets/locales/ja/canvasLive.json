@@ -1,3 +1,6 @@
 {
+  "waiting": "{name} の再接続を待機中",
+  "jump": "メンバーの選択範囲を表示",
+  "sharedSelection": "同じノードを選択しているメンバー",
   "reconnect": "キャンバスに再接続中"
 }

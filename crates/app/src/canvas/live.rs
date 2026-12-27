@@ -242,7 +242,7 @@ impl Canvas {
             Signal::Disconnected => {
                 self.room.online = Some(false);
                 self.room.peers.clear();
-                self.room.members = Default::default();
+                self.room.members.disconnected(cx);
                 self.pull_live(PRESENCE_GAP, false, cx);
             }
             Signal::Denied => self.deny_access(cx),
@@ -250,10 +250,10 @@ impl Canvas {
             Signal::Change => return self.pull_live(PRESENCE_GAP, false, cx),
             Signal::Comments => return self.reload_comments(cx),
             Signal::Join { client, presence } | Signal::Presence { client, presence } => {
-                if self.read_only || client == self.client_key {
+                if self.read_only || client == self.client_key || presence.user.is_empty() {
                     return;
                 }
-                let peer = members::Participant::received(presence, self.room.peers.get(&client));
+                let peer = members::Participant::received(presence, &client, &self.room.peers);
                 self.room.peers.insert(client, peer);
                 if join {
                     self.announce(true);
@@ -354,24 +354,31 @@ impl Canvas {
         let mut layer = div().absolute().inset_0().overflow_hidden();
         let now = Instant::now();
         let reduce_motion = cx.reduce_motion();
+        let mut outlines = BTreeMap::<&str, Vec<&str>>::new();
         for (client, participant) in self.other_members() {
             let peer = &participant.peer;
-            let color = user_color(&peer.name, p);
-            if self.room.members.following.as_deref() == Some(client) {
+            let color = participant.color(p);
+            if self.room.members.is_following(client) {
                 layer = layer.child(div().absolute().inset_0().border_2().border_color(color));
             }
             for key in &peer.nodes {
                 if let Some((x, y, w, h)) = self.node_box(key) {
+                    let users = outlines.entry(key).or_default();
+                    if users.len() >= 3 || users.contains(&peer.user.as_str()) {
+                        continue;
+                    }
+                    users.push(&peer.user);
+                    let gap = users.len() as f32 * 2.;
                     let (left, top) = self.screen(x, y);
                     let (right, bottom) = self.screen(x + w, y + h);
                     layer = layer.child(
                         div()
                             .absolute()
-                            .left(px(left - 2.))
-                            .top(px(top - 2.))
-                            .w(px(right - left + 4.))
-                            .h(px(bottom - top + 4.))
-                            .rounded(px(12.))
+                            .left(px(left - gap))
+                            .top(px(top - gap))
+                            .w(px(right - left + 2. * gap))
+                            .h(px(bottom - top + 2. * gap))
+                            .rounded(px(10. + gap))
                             .border_2()
                             .border_color(color),
                     );
@@ -396,7 +403,7 @@ impl Canvas {
                             .py(px(2.))
                             .t_caption()
                             .truncate()
-                            .child(peer.name.clone()),
+                            .child(participant.label().to_owned()),
                     ),
                 );
             }
@@ -409,8 +416,11 @@ impl Canvas {
 }
 
 fn user_color(id: &str, p: Palette) -> Rgba {
-    let index = id.chars().fold(0, |value, letter| (value * 31 + usize::from(letter.encode_utf16(&mut [0; 2])[0])) % 997);
-    group_color(index, p)
+    group_color(color_index(id), p)
+}
+
+fn color_index(id: &str) -> usize {
+    id.chars().fold(0, |value, letter| (value * 31 + usize::from(letter.encode_utf16(&mut [0; 2])[0])) % 997) % 7
 }
 
 pub(super) fn group_color(index: usize, p: Palette) -> Rgba {

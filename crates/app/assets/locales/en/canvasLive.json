@@ -1,3 +1,6 @@
 {
+  "waiting": "Waiting for {name}",
+  "jump": "Show this member’s selection",
+  "sharedSelection": "Also selecting this node",
   "reconnect": "Reconnecting to the canvas"
 }

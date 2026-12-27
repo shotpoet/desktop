@@ -1,3 +1,6 @@
 {
+  "waiting": "Esperando a {name}",
+  "jump": "Mostrar la selección de este miembro",
+  "sharedSelection": "También han seleccionado este nodo",
   "reconnect": "Reconectando al lienzo"
 }

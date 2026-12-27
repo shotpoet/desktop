@@ -1,3 +1,6 @@
 {
+  "waiting": "等待 {name} 重新连接",
+  "jump": "定位到对方选中的节点",
+  "sharedSelection": "也选中了此节点的成员",
   "reconnect": "正在重新连接画布"
 }
