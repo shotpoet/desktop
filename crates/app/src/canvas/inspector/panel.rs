@@ -516,6 +516,25 @@ impl Canvas {
         let popup = self.inspector_popup(window, cx);
         div()
             .id("canvas-inspector")
+            .when(generation && self.owner() && !locked, |d| {
+                d.capture_action(cx.listener(|this, action: &gpui_kit::component::input::Enter, window, cx| {
+                    let Some(edit) = this.inspector.active.as_ref() else { return };
+                    if this.inspector.menu.is_some()
+                        || edit.composing(cx)
+                        || ![&edit.editor, &edit.audio_input].iter().any(|e| e.read(cx).focus_handle(cx).is_focused(window))
+                    {
+                        return;
+                    }
+                    if !action.secondary && this.tools.enter_sends == action.shift {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    if !this.tools.enter_held && !this.busy && !this.closing && this.panel.is_none() {
+                        this.tools.enter_held = true;
+                        this.generate_selected(cx);
+                    }
+                }))
+            })
             .when(self.owner() && self.accepts_inputs(&node), |d| {
                 d.on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| this.drop_files(paths, window, cx)))
             })

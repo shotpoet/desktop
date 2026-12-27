@@ -349,7 +349,9 @@ impl Canvas {
                         }
                         this.schedule_save(cx);
                     }
-                    InputEvent::PressEnter { secondary: true, .. } => this.generate_selected(cx),
+                    InputEvent::PressEnter { secondary: true, .. } if edit.kind == "script" && !edit.composing(cx) => {
+                        this.generate_selected(cx)
+                    }
                     InputEvent::Blur => this.schedule_save(cx),
                     _ => {}
                 }

@@ -10,6 +10,8 @@ const CROSS: f32 = 44.;
 
 pub(super) struct Toolbar {
     pub(super) minimap: bool,
+    pub(super) enter_sends: bool,
+    pub(super) enter_held: bool,
     pub(super) map_drag: Option<minimap::Projection>,
     dock: &'static str,
     at: Option<XY>,
@@ -31,15 +33,26 @@ impl Toolbar {
             .into_iter()
             .map(|p| (p, BoundsCell::default()))
             .collect();
-        Self { dock, at, anchors, drag: None, bounds: BoundsCell::default(), minimap: state["minimap"] != false, map_drag: None }
+        Self {
+            dock,
+            at,
+            anchors,
+            drag: None,
+            bounds: BoundsCell::default(),
+            minimap: state["minimap"] != false,
+            enter_sends: state["enterSends"] == true,
+            enter_held: false,
+            map_drag: None,
+        }
     }
 
-    fn save(&self) {
+    pub(super) fn save(&self) {
         let file = Self::file();
         if let Some(parent) = file.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let _ = std::fs::write(file, json!({"dock":self.dock,"at":self.at,"minimap":self.minimap}).to_string());
+        let state = json!({"dock":self.dock,"at":self.at,"minimap":self.minimap,"enterSends": self.enter_sends});
+        let _ = std::fs::write(file, state.to_string());
     }
 
     fn vertical(&self) -> bool {
@@ -95,11 +108,18 @@ impl Canvas {
 
     pub(super) fn flyout_rect(&self, panel: Panel) -> Rect {
         let (width, height) = self.toolbar_area();
-        let w = (width - EDGE * 2.).clamp(120., if panel == Panel::Group { 240. } else { 320. });
+        let max_width = match panel {
+            Panel::Group => 240.,
+            Panel::Help if self.read_only => 640.,
+            Panel::Help => 940.,
+            _ => 320.,
+        };
+        let w = (width - EDGE * 2.).clamp(120., max_width);
         let h = (height - EDGE - TOP).clamp(
             100.,
             match panel {
                 Panel::Dock => 208.,
+                Panel::Help => 660.,
                 Panel::Group if self.read_only => 140.,
                 Panel::Group => 324.,
                 _ => 520.,

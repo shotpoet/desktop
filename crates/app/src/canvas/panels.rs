@@ -2,6 +2,7 @@
 
 mod nodes;
 mod resources;
+mod shortcuts;
 use super::surface::tool;
 use super::*;
 pub(super) use nodes::List;
@@ -503,41 +504,7 @@ impl Canvas {
                     );
                 }
             }
-            Panel::Help => {
-                for (binding, label) in [
-                    ("V", "selectTool"),
-                    ("H", "handTool"),
-                    ("F", "fitTree"),
-                    ("B", "bypass"),
-                    ("⌘ / Ctrl + A", "selectAll"),
-                    ("← ↑ ↓ →", "moveAlongTree"),
-                    ("⌘ / Ctrl + L", "link"),
-                    ("⌘ / Ctrl + ⇧ + G", "ungroup"),
-                    ("Enter", "newVersion"),
-                    ("Delete", "delete"),
-                    ("?", "thisPanel"),
-                    ("Space", "pan"),
-                    ("⌘ / Ctrl + 0", "fitAll"),
-                    ("⌘ / Ctrl + 1", "actualSize"),
-                    ("⌘ / Ctrl + F", "find"),
-                    ("⌘ / Ctrl + C", "copy"),
-                    ("⌘ / Ctrl + V", "paste"),
-                    ("⌘ / Ctrl + D", "duplicate"),
-                    ("Alt + ↗", "dragCopy"),
-                    ("⌘ / Ctrl + Z", "undo"),
-                    ("⌘ / Ctrl + ⇧ + Z", "redo"),
-                    ("⇧ + F", "frame"),
-                    ("M", "minimap"),
-                    ("⌘ / Ctrl + G", "group"),
-                    ("⌘ / Ctrl + Enter", "generate"),
-                    ("Tab", "continue"),
-                    ("Esc", "deselect"),
-                ] {
-                    body = body.child(
-                        div().h_flex().justify_between().p(px(6.)).t_small().child(t(&format!("canvas.shortcuts.{label}"))).child(binding),
-                    );
-                }
-            }
+            Panel::Help => return self.shortcut_panel(cx),
             Panel::Templates => body = body.child(self.template_panel(window, cx)),
             Panel::Library | Panel::Replace | Panel::Inputs => return self.resource_panel(panel, window, cx),
         }

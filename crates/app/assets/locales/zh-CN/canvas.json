@@ -434,6 +434,8 @@
     }
   },
   "shortcuts": {
+    "editNode": "编辑节点",
+    "sendKey": "生成快捷键",
     "title": "键盘快捷键",
     "close": "关闭",
     "or": "或",

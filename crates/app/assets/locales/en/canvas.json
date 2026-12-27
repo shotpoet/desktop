@@ -450,6 +450,8 @@
     }
   },
   "shortcuts": {
+    "editNode": "Edit node",
+    "sendKey": "Generate with",
     "title": "Keyboard shortcuts",
     "close": "Close",
     "or": "or",

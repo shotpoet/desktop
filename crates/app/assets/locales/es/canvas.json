@@ -450,6 +450,8 @@
     }
   },
   "shortcuts": {
+    "editNode": "Editar nodo",
+    "sendKey": "Atajo para generar",
     "title": "Atajos de teclado",
     "close": "Cerrar",
     "or": "o",

@@ -165,6 +165,7 @@ impl Canvas {
         cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
                 this.space = false;
+                this.tools.enter_held = false;
                 this.release_tools(cx);
                 cx.notify();
             }
@@ -722,6 +723,7 @@ impl Render for Canvas {
                 && self.viewer.is_none()
                 && !self.studio.active()
                 && !self.cut.full()
+                && self.panel != Some(Panel::Help)
                 && self.drag.is_none(),
             |canvas| {
                 use gpui_kit::base::input;
@@ -781,6 +783,9 @@ impl Render for Canvas {
                 }
             }))
             .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, cx| {
+                if event.keystroke.key == "enter" {
+                    this.tools.enter_held = false;
+                }
                 if event.keystroke.key == "space" {
                     this.space = false;
                     cx.notify();
