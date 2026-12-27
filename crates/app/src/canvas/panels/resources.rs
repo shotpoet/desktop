@@ -230,7 +230,9 @@ impl Canvas {
         let lib = &self.library;
         let mut scope = HashSet::new();
         if lib.source == Source::Project {
-            scope.extend(lib.project.iter().map(String::as_str));
+            if self.agent_enabled(cx) && self.title.linked.is_some() {
+                scope.extend(lib.project.iter().map(String::as_str));
+            }
             for node in &self.nodes {
                 scope.insert(key(&node["generation"]));
                 scope.insert(text(&node["upload"]["output"]["id"]));
@@ -240,7 +242,7 @@ impl Canvas {
         }
         let kind = self.resource_kind(panel);
         let query = lib.query(cx);
-        let linked = self.title.linked.as_ref().map(|project| project.key.as_str());
+        let linked = self.title.linked.as_ref().filter(|_| self.agent_enabled(cx)).map(|project| project.key.as_str());
         lib.files
             .iter()
             .filter(|item| {
@@ -266,7 +268,8 @@ impl Canvas {
         }
         let client = self.client(cx);
         let epoch = self.access_epoch;
-        let path = self.title.linked.as_ref().map(|_| self.endpoint("assets"));
+        let link = self.title.linked.as_ref().filter(|_| self.agent_enabled(cx)).map(|p| p.key.clone());
+        let path = link.as_ref().map(|_| self.endpoint("assets"));
         self.library.reading = Some(cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move {
                 let assets = async {
@@ -286,7 +289,9 @@ impl Canvas {
                 if !this.owner() || this.denied || this.client(cx).workspace_gone() {
                     return;
                 }
+                let linked = this.agent_enabled(cx) && link.is_some() && this.title.linked.as_ref().map(|p| &p.key) == link.as_ref();
                 let lib = &mut this.library;
+                lib.project.clear();
                 lib.failed.clear();
                 if let Ok((made, uploads, assets)) = result {
                     for result in [&made, &uploads, &assets] {
@@ -311,10 +316,10 @@ impl Canvas {
                     } else {
                         lib.failed.push(Source::Uploaded);
                     }
-                    if let Ok(assets) = assets {
+                    if linked && let Ok(assets) = assets {
                         lib.project =
                             array(&assets["assets"]).iter().filter_map(|asset| asset["file"]["id"].as_str().map(str::to_owned)).collect();
-                    } else {
+                    } else if linked {
                         lib.failed.push(Source::Project);
                     }
                     lib.files.sort_by_key(|item| std::cmp::Reverse(item.created));

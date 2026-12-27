@@ -13,7 +13,7 @@ impl Canvas {
     }
 
     fn decline_card(&mut self, key: String, run: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.assistant.saving || !self.owner() {
+        if self.assistant.saving || !self.agent_enabled(cx) {
             return;
         }
         self.assistant.composer.keep_decline(cx);
@@ -151,7 +151,7 @@ impl Canvas {
                         .small()
                         .disabled(self.assistant.saving || self.busy || self.fetching)
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            if !this.owner() || this.assistant.saving || this.busy || this.fetching {
+                            if !this.agent_enabled(cx) || this.assistant.saving || this.busy || this.fetching {
                                 return;
                             }
                             if !this.assistant.messages.iter().any(|m| m.seq == seq && m.content == expected)

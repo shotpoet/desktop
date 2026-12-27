@@ -231,7 +231,7 @@ impl Canvas {
     }
 
     pub(in crate::canvas) fn request_agent_run(&mut self, ids: Vec<String>, card: Value, cx: &mut Context<Self>) {
-        if !self.current_run_card(&card) {
+        if !self.agent_enabled(cx) || !self.current_run_card(&card) {
             toast::error(cx, t("canvasAgent.activity.changed"));
             return;
         }
@@ -356,7 +356,14 @@ impl Canvas {
     }
 
     fn plan_issue(&self, rows: &[PlanRow], cx: &App) -> Option<String> {
-        if self.inspector.run.planning.as_ref().and_then(|p| p.card.as_ref()).is_some_and(|card| !self.current_run_card(card)) {
+        if self
+            .inspector
+            .run
+            .planning
+            .as_ref()
+            .and_then(|p| p.card.as_ref())
+            .is_some_and(|card| !self.agent_enabled(cx) || !self.current_run_card(card))
+        {
             return Some(t("canvasAgent.activity.changed"));
         }
         let ready = rows.iter().filter(|row| row.blocked.is_none());

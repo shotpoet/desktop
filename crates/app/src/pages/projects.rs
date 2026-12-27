@@ -60,8 +60,9 @@ pub fn recent(agents: &[Project], canvases: &[CanvasProject]) -> Vec<(Kind, usiz
     entries.into_iter().map(|(_, kind, i)| (kind, i)).collect()
 }
 
-pub fn choices(p: Palette, selected: Option<Kind>, busy: bool) -> Div {
+pub fn choices(p: Palette, selected: Option<Kind>, busy: bool, agent: Option<bool>) -> Div {
     div().h_flex().size_full().gap(px(8.)).children([Kind::Canvas, Kind::Agent].into_iter().map(|kind| {
+        let denied = kind == Kind::Agent && agent != Some(true);
         let current = selected == Some(kind);
         let color = if kind == Kind::Canvas { p.accent } else { p.primary };
         div()
@@ -80,8 +81,11 @@ pub fn choices(p: Palette, selected: Option<Kind>, busy: bool) -> Div {
             .t_body_strong()
             .child(icon(kind.glyph(), 28, color))
             .child(kind.label())
-            .when(busy, |el| el.opacity(0.55))
-            .when(!busy, |el| {
+            .when(denied, |el| {
+                el.child(div().t_caption().child(t(if agent.is_none() { "common.loading" } else { "canvasAgent.unavailable" })))
+            })
+            .when(busy || denied, |el| el.opacity(0.55))
+            .when(!busy && !denied, |el| {
                 el.cursor_pointer()
                     .hover(move |el| el.bg(p.surface_pressed).border_color(p.border_strong))
                     .on_click(move |_, _, cx| nav::new_project(Some(kind), cx))

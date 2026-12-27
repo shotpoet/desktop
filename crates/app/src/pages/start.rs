@@ -350,7 +350,12 @@ impl StartPage {
             .w(px(width))
             .flex_none()
             .t_body()
-            .child(div().w_full().h(px((width * 9. / 16.).round())).child(projects::choices(p, None, busy)))
+            .child(div().w_full().h(px((width * 9. / 16.).round())).child(projects::choices(
+                p,
+                None,
+                busy,
+                self.store.read(cx).agent_access(),
+            )))
             .child(
                 div()
                     .id("project-new-title")
@@ -517,10 +522,13 @@ impl Render for StartPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.theme();
         let layout = Layout::get(cx);
-        let (projects, loaded, failed) = {
+        let (projects, loaded, failed, agent) = {
             let store = self.store.read(cx);
-            (store.projects.clone(), store.start.loaded, store.start.failed)
+            (store.projects.clone(), store.start.loaded, store.start.failed, store.agent_available())
         };
+        if !agent && self.filter == Some(Kind::Agent) {
+            self.filter = None;
+        }
         let rail = if layout.sidebar_collapsed { 0. } else { SIDEBAR_WIDTH };
         let area = (f32::from(window.viewport_size().width) - rail - GUTTER * 2.).clamp(280., 1296.);
         let columns = (((area + GRID_GAP) / (CARD_MIN + GRID_GAP)).floor() as usize).max(1);
@@ -529,10 +537,10 @@ impl Render for StartPage {
         let canvases = self.canvases.read(cx);
         let order = projects::recent(&projects, canvases.projects());
         let canvas_failed = canvases.failed && self.filter != Some(Kind::Agent);
-        let agent_failed = failed && self.filter != Some(Kind::Canvas);
+        let agent_failed = agent && failed && self.filter != Some(Kind::Canvas);
         let mut cards = vec![self.new_card(p, card_width, cx).into_any_element()];
         for (kind, index) in order {
-            if self.filter.is_some_and(|chosen| chosen != kind) {
+            if self.filter.is_some_and(|chosen| chosen != kind) || (kind == Kind::Agent && !agent) {
                 continue;
             }
             cards.push(match kind {
@@ -540,7 +548,7 @@ impl Render for StartPage {
                 Kind::Canvas => self.canvases.update(cx, |page, cx| page.project_card(index, card_width, window, cx)),
             });
         }
-        if !loaded && self.filter != Some(Kind::Canvas) {
+        if agent && !loaded && self.filter != Some(Kind::Canvas) {
             cards.extend((0..2).map(|_| {
                 div().w(px(card_width)).h(px((card_width * 9. / 16.).round())).rounded(px(16.)).bg(p.surface_hover).into_any_element()
             }));
@@ -596,23 +604,25 @@ impl Render for StartPage {
                     div()
                         .v_flex()
                         .px(px(GUTTER))
-                        .pt(px((space - 500.).clamp(16., 120.)))
+                        .pt(px(if agent { (space - 500.).clamp(16., 120.) } else { 24. }))
                         .pb(px(48.))
+                        .when(agent, |page| {
+                            page.child(
+                                div()
+                                    .v_flex()
+                                    .items_center()
+                                    .mx_auto()
+                                    .w_full()
+                                    .max_w(px(768.))
+                                    .child(self.title(p))
+                                    .child(div().mt(px(32.)).w_full().child(self.composer.clone()))
+                                    .children(self.skills(p, 768., cx)),
+                            )
+                        })
                         .child(
                             div()
-                                .v_flex()
-                                .items_center()
                                 .mx_auto()
-                                .w_full()
-                                .max_w(px(768.))
-                                .child(self.title(p))
-                                .child(div().mt(px(32.)).w_full().child(self.composer.clone()))
-                                .children(self.skills(p, 768., cx)),
-                        )
-                        .child(
-                            div()
-                                .mx_auto()
-                                .mt(px((space - 452.).clamp(24., 60.)))
+                                .when(agent, |grid| grid.mt(px((space - 452.).clamp(24., 60.))))
                                 .w_full()
                                 .max_w(px(1296.))
                                 .child(
@@ -621,7 +631,7 @@ impl Render for StartPage {
                                         .items_center()
                                         .justify_between()
                                         .child(div().t_heading().child(t("agent.start.myProjects")))
-                                        .child(self.project_filter(cx)),
+                                        .when(agent, |bar| bar.child(self.project_filter(cx))),
                                 )
                                 .children(failures)
                                 .child(div().mt(px(16.)).child(grid)),

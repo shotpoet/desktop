@@ -241,6 +241,8 @@ impl AppStore {
     pub fn fail(&mut self, error: &Error, cx: &mut Context<Self>) {
         if matches!(error, Error::Unauthorized) {
             cx.emit(SessionExpired);
+        } else if matches!(error, Error::Status { status: 403 | 404, .. }) {
+            self.recheck_agent_access(cx);
         }
         self.error = Some(error.to_string());
         cx.notify();
@@ -361,6 +363,9 @@ impl AppStore {
     }
 
     pub fn load_projects(&mut self, cx: &mut Context<Self>) {
+        if !self.agent_available() {
+            return;
+        }
         let client = self.client.clone();
 
         self.start.loading = Some(cx.spawn(async move |this, cx| {
@@ -409,6 +414,9 @@ impl AppStore {
     }
 
     pub fn select_project(&mut self, key: &str, cx: &mut Context<Self>) {
+        if !self.agent_available() {
+            return;
+        }
         self.reset_project(Some(key), cx);
         let epoch = self.epoch;
         let client = self.client.clone();
@@ -502,6 +510,9 @@ impl AppStore {
 
     /// 项目版本变化时重新读取工作台
     pub fn check_board(&mut self, cx: &mut Context<Self>) {
+        if !self.agent_available() {
+            return;
+        }
         let (Some(project), Some(board)) = (self.project.clone(), self.board.as_ref()) else { return };
         let known = board.project.version;
         let epoch = self.epoch;
@@ -523,7 +534,9 @@ impl AppStore {
                     return;
                 }
 
-                if let Ok(Ok(Some(board))) = result {
+                if matches!(result, Ok(Err(Error::Status { status: 403 | 404, .. }))) {
+                    this.recheck_agent_access(cx);
+                } else if let Ok(Ok(Some(board))) = result {
                     this.board = Some(board);
                     this.restore_held_edits();
                     this.rebuild_sources();

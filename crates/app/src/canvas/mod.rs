@@ -189,6 +189,7 @@ impl Canvas {
         focus.focus(window, cx);
         cx.observe(&store, |this, _, cx| {
             this.sync_cut_library(cx);
+            this.sync_agent_access(cx);
             cx.notify();
         })
         .detach();
@@ -556,9 +557,9 @@ impl Canvas {
                     )
                 })
                 .child(self.live_toolbar(window, cx))
-                .when(self.owner(), |d| {
+                .when(self.agent_enabled(cx), |d| {
                     d.child(tool("board-agent", "nav-agent", "nav.agent", self.chat_open, p).on_click(cx.listener(|this, _, _, cx| {
-                        this.chat_open = !this.chat_open;
+                        this.chat_open = !this.chat_open && this.agent_enabled(cx);
                         cx.notify();
                     })))
                 });
@@ -757,7 +758,7 @@ impl Render for Canvas {
             }
         }
         let mut content = div().h_flex().flex_1().min_h_0();
-        if self.chat_open && self.owner() && !self.studio.editing() && !self.cut.full() {
+        if self.chat_open && self.agent_enabled(cx) && !self.studio.editing() && !self.cut.full() {
             content = content.child(self.assistant_panel(window, cx));
         }
         let canvas = div()

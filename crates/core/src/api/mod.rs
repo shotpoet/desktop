@@ -68,6 +68,8 @@ pub struct Account {
     pub credits: i64,
     #[serde(default)]
     pub workspace: Option<account::Workspace>,
+    #[serde(default, deserialize_with = "crate::agent::nullable")]
+    pub features: Vec<String>,
 }
 
 #[derive(Serialize)]

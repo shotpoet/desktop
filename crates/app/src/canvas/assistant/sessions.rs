@@ -4,7 +4,7 @@ use super::*;
 
 impl Canvas {
     pub(super) fn assistant_action(&mut self, mut action: ChatAction, window: &Window, cx: &mut Context<Self>) {
-        if !self.can_import(cx) || self.board.is_empty() || self.assistant.saving {
+        if !self.agent_enabled(cx) || self.closing || self.board.is_empty() || self.assistant.saving {
             return;
         }
         let restore = if let ChatAction::Restore(key) = &action {

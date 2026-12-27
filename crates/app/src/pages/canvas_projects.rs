@@ -39,7 +39,7 @@ pub struct CanvasProjects {
     link: Entity<LinkEntry>,
     loading: Option<Task<()>>,
     pub(super) failed: bool,
-    released: bool,
+    agent_available: bool,
     writing: bool,
     menu: Option<(String, Entity<MenuView>)>,
     editing: Option<(String, Entity<InputState>)>,
@@ -113,15 +113,13 @@ impl Change {
 
 impl CanvasProjects {
     pub fn new(store: Entity<AppStore>, cx: &mut Context<Self>) -> Self {
-        cx.observe(&store, |_, _, cx| cx.notify()).detach();
-        let client = store.read(cx).client.clone();
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(features)) = shotpoet_core::spawn(async move { client.released_features().await }).await {
-                let _ = this.update(cx, |this, cx| {
-                    this.released = features.iter().any(|key| key == "agent");
-                    cx.notify();
-                });
+        cx.observe(&store, |this, store, cx| {
+            let available = store.read(cx).agent_available();
+            if this.agent_available != available {
+                this.agent_available = available;
+                this.menu = None;
             }
+            cx.notify();
         })
         .detach();
 
@@ -135,11 +133,11 @@ impl CanvasProjects {
         .detach();
         let mut this = Self {
             link,
+            agent_available: store.read(cx).agent_available(),
             store,
             projects: Vec::new(),
             loading: None,
             failed: false,
-            released: false,
             writing: false,
             menu: None,
             editing: None,
@@ -222,7 +220,9 @@ impl CanvasProjects {
     }
 
     fn write(&mut self, change: Change, cx: &mut Context<Self>) {
-        if self.writing {
+        if self.writing
+            || (matches!(change, Change::OpenLinked { .. } | Change::Link { agent: Some(_), .. }) && !self.store.read(cx).agent_available())
+        {
             return;
         }
         let interrupted = self.loading.take().is_some();
@@ -285,6 +285,7 @@ impl CanvasProjects {
                     Ok(Update::Open) => {
                         if let Change::OpenLinked { agent, .. } = change
                             && this.store.read(cx).project.is_none()
+                            && this.store.read(cx).agent_available()
                         {
                             nav::go_project(&agent, cx);
                         }
@@ -364,14 +365,16 @@ impl CanvasProjects {
         let store = self.store.read(cx);
         if let Some(linked) = &project.agent {
             let (page, key, agent) = (page.clone(), key.to_owned(), linked.key.clone());
-            let (open_page, open_key, open_agent) = (page.clone(), key.clone(), agent.clone());
-            entries.push(Entry::Item(
-                Item::new(t_with("canvas.projects.openLinked", &[("name", linked.name.clone())]), move |_, cx| {
-                    let _ = open_page
-                        .update(cx, |this, cx| this.write(Change::OpenLinked { key: open_key.clone(), agent: open_agent.clone() }, cx));
-                })
-                .icon("nav-agent"),
-            ));
+            if store.agent_available() {
+                let (open_page, open_key, open_agent) = (page.clone(), key.clone(), agent.clone());
+                entries.push(Entry::Item(
+                    Item::new(t_with("canvas.projects.openLinked", &[("name", linked.name.clone())]), move |_, cx| {
+                        let _ = open_page
+                            .update(cx, |this, cx| this.write(Change::OpenLinked { key: open_key.clone(), agent: open_agent.clone() }, cx));
+                    })
+                    .icon("nav-agent"),
+                ));
+            }
             entries.push(Entry::Item(
                 Item::new(t("canvas.projects.unlink"), move |_, cx| {
                     let _ = page.update(cx, |this, cx| {
@@ -380,9 +383,7 @@ impl CanvasProjects {
                 })
                 .icon("nav-agent"),
             ));
-        } else if self.released
-            || store.acct.profile.as_ref().is_some_and(|profile| profile.features.iter().any(|feature| feature == "agent"))
-        {
+        } else if store.agent_available() {
             let (page, key, client) = (page.clone(), key.to_owned(), store.client.clone());
             entries.push(Entry::Submenu {
                 icon: Some("nav-agent"),

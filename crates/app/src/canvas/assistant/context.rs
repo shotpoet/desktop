@@ -97,9 +97,7 @@ impl Check {
 
     pub(super) fn issue(&self, canvas: &Canvas, action: &ChatAction, cx: &App) -> Option<&'static str> {
         let chat = &canvas.assistant;
-        if !canvas.owner()
-            || canvas.denied
-            || canvas.client(cx).workspace_gone()
+        if !canvas.agent_enabled(cx)
             || self.board != canvas.board
             || self.team.as_deref() != canvas.store.read(cx).account.workspace.as_ref().map(|t| t.key.as_str())
             || self.session != chat.current

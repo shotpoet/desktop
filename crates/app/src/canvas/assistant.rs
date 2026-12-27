@@ -100,6 +100,29 @@ impl Assistant {
 }
 
 impl Canvas {
+    pub(super) fn agent_enabled(&self, cx: &App) -> bool {
+        self.owner() && !self.denied && self.store.read(cx).agent_available()
+    }
+
+    pub(super) fn sync_agent_access(&mut self, cx: &App) {
+        if self.agent_enabled(cx) {
+            return;
+        }
+        self.title.open_agent = None;
+        self.chat_open = false;
+        let chat = &mut self.assistant;
+        if chat.watch.take().is_some() {
+            chat.pause_queues();
+            chat.shortcuts = None;
+            chat.menu = false;
+            chat.rename = None;
+            chat.loading = false;
+            if !chat.saving {
+                chat.epoch += 1;
+            }
+        }
+    }
+
     pub(super) fn assistant_saving(&self) -> bool {
         self.assistant.saving
     }
@@ -111,7 +134,7 @@ impl Canvas {
     }
 
     fn init_assistant(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.board.is_empty() || !self.owner() {
+        if self.board.is_empty() || !self.agent_enabled(cx) {
             return;
         }
         if self.assistant.composer.input.is_none() {
@@ -157,7 +180,7 @@ impl Canvas {
                 if this
                     .update_in(cx, |this, window, cx| {
                         let chat = &this.assistant;
-                        if !this.can_import(cx) || chat.saving || chat.loading || chat.activity.limited() {
+                        if !this.agent_enabled(cx) || this.closing || chat.saving || chat.loading || chat.activity.limited() {
                             return;
                         }
                         if chat.queue_ready
@@ -232,7 +255,7 @@ impl Canvas {
     }
 
     fn fetch_conversations(&mut self, check_messages: bool, cx: &mut Context<Self>) {
-        if !self.can_import(cx) || self.assistant.saving || self.assistant.activity.limited() {
+        if !self.agent_enabled(cx) || self.closing || self.assistant.saving || self.assistant.activity.limited() {
             return;
         }
         let client = self.client(cx);
@@ -260,6 +283,9 @@ impl Canvas {
                     chat.failed = !read_current;
                     chat.activity.list_failed = true;
                     chat.activity.failed(error.as_ref());
+                    if matches!(error, Some(Error::Status { status: 403 | 404, .. })) {
+                        this.store.update(cx, |store, cx| store.recheck_agent_access(cx));
+                    }
                     this.assistant_error(error.as_ref(), false, cx);
                     if read_current {
                         this.poll_assistant(false, cx);
@@ -309,7 +335,7 @@ impl Canvas {
     }
 
     fn poll_assistant(&mut self, older: bool, cx: &mut Context<Self>) {
-        if !self.can_import(cx) || self.assistant.activity.limited() {
+        if !self.agent_enabled(cx) || self.closing || self.assistant.activity.limited() {
             return;
         }
         let state = &mut self.assistant;

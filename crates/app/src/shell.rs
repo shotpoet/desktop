@@ -74,7 +74,14 @@ impl Shell {
             }),
         });
 
-        cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        cx.observe(&store, |this, store, cx| {
+            if !store.read(cx).agent_available() && matches!(this.page, Page::Workspace) {
+                this.page = Page::Projects;
+                this.footer.update(cx, |footer, cx| footer.set_in_project(false, cx));
+            }
+            cx.notify();
+        })
+        .detach();
         cx.subscribe_in(&store, window, |this, _, target: &OpenCanvas, window, cx| {
             this.open_canvas(target, window, cx);
         })
@@ -104,7 +111,8 @@ impl Shell {
 
     fn create(&mut self, kind: Option<Kind>, cx: &mut Context<Self>) {
         let start = &self.store.read(cx).start;
-        if self.canvas_busy(cx) || start.creating || start.sending {
+        if self.canvas_busy(cx) || start.creating || start.sending || (kind == Some(Kind::Agent) && !self.store.read(cx).agent_available())
+        {
             return;
         }
         self.choosing = None;
@@ -166,7 +174,7 @@ impl Shell {
                         })),
                 ),
             )
-            .child(div().h(px(122.)).child(projects::choices(p, Some(selected), false)));
+            .child(div().h(px(122.)).child(projects::choices(p, Some(selected), false, self.store.read(cx).agent_access())));
         let shell = cx.weak_entity();
         Some(crate::ui::dialog::modal(window, p, panel, move |_, cx| {
             let _ = shell.update(cx, |this, cx| {
@@ -217,6 +225,9 @@ impl Shell {
     }
 
     pub fn open_project(&mut self, key: &str, cx: &mut Context<Self>) {
+        if !self.store.read(cx).agent_available() {
+            return;
+        }
         self.choosing = None;
         self.page = Page::Workspace;
         self.footer.update(cx, |footer, cx| footer.set_in_project(true, cx));
@@ -271,7 +282,7 @@ impl Shell {
             let source = self.store.read(cx);
 
             Snapshot {
-                projects: source.projects.clone(),
+                projects: if source.agent_available() { source.projects.clone() } else { Vec::new() },
                 sessions: source.sessions.clone(),
                 session: source.session.clone(),
                 project: source.project.clone(),

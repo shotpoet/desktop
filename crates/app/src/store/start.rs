@@ -105,7 +105,7 @@ impl AppStore {
 
     /// 新建空白 Agent 项目并打开
     pub fn create_blank_project(&mut self, done: impl FnOnce(&str, &mut App) + 'static, cx: &mut Context<Self>) {
-        if self.start.creating || self.start.sending {
+        if !self.agent_available() || self.start.creating || self.start.sending {
             return;
         }
 
@@ -139,7 +139,7 @@ impl AppStore {
         cx: &mut Context<Self>,
     ) {
         let done = later(move |key: String, cx: &mut App| done(&key, cx));
-        if self.start.sending || self.start.creating {
+        if !self.agent_available() || self.start.sending || self.start.creating {
             return;
         }
 
@@ -272,6 +272,9 @@ impl AppStore {
 
     /// 在项目里新建对话：已打开的项目直接切到新对话，其他项目打开工作台（对话按最近更新排列，新对话排在最前）
     pub fn new_session_in(&mut self, key: &str, done: impl FnOnce(&mut App) + 'static, cx: &mut Context<Self>) {
+        if !self.agent_available() {
+            return;
+        }
         let done = later(move |_: (), cx: &mut App| done(cx));
         if self.project.as_deref() == Some(key) {
             self.create_session(cx);
@@ -305,6 +308,9 @@ impl AppStore {
 
     /// 读取技能、风格与账户是否有自带渠道，起始页与项目设置用
     pub fn load_start(&mut self, cx: &mut Context<Self>) {
+        if !self.agent_available() {
+            return;
+        }
         let client = self.client.clone();
 
         cx.spawn(async move |this, cx| {

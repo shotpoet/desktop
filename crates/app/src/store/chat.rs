@@ -190,6 +190,10 @@ impl ChatState {
         self.seq
     }
 
+    pub(super) fn pause_queues(&mut self) {
+        self.stalled.extend(self.queues.keys().cloned());
+    }
+
     /// 排进队列：重新排队后允许再次自动发出
     pub fn queue_push(&mut self, session: &str, item: Queued) {
         self.stalled.remove(session);
@@ -642,6 +646,9 @@ impl AppStore {
                 cx.background_executor().timer(Duration::from_millis(if busy { 1500 } else { 5000 })).await;
 
                 let alive = this.update(cx, |this, cx| {
+                    if !this.agent_available() {
+                        return;
+                    }
                     this.poke(cx);
                     this.check_board(cx);
                     this.watch_queues(cx);
@@ -686,6 +693,9 @@ impl AppStore {
 
     /// 各对话空闲且没有在发的排队消息时发出它排队的第一条；发送失败时放回队首并不再自动发出
     pub fn dispatch_queues(&mut self, cx: &mut Context<Self>) {
+        if !self.agent_available() {
+            return;
+        }
         let ready = self.chat.queues_ready(&self.sessions);
 
         for key in ready {
@@ -714,7 +724,9 @@ impl AppStore {
 
     /// 立即发出排队的一条（插话）
     pub fn send_queued_now(&mut self, session: &str, id: u64, cx: &mut Context<Self>) {
-        if let Some(item) = self.dequeue(session, id, cx) {
+        if self.agent_available()
+            && let Some(item) = self.dequeue(session, id, cx)
+        {
             self.deliver_to(Some(session.to_owned()), item.input, Some(item.draft), None, cx);
         }
     }
@@ -744,6 +756,16 @@ impl AppStore {
         requeue: Option<Queued>,
         cx: &mut Context<Self>,
     ) {
+        if !self.agent_available() {
+            if let Some(draft) = draft {
+                cx.emit(StoreEvent::SendFailed(Box::new(draft)));
+            }
+            if let (Some(item), Some(key)) = (requeue, target) {
+                self.chat.dispatching.remove(&key);
+                self.chat.queue_requeue(&key, item);
+            }
+            return;
+        }
         let client = self.client.clone();
         let project = self.project.clone();
         let epoch = self.epoch;
@@ -832,6 +854,9 @@ impl AppStore {
                 let (session, message) = match result {
                     Ok(sent) => sent,
                     Err(error) => {
+                        if matches!(error, Error::Status { status: 403 | 404, .. }) {
+                            this.recheck_agent_access(cx);
+                        }
                         if let (Some(item), Some(key)) = (requeue, target) {
                             this.chat.queue_requeue(&key, item);
                         }
@@ -1140,7 +1165,7 @@ impl AppStore {
 
     /// 启用的技能：第一次用到时读取一次，读取失败时下次用到再读
     pub fn load_skills(&mut self, cx: &mut Context<Self>) {
-        if self.chat.skills.is_some() || self.chat.skills_loading {
+        if !self.agent_available() || self.chat.skills.is_some() || self.chat.skills_loading {
             return;
         }
         self.chat.skills_loading = true;

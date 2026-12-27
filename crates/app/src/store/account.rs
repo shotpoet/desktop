@@ -51,6 +51,9 @@ impl<T> Load<T> {
 pub struct AccountState {
     pub changing_team: bool,
     pub profile: Option<Profile>,
+    agent_released: Option<bool>,
+    checking_release: bool,
+    agent_check: Option<std::time::Instant>,
     pub avatar: Option<std::sync::Arc<Image>>,
     avatar_path: String,
     pub support: Option<SupportLinks>,
@@ -111,6 +114,7 @@ impl AppStore {
 
     /// 启动时读取账户资料、帮助链接、模型目录与新版本
     pub fn start_account(&mut self, cx: &mut Context<Self>) {
+        self.load_agent_release(cx);
         self.load_profile(cx);
         self.load_models(cx);
         self.check_update(cx);
@@ -122,6 +126,64 @@ impl AppStore {
                 cx.notify();
             }
         });
+    }
+
+    /// 团队工作区也使用登录成员的授权。公开项尚未返回时，已有授权立即生效
+    pub(crate) fn agent_access(&self) -> Option<bool> {
+        if self.client.is_canvas_guest() || !self.client.has_session() || self.client.workspace_gone() {
+            return Some(false);
+        }
+        if self.account.features.iter().any(|key| key == "agent") {
+            return Some(true);
+        }
+        self.acct.agent_released
+    }
+
+    pub(crate) fn agent_available(&self) -> bool {
+        self.agent_access() == Some(true)
+    }
+
+    /// 项目和会话不存在时也返回 404，短时间内只复核一次授权
+    pub(crate) fn recheck_agent_access(&mut self, cx: &mut Context<Self>) {
+        if !self.agent_available() || self.acct.agent_check.is_some_and(|time| time.elapsed() < Duration::from_secs(30)) {
+            return;
+        }
+        self.acct.agent_check = Some(std::time::Instant::now());
+        self.load_agent_release(cx);
+        self.load_profile(cx);
+    }
+
+    fn load_agent_release(&mut self, cx: &mut Context<Self>) {
+        if self.acct.checking_release || self.client.is_canvas_guest() {
+            return;
+        }
+        self.acct.checking_release = true;
+        let client = self.client.clone();
+        self.task(cx, async move { client.released_features().await }, |this, result, cx| {
+            let enabled = this.agent_available();
+            this.acct.checking_release = false;
+            this.acct.agent_released = Some(result.is_ok_and(|features| features.iter().any(|key| key == "agent")));
+            this.agent_access_changed(enabled, cx);
+            cx.notify();
+        });
+    }
+
+    fn agent_access_changed(&mut self, was_enabled: bool, cx: &mut Context<Self>) {
+        if self.agent_available() == was_enabled {
+            return;
+        }
+        if was_enabled {
+            self.start.loading = None;
+            self.start.loaded = false;
+            self.start.failed = false;
+            self.projects.clear();
+            self.chat.pause_queues();
+        } else {
+            self.acct.agent_check = None;
+            self.load_projects(cx);
+            self.load_start(cx);
+            self.load_skills(cx);
+        }
     }
 
     pub fn load_models(&mut self, cx: &mut Context<Self>) {
@@ -258,7 +320,10 @@ impl AppStore {
                     cx.emit(WorkspaceGone);
                     return;
                 }
+                let enabled = this.agent_available();
                 this.account.workspace.clone_from(&profile.workspace);
+                this.account.features.clone_from(&profile.features);
+                this.agent_access_changed(enabled, cx);
                 if !this.can_manage_billing() {
                     this.clear_billing();
                 }

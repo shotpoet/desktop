@@ -58,7 +58,7 @@ impl Canvas {
     }
 
     fn open_linked(&mut self, expected: String, cx: &mut Context<Self>) {
-        if !self.owner() || self.closing || self.title.checking || self.title.project.is_empty() {
+        if !self.agent_enabled(cx) || self.closing || self.title.checking || self.title.project.is_empty() {
             return;
         }
         self.title.checking = true;
@@ -70,7 +70,7 @@ impl Canvas {
             let _ = this.update(cx, |this, cx| {
                 this.title.checking = false;
                 cx.notify();
-                if !this.owner() || this.closing || this.title.project != key {
+                if !this.agent_enabled(cx) || this.closing || this.title.project != key {
                     return;
                 }
                 match result {
@@ -131,7 +131,7 @@ impl Canvas {
                     .child(div().opacity(0.).group_hover("canvas-name", |v| v.opacity(1.)).child(icon("edit", 16, p.secondary)))
                     .on_click(cx.listener(|this, _, window, cx| this.rename_project(window, cx))),
             )
-            .when_some(self.title.linked.as_ref(), |el, linked| {
+            .when_some(self.title.linked.as_ref().filter(|_| self.agent_enabled(cx)), |el, linked| {
                 let project = linked.key.clone();
                 el.child(
                     surface::named_tool(
