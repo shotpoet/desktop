@@ -17,6 +17,8 @@
   "speechResume": "寫入已有的辨識結果",
   "speechSync": "同步辨識狀態",
   "speechWritten": "已寫入已有字幕 {count}/{total} 條",
+  "erasing": "正在去除字幕",
+  "eraseChanged": "片段、原始影片或鎖定狀態已變更，未替換片段。可在素材庫查看處理結果。",
   "speechConfirm": "此方案已有辨識結果，寫入會取代目前的字幕軌。請先核對畫面、配音和字幕。這次操作不扣點數。",
   "speechWrite": "取代字幕",
   "speechChanged": "辨識期間方案有變動，請在文字面板核對後寫入字幕。",

@@ -14,10 +14,25 @@ pub(super) struct Speech {
     pub written: bool,
 }
 
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
+pub(super) struct Clip {
+    pub edit: String,
+    pub item: String,
+    pub from: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Erase {
+    pub clip: Clip,
+    pub key: String,
+    pub precise: bool,
+}
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Tasks {
     speech: Vec<Speech>,
+    erasures: Vec<Erase>,
 }
 
 fn read(path: &Path) -> Result<Tasks, Error> {
@@ -62,5 +77,25 @@ impl Jobs {
 
     pub(super) async fn forget_speech(self, edit: String, key: String) {
         self.change(move |tasks| tasks.speech.retain(|row| row.key != key || row.edit != edit)).await;
+    }
+
+    pub(super) async fn erasures(self) -> Vec<Erase> {
+        let mut rows = tokio::task::spawn_blocking(move || read(&self.0)).await.ok().and_then(Result::ok).unwrap_or_default().erasures;
+        rows.retain(|row| !row.key.is_empty() && row.key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
+        rows.truncate(LIMIT);
+        rows
+    }
+
+    pub(super) async fn save_erasure(self, row: Erase) {
+        self.change(move |tasks| {
+            tasks.erasures.retain(|old| old.clip.edit != row.clip.edit || old.clip.item != row.clip.item);
+            tasks.erasures.insert(0, row);
+            tasks.erasures.truncate(LIMIT);
+        })
+        .await;
+    }
+
+    pub(super) async fn forget_erasure(self, key: String) {
+        self.change(move |tasks| tasks.erasures.retain(|row| row.key != key)).await;
     }
 }

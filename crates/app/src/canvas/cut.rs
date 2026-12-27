@@ -398,7 +398,11 @@ impl Canvas {
     pub(super) fn wait_for_cut(&mut self, destination: &close::Destination, cx: &mut Context<Self>) -> bool {
         let Some(store) = &self.cut.store else { return false };
         let s = store.read(cx);
-        if s.export.job.as_ref().is_some_and(|job| job.busy()) || s.editing.roughing || s.editing.erasing || s.editing.uploading > 0 {
+        if s.export.job.as_ref().is_some_and(|job| job.busy())
+            || s.editing.roughing
+            || s.editing.submitting_erasures > 0
+            || s.editing.uploading > 0
+        {
             self.set_cut_view(CutView::Full, cx);
             return true;
         }

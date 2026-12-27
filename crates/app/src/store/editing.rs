@@ -50,6 +50,8 @@ type OnSaved = Box<dyn FnOnce(&mut AppStore, Option<Edit>, &mut Context<AppStore
 #[derive(Default)]
 struct Saver {
     waiters: Vec<OnSaved>,
+    /// 已受理任务的写入回执随网络重试保留，准备发起新任务的回调只等一次
+    receipts: Vec<OnSaved>,
     client_key: Option<String>,
     failures: u32,
     in_flight: bool,
@@ -92,7 +94,7 @@ pub struct EditingState {
     pub cuts_ready: bool,
     pub cuts_failed: bool,
     pub roughing: bool,
-    pub erasing: bool,
+    pub(crate) submitting_erasures: usize,
     pub erase_quote: Option<shotpoet_core::api::canvas::erase::EraseQuote>,
     cuts: canvas::Cuts,
     /// 资源库里上传的音频，新的在前
@@ -135,7 +137,7 @@ impl Default for EditingState {
             cuts_ready: false,
             cuts_failed: false,
             roughing: false,
-            erasing: false,
+            submitting_erasures: 0,
             erase_quote: None,
             cuts: canvas::Cuts::default(),
             audios: Vec::new(),
@@ -542,6 +544,7 @@ impl AppStore {
                     self.editing.held.remove(&to);
                     self.rebuild_sources();
                     let saver = self.editing.savers.entry(to).or_default();
+                    saver.waiters.append(&mut saver.receipts);
                     for done in std::mem::take(&mut saver.waiters) {
                         done(self, Some(plan.edit.clone()), cx);
                     }

@@ -9,6 +9,7 @@ pub(super) struct Review {
     board: String,
     member: String,
     team: Option<String>,
+    local: Option<local::LocalFile>,
 }
 
 pub(super) fn changed() -> Error {
@@ -22,6 +23,7 @@ impl Review {
             board: store.canvas_board.clone()?,
             member: store.account.email.clone(),
             team: store.account.workspace.as_ref().map(|w| w.key.clone()),
+            local: store.editing.cuts.file.clone(),
         })
     }
 
@@ -36,7 +38,22 @@ impl Review {
     }
 
     pub(super) async fn plan(&self, key: &str) -> Result<EditPlan, Error> {
-        self.client.canvas_edits(&self.board).await?.into_iter().find(|plan| plan.edit.key == key).ok_or_else(changed)
+        let plans = match &self.local {
+            Some(file) => file.clone().list().await?,
+            None => self.client.canvas_edits(&self.board).await?,
+        };
+        plans.into_iter().find(|plan| plan.edit.key == key).ok_or_else(changed)
+    }
+
+    pub(super) fn funds(profile: &Profile, cost: i64) -> Result<(), Error> {
+        let team = profile.workspace.as_ref();
+        if team.map_or(profile.credits, |w| w.credits) < cost {
+            return Err(Error::Server(t("common.notEnoughCredits")));
+        }
+        if team.is_some_and(|w| w.cap.is_some_and(|cap| cap.saturating_sub(w.used) < cost)) {
+            return Err(Error::Server(t("agent.cards.memberLimited")));
+        }
+        Ok(())
     }
 
     pub(super) async fn check(&self, saved: &Edit, offer: Option<(i64, i64)>, transcribe: bool) -> Result<(), Error> {
@@ -46,13 +63,7 @@ impl Review {
             if !quote.available || rate != quote.credits_per_minute {
                 return Err(Error::Server(t("canvasCuts.quoteChanged")));
             }
-            let team = profile.workspace.as_ref();
-            if team.map_or(profile.credits, |w| w.credits) < cost {
-                return Err(Error::Server(t("common.notEnoughCredits")));
-            }
-            if team.is_some_and(|w| w.cap.is_some_and(|cap| cap.saturating_sub(w.used) < cost)) {
-                return Err(Error::Server(t("agent.cards.memberLimited")));
-            }
+            Self::funds(&profile, cost)?;
             if quote.usable < cost {
                 return Err(Error::Server(t("agent.editing.transcribeLimited")));
             }

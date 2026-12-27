@@ -17,6 +17,8 @@
   "speechResume": "Usar transcripción existente",
   "speechSync": "Sincronizar estado",
   "speechWritten": "Se aplicaron {count} de {total} subtítulos existentes.",
+  "erasing": "Eliminando subtítulos",
+  "eraseChanged": "Cambió el clip, el vídeo de origen o el bloqueo. El clip se conservó. Consulta el resultado en la biblioteca.",
   "speechConfirm": "Este montaje ya tiene una transcripción. Al aplicarla se sustituirán los subtítulos actuales. Revisa antes el vídeo, el audio y los subtítulos. No se cobrarán créditos adicionales.",
   "speechWrite": "Sustituir subtítulos",
   "speechChanged": "El montaje cambió durante la transcripción. Revísalo en el panel Texto antes de aplicar los subtítulos.",

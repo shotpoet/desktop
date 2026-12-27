@@ -670,6 +670,7 @@ impl EditingStage {
         let playhead = store.editing.playhead;
         let snapping = store.editing.snapping;
         let (can_undo, can_redo) = (store.can_undo(), store.can_redo());
+        let updates = store.canvas_board.as_ref().map(|_| store.replacements(timeline));
         let zoom_value = pps;
         let drag = match self.gesture.as_ref() {
             Some(Gesture::Clip(drag)) if drag.started => Some(drag.clone()),
@@ -930,6 +931,7 @@ impl EditingStage {
                 let length = layout.placements.get(&item.key).map_or(0.0, |place| place.length);
                 let element = self.render_clip(
                     item,
+                    updates.as_ref().is_some_and(|updates| updates.contains_key(&item.key)),
                     track,
                     track_index,
                     item_box.width,
@@ -1456,6 +1458,7 @@ impl EditingStage {
     fn render_clip(
         &mut self,
         item: &Item,
+        updated: bool,
         track: &Track,
         track_index: usize,
         box_width: f32,
@@ -1475,6 +1478,7 @@ impl EditingStage {
         let images = store.images.clone();
         let source = store.sources.get(&item.key).cloned();
         let file = super::media::file_of(store, item);
+        let note = if store.erasing_clip(item) { Some("canvasCuts.erasing") } else { updated.then_some("canvas.cut.updated") };
         let _ = store;
         let has_source = item.has_source();
         let missing = has_source && source.is_none();
@@ -1614,6 +1618,19 @@ impl EditingStage {
             .overflow_hidden()
             .pr(px(6.))
             .when(width > 24., |row| row.child(icon("grip", 16, p.tertiary)))
+            .when_some(note, |row, note| {
+                row.child(
+                    div()
+                        .id(SharedString::from(format!("clip-note-{key}")))
+                        .size(px(16.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(div().size(px(6.)).rounded_full().bg(p.accent))
+                        .tip(t(note)),
+                )
+            })
             .when(width > 56., |row| row.child(div().min_w_0().truncate().t_caption_strong().text_color(p.primary).child(name.clone())))
             .when(width > 110., |row| {
                 row.child(div().flex_none().t_caption().text_color(p.tertiary).whitespace_nowrap().child(duration.clone()))

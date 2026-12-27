@@ -453,7 +453,8 @@ impl AppStore {
         self.apply_timeline(&target, next, cx);
         self.editing.transcribing = true;
         let saver = self.editing.savers.entry(target.clone()).or_default();
-        saver.waiters.push(Box::new(move |this, saved, cx| {
+        let callbacks = if self.canvas_board.is_some() { &mut saver.receipts } else { &mut saver.waiters };
+        callbacks.push(Box::new(move |this, saved, cx| {
             this.editing.transcribing = false;
             if let Some(saved) = saved {
                 this.mark_applied(saved.key, key, cx);

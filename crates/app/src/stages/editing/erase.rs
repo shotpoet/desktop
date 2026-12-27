@@ -6,7 +6,7 @@ use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use shotpoet_core::api::canvas::erase::{Area, EraseQuote, Interval};
-use shotpoet_editor::{Item, SourceKind, TrackKind, find_item};
+use shotpoet_editor::{Edit, Item, SourceKind, TrackKind, find_item};
 use shotpoet_player::{Decoder, Size, Source};
 
 use super::EditingStage;
@@ -35,7 +35,7 @@ enum Mode {
 
 pub(crate) struct EraseDialog {
     store: Entity<AppStore>,
-    clip: Option<(String, Item)>,
+    clip: Option<(Edit, Item, String)>,
     name: String,
     pending: bool,
     error: Option<String>,
@@ -77,7 +77,7 @@ impl EditingStage {
             return None;
         }
         let key = key.clone();
-        let busy = store.editing.erasing;
+        let busy = store.erasing_clip(item);
         Some(
             div()
                 .id("cut-erase")
@@ -106,7 +106,7 @@ impl EditingStage {
                                     let item = item.clone();
                                     cx.defer(move |cx| {
                                         let _ = stage.update(cx, |this, cx| {
-                                            let dialog = cx.new(|cx| EraseDialog::new(this.store.clone(), saved.key, item, cx));
+                                            let dialog = cx.new(|cx| EraseDialog::new(this.store.clone(), saved, item, cx));
                                             cx.subscribe(&dialog, |this, _, _: &Close, cx| {
                                                 this.erase = None;
                                                 cx.notify();
@@ -133,10 +133,11 @@ impl EditingStage {
 }
 
 impl EraseDialog {
-    fn new(store: Entity<AppStore>, edit: String, item: Item, cx: &mut Context<Self>) -> Self {
+    fn new(store: Entity<AppStore>, edit: Edit, item: Item, cx: &mut Context<Self>) -> Self {
         let state = store.read(cx);
         let quote = state.editing.erase_quote.clone().expect("erase quote");
         let material = state.board.as_ref().and_then(|board| material_of(board, &item));
+        let video = state.clip_video(&item).unwrap_or_default();
         let materials = state.materials();
         let source = async move {
             let path = shotpoet_core::spawn(async move { materials?.file_of(&material?).await }).await.ok().flatten()?;
@@ -144,7 +145,7 @@ impl EraseDialog {
         };
         let name = item.upload.clone().unwrap_or_default();
         let mut dialog = Self::from_source(store, name, source, quote, Draft::new(false, 0.), cx);
-        dialog.clip = Some((edit, item));
+        dialog.clip = Some((edit, item, video));
         dialog
     }
 

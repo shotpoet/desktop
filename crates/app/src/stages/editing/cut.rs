@@ -37,7 +37,7 @@ impl AppStore {
         EditFormat { ratio: ratio(label), ratio_label: label.into(), resolution: board.project.resolution.clone() }
     }
 
-    fn replacements(&self, timeline: &Timeline) -> HashMap<String, Material> {
+    pub(super) fn replacements(&self, timeline: &Timeline) -> HashMap<String, Material> {
         let mut changes = HashMap::new();
         let clips: HashMap<_, _> = self.canvas_clips.iter().filter_map(|clip| Some((clip.item.board_node.as_ref()?, clip))).collect();
         for track in &timeline.tracks {

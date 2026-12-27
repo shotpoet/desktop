@@ -21,6 +21,9 @@ pub(super) struct Cuts {
     pub(super) written: HashSet<String>,
     pub(super) paused: HashSet<String>,
     pub(super) marking: HashSet<String>,
+    pub(super) erasing: HashSet<jobs::Clip>,
+    pub(super) loading_erasures: bool,
+    pub(super) erasures_loaded: bool,
     pub(super) saved: HashMap<String, Edit>,
     pub(super) blocked: HashMap<String, SaveIssue>,
     pub(super) deleting: HashSet<String>,
@@ -199,6 +202,7 @@ impl AppStore {
                     this.editing_reset_view(cx);
                 }
                 this.resume_transcription(cx);
+                this.resume_erasures(cx);
                 cx.notify();
             });
         })

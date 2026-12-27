@@ -66,8 +66,8 @@ impl EraseDialog {
         if self.rate() <= 0 {
             return Some(t(if precise { "errors.generation.preciseUnavailable" } else { "errors.generation.eraseUnavailable" }));
         }
-        if self.clip.is_some() {
-            return None;
+        if self.clip.as_ref().is_some_and(|(_, _, video)| video.is_empty()) {
+            return Some(t_with("agent.editing.sourceFailed.video", &[("name", self.name.clone())]));
         }
         if self.duration > 600. {
             let key = if precise { "errors.generation.preciseTooLong" } else { "errors.generation.eraseTooLong" };
@@ -108,14 +108,51 @@ impl EraseDialog {
     }
 
     pub(super) fn confirm(&mut self, cx: &mut Context<Self>) {
-        let Some((edit, item)) = &self.clip else {
+        let Some((edit, item, video)) = &self.clip else {
             if self.ready(cx) {
-                cx.emit(Action::Confirm);
+                cx.emit(Action::Confirm)
             }
             return;
         };
         let Some(request) = self.request(cx) else { return };
-        self.store.update(cx, |store, cx| store.erase_clip(edit.clone(), item.clone(), request.boxes, request.precise, request.ranges, cx));
-        cx.emit(Close);
+        let Some(check) = self.store.read(cx).review_erasure(edit, item, video, request.credits) else {
+            self.set_pending(false, Some(t("canvasCuts.review")), cx);
+            return;
+        };
+        self.set_pending(true, None, cx);
+        cx.spawn(async move |this, cx| {
+            let result = check.await;
+            let _ = this.update(cx, |this, cx| {
+                let quote = match result {
+                    Ok(Ok(quote)) => quote,
+                    error => {
+                        let message = match error {
+                            Ok(Err(error)) => crate::i18n::translate_server(&error.to_string()),
+                            _ => t("canvasErase.retry"),
+                        };
+                        this.set_pending(false, Some(message), cx);
+                        this.store.update(cx, |store, cx| store.refresh_clip_review(cx));
+                        return;
+                    }
+                };
+                let rate = this.update_quote(quote.clone(), cx);
+                this.store.update(cx, |store, _| store.editing.erase_quote = Some(quote));
+                if request.rate != rate || request.credits != this.credits() {
+                    this.set_pending(false, Some(t("canvasErase.changed")), cx);
+                    return;
+                }
+                this.set_pending(false, None, cx);
+                if !this.ready(cx) {
+                    return;
+                }
+                let Some((edit, item, video)) = &this.clip else { return };
+                if this.store.update(cx, |store, cx| store.erase_clip(edit, item, video, request, cx)) {
+                    cx.emit(Close);
+                } else {
+                    this.set_pending(false, Some(t("canvasCuts.review")), cx);
+                }
+            });
+        })
+        .detach();
     }
 }

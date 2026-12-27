@@ -31,6 +31,7 @@ impl AppStore {
             saver.client_key = None;
         }
         state.cuts.blocked.insert(id.to_owned(), issue);
+        saver.waiters.append(&mut saver.receipts);
         for done in std::mem::take(&mut saver.waiters) {
             done(self, None, cx);
         }
