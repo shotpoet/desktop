@@ -5,6 +5,7 @@ use serde_json::Value;
 use tiny_skia::Pixmap;
 
 mod body;
+pub(super) mod handles;
 mod mesh;
 mod raster;
 pub(super) mod video;
@@ -52,6 +53,7 @@ fn clip(a: V, b: V) -> V {
 }
 
 const NEAR: f32 = 0.05;
+#[derive(Clone, Copy)]
 struct View {
     eye: V,
     axes: M,
@@ -76,11 +78,6 @@ impl View {
     fn screen(&self, [x, y, z]: V) -> (f32, f32) {
         (self.width * 0.5 + x * self.focal / z, self.height * 0.5 - y * self.focal / z)
     }
-}
-pub(super) fn project(scene: &Value, camera_key: &Value, point: V, width: f32, height: f32) -> Option<(f32, f32)> {
-    let camera = View::new(scene, camera_key, width, height);
-    let local = camera.local(point);
-    (local[2] > NEAR).then(|| camera.screen(local))
 }
 
 pub(super) fn trails(image: &mut Pixmap, scene: &Value, key: &Value) {

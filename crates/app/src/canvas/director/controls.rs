@@ -56,13 +56,17 @@ impl Studio {
         self.item.is_some() || self.mode == Mode::Camera
     }
 
-    fn deselect(&mut self) {
+    pub(super) fn deselect(&mut self) {
+        self.target = false;
+        self.hovered = None;
         self.item = None;
         self.action = 0;
         self.mode = Mode::Translate;
     }
 
-    fn select_item(&mut self, i: usize) {
+    pub(super) fn select_item(&mut self, i: usize) {
+        self.target = false;
+        self.hovered = None;
         if self.item != Some(i) {
             self.action = 0;
             self.mode = Mode::Translate;
@@ -264,25 +268,26 @@ impl Canvas {
     fn action_controls(&self, count: usize, p: Palette, cx: &Context<Self>) -> Div {
         let d = self.director.as_ref().unwrap();
         let mut section = div().v_flex().gap(px(4.)).child(
-            div()
-                .h_flex()
-                .items_center()
-                .child(div().flex_1().t_caption().text_color(p.secondary).child(t("canvasDirector.steps")))
-                .child(
-                    tool("d-step-remove", "remove", "canvasDirector.removeStep", false, p)
-                        .when(d.action == 0, |el| el.opacity(0.4).cursor_default())
-                        .when(d.action > 0, |el| el.on_click(cx.listener(|this, _, _, cx| this.edit_scene(cx, Studio::remove_step)))),
-                )
-                .child(
-                    tool("d-step-add", "plus", "canvasDirector.addStep", false, p)
-                        .when(count >= motion::MAX_STEPS, |el| el.opacity(0.4).cursor_default())
-                        .when(count < motion::MAX_STEPS, |el| {
-                            el.on_click(cx.listener(|this, _, window, cx| {
-                                this.focus.focus(window, cx);
-                                this.edit_scene(cx, Studio::add_step);
-                            }))
-                        }),
-                ),
+            div().h_flex().items_center().child(div().flex_1().t_caption().text_color(p.secondary).child(t("canvasDirector.steps"))).when(
+                !self.read_only,
+                |bar| {
+                    bar.child(
+                        tool("d-step-remove", "remove", "canvasDirector.removeStep", false, p)
+                            .when(d.action == 0, |el| el.opacity(0.4).cursor_default())
+                            .when(d.action > 0, |el| el.on_click(cx.listener(|this, _, _, cx| this.edit_scene(cx, Studio::remove_step)))),
+                    )
+                    .child(
+                        tool("d-step-add", "plus", "canvasDirector.addStep", false, p)
+                            .when(count >= motion::MAX_STEPS, |el| el.opacity(0.4).cursor_default())
+                            .when(count < motion::MAX_STEPS, |el| {
+                                el.on_click(cx.listener(|this, _, window, cx| {
+                                    this.focus.focus(window, cx);
+                                    this.edit_scene(cx, Studio::add_step);
+                                }))
+                            }),
+                    )
+                },
+            ),
         );
         if count <= 12 {
             let mut steps = chips();
@@ -426,7 +431,12 @@ impl Canvas {
                         let step_index = if field == "scale" { 0 } else { d.action };
                         let target = motion::step_mut(&mut d.scene["items"][i], step_index);
                         let mut xyz = if field == "pose" { vector(&target["pose"][d.joint]) } else { vector(&target[field]) };
-                        xyz[n] = (xyz[n] + delta * step).clamp(if field == "scale" { 0.05 } else { -1000. }, 1000.);
+                        let bounds = match (field, figure) {
+                            ("scale", true) => (0.3, 4.),
+                            ("scale", false) => (0.02, 100.),
+                            _ => (-1000., 1000.),
+                        };
+                        xyz[n] = (xyz[n] + delta * step).clamp(bounds.0, bounds.1);
                         if field == "scale" && figure {
                             xyz = [xyz[n]; 3];
                         }
@@ -509,7 +519,22 @@ impl Canvas {
                 .child(label(title("move"), p))
                 .child(moves);
             for field in ["position", "target"] {
-                panel = panel.child(label(title(field), p));
+                if d.free {
+                    let selected = d.mode == Mode::Camera && d.camera_field() == field;
+                    panel = panel.child(chips().child(choice(field, title(field), selected, p).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            this.focus.focus(window, cx);
+                            if let Some(d) = &mut this.director {
+                                d.playing = None;
+                                d.mode = Mode::Camera;
+                                d.target = field == "target";
+                                cx.notify();
+                            }
+                        },
+                    ))));
+                } else {
+                    panel = panel.child(label(title(field), p));
+                }
                 for (n, axis) in ["X", "Y", "Z"].into_iter().enumerate() {
                     let id = if field == "position" { axis } else { ["tx", "ty", "tz"][n] };
                     panel = panel.child(slider(id, axis.into(), num(&d.current()[field][n]), p, cx, move |d, delta| {
@@ -531,9 +556,9 @@ impl Canvas {
 }
 
 impl Canvas {
-    fn director_stage(&self, width: f32, height: f32, at: &Value, p: Palette, cx: &Context<Self>) -> AnyElement {
+    fn director_stage(&self, width: f32, height: f32, p: Palette, cx: &Context<Self>) -> AnyElement {
         let d = self.director.as_ref().unwrap();
-        let mut stage = div()
+        let stage = div()
             .id("director-stage")
             .relative()
             .w(px(width))
@@ -558,80 +583,12 @@ impl Canvas {
                     let key = scene::orbit(d.current(), 0., 0., factor);
                     d.camera()["keys"][shot] = key;
                 });
-            }))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, e: &MouseDownEvent, window, cx| {
-                    this.focus.focus(window, cx);
-                    if let Some(d) = &mut this.director
-                        && (d.free || !this.read_only)
-                    {
-                        d.playing = None;
-                        d.drag =
-                            Some(Movement { start: e.position, mode: Mode::Camera, base: d.scene.clone(), view: d.view_key().clone() });
-                        cx.notify();
-                    }
-                }),
-            );
-        if d.playing.is_none() && !self.read_only {
-            let mut key = at.clone();
-            if d.free {
-                key["fov"] = json!(45);
-            }
-            for (i, item) in array(&d.scene["items"]).iter().enumerate() {
-                let step = if d.item == Some(i) { d.action } else { 0 };
-                let mut point = vector(&motion::step(item, step)["position"]);
-                point[1] += num(&item["scale"][1]) * 0.5;
-                let Some((x, y)) = render::project(&d.scene, &key, point, width, height) else { continue };
-                stage = stage.child(
-                    div()
-                        .id(("d-hit", i))
-                        .absolute()
-                        .left(px(x - 22.))
-                        .top(px(y - 38.))
-                        .w(px(44.))
-                        .h(px(76.))
-                        .cursor_pointer()
-                        .when(d.item == Some(i), |el| {
-                            el.child(
-                                div()
-                                    .absolute()
-                                    .top(px(34.))
-                                    .left(px(18.))
-                                    .size(px(9.))
-                                    .rounded_full()
-                                    .border_1()
-                                    .border_color(p.surface)
-                                    .bg(p.accent),
-                            )
-                        })
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                                if event.modifiers.alt {
-                                    return;
-                                }
-                                cx.stop_propagation();
-                                this.focus.focus(window, cx);
-                                if let Some(d) = &mut this.director {
-                                    d.select_item(i);
-                                    d.drag = Some(Movement {
-                                        start: event.position,
-                                        mode: d.mode,
-                                        base: d.scene.clone(),
-                                        view: d.view_key().clone(),
-                                    });
-                                    cx.notify();
-                                }
-                            }),
-                        ),
-                );
-            }
-        }
+            }));
+        let mut stage = self.director_handles(stage, width, height, p, cx);
         if d.free
             && let Some(image) = &d.inset
         {
-            let w = (width * 0.27).min(186.);
+            let w = (width * 0.30).min(215.).min(height * 0.33 * aspect(&d.scene));
             let h = w / aspect(&d.scene);
             let camera = active(&d.scene)["name"].as_str().unwrap_or_default().to_owned();
             stage = stage.child(
@@ -679,7 +636,7 @@ impl Canvas {
         let width = (f32::from(available.width) - 515.).min((f32::from(available.height) - 240.) * frame_ratio).max(80.);
         let height = width / frame_ratio;
         let playing = d.playing.is_some();
-        let stage = self.director_stage(width, height, &at, p, cx);
+        let stage = self.director_stage(width, height, p, cx);
         let mut header = div()
             .h_flex()
             .items_center()
@@ -783,7 +740,7 @@ impl Canvas {
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(d) = &mut this.director {
-                            d.playing = d.playing.is_none().then(|| (Instant::now(), Arc::new(d.scene.clone())));
+                            d.toggle_playback();
                             cx.notify();
                         }
                     })),
@@ -901,7 +858,14 @@ impl Canvas {
                     .child(label(title("camera"), p))
                     .child(active(&d.scene)["name"].as_str().unwrap_or_default().to_owned())
                     .child(label(t("common.duration"), p))
-                    .child(format!("{} s", num(&active(&d.scene)["seconds"])))
+                    .child(t_with("canvas.director.secondsValue", &[("count", num(&active(&d.scene)["seconds"]).to_string())]))
+                    .when_some(d.item, |side, i| {
+                        let item = &d.scene["items"][i];
+                        let count = array(&item["steps"]).len();
+                        side.child(label(title("name"), p))
+                            .child(item["name"].as_str().unwrap_or_default().to_owned())
+                            .when(count > 0, |side| side.child(self.action_controls(count, p, cx)))
+                    })
             })
             .when(owner, |side| {
                 side.child(choices).child(
@@ -914,49 +878,37 @@ impl Canvas {
                         })),
                 )
             });
-        div()
+        let editor = div()
             .size_full()
             .v_flex()
             .track_focus(&self.focus)
             .bg(p.background)
             .text_color(p.primary)
             .child(header.child(chrome::window_controls()))
-            .child(div().h_flex().flex_1().min_h_0().child(self.object_list(p, cx)).child(center).child(side))
-            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
-                if e.pressed_button == Some(MouseButton::Left) {
-                    this.move_object(e.position, cx);
-                }
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    if let Some(d) = &mut this.director {
-                        d.scrubbing = false;
-                        let Some(move_op) = d.drag.take() else { return };
-                        d.last_frame = None;
-                        if !this.read_only && d.scene != move_op.base {
-                            d.checkpoint(move_op.base);
-                            this.plan_save(cx);
-                        } else {
-                            cx.notify();
-                        }
-                        this.director_sync(cx);
-                    }
-                }),
-            )
+            .child(div().h_flex().flex_1().min_h_0().child(self.object_list(p, cx)).child(center).child(side));
+        self.director_gestures(editor, cx)
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                 let key = &e.keystroke;
-                if !this.focus.is_focused(window) || key.modifiers.alt {
+                if !this.focus.is_focused(window) {
+                    return;
+                }
+                if this.director_gesture_key(key, cx) {
+                    cx.stop_propagation();
                     return;
                 }
                 let Some(d) = &mut this.director else { return };
-                if d.drag.is_some() || d.finish.is_some() || d.forking {
+                if key.modifiers.alt || d.drag.is_some() || d.finish.is_some() || d.forking {
                     return;
                 }
                 let command = key.modifiers.platform || key.modifiers.control;
                 match (command, key.key.as_str()) {
+                    (false, "escape") if d.playing.is_some() => d.playing = None,
                     (false, "escape") if d.selected() => d.deselect(),
                     (false, "escape") => this.save_director(Some(false), cx),
+                    (false, "space") if motion::playable(&d.scene) => d.toggle_playback(),
+                    (false, "left" | "right") if d.item.is_some() => {
+                        d.select_step(if key.key == "left" { d.action.saturating_sub(1) } else { d.action + 1 });
+                    }
                     _ if this.read_only => return,
                     (true, "z") => {
                         d.step(!key.modifiers.shift);
@@ -968,9 +920,6 @@ impl Canvas {
                     (true, "d") if d.item.is_some() => this.edit_scene(cx, Studio::duplicate_item),
                     (false, "delete" | "backspace") if d.item.is_some() && d.action > 0 => this.edit_scene(cx, Studio::remove_step),
                     (false, "delete" | "backspace") if d.selected() => this.edit_scene(cx, Studio::remove_selection),
-                    (false, "left" | "right") if d.item.is_some() => {
-                        d.select_step(if key.key == "left" { d.action.saturating_sub(1) } else { d.action + 1 });
-                    }
                     (false, "w") if d.item.is_some() => d.mode = Mode::Translate,
                     (false, "e") if d.item.is_some() => d.mode = Mode::Rotate,
                     (false, "r") if d.item.is_some() => d.mode = Mode::Scale,

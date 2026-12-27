@@ -7,14 +7,16 @@ pub(super) struct Bone {
     pub to: V,
     pub radius: f32,
     pub skin: bool,
+    pub joint: &'static str,
 }
 
 pub(super) struct Figure {
     pub bones: Vec<Bone>,
     pub marks: [V; 18],
+    pub joints: [(V, M); 11],
 }
 
-fn compose(a: M, b: M) -> M {
+pub(super) fn compose(a: M, b: M) -> M {
     a.map(|row| std::array::from_fn(|j| row[0] * b[0][j] + row[1] * b[1][j] + row[2] * b[2][j]))
 }
 
@@ -29,35 +31,45 @@ pub(super) fn figure(item: &Value) -> Figure {
     let face = |p| add(neck, transform(head, p));
     let mut bones = Vec::with_capacity(19);
     let mut mark = [[0.; 3]; 18];
-    let mut bone = |from, to, radius, skin| bones.push(Bone { from, to, radius, skin });
-    bone(transform(hips, [-0.045, 0., 0.]), transform(hips, [0.045, 0., 0.]), 0.062, false);
+    let mut joints = [([0.; 3], hips); 11];
+    joints[0] = (neck, head);
+    joints[1] = (waist, spine);
+    let mut bone = |from, to, radius, skin, joint| bones.push(Bone { from, to, radius, skin, joint });
+    bone(transform(hips, [-0.045, 0., 0.]), transform(hips, [0.045, 0., 0.]), 0.062, false, "hips");
     for side in [-1., 0., 1.] {
-        bone(chest([side * 0.036, 0.01, 0.]), chest([side * 0.05, 0.185, 0.]), if side == 0. { 0.061 } else { 0.056 }, false);
+        bone(chest([side * 0.036, 0.01, 0.]), chest([side * 0.05, 0.185, 0.]), if side == 0. { 0.061 } else { 0.056 }, false, "spine");
     }
-    bone(chest([0., 0.2, 0.]), face([0., 0.05, 0.]), 0.026, true);
-    bone(face([0., 0.09, 0.]), face([0., 0.115, 0.004]), 0.062, true);
-    bone(face([0., 0.094, 0.062]), face([0., 0.088, 0.07]), 0.011, true);
+    bone(chest([0., 0.2, 0.]), face([0., 0.05, 0.]), 0.026, true, "head");
+    bone(face([0., 0.09, 0.]), face([0., 0.115, 0.004]), 0.062, true, "head");
+    bone(face([0., 0.094, 0.062]), face([0., 0.088, 0.07]), 0.011, true, "head");
     mark[0] = face([0., 0.092, 0.075]);
     mark[1] = neck;
-    for (i, side, sign) in [(0, "R", -1.), (1, "L", 1.)] {
+    for (i, sign) in [(0, -1.), (1, 1.)] {
+        let arm = 5 - i * 2;
+        let leg = 9 - i * 2;
+        let names = super::super::scene::JOINTS;
         let shoulder = chest([sign * 0.105, 0.208, 0.]);
-        let upper = compose(spine, joint(&format!("shoulder{side}")));
+        let upper = compose(spine, joint(names[arm]));
         let elbow = add(shoulder, transform(upper, [0., -0.165, 0.]));
-        let fore = compose(upper, joint(&format!("elbow{side}")));
+        let fore = compose(upper, joint(names[arm + 1]));
         let hand = |y| add(elbow, transform(fore, [0., y, 0.]));
-        bone(shoulder, elbow, 0.03, false);
-        bone(elbow, hand(-0.145), 0.025, false);
-        bone(hand(-0.17), hand(-0.2), 0.022, true);
+        joints[arm] = (shoulder, upper);
+        joints[arm + 1] = (elbow, fore);
+        bone(shoulder, elbow, 0.03, false, names[arm]);
+        bone(elbow, hand(-0.145), 0.025, false, names[arm + 1]);
+        bone(hand(-0.17), hand(-0.2), 0.022, true, names[arm + 1]);
 
         let hip = transform(hips, [sign * 0.055, -0.02, 0.]);
-        let thigh = compose(hips, joint(&format!("hip{side}")));
+        let thigh = compose(hips, joint(names[leg]));
         let knee = add(hip, transform(thigh, [0., -0.24, 0.]));
-        let shin = compose(thigh, joint(&format!("knee{side}")));
+        let shin = compose(thigh, joint(names[leg + 1]));
         let ankle = add(knee, transform(shin, [0., -0.235, 0.]));
         let foot = |y, z| add(ankle, transform(shin, [0., y, z]));
-        bone(hip, knee, 0.043, false);
-        bone(knee, ankle, 0.033, false);
-        bone(foot(-0.016, -0.012), foot(-0.02, 0.085), 0.02, false);
+        joints[leg] = (hip, thigh);
+        joints[leg + 1] = (knee, shin);
+        bone(hip, knee, 0.043, false, names[leg]);
+        bone(knee, ankle, 0.033, false, names[leg + 1]);
+        bone(foot(-0.016, -0.012), foot(-0.02, 0.085), 0.02, false, names[leg + 1]);
 
         mark[2 + 3 * i..5 + 3 * i].copy_from_slice(&[shoulder, elbow, hand(-0.145)]);
         mark[8 + 3 * i..11 + 3 * i].copy_from_slice(&[hip, knee, ankle]);
@@ -74,7 +86,7 @@ pub(super) fn figure(item: &Value) -> Figure {
         b.to = place(b.to);
         b.radius *= scale;
     }
-    Figure { bones, marks: mark.map(place) }
+    Figure { bones, marks: mark.map(place), joints: joints.map(|(p, m)| (place(p), compose(orient, m))) }
 }
 
 pub(super) fn skeleton(target: &mut Pixmap, view: &View, figures: &mut [[V; 18]]) {

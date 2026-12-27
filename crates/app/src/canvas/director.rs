@@ -11,6 +11,9 @@ mod motion;
 pub(super) mod output;
 mod render;
 mod scene;
+mod viewport;
+use render::handles::Hit;
+use viewport::Movement;
 
 pub(super) fn active(scene: &Value) -> &Value {
     &scene["cameras"][camera_index(scene)]
@@ -29,13 +32,6 @@ enum Mode {
     Joint,
 }
 
-struct Movement {
-    start: Point<Pixels>,
-    base: Value,
-    view: Value,
-    mode: Mode,
-}
-
 pub(super) struct Studio {
     id: String,
     original: Value,
@@ -47,6 +43,9 @@ pub(super) struct Studio {
     action_bounds: ui::popup::BoundsCell,
     scrubbing: bool,
     shot: usize,
+    target: bool,
+    viewport: ui::popup::BoundsCell,
+    hovered: Option<Hit>,
     free: bool,
     view: Value,
     mode: Mode,
@@ -73,7 +72,7 @@ fn preview(world: &mut render::World, scene: &Value, at: &Value, edge: f32, guid
     let ratio = aspect(scene);
     let width = (edge * ratio.min(1.)).round() as u32;
     let height = (edge / ratio.max(1.)).round() as u32;
-    let mut image = world.draw(scene, at, "color", width, height);
+    let mut image = world.draw(scene, at, if guides { "free" } else { "color" }, width, height);
     if guides {
         render::trails(&mut image, scene, at);
     }
@@ -95,11 +94,14 @@ impl Studio {
             action_bounds: Default::default(),
             scrubbing: false,
             free: true,
-            view: active(&scene)["keys"][0].clone(),
+            view: json!({"position":[6.4,3.4,7.6],"target":[0,0.9,1.4]}),
             scene,
             before: vec![],
             after: vec![],
             shot: 0,
+            target: false,
+            viewport: Default::default(),
+            hovered: None,
             mode: Mode::Translate,
             joint: "head",
             drag: None,
@@ -147,6 +149,8 @@ impl Studio {
     }
 
     fn select_view(&mut self, free: bool) {
+        self.target = false;
+        self.hovered = None;
         self.free = free;
         self.playing = None;
         self.last_frame = None;
@@ -381,63 +385,6 @@ impl Canvas {
         } else {
             self.plan_save(cx);
         }
-    }
-
-    fn move_object(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
-        let Some(d) = &mut self.director else { return };
-        if d.forking {
-            return;
-        }
-        if d.scrubbing {
-            d.scrub(pos);
-            cx.notify();
-            return;
-        }
-        let Some(drag) = &d.drag else { return };
-        let dx = f32::from(pos.x - drag.start.x);
-        let dy = f32::from(pos.y - drag.start.y);
-        let key = &drag.view;
-        let mode = drag.mode;
-        if mode == Mode::Camera && d.free {
-            d.view = scene::orbit(key, -dx * 0.008, dy * 0.008, 1.);
-        } else if self.read_only {
-            return;
-        } else if mode == Mode::Camera {
-            let i = camera_index(&drag.base);
-            d.scene["cameras"][i]["keys"][d.shot] = scene::orbit(key, -dx * 0.008, dy * 0.008, 1.);
-        } else if let Some(n) = d.item {
-            let step = if mode == Mode::Scale { 0 } else { d.action };
-            let src = motion::step(&drag.base["items"][n], step);
-            let obj = motion::step_mut(&mut d.scene["items"][n], step);
-            match mode {
-                Mode::Translate => {
-                    let [x, y, z] = vector(&src["position"]);
-                    let [a, b, c] = vector(&key["position"]);
-                    let [tx, _, tz] = vector(&key["target"]);
-                    let (s, co) = (a - tx).atan2(c - tz).sin_cos();
-                    let k = (a - x).hypot(b - y).hypot(c - z).max(0.1) * 0.0015;
-                    obj["position"] =
-                        json!([(x + (dx * co + dy * s) * k).clamp(-1000., 1000.), y, (z + (-dx * s + dy * co) * k).clamp(-1000., 1000.)]);
-                }
-                Mode::Scale => {
-                    obj["scale"] = json!(vector(&src["scale"]).map(|v| (v * ((dx - dy) * 0.006).exp()).clamp(0.05, 1000.)));
-                }
-                Mode::Joint | Mode::Rotate => {
-                    let adjust = |v: &Value| {
-                        let [x, y, z] = vector(v);
-                        json!([(x + dy * 0.6) % 360., (y + dx * 0.6) % 360., z])
-                    };
-                    if mode == Mode::Joint {
-                        obj["pose"][d.joint] = adjust(&src["pose"][d.joint]);
-                    } else {
-                        obj["rotation"] = adjust(&src["rotation"]);
-                    }
-                }
-                _ => {}
-            }
-        }
-        d.last_frame = None;
-        cx.notify();
     }
 
     fn director_preview(&mut self, at: &Value, frame: Frame, cx: &mut Context<Self>) {

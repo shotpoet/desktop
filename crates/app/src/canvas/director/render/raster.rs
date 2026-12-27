@@ -183,6 +183,31 @@ fn shadows(image: &mut Pixmap, view: &View, meshes: &[Mesh]) {
     }
 }
 
+fn grid(image: &mut Pixmap, view: &View) {
+    let mut grid = PathBuilder::new();
+    for i in -20..=20 {
+        for x in [true, false] {
+            let mut ends = [-20., 20.].map(|t| view.local(if x { [t, 0.002, i as f32] } else { [i as f32, 0.002, t] }));
+            if ends[0][2] <= NEAR && ends[1][2] <= NEAR {
+                continue;
+            }
+            for n in 0..2 {
+                if ends[n][2] <= NEAR {
+                    ends[n] = clip(ends[n], ends[1 - n]);
+                }
+            }
+            let [(x, y), (u, v)] = ends.map(|point| view.screen(point));
+            grid.move_to(x, y);
+            grid.line_to(u, v);
+        }
+    }
+    if let Some(path) = grid.finish() {
+        let mut paint = Paint::default();
+        paint.set_color_rgba8(194, 188, 174, 215);
+        image.stroke_path(&path, &paint, &tiny_skia::Stroke::default(), Transform::identity(), None);
+    }
+}
+
 pub(super) fn paint(image: &mut Pixmap, view: &View, meshes: &[Mesh], kind: &str) {
     let range = if kind == "depth" {
         let mut near = ground(view, view.height);
@@ -204,6 +229,9 @@ pub(super) fn paint(image: &mut Pixmap, view: &View, meshes: &[Mesh], kind: &str
     let depth = vec![0.; image.pixels().len()];
     let mut target = Target { image, depth, range };
     target.floor(view);
+    if kind == "free" {
+        grid(target.image, view);
+    }
     if range.is_none() {
         shadows(target.image, view, meshes)
     }
