@@ -57,11 +57,13 @@ impl Canvas {
                 self.panel = Some(Panel::Selection);
                 self.anchor = Some(pos);
             } else if !self.read_only
-                && (world.0 - (r.x + r.w)).abs() * self.scale <= 12.
+                && self.scale > 0.12
+                && self.node(&id).is_some_and(|n| n["kind"] != "tool")
+                && ((world.0 - (r.x + r.w)).abs() * self.scale <= 12. || (!self.auto && (world.0 - r.x).abs() * self.scale <= 12.))
                 && (world.1 - (r.y + r.h / 2.)).abs() * self.scale <= 13.
             {
                 self.flush_inspector(cx);
-                self.drag = Some(Drag::Wire { source: id, end: world });
+                self.drag = Some(Drag::Wire { source: id, end: world, left: !self.auto && world.0 < r.x + r.w * 0.5 });
             } else if multi {
                 let mut next = self.selected.clone();
                 if next.contains(&id) {
@@ -146,7 +148,18 @@ impl Canvas {
                         .map(|n| key(n).to_owned()),
                 );
             }
-            Some(Drag::Wire { end, .. }) => *end = world,
+            Some(Drag::Wire { source, end, left }) => {
+                *end = world;
+                if !self.auto
+                    && let Some(r) = self.boxes.get(source)
+                {
+                    if world.0 < r.x {
+                        *left = true;
+                    } else if world.0 > r.x + r.w {
+                        *left = false;
+                    }
+                }
+            }
             Some(Drag::Move { start, original, frame, .. }) => {
                 let (dx, dy) = (snap(world.0 - start.0), snap(world.1 - start.1));
                 for (id, r) in original {
@@ -235,27 +248,7 @@ impl Canvas {
         cx.notify();
     }
 
-    fn backdrop(&self, p: Palette) -> impl IntoElement {
-        let mut lines = vec![];
-        for node in &self.nodes {
-            let Some(r) = self.boxes.get(key(node)) else {
-                continue;
-            };
-            for input in array(&node["inputs"]) {
-                let Some(source) = input["node"].as_str() else {
-                    continue;
-                };
-                if let Some(a) = self.boxes.get(source) {
-                    let active = self.selected.iter().any(|id| id == source || id == key(node));
-                    lines.push((self.screen(a.x + a.w, a.y + a.h / 2.), self.screen(r.x, r.y + r.h / 2.), active));
-                }
-            }
-        }
-        if let Some(Drag::Wire { source, end }) = &self.drag
-            && let Some(a) = self.boxes.get(source)
-        {
-            lines.push((self.screen(a.x + a.w, a.y + a.h / 2.), self.screen(end.0, end.1), true));
-        }
+    fn backdrop(&self, p: Palette, lines: Vec<edges::Line>) -> impl IntoElement {
         let pan = self.camera;
         let mut step = 24. * self.scale;
         while step < 14. {
@@ -280,17 +273,8 @@ impl Canvas {
                     }
                     y += step;
                 }
-                for ((x, y), (ex, ey), active) in lines {
-                    let gap = ((ex - x).abs() * 0.5).clamp(48., 360.);
-                    if x.max(ex) + gap < 0. || x.min(ex) - gap > w || y.max(ey) < 0. || y.min(ey) > h {
-                        continue;
-                    }
-                    let mut path = PathBuilder::stroke(px(if active { 2. } else { 1.5 }));
-                    path.move_to(at(x, y));
-                    path.cubic_bezier_to(at(ex, ey), at(x + gap, y), at(ex - gap, ey));
-                    if let Ok(line) = path.build() {
-                        window.paint_path(line, if active { p.accent } else { p.border_strong });
-                    }
+                for line in lines {
+                    line.paint(bounds.origin, p, window);
                 }
             },
         )
@@ -400,9 +384,10 @@ impl Canvas {
                     .when(n["bypass"] == true, |d| d.child(t("canvas.node.bypassed"))),
             );
         }
-        if !self.read_only && self.scale > 0.12 {
+        if !self.read_only && self.scale > 0.12 && n["kind"] != "tool" {
             for right in [false, true] {
-                let width = if right { 20. } else { 10. };
+                let plus = right || (!self.auto && selected);
+                let width = if plus { 20. } else { 10. };
                 el = el.child(
                     div()
                         .absolute()
@@ -416,8 +401,8 @@ impl Canvas {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .cursor_pointer()
-                        .when(right, |d| d.child(icon("plus", 13, p.secondary))),
+                        .when(right || !self.auto, |d| d.cursor_pointer())
+                        .when(plus, |d| d.child(icon("plus", 13, p.secondary))),
                 );
             }
         }
@@ -575,6 +560,7 @@ impl Canvas {
     }
 
     pub(super) fn surface(&mut self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let (lines, labels) = self.edges(p, cx);
         let mut stage = div()
             .id("board-surface")
             .relative()
@@ -605,7 +591,7 @@ impl Canvas {
                 cx.stop_propagation();
             }))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.upload(paths.paths().to_vec(), cx)))
-            .child(self.backdrop(p));
+            .child(self.backdrop(p, lines));
         for button in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
             stage = stage
                 .on_mouse_down(button, cx.listener(|this, e, window, cx| this.press(e, window, cx)))
@@ -615,6 +601,7 @@ impl Canvas {
         for frame in &self.frames {
             stage = stage.child(self.frame_surface(frame, p, cx));
         }
+        stage = stage.children(labels);
         for n in &self.nodes {
             stage = stage.children(self.card(n, p, cx));
         }

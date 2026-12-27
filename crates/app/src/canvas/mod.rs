@@ -28,6 +28,7 @@ use std::{
 };
 
 mod assistant;
+mod edges;
 mod edit;
 mod inspector;
 mod layout;
@@ -77,7 +78,7 @@ enum Drag {
     Pan { start: XY, origin: XY },
     Move { start: XY, copy: bool, original: HashMap<String, Rect>, frame: Option<(String, Rect)> },
     Select { start: XY, end: XY, keep: Vec<String> },
-    Wire { source: String, end: XY },
+    Wire { source: String, end: XY, left: bool },
 }
 
 pub struct Canvas {

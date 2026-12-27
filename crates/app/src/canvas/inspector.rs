@@ -288,7 +288,7 @@ impl Canvas {
             .active
             .iter()
             .chain(&self.inspector.held)
-            .find(|edit| edit.matches(node))
+            .find(|edit| edit.matches(node) && edit.keep())
             .map(|edit| edit.value.clone())
             .unwrap_or_else(|| fields(node))
     }

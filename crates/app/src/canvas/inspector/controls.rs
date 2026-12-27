@@ -66,33 +66,83 @@ impl Canvas {
                     .when(enabled, |row| {
                         row.child(icon("chevron-down", 14, p.secondary)).cursor_pointer().hover(|s| s.bg(p.surface_hover)).on_click(
                             cx.listener(move |this, _, _, cx| {
-                                let entries = choices
-                                    .iter()
-                                    .map(|(title, value)| {
-                                        let selected = *value == current;
-                                        let target = cx.entity().downgrade();
-                                        let id = id.clone();
-                                        let value = value.clone();
-                                        menu::Entry::Item(
-                                            menu::Item::new(title.clone(), move |window, cx| {
-                                                let _ = target.update(cx, |this, cx| this.choose_parameter(&id, value.clone(), window, cx));
-                                            })
-                                            .checked(selected),
-                                        )
-                                    })
-                                    .collect();
-                                let menu = cx.new(|_| MenuView::new(entries, 248.).max_height(320.));
-                                let sub = cx.subscribe(&menu, |this, _, _, cx| {
-                                    this.inspector.menu = None;
-                                    cx.notify();
-                                });
-                                this.inspector.menu = Some((bounds.get(), menu, sub));
-                                cx.notify();
+                                this.parameter_menu(&id, &current, &choices, bounds.get(), cx);
                             }),
                         )
                     }),
             )
             .into_any_element()
+    }
+
+    fn parameter_menu(&mut self, id: &str, current: &Value, choices: &[(String, Value)], at: Bounds<Pixels>, cx: &mut Context<Self>) {
+        let Some(edit) = &self.inspector.active else { return };
+        let editor = edit.editor.entity_id();
+        let before = std::rc::Rc::new((edit.value["inputs"].clone(), edit.value["draft"]["model"].clone()));
+        let entries = choices
+            .iter()
+            .map(|(title, value)| {
+                let selected = value == current;
+                let target = cx.weak_entity();
+                let id = id.to_owned();
+                let choice = value.clone();
+                let before = before.clone();
+                menu::Entry::Item(
+                    menu::Item::new(title.clone(), move |window, cx| {
+                        let _ = target.update(cx, |this, cx| {
+                            let Some(edit) = this.inspector.active.as_ref().filter(|e| e.editor.entity_id() == editor) else { return };
+                            if edit.value["inputs"] != before.0 || edit.value["draft"]["model"] != before.1 {
+                                toast::error(cx, t("canvas.history.changed"));
+                                return;
+                            }
+                            this.choose_parameter(&id, choice.clone(), window, cx);
+                        });
+                    })
+                    .checked(selected),
+                )
+            })
+            .collect();
+        let menu = cx.new(|_| MenuView::new(entries, 248.).max_height(320.));
+        let sub = cx.subscribe(&menu, |this, _, _, cx| {
+            this.inspector.menu = None;
+            cx.notify();
+        });
+        self.inspector.menu = Some((at, menu, sub));
+        cx.notify();
+    }
+
+    pub(in crate::canvas) fn edge_inputs<'a>(&'a self, node: &'a Value) -> &'a [Value] {
+        if let Some(edit) = self.inspector.active.as_ref().filter(|e| {
+            e.kind == "draft" && e.matches(node) && e.save_error.is_none() && (e.saving > 0 || e.value["inputs"] != e.base["inputs"])
+        }) {
+            return array(&edit.value["inputs"]);
+        }
+        array(&node["inputs"])
+    }
+
+    pub(in crate::canvas) fn edit_edge(
+        &mut self,
+        target: &str,
+        index: usize,
+        expected: &Value,
+        at: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.read_only || self.in_run(target) || self.hand || self.space || self.drag.is_some() {
+            return;
+        }
+        let Some(node) = self.node(target).filter(|n| n["kind"] == "draft").cloned() else { return };
+        self.select(vec![target.to_owned()], cx);
+        self.focus.focus(window, cx);
+        self.bind_editor(&node, window, cx);
+        let Some(edit) = self.inspector.active.as_ref().filter(|edit| edit.matches(&node)) else { return };
+        if edit.save_error.is_some() || edit.value["inputs"][index] != *expected {
+            toast::error(cx, t("canvas.history.changed"));
+            return;
+        }
+        let Some(source) = self.node(string(&expected["node"])) else { return };
+        let roles = self.input_roles(&edit.value, expected, source, cx);
+        self.parameter_menu(&format!("input-{index}"), &expected["role"], &roles, at, cx);
     }
 
     fn choose_parameter(&mut self, id: &str, choice: Value, window: &mut Window, cx: &mut Context<Self>) {
@@ -137,7 +187,7 @@ impl Canvas {
             }
         } else if let Some(index) = id.strip_prefix("input-").and_then(|s| s.parse::<usize>().ok()) {
             let before = array(&value["inputs"]).to_vec();
-            if edit.kind != "draft" || index >= before.len() {
+            if edit.kind != "draft" || index >= before.len() || before[index]["role"] == choice {
                 return;
             }
             if choice == "remove" {
@@ -246,14 +296,45 @@ impl Canvas {
         box_.child(self.pick("outputs", t("common.output"), &json!(draft["outputs"].as_u64().unwrap_or(1).max(1)), counts, cx))
     }
 
-    pub(super) fn inputs_panel(&self, edit: &Edit, cx: &Context<Self>) -> Div {
-        let p = cx.theme();
-        let inputs = array(&edit.value["inputs"]);
-        let draft = &edit.value["draft"];
+    fn input_roles(&self, value: &Value, input: &Value, source: &Value, cx: &App) -> Vec<(String, Value)> {
+        let draft = &value["draft"];
+        let inputs = array(&value["inputs"]);
         let video = draft["kind"] == "video";
         let fixed = draft["audio"].is_object() || draft["videoEdit"].is_object();
         let default_video = self.default_draft("video", cx);
         let model = self.store.read(cx).model(string(if video { &draft["model"] } else { &default_video["model"] }));
+        let resolved = self.input_source(input).map(|(s, _)| s).unwrap_or(source);
+        let mut choices = vec![string(&input["role"])];
+        if !fixed && matches!(media(resolved), "image" | "video") {
+            let still = super::sources::matches_role(resolved, "ref", super::super::layout::output(resolved));
+            choices.clear();
+            if still && (!video || input["role"] != "start" || inputs.iter().any(|i| i["role"] == "ref")) {
+                choices.push("ref");
+            }
+            if let Some(m) = model {
+                if still {
+                    choices.push("start");
+                    if m.capabilities_by_input.contains_key(&InputMode::Frames) || m.capabilities.end_frame {
+                        choices.push("end");
+                    }
+                }
+                if media(resolved) == "video" && m.capabilities_of(Some(InputMode::Video)).max_videos > 0 {
+                    choices.push("video");
+                }
+            }
+            if !choices.contains(&string(&input["role"])) {
+                choices.push(string(&input["role"]));
+            }
+        }
+        choices.push("remove");
+        choices.iter().map(|role| (t(&format!("canvas.edges.menu.{role}")), json!(role))).collect()
+    }
+
+    pub(super) fn inputs_panel(&self, edit: &Edit, cx: &Context<Self>) -> Div {
+        let p = cx.theme();
+        let inputs = array(&edit.value["inputs"]);
+        let draft = &edit.value["draft"];
+        let fixed = draft["audio"].is_object() || draft["videoEdit"].is_object();
         let mut block = section().child(label(t("canvas.audio.sources"), p));
         for (i, input) in inputs.iter().enumerate() {
             let Some(source) = self.node(string(&input["node"])) else { continue };
@@ -293,31 +374,7 @@ impl Canvas {
                     block.child(div().h_flex().gap(px(8.)).child(label(t(&format!("canvas.edges.menu.{}", string(&input["role"]))), p)));
                 continue;
             }
-            let resolved = self.input_source(input).map(|(s, _)| s).unwrap_or(source);
-            let mut choices = vec![string(&input["role"])];
-            if !fixed && matches!(media(resolved), "image" | "video") {
-                let still = super::sources::matches_role(resolved, "ref", super::super::layout::output(resolved));
-                choices.clear();
-                if still && (!video || input["role"] != "start" || inputs.iter().any(|i| i["role"] == "ref")) {
-                    choices.push("ref");
-                }
-                if let Some(m) = model {
-                    if still {
-                        choices.push("start");
-                        if m.capabilities_by_input.contains_key(&InputMode::Frames) || m.capabilities.end_frame {
-                            choices.push("end");
-                        }
-                    }
-                    if media(resolved) == "video" && m.capabilities_of(Some(InputMode::Video)).max_videos > 0 {
-                        choices.push("video");
-                    }
-                }
-                if !choices.contains(&string(&input["role"])) {
-                    choices.push(string(&input["role"]));
-                }
-            }
-            choices.push("remove");
-            let roles = choices.iter().map(|role| (t(&format!("canvas.edges.menu.{role}")), json!(role))).collect();
+            let roles = self.input_roles(&edit.value, input, source, cx);
             let mut row = div().h_flex().items_center().gap(px(6.));
             if !fixed && let Some(part) = prompt::mention(inputs, i, &name) {
                 let editor = edit.editor.clone();

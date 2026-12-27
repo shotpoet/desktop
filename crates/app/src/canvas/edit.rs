@@ -301,6 +301,8 @@ impl Canvas {
             inputs.retain(|i| i["role"] != link["role"]);
         }
         inputs.push(link);
+        let before = array(&value["inputs"]).to_vec();
+        inspector::prompt::remap(&mut value["draft"]["prompt"], &before, &inputs);
         value["inputs"] = json!(inputs);
         if value["draft"]["videoEdit"].is_object() {
             value["draft"]["videoEdit"]["authorized"] = json!(false);
