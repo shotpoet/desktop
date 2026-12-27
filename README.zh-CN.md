@@ -140,6 +140,8 @@ cargo run --locked -p shotpoet -- --user-data-dir=target/mock-data
 
 ## 检查与打包
 
+推送 `master` 和提交 PR 时，`Check desktop client` 在 Linux、Windows 和 macOS 26 Intel 上执行 Clippy 和工作区测试。手动运行时可选择 macOS 的 `arm64` 或 `x64`，默认使用 Apple Silicon。macOS 测试所需的 FFmpeg 按架构独立构建和缓存。
+
 媒体测试使用带 `libx264` 的 FFmpeg 命令行生成测试素材。发行包使用 LGPL 构建，版本及来源见 [FFmpeg 说明](packaging/ffmpeg/NOTICE.md)。
 
 ```sh

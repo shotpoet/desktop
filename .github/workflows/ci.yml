@@ -5,12 +5,22 @@ on:
     branches:
       - master
   pull_request:
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: 'macOS 测试架构'
+        type: choice
+        required: true
+        default: 'arm64'
+        options:
+          - 'arm64'
+          - 'x64'
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ inputs.macos || 'x64' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -44,8 +54,8 @@ jobs:
             runner: ubuntu-22.04
             ffmpeg: linux-x64
           - name: macOS
-            runner: macos-15
-            ffmpeg: macos-arm64
+            runner: ${{ inputs.macos == 'arm64' && 'macos-26' || 'macos-26-intel' }}
+            ffmpeg: macos-26-${{ inputs.macos || 'x64' }}
           - name: Windows
             runner: windows-2022
             ffmpeg: windows-x64
@@ -75,9 +85,6 @@ jobs:
             dbus gnome-keyring pulseaudio pulseaudio-utils libasound2-plugins libasound2-dev \
             libdbus-1-dev libfontconfig-dev libfreetype-dev libssl-dev libvulkan-dev \
             libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libxcb-xkb-dev
-      - name: Install FFmpeg (macOS)
-        if: runner.os == 'macOS'
-        run: brew install pkg-config ffmpeg
       - name: Install build dependencies (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -86,13 +93,23 @@ jobs:
       # Linux 与 Windows 链接发行包的 LGPL 共享库，测试使用带 `libx264` 的 GPL 静态命令行工具
       - name: Cache FFmpeg
         id: ffmpeg
-        if: runner.os != 'macOS'
         uses: actions/cache@v6.1.0
         with:
           path: |
             packaging/ffmpeg/out
             ${{ runner.temp }}/ffmpeg-test
-          key: ci-ffmpeg-${{ matrix.ffmpeg }}-${{ hashFiles('packaging/ffmpeg/versions.env', 'packaging/ffmpeg/*.sh', '.github/workflows/ci.yml') }}
+          key: ci-ffmpeg-${{ matrix.ffmpeg }}-${{ hashFiles('packaging/ffmpeg/versions.env', 'packaging/ffmpeg/*.sh', 'scripts/ci-ffmpeg-macos.sh', '.github/workflows/ci.yml') }}
+      - name: Build FFmpeg for tests (macOS)
+        if: runner.os == 'macOS' && steps.ffmpeg.outputs.cache-hit != 'true'
+        run: scripts/ci-ffmpeg-macos.sh
+      - name: Configure FFmpeg (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          dir="$RUNNER_TEMP/ffmpeg-test"
+          echo "$dir/bin" >> "$GITHUB_PATH"
+          echo "PKG_CONFIG_PATH=$dir/lib/pkgconfig" >> "$GITHUB_ENV"
+          "$dir/bin/ffmpeg" -hide_banner -encoders | grep -w libx264
+          "$dir/bin/ffprobe" -version
       - name: Install FFmpeg test tools
         if: runner.os != 'macOS' && steps.ffmpeg.outputs.cache-hit != 'true'
         shell: bash
@@ -116,7 +133,7 @@ jobs:
           echo "$sha256  $archive" | sha256sum -c -
           mkdir -p ffmpeg-test
           "$tar" -xf "$archive" -C ffmpeg-test --strip-components=2 "$base/bin/ffmpeg$exe" "$base/bin/ffprobe$exe"
-      - name: Configure FFmpeg
+      - name: Configure FFmpeg (Linux and Windows)
         if: runner.os != 'macOS'
         shell: bash
         run: |
