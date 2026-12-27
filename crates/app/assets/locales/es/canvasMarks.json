@@ -1,0 +1,12 @@
+{
+  "placeholder": "Indica los cambios con los números de las marcas",
+  "hint": "Haz clic para marcar un punto o arrastra para seleccionar un área",
+  "reference": "Añadir referencia",
+  "limit": "Puedes añadir hasta 10 marcas",
+  "clip": "Fragmento",
+  "still": "Fotogramas",
+  "range": "Hay marcas fuera del fragmento seleccionado",
+  "images": "Hay {count} imágenes. Este modelo admite de {min} a {max}.",
+  "tooLong": "El límite es de {count} caracteres",
+  "detached": "La fuente cambió. Consulta el resultado en tu biblioteca."
+}

@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use super::{array, string};
 use crate::i18n::t_with;
 
-pub(super) fn as_token(part: &Value) -> InlineToken {
+pub(in crate::canvas) fn as_token(part: &Value) -> InlineToken {
     let label = if !string(&part["name"]).is_empty() {
         string(&part["name"]).to_owned()
     } else if !part["ref"].is_null() {
@@ -22,7 +22,7 @@ pub(super) fn as_token(part: &Value) -> InlineToken {
     InlineToken::new(part.to_string(), format!("@{label}"))
 }
 
-pub(super) fn content(parts: &Value) -> InputContent {
+pub(in crate::canvas) fn content(parts: &Value) -> InputContent {
     let mut text = String::new();
     let mut tokens = Vec::new();
     for part in array(parts) {
@@ -42,7 +42,7 @@ pub(super) fn content(parts: &Value) -> InputContent {
     content
 }
 
-pub(super) fn parts(content: &InputContent) -> Value {
+pub(in crate::canvas) fn parts(content: &InputContent) -> Value {
     let text = content.text().to_string();
     let mut parts = Vec::new();
     let mut start = 0;

@@ -4,8 +4,10 @@ use super::*;
 use shotpoet_core::api::library::{Upload, UploadFile};
 
 mod download;
+mod tasks;
 mod video;
 
+pub(super) use tasks::Scope;
 pub(super) use video::erase::EraseState;
 
 fn ready(node: &Value) -> bool {
@@ -337,19 +339,28 @@ impl Canvas {
     }
 
     pub(super) fn add_extracted(&mut self, original: Original, assets: Vec<Upload>, cx: &mut Context<Self>) {
+        let nodes = self.extracted_nodes(original, assets, false, cx);
+        if !nodes.is_empty() {
+            self.send_import(nodes, None, cx);
+        }
+    }
+
+    pub(super) fn extracted_nodes(&self, original: Original, assets: Vec<Upload>, reference: bool, cx: &mut Context<Self>) -> Vec<Value> {
         if !self.owner() || assets.is_empty() {
-            return;
+            return vec![];
         }
         for asset in &assets {
             self.save_uploaded(asset, cx);
         }
         if !original.present(self) {
             toast::error(cx, t("canvas.history.conflict"));
-            return;
+            return vec![];
         }
-        let Some(source) = self.node(&original.node) else { return };
+        let Some(source) = self.node(&original.node) else { return vec![] };
         let role = if source["kind"] == "asset" && output(source)["video"].is_string() { "video" } else { "ref" };
-        let frame = source["frame"].as_str().filter(|s| !s.is_empty());
+        let frame = source["frame"]
+            .as_str()
+            .filter(|id| self.frames.iter().any(|f| key(f) == *id && f["locked"] != true && f["collapsed"] != true));
         let origin = self.boxes.get(&original.node).copied().unwrap_or_else(|| Rect::from_node(source));
         let mut placed: Vec<_> = self.boxes.values().copied().collect();
         let mut order = self.nodes.iter().filter_map(|n| n["order"].as_i64()).max().unwrap_or_default();
@@ -376,6 +387,23 @@ impl Canvas {
             }
             nodes.push(node);
         }
-        self.send(Method::POST, self.endpoint("nodes/batch"), json!({"nodes":nodes,"frames":[],"layoutVersion":LAYOUT_VERSION}), cx);
+        if reference && nodes.len() == 1 {
+            let mut draft = json!({"key":new_key(),"kind":"draft","order":order.saturating_add(1),"draft":self.default_draft("image",cx),
+                "inputs":[{"node":nodes[0]["key"],"role":"ref","index":0}]});
+            self.normalize_draft(&mut draft, cx);
+            if let Some(frame) = frame {
+                draft["frame"] = json!(frame);
+            }
+            if !self.auto
+                && let Some(last) = placed.last()
+            {
+                let start = Rect { x: snap(last.x + last.w + 160.), y: last.y, ..Rect::from_node(&draft) };
+                let rect = layout::free_spot(start, placed.into_iter());
+                draft["x"] = json!(rect.x);
+                draft["y"] = json!(rect.y);
+            }
+            nodes.push(draft);
+        }
+        nodes
     }
 }

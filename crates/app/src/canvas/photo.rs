@@ -1,5 +1,6 @@
 //! 画布原生图片编辑。选区按节点、源文件和工具保留，镜头和画笔共用原图视口
 
+mod marks;
 mod refine;
 
 use super::*;
@@ -24,6 +25,7 @@ struct Pin {
 
 #[derive(Clone)]
 enum Editor {
+    Marks(Entity<marks::Marks>),
     Paint(Entity<repaint::Repaint>),
     Camera(Entity<angle::Camera>),
 }
@@ -66,6 +68,7 @@ impl Studio {
 
 fn label(mode: &str) -> &'static str {
     match mode {
+        "marks" => "canvas.tools.marks",
         "crop" => "canvas.picture.crop",
         "split" => "canvas.picture.split",
         "angle" => "canvas.camera.angle",
@@ -121,6 +124,17 @@ impl Canvas {
             return None;
         }
         let mut tools = div().h_flex().flex_none().gap(px(6.)).px(px(16.)).pb(px(6.));
+        if !self.locked(node) {
+            let selected = key(node).to_owned();
+            let result = out["id"].clone();
+            tools = tools.child(tool("picture-marks", "editing", "canvas.tools.marks", false, p).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    if this.selected.first() == Some(&selected) && this.node(&selected).is_some_and(|n| output(n)["id"] == result) {
+                        this.open_marks(window, cx);
+                    }
+                },
+            )));
+        }
         if self.studio.quote_failed && self.studio.quoting.is_none() {
             tools = tools.child(
                 tool("refine-retry-quote", "retry", "canvasRefine.retry", false, p)
@@ -129,7 +143,7 @@ impl Canvas {
         }
         if media(node) == "video" {
             if !Tool::Video.available(out, &self.studio.quote) {
-                return self.studio.quote_failed.then(|| tools.into_any_element());
+                return Some(tools.into_any_element());
             }
             let asset = out["id"].clone();
             let id = key(node).to_owned();
@@ -400,6 +414,9 @@ impl Canvas {
         if !done && (self.studio.saving || !self.reshoot_pending.is_empty()) {
             return;
         }
+        if let Some(Editor::Marks(editor)) = self.studio.editor() {
+            editor.update(cx, |s, cx| s.close(cx));
+        }
         self.studio.review = None;
         self.studio.pin = None;
         if let Some(target) = self.studio.active.take()
@@ -418,6 +435,9 @@ impl Canvas {
         }
         if !self.owner() || self.studio.active.as_ref().is_some_and(|t| self.photo_output(t).is_none() || !self.boxes.contains_key(&t.node))
         {
+            if let Some(active) = self.studio.active.as_ref().filter(|t| t.tool == "marks") {
+                self.studio.editors.remove(active);
+            }
             self.studio.active = None;
             self.studio.pin = None;
             self.studio.image = None;
@@ -438,21 +458,9 @@ impl Canvas {
     }
 
     fn receive_refinement(&mut self, reply: &Value, node: &str, cx: &mut Context<Self>) -> bool {
-        let Some(id) = reply["generation"]["key"].as_str().filter(|s| !s.is_empty()) else { return false };
-        self.store.update(cx, |s, cx| {
-            if let Some(credits) = reply["credits"].as_i64() {
-                if let Some(team) = &mut s.account.workspace {
-                    team.credits = credits;
-                } else {
-                    s.account.credits = credits;
-                }
-            }
-            if let Some(local) = &s.local {
-                local.saver.canvas_result(&self.name, id);
-            }
-            s.load_profile(cx);
-            cx.notify();
-        });
+        if !self.record_media_result(reply, cx) {
+            return false;
+        }
         self.close_photo(true, cx);
         self.place_refinement(&reply["generation"], node, cx);
         true
@@ -541,6 +549,11 @@ impl Canvas {
             self.focus.focus(window, cx);
             return;
         }
+        if let Some(Editor::Marks(editor)) = self.studio.editor()
+            && editor.update(cx, |s, cx| s.keyboard(event, window, cx))
+        {
+            return;
+        }
         if let Some(Editor::Camera(camera)) = self.studio.editor()
             && camera.read(cx).searching(window, cx)
         {
@@ -575,6 +588,12 @@ impl Canvas {
         let (mut w, mut h) = (num(&out["width"]).max(1.), num(&out["height"]).max(1.));
         let p = cx.theme();
         let (layer, content, body_height, frame) = match editor {
+            Editor::Marks(editor) => {
+                let layer = editor.update(cx, |s, cx| s.overlay(cx));
+                let state = editor.read(cx);
+                (w, h) = state.size;
+                (Some(layer), div().px(px(16.)).child(editor.clone()), state.height(), (0., 0., 1., 1.))
+            }
             Editor::Paint(paint) => {
                 let layer = paint.update(cx, |editor, cx| editor.layer(cx));
                 let state = paint.read(cx);

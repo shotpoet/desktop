@@ -74,6 +74,7 @@ impl Guard {
 enum Completion {
     Version(EntityId, Value),
     Attach(imports::Attachment),
+    MarkedStill,
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -176,6 +177,7 @@ impl Canvas {
     }
 
     fn reset_editors(&mut self, cx: &mut Context<Self>) {
+        self.studio.clear_marks();
         self.playback.clear(cx);
         self.access_epoch += 1;
         self.busy = false;
@@ -664,17 +666,28 @@ impl Canvas {
     }
 
     pub(super) fn send_import(&mut self, nodes: Vec<Value>, attachment: Option<imports::Attachment>, cx: &mut Context<Self>) {
+        self.enqueue_import(nodes, attachment.map(Completion::Attach), cx);
+    }
+
+    pub(super) fn send_marked_still(&mut self, nodes: Vec<Value>, cx: &mut Context<Self>) {
+        self.enqueue_import(nodes, Some(Completion::MarkedStill), cx);
+    }
+
+    fn enqueue_import(&mut self, nodes: Vec<Value>, completion: Option<Completion>, cx: &mut Context<Self>) {
         let ids: HashSet<_> = nodes.iter().filter_map(|n| n["frame"].as_str().filter(|id| !id.is_empty())).collect();
         let body = json!({"nodes":nodes,"frames":[],"layoutVersion":LAYOUT_VERSION});
         let mut command = Command::new(Method::POST, self.endpoint("nodes/batch"), body);
         if !ids.is_empty() {
             let frames: Vec<_> = self.frames.iter().filter(|f| ids.contains(key(f))).cloned().collect();
             if frames.len() != ids.len() {
+                if matches!(completion, Some(Completion::MarkedStill)) {
+                    self.finish_marked_still(&[], cx);
+                }
                 return toast::error(cx, t("canvas.history.changed"));
             }
             command = command.guarded(Guard::Placement { frames, auto: self.auto, source: None, import: true });
         }
-        command.on_success = attachment.map(|link| Box::new(Completion::Attach(link)));
+        command.on_success = completion.map(Box::new);
         self.writes.push_back((command, Direction::Normal));
         self.run_next(cx);
     }
@@ -814,7 +827,13 @@ impl Canvas {
                         let launch_conflict = conflict && matches!(command.guard.as_deref(), Some(Guard::Launch(_)));
                         let retry = this.retry_inspector(&err, cx);
                         this.director_error(&err, cx);
+                        if matches!(command.on_success.as_deref(), Some(Completion::MarkedStill)) {
+                            this.finish_marked_still(&[], cx);
+                        }
                         while let Some((pending, origin)) = this.writes.pop_back() {
+                            if matches!(pending.on_success.as_deref(), Some(Completion::MarkedStill)) {
+                                this.finish_marked_still(&[], cx);
+                            }
                             if let Direction::Inspector(id) = origin {
                                 this.inspector_result(id, Some((&pending.body, retry)));
                             }
@@ -1004,8 +1023,10 @@ impl Canvas {
         } else if path.ends_with("/removals") {
             self.selected.clear();
         } else if path.ends_with("/nodes/batch") || path.ends_with("/restore") || path.ends_with("/expand") {
-            let attaching = if let Some(Completion::Attach(link)) = command.on_success.as_deref() {
+            let mut attaching = if let Some(Completion::Attach(link)) = command.on_success.as_deref() {
                 self.imports.ready = Some(link.clone());
+                true
+            } else if matches!(command.on_success.as_deref(), Some(Completion::MarkedStill)) {
                 true
             } else {
                 self.selected = array(&reply["nodes"]).iter().map(|n| key(n).to_owned()).collect();
@@ -1015,6 +1036,9 @@ impl Canvas {
                 self.frames.extend_from_slice(array(&command.body["frames"]));
                 for node in array(&reply["nodes"]) {
                     self.merge_node(node.clone());
+                }
+                if matches!(command.on_success.as_deref(), Some(Completion::MarkedStill)) {
+                    attaching = self.finish_marked_still(array(&reply["nodes"]), cx);
                 }
                 self.finish_fork(cx);
                 self.relayout();

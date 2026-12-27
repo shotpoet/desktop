@@ -165,6 +165,10 @@ impl ShotPlayer {
         .detach();
     }
 
+    pub(crate) fn preview_frame(&self) -> (Option<Arc<RenderImage>>, bool) {
+        (self.frame.clone(), self.failed)
+    }
+
     pub(crate) fn transport(&self) -> (f64, f64, bool) {
         (self.seeking.unwrap_or(self.position), self.duration, self.playing)
     }
@@ -293,7 +297,7 @@ impl ShotPlayer {
         }
     }
 
-    fn toggle_mute(&mut self) {
+    pub(crate) fn toggle_mute(&mut self) {
         self.muted = !self.muted;
 
         if !self.muted && self.volume == 0.0 {

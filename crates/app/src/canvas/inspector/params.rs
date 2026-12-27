@@ -27,7 +27,7 @@ pub(super) fn counts(inputs: &Value) -> InputCounts {
     counts
 }
 
-pub(super) fn mode(draft: &Value, inputs: &Value) -> InputMode {
+pub(in crate::canvas) fn mode(draft: &Value, inputs: &Value) -> InputMode {
     let mode = InputMode::of(kind(draft), counts(inputs));
     if mode == InputMode::Image && draft["subjects"] == true && kind(draft) == Kind::Video { InputMode::Reference } else { mode }
 }
@@ -80,7 +80,7 @@ pub(in crate::canvas) fn normalize(draft: &mut Value, inputs: &Value, models: &[
     }
 }
 
-pub(super) fn unit_price(model: &Model, draft: &Value, inputs: &Value) -> Option<i64> {
+pub(in crate::canvas) fn unit_price(model: &Model, draft: &Value, inputs: &Value) -> Option<i64> {
     let key = pricing_key(string(&draft["resolution"]), string(&draft["quality"]));
     let mode = mode(draft, inputs);
     let seconds = draft["duration"].as_i64().unwrap_or_default();

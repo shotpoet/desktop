@@ -46,21 +46,7 @@ impl Original {
                     _ => (None, title("detail.frame.nameLast")),
                 };
                 let source = source.ok_or_else(|| t("detail.frameUnreadable"))?;
-                let frame = shotpoet_player::spawn(move || {
-                    let decoder = Decoder::open(source)?;
-                    let seconds = decoder.info().duration;
-                    decoder.frame_sized(target.unwrap_or(seconds).clamp(0., (seconds - 0.001).max(0.)), Size::Native)
-                })
-                .await
-                .map_err(|_| t("detail.frameUnreadable"))?;
-                let file = tokio::task::spawn_blocking(move || {
-                    let pixels = image::RgbaImage::from_raw(frame.width, frame.height, std::sync::Arc::unwrap_or_clone(frame.data))?;
-                    repaint::image_file(pixels, &label).ok()
-                })
-                .await
-                .ok()
-                .flatten()
-                .ok_or_else(|| t("detail.frameUnreadable"))?;
+                let file = Self::frame_file(source, target, label).await?;
                 return client.upload(&file).await.map_err(|e| translate_server(&e.to_string()));
             }
         };
@@ -68,6 +54,24 @@ impl Original {
             return local.extract(action, body["name"].as_str().unwrap_or_default(), client).await;
         }
         client.post("/api/uploads/extractions", &body).await.map_err(|e| translate_server(&e.to_string()))
+    }
+
+    pub(in crate::canvas) async fn frame_file(source: Source, target: Option<f64>, label: String) -> Result<UploadFile, String> {
+        let frame = shotpoet_player::spawn(move || {
+            let decoder = Decoder::open(source)?;
+            let seconds = decoder.info().duration;
+            decoder.frame_sized(target.unwrap_or(seconds).clamp(0., (seconds - 0.001).max(0.)), Size::Native)
+        })
+        .await
+        .map_err(|_| t("detail.frameUnreadable"))?;
+        tokio::task::spawn_blocking(move || {
+            let pixels = image::RgbaImage::from_raw(frame.width, frame.height, std::sync::Arc::unwrap_or_clone(frame.data))?;
+            repaint::image_file(pixels, &label).ok()
+        })
+        .await
+        .ok()
+        .flatten()
+        .ok_or_else(|| t("detail.frameUnreadable"))
     }
 }
 

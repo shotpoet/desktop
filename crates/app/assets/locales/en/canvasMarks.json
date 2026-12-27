@@ -1,0 +1,12 @@
+{
+  "placeholder": "Describe the edits using the numbered marks",
+  "hint": "Click to mark a point or drag to select an area",
+  "reference": "Add reference",
+  "limit": "Add up to 10 marks",
+  "clip": "Video clip",
+  "still": "Still frames",
+  "range": "Some marks are outside the selected clip",
+  "images": "{count} images selected. This model accepts {min}–{max}.",
+  "tooLong": "Use up to {count} characters",
+  "detached": "The source changed. Find the result in your library."
+}

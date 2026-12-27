@@ -1,17 +1,7 @@
 //! 提交前复核原视频、团队额度与报价，提交后复核下游节点的来源
 
 use super::*;
-use shotpoet_core::api::{Client, account::Profile};
-use std::sync::Arc;
-
-#[derive(Clone)]
-struct Scope {
-    client: Arc<Client>,
-    key: String,
-    slug: String,
-    team: Option<String>,
-    member: String,
-}
+use shotpoet_core::api::account::Profile;
 
 struct Review {
     quote: EraseQuote,
@@ -20,16 +10,8 @@ struct Review {
 }
 
 impl Scope {
-    async fn snapshot(&self) -> Result<Snapshot, Error> {
-        self.client.canvas_snapshot_for(&self.key, &self.slug, self.team.as_deref(), &self.member).await
-    }
-
-    async fn review(&self) -> Result<Review, Error> {
-        let profile = self.client.profile().await?;
-        if profile.workspace.as_ref().map(|workspace| &workspace.key) != self.team.as_ref() || profile.email != self.member {
-            self.client.suspend_workspace();
-            return Err(Error::WorkspaceGone);
-        }
+    async fn erase_review(&self) -> Result<Review, Error> {
+        let profile = self.profile().await?;
         let quote = self.client.erase_quote().await?;
         let snapshot = self.snapshot().await;
         Ok(Review { quote, profile, snapshot })
@@ -43,24 +25,22 @@ impl Canvas {
             return;
         }
         let Some(request) = editor.dialog.read(cx).request(cx) else { return };
-        let account = &self.store.read(cx).account;
-        let scope = Scope {
-            client: self.client(cx),
-            key: self.client_key.clone(),
-            slug: self.slug.clone(),
-            team: account.workspace.as_ref().map(|workspace| workspace.key.clone()),
-            member: account.email.clone(),
-        };
+        let scope = Scope::new(self, cx);
         let epoch = self.access_epoch;
         let preview = scope.clone();
         self.eraser.quoting = None;
         self.fetching = true;
         editor.dialog.update(cx, |dialog, cx| dialog.set_pending(true, None, cx));
         cx.spawn(async move |this, cx| {
-            let review =
-                shotpoet_core::spawn(async move { preview.review().await }).await.unwrap_or_else(|_| Err(Error::Server(String::new())));
+            let review = shotpoet_core::spawn(async move { preview.erase_review().await })
+                .await
+                .unwrap_or_else(|_| Err(Error::Server(String::new())));
             let Ok(Some(body)) = this.update(cx, |this, cx| {
                 if epoch != this.access_epoch {
+                    return None;
+                }
+                if !scope.current(this, cx) {
+                    this.erasure_failed(Error::WorkspaceGone, cx);
                     return None;
                 }
                 match review.and_then(|review| this.prepare_erase(request, review, cx)) {
@@ -73,15 +53,19 @@ impl Canvas {
             }) else {
                 return;
             };
+            let submit = scope.clone();
             let result = shotpoet_core::spawn(async move {
-                let response = scope.client.post::<_, Value>("/api/subtitle-erasures", &body).await?;
-                Ok((response, scope.snapshot().await))
+                let response = submit.client.post::<_, Value>("/api/subtitle-erasures", &body).await?;
+                Ok((response, submit.snapshot().await))
             })
             .await
             .unwrap_or_else(|_| Err(Error::Server(String::new())));
             let _ = this.update(cx, |this, cx| {
                 if epoch != this.access_epoch {
                     return;
+                }
+                if !scope.current(this, cx) {
+                    return this.erasure_failed(Error::WorkspaceGone, cx);
                 }
                 match result {
                     Ok((reply, snapshot)) if reply["generation"]["key"].as_str().is_some_and(|key| !key.is_empty()) => {
@@ -97,15 +81,7 @@ impl Canvas {
     }
 
     fn verify_erase_source(&mut self, snapshot: Result<Snapshot, Error>, cx: &mut Context<Self>) -> Result<(), Error> {
-        if matches!(snapshot, Err(Error::Unauthorized | Error::WorkspaceGone | Error::Status { status: 403 | 404, .. })) {
-            self.deny_access(cx);
-        }
-        let snapshot = snapshot?;
-        if !sync::editable(&self.client(cx), &snapshot.content) || !self.owner() {
-            self.downgrade(cx);
-            self.load(true, cx);
-            return Err(Error::Server(t("canvas.history.changed")));
-        }
+        let snapshot = self.check_media_access(snapshot, cx)?;
         let content = &snapshot.content;
         let valid = self.eraser.active.as_ref().is_some_and(|editor| {
             editor.valid(self)
@@ -200,12 +176,7 @@ impl Canvas {
             return;
         }
         let Some(editor) = self.eraser.active.take() else { return };
-        self.store.update(cx, |store, cx| {
-            if let Some(local) = &store.local {
-                local.saver.canvas_result(&self.name, id);
-            }
-            store.load_profile(cx);
-        });
+        self.record_media_result(reply, cx);
         if verified.is_err() {
             self.cancel_close();
             toast::error(cx, t("canvasErase.library"));
