@@ -1,4 +1,4 @@
-//! 裁剪、切图与视频截取共用原件核对。上传成功后由画布写入队列再次检查来源
+//! 裁剪、切图、视频截取与代码成片共用来源核对。上传成功后由画布写入队列再次检查来源
 
 use super::*;
 
@@ -51,33 +51,60 @@ impl Placement {
 }
 
 #[derive(Clone)]
+pub(in crate::canvas) enum Source {
+    Media(Original),
+    Motion(inspector::MotionSource),
+}
+
+impl From<Original> for Source {
+    fn from(original: Original) -> Self {
+        Self::Media(original)
+    }
+}
+
+impl From<inspector::MotionSource> for Source {
+    fn from(motion: inspector::MotionSource) -> Self {
+        Self::Motion(motion)
+    }
+}
+
+#[derive(Clone)]
 pub(in crate::canvas) struct Derivative {
-    original: Original,
+    source: Source,
     placement: Placement,
 }
 
 impl Derivative {
-    pub(in crate::canvas) fn capture(canvas: &Canvas, original: Original) -> Option<Self> {
-        if !original.present(canvas) {
-            return None;
-        }
-        let placement = Placement::capture(canvas, &original.node)?;
-        Some(Self { original, placement })
+    pub(in crate::canvas) fn capture(canvas: &Canvas, input: impl Into<Source>) -> Option<Self> {
+        let source = input.into();
+        let id = match &source {
+            Source::Media(original) if original.present(canvas) => &original.node,
+            Source::Motion(motion) if motion.current(canvas) => &motion.node,
+            _ => return None,
+        };
+        let placement = Placement::capture(canvas, id)?;
+        Some(Self { source, placement })
     }
 
     pub(in crate::canvas) fn current(&self, canvas: &Canvas) -> bool {
-        self.placement.local(canvas).is_some_and(|node| self.original.matches(node))
+        self.placement.local(canvas).is_some_and(|node| match &self.source {
+            Source::Media(original) => original.matches(node),
+            Source::Motion(motion) => motion.current(canvas),
+        })
     }
 
     pub(in crate::canvas) fn matches(&self, snapshot: &Snapshot) -> bool {
-        self.placement.remote(snapshot).is_some_and(|node| self.original.matches(node))
+        self.placement.remote(snapshot).is_some_and(|node| match &self.source {
+            Source::Media(original) => original.matches(node),
+            Source::Motion(motion) => motion.matches(node, snapshot),
+        })
     }
 }
 
 impl Canvas {
     pub(in crate::canvas) fn derive_media(
         &mut self,
-        original: Original,
+        original: impl Into<Source>,
         work: impl Future<Output = (Vec<(usize, Upload)>, Option<Error>)> + Send + 'static,
         finish: impl FnOnce(&mut Self, bool, &[usize], &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
@@ -147,7 +174,15 @@ impl Canvas {
                 }
                 if !assets.is_empty() {
                     if attached {
-                        let nodes = this.extracted_nodes(&source.original, assets, false, cx);
+                        let nodes = match &source.source {
+                            Source::Media(original) => this.extracted_nodes(original, assets, false, cx),
+                            Source::Motion(motion) => {
+                                for asset in &assets {
+                                    this.save_uploaded(asset, cx);
+                                }
+                                this.derived_nodes(&motion.node, 0, assets, false, cx)
+                            }
+                        };
                         if !nodes.is_empty() {
                             this.send_derived(nodes, source, false, cx);
                         }
@@ -156,7 +191,13 @@ impl Canvas {
                             this.save_uploaded(upload, cx);
                         }
                         this.cancel_close();
-                        toast::error(cx, t("canvas.extract.detached"));
+                        toast::error(
+                            cx,
+                            t(match source.source {
+                                Source::Media(_) => "canvas.extract.detached",
+                                Source::Motion(_) => "canvasMotion.moved",
+                            }),
+                        );
                     }
                 }
                 if this.closing {

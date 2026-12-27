@@ -2,8 +2,9 @@
 
 use super::*;
 use crate::canvas::{
+    Snapshot,
     edit::input,
-    layout::{key, media, output},
+    layout::{key, media, output, output_ready},
 };
 use futures::StreamExt as _;
 use render::{Clock, Event};
@@ -16,17 +17,62 @@ mod controls;
 mod render;
 
 #[derive(Clone, Eq, PartialEq)]
-struct Source {
+struct Picture {
     node: String,
     version: String,
+    index: usize,
+    id: String,
+    path: String,
+}
+
+#[derive(Clone, Eq, PartialEq)]
+pub(in crate::canvas) struct Source {
+    pub(in crate::canvas) node: String,
+    version: String,
     code: String,
-    images: Vec<String>,
+    images: Vec<Picture>,
 }
 
 impl Source {
     fn written(&self) -> bool {
         self.code.contains("function draw(")
     }
+
+    pub(in crate::canvas) fn current(&self, canvas: &Canvas) -> bool {
+        canvas.inspector.motion.as_ref().is_some_and(|s| s.uploading && s.source == *self)
+            && canvas.motion_current()
+            && canvas.motion_source().as_ref() == Some(self)
+    }
+
+    pub(in crate::canvas) fn matches(&self, node: &Value, snapshot: &Snapshot) -> bool {
+        node["kind"] == "text"
+            && version_key(node) == self.version
+            && node["text"] == self.code
+            && pictures(node, |id| snapshot.content.nodes.iter().find(|n| key(n) == id)) == self.images
+    }
+}
+
+fn pictures<'a>(node: &Value, find: impl Fn(&str) -> Option<&'a Value>) -> Vec<Picture> {
+    array(&node["inputs"])
+        .iter()
+        .filter_map(|link| {
+            let parent = find(string(&link["node"]))?;
+            let index = link["index"].as_u64().unwrap_or_default() as usize;
+            let out = if parent["kind"] == "generation" { &parent["generation"]["outputs"][index] } else { output(parent) };
+            if media(parent) != "image" || out["video"].is_string() || !output_ready(out) {
+                return None;
+            }
+            let path = [&out["file"], &out["image"]].into_iter().filter_map(Value::as_str).find(|path| path.starts_with("/api/"))?;
+            Some(Picture {
+                node: key(parent).to_owned(),
+                version: version_key(parent).to_owned(),
+                index,
+                id: string(&out["id"]).to_owned(),
+                path: path.to_owned(),
+            })
+        })
+        .take(MAX_IMAGES)
+        .collect()
 }
 
 struct Job {
@@ -101,7 +147,7 @@ impl Canvas {
             .sources
             .iter()
             .filter_map(|id| self.node(id))
-            .filter(|n| media(n) == "image" && output(n)["image"].is_string() && output(n)["deletedAt"].is_null())
+            .filter(|n| media(n) == "image" && output(n)["image"].is_string() && output_ready(output(n)))
             .take(MAX_IMAGES)
             .map(input)
             .collect();
@@ -113,26 +159,7 @@ impl Canvas {
     fn motion_source(&self) -> Option<Source> {
         let edit = self.inspector.active.as_ref().filter(|edit| edit.kind == "text")?;
         let node = self.node(&edit.key).filter(|node| edit.matches(node))?;
-        let images = array(&node["inputs"])
-            .iter()
-            .filter_map(|link| {
-                let parent = self.node(string(&link["node"]))?;
-                let out = if parent["kind"] == "generation" {
-                    &parent["generation"]["outputs"][link["index"].as_u64().unwrap_or_default() as usize]
-                } else {
-                    output(parent)
-                };
-                if media(parent) != "image" || out["video"].is_string() || !out["deletedAt"].is_null() {
-                    return None;
-                }
-                [&out["file"], &out["image"]]
-                    .into_iter()
-                    .filter_map(Value::as_str)
-                    .find(|path| path.starts_with("/api/"))
-                    .map(str::to_owned)
-            })
-            .take(MAX_IMAGES)
-            .collect();
+        let images = pictures(node, |id| self.node(id));
         Some(Source { node: edit.key.clone(), version: version_key(node).to_owned(), code: string(&edit.value["text"]).to_owned(), images })
     }
 
@@ -248,7 +275,7 @@ impl Canvas {
     }
 
     fn motion_saved(&self) -> bool {
-        !self.busy && !self.loading && !self.refresh_pending && self.motion_current()
+        !self.fetching && !self.busy && !self.loading && !self.refresh_pending && self.motion_current()
     }
 
     fn start_motion(&mut self, preview: bool, cx: &mut Context<Self>) {
@@ -302,7 +329,7 @@ impl Canvas {
             }
             Event::Progress(value) => studio.progress = Some(value),
             Event::Video(data) => {
-                if !self.owner() || !self.motion_current() || self.motion_source().as_ref() != Some(source) {
+                if self.fetching || !self.owner() || !self.motion_current() || self.motion_source().as_ref() != Some(source) {
                     self.cancel_motion(true, cx);
                 } else {
                     self.upload_motion(source.clone(), data, cx);
@@ -334,7 +361,6 @@ impl Canvas {
         let Some(s) = &mut self.inspector.motion else { return };
         s.uploading = true;
         s.job = None;
-        let request = s.request.entity_id();
         let name = self
             .node(&source.node)
             .and_then(|node| node["name"].as_str())
@@ -342,71 +368,30 @@ impl Canvas {
             .map(str::to_owned)
             .unwrap_or_else(|| t("canvasMotion.title"));
         let client = self.client(cx);
-        let board = self.board.clone();
-        let id = self.client_key.clone();
-        let at = self.at;
-        cx.spawn(async move |this, cx| {
-            let result = shotpoet_core::spawn(async move {
+        self.derive_media(
+            source,
+            async move {
                 let file = UploadFile::bytes(format!("{name}.mp4"), data);
-                let upload = client.upload(&file).await?;
-                // 上传期间的团队改动可能早于本机收到实时消息
-                let latest = client.canvas_delta(&id, &board, at).await;
-                Ok((upload, latest))
-            })
-            .await;
-            let _ = this.update(cx, |this, cx| {
-                if this.denied || !this.owner() {
-                    return;
+                match client.upload(&file).await {
+                    Ok(upload) => (vec![(0, upload)], None),
+                    Err(error) => (vec![], Some(error)),
                 }
-                cx.notify();
-                let active =
-                    this.inspector.motion.as_ref().is_some_and(|s| s.request.entity_id() == request && s.uploading && s.source == source);
-                let (upload, latest) = match result {
-                    Ok(Ok(result)) => result,
-                    failure => {
-                        let message = match failure {
-                            Ok(Err(shotpoet_core::api::Error::Unauthorized)) => {
-                                this.store.update(cx, |_, cx| cx.emit(crate::store::SessionExpired));
-                                return;
-                            }
-                            Ok(Err(e)) => crate::i18n::translate_server(&e.to_string()),
-                            _ => t("canvasMotion.renderFailed"),
-                        };
-                        if active && let Some(s) = &mut this.inspector.motion {
-                            s.stop(cx);
-                            s.error = Some(message);
-                        } else {
-                            toast::error(cx, message);
-                        }
-                        return;
+            },
+            |this, done, _, cx| {
+                if this.inspector.motion.as_ref().is_some_and(|studio| studio.uploading) {
+                    if done {
+                        this.inspector.motion = None;
+                        this.anchor = None;
+                    } else {
+                        this.cancel_motion(false, cx);
                     }
-                };
-                this.save_uploaded(&upload, cx);
-                let checked = match latest {
-                    Ok(delta) if !this.busy && delta.content.at >= this.at => this.apply_delta(delta, cx),
-                    Err(shotpoet_core::api::Error::Unauthorized) => {
-                        this.store.update(cx, |_, cx| cx.emit(crate::store::SessionExpired));
-                        return;
-                    }
-                    _ => false,
-                };
-                if !active || !checked || !this.owner() || !this.motion_current() || this.motion_source().as_ref() != Some(&source) {
-                    if active {
-                        this.cancel_motion(true, cx);
-                    }
-                    this.refresh(cx);
-                    toast::error(cx, t("canvasMotion.moved"));
-                    return;
                 }
-                this.inspector.motion = None;
-                this.anchor = None;
-                this.place(
-                    json!({"kind":"asset","asset":upload.output.id,
-                    "inputs":[{"node":source.node,"index":0,"role":"prompt"}]}),
-                    cx,
-                );
-            });
-        })
-        .detach();
+            },
+            cx,
+        );
+    }
+
+    pub(in crate::canvas) fn rendering_motion(&self) -> bool {
+        self.inspector.motion.as_ref().is_some_and(|s| s.progress.is_some() && !s.uploading)
     }
 }

@@ -337,6 +337,9 @@ impl Canvas {
         if self.unsubmitted_motion(cx) {
             warnings.push(t("canvasMotion.leaveUnsaved"));
         }
+        if self.rendering_motion() {
+            warnings.push(t("canvasMotion.leaveRendering"));
+        }
         (!warnings.is_empty()).then(|| warnings.join("\n"))
     }
 

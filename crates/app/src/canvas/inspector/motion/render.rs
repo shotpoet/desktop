@@ -41,8 +41,8 @@ fn decode(bytes: Vec<u8>) -> Result<Reference> {
 
 async fn load(client: &Client, source: &Source, preview: bool) -> Result<Worker> {
     let mut images = Vec::new();
-    for path in &source.images {
-        let (data, _) = client.bytes(path).await?;
+    for picture in &source.images {
+        let (data, _) = client.bytes(&picture.path).await?;
         images.push(tokio::task::spawn_blocking(move || decode(data)).await??);
     }
     Worker::open(&source.code, preview, &images).await

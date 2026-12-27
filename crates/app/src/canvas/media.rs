@@ -356,19 +356,29 @@ impl Canvas {
             toast::error(cx, t("canvas.extract.detached"));
             return vec![];
         }
-        let Some(source) = self.node(&original.node) else { return vec![] };
-        let role = if source["kind"] == "asset" && output(source)["video"].is_string() { "video" } else { "ref" };
+        self.derived_nodes(&original.node, original.index, assets, reference, cx)
+    }
+
+    fn derived_nodes(&self, id: &str, index: usize, assets: Vec<Upload>, reference: bool, cx: &mut Context<Self>) -> Vec<Value> {
+        let Some(source) = self.node(id) else { return vec![] };
+        let role = if source["kind"] == "text" {
+            "prompt"
+        } else if source["kind"] == "asset" && output(source)["video"].is_string() {
+            "video"
+        } else {
+            "ref"
+        };
         let frame = source["frame"]
             .as_str()
             .filter(|id| self.frames.iter().any(|f| key(f) == *id && f["locked"] != true && f["collapsed"] != true));
-        let origin = self.boxes.get(&original.node).copied().unwrap_or_else(|| Rect::from_node(source));
-        let mut placed: Vec<_> = self.boxes.values().copied().collect();
-        let mut order = self.nodes.iter().filter_map(|n| n["order"].as_i64()).max().unwrap_or_default();
+        let origin = self.boxes.get(id).copied().unwrap_or_else(|| Rect::from_node(source));
+        let mut placed = self.occupied_nodes();
+        let mut order = self.nodes.iter().chain(self.pending_nodes()).filter_map(|n| n["order"].as_i64()).max().unwrap_or_default();
         let mut nodes = Vec::with_capacity(assets.len());
         for asset in assets {
             order = order.saturating_add(1);
             let mut node = json!({"key":new_key(),"kind":"asset","asset":asset.output.id,"order":order,
-                "inputs":[{"node":original.node,"role":role,"index":original.index}]});
+                "inputs":[{"node":id,"role":role,"index":index}]});
             if let Some(frame) = frame {
                 node["frame"] = json!(frame);
             }

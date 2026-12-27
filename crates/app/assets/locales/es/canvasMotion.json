@@ -1,4 +1,5 @@
 {
+  "leaveRendering": "Si sales del lienzo, se cancelará la exportación del vídeo.",
   "title": "Vídeo con código",
   "new": "Nuevo vídeo con código",
   "sample": "Vídeo con código",

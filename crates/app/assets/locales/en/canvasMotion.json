@@ -1,4 +1,5 @@
 {
+  "leaveRendering": "Leaving the canvas will cancel the video export.",
   "title": "Coded video",
   "new": "New coded video",
   "sample": "Coded video",

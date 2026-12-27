@@ -43,6 +43,7 @@ pub(super) mod sources;
 mod stale;
 pub(super) mod wiring;
 pub(super) use launch::{Bypass, Launch};
+pub(super) use motion::Source as MotionSource;
 
 fn string(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
