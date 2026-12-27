@@ -177,7 +177,7 @@ impl Canvas {
     }
 
     fn reset_editors(&mut self, cx: &mut Context<Self>) {
-        self.studio.clear_marks();
+        self.studio = Default::default();
         self.samples.clear();
         self.playback.clear(cx);
         self.access_epoch += 1;
@@ -439,6 +439,7 @@ impl Canvas {
         self.groups = content.groups;
         self.frames = content.frames;
         // 升级成功后重新读取整张画布，换算完成前不允许用新版坐标修改旧版布局
+        let was_read_only = self.read_only;
         self.read_only = !editable || self.legacy_layout;
         self.denied = false;
         self.sign_in = self.guest && content.sign_in && !editable;
@@ -449,6 +450,9 @@ impl Canvas {
         self.sync_photo();
         self.director_sync(cx);
         if self.owner() {
+            if was_read_only {
+                self.fetch_refinement(cx);
+            }
             self.refresh_run(cx);
             self.watch_outputs(cx);
         } else {

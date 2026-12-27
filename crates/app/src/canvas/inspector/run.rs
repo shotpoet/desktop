@@ -280,13 +280,7 @@ impl Canvas {
         if total > balance.saturating_sub(unavailable).max(0) {
             return Some(t("canvas.run.freeShort"));
         }
-        if let Some(team) = &store.account.workspace
-            && let Some(cap) = team.cap
-            && total > cap.saturating_sub(team.used).max(0)
-        {
-            return Some(t("composer.memberCapShort"));
-        }
-        None
+        crate::canvas::media::member_limit(store.account.workspace.as_ref(), total)
     }
 }
 

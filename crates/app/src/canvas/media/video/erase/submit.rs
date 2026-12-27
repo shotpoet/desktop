@@ -82,17 +82,8 @@ impl Canvas {
 
     fn verify_erase_source(&mut self, snapshot: Result<Snapshot, Error>, cx: &mut Context<Self>) -> Result<(), Error> {
         let snapshot = self.check_media_access(snapshot, cx)?;
-        let content = &snapshot.content;
         let valid = self.eraser.active.as_ref().is_some_and(|editor| {
-            editor.valid(self)
-                && key(&snapshot.board) == editor.board
-                && content.nodes.iter().any(|node| {
-                    editor.matches(node)
-                        && !content
-                            .frames
-                            .iter()
-                            .any(|frame| node["frame"] == frame["key"] && (frame["locked"] == true || frame["collapsed"] == true))
-                })
+            editor.valid(self) && self.media_source(&snapshot, &editor.video.node).is_some_and(|n| editor.matches(n))
         });
         if !valid {
             self.load(true, cx);
@@ -114,15 +105,7 @@ impl Canvas {
         if rate != request.rate {
             return Err(Error::Server(t("canvasErase.changed")));
         }
-        let team = review.profile.workspace.as_ref();
-        if request.credits > team.map_or(review.profile.credits, |team| team.credits) {
-            return Err(Error::Server(t("composer.notEnoughCredits")));
-        }
-        if let Some(remaining) = team.and_then(|team| team.cap.map(|cap| cap.saturating_sub(team.used).max(0)))
-            && request.credits > remaining
-        {
-            return Err(Error::Server(t_with("errors.team.memberCap", &[("count", remaining.to_string())])));
-        }
+        Scope::check_funds(&review.profile, request.credits)?;
         let mut body = json!({
             "video": editor.video.url,
             "boxes": request.boxes,

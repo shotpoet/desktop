@@ -19,7 +19,7 @@ use super::Frame;
 
 pub(super) type Dot = (f32, f32);
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) enum Step {
     Stroke { add: bool, size: f32, points: Vec<Dot> },
     Fill(Vec<Dot>),
@@ -156,7 +156,7 @@ fn mask(image: &RgbaImage) -> Result<UploadFile> {
     Ok(UploadFile::bytes("mask.png", png(image)?).with_mime("image/png"))
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(in crate::canvas) struct Prepare {
     pub(super) size: (u32, u32),
     pub(super) steps: Vec<Step>,

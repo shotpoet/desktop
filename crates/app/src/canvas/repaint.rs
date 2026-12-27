@@ -80,7 +80,7 @@ impl Mode {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(in crate::canvas) struct Frame {
     x: f32,
     y: f32,
@@ -300,7 +300,8 @@ impl Repaint {
     }
 
     fn disabled(&self, cx: &App) -> bool {
-        if self.original != Some(true) || self.busy || self.drag.is_some() || self.source.is_empty() {
+        if self.original != Some(true) || self.busy || self.drag.is_some() || self.source.is_empty() || self.prompt.read(cx).is_composing()
+        {
             return true;
         }
         match self.tool.as_str() {
@@ -322,7 +323,18 @@ impl Repaint {
         if self.tool == "split" {
             return cx.emit(Picture::Split(self.grid.chosen()));
         }
-        let r = &self.resolutions[self.resolution];
+        if let Some(edit) = self.submission(cx) {
+            cx.emit(edit);
+        } else {
+            self.reset_busy(cx);
+        }
+    }
+
+    pub(super) fn submission(&self, cx: &App) -> Option<Submit> {
+        if self.prompt.read(cx).is_composing() || self.original != Some(true) {
+            return None;
+        }
+        let r = self.resolutions.get(self.resolution)?;
         let (quality, price) = self.price();
         let body = json!({
             "tool":self.tool,"source":self.source,"prompt":self.prompt.read(cx).value().trim(),
@@ -330,6 +342,6 @@ impl Repaint {
         });
         let prepare =
             Prepare { size: self.size, steps: self.steps.clone(), outpaint: (self.tool == "outpaint").then_some((self.frame, r.pixels)) };
-        cx.emit(Submit { body, prepare });
+        Some(Submit { body, prepare })
     }
 }

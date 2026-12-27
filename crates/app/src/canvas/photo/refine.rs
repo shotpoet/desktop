@@ -1,6 +1,7 @@
 //! 精修卡和检查器共用的预算与确认弹窗。选中输出和卡片指定的输出分别校验
 
 mod quote;
+mod submit;
 mod view;
 
 use super::*;
@@ -28,8 +29,6 @@ pub(super) struct Review {
     loading: Option<Task<()>>,
     player: Option<Entity<ShotPlayer>>,
     focus: FocusHandle,
-    checking: Option<Bill>,
-    sent: Option<(Value, String)>,
     error: Option<String>,
 }
 
@@ -57,7 +56,8 @@ impl Review {
             return false;
         }
         let Some(node) = canvas.node(&self.node) else { return false };
-        node["generation"]["key"] == self.generation
+        !canvas.in_run(&self.node)
+            && node["generation"]["key"] == self.generation
             && node["chosen"] == self.chosen
             && selected(node, self.index).is_some_and(|out| {
                 ["id", "width", "height", "fps", "video", "file", "image"].iter().all(|key| out[*key] == self.output[*key])
@@ -68,13 +68,7 @@ impl Review {
         if bill.total > store.generation_balance() {
             return Some(t("composer.notEnoughCredits"));
         }
-        if let Some(team) = &store.account.workspace
-            && let Some(cap) = team.cap
-            && bill.total > cap.saturating_sub(team.used).max(0)
-        {
-            return Some(t("composer.memberCapShort"));
-        }
-        None
+        media::member_limit(store.account.workspace.as_ref(), bill.total)
     }
 
     fn load_video(&mut self, store: &Entity<AppStore>, cx: &mut Context<Canvas>) {
@@ -111,7 +105,7 @@ impl Canvas {
         if !self.owner() || self.studio.active() || self.studio.saving || self.fetching || self.closing || self.selected.len() != 1 {
             return false;
         }
-        let Some(node) = self.node(&self.selected[0]) else { return false };
+        let Some(node) = self.node(&self.selected[0]).filter(|node| !self.in_run(key(node))) else { return false };
         let Some(out) = selected(node, index).filter(|out| tool.available(out, &self.studio.quote)) else { return false };
         let prompt = cx.new(|cx| TextareaState::new(window, cx).placeholder(t("common.refine.keepPlaceholder")));
         cx.subscribe(&prompt, |this, _, event: &InputEvent, cx| {
@@ -141,8 +135,6 @@ impl Canvas {
             loading: None,
             player: None,
             focus: cx.focus_handle(),
-            checking: None,
-            sent: None,
             error: None,
         };
         review.select_defaults(&self.studio.quote);
@@ -173,7 +165,7 @@ impl Canvas {
 
     fn retry_refinement(&mut self, cx: &mut Context<Self>) {
         let Some(state) = &mut self.studio.review else { return };
-        if self.studio.saving || state.checking.is_some() {
+        if self.studio.saving {
             return;
         }
         state.error = None;
@@ -196,7 +188,6 @@ impl Canvas {
             || self.busy
             || self.failed
             || self.closing
-            || review.checking.is_some()
             || review.prompt.read(cx).is_composing()
             || !review.valid(self)
         {
@@ -206,68 +197,9 @@ impl Canvas {
         if review.funds(&bill, self.store.read(cx)).is_some() {
             return;
         }
-        let review = self.studio.review.as_mut().unwrap();
-        review.error = None;
-        review.checking = Some(bill);
-        self.refresh(cx);
-        cx.notify();
-    }
-
-    /// 画布增量同步完成后核对原件和价格，服务端只接收用户确认过的单价上限
-    fn submit_refinement(&mut self, cx: &mut Context<Self>) {
-        let Some(review) = self.studio.review.as_ref() else { return };
-        if self.loading || self.busy || self.studio.saving || self.refresh_pending && !self.failed || review.checking.is_none() {
-            return;
-        }
-        let valid = review.valid(self) && !self.failed && !self.closing && !self.studio.quote_failed;
-        let bill = review.bill(&self.studio.quote, cx).ok().filter(|bill| review.funds(bill, self.store.read(cx)).is_none());
-        let review = self.studio.review.as_mut().unwrap();
-        let Some(mut accepted) = review.checking.take() else { return };
-        if !valid || bill.as_ref() != Some(&accepted) {
-            review.error = Some(t(if self.failed { "canvas.chat.syncFailed" } else { "canvas.history.changed" }));
-            return;
-        }
-        let request = review
-            .sent
-            .as_ref()
-            .filter(|(body, _)| body == &accepted.body)
-            .map(|(_, id)| id.clone())
-            .unwrap_or_else(|| format!("{}-{}", self.client_key, new_key()));
-        review.sent = Some((accepted.body.clone(), request.clone()));
-        accepted.body["requestId"] = json!(request);
         let node = review.node.clone();
-        let client = self.client(cx);
-        self.studio.saving = true;
-        cx.spawn(async move |this, cx| {
-            let result = shotpoet_core::spawn(async move { client.post::<_, Value>("/api/refinements", &accepted.body).await }).await;
-            let _ = this.update(cx, |this, cx| {
-                this.studio.saving = false;
-                if !this.owner() {
-                    return;
-                }
-                if let Ok(Ok(ref reply)) = result
-                    && this.receive_refinement(reply, &node, cx)
-                {
-                    return;
-                }
-                let message = match result {
-                    Ok(Err(Error::Unauthorized)) => {
-                        this.store.update(cx, |_, cx| cx.emit(SessionExpired));
-                        return;
-                    }
-                    Ok(Err(e)) if !e.to_string().is_empty() => translate_server(&e.to_string()),
-                    _ => t("canvas.picture.failed"),
-                };
-                if let Some(review) = &mut this.studio.review {
-                    review.error = Some(message);
-                } else {
-                    toast::error(cx, message);
-                }
-                this.fetch_refinement(cx);
-                this.store.update(cx, |s, cx| s.load_profile(cx));
-                cx.notify();
-            });
-        })
-        .detach();
+        let index = review.index;
+        self.studio.review.as_mut().unwrap().error = None;
+        self.send_refinement(node, index, bill, None, cx);
     }
 }

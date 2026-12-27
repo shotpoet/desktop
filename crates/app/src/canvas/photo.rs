@@ -36,6 +36,8 @@ pub(super) struct Studio {
     quoting: Option<Task<()>>,
     quote_failed: bool,
     review: Option<refine::Review>,
+    last_focus: Option<FocusHandle>,
+    sent: Option<(Value, Option<repaint::Prepare>, String)>,
     camera_settings: Value,
     active: Option<Target>,
     pin: Option<Pin>,
@@ -95,15 +97,7 @@ impl Canvas {
                 this.studio.quote_failed = false;
                 match result {
                     Ok(Ok(quote)) if quote.is_object() => {
-                        for editor in this.studio.editors.values() {
-                            if let Editor::Paint(paint) = editor {
-                                paint.update(cx, |s, cx| s.update_quote(&quote, cx));
-                            }
-                        }
-                        if let Some(form) = &mut this.studio.review {
-                            form.select_defaults(&quote);
-                        }
-                        this.studio.quote = quote;
+                        this.apply_refinement_quote(quote, cx);
                     }
                     Ok(Err(Error::Unauthorized)) => this.store.update(cx, |_, cx| cx.emit(SessionExpired)),
                     _ => this.studio.quote_failed = true,
@@ -113,9 +107,23 @@ impl Canvas {
         }));
     }
 
+    fn apply_refinement_quote(&mut self, quote: Value, cx: &mut Context<Self>) {
+        self.studio.quote_failed = false;
+        for editor in self.studio.editors.values() {
+            if let Editor::Paint(paint) = editor {
+                paint.update(cx, |s, cx| s.update_quote(&quote, cx));
+            }
+        }
+        if let Some(form) = &mut self.studio.review {
+            form.select_defaults(&quote);
+        }
+        self.studio.quote = quote;
+    }
+
     pub(super) fn photo_tools(&self, node: &Value, p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
         let out = output(node);
         if !self.owner()
+            || self.in_run(key(node))
             || !matches!(media(node), "image" | "video")
             || !out["id"].is_string()
             || out["status"] != "succeeded"
@@ -124,7 +132,7 @@ impl Canvas {
             return None;
         }
         let mut tools = div().h_flex().flex_none().gap(px(6.)).px(px(16.)).pb(px(6.));
-        if !self.locked(node) {
+        {
             let selected = key(node).to_owned();
             let result = out["id"].clone();
             tools = tools.child(tool("picture-marks", "editing", "canvas.tools.marks", false, p).on_click(cx.listener(
@@ -256,7 +264,7 @@ impl Canvas {
         if !self.owner() || self.closing || !self.boxes.contains_key(id) || self.studio.quote_failed {
             return None;
         }
-        let node = self.node(id)?;
+        let node = self.node(id).filter(|n| !self.in_run(key(n)))?;
         let out = refine::selected(node, index)?;
         let quote = &self.studio.quote;
         let available = match tool {
@@ -304,7 +312,7 @@ impl Canvas {
             return;
         }
         let Some(mut node) = self.selected.first().and_then(|id| self.node(id)).cloned() else { return };
-        if refine::selected(&node, index).is_none() {
+        if self.in_run(key(&node)) || refine::selected(&node, index).is_none() {
             return;
         }
         let pin = index.map(|index| Pin { index, chosen: node["chosen"].clone(), generation: node["generation"]["key"].clone() });
@@ -456,73 +464,6 @@ impl Canvas {
                 })
         });
     }
-
-    fn receive_refinement(&mut self, reply: &Value, node: &str, cx: &mut Context<Self>) -> bool {
-        if !self.record_media_result(reply, cx) {
-            return false;
-        }
-        self.close_photo(true, cx);
-        self.place_refinement(&reply["generation"], node, cx);
-        true
-    }
-
-    fn refine(&mut self, paint: Entity<repaint::Repaint>, event: &repaint::Submit, cx: &mut Context<Self>) {
-        let Some(target) = self.studio.active.clone() else { return };
-        if self.studio.saving {
-            return;
-        }
-        if !self.owner() || self.photo_output(&target).is_none() {
-            paint.update(cx, |paint, cx| paint.reset_busy(cx));
-            toast::error(cx, t("canvas.run.reason.changed"));
-            return;
-        }
-        let Some(image) = self.studio.image.clone() else {
-            paint.update(cx, |paint, cx| paint.reset_busy(cx));
-            toast::error(cx, t("canvas.picture.failed"));
-            return;
-        };
-        self.studio.saving = true;
-        let mut body = event.body.clone();
-        body["requestId"] = json!(format!("{}-{}", self.client_key, new_key()));
-        let prepare = event.prepare.clone();
-        let client = self.store.read(cx).client.clone();
-        cx.spawn(async move |this, cx| {
-            let result = shotpoet_core::spawn(async move {
-                let files = tokio::task::spawn_blocking(move || prepare.files(&image.bytes))
-                    .await
-                    .ok()
-                    .and_then(Result::ok)
-                    .ok_or_else(|| Error::Server(t("canvas.picture.failed")))?;
-                client.canvas_refine(&body, &files).await
-            })
-            .await;
-            let _ = this.update(cx, |this, cx| {
-                this.studio.saving = false;
-                if !this.owner() {
-                    return;
-                }
-                if let Ok(Ok(ref reply)) = result
-                    && this.receive_refinement(reply, &target.node, cx)
-                {
-                    this.studio.editors.remove(&target);
-                } else {
-                    paint.update(cx, |paint, cx| paint.reset_busy(cx));
-                    let message = match result {
-                        Ok(Err(Error::Unauthorized)) => {
-                            this.store.update(cx, |_, cx| cx.emit(SessionExpired));
-                            return;
-                        }
-                        Ok(Err(e)) if !e.to_string().is_empty() => translate_server(&e.to_string()),
-                        _ => t("canvas.picture.failed"),
-                    };
-                    toast::error(cx, message);
-                    this.fetch_refinement(cx);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
 }
 
 impl Canvas {
@@ -579,6 +520,14 @@ impl Canvas {
     }
 
     pub(super) fn photo_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.studio.active() {
+            self.studio.last_focus = window.focused(cx);
+        } else if self.studio.last_focus.take().is_some_and(|last| last.is_focused(window))
+            && !self.focus.is_focused(window)
+            && ui::dialog::current(cx).is_none()
+        {
+            self.focus.focus(window, cx);
+        }
         if self.studio.review.is_some() {
             return self.refinement_dialog(window, cx);
         }

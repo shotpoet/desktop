@@ -7,7 +7,7 @@ mod download;
 mod tasks;
 mod video;
 
-pub(super) use tasks::Scope;
+pub(super) use tasks::{Scope, member_limit};
 pub(super) use video::erase::EraseState;
 
 fn ready(node: &Value) -> bool {

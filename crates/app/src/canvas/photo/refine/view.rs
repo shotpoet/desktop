@@ -17,7 +17,6 @@ fn options<T: Clone + PartialEq + 'static>(
             let studio = &mut canvas.studio;
             if let Some(review) = &mut studio.review
                 && !studio.saving
-                && review.checking.is_none()
             {
                 change(review, value);
                 review.error = None;
@@ -41,7 +40,7 @@ impl Review {
         let (models, sizes) = self.sizes(&studio.quote);
         match self.tool {
             Tool::Cutout => {
-                let input = Textarea::new(&self.prompt).disabled(studio.saving || self.checking.is_some()).h(px(70.));
+                let input = Textarea::new(&self.prompt).disabled(studio.saving).h(px(70.));
                 let count = self.prompt.read(cx).value().chars().count();
                 content.child(field("common.refine.keep", input, p).child(
                     div().h_flex().gap(px(8.)).justify_between().child(hint(t("common.refine.keepHint"))).child(
@@ -118,15 +117,13 @@ impl Canvas {
             toast::error(cx, t("canvas.history.changed"));
             return None;
         }
-        self.submit_refinement(cx);
-        let state = self.studio.review.as_ref()?;
         if !state.focus.contains_focused(window, cx) {
             state.focus.focus(window, cx);
         }
         let p = cx.theme();
         let size = window.viewport_size();
         let store = self.store.read(cx);
-        let locked = self.studio.saving || state.checking.is_some();
+        let locked = self.studio.saving;
         let waiting = state.loading.is_some() || self.studio.quoting.is_some();
         let bill = state.bill(&self.studio.quote, cx);
         let issue = if self.failed {
@@ -139,8 +136,12 @@ impl Canvas {
                 Err(msg) => Some(msg.clone()),
             }
         };
-        let retry =
-            !locked && !waiting && (self.failed || self.studio.quote_failed || state.tool == Tool::Video && state.seconds.is_none());
+        let retry = !locked
+            && !waiting
+            && (self.failed
+                || self.studio.quote_failed
+                || state.tool == Tool::Video && state.seconds.is_none()
+                || bill.is_ok() && issue.is_some());
         let disabled = waiting || locked || issue.is_some() || self.busy || state.prompt.read(cx).is_composing();
         let mut footer = div().h_flex().flex_none().gap(px(8.)).items_center().justify_end();
         if !waiting
@@ -162,13 +163,7 @@ impl Canvas {
             );
         }
         let status = if locked || waiting {
-            Some(t(if self.studio.saving {
-                "canvasRefine.processing"
-            } else if locked {
-                "canvasVersions.checking"
-            } else {
-                "canvasRefine.checking"
-            }))
+            Some(t(if self.studio.saving { "canvasRefine.processing" } else { "canvasRefine.checking" }))
         } else {
             issue.or_else(|| state.error.clone())
         };

@@ -1,4 +1,7 @@
 {
+  "detached": "Refinement submitted. The original could not be verified. Find the result in the library.",
+  "retrySubmit": "Couldn’t confirm the refinement. Try again later.",
+  "changed": "Review the updated settings or price before submitting.",
   "layerCount": "Layers",
   "layerHint": "Includes a filled-in background. Every layer matches the original in size and position",
   "retry": "Reload refinement pricing",

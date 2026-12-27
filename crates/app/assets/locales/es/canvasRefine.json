@@ -1,4 +1,7 @@
 {
+  "detached": "Se envió el retoque, pero no se pudo verificar el original. Consulta el resultado en la biblioteca.",
+  "retrySubmit": "No se pudo confirmar el retoque. Inténtalo más tarde.",
+  "changed": "Los ajustes o el precio han cambiado. Revisa los datos antes de continuar.",
   "layerCount": "Capas",
   "layerHint": "Incluye un fondo completado. Cada capa coincide con el original en tamaño y posición",
   "retry": "Actualizar tarifas de retoque",

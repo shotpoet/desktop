@@ -46,7 +46,7 @@ impl Editor {
             && canvas.selected.len() == 1
             && canvas.selected[0] == self.video.node
             && canvas.boxes.contains_key(&self.video.node)
-            && canvas.node(&self.video.node).is_some_and(|node| !canvas.locked(node) && self.matches(node))
+            && canvas.node(&self.video.node).is_some_and(|node| !canvas.in_run(&self.video.node) && self.matches(node))
     }
 }
 
@@ -90,7 +90,7 @@ impl Canvas {
     }
 
     pub(in crate::canvas::media) fn erase_tools(&self, node: &Value, cx: &Context<Self>) -> Option<AnyElement> {
-        if !self.owner() || self.locked(node) || !layout::output_ready(output(node)) || Original::video(node).is_none() {
+        if !self.owner() || self.in_run(key(node)) || !layout::output_ready(output(node)) || Original::video(node).is_none() {
             return None;
         }
         let mut row = div().h_flex().flex_none().flex_wrap().gap(px(6.)).px(px(16.)).pb(px(6.));
@@ -128,7 +128,7 @@ impl Canvas {
             return;
         }
         let [id] = self.selected.as_slice() else { return };
-        let Some(node) = self.node(id).filter(|node| !self.locked(node)) else { return };
+        let Some(node) = self.node(id).filter(|_| !self.in_run(id)) else { return };
         let Some(quote) = self.eraser.quote.as_ref().filter(|quote| available(quote, node, precise)).cloned() else { return };
         let Some(video) = Original::video(node) else { return };
         let version = node["generation"]["key"].clone();

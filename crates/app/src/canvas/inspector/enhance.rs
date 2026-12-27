@@ -40,14 +40,13 @@ fn stamp(node: &Value) -> Value {
 }
 
 impl Prompt {
-    fn valid(&self, expected: &Value, snapshot: &crate::canvas::Snapshot) -> bool {
-        snapshot.content.nodes.iter().any(|node| {
-            key(node) == self.node
-                && (stamp(node) == *expected
-                    || (node["kind"] == "draft" && expected[0] == "draft" && node["draft"] == self.draft && node["inputs"] == self.inputs))
-                && !snapshot.content.frames.iter().any(|f| f["key"] == node["frame"] && (f["locked"] == true || f["collapsed"] == true))
+    fn valid(&self, canvas: &Canvas, expected: &Value, snapshot: &crate::canvas::Snapshot) -> bool {
+        canvas.media_source(snapshot, &self.node).is_some_and(|node| {
+            stamp(node) == *expected
+                || (node["kind"] == "draft" && expected[0] == "draft" && node["draft"] == self.draft && node["inputs"] == self.inputs)
         })
     }
+
     fn has_text(&self) -> bool {
         array(&self.parts).iter().any(|p| p.as_str().is_some_and(|s| !s.trim().is_empty()))
     }
@@ -141,7 +140,7 @@ impl Canvas {
         if self.selected.len() != 1
             || self.selected.first()? != &edit.key
             || !edit.matches(node)
-            || self.locked(node)
+            || self.in_run(key(node))
             || edit.save_error.is_some()
             || edit.composing(cx)
             || running(node)
@@ -237,7 +236,7 @@ impl Canvas {
                     return false;
                 }
                 let review = this.check_media_access(review, cx);
-                let ready = review.as_ref().is_ok_and(|snapshot| input.valid(&pinned, snapshot));
+                let ready = review.as_ref().is_ok_and(|snapshot| input.valid(this, &pinned, snapshot));
                 if ready && scope.current(this, cx) && this.editable_prompt(cx).as_ref() == Some(&input) {
                     return true;
                 }
@@ -274,7 +273,7 @@ impl Canvas {
                 }
                 let result = result.and_then(|(reply, snapshot)| {
                     let live = this.check_media_access(snapshot, cx)?;
-                    if !input.valid(&pinned, &live) {
+                    if !input.valid(this, &pinned, &live) {
                         this.load(true, cx);
                         return Err(Error::Server(t("canvas.history.changed")));
                     }

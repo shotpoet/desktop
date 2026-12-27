@@ -65,16 +65,7 @@ impl Price {
     }
 
     fn check(&self, profile: &Profile) -> Result<(), Error> {
-        let team = profile.workspace.as_ref();
-        let balance = team.map_or(profile.credits, |team| team.credits);
-        if self.total > balance {
-            return Err(Error::Server(t("composer.notEnoughCredits")));
-        }
-        if let Some(left) = team.and_then(|team| team.cap.map(|cap| cap.saturating_sub(team.used).max(0)))
-            && self.total > left
-        {
-            return Err(Error::Server(t_with("errors.team.memberCap", &[("count", integer(left))])));
-        }
+        let balance = Scope::check_funds(profile, self.total)?;
         let reserved = profile.free_credits_by_category.iter().fold(0i64, |sum, (category, credits)| {
             let idle = if self.categories.contains(category) { credits.saturating_sub(self.total).max(0) } else { *credits };
             sum.saturating_add(idle)
@@ -103,7 +94,7 @@ impl Sample {
     }
 
     fn current(&self, canvas: &Canvas) -> bool {
-        canvas.owner() && canvas.node(&self.node).is_some_and(|node| !canvas.locked(node) && Self::from(node).as_ref() == Some(self))
+        canvas.owner() && canvas.node(&self.node).is_some_and(|node| !canvas.in_run(&self.node) && Self::from(node).as_ref() == Some(self))
     }
 
     fn selected(&self, canvas: &Canvas) -> bool {
@@ -114,19 +105,15 @@ impl Sample {
             && self.current(canvas)
     }
 
-    fn matches(&self, snapshot: &Snapshot) -> bool {
-        let content = &snapshot.content;
-        content.nodes.iter().find(|n| key(n) == self.node).is_some_and(|node| {
-            Self::from(node).as_ref() == Some(self)
-                && !content.frames.iter().any(|f| f["key"] == node["frame"] && (f["locked"] == true || f["collapsed"] == true))
-        })
+    fn matches(&self, canvas: &Canvas, snapshot: &Snapshot) -> bool {
+        canvas.media_source(snapshot, &self.node).and_then(Self::from).as_ref() == Some(self)
     }
 }
 
 impl Canvas {
     pub(in crate::canvas::media) fn sample_button(&self, node: &Value, cx: &Context<Self>) -> Option<AnyElement> {
         let sample = Sample::from(node)?;
-        if !self.owner() || self.locked(node) || sample.expires <= Utc::now() {
+        if !self.owner() || self.in_run(key(node)) || sample.expires <= Utc::now() {
             return None;
         }
         let price = self.store.read(cx).model(node["generation"]["model"].as_str()?).and_then(|m| Price::quote(node, m));
@@ -202,7 +189,7 @@ impl Canvas {
                 }
                 let result = checked.and_then(|(profile, models, snapshot)| {
                     let snapshot = this.check_media_access(snapshot, cx)?;
-                    if !scope.current(this, cx) || !sample.selected(this) || !sample.matches(&snapshot) {
+                    if !scope.current(this, cx) || !sample.selected(this) || !sample.matches(this, &snapshot) {
                         return Err(Error::Server(t("canvas.history.changed")));
                     }
                     this.prepare_sample(&sample, &price, &profile, &models, cx)
@@ -293,7 +280,7 @@ impl Canvas {
         }
         if verified.as_ref().is_ok_and(|s| s.content.nodes.iter().any(|n| n["generation"]["key"] == id)) {
             self.refresh(cx);
-        } else if !sample.current(self) || !verified.as_ref().is_ok_and(|s| sample.matches(s)) {
+        } else if !sample.current(self) || !verified.as_ref().is_ok_and(|s| sample.matches(self, s)) {
             toast::error(cx, t("canvasSample.detached"));
             self.load(true, cx);
         } else if !self.nodes.iter().any(|n| n["generation"]["key"] == id) {

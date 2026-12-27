@@ -351,19 +351,6 @@ impl Marks {
     }
 }
 
-impl Studio {
-    pub(in crate::canvas) fn clear_marks(&mut self) {
-        self.editors.retain(|_, editor| !matches!(editor, Editor::Marks(_)));
-        if self.active.as_ref().is_some_and(|target| target.tool == "marks") {
-            self.active = None;
-            self.image = None;
-            self.pin = None;
-            self.saving = false;
-            self.reset();
-        }
-    }
-}
-
 impl Canvas {
     pub(in crate::canvas) fn marked_prompt(&self, cx: &App) -> Option<Prompt> {
         let Editor::Marks(editor) = self.studio.editor()? else { return None };
@@ -414,7 +401,7 @@ impl Canvas {
             return;
         }
         let Some(node) = self.node(&self.selected[0]).cloned() else { return };
-        if self.locked(&node) {
+        if self.in_run(key(&node)) {
             return;
         }
         let Some(source) = Asset::from(&node).filter(|a| a.kind != "audio") else { return };

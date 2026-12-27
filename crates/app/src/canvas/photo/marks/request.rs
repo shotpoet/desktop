@@ -153,8 +153,8 @@ impl Marks {
                 return Err(t("canvas.run.freeShort"));
             }
         }
-        if total > store.spendable_credits() || team.is_some_and(|t| t.cap.is_some_and(|cap| total > cap.saturating_sub(t.used).max(0))) {
-            return Err(t("composer.memberCapShort"));
+        if let Some(issue) = media::member_limit(team.or(store.account.workspace.as_ref()), total) {
+            return Err(issue);
         }
         Ok(())
     }
@@ -520,17 +520,7 @@ impl Canvas {
         cx: &mut Context<Self>,
     ) -> Result<Snapshot, Error> {
         let snapshot = self.check_media_access(snapshot, cx)?;
-        let content = &snapshot.content;
-        let current = self.node(node);
-        let valid = current.is_some_and(|n| {
-            !self.locked(n)
-                && content.nodes.iter().any(|remote| {
-                    key(remote) == node
-                        && remote["frame"] == n["frame"]
-                        && !content.frames.iter().any(|f| f["key"] == remote["frame"] && (f["locked"] == true || f["collapsed"] == true))
-                })
-        });
-        if !valid || !order.matches(&content.nodes) || !order.matches(&self.nodes) {
+        if self.media_source(&snapshot, node).is_none() || !order.matches(&snapshot.content.nodes) || !order.matches(&self.nodes) {
             self.load(true, cx);
             return Err(Error::Server(changed()));
         }
