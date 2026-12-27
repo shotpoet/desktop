@@ -114,6 +114,9 @@ impl AccountDialog {
     }
 
     pub fn select(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        if self.tab == Tab::Mcp && tab != Tab::Mcp {
+            self.mcp.update(cx, |panel, cx| panel.close(cx));
+        }
         self.tab = tab;
         self.enter(tab, cx);
         cx.notify();
@@ -152,7 +155,7 @@ impl AccountDialog {
 
     /// MCP 分页只对已开放的账户显示
     fn visible(&self, cx: &App) -> Vec<Tab> {
-        let mcp = self.store.read(cx).acct.profile.as_ref().is_some_and(|profile| profile.features.iter().any(|feature| feature == "mcp"));
+        let mcp = self.store.read(cx).mcp_enabled();
 
         Tab::ALL.into_iter().filter(|tab| *tab != Tab::Mcp || mcp).collect()
     }
@@ -169,6 +172,9 @@ impl Render for AccountDialog {
         let width = 900f32.min(f32::from(size.width) - 32.);
         let height = 600f32.min(f32::from(size.height) - 32.);
         let tabs = self.visible(cx);
+        if !tabs.contains(&self.tab) {
+            self.tab = Tab::Profile;
+        }
         let current = self.tab;
 
         let nav = div()

@@ -8,7 +8,7 @@ use shotpoet_core::{
         account::{Device, Profile, ProfileChange},
         billing::{CreditLots, LogFilter, LogPage, OrderPage},
         channels::{Channel, ChannelInput, OwnModel, OwnModelInput, Provider},
-        mcp::{AuthorizedApp, Grant, Limits},
+        mcp::{AuthorizedApp, CreatedToken, Grant, Limits},
         models::Model,
         referral::Referral,
         site::SupportLinks,
@@ -60,6 +60,7 @@ pub struct AccountState {
     pub orders: Load<OrderPage>,
     pub referral: Load<Referral>,
     pub devices: Load<Vec<Device>>,
+    mcp_request: u64,
     pub tokens: Load<Vec<Grant>>,
     pub apps: Load<Vec<AuthorizedApp>>,
     pub channels: Load<Vec<Channel>>,
@@ -497,10 +498,24 @@ impl AppStore {
         });
     }
 
+    pub fn mcp_enabled(&self) -> bool {
+        !self.client.is_canvas_guest()
+            && self.client.has_session()
+            && self.acct.profile.as_ref().is_some_and(|profile| profile.features.iter().any(|feature| feature == "mcp"))
+    }
+
     pub fn load_tokens(&mut self, cx: &mut Context<Self>) {
+        if !self.mcp_enabled() {
+            return;
+        }
+        self.acct.mcp_request += 1;
+        let request = self.acct.mcp_request;
         let client = self.client.clone();
 
-        self.task(cx, async move { client.mcp_tokens().await }, |this, result, cx| {
+        self.task(cx, async move { client.mcp_tokens().await }, move |this, result, cx| {
+            if this.acct.mcp_request != request || !this.mcp_enabled() {
+                return;
+            }
             this.acct.tokens = match result {
                 Ok(tokens) => Load::Ready(tokens),
                 Err(_) => Load::Failed,
@@ -510,7 +525,10 @@ impl AppStore {
 
         let client = self.client.clone();
 
-        self.task(cx, async move { client.mcp_apps().await }, |this, result, cx| {
+        self.task(cx, async move { client.mcp_apps().await }, move |this, result, cx| {
+            if this.acct.mcp_request != request || !this.mcp_enabled() {
+                return;
+            }
             this.acct.apps = match result {
                 Ok(apps) => Load::Ready(apps),
                 Err(_) => Load::Failed,
@@ -519,21 +537,31 @@ impl AppStore {
         });
     }
 
-    /// 创建个人访问令牌，`done` 收到令牌原文
-    pub fn create_token(&mut self, name: String, done: impl FnOnce(Reply<String>, &mut App) + 'static, cx: &mut Context<Self>) {
+    /// 个人令牌创建时选择画布权限，展示服务端确认的授权范围
+    pub fn create_token(
+        &mut self,
+        name: String,
+        canvas: bool,
+        done: impl FnOnce(Reply<CreatedToken>, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.mcp_enabled() || self.acct.changing_team {
+            done(Err(t("account.mcp.createFailed")), cx);
+            return;
+        }
         let client = self.client.clone();
-
-        self.task(cx, async move { client.create_mcp_token(&name, false).await }, move |this, result, cx| match result {
-            Ok(created) => {
+        self.task(cx, async move { client.create_mcp_token(&name, canvas).await }, move |this, result, cx| match result {
+            Ok(created) if this.mcp_enabled() => {
                 this.load_tokens(cx);
-                done(Ok(created.token), cx);
+                done(Ok(created), cx);
             }
+            Ok(_) => done(Err(t("account.mcp.createFailed")), cx),
             Err(error) => done(Err(message(&error)), cx),
         });
     }
 
     /// 撤销令牌或应用授权，成功后从列表移除
-    pub fn revoke(&mut self, key: String, app: bool, cx: &mut Context<Self>) {
+    pub fn revoke(&mut self, key: String, app: bool, on_revoked: impl FnOnce(&mut App) + 'static, cx: &mut Context<Self>) {
         let client = self.client.clone();
         let target = key.clone();
 
@@ -542,12 +570,15 @@ impl AppStore {
             async move { if app { client.revoke_mcp_app(&target).await } else { client.revoke_mcp_token(&target).await } },
             move |this, result, cx| match result {
                 Ok(()) => {
-                    if let Load::Ready(tokens) = &mut this.acct.tokens {
+                    if app {
+                        if let Load::Ready(apps) = &mut this.acct.apps {
+                            apps.retain(|item| item.grant.key != key);
+                        }
+                    } else if let Load::Ready(tokens) = &mut this.acct.tokens {
                         tokens.retain(|item| item.key != key);
                     }
-                    if let Load::Ready(apps) = &mut this.acct.apps {
-                        apps.retain(|item| item.grant.key != key);
-                    }
+                    this.load_tokens(cx);
+                    on_revoked(cx);
                     toast::show(cx, t("account.mcp.revoked"), true);
                     cx.notify();
                 }

@@ -4,14 +4,14 @@ use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use shotpoet_core::api::mcp::{self, Grant, Limits};
+use shotpoet_core::api::mcp::{self, CreatedToken, Grant, Limits};
 
 use super::parts::*;
 use crate::i18n::{t, t_with, translate_server};
 use crate::store::{AppStore, Load};
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::popup::{Align, CellMap, Place, Side, popup};
-use crate::ui::{button, dialog, field, toast};
+use crate::ui::{button, dialog, field, switch, toast, tooltip};
 
 /// 积分上限的最大值，与后端一致
 const MAX_LIMIT: i64 = 10_000_000;
@@ -31,7 +31,8 @@ pub struct McpPanel {
     call_limit: Entity<InputState>,
     daily_limit: Entity<InputState>,
     server: Entity<InputState>,
-    created: Option<String>,
+    include_canvas: bool,
+    created: Option<CreatedToken>,
     busy: bool,
     error: String,
     focus_pending: Option<Entity<InputState>>,
@@ -48,7 +49,16 @@ fn digits(window: &mut Window, input: &Entity<InputState>, cx: &mut Context<McpP
 
 impl McpPanel {
     pub fn new(store: Entity<AppStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        cx.observe(&store, |this, store, cx| {
+            if !store.read(cx).mcp_enabled() {
+                this.created = None;
+                this.include_canvas = false;
+                this.open = None;
+                this.focus_pending = None;
+            }
+            cx.notify();
+        })
+        .detach();
 
         let name = cx.new(|cx| InputState::new(window, cx).placeholder(t("account.mcp.namePlaceholder")));
         let call_limit = cx.new(|cx| InputState::new(window, cx).placeholder(t("account.mcp.noLimit")));
@@ -58,6 +68,8 @@ impl McpPanel {
         cx.subscribe_in(&name, window, |this, _, event: &InputEvent, _, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 this.create(cx);
+            } else if matches!(event, InputEvent::Change) {
+                cx.notify();
             }
         })
         .detach();
@@ -78,6 +90,7 @@ impl McpPanel {
             call_limit,
             daily_limit,
             server,
+            include_canvas: false,
             created: None,
             busy: false,
             error: String::new(),
@@ -85,14 +98,20 @@ impl McpPanel {
         }
     }
 
-    fn close(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn close(&mut self, cx: &mut Context<Self>) {
         if !self.busy {
+            self.include_canvas = false;
+            self.focus_pending = None;
             self.open = None;
             cx.notify();
         }
     }
 
     fn open_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy || !self.store.read(cx).mcp_enabled() {
+            return;
+        }
+        self.include_canvas = false;
         self.error.clear();
         self.open = Some(Open::Create);
         self.name.update(cx, |input, cx| {
@@ -104,7 +123,13 @@ impl McpPanel {
 
     fn create(&mut self, cx: &mut Context<Self>) {
         let name = self.name.read(cx).value().trim().chars().take(60).collect::<String>();
-        if name.is_empty() || self.busy {
+        if name.is_empty()
+            || self.busy
+            || self.open != Some(Open::Create)
+            || self.name.read(cx).is_composing()
+            || !self.store.read(cx).mcp_enabled()
+            || self.store.read(cx).acct.changing_team
+        {
             return;
         }
 
@@ -115,13 +140,14 @@ impl McpPanel {
         self.store.update(cx, |store, cx| {
             store.create_token(
                 name,
+                self.include_canvas,
                 move |result, cx| {
                     let _ = me.update(cx, |this, cx| {
                         this.busy = false;
                         match result {
-                            Ok(token) => {
-                                this.open = None;
-                                this.show_token(token, cx);
+                            Ok(created) => {
+                                this.close(cx);
+                                this.created = Some(created);
                             }
                             Err(message) => this.error = message,
                         }
@@ -134,9 +160,11 @@ impl McpPanel {
         cx.notify();
     }
 
-    /// 刚创建的令牌：原文只显示这一次
-    fn show_token(&mut self, token: String, _cx: &mut Context<Self>) {
-        self.created = Some(token);
+    fn set_canvas(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if !self.busy && self.open == Some(Open::Create) {
+            self.include_canvas = enabled;
+            cx.notify();
+        }
     }
 
     fn open_limits(&mut self, grant: &Grant, window: &mut Window, cx: &mut Context<Self>) {
@@ -204,13 +232,17 @@ fn limit_text(grant: &Grant) -> String {
     if parts.is_empty() { t("account.mcp.noLimit") } else { parts.join(" · ") }
 }
 
+fn canvas_badge(p: Palette) -> Div {
+    status_pill(t("account.mcp.canvas"), p).flex_none().bg(p.alpha1).text_color(p.accent)
+}
+
 impl Render for McpPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.theme();
-        let (tokens, apps, client) = {
+        let (tokens, apps, client, team) = {
             let store = self.store.read(cx);
 
-            (store.acct.tokens.clone(), store.acct.apps.clone(), store.client.clone())
+            (store.acct.tokens.clone(), store.acct.apps.clone(), store.client.clone(), store.account.workspace.is_some())
         };
         let server = mcp::server_url(&client);
         let guide = mcp::guide_url(&client);
@@ -226,6 +258,7 @@ impl Render for McpPanel {
         let server_copy = server.clone();
         let intro = div()
             .child(section_title(t("account.mcp.title"), true, p))
+            .when(team, |d| d.child(div().mt(px(12.)).t_caption().text_color(p.secondary).child(t("account.mcp.teamScope"))))
             .child(div().mt(px(16.)).t_body_strong().child(t("account.mcp.server")))
             .child(
                 div().mt(px(8.)).t_caption().text_color(p.tertiary).child(inline_flow(
@@ -296,10 +329,23 @@ impl Render for McpPanel {
                     &cols,
                     vec![
                         div()
-                            .truncate()
-                            .pr(px(16.))
-                            .child(grant.name.clone())
-                            .children((!host.is_empty()).then(|| div().ml(px(8.)).text_color(p.tertiary).child(host)))
+                            .id(SharedString::from(format!("grant-{key}")))
+                            .min_w_0()
+                            .w_full()
+                            .pr(px(8.))
+                            .v_flex()
+                            .gap(px(2.))
+                            .tooltip(tooltip::text(if host.is_empty() { grant.name.clone() } else { format!("{} · {host}", grant.name) }))
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .child(div().min_w_0().truncate().child(grant.name.clone()))
+                                    .when(grant.canvas && !host.is_empty(), |d| d.child(canvas_badge(p))),
+                            )
+                            .when(grant.canvas && host.is_empty(), |d| d.child(div().h_flex().child(canvas_badge(p))))
+                            .when(!host.is_empty(), |d| d.child(div().truncate().text_color(p.tertiary).child(host)))
                             .into_any_element(),
                         div().tabular().child(format_datetime(&grant.created_at)).into_any_element(),
                         div()
@@ -348,9 +394,10 @@ impl Render for McpPanel {
         let token_rows = tokens.ready().map(|list| list.iter().map(|grant| (grant.clone(), String::new(), false)).collect::<Vec<_>>());
         let app_rows = apps.ready().map(|list| list.iter().map(|app| (app.grant.clone(), app.host.clone(), true)).collect::<Vec<_>>());
 
-        let created = self.created.as_ref().map(|token| {
+        let created = self.created.as_ref().map(|created| {
+            let token = &created.token;
             let copy = token.clone();
-            let prompt = token.clone();
+            let prompt = created.clone();
             let prompt_client = client.clone();
             let me = weak.clone();
 
@@ -359,7 +406,14 @@ impl Render for McpPanel {
                 .p(px(16.))
                 .rounded(px(12.))
                 .bg(p.background)
-                .child(div().t_caption().text_color(p.secondary).child(t("account.mcp.createdHint")))
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .when(created.grant.canvas, |d| d.child(canvas_badge(p)))
+                        .child(div().flex_1().min_w_0().t_caption().text_color(p.secondary).child(t("account.mcp.createdHint"))),
+                )
                 .child(
                     div()
                         .mt(px(12.))
@@ -388,7 +442,7 @@ impl Render for McpPanel {
                             toast::show(cx, t("account.mcp.tokenCopied"), true);
                         }))
                         .child(button::outline("token-prompt", t("account.mcp.copyPrompt")).on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(mcp::setup_prompt(&prompt_client, Some(&prompt))));
+                            cx.write_to_clipboard(ClipboardItem::new_string(prompt.setup_prompt(&prompt_client)));
                             toast::show(cx, t("account.mcp.promptCopied"), true);
                         }))
                         .child(button::outline("token-done", t("account.mcp.done")).on_click(move |_, _, cx| {
@@ -453,11 +507,39 @@ impl Render for McpPanel {
                 Open::Create => {
                     let (me, cancel) = (weak.clone(), weak.clone());
                     let empty = self.name.read(cx).value().trim().is_empty();
+                    let scope = t_with("account.mcp.personalScope", &[("site", client.site().host_str().unwrap_or_default().to_owned())]);
+                    let toggle = weak.clone();
+                    let checked = self.include_canvas;
+                    let permission = div()
+                        .mt(px(16.))
+                        .h_flex()
+                        .gap(px(16.))
+                        .items_center()
+                        .when(self.busy, |d| d.opacity(0.55))
+                        .child(
+                            div()
+                                .id("mcp-canvas-label")
+                                .flex_1()
+                                .min_w_0()
+                                .when(!self.busy, |d| {
+                                    d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.set_canvas(!checked, cx)))
+                                })
+                                .child(div().t_body().child(t("account.mcp.includeCanvas")))
+                                .child(div().mt(px(4.)).t_caption().text_color(p.secondary).child(t("account.mcp.includeCanvasHint"))),
+                        )
+                        .child(switch::switch("mcp-include-canvas", checked, window, cx, move |value, _, cx| {
+                            let _ = toggle.update(cx, |this, cx| this.set_canvas(value, cx));
+                        }));
                     let card = form_card(
                         p,
-                        320.,
+                        360.,
                         t("account.mcp.create"),
-                        div().mt(px(12.)).child(field::input(&self.name, window, cx)).into_any_element(),
+                        div()
+                            .mt(px(8.))
+                            .child(div().truncate().t_caption().text_color(p.secondary).child(scope))
+                            .child(div().mt(px(12.)).child(field::input(&self.name, window, cx)))
+                            .child(permission)
+                            .into_any_element(),
                         &self.error,
                         vec![
                             button::outline("create-cancel", t("common.cancel"))
@@ -467,7 +549,7 @@ impl Render for McpPanel {
                                 })
                                 .into_any_element(),
                             button::primary("create-submit", t("account.mcp.createButton"))
-                                .disabled(empty || self.busy)
+                                .busy(empty || self.busy)
                                 .on_click(move |_, _, cx| {
                                     let _ = me.update(cx, |this, cx| this.create(cx));
                                 })
@@ -544,7 +626,23 @@ impl Render for McpPanel {
                         move |_, cx| {
                             let _ = accept.update(cx, |this, cx| {
                                 this.open = None;
-                                this.store.update(cx, |store, cx| store.revoke(key.clone(), app, cx));
+                                let panel = cx.weak_entity();
+                                let id = key.clone();
+                                this.store.update(cx, |store, cx| {
+                                    store.revoke(
+                                        key.clone(),
+                                        app,
+                                        move |cx| {
+                                            let _ = panel.update(cx, |panel, cx| {
+                                                if !app && panel.created.as_ref().is_some_and(|token| token.grant.key == id) {
+                                                    panel.created = None;
+                                                    cx.notify();
+                                                }
+                                            });
+                                        },
+                                        cx,
+                                    )
+                                });
                                 cx.notify();
                             });
                         },

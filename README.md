@@ -22,6 +22,10 @@ The first time you select a folder, the app binds it to the current site and wor
 - Select a canvas asset to save its original or reveal the file. To include results generated before the library was selected, choose **Sync history** and confirm the workspace-wide download. Click **Sync now** to recheck missing or failed tasks.
 - If the share disconnects, the app pauses writes to it. It keeps registered exports and results from personal channels on the device. Sync resumes when you remount the original library, even after a restart. Each workspace has its own location and queue.
 
+## MCP access to personal canvases
+
+In Manage account → MCP, turn on Include Canvas when creating a personal access token. It is off by default. An external agent can use the site's MCP tools to read personal canvases, edit nodes, insert templates and remove drafts created with that grant. A Canvas badge marks enabled tokens and apps. Team workspaces are outside this permission.
+
 ## Native Canvas
 
 Select **New project** and choose **Canvas** or **Agent**. You can also pick either type directly on the home page. **All projects** lists both types by recent activity. Filter by type or use the badges on the cards and in the sidebar. The **Canvas** page includes the link entry for shared boards. You can link a Canvas project to an Agent project. In the storyboard, select a segment and click **Send to Canvas**, then **Open canvas** to jump to the corresponding node in the app. Use the back button in the upper-left corner to return to the previous view.

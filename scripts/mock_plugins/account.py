@@ -34,8 +34,8 @@ def init(state):
                  'categories': {'c1': {'title': 'Daily free', 'translations': {'zh-CN': '每日免费'}}, 'c2': {'title': '', 'translations': {}}, 'c3': {'title': '', 'translations': {}}}},
         'orders': [{'paymentId': 'pay_%d' % i if i % 4 else '', 'kind': 'custom' if i % 3 == 0 else 'pack', 'gift': i % 5 == 4, 'credits': 500, 'price': 999 + i * 100, 'discount': 0, 'status': 'refunded' if i % 6 == 5 else 'paid', 'createdAt': '2026-11-%02dT10:00:00Z' % (20 - i), 'paidAt': '2026-11-%02dT10:01:00Z' % (20 - i)} for i in range(13)],
         'referral': {'code': 'luna2026', 'invitees': [{'status': s, 'dueAt': '2027-01-05T00:00:00Z' if s == 'pending' else None, 'email': 'f%d***@mail.com' % i, 'joinedAt': '2026-12-%02dT09:00:00Z' % (i + 1), 'reward': 100 if s == 'rewarded' else 0, 'rewardedAt': None} for i, s in enumerate(['rewarded', 'pending', 'revoked', '', 'budget_exhausted', 'ineligible', 'rewarded', '', 'pending', 'rewarded'])]},
-        'tokens': [{'key': 't1', 'name': 'Claude Desktop', 'canvas': False, 'createdAt': '2026-12-01T10:00:00Z', 'lastUsedAt': '2026-12-17T12:00:00Z', 'callLimit': 200, 'dailyLimit': None, 'used': 56}, {'key': 't2', 'name': 'Cursor', 'canvas': False, 'createdAt': '2026-12-05T10:00:00Z', 'lastUsedAt': None, 'callLimit': None, 'dailyLimit': None, 'used': 0}],
-        'apps': [{'key': 'a1', 'name': 'ChatGPT', 'host': 'chatgpt.com', 'canvas': False, 'createdAt': '2026-12-02T10:00:00Z', 'lastUsedAt': '2026-12-18T01:00:00Z', 'callLimit': None, 'dailyLimit': 1000, 'used': 120}],
+        'tokens': [{'key': 't1', 'name': 'Claude Desktop', 'canvas': False, 'createdAt': '2026-12-01T10:00:00Z', 'lastUsedAt': '2026-12-17T12:00:00Z', 'callLimit': 200, 'dailyLimit': None, 'used': 56}, {'key': 't2', 'name': 'Cursor', 'canvas': True, 'createdAt': '2026-12-05T10:00:00Z', 'lastUsedAt': None, 'callLimit': None, 'dailyLimit': None, 'used': 0}],
+        'apps': [{'key': 'a1', 'name': 'ChatGPT', 'host': 'chatgpt.com', 'canvas': True, 'createdAt': '2026-12-02T10:00:00Z', 'lastUsedAt': '2026-12-18T01:00:00Z', 'callLimit': None, 'dailyLimit': 1000, 'used': 120}],
         'channels': [{'key': 'ch1', 'name': 'My Atlas', 'provider': 'atlascloud', 'baseUrl': '', 'model': 'gpt-image', 'upstreamModel': '', 'enabled': True, 'createdAt': '2026-12-01T10:00:00Z'}],
         'own_models': [{'key': 'om1', 'id': 'own:om1', 'name': 'My Seedance', 'provider': 'ark', 'baseUrl': '', 'upstreamModel': 'doubao-seedance-1-0-pro-250528', 'spec': {'modes': ['text', 'image'], 'ratios': ['16:9'], 'resolutions': ['720p'], 'durations': [5, 10]}, 'enabled': False, 'createdAt': '2026-12-02T10:00:00Z'}],
     }
@@ -120,13 +120,23 @@ def handle(method, path, query, body, state):
     if path == '/api/mcp/tokens':
         if method == 'GET': return 200, a['tokens']
         if method == 'POST':
-            t = {'key': 't%d' % (len(a['tokens']) + 10), 'name': body.get('name', ''), 'canvas': False, 'createdAt': '2026-12-19T10:00:00Z', 'lastUsedAt': None, 'callLimit': None, 'dailyLimit': None, 'used': 0}
-            a['tokens'].append(t)
+            name = body.get('name', '').strip()
+            if not name or len(name) > 60 or not isinstance(body.get('canvas', False), bool):
+                return 400, {'message': 'Invalid access token'}
+            if len(a['tokens']) >= 10:
+                return 400, {'message': 'You can have up to 10 access tokens. Revoke one first'}
+            number = a['next_token'] = a.get('next_token', 10) + 1
+            t = {'key': f't{number}', 'name': name, 'canvas': body.get('canvas', False), 'createdAt': '2026-12-19T10:00:00Z', 'lastUsedAt': None, 'callLimit': None, 'dailyLimit': None, 'used': 0}
+            a['tokens'].insert(0, t)
             return 201, dict(t, token='spt_mock_0123456789abcdef')
     m = re.fullmatch(r'/api/mcp/(tokens|apps)/(\w+)', path)
     if m and method == 'DELETE':
-        a[m.group(1)] = [t for t in a[m.group(1)] if t['key'] != m.group(2)]
-        return 200, {}
+        grants = a[m.group(1)]
+        for grant in grants:
+            if grant['key'] == m.group(2):
+                grants.remove(grant)
+                return 204, None
+        return 404, {}
     if path == '/api/mcp/apps' and method == 'GET': return 200, a['apps']
     m = re.fullmatch(r'/api/mcp/grants/(\w+)/limits', path)
     if m and method == 'PUT':

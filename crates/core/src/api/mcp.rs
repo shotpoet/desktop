@@ -57,7 +57,7 @@ impl Client {
         self.get("/api/mcp/tokens").await
     }
 
-    /// 创建个人访问令牌，`canvas` 为真时令牌包含 Canvas 画布；旧客户端只发送名称
+    /// 创建个人访问令牌，仅在用户勾选画布权限时发送 `canvas`
     pub async fn create_mcp_token(&self, name: &str, canvas: bool) -> Result<CreatedToken, Error> {
         let body = if canvas { serde_json::json!({ "name": name, "canvas": true }) } else { serde_json::json!({ "name": name }) };
 
@@ -102,7 +102,7 @@ pub fn guide_url(client: &Client) -> String {
     format!("{}/mcp-guide.html", client.site().as_str().trim_end_matches('/'))
 }
 
-/// 发给 AI Agent 的接入说明，与旧客户端 `McpPanel` 的 `setupPrompt` 一致：带令牌时直接写入令牌，否则先用登录授权，不支持时向用户索取令牌
+/// 发给 AI Agent 的接入说明，未指定令牌时优先引导用户通过 OAuth 授权
 pub fn setup_prompt(client: &Client, token: Option<&str>) -> String {
     let origin = client.site().as_str().trim_end_matches('/');
     let authentication = match token {
@@ -129,4 +129,17 @@ pub fn setup_prompt(client: &Client, token: Option<&str>) -> String {
         "3. Reload or restart the client if it needs it, then call the get_balance tool and tell me my credit balance to confirm the connection.".to_owned(),
     ]
     .join("\n")
+}
+
+impl CreatedToken {
+    /// 根据站点实际授予的权限生成接入说明
+    pub fn setup_prompt(&self, client: &Client) -> String {
+        let mut prompt = setup_prompt(client, Some(&self.token));
+        if self.grant.canvas {
+            prompt.push_str(
+                "\n4. This token includes access to personal canvases. Check the MCP tool list for list_canvases, list_nodes and upsert_drafts. Report which tools are available without opening or editing a project during setup.\n\nFor canvas requests, use the MCP tools directly. Read the current revision with list_nodes before editing. Team workspaces are outside this grant.",
+            );
+        }
+        prompt
+    }
 }
