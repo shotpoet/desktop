@@ -86,6 +86,52 @@ impl Canvas {
         if self.tools.pinned("bottom") { 68. } else { EDGE }
     }
 
+    /// 浮层避开停靠工具栏、属性面板和底部缩放按钮
+    pub(super) fn overlay_area(&self) -> Rect {
+        let (w, h) = self.visible_size();
+        let x = if self.tools.pinned("left") { 68. } else { EDGE };
+        let y = if self.tools.pinned("top") { 64. } else { TOP };
+        Rect { x, y, w: (w - self.hud_right() - x).max(1.), h: (h - self.hud_bottom() - 52. - y).max(1.) }
+    }
+
+    pub(super) fn floating_tools(&self) -> Option<Rect> {
+        self.tools.at.map(|_| {
+            let bounds = self.tools.bounds.get();
+            let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+            let (x, y) = self.tool_position(w, h);
+            Rect { x, y, w, h }
+        })
+    }
+
+    pub(super) fn place_overlay(&self, area: Rect, spot: Rect) -> Rect {
+        let panels = [self.map_bounds(), self.floating_tools()];
+        let fits = |r: &Rect| {
+            r.x >= area.x
+                && r.y >= area.y
+                && r.x + r.w <= area.x + area.w
+                && r.y + r.h <= area.y + area.h
+                && panels.iter().flatten().all(|other| !r.overlaps(*other))
+        };
+        if fits(&spot) {
+            return spot;
+        }
+        let distance = |r: &Rect| (r.x - spot.x).hypot(r.y - spot.y);
+        panels
+            .iter()
+            .flatten()
+            .flat_map(|other| {
+                [
+                    Rect { x: other.x - 12. - spot.w, ..spot },
+                    Rect { x: other.x + other.w + 12., ..spot },
+                    Rect { y: other.y - 12. - spot.h, ..spot },
+                    Rect { y: other.y + other.h + 12., ..spot },
+                ]
+            })
+            .filter(fits)
+            .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+            .unwrap_or(spot)
+    }
+
     pub(super) fn toggle_map(&mut self, cx: &mut Context<Self>) {
         self.tools.map_drag = None;
         self.tools.minimap = !self.tools.minimap;

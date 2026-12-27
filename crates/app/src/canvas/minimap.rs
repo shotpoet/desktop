@@ -32,18 +32,24 @@ impl Projection {
 }
 
 impl Canvas {
-    pub(super) fn map_view(&self, p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
+    pub(super) fn map_bounds(&self) -> Option<Rect> {
         let (w, h) = self.visible_size();
         if !self.tools.minimap || self.size.0 < 768. || w < WIDTH + 110. || h < HEIGHT + 180. {
             return None;
         }
+        Some(Rect { x: w - WIDTH - self.hud_right(), y: h - HEIGHT - self.hud_bottom() - 52., w: WIDTH, h: HEIGHT })
+    }
+
+    pub(super) fn map_view(&self, p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
+        let bounds = self.map_bounds()?;
+        let (w, h) = self.visible_size();
         let view = Rect { x: -self.camera.0 / self.scale, y: -self.camera.1 / self.scale, w: w / self.scale, h: h / self.scale };
         let projection = self.tools.map_drag.unwrap_or_else(|| {
             let rect = view.union(self.extent(false).unwrap_or(view));
             let scale = ((WIDTH - 2. * PAD) / rect.w).min((HEIGHT - 2. * PAD) / rect.h);
             Projection {
-                left: w - WIDTH - self.hud_right(),
-                top: h - HEIGHT - self.hud_bottom() - 52.,
+                left: bounds.x,
+                top: bounds.y,
                 x: (WIDTH - rect.w * scale) * 0.5 - rect.x * scale,
                 y: (HEIGHT - rect.h * scale) * 0.5 - rect.y * scale,
                 scale,

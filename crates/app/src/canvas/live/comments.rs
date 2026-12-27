@@ -7,6 +7,7 @@ use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use shotpoet_core::api::canvas_live::{Comment, Discussion, Spot};
 
 use super::*;
+use crate::canvas::Rect;
 use crate::i18n::{local_short_time, t_with};
 use crate::ui::{button, popup::BoundsCell, toast};
 
@@ -383,6 +384,16 @@ impl Canvas {
                     ),
             );
         }
+        layer
+    }
+
+    pub(in crate::canvas) fn comment_popovers(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let state = &self.room.comments;
+        if self.read_only || (state.listing.is_none() && state.thread.is_none() && state.pin.is_none()) {
+            return None;
+        }
+        let p = cx.theme();
+        let mut layer = div().absolute().inset_0().overflow_hidden();
         if let Some(tab) = state.listing {
             layer = layer.child(self.comment_list(tab, cx));
         }
@@ -408,24 +419,34 @@ impl Canvas {
                         .child(icon("plus", 16, p.inverse)),
                 );
             }
-            let width = (self.size.0 - self.inspector_width() - 24.).clamp(120., 320.);
-            let right = (self.size.0 - self.inspector_width() - width - 12.).max(12.);
-            let height = thread.height.get();
-            let center = ((right + 12.) / 2., (self.size.1 - height) / 2.);
+            let area = self.overlay_area();
+            let width = area.w.min(320.);
+            let right = area.x + area.w - width;
+            let height = thread.height.get().min(area.h);
+            let center = ((right + area.x) / 2., area.y + (area.h - height) / 2.);
             let (left, top) = match at {
                 Some((x, y)) if x + 40. <= right => (x + 40., y - 32.),
-                Some((x, y)) if x - width >= 20. => (x - width - 8., y - 32.),
-                Some((_, y)) => (center.0, if y + 8. + height <= self.size.1 - 12. { y + 8. } else { y - 40. - height }),
+                Some((x, y)) if x - width >= area.x + 8. => (x - width - 8., y - 32.),
+                Some((_, y)) => (center.0, if y + 8. + height <= area.y + area.h { y + 8. } else { y - 40. - height }),
                 None => center,
             };
+            let place = self.place_overlay(
+                area,
+                Rect {
+                    x: left.clamp(area.x, right.max(area.x)),
+                    y: top.clamp(area.y, (area.y + area.h - height).max(area.y)),
+                    w: width,
+                    h: height,
+                },
+            );
             layer = layer.child(
                 self.comment_panel(thread, root, cx)
                     .absolute()
                     .w(px(width))
-                    .max_h(px((self.size.1 - 24.).max(100.)))
+                    .max_h(px(area.h))
                     .overflow_y_scroll()
-                    .left(px(left.clamp(12., right)))
-                    .top(px(top.clamp(12., (self.size.1 - height - 12.).max(12.)))),
+                    .left(px(place.x))
+                    .top(px(place.y)),
             );
         }
         if state.pin.is_some() {
@@ -447,7 +468,7 @@ impl Canvas {
                     ),
             );
         }
-        layer
+        Some(layer)
     }
 
     fn comment_panel(&self, thread: &Thread, root: Option<&Comment>, cx: &mut Context<Self>) -> Stateful<Div> {

@@ -74,9 +74,21 @@ impl Canvas {
         let mut items: Vec<_> = self.discussions().filter(|item| item.resolved == (tab == Tab::Resolved)).collect();
         items.sort_by_key(|item| std::cmp::Reverse(latest(item).created_at));
         let count = if tab == Tab::Drafts { state.drafts.len() } else { items.len() };
-        let height = (self.size.1 - 24.).max(120.);
-        let width = (self.size.0 - self.inspector_width() - 24.).clamp(160., 340.);
-        let right = (self.inspector_width() + 12.).min((self.size.0 - width - 12.).max(12.));
+        let area = self.overlay_area();
+        let height = self.map_bounds().map_or(area.h, |map| (map.y - area.y - 12.).max(220.).min(area.h));
+        let width = area.w.min(340.);
+        let mut place = self.place_overlay(area, Rect { x: area.x + area.w - width, y: area.y, w: width, h: height.min(610.) });
+        if let Some(tools) = self.floating_tools().filter(|r| place.overlaps(*r)) {
+            let above = tools.y - place.y - 12.;
+            let below = tools.y + tools.h + 12.;
+            let room = place.y + place.h - below;
+            if above >= 200. && above >= room {
+                place.h = above;
+            } else if room >= 180. {
+                place.y = below;
+                place.h = room;
+            }
+        }
         let this = cx.weak_entity();
         let mut options = vec![(Tab::Open, t("canvas.comments.unresolved").into()), (Tab::Resolved, t("canvas.comments.resolved").into())];
         if !state.drafts.is_empty() {
@@ -92,8 +104,8 @@ impl Canvas {
         div()
             .id("canvas-comment-list")
             .absolute()
-            .top(px(12.))
-            .right(px(right))
+            .top(px(place.y))
+            .left(px(place.x))
             .w(px(width))
             .v_flex()
             .p(px(6.))
@@ -134,7 +146,7 @@ impl Canvas {
             .child(
                 div()
                     .id(("comment-threads", tab as usize))
-                    .max_h(px((height - 90. - if state.read_failed { 36. } else { 0. }).clamp(46., 480.)))
+                    .max_h(px((place.h - 90. - if state.read_failed { 36. } else { 0. }).clamp(46., 480.)))
                     .overflow_y_scroll()
                     .when(count == 0 && !state.read_failed, |el| {
                         el.child(div().p(px(10.)).t_caption().text_color(p.tertiary).child(t(if tab == Tab::Resolved {

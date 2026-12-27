@@ -53,40 +53,11 @@ impl Canvas {
     }
 
     fn selection_spot(&self, selected: Rect, width: f32) -> Rect {
-        let left = if self.tools.pinned("left") { 68. } else { EDGE };
-        let top = if self.tools.pinned("top") { 64. } else { TOP };
-        let right = self.size.0 - self.hud_right();
-        let bottom = self.size.1 - self.hud_bottom() - 52.;
-        let w = width.min((right - left).max(1.));
-        let x = between(selected.x + (selected.w - w) / 2., left, right - w);
-        let y = between(selected.y + selected.h + SPACE, top, bottom - HEIGHT);
-        let mut spot = Rect { x, y, w, h: HEIGHT };
-        let map = (self.tools.minimap && self.size.0 >= 768. && self.size.1 >= 308.).then_some(Rect {
-            x: right - 200.,
-            y: bottom - 128.,
-            w: 200.,
-            h: 128.,
-        });
-        let tools = self.tools.at.map(|_| {
-            let bounds = self.tools.bounds.get();
-            let (x, y) = self.local(bounds.origin);
-            Rect { x, y, w: bounds.size.width.into(), h: bounds.size.height.into() }
-        });
-        for panel in [map, tools].into_iter().flatten() {
-            if !spot.overlaps(panel) {
-                continue;
-            }
-            if panel.x - SPACE - w >= left {
-                spot.x = panel.x - SPACE - w;
-            } else if panel.x + panel.w + SPACE + w <= right {
-                spot.x = panel.x + panel.w + SPACE;
-            } else if panel.y - SPACE - HEIGHT >= top {
-                spot.y = panel.y - SPACE - HEIGHT;
-            } else {
-                spot.y = (panel.y + panel.h + SPACE).min(bottom - HEIGHT).max(top);
-            }
-        }
-        spot
+        let area = self.overlay_area();
+        let w = width.min(area.w);
+        let x = between(selected.x + (selected.w - w) / 2., area.x, area.x + area.w - w);
+        let y = between(selected.y + selected.h + SPACE, area.y, area.y + area.h - HEIGHT);
+        self.place_overlay(area, Rect { x, y, w, h: HEIGHT })
     }
 
     pub(in crate::canvas) fn selection_tools(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {

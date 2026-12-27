@@ -726,7 +726,7 @@ impl Render for Canvas {
             self.load_video_poster(cx);
             area =
                 area.child(self.surface(p, cx)).child(self.live_overlay(window, cx)).child(self.toolbar(p, cx)).child(self.controls(p, cx));
-            area = area.children(self.map_view(p, cx)).children(selection_tools);
+            area = area.children(self.map_view(p, cx)).children(selection_tools).children(self.comment_popovers(cx));
             if self.nodes.is_empty() && !self.read_only {
                 area = area.child(
                     div().absolute().left(px(self.size.0 / 2. - 72.)).top(px(self.size.1 / 2. - 18.)).child(
