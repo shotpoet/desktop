@@ -26,8 +26,8 @@ impl Client {
 
     pub(in crate::api) fn shared_file(&self, path: &str) -> Option<Url> {
         let prefix = self.shared.as_ref()?;
-        let url = self.site.join(path).ok()?;
-        (url.origin() == self.site.origin() && url.path().strip_prefix(prefix)?.starts_with("files/")).then_some(url)
+        let url = self.site_url(path)?;
+        (!url.path().strip_prefix(prefix)?.strip_prefix("files/")?.is_empty()).then_some(url)
     }
 
     pub(in crate::api) fn shared_request(&self, method: Method, path: &str) -> Result<RequestBuilder, Error> {

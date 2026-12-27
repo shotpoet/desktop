@@ -104,7 +104,7 @@ impl Cloud for Client {
     }
 
     async fn download(&self, path: &str) -> Result<reqwest::Response, CloudError> {
-        let response = self.send(self.request(reqwest::Method::GET, path)?).await?;
+        let response = self.media_response(path).await?;
 
         check_status(response).await
     }

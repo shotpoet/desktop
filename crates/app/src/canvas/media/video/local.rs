@@ -25,36 +25,11 @@ fn too_large() -> String {
     t_with("agent.composer.tooLarge", &[("size", (MAX_BYTES / 1024 / 1024).to_string())])
 }
 
-async fn download(client: &Client, source: &str, path: &Path) -> Result<(), Error> {
+async fn download(client: &Client, source: &str, target: &Path) -> Result<(), Error> {
     let failed = || Error::Server(t("detail.frameUnreadable"));
-    let http = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(300))
-        .build()
-        .map_err(|_| failed())?;
-    // 共享链接只使用当前分享下的文件地址，登录会话只随站内原件请求发送
-    let request = if client.is_canvas_guest() {
-        let (url, _) = client.file_source(source);
-        http.get(url).build().map_err(|_| failed())?
-    } else {
-        let path = shotpoet_local::saving::direct_path(source).ok_or_else(failed)?;
-        client.request(Method::GET, &path)?.build().map_err(|_| failed())?
-    };
-    if request.url().origin() != client.site().origin() || !client.is_canvas_guest() && !request.url().path().starts_with("/api/files/") {
-        return Err(failed());
-    }
-    let mut response = http.execute(request).await.map_err(|_| failed())?;
-    if !client.is_canvas_guest() && response.status() == reqwest::StatusCode::UNAUTHORIZED {
-        return Err(Error::Unauthorized);
-    }
-    if response.status().is_redirection() {
-        let location = response.headers().get(reqwest::header::LOCATION).and_then(|v| v.to_str().ok()).ok_or_else(failed)?;
-        let target = response.url().join(location).map_err(|_| failed())?;
-        if target.scheme() != "https" || !target.username().is_empty() || target.password().is_some() {
-            return Err(failed());
-        }
-        response = http.get(target).send().await.map_err(|_| failed())?;
-    }
+    let path = client.media_path(source).ok_or_else(failed)?;
+    let path = if client.is_canvas_guest() { path } else { shotpoet_local::saving::direct_path(&path).ok_or_else(failed)? };
+    let mut response = client.media_response(&path).await?;
     if response.status() != reqwest::StatusCode::OK {
         return Err(failed());
     }
@@ -62,7 +37,7 @@ async fn download(client: &Client, source: &str, path: &Path) -> Result<(), Erro
     if expected.is_some_and(|n| n > MAX_BYTES) {
         return Err(Error::Server(too_large()));
     }
-    let mut file = tokio::fs::File::create_new(path).await.map_err(|_| failed())?;
+    let mut file = tokio::fs::File::create_new(target).await.map_err(|_| failed())?;
     let mut size = 0;
     while let Some(chunk) = response.chunk().await.map_err(|_| failed())? {
         size += chunk.len() as u64;

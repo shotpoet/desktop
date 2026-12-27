@@ -54,7 +54,7 @@ impl Download {
             if let Some(source) = local {
                 tokio::io::copy(&mut tokio::fs::File::open(source).await?, &mut file).await?;
             } else {
-                let mut response = client.send(client.request(Method::GET, &self.path)?).await?.error_for_status()?;
+                let mut response = client.media_response(&self.path).await?.error_for_status().map_err(reqwest::Error::without_url)?;
                 while let Some(chunk) = response.chunk().await? {
                     file.write_all(&chunk).await?;
                 }

@@ -12,6 +12,7 @@ pub mod canvas_projects;
 pub mod channels;
 pub mod library;
 pub mod mcp;
+mod media;
 pub mod models;
 pub mod referral;
 pub mod site;
@@ -183,19 +184,16 @@ pub fn with_query(path: &str, query: &[(&str, Option<String>)]) -> String {
 
 impl Client {
     pub fn new() -> Self {
-        let http = reqwest::Client::builder()
-            .user_agent(concat!("ShotPoet-Desktop/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .expect("valid http client");
         let site = config::site();
         let (token, persist) = session_file::load(&site);
 
-        Self { http, site, token: Arc::new(Mutex::new(token)), shared: None, scope: Default::default(), persist }
+        Self { persist, ..Self::with_site(site, token) }
     }
 
     /// 指定站点与会话令牌的客户端，不读写本机的 `session` 文件；用于测试与不经本机会话的场景
     pub fn with_site(site: Url, token: Option<String>) -> Self {
         let http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .user_agent(concat!("ShotPoet-Desktop/", env!("CARGO_PKG_VERSION")))
             .build()
             .expect("valid http client");
@@ -233,19 +231,6 @@ impl Client {
             scope: Default::default(),
             persist: self.persist,
         }
-    }
-
-    /// 站内路径的完整地址与带登录会话的请求头，供播放器等直接读取站内文件的组件使用；没有保存会话时请求头为空
-    pub fn file_source(&self, path: &str) -> (String, Vec<(String, String)>) {
-        if self.shared.is_some() {
-            return (self.shared_file(path).map(String::from).unwrap_or_default(), Vec::new());
-        }
-        if self.workspace_gone() {
-            return (String::new(), Vec::new());
-        }
-        let headers = self.cookie().map(|cookie| vec![("Cookie".to_owned(), cookie)]).unwrap_or_default();
-
-        (self.url(path).to_string(), headers)
     }
 
     fn url(&self, path: &str) -> Url {
@@ -329,7 +314,8 @@ impl Client {
         }
         let cookie = self.cookie().ok_or(Error::Unauthorized)?;
 
-        Ok(self.http.request(method, self.url(path)).header(header::COOKIE, cookie))
+        let url = self.site_url(path).ok_or_else(media::denied)?;
+        Ok(self.http.request(method, url).header(header::COOKIE, cookie))
     }
 
     /// 发送请求并读出完整响应，当前会话失效时返回 `Unauthorized`
@@ -378,14 +364,16 @@ impl Client {
         self.json(self.request(reqwest::Method::POST, path)?.multipart(form)).await
     }
 
-    /// 读取站内文件（预览图等）：路径必须是站内的绝对路径，完整地址与 `//host` 会把登录会话发给别的主机，一律拒绝；
-    /// 返回文件内容与响应的 `Content-Type`
+    /// 读取站内文件，返回文件内容与响应的 `Content-Type`
     pub async fn bytes(&self, path: &str) -> Result<(Vec<u8>, Option<String>), Error> {
-        if !path.starts_with('/') || path.starts_with("//") {
-            return Err(Error::Server("invalid file path".to_owned()));
-        }
-
-        let response = self.send(self.request(reqwest::Method::GET, path)?).await?;
+        let response = if self.media_path(path).is_some() || path.starts_with("/api/discovery/") {
+            self.media_response(path).await?
+        } else {
+            if !path.starts_with('/') {
+                return Err(media::denied());
+            }
+            self.send(self.request(reqwest::Method::GET, path)?).await?
+        };
         let status = response.status();
 
         if !status.is_success() {

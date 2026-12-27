@@ -1,5 +1,7 @@
 //! 素材来源：本机文件，或带请求头的 URL
 
+mod http;
+
 use std::{
     path::{Path, PathBuf},
     sync::Once,
@@ -39,25 +41,7 @@ impl Source {
 
         match self {
             Source::Path(path) => Ok(ffmpeg::format::input(path)?),
-            Source::Url { url, headers } => {
-                let mut options = ffmpeg::Dictionary::new();
-
-                if !headers.is_empty() {
-                    let joined: String = headers.iter().map(|(name, value)| format!("{name}: {value}\r\n")).collect();
-
-                    options.set("headers", &joined);
-                }
-
-                if url.starts_with("http://") || url.starts_with("https://") {
-                    // 网络抖动时重连；读写超时 15 秒（单位微秒）
-                    options.set("reconnect", "1");
-                    options.set("reconnect_streamed", "1");
-                    options.set("reconnect_delay_max", "5");
-                    options.set("rw_timeout", "15000000");
-                }
-
-                Ok(ffmpeg::format::input_with_dictionary(url, options)?)
-            }
+            Source::Url { url, headers } => http::open(url, headers),
         }
     }
 }
