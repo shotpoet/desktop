@@ -324,6 +324,7 @@ impl Canvas {
             }
         }
         let author = self.generation_author(&node, cx);
+        let info = self.node_info(&node, author.as_deref(), window, cx);
         if self.inspector.focus_new.as_ref().is_some_and(|id| node["key"] == *id) {
             self.inspector.focus_new = None;
             self.focus_inspector(window, cx);
@@ -349,6 +350,7 @@ impl Canvas {
             .items_center()
             .child(div().t_body_strong().flex_1().truncate().child(title))
             .children(self.selection_badge(&edit.key, p))
+            .children(info)
             .when(edit.kind == "draft", |b| b.child(label(t("canvas.labels.draft"), p)))
             .when(self.owner() && self.accepts_inputs(&node), |b| {
                 b.child(

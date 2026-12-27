@@ -41,7 +41,7 @@ from urllib.parse import urlparse, parse_qs
 
 TOKEN = 'mock-session-token'
 # 站点上不需要登录即可读取的接口
-PUBLIC_GET = {'/api/enhancement', '/api/models', '/api/support-links', '/api/generation-availability'}
+PUBLIC_GET = {'/api/enhancement', '/api/features', '/api/models', '/api/support-links', '/api/generation-availability'}
 messages = [
   {'seq':1,'role':'user','kind':'text','createdAt':'','content':{'text':'帮我把第 3 集的分镜改成**夜景**，参考图用 `ref-02.png`。'}},
   {'seq':2,'role':'agent','kind':'thought','createdAt':'','content':{'text':'先读取第 3 集的分镜与资产。'}},

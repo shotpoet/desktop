@@ -24,6 +24,7 @@ mod changes;
 mod controls;
 mod fixed;
 mod history;
+mod info;
 mod motion;
 mod panel;
 pub(super) mod params;
@@ -58,6 +59,7 @@ pub(super) struct Inspector {
     video: Option<Vec<Value>>,
     ranges: fixed::Ranges,
     history: history::History,
+    info: info::Info,
     fetching: bool,
     run: run::RunState,
 }

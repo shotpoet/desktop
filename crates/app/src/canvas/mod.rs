@@ -251,6 +251,8 @@ impl Canvas {
         };
         if this.owner() {
             this.fetch_refinement(cx);
+        } else if this.guest && this.store.read(cx).acct.models.is_empty() {
+            this.store.update(cx, |store, cx| store.load_models(cx));
         }
         this.load(true, cx);
         this
@@ -401,6 +403,7 @@ impl Canvas {
 
     fn select(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
         if self.selected != ids {
+            self.dismiss_node_info(cx);
             self.flush_inspector(cx);
             self.inspector.pending_wire = None;
             self.selected = ids;
@@ -817,6 +820,10 @@ impl Render for Canvas {
                     return;
                 }
                 if event.keystroke.key == "escape" {
+                    if this.dismiss_node_info(cx) {
+                        cx.stop_propagation();
+                        return;
+                    }
                     if this.cancel_pin() {
                         cx.stop_propagation();
                         cx.notify();

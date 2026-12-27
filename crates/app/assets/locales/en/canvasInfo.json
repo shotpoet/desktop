@@ -1,0 +1,7 @@
+{
+  "extendedAt": "Extended from",
+  "edited": "Edited parts",
+  "segment": "Part",
+  "failed": "{range} (failed, original kept)",
+  "length": "{range} (length differs, original kept)"
+}

@@ -1,0 +1,7 @@
+{
+  "extendedAt": "续写时间点",
+  "edited": "修改的时段",
+  "segment": "时段",
+  "failed": "{range}（生成失败，沿用原片）",
+  "length": "{range}（时长与原片不一致，沿用原片）"
+}

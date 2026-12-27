@@ -1,0 +1,7 @@
+{
+  "extendedAt": "延長した時点",
+  "edited": "編集した区間",
+  "segment": "区間",
+  "failed": "{range}（失敗、元の映像のまま）",
+  "length": "{range}（長さが異なるため元の映像のまま）"
+}

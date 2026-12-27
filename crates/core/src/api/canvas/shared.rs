@@ -32,6 +32,10 @@ impl Client {
     pub(in crate::api) fn shared_request(&self, method: Method, path: &str) -> Result<RequestBuilder, Error> {
         let denied = || Error::Status { status: 403, message: String::new() };
         let prefix = self.shared.as_ref().ok_or_else(denied)?;
+        if method == Method::HEAD {
+            let url = self.shared_file(path).ok_or_else(denied)?;
+            return Ok(self.http.head(url));
+        }
         if method == Method::GET {
             if let Some(url) = self.shared_file(path) {
                 return Ok(self.http.get(url));

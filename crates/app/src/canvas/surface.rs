@@ -635,7 +635,7 @@ impl Canvas {
     }
 }
 
-struct Still(std::sync::Arc<Image>);
+pub(super) struct Still(pub(super) std::sync::Arc<Image>);
 impl Render for Still {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         img(self.0.clone()).size_full().object_fit(ObjectFit::Contain)
