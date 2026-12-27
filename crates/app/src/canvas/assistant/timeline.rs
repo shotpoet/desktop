@@ -137,6 +137,26 @@ impl Canvas {
     fn chat_user(&self, m: &Message, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let mut bubble = div().v_flex().min_w_0().ml(px(20.)).gap(px(4.)).bg(p.background).px(px(12.)).py(px(8.)).rounded(px(16.)).t_body();
         for (i, mention) in array(&m.content["mentions"]).iter().enumerate() {
+            if let Some(id) = mention["file"].as_str() {
+                let file = self.library.reference_files("").find(|file| file.id() == id);
+                let glyph = match file.map(|file| file.kind.as_str()) {
+                    Some("video") => "type-video",
+                    Some("image") => "type-image",
+                    _ => "nav-library",
+                };
+                let name = file.map(|file| file.name.as_str()).unwrap_or_else(|| id.rsplit('/').next().unwrap_or(id));
+                bubble = bubble.child(
+                    div()
+                        .h_flex()
+                        .gap(px(5.))
+                        .items_center()
+                        .t_caption()
+                        .text_color(p.accent)
+                        .child(icon(glyph, 14, p.secondary))
+                        .child(div().min_w_0().truncate().child(format!("@{name}"))),
+                );
+                continue;
+            }
             let Some(id) = mention["node"].as_str() else { continue };
             let id = id.to_owned();
             bubble = bubble.child(

@@ -45,8 +45,14 @@
     "tooMany": "A message can have up to {count} files",
     "clarify": "Add details, then continue",
     "tooManyMentions": "A message can mention up to {count} items",
-    "readFailed": "Could not read {name}",
-    "notSaved": "A referenced node has unsaved changes. Save it and send again."
+    "notSaved": "A referenced node has unsaved changes. Save it and send again.",
+    "placeholder": "Type @ for nodes, images or videos",
+    "skipped": {
+      "one": "{count} file skipped",
+      "other": "{count} files skipped"
+    },
+    "textTotal": "Text files can total up to 1 MB",
+    "loadFailed": "Some library files could not be loaded"
   },
   "cards": {
     "defaults": "Start with defaults",

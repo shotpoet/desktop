@@ -4,6 +4,7 @@ mod attachments;
 mod cards;
 mod composer;
 mod questions;
+mod references;
 mod sessions;
 mod timeline;
 
@@ -103,8 +104,9 @@ impl Canvas {
             return;
         }
         if self.assistant.composer.input.is_none() {
-            let input =
-                cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 6).submit_on_enter(true).placeholder(t("canvas.chat.placeholder")));
+            let input = cx.new(|cx| {
+                TextareaState::new(window, cx).auto_grow(2, 6).submit_on_enter(true).placeholder(t("canvasAgent.composer.placeholder"))
+            });
             cx.subscribe_in(&input, window, |this, editor, event: &InputEvent, window, cx| {
                 if this.assistant.composer.input.as_ref() != Some(editor) || !this.chat_open {
                     return;
@@ -112,7 +114,7 @@ impl Canvas {
                 match event {
                     InputEvent::PressEnter { shift: false, .. } => this.ask_assistant(window, cx),
                     InputEvent::Change => {
-                        this.assistant.composer.reset_picker();
+                        this.update_mention_query(cx);
                         cx.notify();
                     }
                     _ => {}

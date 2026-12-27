@@ -4,7 +4,7 @@ use super::*;
 
 impl Canvas {
     pub(super) fn assistant_action(&mut self, mut action: ChatAction, window: &Window, cx: &mut Context<Self>) {
-        if !self.owner() || self.board.is_empty() {
+        if !self.owner() || self.board.is_empty() || self.client(cx).workspace_gone() {
             return;
         }
         if let ChatAction::Send(input, ..) = &mut action {
@@ -151,6 +151,7 @@ impl Canvas {
                                 }
                                 if let Some((text, files)) = submitted {
                                     chat.composer.files.retain(|file| !files.contains(&file.id));
+                                    chat.composer.file_issues.clear();
                                     if let Some(input) = chat.composer.input.as_ref()
                                         && input.read(cx).value().as_ref() == text
                                     {
@@ -216,6 +217,9 @@ impl Canvas {
     }
 
     fn context_error(&self, input: &MessageInput) -> Option<&'static str> {
+        if let Some(issue) = self.mention_issue(&input.mentions) {
+            return Some(issue);
+        }
         for key in input.mentions.iter().filter_map(|m| m.node.as_deref()) {
             let Some(node) = self.node(key) else { return Some("canvas.chat.nodesGone") };
             let saved = super::super::inspector::fields(node);

@@ -36,8 +36,13 @@
     "tooMany": "一条消息最多带 {count} 个文件",
     "clarify": "补充说明后继续",
     "tooManyMentions": "一条消息最多引用 {count} 个对象",
-    "readFailed": "无法读取「{name}」",
-    "notSaved": "引用的节点有未保存的修改，请保存后再发送"
+    "notSaved": "引用的节点有未保存的修改，请保存后再发送",
+    "placeholder": "输入「@」引用节点、图片或视频",
+    "skipped": {
+      "other": "未加入 {count} 个文件"
+    },
+    "textTotal": "文本文件合计不能超过 1 MB",
+    "loadFailed": "部分资源库文件加载失败"
   },
   "cards": {
     "defaults": "按默认开始",

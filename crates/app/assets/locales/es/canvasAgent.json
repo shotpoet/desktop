@@ -45,8 +45,14 @@
     "tooMany": "Un mensaje admite hasta {count} archivos",
     "clarify": "Añade detalles y continúa",
     "tooManyMentions": "Un mensaje admite hasta {count} menciones",
-    "readFailed": "No se pudo leer {name}",
-    "notSaved": "Un nodo de referencia tiene cambios sin guardar. Guárdalos y vuelve a enviar el mensaje."
+    "notSaved": "Un nodo de referencia tiene cambios sin guardar. Guárdalos y vuelve a enviar el mensaje.",
+    "placeholder": "Usa @ para citar nodos o archivos",
+    "skipped": {
+      "one": "Se omitió {count} archivo",
+      "other": "Se omitieron {count} archivos"
+    },
+    "textTotal": "Los archivos de texto no pueden superar 1 MB en total",
+    "loadFailed": "No se pudieron cargar algunos archivos de la biblioteca"
   },
   "cards": {
     "defaults": "Empezar con los valores por defecto",

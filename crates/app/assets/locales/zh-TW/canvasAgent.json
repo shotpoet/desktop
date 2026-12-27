@@ -36,8 +36,13 @@
     "tooMany": "一則訊息最多帶 {count} 個檔案",
     "clarify": "補充說明後繼續",
     "tooManyMentions": "一則訊息最多引用 {count} 個項目",
-    "readFailed": "無法讀取「{name}」",
-    "notSaved": "引用的節點有未儲存的修改，請儲存後再傳送"
+    "notSaved": "引用的節點有未儲存的修改，請儲存後再傳送",
+    "placeholder": "輸入「@」引用節點、圖片或影片",
+    "skipped": {
+      "other": "未加入 {count} 個檔案"
+    },
+    "textTotal": "文字檔合計不可超過 1 MB",
+    "loadFailed": "部分資源庫檔案載入失敗"
   },
   "cards": {
     "defaults": "按預設開始",

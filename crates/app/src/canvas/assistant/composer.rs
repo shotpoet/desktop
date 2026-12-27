@@ -17,8 +17,8 @@ pub(super) struct Composer {
     pub(super) queue: Vec<Queued>,
     pub(super) paused: bool,
     next: u64,
-    highlight: usize,
-    hidden: bool,
+    pub(super) picker: references::Picker,
+    pub(super) file_issues: Vec<(String, String)>,
     placeholder: String,
 }
 
@@ -35,18 +35,22 @@ impl Composer {
         self.files.is_empty() && self.input.as_ref().is_none_or(|i| i.read(cx).value().trim().is_empty())
     }
 
-    pub(super) fn reset_picker(&mut self) {
-        self.highlight = 0;
-        self.hidden = false;
+    pub(super) fn file_refs(&self, cx: &App) -> std::collections::HashSet<String> {
+        self.input
+            .as_ref()
+            .map(|input| {
+                input.read(cx).tokens().iter().filter_map(|token| token.token().id().strip_prefix("file:").map(str::to_owned)).collect()
+            })
+            .unwrap_or_default()
     }
 
-    fn query(&self, cx: &App) -> Option<(usize, String)> {
+    pub(super) fn query(&self, cx: &App) -> Option<(usize, String)> {
         let editor = self.input.as_ref()?.read(cx);
         let text = editor.value();
         let before = text.get(..editor.cursor())?;
         let at = before.rfind('@')?;
         let query = &before[at + 1..];
-        if self.hidden
+        if self.picker.hidden
             || editor.is_composing()
             || query.chars().count() > 24
             || query.contains(char::is_whitespace)
@@ -71,43 +75,12 @@ impl Canvas {
         } else if last.is_some_and(|m| m.content["end"] == "repeating") {
             "canvasAgent.composer.clarify"
         } else {
-            "canvas.chat.placeholder"
+            "canvasAgent.composer.placeholder"
         });
         if placeholder != chat.composer.placeholder {
             self.assistant.composer.placeholder = placeholder.clone();
             input.update(cx, |i, cx| i.set_placeholder(placeholder, window, cx));
         }
-    }
-
-    fn suggestions(&self, cx: &App) -> Vec<String> {
-        let Some((_, query)) = self.assistant.composer.query(cx) else { return vec![] };
-        self.nodes
-            .iter()
-            .rev()
-            .map(key)
-            .filter(|id| !id.is_empty() && (query.is_empty() || self.assistant_node_name(id).to_lowercase().contains(&query)))
-            .take(5)
-            .map(str::to_owned)
-            .collect()
-    }
-
-    fn choose_reference(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.assistant.saving {
-            return;
-        }
-        let composer = &self.assistant.composer;
-        let Some((start, _)) = composer.query(cx) else { return };
-        let Some(editor) = &composer.input else { return };
-        let name = self.assistant_node_name(id);
-        let token = InlineToken::new(format!("node:{id}"), format!("@{name}")).with_label(name);
-        editor.update(cx, |editor, cx| {
-            if editor.replace_range_with_token(start..editor.cursor(), token, window, cx).is_ok() {
-                editor.insert(" ", window, cx);
-                editor.focus(window, cx);
-            }
-        });
-        self.assistant.composer.reset_picker();
-        cx.notify();
     }
 
     pub(super) fn assistant_key(&mut self, keystroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -131,26 +104,13 @@ impl Canvas {
         if modifiers.alt || modifiers.platform || modifiers.control || modifiers.shift {
             return false;
         }
-        let choices = self.suggestions(cx);
-        if choices.is_empty() {
-            return false;
-        }
-        let index = chat.composer.highlight.min(choices.len() - 1);
-        match keystroke.key.as_str() {
-            "up" => self.assistant.composer.highlight = (index + choices.len() - 1) % choices.len(),
-            "down" => self.assistant.composer.highlight = (index + 1) % choices.len(),
-            "enter" | "tab" => self.choose_reference(&choices[index], window, cx),
-            "escape" => self.assistant.composer.hidden = true,
-            _ => return false,
-        }
-        cx.notify();
-        true
+        self.mention_key(keystroke.key.as_str(), window, cx)
     }
 
     fn compose(&self, cx: &mut Context<Self>) -> Option<(MessageInput, Draft)> {
         let composer = &self.assistant.composer;
         let input = composer.input.as_ref()?.read(cx);
-        if self.assistant.saving || composer.reading || composer.empty(cx) || input.is_composing() || !self.owner() {
+        if self.assistant.saving || composer.reading || composer.empty(cx) || input.is_composing() || !self.can_import(cx) {
             return None;
         }
         let draft = Draft {
@@ -164,20 +124,35 @@ impl Canvas {
             skill: None,
         };
         let mut mentions = vec![];
-        for id in draft
-            .tokens
-            .iter()
-            .filter_map(|(_, k, _)| k.strip_prefix("node:"))
-            .chain(self.selected.iter().take(MENTIONS).map(String::as_str))
-        {
-            if self.node(id).is_none() {
-                toast::error(cx, t("canvas.chat.nodesGone"));
-                return None;
-            }
-            let item = Mention { node: Some(id.to_owned()), ..Default::default() };
+        for token in draft.tokens.iter().map(|(_, id, _)| id.as_str()) {
+            let item = if let Some(id) = token.strip_prefix("node:") {
+                Mention { node: Some(id.to_owned()), ..Default::default() }
+            } else if let Some(id) = token.strip_prefix("file:") {
+                Mention { file: Some(id.to_owned()), ..Default::default() }
+            } else {
+                continue;
+            };
             if !mentions.contains(&item) {
                 mentions.push(item);
             }
+        }
+        for id in self.selected.iter().take(MENTIONS) {
+            let item = Mention { node: Some(id.clone()), ..Default::default() };
+            if !mentions.contains(&item) {
+                mentions.push(item);
+            }
+        }
+        if mentions.iter().filter_map(|m| m.node.as_deref()).any(|id| self.node(id).is_none()) {
+            toast::error(cx, t("canvas.chat.nodesGone"));
+            return None;
+        }
+        if mentions.iter().filter(|m| m.file.is_some()).count() + draft.files.len() > attachments::LIMIT {
+            toast::error(cx, attachments::too_many());
+            return None;
+        }
+        if let Some(issue) = self.mention_issue(&mentions) {
+            toast::error(cx, t(issue));
+            return None;
         }
         if mentions.len() > MENTIONS {
             toast::error(cx, t_with("canvasAgent.composer.tooManyMentions", &[("count", MENTIONS.to_string())]));
@@ -201,6 +176,7 @@ impl Canvas {
         composer.next += 1;
         composer.queue.push(Queued { id: composer.next, input, draft });
         composer.files.clear();
+        composer.file_issues.clear();
         if let Some(editor) = &composer.input {
             editor.update(cx, |e, cx| e.set_value(String::new(), window, cx));
         }
@@ -231,6 +207,7 @@ impl Canvas {
             }
         }
         composer.files = item.draft.files;
+        composer.file_issues.clear();
         editor.update(cx, |e, cx| {
             e.set_value(content, window, cx);
             let text = e.value();
@@ -302,30 +279,13 @@ impl Canvas {
     pub(super) fn assistant_composer(&self, editor: &Entity<TextareaState>, running: bool, p: Palette, cx: &mut Context<Self>) -> Div {
         let composer = &self.assistant.composer;
         let mut wrapper = div().m(px(12.)).v_flex().gap(px(6.)).flex_none().bg(p.background).rounded(px(18.)).p(px(8.));
-        let suggestions = self.suggestions(cx);
-        if !suggestions.is_empty() {
-            let index = composer.highlight.min(suggestions.len() - 1);
-            wrapper = wrapper.child(div().id("assistant-suggestions").max_h(px(140.)).overflow_y_scroll().children(
-                suggestions.into_iter().enumerate().map(|(idx, id)| {
-                    div()
-                        .id(("chat-suggest", idx))
-                        .h_flex()
-                        .items_center()
-                        .gap(px(5.))
-                        .px(px(6.))
-                        .py(px(4.))
-                        .t_caption()
-                        .rounded(px(8.))
-                        .cursor_pointer()
-                        .when(idx == index, |d| d.bg(p.surface))
-                        .hover(move |style| style.bg(p.surface_hover))
-                        .child(self.mention_image(&id, p, cx))
-                        .child(div().min_w_0().truncate().child(self.assistant_node_name(&id)))
-                        .on_click(cx.listener(move |this, _, window, cx| this.choose_reference(&id, window, cx)))
-                }),
-            ));
+        if let Some(choices) = self.mention_picker(p, cx) {
+            wrapper = wrapper.child(choices);
         } else if !composer.queue.is_empty() {
             wrapper = wrapper.child(self.assistant_queue(p, cx));
+        }
+        if !composer.file_issues.is_empty() {
+            wrapper = wrapper.child(self.attachment_issues(p, cx));
         }
         if !composer.files.is_empty() {
             wrapper = wrapper.child(self.attachments(p, cx));

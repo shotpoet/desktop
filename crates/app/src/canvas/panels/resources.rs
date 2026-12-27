@@ -21,12 +21,12 @@ enum Source {
 }
 
 #[derive(Clone)]
-struct Item {
+pub(in crate::canvas) struct Item {
     output: Value,
     generation: String,
     chosen: usize,
-    kind: String,
-    name: String,
+    pub(in crate::canvas) kind: String,
+    pub(in crate::canvas) name: String,
     search: String,
     agent: String,
     created: i64,
@@ -41,7 +41,7 @@ fn file(value: &Value) -> Option<&str> {
 }
 
 impl Item {
-    fn id(&self) -> &str {
+    pub(in crate::canvas) fn id(&self) -> &str {
         text(&self.output["id"])
     }
 
@@ -49,7 +49,7 @@ impl Item {
         file(&self.output["file"]).or_else(|| file(&self.output[self.kind.as_str()]))
     }
 
-    fn cover(&self) -> Option<String> {
+    pub(in crate::canvas) fn cover(&self) -> Option<String> {
         let url = file(&self.output["image"]).or_else(|| (self.kind == "image").then(|| self.original()).flatten())?;
         Some(thumb(url, 240))
     }
@@ -134,6 +134,26 @@ pub(in crate::canvas) struct Library {
 }
 
 impl Library {
+    pub(in crate::canvas) fn reference_files<'a>(&'a self, query: &'a str) -> impl Iterator<Item = &'a Item> {
+        self.files.iter().filter(move |item| {
+            let source = if item.generation.is_empty() { Source::Uploaded } else { Source::Generated };
+            !self.failed.contains(&source)
+                && matches!(item.kind.as_str(), "image" | "video")
+                && item.original().is_some()
+                && (query.is_empty() || item.search.contains(query))
+        })
+    }
+
+    pub(in crate::canvas) fn reference_status(&self) -> Option<&'static str> {
+        if self.reading.is_some() {
+            Some("canvas.addTo.loading")
+        } else if self.failed.iter().any(|source| matches!(source, Source::Uploaded | Source::Generated)) {
+            Some("canvasAgent.composer.loadFailed")
+        } else {
+            None
+        }
+    }
+
     pub(in crate::canvas) fn saving(&self) -> bool {
         self.saving.is_some()
     }
@@ -240,11 +260,12 @@ impl Canvas {
             .collect()
     }
 
-    fn fetch_resources(&mut self, cx: &mut Context<Self>) {
-        if !self.owner() || self.denied || self.library.reading.is_some() {
+    pub(in crate::canvas) fn fetch_resources(&mut self, cx: &mut Context<Self>) {
+        if !self.can_import(cx) || self.library.reading.is_some() {
             return;
         }
         let client = self.client(cx);
+        let epoch = self.access_epoch;
         let path = self.title.linked.as_ref().map(|_| self.endpoint("assets"));
         self.library.reading = Some(cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move {
@@ -258,8 +279,11 @@ impl Canvas {
             })
             .await;
             let _ = this.update(cx, |this, cx| {
+                if this.access_epoch != epoch {
+                    return;
+                }
                 this.library.reading = None;
-                if !this.owner() || this.denied {
+                if !this.owner() || this.denied || this.client(cx).workspace_gone() {
                     return;
                 }
                 let lib = &mut this.library;
@@ -300,6 +324,7 @@ impl Canvas {
                     lib.failed.extend([Source::Generated, Source::Uploaded]);
                 }
                 this.load_thumbnails(cx);
+                this.load_mention_thumbnails(cx);
                 cx.notify();
             });
         }));

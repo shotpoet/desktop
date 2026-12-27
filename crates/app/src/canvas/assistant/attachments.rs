@@ -5,23 +5,29 @@ use crate::store::chat::{AttachError, Attached, FileKind, check_attachment};
 use shotpoet_core::api::library::{UploadFile, UploadSource};
 use std::{io::Read, path::PathBuf, sync::Arc};
 
-const LIMIT: usize = 10;
+pub(super) const LIMIT: usize = 10;
+
+pub(super) fn too_many() -> String {
+    t_with("canvasAgent.composer.tooMany", &[("count", LIMIT.to_string())])
+}
 
 fn read_attachment(file: UploadFile, id: u64, total: usize, texts: usize) -> Result<Attached, String> {
     let name = file.name;
-    let read_error = || t_with("canvasAgent.composer.readFailed", &[("name", name.clone())]);
+    let read_error = || t("errors.library.uploadUnreadable");
     let size = match &file.source {
         UploadSource::Bytes(data) => data.len(),
         UploadSource::Path(path) => {
             let info = path.metadata().map_err(|_| read_error())?;
             if !info.is_file() {
-                return Err(t("agent.composer.unsupported"));
+                return Err(t("errors.agent.unsupportedFile"));
             }
             usize::try_from(info.len()).map_err(|_| read_error())?
         }
     };
     let kind = check_attachment(&name, size, total, texts).map_err(|error| match error {
-        AttachError::Unsupported => t("agent.composer.unsupported"),
+        AttachError::Unsupported => t("errors.agent.unsupportedFile"),
+        AttachError::TooLarge { mb: 40 } => t("errors.agent.attachmentsTotal"),
+        AttachError::TooLarge { mb: 1 } => t("canvasAgent.composer.textTotal"),
         AttachError::TooLarge { mb } => t_with("agent.composer.tooLarge", &[("size", mb.to_string())]),
     })?;
     if size == 0 {
@@ -45,15 +51,16 @@ fn read_attachment(file: UploadFile, id: u64, total: usize, texts: usize) -> Res
     Ok(Attached { id, name, kind, data: Arc::new(data), image })
 }
 
-fn add_files(incoming: Vec<UploadFile>, mut files: Vec<Attached>) -> (Vec<Attached>, Option<String>) {
+fn add_files(incoming: Vec<UploadFile>, mut files: Vec<Attached>, references: usize) -> (Vec<Attached>, Vec<(String, String)>) {
     let mut total = files.iter().map(|f| f.data.len()).sum();
     let mut texts = files.iter().filter(|f| f.kind == FileKind::Text).map(|f| f.data.len()).sum();
-    let mut error = None;
+    let mut issues = vec![];
     for file in incoming {
-        if files.len() >= LIMIT {
-            error = Some(t_with("canvasAgent.composer.tooMany", &[("count", LIMIT.to_string())]));
-            break;
+        if files.len() + references >= LIMIT {
+            issues.push((file.name, too_many()));
+            continue;
         }
+        let name = file.name.clone();
         let id = files.last().map_or(1, |file| file.id + 1);
         match read_attachment(file, id, total, texts) {
             Ok(file) => {
@@ -63,12 +70,10 @@ fn add_files(incoming: Vec<UploadFile>, mut files: Vec<Attached>) -> (Vec<Attach
                 }
                 files.push(file);
             }
-            Err(message) => {
-                error.get_or_insert(message);
-            }
+            Err(message) => issues.push((name, message)),
         }
     }
-    (files, error)
+    (files, issues)
 }
 
 impl Canvas {
@@ -99,6 +104,7 @@ impl Canvas {
         let epoch = self.access_epoch;
         let session = chat.current.clone();
         let draft = &mut self.assistant.composer;
+        let references = draft.file_refs(cx).len();
         draft.reading = true;
         draft.attachment_request += 1;
         let request = draft.attachment_request;
@@ -115,7 +121,7 @@ impl Canvas {
                 None => incoming,
             };
             let result = if let Some(incoming) = incoming {
-                Some(cx.background_executor().spawn(async move { add_files(incoming, files) }).await)
+                Some(cx.background_executor().spawn(async move { add_files(incoming, files, references) }).await)
             } else {
                 None
             };
@@ -131,17 +137,67 @@ impl Canvas {
                 this.assistant.composer.reading = false;
                 if this.can_import(cx)
                     && this.assistant.current == session
-                    && let Some((files, error)) = result
+                    && let Some((files, issues)) = result
                 {
                     this.assistant.composer.files = files;
-                    if let Some(message) = error {
-                        toast::error(cx, message);
-                    }
+                    this.assistant.composer.file_issues = issues;
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    pub(super) fn attachment_issues(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let issues = &self.assistant.composer.file_issues;
+        let rows = issues.iter().enumerate().map(|(idx, (name, message))| {
+            div()
+                .h_flex()
+                .flex_none()
+                .items_start()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .id(SharedString::from(format!("chat-attachment-issue-{idx}")))
+                        .w(px(112.))
+                        .flex_none()
+                        .truncate()
+                        .tooltip(tooltip::text(name.clone()))
+                        .child(name.clone()),
+                )
+                .child(div().flex_1().min_w_0().child(message.clone()))
+        });
+        div()
+            .v_flex()
+            .rounded(px(8.))
+            .p(px(5.))
+            .bg(p.surface)
+            .t_caption()
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_color(p.warning)
+                            .child(t_with("canvasAgent.composer.skipped", &[("count", issues.len().to_string())])),
+                    )
+                    .child(live::action("chat-attachment-dismiss", "close", "common.close", p).on_click(cx.listener(|this, _, _, cx| {
+                        this.assistant.composer.file_issues.clear();
+                        cx.notify();
+                    }))),
+            )
+            .child(
+                div()
+                    .id("chat-attachment-issues")
+                    .max_h(px(70.))
+                    .overflow_y_scroll()
+                    .v_flex()
+                    .gap(px(4.))
+                    .text_color(p.secondary)
+                    .children(rows),
+            )
     }
 
     pub(super) fn attachments(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
