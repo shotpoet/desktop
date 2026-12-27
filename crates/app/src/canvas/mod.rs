@@ -38,6 +38,7 @@ mod library;
 mod live;
 mod manage;
 mod media;
+mod minimap;
 mod panels;
 mod pieces;
 mod posters;
@@ -137,7 +138,6 @@ pub struct Canvas {
     manage: manage::Manage,
     anchor: Option<XY>,
     sources: Vec<String>,
-    minimap: bool,
     filter: Entity<InputState>,
     library: panels::Library,
     imports: imports::Imports,
@@ -161,6 +161,14 @@ pub struct Canvas {
 impl Canvas {
     pub fn new(store: Entity<AppStore>, target: &OpenCanvas, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let guest = store.read(cx).client.is_canvas_guest();
+        cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() {
+                this.space = false;
+                this.release_tools(cx);
+                cx.notify();
+            }
+        })
+        .detach();
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         cx.observe(&store, |this, _, cx| {
@@ -231,7 +239,6 @@ impl Canvas {
             manage: Default::default(),
             anchor: None,
             sources: vec![],
-            minimap: false,
             filter,
             library: Default::default(),
             imports: imports::Imports::default(),
@@ -506,8 +513,8 @@ impl Canvas {
         let mut hud = div()
             .id("board-view")
             .absolute()
-            .bottom(px(if self.tools.pinned("bottom") { 68. } else { 16. }))
-            .right(px(self.inspector_width() + 16.))
+            .bottom(px(self.hud_bottom()))
+            .right(px(self.inspector_width() + self.hud_right()))
             .h_flex()
             .items_center()
             .p(px(4.))
@@ -542,10 +549,18 @@ impl Canvas {
                 )))
                 .child(div().mx(px(4.)).w(px(1.)).h(px(16.)).bg(p.border));
         }
-        hud.child(tool("board-map", "map", "canvas.minimap.title", self.minimap, p).on_click(cx.listener(|this, _, _, cx| {
-            this.minimap = !this.minimap;
-            cx.notify();
-        })))
+        hud.when(self.size.0 >= 768., |hud| {
+            hud.child(
+                tool(
+                    "board-map",
+                    "map",
+                    if self.tools.minimap { "canvas.minimap.hide" } else { "canvas.minimap.show" },
+                    self.tools.minimap,
+                    p,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_map(cx))),
+            )
+        })
         .child(tool("board-fit", "fit", "canvas.hud.fitAll", false, p).on_click(cx.listener(|this, _, _, cx| {
             this.fit(false);
             this.viewport_changed(cx);
@@ -568,58 +583,6 @@ impl Canvas {
                 .on_click(cx.listener(|this, _, _, cx| this.zoom(this.center(), this.scale * 1.2, cx))),
         )
         .into_any_element()
-    }
-
-    fn map_view(&self, p: Palette, cx: &Context<Self>) -> AnyElement {
-        let viewport = Rect {
-            x: -self.camera.0 / self.scale,
-            y: -self.camera.1 / self.scale,
-            w: (self.size.0 - self.inspector_width()) / self.scale,
-            h: self.size.1 / self.scale,
-        };
-        let rect = viewport.union(self.extent(false).unwrap_or(viewport));
-        let scale = (178. / rect.w).min(116. / rect.h);
-        let transform = move |r: Rect| {
-            div()
-                .absolute()
-                .left(px((r.x - rect.x) * scale + 6.))
-                .top(px((r.y - rect.y) * scale + 6.))
-                .w(px((r.w * scale).max(2.)))
-                .h(px((r.h * scale).max(2.)))
-        };
-        let left = self.size.0 - self.inspector_width() - 206.;
-        let top = self.size.1 - if self.tools.pinned("bottom") { 248. } else { 196. };
-        div()
-            .id("board-minimap")
-            .absolute()
-            .left(px(left))
-            .top(px(top))
-            .w(px(190.))
-            .h(px(128.))
-            .rounded(px(12.))
-            .bg(p.surface)
-            .shadow(p.popover())
-            .occlude()
-            .cursor_pointer()
-            .children(
-                self.boxes
-                    .iter()
-                    .map(|(id, r)| transform(*r).rounded(px(1.)).bg(if self.selected.contains(id) { p.accent } else { p.border_strong })),
-            )
-            .child(transform(viewport).bg(p.alpha1).border_1().border_color(p.secondary))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    let (x, y) = this.local(event.position);
-                    let center = this.center();
-                    this.camera = (
-                        center.0 - (rect.x + (x - left - 6.) / scale) * this.scale,
-                        center.1 - (rect.y + (y - top - 6.) / scale) * this.scale,
-                    );
-                    this.viewport_changed(cx);
-                }),
-            )
-            .into_any_element()
     }
 }
 
@@ -684,9 +647,7 @@ impl Render for Canvas {
             self.load_video_poster(cx);
             area =
                 area.child(self.surface(p, cx)).child(self.live_overlay(window, cx)).child(self.toolbar(p, cx)).child(self.controls(p, cx));
-            if self.minimap {
-                area = area.child(self.map_view(p, cx));
-            }
+            area = area.children(self.map_view(p, cx));
             if self.nodes.is_empty() && !self.read_only {
                 area = area.child(
                     div().absolute().left(px(self.size.0 / 2. - 72.)).top(px(self.size.1 / 2. - 18.)).child(

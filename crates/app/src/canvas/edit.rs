@@ -556,8 +556,11 @@ impl Canvas {
         if !self.focus.is_focused(window) || self.inspector_focused(window, cx) || (self.drag.is_some() && k != "escape") {
             return;
         }
+        if event.is_held && !matches!(k, "left" | "right" | "up" | "down" | "space") && !(command && matches!(k, "z" | "y")) {
+            return;
+        }
         if self.read_only
-            && !matches!(k, "escape" | "v" | "h" | "m" | "f" | "0" | "1" | "space" | "a" | "?" | "left" | "right" | "up" | "down")
+            && !matches!(k, "escape" | "v" | "h" | "m" | "f" | "0" | "1" | "space" | "a" | "?" | "/" | "left" | "right" | "up" | "down")
         {
             return;
         }
@@ -619,7 +622,7 @@ impl Canvas {
             (false, "b") => self.bypass(cx),
             (false, "c") => self.toggle_comments(cx),
             (false, "v" | "h") => self.choose_pointer(k == "h", cx),
-            (false, "m") => self.minimap = !self.minimap,
+            (false, "m") if self.size.0 >= 768. => self.toggle_map(cx),
             (false, "f") if mods.shift => self.frame(cx),
             (false, "space") => self.space = true,
             (false, "?") | (false, "/") if k == "?" || mods.shift => self.open_panel(Panel::Help, window, cx),

@@ -9,6 +9,8 @@ const GAP: f32 = 8.;
 const CROSS: f32 = 44.;
 
 pub(super) struct Toolbar {
+    pub(super) minimap: bool,
+    pub(super) map_drag: Option<minimap::Projection>,
     dock: &'static str,
     at: Option<XY>,
     drag: Option<(XY, XY)>,
@@ -29,7 +31,7 @@ impl Toolbar {
             .into_iter()
             .map(|p| (p, BoundsCell::default()))
             .collect();
-        Self { dock, at, anchors, drag: None, bounds: BoundsCell::default() }
+        Self { dock, at, anchors, drag: None, bounds: BoundsCell::default(), minimap: state["minimap"] != false, map_drag: None }
     }
 
     fn save(&self) {
@@ -37,7 +39,7 @@ impl Toolbar {
         if let Some(parent) = file.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let _ = std::fs::write(file, json!({"dock":self.dock,"at":self.at}).to_string());
+        let _ = std::fs::write(file, json!({"dock":self.dock,"at":self.at,"minimap":self.minimap}).to_string());
     }
 
     fn vertical(&self) -> bool {
@@ -58,6 +60,21 @@ fn between(n: f32, min: f32, max: f32) -> f32 {
 }
 
 impl Canvas {
+    pub(super) fn hud_right(&self) -> f32 {
+        if self.tools.pinned("right") { 68. } else { EDGE }
+    }
+
+    pub(super) fn hud_bottom(&self) -> f32 {
+        if self.tools.pinned("bottom") { 68. } else { EDGE }
+    }
+
+    pub(super) fn toggle_map(&mut self, cx: &mut Context<Self>) {
+        self.tools.map_drag = None;
+        self.tools.minimap = !self.tools.minimap;
+        self.tools.save();
+        cx.notify();
+    }
+
     fn toolbar_area(&self) -> XY {
         ((self.size.0 - self.inspector_width()).max(120.), self.size.1.max(120.))
     }
@@ -124,6 +141,10 @@ impl Canvas {
     }
 
     pub(super) fn move_tools(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if self.tools.map_drag.is_some() {
+            self.navigate_map(event.position, cx);
+            return;
+        }
         let Some((start, origin)) = self.tools.drag else { return };
         let (x, y) = self.local(event.position);
         if self.tools.at.is_none() && (x - start.0).hypot(y - start.1) < 3. {
@@ -136,6 +157,9 @@ impl Canvas {
     }
 
     pub(super) fn release_tools(&mut self, cx: &mut Context<Self>) {
+        if self.tools.map_drag.take().is_some() {
+            cx.notify();
+        }
         if self.tools.drag.take().is_some() {
             self.tools.save();
             cx.notify();

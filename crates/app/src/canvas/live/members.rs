@@ -1,7 +1,9 @@
 //! 在线成员按账号合并，跟随时使用对方当前窗口的画布范围
 
 use super::*;
+use crate::canvas::minimap;
 use crate::i18n::t_with;
+use crate::ui;
 use crate::ui::popup::{self, Align, BoundsCell, Place, Side};
 
 pub(super) struct Participant {
@@ -162,6 +164,47 @@ impl Canvas {
         }
         self.focus.focus(window, cx);
         cx.notify();
+    }
+
+    pub(in crate::canvas) fn map_peers(&self, projection: minimap::Projection, p: Palette, cx: &Context<Self>) -> Vec<AnyElement> {
+        let now = Instant::now();
+        self.other_members()
+            .filter_map(|(client, member)| {
+                let point = member.point(now).or_else(|| {
+                    let r = member.peer.nodes.iter().find_map(|id| self.boxes.get(id))?;
+                    Some((r.x + r.w * 0.5, r.y + r.h * 0.5))
+                })?;
+                let (x, y) = projection.point(point)?;
+                let id = client.to_owned();
+                let user = member.peer.user.clone();
+                Some(
+                    div()
+                        .id(SharedString::from(format!("map-member-{id}")))
+                        .absolute()
+                        .left(px(x - 5.))
+                        .top(px(y - 5.))
+                        .size(px(10.))
+                        .rounded_full()
+                        .bg(member.color(p))
+                        .border_1()
+                        .border_color(p.surface)
+                        .cursor_pointer()
+                        .tooltip(ui::tooltip::text(member.label().to_owned()))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            let Some(member) = this.room.peers.get(&id).filter(|m| m.peer.user == user) else { return };
+                            if member.peer.nodes.iter().any(|k| this.boxes.contains_key(k)) {
+                                this.jump_to_presence(&id, &user, window, cx);
+                            } else if let Some(point) = member.point(Instant::now()) {
+                                this.focus.focus(window, cx);
+                                this.center_map(point, cx);
+                            }
+                            cx.stop_propagation();
+                        }))
+                        .into_any_element(),
+                )
+            })
+            .collect()
     }
 
     /// 镜头按缩放倍数插值，指针和选区变化不会重新开始过渡
