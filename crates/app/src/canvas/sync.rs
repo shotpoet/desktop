@@ -214,6 +214,7 @@ impl Canvas {
         self.director = None;
         self.director_job = None;
         self.director_thumbs.borrow_mut().clear();
+        self.active_write = None;
         self.writes.clear();
         self.undo.clear();
         self.redo.clear();
@@ -747,25 +748,52 @@ impl Canvas {
         self.run_next(cx);
     }
 
+    /// 连续添加时，排队中和等待回执的节点也占据画布位置
+    pub(super) fn pending_nodes(&self) -> impl Iterator<Item = &Value> {
+        self.active_write.as_deref().into_iter().chain(self.writes.iter().map(|(command, _)| command)).flat_map(|command| {
+            if command.method == Method::POST && command.path.ends_with("/nodes/batch") {
+                array(&command.body["nodes"])
+            } else if command.method == Method::POST && command.path.ends_with("/nodes") {
+                std::slice::from_ref(&command.body)
+            } else {
+                &[]
+            }
+        })
+    }
+
+    pub(super) fn send_pieces(&mut self, nodes: Vec<Value>, frames: Vec<Value>, cx: &mut Context<Self>) {
+        self.enqueue_import(nodes, frames, None, None, cx);
+    }
+
     pub(super) fn send_import(&mut self, nodes: Vec<Value>, attachment: Option<imports::Attachment>, cx: &mut Context<Self>) {
-        self.enqueue_import(nodes, attachment.map(Completion::Attach), None, cx);
+        self.enqueue_import(nodes, vec![], attachment.map(Completion::Attach), None, cx);
     }
 
     pub(super) fn send_derived(&mut self, nodes: Vec<Value>, source: media::Derivative, marked: bool, cx: &mut Context<Self>) {
-        self.enqueue_import(nodes, marked.then_some(Completion::MarkedStill), Some(Guard::Derive(source)), cx);
+        self.enqueue_import(nodes, vec![], marked.then_some(Completion::MarkedStill), Some(Guard::Derive(source)), cx);
     }
 
     pub(super) fn send_director_outputs(&mut self, nodes: Vec<Value>, source: director::output::Source, cx: &mut Context<Self>) {
-        self.enqueue_import(nodes, None, Some(Guard::Director(source)), cx);
+        self.enqueue_import(nodes, vec![], None, Some(Guard::Director(source)), cx);
     }
 
-    fn enqueue_import(&mut self, nodes: Vec<Value>, completion: Option<Completion>, source: Option<Guard>, cx: &mut Context<Self>) {
-        let ids: HashSet<_> = nodes.iter().filter_map(|n| n["frame"].as_str().filter(|id| !id.is_empty())).collect();
-        let body = json!({"nodes":nodes,"frames":[],"layoutVersion":LAYOUT_VERSION});
+    fn enqueue_import(
+        &mut self,
+        nodes: Vec<Value>,
+        frames: Vec<Value>,
+        completion: Option<Completion>,
+        source: Option<Guard>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut ids: HashSet<_> = nodes.iter().filter_map(|n| n["frame"].as_str().filter(|id| !id.is_empty())).collect();
+        for frame in &frames {
+            ids.remove(key(frame));
+        }
+        let body = json!({"nodes":nodes,"frames":frames,"layoutVersion":LAYOUT_VERSION});
         let mut command = Command::new(Method::POST, self.endpoint("nodes/batch"), body);
         if let Some(source) = source {
             command = command.guarded(source);
-        } else if !ids.is_empty() {
+        } else if !ids.is_empty() && self.realtime() {
             let frames: Vec<_> = self.frames.iter().filter(|f| ids.contains(key(f))).cloned().collect();
             if frames.len() != ids.len() {
                 if matches!(completion, Some(Completion::MarkedStill)) {
@@ -839,8 +867,9 @@ impl Canvas {
         let slug = self.slug.clone();
         let board = self.board.clone();
         let team = self.store.read(cx).account.workspace.as_ref().map(|team| team.key.clone());
+        let command = std::sync::Arc::new(command);
+        self.active_write = Some(command.clone());
         cx.spawn(async move |this, cx| {
-            let command = std::sync::Arc::new(command);
             let request = command.clone();
             let result = shotpoet_core::spawn(async move {
                 if manage::templates::is_template(&request.path) {
@@ -900,6 +929,7 @@ impl Canvas {
                     return;
                 }
                 this.busy = false;
+                this.active_write = None;
                 match result {
                     Ok((code, reply)) => {
                         if let Direction::Inspector(id) = direction {

@@ -2,6 +2,69 @@
 
 use super::*;
 
+enum Placement {
+    Center,
+    Below,
+    Drag(XY),
+    Fork(EntityId),
+}
+
+fn valid_pieces(clip: &Value) -> bool {
+    let clipboard = clip["type"] == "shotpoet-canvas";
+    let mut ids = HashSet::new();
+    let valid_id = |v: &Value| v.as_str().is_some_and(|id| !id.is_empty());
+    let point = |v: &Value| layout::positioned(v) && num(&v["x"]).is_finite() && num(&v["y"]).is_finite();
+    let size = |v: &Value| ["w", "h"].iter().all(|&k| num(&v[k]) > 0. && num(&v[k]).is_finite());
+    if array(&clip["nodes"]).is_empty() || !(clip["frames"].is_array() || !clipboard && clip["frames"].is_null()) {
+        return false;
+    }
+    for n in array(&clip["nodes"]) {
+        if !valid_id(&n["id"])
+            || !ids.insert(&n["id"])
+            || !point(n)
+            || ((clipboard || n.get("w").is_some() || n.get("h").is_some()) && !size(n))
+        {
+            return false;
+        }
+        if !(n["inputs"].is_array() || !clipboard && n["inputs"].is_null())
+            || array(&n["inputs"]).iter().any(|input| !valid_id(&input["node"]))
+        {
+            return false;
+        }
+        let draft = n["draft"]["prompt"].is_array() && matches!(n["draft"]["kind"].as_str(), Some("image" | "video" | "audio"));
+        let valid = match n["kind"].as_str() {
+            Some("asset") if clipboard => valid_id(&n["asset"]),
+            Some("tool") if clipboard => n["scene"]["items"].is_array() && n["scene"]["cameras"].is_array(),
+            Some("text" | "script") => n["text"].is_string(),
+            Some("draft") => draft,
+            None if !clipboard => n["text"].is_string() != draft,
+            _ => false,
+        };
+        if !valid {
+            return false;
+        }
+    }
+    ids.clear();
+    array(&clip["frames"]).iter().all(|f| valid_id(&f["id"]) && ids.insert(&f["id"]) && point(f) && size(f))
+}
+
+// 同一位置连续粘贴时错开整组，直接复制则在原组下方逐组排放。用首个新节点检查占位，画框左上角可能没有节点
+fn stagger(first: Rect, (dx, dy): XY, step: XY, occupied: &[Rect]) -> XY {
+    let x = snap(first.x + dx);
+    let y = snap(first.y + dy);
+    let mut blocked = HashSet::new();
+    for r in occupied {
+        let start = ((r.y - y) / step.1).floor() as usize;
+        for i in [start, start.saturating_add(1)] {
+            if (x + step.0 * i as f32 - r.x).abs() < 40. && (y + step.1 * i as f32 - r.y).abs() < 40. {
+                blocked.insert(i);
+            }
+        }
+    }
+    let i = (0..=blocked.len()).find(|i| !blocked.contains(i)).unwrap_or_default() as f32;
+    (dx + step.0 * i, dy + step.1 * i)
+}
+
 fn remap(piece: &mut Value, targets: &HashMap<String, String>, external: &HashSet<&str>) {
     let previous = array(&piece["inputs"]);
     let mut kept: Vec<_> = previous
@@ -16,8 +79,10 @@ fn remap(piece: &mut Value, targets: &HashMap<String, String>, external: &HashSe
     }
     for item in &mut kept {
         if let Some(id) = item["node"].as_str().and_then(|k| targets.get(k)) {
+            if item["node"] != *id || !external.contains(id.as_str()) {
+                item["index"] = json!(0);
+            }
             item["node"] = json!(id);
-            item["index"] = json!(0);
         }
     }
     if kept.is_empty()
@@ -152,9 +217,11 @@ impl Canvas {
         let Some(item) = cx.read_from_clipboard() else { return };
         if let Some(clip) = item.metadata().and_then(|s| serde_json::from_str::<Value>(s).ok())
             && clip["type"] == "shotpoet-canvas"
-            && clip["version"] == 1
         {
-            self.insert_pieces(&clip, None, cx);
+            if clip["version"] != 1 {
+                return toast::error(cx, t("canvas.batch.failed"));
+            }
+            self.insert_pieces(&clip, cx);
             return;
         }
         if let Some(files) = self.pasted_files(&item, cx) {
@@ -166,23 +233,27 @@ impl Canvas {
 
     pub(super) fn duplicate(&mut self, offset: Option<XY>, cx: &mut Context<Self>) {
         let clip = self.pieces(false, None);
-        let shift = offset.unwrap_or_else(|| (0., self.extent(true).unwrap_or_default().h + HEAD + 96. + 32. / self.scale));
-        self.insert_pieces(&clip, Some(shift), cx);
+        if !array(&clip["nodes"]).is_empty() {
+            self.insert_as(&clip, offset.map_or(Placement::Below, Placement::Drag), cx);
+        }
     }
 
-    pub(super) fn insert_pieces(&mut self, clip: &Value, offset: Option<XY>, cx: &mut Context<Self>) {
-        self.insert_as(clip, offset, None, cx);
+    pub(super) fn insert_pieces(&mut self, clip: &Value, cx: &mut Context<Self>) {
+        self.insert_as(clip, Placement::Center, cx);
     }
 
-    pub(super) fn insert_as(&mut self, clip: &Value, offset: Option<XY>, fork: Option<EntityId>, cx: &mut Context<Self>) {
+    pub(super) fn insert_fork(&mut self, clip: &Value, id: EntityId, cx: &mut Context<Self>) {
+        self.insert_as(clip, Placement::Fork(id), cx);
+    }
+
+    fn insert_as(&mut self, clip: &Value, placement: Placement, cx: &mut Context<Self>) {
         let pieces = array(&clip["nodes"]);
         let frames = array(&clip["frames"]);
-        if self.read_only || pieces.is_empty() {
+        if self.read_only || self.denied || self.board.is_empty() || self.client(cx).workspace_gone() {
             return;
         }
-        if pieces.len() > 100 || frames.len() > 100 {
-            toast::error(cx, t_with("canvas.batch.limit", &[("count", "100".into())]));
-            return;
+        if !valid_pieces(clip) {
+            return toast::error(cx, t("canvas.batch.failed"));
         }
         let same = clip["board"] == self.board;
         let external: HashSet<_> = self.nodes.iter().filter(|_| same).map(key).collect();
@@ -191,8 +262,14 @@ impl Canvas {
         let mut boxes = vec![];
         for item in pieces {
             let Some(id) = item["id"].as_str() else { return };
-            let mut node = if let Some(asset) = item["asset"].as_str() {
-                if let Some(found) = self.nodes.iter().find(|n| n["kind"] == "asset" && output(n)["id"] == asset) {
+            let mut node = if item["kind"] == "asset" {
+                let asset = item["asset"].as_str().unwrap_or_default();
+                let existing = self
+                    .nodes
+                    .iter()
+                    .find(|n| n["kind"] == "asset" && output(n)["id"] == asset)
+                    .or_else(|| self.pending_nodes().find(|n| n["asset"] == asset && !key(n).is_empty()));
+                if let Some(found) = existing {
                     targets.insert(id.to_owned(), key(found).to_owned());
                     continue;
                 }
@@ -200,22 +277,20 @@ impl Canvas {
                     continue;
                 }
                 json!({"kind":"asset","asset":asset})
-            } else if self.owner() && item["kind"] == "tool" && item["scene"]["items"].is_array() && item["scene"]["cameras"].is_array() {
+            } else if item["kind"] == "tool" {
                 json!({"kind":"tool","scene":item["scene"]})
-            } else if let Some(text) = item["text"].as_str() {
+            } else if let Some(text) = item["text"].as_str().filter(|_| item["kind"] != "draft") {
                 let mut n = json!({"kind":if item["kind"]=="script"{"script"}else{"text"},"text":text});
                 if n["kind"] == "script" && item["script"].is_object() {
                     n["script"] = item["script"].clone()
                 }
                 n
-            } else if item["draft"]["prompt"].is_array() && matches!(item["draft"]["kind"].as_str(), Some("image" | "video" | "audio")) {
+            } else {
                 let mut n = json!({"kind":"draft","draft":item["draft"]});
                 if item["bypass"] == true {
                     n["bypass"] = json!(true);
                 }
                 n
-            } else {
-                return;
             };
             let target = new_key();
             targets.insert(id.to_owned(), target.clone());
@@ -223,31 +298,51 @@ impl Canvas {
             node["inputs"] = json!(array(&item["inputs"]));
             node["x"] = item["x"].clone();
             node["y"] = item["y"].clone();
-            boxes.push(Rect::from_node(&node));
+            boxes.push(if item["w"].is_number() && item["h"].is_number() {
+                Rect { x: num(&item["x"]), y: num(&item["y"]), w: num(&item["w"]), h: num(&item["h"]) }
+            } else {
+                Rect::from_node(&node)
+            });
             nodes.push((node, &item["frame"]));
         }
         if nodes.is_empty() {
+            if targets.is_empty() {
+                return toast::error(cx, t("canvas.share.ownerOnly"));
+            }
             self.select(targets.values().cloned().collect(), cx);
             toast::error(cx, t("canvas.alreadyHere"));
             return;
         }
+        if nodes.len() > 100 || frames.len() > 100 {
+            return toast::error(cx, t_with("canvas.batch.limit", &[("count", "100".into())]));
+        }
         let extents =
             frames.iter().map(|frame| Rect { x: num(&frame["x"]), y: num(&frame["y"]), w: num(&frame["w"]), h: num(&frame["h"]) });
         let bounds = boxes.iter().copied().chain(extents).reduce(Rect::union).unwrap_or_default();
-        let (dx, dy) = offset.unwrap_or_else(|| {
-            let (x, y) = self.anchor.unwrap_or_else(|| self.center());
-            let (x, y) = self.world(x, y);
-            let mut pos = Rect { x: x - bounds.w / 2., y: y - bounds.h / 2., ..bounds };
-            if fork.is_some() && !self.auto {
-                pos = layout::free_spot(pos, self.boxes.values().copied());
-            } else {
-                while self.boxes.values().any(|r| (r.x - pos.x).abs() < 40. && (r.y - pos.y).abs() < 40.) {
-                    pos.x += 40.;
-                    pos.y += 40.;
+        let (dx, dy) = match placement {
+            Placement::Drag(shift) => shift,
+            Placement::Below => {
+                let step = (0., snap(bounds.h + HEAD + 72.));
+                if self.auto { step } else { stagger(boxes[0], step, step, &self.occupied_nodes()) }
+            }
+            Placement::Center | Placement::Fork(_) => {
+                let (x, y) = self.anchor.unwrap_or_else(|| self.center());
+                let (x, y) = self.world(x, y);
+                let pos = Rect { x: x - bounds.w / 2., y: y - bounds.h / 2., ..bounds };
+                let offset = (pos.x - bounds.x, pos.y - bounds.y);
+                if self.auto {
+                    offset
+                } else if matches!(placement, Placement::Fork(_)) {
+                    let pos = layout::free_spot(pos, self.occupied_nodes().into_iter());
+                    (pos.x - bounds.x, pos.y - bounds.y)
+                } else {
+                    stagger(boxes[0], offset, (40., 40.), &self.occupied_nodes())
                 }
             }
-            (pos.x - bounds.x, pos.y - bounds.y)
-        });
+        };
+        if ![dx, dy, bounds.w, bounds.h, bounds.x + dx + bounds.w, bounds.y + dy + bounds.h].iter().all(|n| n.is_finite()) {
+            return toast::error(cx, t("canvas.batch.failed"));
+        }
         let mut homes = HashMap::new();
         let mut inserts = vec![];
         for frame in frames {
@@ -259,11 +354,17 @@ impl Canvas {
         }
         let mut batch = vec![];
         let mut replaced = false;
-        let order = self.nodes.iter().filter_map(|n| n["order"].as_i64()).max().unwrap_or_default();
+        let order = self.nodes.iter().chain(self.pending_nodes()).filter_map(|n| n["order"].as_i64()).max().unwrap_or_default();
         for ((mut node, frame), r) in nodes.into_iter().zip(boxes) {
             let pos = Rect { x: snap(r.x + dx), y: snap(r.y + dy), ..r };
             let home = frame.as_str().and_then(|id| homes.get(id)).map(String::as_str).or_else(|| {
-                if self.auto { frame.as_str().filter(|id| same && self.frame_boxes.contains_key(*id)) } else { self.frame_at(pos) }
+                if self.auto {
+                    frame
+                        .as_str()
+                        .filter(|id| same && self.frames.iter().any(|f| key(f) == *id && f["locked"] != true && f["collapsed"] != true))
+                } else {
+                    self.frame_at(pos)
+                }
             });
             if let Some(target) = home {
                 node["frame"] = json!(target);
@@ -288,10 +389,10 @@ impl Canvas {
         if replaced {
             toast::show(cx, t("canvas.batch.modelReplaced"), false);
         }
-        if let Some(id) = fork {
+        if let Placement::Fork(id) = placement {
             self.inspector.fork = Some((id, key(&batch[0]).to_owned()));
         }
-        self.send(Method::POST, self.endpoint("nodes/batch"), json!({"nodes":batch,"frames":inserts,"layoutVersion":LAYOUT_VERSION}), cx);
+        self.send_pieces(batch, inserts, cx);
     }
 }
 
@@ -300,6 +401,8 @@ impl Canvas {
         if !self.owner() {
             return;
         }
+        let epoch = self.access_epoch;
+        let client = self.client(cx);
         let request = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -317,7 +420,11 @@ impl Canvas {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if !this.owner() {
+                if !this.owner()
+                    || this.access_epoch != epoch
+                    || client.workspace_gone()
+                    || !std::sync::Arc::ptr_eq(&client, &this.client(cx))
+                {
                     return;
                 }
                 let Some(data) = data.filter(|v| v["type"] == "shotpoet-canvas-template" && v["nodes"].is_array()) else {
@@ -327,6 +434,9 @@ impl Canvas {
                 if data["version"] != 1 {
                     toast::error(cx, t("canvas.templates.unsupportedVersion"));
                     return;
+                }
+                if !valid_pieces(&data) {
+                    return toast::error(cx, t("canvas.templates.invalidFile"));
                 }
                 let name = data["name"].as_str().unwrap_or_default().to_owned();
                 this.create_template(name, json!({"nodes":data["nodes"],"frames":array(&data["frames"])}), cx);

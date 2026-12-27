@@ -180,7 +180,7 @@ impl Canvas {
                                     .text_color(p.tertiary)
                                     .child(t_with("canvas.templates.nodes", &[("count", array(&content["nodes"]).len().to_string())])),
                             )
-                            .on_click(cx.listener(move |this, _, _, cx| this.insert_pieces(&content, None, cx))),
+                            .on_click(cx.listener(move |this, _, _, cx| this.insert_pieces(&content, cx))),
                     )
                     .child(
                         tool(("export-template", i), "download", "canvas.templates.export", false, p)

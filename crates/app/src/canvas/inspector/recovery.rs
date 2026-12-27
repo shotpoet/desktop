@@ -73,7 +73,7 @@ impl Canvas {
         let clip = json!({"nodes":[node],"board":self.board});
         self.focus.focus(window, cx);
         self.anchor = None;
-        self.insert_as(&clip, None, Some(id), cx);
+        self.insert_fork(&clip, id, cx);
     }
 
     pub(in crate::canvas) fn recovery_notice(&self, cx: &Context<Self>) -> Option<AnyElement> {

@@ -28,7 +28,11 @@ impl Canvas {
 
     pub(in crate::canvas) fn occupied_nodes(&self) -> Vec<Rect> {
         let mut sizes = layout::NodeSizes::new(&self.nodes);
-        self.nodes.iter().filter_map(|n| self.boxes.get(key(n)).copied().or_else(|| layout::positioned(n).then(|| sizes.rect(n)))).collect()
+        self.nodes
+            .iter()
+            .chain(self.pending_nodes())
+            .filter_map(|n| self.boxes.get(key(n)).copied().or_else(|| layout::positioned(n).then(|| sizes.rect(n))))
+            .collect()
     }
 
     pub(in crate::canvas) fn place(&mut self, body: Value, cx: &mut Context<Self>) {
