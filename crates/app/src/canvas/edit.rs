@@ -323,21 +323,24 @@ impl Canvas {
     }
 
     pub(super) fn bypass(&mut self, cx: &mut Context<Self>) {
-        if !self.realtime() {
+        if self.read_only || !self.realtime() || self.board.is_empty() {
             return;
         }
         let drafts = self.selected.iter().filter_map(|id| self.node(id)).filter(|n| n["kind"] == "draft");
         let skip = drafts.clone().any(|n| n["bypass"] != true);
         let changes: Vec<_> = drafts
             .filter(|n| !self.in_run(key(n)) && (n["bypass"] == true) != skip && (!skip || self.can_bypass(n)))
-            .map(|n| json!({"key":key(n),"bypass":skip}))
+            .map(|n| {
+                let edit = self.copy_fields(n);
+                json!({"key":key(n),"bypass":skip,"expect":{"draft":edit["draft"],"inputs":edit["inputs"]}})
+            })
             .collect();
         if changes.is_empty() {
             toast::error(cx, t("canvas.bypass.unavailable"));
             return;
         }
         self.flush_inspector(cx);
-        self.change(json!({"nodes":changes}), cx);
+        self.send_bypass(changes, cx);
     }
 
     pub(super) fn mode_request(&self) -> Value {

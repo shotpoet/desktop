@@ -42,7 +42,7 @@ pub(super) mod script;
 pub(super) mod sources;
 mod stale;
 pub(super) mod wiring;
-pub(super) use launch::Launch;
+pub(super) use launch::{Bypass, Launch};
 
 fn string(value: &Value) -> &str {
     value.as_str().unwrap_or_default()

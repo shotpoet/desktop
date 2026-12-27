@@ -6,6 +6,53 @@ use super::*;
 #[derive(Clone, PartialEq)]
 pub(in crate::canvas) struct Launch(HashMap<String, Value>);
 
+/// 跳过草稿会改变下游实际取得的素材，撤销与重做也核对两端的连接
+#[derive(Clone)]
+pub(in crate::canvas) struct Bypass {
+    roots: HashSet<String>,
+    sources: Launch,
+    downstream: HashMap<String, Vec<Value>>,
+}
+
+impl Bypass {
+    pub(in crate::canvas) fn capture(canvas: &Canvas, changes: &[Value]) -> Self {
+        let roots = changes.iter().map(|n| key(n).to_owned()).collect();
+        let sources = Launch::capture(canvas, changes.iter().map(key));
+        let downstream = Self::links(&canvas.nodes, &roots);
+        Self { roots, sources, downstream }
+    }
+
+    fn links(nodes: &[Value], roots: &HashSet<String>) -> HashMap<String, Vec<Value>> {
+        let mut links = HashMap::new();
+        for node in nodes {
+            for input in array(&node["inputs"]) {
+                if roots.contains(string(&input["node"])) {
+                    links.entry(key(node).to_owned()).or_insert_with(Vec::new).push(input.clone());
+                }
+            }
+        }
+        links
+    }
+
+    pub(in crate::canvas) fn queued(&self, canvas: &Canvas) -> bool {
+        self.roots.iter().any(|id| canvas.in_run(id))
+    }
+
+    pub(in crate::canvas) fn matches(&self, nodes: &[Value]) -> bool {
+        self.sources.matches(nodes) && self.downstream == Self::links(nodes, &self.roots)
+    }
+
+    pub(in crate::canvas) fn reversed(&self) -> Self {
+        let mut next = self.clone();
+        for id in &self.roots {
+            if let Some(node) = next.sources.0.get_mut(id) {
+                node["bypass"] = json!(node["bypass"] != true);
+            }
+        }
+        next
+    }
+}
+
 impl Launch {
     pub(in crate::canvas) fn capture<'a>(canvas: &'a Canvas, ids: impl IntoIterator<Item = &'a str>) -> Self {
         Self::collect(canvas, ids.into_iter().filter_map(|id| canvas.node(id)))
@@ -136,5 +183,5 @@ fn state(node: &Value, edit: &Value) -> Value {
         "asset" => json!([media(node), result(output(node))]),
         _ => json!([string(&edit["text"]), edit["script"]]),
     };
-    json!([kind, node["bypass"] == true, inputs, value])
+    json!({"kind":kind, "bypass":node["bypass"] == true, "inputs":inputs, "value":value})
 }

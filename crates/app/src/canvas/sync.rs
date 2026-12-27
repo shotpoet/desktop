@@ -42,6 +42,7 @@ enum Guard {
     Derive(media::Derivative),
     Director(director::output::Source),
     Choice(results::Choice),
+    Bypass(inspector::Bypass),
     Launch(inspector::Launch),
     Expansion(expansion::History),
 }
@@ -69,6 +70,7 @@ impl Guard {
             Self::Derive(source) => source.matches(snapshot),
             Self::Director(source) => source.matches(snapshot),
             Self::Choice(choice) => choice.matches(content),
+            Self::Bypass(guard) => guard.matches(&content.nodes),
             Self::Launch(review) => review.matches(&content.nodes),
             Self::Expansion(expansion) => expansion.matches(content),
             Self::Group(group) => content.groups.iter().any(|g| manage::groups::same_group(group, g)),
@@ -660,6 +662,14 @@ impl Canvas {
         self.run_next(cx);
     }
 
+    pub(super) fn send_bypass(&mut self, changes: Vec<Value>, cx: &mut Context<Self>) {
+        let guard = inspector::Bypass::capture(self, &changes);
+        let body = json!({"nodes":changes,"layoutVersion":LAYOUT_VERSION});
+        let command = Command::new(Method::PATCH, self.endpoint("nodes"), body).guarded(Guard::Bypass(guard));
+        self.writes.push_back((command, Direction::Normal));
+        self.run_next(cx);
+    }
+
     pub(super) fn send_tidy(&mut self, body: Value, guard: edit::Tidy, cx: &mut Context<Self>) {
         if self.read_only || self.board.is_empty() {
             return;
@@ -771,9 +781,12 @@ impl Canvas {
             toast::error(cx, t(if undo { "canvas.history.noUndo" } else { "canvas.history.noRedo" }));
             return;
         };
-        if let Some(Guard::Choice(choice)) = command.guard.as_deref()
-            && choice.queued(self)
-        {
+        let queued = match command.guard.as_deref() {
+            Some(Guard::Choice(choice)) => choice.queued(self),
+            Some(Guard::Bypass(guard)) => guard.queued(self),
+            _ => false,
+        };
+        if queued {
             (if undo { &mut self.undo } else { &mut self.redo }).push(command);
             return toast::error(cx, t("canvas.run.locked"));
         }
@@ -818,11 +831,11 @@ impl Canvas {
                 }
                 if let Some(guard) = request.guard.as_deref() {
                     let snapshot = client.canvas_snapshot(&id, &slug, team.as_deref()).await?;
-                    let frame = matches!(guard, Guard::Frame(_) | Guard::Placement { .. } | Guard::Expansion(_));
+                    let live = matches!(guard, Guard::Frame(_) | Guard::Placement { .. } | Guard::Expansion(_) | Guard::Bypass(_));
                     let owner = matches!(guard, Guard::Launch(_) | Guard::Derive(_) | Guard::Director(_) | Guard::Expansion(_));
                     if (owner && client.is_canvas_guest())
-                        || (frame || owner || matches!(guard, Guard::Choice(_) | Guard::Tidy(_) | Guard::Group(_) | Guard::Members(_)))
-                            && (!editable(&client, &snapshot.content) || (frame && snapshot.content.at == 0))
+                        || (live || owner || matches!(guard, Guard::Choice(_) | Guard::Tidy(_) | Guard::Group(_) | Guard::Members(_)))
+                            && (!editable(&client, &snapshot.content) || (live && snapshot.content.at == 0))
                     {
                         return Err(Error::Status { status: 403, message: String::new() });
                     }
@@ -1323,6 +1336,9 @@ impl Canvas {
                     return None;
                 }
             }
+            if change["bypass"].is_boolean() && change["expect"].is_object() {
+                patch["expect"] = change["expect"].clone();
+            }
             if change.get("draft").is_some() || change.get("inputs").is_some() {
                 let mut expect = json!({"inputs":change.get("inputs").unwrap_or(&node["inputs"])});
                 if node["draft"].is_object() {
@@ -1354,6 +1370,8 @@ impl Canvas {
         let mut inverse = Command::new(Method::PATCH, self.endpoint("nodes"), back);
         if let Some(Guard::Tidy(guard)) = cmd.guard.as_deref() {
             inverse = inverse.guarded(Guard::Tidy(guard.clone()));
+        } else if let Some(Guard::Bypass(guard)) = cmd.guard.as_deref() {
+            inverse = inverse.guarded(Guard::Bypass(guard.reversed()));
         }
         Some(inverse)
     }

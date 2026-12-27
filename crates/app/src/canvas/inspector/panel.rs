@@ -161,7 +161,20 @@ impl Canvas {
             return self.generation_progress(footer, node, p, cx);
         }
         if node["bypass"] == true {
-            return footer.child(label(t("canvas.node.bypassed"), p));
+            let id = edit.key.clone();
+            return footer.child(label(t("canvas.bypass.notice"), p)).child(
+                button::outline("resume-draft", t("canvas.menu.unbypass"))
+                    .small()
+                    .disabled(self.busy || edit.save_error.is_some() || !self.realtime())
+                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                        if event.click_count() <= 1
+                            && this.selected.as_slice() == [id.as_str()]
+                            && this.node(&id).is_some_and(|n| n["kind"] == "draft" && n["bypass"] == true)
+                        {
+                            this.bypass(cx);
+                        }
+                    })),
+            );
         }
         let value = self.launch_fields(edit);
         let problem = self.blocked(&value, cx);
@@ -487,7 +500,9 @@ impl Canvas {
             .children(self.photo_tools(&node, p, cx))
             .children(self.media_tools(&node, p, cx))
             .child(body)
-            .when(generation && self.owner() && !locked, |b| b.child(self.generation_footer(&node, edit, cx)))
+            .when(generation && !locked && (self.owner() || !self.read_only && node["bypass"] == true), |b| {
+                b.child(self.generation_footer(&node, edit, cx))
+            })
             .children(popup)
             .into_any_element()
     }
