@@ -262,10 +262,10 @@ impl Canvas {
         }
     }
 
-    fn apply_delta(&mut self, mut delta: Delta, cx: &mut Context<Self>) {
+    pub(super) fn apply_delta(&mut self, mut delta: Delta, cx: &mut Context<Self>) -> bool {
         if delta.content.at < self.at {
             self.load(true, cx);
-            return;
+            return false;
         }
         let removed: HashSet<_> = delta.removed.iter().map(String::as_str).collect();
         let mut keys = HashSet::with_capacity(delta.content.nodes.len());
@@ -273,7 +273,7 @@ impl Canvas {
             || self.nodes.iter().filter(|n| !removed.contains(key(n)) && !keys.contains(key(n))).count() + keys.len() != delta.total
         {
             self.load(true, cx);
-            return;
+            return false;
         }
         self.name = delta.name;
         self.auto = delta.mode == "auto";
@@ -286,6 +286,7 @@ impl Canvas {
             }
         }
         self.finish_read(delta.content, cx);
+        true
     }
 
     fn finish_read(&mut self, content: Content, cx: &mut Context<Self>) {
@@ -635,6 +636,9 @@ impl Canvas {
             }
         }
         let path = &command.path;
+        if path.ends_with("/motion") {
+            self.motion_written(path, &command.body, cx);
+        }
         if path.ends_with("/breakdown") && command.body["dialogue"] == true {
             self.store.update(cx, |s, cx| s.load_profile(cx));
         }

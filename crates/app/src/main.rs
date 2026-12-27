@@ -55,6 +55,11 @@ fn single_instance_enabled() -> bool {
 fn main() {
     let arguments: Vec<String> = std::env::args().collect();
 
+    if arguments.len() == 2 && arguments[1] == shotpoet_motion::WORKER {
+        shotpoet_motion::run_worker();
+        return;
+    }
+
     if arguments.iter().skip(1).any(|argument| matches!(argument.as_str(), "--version" | "-v" | "-V")) {
         print_version();
         return;

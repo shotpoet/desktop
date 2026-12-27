@@ -109,6 +109,10 @@ impl Canvas {
                     let category = media(main);
                     let still = inspector::sources::matches_role(main, "ref", output(main));
                     let audio = self.sources.iter().any(|id| self.node(id).is_some_and(|n| media(n) == "audio"));
+                    if self.realtime() && still && category == "image" && output(main)["image"].is_string() {
+                        body =
+                            body.child(item("type-video", "canvasMotion.new").on_click(cx.listener(|this, _, _, cx| this.new_motion(cx))));
+                    }
                     let mut actions = Vec::new();
                     if matches!(category, "text" | "script") {
                         actions.extend([("image", "prompt", "image"), ("video", "prompt", "prompt")]);
@@ -190,7 +194,8 @@ impl Canvas {
                     }
                     body = body
                         .when(self.realtime(), |b| {
-                            b.child(item("cube", "canvas.director.new").on_click(cx.listener(|this, _, _, cx| this.new_director(cx))))
+                            b.child(item("type-video", "canvasMotion.new").on_click(cx.listener(|this, _, _, cx| this.new_motion(cx))))
+                                .child(item("cube", "canvas.director.new").on_click(cx.listener(|this, _, _, cx| this.new_director(cx))))
                                 .child(item("group", "canvas.menu.newFrame").on_click(cx.listener(|this, _, _, cx| {
                                     this.panel = None;
                                     this.frame(cx);
@@ -226,6 +231,11 @@ impl Canvas {
                             this.focus_inspector(window, cx);
                             cx.notify();
                         })));
+                        if !script && self.realtime() {
+                            body = body.child(item("type-video", "canvasMotion.title").on_click(cx.listener(|this, _, window, cx| {
+                                this.open_motion(window, cx);
+                            })));
+                        }
                         if script && value["script"].is_object() {
                             body = body.child(
                                 item("agent-storyboard", "composer.script.editShots")

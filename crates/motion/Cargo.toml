@@ -1,0 +1,18 @@
+[package]
+name = 'shotpoet-motion'
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow = '1'
+fontdb = '0.24'
+rquickjs = '0.15'
+regex = '1'
+serde = { version = '1', features = ['derive'] }
+serde_json = '1'
+svgtypes = '0.16'
+tiny-skia = '0.12'
+tokio = { version = '1', features = ['process', 'io-util', 'time'] }
+ttf-parser = '0.25'

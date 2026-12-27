@@ -475,6 +475,13 @@ impl Canvas {
                 .collect();
             body = body.child(self.pick("chosen", t("canvas.results.title"), &node["chosen"], choices, cx));
         }
+        if edit.kind == "text" && self.realtime() {
+            body = body.child(
+                button::outline("open-motion", t("canvasMotion.title"))
+                    .icon("type-video")
+                    .on_click(cx.listener(|this, _, window, cx| this.open_motion(window, cx))),
+            );
+        }
         if self.read_only || locked || tool(&node) || edit.kind == "asset" || (edit.kind == "generation" && !self.owner()) {
             let text = if textual && node["script"].is_object() {
                 script::summary(&node["script"])

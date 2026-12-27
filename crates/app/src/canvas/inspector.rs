@@ -23,6 +23,7 @@ use crate::ui::{
 mod changes;
 mod controls;
 mod fixed;
+mod motion;
 mod panel;
 pub(super) mod params;
 pub(super) mod prompt;
@@ -39,6 +40,9 @@ fn string(value: &Value) -> &str {
 #[derive(Default)]
 pub(super) struct Inspector {
     active: Option<Edit>,
+    motion_new: Option<String>,
+    motion: Option<motion::Studio>,
+    motion_requests: HashMap<String, Entity<TextareaState>>,
     sheet: Option<script::Sheet>,
     pub(super) focus_new: Option<String>,
     timer: Option<Task<()>>,

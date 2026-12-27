@@ -284,6 +284,9 @@ impl Canvas {
         if self.library.dirty(cx) {
             warnings.push(t("canvasLibrary.leaveUnsaved"));
         }
+        if self.unsubmitted_motion(cx) {
+            warnings.push(t("canvasMotion.leaveUnsaved"));
+        }
         (!warnings.is_empty()).then(|| warnings.join("\n"))
     }
 
@@ -668,6 +671,9 @@ impl Render for Canvas {
         }
         if self.director.is_some() {
             return self.director_view(window, cx);
+        }
+        if let Some(studio) = self.motion_view(window, cx) {
+            return studio;
         }
         if let Some(table) = self.script_view(window, cx) {
             return table;

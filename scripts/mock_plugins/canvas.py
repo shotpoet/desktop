@@ -245,6 +245,39 @@ def add_node(db, data, values):
     return item
 
 
+def motion_action(db, item, body):
+    ratio, seconds = body['ratio'], body['seconds']
+    request = body.get('request', '').strip()
+    if not request and 'function draw(' not in item.get('text', ''):
+        request = item.get('text', '').strip()
+    if not request or len(request) > 2000 or ratio not in ('16:9', '9:16', '1:1', '4:3', '3:4') or not 1 <= seconds <= 30:
+        return 400, {'message': '成片参数无效'}
+    texts = db.setdefault('motionTexts', {})
+    before = item.get('output') or f't{time.time_ns()}'
+    texts[before] = item.get('text', '')
+    versions = item.setdefault('versions', [])
+    if before not in versions:
+        versions.append(before)
+    current = f't{time.time_ns()}'
+    versions.append(current)
+    texts[current] = (
+        f'// video {ratio} {seconds}s\nfunction draw(ctx, t, env) {{\n'
+        '  ctx.fillStyle = "#172343"\n  ctx.fillRect(0, 0, env.width, env.height)\n'
+        '  ctx.fillStyle = "white"\n  ctx.textAlign = "center"\n  ctx.font = env.height * .055 + "px sans-serif"\n'
+        f'  ctx.fillText({json.dumps(request[:12], ensure_ascii=False)}, env.width / 2, env.height * (.5 + .04 * Math.sin(t)), env.width * .86)\n}}'
+    )
+    item.update(output=current, text=texts[current])
+    payload = json.dumps({'status': 200, 'body': item}).encode()
+
+    def stream(http):
+        http.send_response(200)
+        http.send_header('Content-Type', 'text/event-stream')
+        http.end_headers()
+        http.wfile.write(b'event: result\ndata: ' + payload + b'\n\n')
+
+    return 200, stream
+
+
 def script_action(db, data, item, part, body):
     links = item.get('inputs', [])
     source = find(data['nodes'], links[0]['node']) if links else None
@@ -716,6 +749,11 @@ def handle_http(method, path, query, body, state, headers):
             if collection == 'groups' and 'expectName' in body:
                 if item['name'] != body.pop('expectName'):
                     return 409, {}
+            if collection == 'nodes' and method == 'POST' and part == 'motion':
+                code, result = motion_action(db, item, body)
+                if code == 200:
+                    publish(data, client)
+                return code, result
             if collection == 'nodes' and method == 'POST' and part in ('describe', 'write', 'breakdown', 'expand'):
                 result = script_action(db, data, item, part, body)
                 publish(data, client)
@@ -732,6 +770,17 @@ def handle_http(method, path, query, body, state, headers):
                 return 201, {'generation': result, 'credits': 108}
             if part == 'version':
                 options = item['versions']
+                if item['kind'] == 'text' and 'motionTexts' in db:
+                    texts = db['motionTexts']
+                    texts[item['output']] = item['text']
+                    if method == 'DELETE' and len(options) > 1:
+                        options.remove(item['output'])
+                    next_version = body.get('generation', options[-1])
+                    if next_version not in options or next_version not in texts:
+                        return 409, {}
+                    item.update(text=texts[next_version], output=next_version)
+                    publish(data, client)
+                    return 200, {'node': item, 'changed': []}
                 if method == 'DELETE' and len(options) > 1:
                     options.remove(item['generation']['key'])
                 record = find(db['generated'] + [db['original']], body.get('generation', options[-1]))
