@@ -2,6 +2,7 @@
 
 use super::*;
 
+#[derive(Clone)]
 pub(super) struct Command {
     method: Method,
     path: String,
@@ -11,6 +12,8 @@ pub(super) struct Command {
 #[derive(PartialEq, Clone, Copy)]
 pub(super) enum Direction {
     Normal,
+    Inspector(EntityId),
+    ForkName,
     Undo,
     Redo,
 }
@@ -289,6 +292,7 @@ impl Canvas {
         self.sign_in = self.guest && content.sign_in && !self.client(cx).has_session();
         self.update_live_access(cx);
         self.failed = false;
+        self.finish_fork(cx);
         self.relayout();
         self.sync_photo();
         self.director_sync();
@@ -448,6 +452,20 @@ impl Canvas {
         self.run_next(cx);
     }
 
+    pub(super) fn send_edit(&mut self, id: EntityId, patch: Value, cx: &mut Context<Self>) {
+        let body = json!({"nodes":[patch], "layoutVersion":LAYOUT_VERSION});
+        let command = Command::new(Method::PATCH, self.endpoint("nodes"), body);
+        self.writes.push_back((command, Direction::Inspector(id)));
+        self.run_next(cx);
+    }
+
+    pub(super) fn name_fork(&mut self, key: String, name: String, cx: &mut Context<Self>) {
+        let body = json!({"nodes":[{"key":key,"name":name,"expectName":""}],"layoutVersion":LAYOUT_VERSION});
+        let command = Command::new(Method::PATCH, self.endpoint("nodes"), body);
+        self.writes.push_front((command, Direction::ForkName));
+        self.run_next(cx);
+    }
+
     pub(super) fn history(&mut self, undo: bool, cx: &mut Context<Self>) {
         if self.busy || self.read_only {
             return;
@@ -480,31 +498,17 @@ impl Canvas {
         let realtime = self.realtime();
         let slug = self.slug.clone();
         cx.spawn(async move |this, cx| {
-            let (command, result) = match shotpoet_core::spawn(async move {
-                let result = if realtime {
-                    client.canvas_write(&id, command.method.clone(), &command.path, &command.body).await
+            let command = std::sync::Arc::new(command);
+            let request = command.clone();
+            let result = shotpoet_core::spawn(async move {
+                if realtime {
+                    client.canvas_write(&id, request.method.clone(), &request.path, &request.body).await
                 } else {
-                    client.snapshot_write(&id, &slug, command.method.clone(), &command.path, &command.body).await
-                };
-                (command, result)
+                    client.snapshot_write(&id, &slug, request.method.clone(), &request.path, &request.body).await
+                }
             })
             .await
-            {
-                Ok(r) => r,
-                Err(_) => {
-                    let _ = this.update(cx, |this, cx| {
-                        this.busy = false;
-                        this.director_error();
-                        this.writes.clear();
-                        this.reshoot_pending.clear();
-                        this.closing = false;
-                        toast::error(cx, t("canvas.layout.saveFailed"));
-                        this.load(true, cx);
-                        cx.notify();
-                    });
-                    return;
-                }
-            };
+            .unwrap_or_else(|_| Err(Error::Server(t("canvas.layout.saveFailed"))));
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 if this.denied {
@@ -512,6 +516,9 @@ impl Canvas {
                 }
                 match result {
                     Ok((code, reply)) => {
+                        if let Direction::Inspector(id) = direction {
+                            this.inspector_result(id, None);
+                        }
                         this.complete(&command, direction, code, &reply, cx);
                         this.run_next(cx);
                     }
@@ -530,22 +537,28 @@ impl Canvas {
                         this.closing = false;
                         let conflict = matches!(err, Error::Status { status: 409, .. });
                         this.director_error();
-                        if direction == Direction::Normal {
-                            this.inspector_write_failed(&command.path, &command.body, conflict, cx);
-                        } else if !conflict {
-                            let history = if direction == Direction::Undo { &mut this.undo } else { &mut this.redo };
-                            history.push(command);
-                        }
-                        while let Some((pending, direction)) = this.writes.pop_front() {
-                            if direction == Direction::Normal {
-                                this.inspector_write_failed(&pending.path, &pending.body, false, cx);
+                        while let Some((pending, origin)) = this.writes.pop_back() {
+                            if let Direction::Inspector(id) = origin {
+                                this.inspector_result(id, Some(&pending.body));
                             }
+                        }
+                        match direction {
+                            Direction::Inspector(id) => this.inspector_result(id, Some(&command.body)),
+                            Direction::Undo | Direction::Redo if !conflict => {
+                                let history = if direction == Direction::Undo { &mut this.undo } else { &mut this.redo };
+                                history.push(std::sync::Arc::unwrap_or_clone(command));
+                            }
+                            _ => {}
                         }
                         if matches!(err, Error::Unauthorized) {
                             this.store.update(cx, |_, cx| cx.emit(SessionExpired));
                         }
                         let message = if conflict {
-                            t(if direction == Direction::Normal { "canvas.history.changed" } else { "canvas.history.conflict" })
+                            t(if !matches!(direction, Direction::Undo | Direction::Redo) {
+                                "canvas.history.changed"
+                            } else {
+                                "canvas.history.conflict"
+                            })
                         } else if err.to_string().is_empty() {
                             t("canvas.layout.saveFailed")
                         } else {
@@ -562,13 +575,20 @@ impl Canvas {
     }
 
     fn complete(&mut self, command: &Command, direction: Direction, code: u16, reply: &Value, cx: &mut Context<Self>) {
-        if let Some(inverse) = self.inverse(command, code, reply) {
+        // 另存和命名作为一次撤销，删除副本时也要核对名称
+        if direction == Direction::ForkName
+            && let Some(undo) = self.undo.last_mut()
+            && let Some(nodes) = undo.body.get_mut("expect").and_then(|v| v.get_mut("nodes"))
+            && let Some(node) = nodes.get_mut(key(&command.body["nodes"][0]))
+        {
+            node["name"] = command.body["nodes"][0]["name"].clone();
+        } else if let Some(inverse) = self.inverse(command, code, reply) {
             let stack = if direction == Direction::Undo { &mut self.redo } else { &mut self.undo };
             stack.push(inverse);
             if stack.len() > 100 {
                 stack.remove(0);
             }
-            if direction == Direction::Normal {
+            if !matches!(direction, Direction::Undo | Direction::Redo) {
                 self.redo.clear();
             }
         }
@@ -663,6 +683,7 @@ impl Canvas {
             if path.ends_with("/nodes/batch") {
                 self.frames.extend_from_slice(array(&command.body["frames"]));
                 self.nodes.extend_from_slice(array(&reply["nodes"]));
+                self.finish_fork(cx);
                 self.relayout();
                 self.bring_into_view();
                 if self.reshoot_pending.first().is_some_and(|id| id == key(&command.body["nodes"][0])) {

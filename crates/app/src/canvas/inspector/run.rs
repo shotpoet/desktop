@@ -329,7 +329,7 @@ impl Canvas {
                 let blocked = if self.in_run(id) || running(node) {
                     Some(t("canvas.run.blocked.running"))
                 } else if edit.is_some_and(|edit| edit.save_error.is_some())
-                    || self.inspector.held.get(id).is_some_and(|(_, err)| err.is_some())
+                    || self.inspector.held.iter().any(|e| e.matches(node) && e.save_error.is_some())
                 {
                     Some(t("canvas.history.conflict"))
                 } else if inputs.iter().any(|i| self.input_source(i).is_none_or(|(n, _)| blocked_ids.contains(key(n)))) {

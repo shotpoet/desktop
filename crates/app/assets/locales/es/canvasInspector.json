@@ -1,4 +1,11 @@
 {
+  "resume": "Continuar editando",
+  "unsaved": "Hay cambios sin guardar en un nodo",
+  "detached": "El nodo original ha cambiado o se ha eliminado. Estos cambios siguen sin guardar.",
+  "current": "En el lienzo",
+  "conflict": "Otro miembro también editó este campo",
+  "mine": "Conservar mis cambios",
+  "theirs": "Usar sus cambios",
   "audioTools": {
     "speech": "Voz",
     "effect": "Efecto de sonido",

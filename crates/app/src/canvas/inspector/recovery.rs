@@ -1,0 +1,145 @@
+//! 原节点已被移除或更换内容时，保留未提交的输入，按当前画布的可用来源另存
+
+use super::*;
+
+fn available_name(nodes: &[Value], name: &str) -> String {
+    let taken: HashSet<_> = nodes.iter().filter_map(|n| n["name"].as_str()).map(str::to_lowercase).collect();
+    let mut candidate: String = name.chars().take(40).collect();
+    let mut index = 2;
+    while taken.contains(&candidate.to_lowercase()) {
+        let suffix = format!(" {index}");
+        candidate = name.chars().take(40 - suffix.len()).collect();
+        candidate.push_str(&suffix);
+        index += 1;
+    }
+    candidate
+}
+
+impl Canvas {
+    fn discard_edit(&mut self, id: EntityId, cx: &mut Context<Self>) {
+        if self.inspector.active.as_ref().is_some_and(|edit| edit.editor.entity_id() == id) {
+            self.inspector.active = None;
+            self.inspector.timer = None;
+            self.inspector.sheet = None;
+            self.inspector.menu = None;
+        }
+        self.inspector.held.retain(|e| e.editor.entity_id() != id);
+        cx.notify();
+    }
+
+    pub(in crate::canvas) fn finish_fork(&mut self, cx: &mut Context<Self>) {
+        let Some((id, target)) = self.inspector.fork.as_ref() else { return };
+        let Some(node) = self.node(target) else { return };
+        let id = *id;
+        if !self.read_only
+            && string(&node["name"]).is_empty()
+            && let Some(edit) = self.inspector.active.iter().chain(&self.inspector.held).find(|e| e.editor.entity_id() == id)
+            && let name = string(&edit.value["name"]).trim()
+            && !name.is_empty()
+        {
+            self.name_fork(target.clone(), available_name(&self.nodes, name), cx);
+        }
+        self.inspector.fork = None;
+        self.discard_edit(id, cx);
+    }
+
+    pub(super) fn fork_edit(&mut self, id: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only || self.busy || self.loading || self.failed {
+            return;
+        }
+        let Some(edit) = self.inspector.active.iter().chain(&self.inspector.held).find(|e| e.editor.entity_id() == id) else { return };
+        let fields = &edit.value;
+        let mut node = json!({"id":edit.key,"inputs":fields["inputs"],"x":0,"y":0});
+        match edit.kind.as_str() {
+            "text" | "script" => {
+                node["kind"] = json!(edit.kind);
+                node["text"] = fields["text"].clone();
+                if fields["script"].is_object() {
+                    node["script"] = fields["script"].clone();
+                }
+            }
+            "draft" | "generation" if fields["draft"]["prompt"].is_array() => {
+                node["kind"] = json!("draft");
+                node["draft"] = fields["draft"].clone();
+            }
+            _ => {
+                node["kind"] = json!("text");
+                node["text"] = fields["name"].clone();
+                node["inputs"] = json!([]);
+            }
+        }
+        let clip = json!({"nodes":[node],"board":self.board});
+        self.focus.focus(window, cx);
+        self.anchor = None;
+        self.insert_as(&clip, None, Some(id), cx);
+    }
+
+    pub(in crate::canvas) fn recovery_notice(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        if self.read_only || self.denied || self.panel.is_some() {
+            return None;
+        }
+        let edit = self.inspector.active.iter().chain(&self.inspector.held).find(|e| {
+            e.saving == 0
+                && (e.dirty() || e.save_error.is_some())
+                && !(self.selected.len() == 1 && self.selected[0] == e.key && self.node(&e.key).is_some_and(|n| e.matches(n)))
+        })?;
+        let id = edit.editor.entity_id();
+        let key = edit.key.clone();
+        let exists = self.node(&key).is_some_and(|node| edit.matches(node)) && self.boxes.contains_key(&key);
+        let p = cx.theme();
+        let prompt = display_prompt(&edit.value);
+        let preview = [prompt.text().as_ref(), string(&edit.value["script"]["title"]), string(&edit.value["name"])]
+            .into_iter()
+            .find(|s| !s.trim().is_empty())
+            .unwrap_or_default()
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .take(100)
+            .collect::<String>();
+        let pending = self.busy || self.loading;
+        let action = if exists {
+            button::dark("resume-edit", t("canvasInspector.resume"))
+                .small()
+                .disabled(pending)
+                .on_click(cx.listener(move |this, _, window, cx| this.reveal(key.clone(), window, cx)))
+        } else {
+            button::dark("fork-lost", t("canvas.director.fork"))
+                .small()
+                .disabled(pending || self.failed)
+                .on_click(cx.listener(move |this, _, window, cx| this.fork_edit(id, window, cx)))
+        };
+        let notice = div()
+            .id("unsaved-edit")
+            .absolute()
+            .top(px(16.))
+            .left(px(((self.visible_size().0 - 384.) / 2.).max(72.)))
+            .w(px(384.))
+            .rounded(px(16.))
+            .bg(p.surface)
+            .shadow(p.popover())
+            .occlude()
+            .v_flex()
+            .gap(px(10.))
+            .p(px(14.))
+            .t_body()
+            .text_color(p.primary)
+            .child(t(if exists { "canvasInspector.unsaved" } else { "canvasInspector.detached" }))
+            .when(!preview.is_empty(), |d| d.child(div().truncate().t_small().text_color(p.secondary).child(preview)))
+            .child(
+                div()
+                    .h_flex()
+                    .gap(px(8.))
+                    .justify_end()
+                    .child(
+                        button::outline("discard-lost", t("canvas.composer.discard"))
+                            .small()
+                            .disabled(pending)
+                            .on_click(cx.listener(move |this, _, _, cx| this.discard_edit(id, cx))),
+                    )
+                    .child(action),
+            );
+        Some(notice.into_any_element())
+    }
+}

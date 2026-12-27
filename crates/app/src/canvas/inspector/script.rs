@@ -87,6 +87,39 @@ pub(in crate::canvas) fn summary(script: &Value) -> String {
     lines.join("\n").trim().to_owned()
 }
 
+pub(super) fn conflicting_cells(old: &Value, current: &Value) -> String {
+    if !super::changes::same_rows(old, current) {
+        return summary(current);
+    }
+    let mut lines = vec![];
+    for field in ["title", "style"] {
+        if old[field] != current[field] {
+            lines.push(format!("{} · {}", text(field), string(&current[field])));
+        }
+    }
+    let name =
+        |group, key: &Value| array(&current[group]).iter().find(|v| v["id"] == *key).map(|row| string(&row["name"])).unwrap_or_default();
+    for group in [SHOTS, PEOPLE, SCENES] {
+        for (i, row) in array(&current[group]).iter().enumerate() {
+            for field in ["action", "image", "video", "dialogue", "size", "camera", "light", "name", "prompt", "seconds", "scene", PEOPLE] {
+                if old[group][i][field] == row[field] {
+                    continue;
+                }
+                let (label, value) = match field {
+                    "seconds" => (t("common.duration"), format!("{} s", num(&row[field]))),
+                    "scene" => (t("canvas.script.scenes"), name(SCENES, &row[field]).to_owned()),
+                    PEOPLE => {
+                        (t("canvas.script.characters"), array(&row[field]).iter().map(|k| name(PEOPLE, k)).collect::<Vec<_>>().join(", "))
+                    }
+                    _ => (text(&format!("columns.{field}")), Cell { group, row: i, field }.read(current)),
+                };
+                lines.push(format!("{} {} · {label} · {value}", t(&format!("canvas.script.{group}")), i + 1));
+            }
+        }
+    }
+    if lines.is_empty() { summary(current) } else { lines.join("\n") }
+}
+
 fn add(script: &mut Value, group: &str, index: usize) {
     let Some(rows) = script[group].as_array_mut() else { return };
     let prefix = match group {
@@ -260,6 +293,20 @@ impl Canvas {
     }
 }
 
+impl Sheet {
+    pub(super) fn reconcile(&mut self, doc: &Value, cx: &App) {
+        self.before.clear();
+        self.after.clear();
+        self.writing = None;
+        if let Some((cell, input)) = &self.input
+            && !input.read(cx).is_composing()
+            && input.read(cx).value().as_ref() != cell.read(doc)
+        {
+            self.input = None;
+        }
+    }
+}
+
 impl Cell {
     fn read(self, doc: &Value) -> String {
         let value = string(if self.group.is_empty() { &doc[self.field] } else { &doc[self.group][self.row][self.field] });
@@ -429,15 +476,16 @@ impl Canvas {
             self.inspector.sheet = None;
             return None;
         };
-        if let Some(sheet) = &mut self.inspector.sheet
-            && !self.busy
-            && self.inspector.active.as_ref().is_none_or(|e| e.base["script"] != node["script"] && !e.dirty() && e.save_error.is_none())
-        {
-            sheet.before.clear();
-            sheet.after.clear();
-            sheet.input = None;
-        }
+        let incoming = !self.busy
+            && !self.loading
+            && self.inspector.active.as_ref().is_none_or(|e| e.base["script"] != node["script"] && e.save_error.is_none());
         self.bind_editor(&node, window, cx);
+        if incoming
+            && let Some(sheet) = &mut self.inspector.sheet
+            && let Some(edit) = &self.inspector.active
+        {
+            sheet.reconcile(&edit.value["script"], cx);
+        }
         let sheet = self.inspector.sheet.as_ref()?;
         let edit = self.inspector.active.as_ref()?;
         let doc = &edit.value["script"];

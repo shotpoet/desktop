@@ -678,6 +678,7 @@ impl Render for Canvas {
             if self.inspector_width() > 0. && !matches!(self.drag, Some(Drag::Select { .. })) {
                 area = area.child(div().absolute().top_0().bottom_0().right_0().w(px(310.)).occlude().child(self.inspector(window, cx)));
             }
+            area = area.children(self.recovery_notice(cx));
             if let Some(panel) = self.panel {
                 area = area.child(self.panel_view(panel, window, cx));
             }

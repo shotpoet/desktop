@@ -1,4 +1,11 @@
 {
+  "resume": "繼續編輯",
+  "unsaved": "有節點變更尚未儲存",
+  "detached": "原節點已移除或變更，目前的內容尚未儲存",
+  "current": "畫布上的內容",
+  "conflict": "你和其他成員修改了同一項內容",
+  "mine": "保留我的變更",
+  "theirs": "使用對方的變更",
   "audioTools": {
     "speech": "配音",
     "effect": "音效",

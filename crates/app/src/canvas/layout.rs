@@ -199,6 +199,22 @@ pub(super) fn visible_parents<'a>(all: &'a [Value], visible: &[&'a Value]) -> Ha
     parents
 }
 
+pub(super) fn free_spot(mut r: Rect, occupied: impl Iterator<Item = Rect>) -> Rect {
+    r.x = snap(r.x);
+    r.y = snap(r.y);
+    let mut column: Vec<_> = occupied.filter(|v| v.x < r.x + r.w + 16. && v.x + v.w + 16. > r.x).collect();
+    column.sort_by(|a, b| a.y.total_cmp(&b.y));
+    for v in column {
+        if v.y >= r.y + r.h + HEAD + 16. {
+            break;
+        }
+        if v.y + v.h + HEAD + 16. > r.y {
+            r.y = ((v.y + v.h + HEAD + 16.) / 8.).ceil() * 8.;
+        }
+    }
+    r
+}
+
 /// 先按主输入构建树，计算每列最大宽度与各子树高度，再将父节点和子树垂直居中
 pub(super) fn arrange(all: &[Value], nodes: &[&Value], free_center: Option<XY>) -> HashMap<String, Rect> {
     let mut rects: HashMap<_, _> = nodes.iter().map(|n| (key(n).to_owned(), Rect::from_node(n))).collect();
@@ -230,21 +246,10 @@ pub(super) fn arrange(all: &[Value], nodes: &[&Value], free_center: Option<XY>) 
             if !loose.contains(id) {
                 continue;
             }
-            let mut r = rects[id];
+            let r = rects[id];
             let (x, y) =
                 parents.get(id).and_then(|p| rects.get(*p)).map_or((center.0 - r.w / 2., center.1 - r.h / 2.), |p| (p.x + p.w + 160., p.y));
-            r.x = snap(x);
-            r.y = snap(y);
-            let mut column: Vec<_> = placed.iter().filter(|v| v.x < r.x + r.w + 16. && v.x + v.w + 16. > r.x).collect();
-            column.sort_by(|a, b| a.y.total_cmp(&b.y));
-            for v in column {
-                if v.y >= r.y + r.h + HEAD + 16. {
-                    break;
-                }
-                if v.y + v.h + HEAD + 16. > r.y {
-                    r.y = ((v.y + v.h + HEAD + 16.) / 8.).ceil() * 8.;
-                }
-            }
+            let r = free_spot(Rect { x, y, ..r }, placed.iter().copied());
             placed.push(r);
             rects.insert(id.to_owned(), r);
         }

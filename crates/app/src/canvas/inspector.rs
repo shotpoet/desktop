@@ -20,11 +20,13 @@ use crate::ui::{
     toast,
 };
 
+mod changes;
 mod controls;
 mod fixed;
 mod panel;
 pub(super) mod params;
 pub(super) mod prompt;
+mod recovery;
 mod run;
 pub(super) mod script;
 pub(super) mod sources;
@@ -40,7 +42,8 @@ pub(super) struct Inspector {
     pub(super) focus_new: Option<String>,
     timer: Option<Task<()>>,
     pub(super) menu: Option<(Bounds<Pixels>, Entity<MenuView>, Subscription)>,
-    held: HashMap<String, (Value, Option<SaveError>)>,
+    held: Vec<Edit>,
+    pub(super) fork: Option<(EntityId, String)>,
     audio: Option<Vec<Value>>,
     video: Option<Vec<Value>>,
     fetching: bool,
@@ -63,6 +66,7 @@ struct Edit {
     base: Value,
     value: Value,
     save_error: Option<SaveError>,
+    saving: usize,
     hidden: HashSet<String>,
     media: &'static str,
     dialogue: bool,
@@ -103,7 +107,7 @@ impl Edit {
 
     fn patch(&self) -> Value {
         let mut patch = json!({"key":self.key});
-        if self.kind == "draft" {
+        if self.kind == "draft" && (self.value["draft"] != self.base["draft"] || self.value["inputs"] != self.base["inputs"]) {
             patch["draft"] = self.value["draft"].clone();
             patch["inputs"] = self.value["inputs"].clone();
             patch["expect"] = json!({"draft":self.base["draft"],"inputs":self.base["inputs"]});
@@ -116,7 +120,7 @@ impl Edit {
             patch["text"] = self.value["text"].clone();
             patch["expectText"] = self.base["text"].clone();
         }
-        if self.kind != "draft" && self.base["name"] != self.value["name"] {
+        if self.base["name"] != self.value["name"] {
             patch["name"] = self.value["name"].clone();
             patch["expectName"] = self.base["name"].clone();
         }
@@ -164,11 +168,18 @@ impl Canvas {
         } else {
             None
         };
-        if let Some(edit) = self.inspector.active.as_mut()
-            && edit.key == key
-            && edit.kind == kind
-            && edit.version == version
-        {
+        let switched = self.inspector.active.as_ref().is_none_or(|e| !e.matches(node));
+        if switched {
+            if let Some(old) = self.inspector.active.take().filter(Edit::keep) {
+                self.inspector.held.push(old);
+            }
+            self.inspector.timer = None;
+            self.inspector.menu = None;
+            if let Some(index) = self.inspector.held.iter().position(|e| e.matches(node)) {
+                self.inspector.active = Some(self.inspector.held.swap_remove(index));
+            }
+        }
+        if let Some(edit) = self.inspector.active.as_mut() {
             if edit.base == base
                 && string(&edit.value["draft"]["model"]).is_empty()
                 && let Some(normal) = normal
@@ -178,32 +189,21 @@ impl Canvas {
                 edit.value["draft"] = normal["draft"].clone();
                 edit.value["draft"]["prompt"] = prompt;
             }
-            if edit.base == base || self.busy || self.loading || edit.save_error.is_some() {
+            if edit.saving > 0 || self.loading || self.failed || edit.composing(cx) {
                 return;
             }
-            if edit.dirty() {
-                edit.save_error = Some(SaveError::Conflict);
+            let changed = edit.base != base || edit.save_error == Some(SaveError::Conflict);
+            if changed {
+                edit.reconcile(&base, false, window, cx);
+            }
+            if edit.save_error.is_some() {
                 self.inspector.timer = None;
-                return;
+            } else if (switched || changed) && edit.dirty() && self.inspector.timer.is_none() && !self.read_only {
+                self.schedule_save(cx);
             }
-            if edit.modified() && edit.base["draft"] == base["draft"] {
-                edit.base = base.clone();
-                edit.value["name"] = base["name"].clone();
-                edit.value["inputs"] = base["inputs"].clone();
-                return;
-            }
+            return;
         }
-        if let Some(old) = self.inspector.active.take() {
-            if old.modified() && old.key != key {
-                self.inspector.held.insert(old.version, (old.value, old.save_error));
-            } else if old.dirty() || old.save_error.is_some() {
-                self.inspector.held.insert(old.key, (old.value, old.save_error));
-            }
-        }
-        self.inspector.timer = None;
-        self.inspector.menu = None;
-        let held = self.inspector.held.remove(if version.is_empty() { key } else { version });
-        let (mut value, save_error) = held.unwrap_or_else(|| (base.clone(), None));
+        let mut value = base.clone();
         if kind == "draft" && value["draft"]["model"].as_str().is_none_or(str::is_empty) {
             self.normalize_draft(&mut value, cx);
         }
@@ -264,7 +264,8 @@ impl Canvas {
             audio_input,
             base,
             value,
-            save_error,
+            save_error: None,
+            saving: 0,
             hidden: HashSet::new(),
             media: "both",
             dialogue: false,
@@ -283,18 +284,28 @@ impl Canvas {
     }
 
     pub(super) fn copy_fields(&self, node: &Value) -> Value {
-        self.inspector.active.as_ref().filter(|edit| edit.key == node["key"]).map(|edit| edit.value.clone()).unwrap_or_else(|| fields(node))
+        self.inspector
+            .active
+            .iter()
+            .chain(&self.inspector.held)
+            .find(|edit| edit.matches(node))
+            .map(|edit| edit.value.clone())
+            .unwrap_or_else(|| fields(node))
     }
 
     pub(super) fn unsaved_edits(&self) -> bool {
-        self.inspector.active.as_ref().is_some_and(|edit| edit.save_error.is_some() || edit.dirty())
-            || self.inspector.held.values().any(|(_, error)| error.is_some())
+        self.inspector.active.iter().chain(&self.inspector.held).any(|edit| edit.save_error.is_some() || edit.dirty())
     }
 
     pub(super) fn flush_inspector(&mut self, cx: &mut Context<Self>) {
         self.inspector.timer = None;
         let Some(edit) = self.inspector.active.as_mut() else { return };
-        if self.read_only || !edit.dirty() || edit.save_error.is_some() {
+        if self.read_only
+            || !edit.dirty()
+            || edit.save_error.is_some()
+            || edit.composing(cx)
+            || !self.nodes.iter().any(|node| edit.matches(node))
+        {
             return;
         }
         let patch = edit.patch();
@@ -303,34 +314,9 @@ impl Canvas {
         } else {
             edit.base = edit.value.clone();
         }
-        let path = format!("/api/canvas/boards/{}/nodes", self.board);
-        self.send(Method::PATCH, path, json!({"nodes":[patch],"layoutVersion":2}), cx);
-    }
-
-    pub(super) fn inspector_write_failed(&mut self, path: &str, body: &Value, concurrent: bool, cx: &mut Context<Self>) {
-        if path != format!("/api/canvas/boards/{}/nodes", self.board) {
-            return;
-        }
-        for item in array(&body["nodes"]) {
-            if item["draft"].is_null() && item["text"].is_null() && item["name"].is_null() && item["script"].is_null() {
-                continue;
-            }
-            let key = string(&item["key"]);
-            let error = if concurrent { SaveError::Conflict } else { SaveError::Failed };
-            if let Some(edit) = self.inspector.active.as_mut().filter(|edit| edit.key == key) {
-                edit.save_error = Some(error);
-                self.inspector.timer = None;
-            } else if let Some(node) = self.nodes.iter().find(|node| node["key"] == key) {
-                let mut local = fields(node);
-                for key in ["name", "text", "draft", "inputs", "script"] {
-                    if !item[key].is_null() {
-                        local[key] = item[key].clone();
-                    }
-                }
-                self.inspector.held.insert(key.to_owned(), (local, Some(error)));
-            }
-        }
-        cx.notify();
+        edit.saving += 1;
+        let id = edit.editor.entity_id();
+        self.send_edit(id, patch, cx);
     }
 
     pub(super) fn save_and_send(&mut self, method: Method, action: &str, body: Value, cx: &mut Context<Self>) {

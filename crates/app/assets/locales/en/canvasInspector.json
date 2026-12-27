@@ -1,4 +1,11 @@
 {
+  "resume": "Resume editing",
+  "unsaved": "A node has unsaved changes",
+  "detached": "The original node changed or was removed. These edits are unsaved.",
+  "current": "On the canvas",
+  "conflict": "You and a teammate edited the same field",
+  "mine": "Keep my changes",
+  "theirs": "Use their changes",
   "audioTools": {
     "speech": "Speech",
     "effect": "Sound effect",

@@ -31,33 +31,74 @@ impl Canvas {
     pub(super) fn conflict(&self, edit: &Edit, cx: &Context<Self>) -> Div {
         let p = cx.theme();
         let is_text = matches!(edit.kind.as_str(), "text" | "script");
+        let id = edit.editor.entity_id();
+        let current = self.node(&edit.key).filter(|n| edit.matches(n) && edit.save_error == Some(SaveError::Conflict)).map(fields);
+        let preview = current
+            .as_ref()
+            .map(|value| {
+                let mut changes = vec![];
+                for field in ["name", "text"] {
+                    if edit.base[field] != value[field] {
+                        changes.push(string(&value[field]).to_owned());
+                    }
+                }
+                if edit.base["script"] != value["script"] {
+                    changes.push(script::conflicting_cells(&edit.base["script"], &value["script"]));
+                } else if edit.base["draft"] != value["draft"] || edit.base["inputs"] != value["inputs"] {
+                    for field in ["model", "ratio", "resolution", "quality"] {
+                        if edit.base["draft"][field] != value["draft"][field]
+                            && let Some(s) = value["draft"][field].as_str()
+                        {
+                            changes.push(s.to_owned());
+                        }
+                    }
+                    changes.push(display_prompt(value).text().to_string());
+                }
+                changes.join(" · ")
+            })
+            .filter(|s| !s.trim().is_empty());
         let (warning, save, discard) = match (edit.save_error, is_text) {
-            (Some(SaveError::Conflict), true) => ("canvas.text.clashText", "canvas.text.clashMine", "canvas.text.clashTheirs"),
-            (Some(SaveError::Conflict), false) => ("canvasInspector.clashDraft", "canvasInspector.keepMine", "canvasInspector.keepTheirs"),
+            (Some(SaveError::Conflict), _) => ("canvasInspector.conflict", "canvasInspector.mine", "canvasInspector.theirs"),
             (Some(SaveError::Failed), _) if edit.kind == "script" => {
                 ("composer.script.saveFailed", "common.retry", "canvas.composer.discard")
             }
             _ => (if is_text { "canvas.text.saveFailed" } else { "canvas.draft.saveFailed" }, "common.retry", "canvas.composer.discard"),
         };
+        let actions = div()
+            .h_flex()
+            .flex_wrap()
+            .gap(px(6.))
+            .child(
+                button::dark("keep-edits", t(save))
+                    .small()
+                    .disabled(self.busy || self.loading || self.failed)
+                    .on_click(cx.listener(|this, _, window, cx| this.resolve_edit(true, window, cx))),
+            )
+            .child(
+                button::outline("discard-edits", t(discard))
+                    .small()
+                    .disabled(self.busy || self.loading)
+                    .on_click(cx.listener(|this, _, window, cx| this.resolve_edit(false, window, cx))),
+            )
+            .when(current.is_some() && (is_text || edit.kind == "draft"), |panel| {
+                panel.child(
+                    button::outline("fork-edits", t("canvas.director.fork"))
+                        .small()
+                        .disabled(self.busy || self.loading || self.failed)
+                        .on_click(cx.listener(move |this, _, window, cx| this.fork_edit(id, window, cx))),
+                )
+            });
         section()
             .p(px(10.))
             .rounded(px(12.))
             .bg(p.background)
             .child(div().t_small().text_color(p.warning).child(t(warning)))
-            .child(button::dark("keep-edits", t(save)).small().disabled(self.busy || self.loading).on_click(cx.listener(
-                |this, _, _, cx| {
-                    let Some(edit) = this.inspector.active.as_mut() else { return };
-                    let Some(node) = this.nodes.iter().find(|n| n["key"] == edit.key) else { return };
-                    edit.base = fields(node);
-                    edit.save_error = None;
-                    this.flush_inspector(cx);
-                    cx.notify();
-                },
-            )))
-            .child(button::outline("discard-edits", t(discard)).small().on_click(cx.listener(|this, _, _, cx| {
-                this.inspector.active = None;
-                cx.notify();
-            })))
+            .when_some(preview, |panel, text| {
+                panel
+                    .child(label(t("canvasInspector.current"), p))
+                    .child(div().id("current-edit").t_small().max_h(px(100.)).overflow_y_scroll().child(text))
+            })
+            .child(actions)
     }
 
     fn version_controls(&self, node: &Value, edit: &Edit, cx: &Context<Self>) -> Div {
@@ -372,7 +413,7 @@ impl Canvas {
         if !self.read_only && !locked && edit.save_error.is_some() {
             body = body.child(self.conflict(edit, cx));
         }
-        if edit.kind != "draft" && !self.read_only {
+        if !self.read_only {
             body = body.child(section().child(label(t("canvas.node.name"), p)).child(field::input(&edit.name, window, cx)));
         }
         if self.owner() && array(&node["versions"]).len() > 1 {

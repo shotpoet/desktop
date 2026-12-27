@@ -191,6 +191,10 @@ impl Canvas {
     }
 
     pub(super) fn insert_pieces(&mut self, clip: &Value, offset: Option<XY>, cx: &mut Context<Self>) {
+        self.insert_as(clip, offset, None, cx);
+    }
+
+    pub(super) fn insert_as(&mut self, clip: &Value, offset: Option<XY>, fork: Option<EntityId>, cx: &mut Context<Self>) {
         let pieces = array(&clip["nodes"]);
         let frames = array(&clip["frames"]);
         if self.read_only || pieces.is_empty() {
@@ -254,9 +258,13 @@ impl Canvas {
             let (x, y) = self.anchor.unwrap_or_else(|| self.center());
             let (x, y) = self.world(x, y);
             let mut pos = Rect { x: x - bounds.w / 2., y: y - bounds.h / 2., ..bounds };
-            while self.boxes.values().any(|r| (r.x - pos.x).abs() < 40. && (r.y - pos.y).abs() < 40.) {
-                pos.x += 40.;
-                pos.y += 40.;
+            if fork.is_some() && !self.auto {
+                pos = layout::free_spot(pos, self.boxes.values().copied());
+            } else {
+                while self.boxes.values().any(|r| (r.x - pos.x).abs() < 40. && (r.y - pos.y).abs() < 40.) {
+                    pos.x += 40.;
+                    pos.y += 40.;
+                }
             }
             (pos.x - bounds.x, pos.y - bounds.y)
         });
@@ -299,6 +307,9 @@ impl Canvas {
         self.anchor = None;
         if replaced {
             toast::show(cx, t("canvas.batch.modelReplaced"), false);
+        }
+        if let Some(id) = fork {
+            self.inspector.fork = Some((id, key(&batch[0]).to_owned()));
         }
         self.send(Method::POST, self.endpoint("nodes/batch"), json!({"nodes":batch,"frames":inserts,"layoutVersion":LAYOUT_VERSION}), cx);
     }
