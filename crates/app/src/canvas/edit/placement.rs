@@ -86,15 +86,14 @@ impl Canvas {
         self.panel = None;
         self.anchor = None;
         self.sources.clear();
-        if let Some(frame) = target {
+        if let Some(frame) = &target {
             if key(&body).is_empty() {
                 body["key"] = json!(new_key());
             }
             body["frame"] = frame["key"].clone();
-            self.send_framed_node(body, frame, source, cx);
         } else {
             body["layoutVersion"] = json!(LAYOUT_VERSION);
-            self.send(Method::POST, self.endpoint("nodes"), body, cx);
         }
+        self.send_placed_node(body, target, source, cx);
     }
 }

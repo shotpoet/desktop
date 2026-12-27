@@ -38,7 +38,7 @@ enum Guard {
     Members(manage::groups::Changes),
     Frame(manage::frames::Guard),
     Tidy(edit::Tidy),
-    Placement { frames: Vec<Value>, auto: bool, source: Option<String>, import: bool },
+    Placement { frames: Vec<Value>, auto: bool, source: Option<String>, inputs: Option<inspector::Launch>, import: bool },
     Derive(media::Derivative),
     Replacement(media::Replacement),
     Director(director::output::Source),
@@ -55,8 +55,9 @@ impl Guard {
         match self {
             Self::Frame(guard) => guard.matches(content),
             Self::Tidy(guard) => guard.matches(snapshot),
-            Self::Placement { frames, auto, source, .. } => {
+            Self::Placement { frames, auto, source, inputs, .. } => {
                 *auto == (snapshot.board["mode"] == "auto")
+                    && inputs.as_ref().is_none_or(|review| review.matches(&content.nodes))
                     && frames.iter().all(|frame| {
                         content.frames.iter().any(|f| {
                             key(f) == key(frame)
@@ -709,12 +710,21 @@ impl Canvas {
         self.run_next(cx);
     }
 
-    pub(super) fn send_framed_node(&mut self, node: Value, frame: Value, source: Option<String>, cx: &mut Context<Self>) {
-        let body = json!({"nodes":[node],"frames":[],"layoutVersion":LAYOUT_VERSION});
-        let command = Command::new(Method::POST, self.endpoint("nodes/batch"), body).guarded(Guard::Placement {
-            frames: vec![frame],
+    pub(super) fn send_placed_node(&mut self, node: Value, frame: Option<Value>, source: Option<String>, cx: &mut Context<Self>) {
+        let inputs = inspector::Launch::inputs(self, &node);
+        if frame.is_none() && (inputs.is_none() || !self.realtime()) {
+            return self.send(Method::POST, self.endpoint("nodes"), node, cx);
+        }
+        let (path, body, source) = if frame.is_some() {
+            (self.endpoint("nodes/batch"), json!({"nodes":[node],"frames":[],"layoutVersion":LAYOUT_VERSION}), source)
+        } else {
+            (self.endpoint("nodes"), node, None)
+        };
+        let command = Command::new(Method::POST, path, body).guarded(Guard::Placement {
+            frames: frame.into_iter().collect(),
             auto: self.auto,
             source,
+            inputs,
             import: false,
         });
         self.writes.push_back((command, Direction::Normal));
@@ -816,7 +826,7 @@ impl Canvas {
                 }
                 return toast::error(cx, t("canvas.history.changed"));
             }
-            command = command.guarded(Guard::Placement { frames, auto: self.auto, source: None, import: true });
+            command = command.guarded(Guard::Placement { frames, auto: self.auto, source: None, inputs: None, import: true });
         }
         command.on_success = completion.map(Box::new);
         self.writes.push_back((command, Direction::Normal));
@@ -1205,10 +1215,10 @@ impl Canvas {
                 self.relayout();
             }
         }
-        let added = if matches!(command.guard.as_deref(), Some(Guard::Placement { import: false, .. })) {
-            Some((&command.body["nodes"][0], &reply["nodes"][0]))
-        } else if command.method == Method::POST && path.ends_with("/nodes") {
+        let added = if command.method == Method::POST && path.ends_with("/nodes") {
             Some((&command.body, reply))
+        } else if matches!(command.guard.as_deref(), Some(Guard::Placement { import: false, .. })) {
+            Some((&command.body["nodes"][0], &reply["nodes"][0]))
         } else {
             None
         };

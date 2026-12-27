@@ -70,6 +70,15 @@ impl Launch {
         Self::collect(canvas, std::iter::once(node))
     }
 
+    pub(in crate::canvas) fn inputs(canvas: &Canvas, node: &Value) -> Option<Self> {
+        if array(&node["inputs"]).is_empty() {
+            return None;
+        }
+        let mut review = Self::new_node(canvas, node);
+        review.0.remove(key(node));
+        Some(review)
+    }
+
     fn collect<'a>(canvas: &'a Canvas, roots: impl IntoIterator<Item = &'a Value>) -> Self {
         let mut checks = HashMap::new();
         let mut inputs = Vec::new();
