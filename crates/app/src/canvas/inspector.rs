@@ -76,7 +76,6 @@ struct Edit {
     saving: usize,
     hidden: HashSet<String>,
     media: &'static str,
-    dialogue: bool,
 }
 
 pub(super) fn fields(node: &Value) -> Value {
@@ -362,7 +361,6 @@ impl Canvas {
             saving: 0,
             hidden: HashSet::new(),
             media: "both",
-            dialogue: false,
         });
     }
 
@@ -430,7 +428,10 @@ impl Canvas {
             if string(&edit.value["text"]).trim().is_empty() && array(&node["inputs"]).is_empty() {
                 return;
             }
-            self.save_and_send(Method::POST, "breakdown", json!({"language":language().code(),"dialogue":edit.dialogue}), cx);
+            if self.script_video(node) {
+                return self.prepare_watch(cx);
+            }
+            self.save_and_send(Method::POST, "breakdown", json!({"language":language().code(),"dialogue":false}), cx);
             return;
         }
         if !matches!(edit.kind.as_str(), "draft" | "generation") || node["bypass"] == true || running(node) || tool(node) {

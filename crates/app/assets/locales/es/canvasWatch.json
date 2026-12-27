@@ -1,0 +1,7 @@
+{
+  "checking": "Comprobando el vídeo y el coste de transcripción…",
+  "silent": "El vídeo no tiene audio. Solo se analizarán las imágenes.",
+  "noQuote": "No se pudo consultar el coste de transcripción. Vuelve a intentarlo o analiza solo las imágenes.",
+  "tooLong": "Elige un video de hasta {count} minutos",
+  "unreadable": "No se puede leer este video"
+}

@@ -1,7 +1,7 @@
 //! 节点面板按所选节点显示输入、设置与当前版本
 
 use super::super::layout::{media, output};
-use super::controls::{label, section, toggle};
+use super::controls::{label, section};
 use super::*;
 use crate::ui::{dialog, tooltip};
 
@@ -241,10 +241,6 @@ impl Canvas {
                 (false, false) => "canvas.script.breakdown",
             };
             return section()
-                .when(video, |b| {
-                    b.child(self.pick("dialogue", t("canvas.script.dialogue"), &json!(edit.dialogue), toggle(), cx))
-                        .when(edit.dialogue, |b| b.child(label(t("canvas.script.dialogueNote"), cx.theme())))
-                })
                 .child(
                     button::primary("canvas-breakdown", t(action))
                         .disabled(disabled || (blank && array(&node["inputs"]).is_empty()))

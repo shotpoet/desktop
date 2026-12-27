@@ -1,5 +1,8 @@
 //! 节点、连线、批量编辑、编组与画框
 
+mod watch;
+pub(super) use watch::Watch;
+
 use super::inspector::sources::{matches_role, primary_input};
 use super::*;
 use shotpoet_core::api::models::{InputMode, Kind};
@@ -111,6 +114,10 @@ impl Canvas {
         if matches!(kind, "text" | "script") {
             if let Some(source) = main {
                 if !self.owner() {
+                    return;
+                }
+                if kind == "script" && media(source) == "video" {
+                    self.prepare_watch(cx);
                     return;
                 }
                 let mut link = input(source);

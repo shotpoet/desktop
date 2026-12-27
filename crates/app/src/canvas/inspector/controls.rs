@@ -177,11 +177,6 @@ impl Canvas {
                 cx.notify();
                 return;
             }
-            "dialogue" => {
-                self.inspector.active.as_mut().unwrap().dialogue = choice == true;
-                cx.notify();
-                return;
-            }
             _ => {}
         }
         if (id.starts_with("input-") || id.starts_with("result-"))

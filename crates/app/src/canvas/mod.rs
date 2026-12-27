@@ -127,6 +127,7 @@ pub struct Canvas {
     drag: Option<Drag>,
     panel: Option<Panel>,
     removal: Option<edit::Removal>,
+    breakdown: edit::Watch,
     mode_change: Option<Value>,
     tools: toolbar::Toolbar,
     manage: manage::Manage,
@@ -220,6 +221,7 @@ impl Canvas {
             drag: None,
             panel: None,
             removal: None,
+            breakdown: Default::default(),
             mode_change: None,
             tools: toolbar::Toolbar::load(),
             manage: Default::default(),
@@ -841,6 +843,7 @@ impl Render for Canvas {
             .when(!self.studio.active(), |d| d.children(self.cut_view(window, cx)).children(self.resize_cut(cx)))
             .children(self.photo_view(window, cx))
             .children(self.run_dialog(window, cx))
+            .children(self.watch_dialog(window, cx))
             .children(self.director_progress(cx))
             .into_any_element()
     }

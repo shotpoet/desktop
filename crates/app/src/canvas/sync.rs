@@ -94,6 +94,7 @@ impl Canvas {
         self.drag = None;
         self.panel = None;
         self.removal = None;
+        self.breakdown = Default::default();
         self.mode_change = None;
         self.chat_open = false;
         self.assistant = Default::default();
@@ -634,6 +635,9 @@ impl Canvas {
             }
         }
         let path = &command.path;
+        if path.ends_with("/breakdown") && command.body["dialogue"] == true {
+            self.store.update(cx, |s, cx| s.load_profile(cx));
+        }
         if path == "/api/canvas/templates" || path.starts_with("/api/canvas/templates/") {
             self.template_changed(&command.method, path, reply, cx);
             return;

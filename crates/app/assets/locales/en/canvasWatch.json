@@ -1,0 +1,7 @@
+{
+  "checking": "Checking the video and dialogue recognition cost…",
+  "silent": "No audio track. Only the visuals will be analyzed.",
+  "noQuote": "Dialogue recognition pricing is unavailable. Retry or analyze the visuals only.",
+  "tooLong": "Choose a video of up to {count} minutes",
+  "unreadable": "This video can't be read"
+}
