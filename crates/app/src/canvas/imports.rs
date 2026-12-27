@@ -75,6 +75,7 @@ impl Canvas {
     }
 
     pub(super) fn open_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.wire_drop = None;
         let Some(target) = self.selected.first().and_then(|id| self.import_target(id)) else { return };
         self.imports.picker = Some(target);
         self.open_panel(Panel::Inputs, window, cx);
@@ -100,6 +101,7 @@ impl Canvas {
             return;
         }
         let target = self.imports.picker.take().filter(|_| for_input);
+        let wire = self.wire_drop.take().filter(|_| for_input);
         if for_input && target.is_none() {
             return;
         }
@@ -116,7 +118,7 @@ impl Canvas {
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = picked.await {
                 let _ = this.update(cx, |this, cx| {
-                    this.upload_at(paths.into_iter().map(UploadFile::path).collect(), origin, target, cx);
+                    this.upload_at(paths.into_iter().map(UploadFile::path).collect(), origin, target, wire, cx);
                 });
             }
         })
@@ -134,16 +136,23 @@ impl Canvas {
         if let Some(target) = &target {
             self.select(vec![target.key.clone()], cx);
         }
-        self.upload_at(paths.paths().iter().map(UploadFile::path).collect(), point, target, cx);
+        self.upload_at(paths.paths().iter().map(UploadFile::path).collect(), point, target, None, cx);
         cx.stop_propagation();
     }
 
     pub(super) fn upload_files(&mut self, files: Vec<UploadFile>, cx: &mut Context<Self>) {
         let (x, y) = self.center();
-        self.upload_at(files, self.world(x, y), None, cx);
+        self.upload_at(files, self.world(x, y), None, None, cx);
     }
 
-    fn upload_at(&mut self, files: Vec<UploadFile>, origin: XY, target: Option<Target>, cx: &mut Context<Self>) {
+    fn upload_at(
+        &mut self,
+        files: Vec<UploadFile>,
+        origin: XY,
+        target: Option<Target>,
+        wire: Option<edit::Landing>,
+        cx: &mut Context<Self>,
+    ) {
         if self.fetching || !self.owner() || files.is_empty() {
             return;
         }
@@ -207,7 +216,7 @@ impl Canvas {
             let _ = this.update(cx, |this, cx| {
                 this.fetching = false;
                 this.imports.progress = None;
-                this.import_media(entries, origin, target, cx);
+                this.import_media(entries, origin, target, wire, cx);
                 if this.closing {
                     this.close(cx);
                 }
@@ -226,16 +235,24 @@ impl Canvas {
             return;
         }
         let (x, y) = self.center();
-        self.import_media(vec![value.clone()], self.world(x, y), Some(target), cx);
+        let wire = self.wire_drop.take();
+        self.import_media(vec![value.clone()], self.world(x, y), Some(target), wire, cx);
         cx.notify();
     }
 
-    fn import_media(&mut self, entries: Vec<Value>, origin: XY, target: Option<Target>, cx: &mut Context<Self>) {
+    fn import_media(
+        &mut self,
+        entries: Vec<Value>,
+        origin: XY,
+        target: Option<Target>,
+        wire: Option<edit::Landing>,
+        cx: &mut Context<Self>,
+    ) {
         if !self.owner() || self.denied || entries.is_empty() {
             return;
         }
         let parent = target.as_ref().and_then(|t| self.boxes.get(&t.key)).copied();
-        let mut occupied: Vec<_> = self.boxes.values().copied().collect();
+        let mut occupied = self.occupied_nodes();
         let mut order = self.nodes.iter().filter_map(|n| n["order"].as_i64()).max().unwrap_or_default();
         let mut nodes = vec![];
         let mut links = vec![];
@@ -263,14 +280,20 @@ impl Canvas {
             item["inputs"] = json!([]);
             if !self.auto {
                 let mut r = Rect::from_node(&json!({"kind":"asset","upload":{"kind":entry["media"],
-                    "output":{"width":entry["width"],"height":entry["height"]}}}));
-                (r.x, r.y) = if let Some(parent) = parent {
-                    (parent.x - r.w - 160., parent.y + (parent.h - r.h) * 0.5)
+                    "output":{"aspect":entry["aspect"],"width":entry["width"],"height":entry["height"]}}}));
+                if let Some(wire) = wire {
+                    r = wire.place(r);
+                } else if let Some(parent) = parent {
+                    (r.x, r.y) = (parent.x - r.w - 160., parent.y + (parent.h - r.h) * 0.5);
                 } else {
-                    (origin.0 - r.w * 0.5, origin.1 - r.h * 0.5)
-                };
+                    (r.x, r.y) = (origin.0 - r.w * 0.5, origin.1 - r.h * 0.5);
+                }
                 let gap = (HEAD / self.scale).clamp(64., 160.);
-                let pos = layout::free_spot(r, occupied.iter().map(|rect| Rect { h: rect.h + gap, ..*rect }));
+                let pos = if wire.is_some() && nodes.is_empty() {
+                    r
+                } else {
+                    layout::free_spot(r, occupied.iter().map(|rect| Rect { h: rect.h + gap, ..*rect }))
+                };
                 item["x"] = json!(pos.x);
                 item["y"] = json!(pos.y);
                 if self.realtime()

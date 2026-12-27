@@ -454,10 +454,7 @@ impl Canvas {
             cx.notify();
         });
         self.close_photo(true, cx);
-        if let Some(rect) = self.boxes.get(node) {
-            self.anchor = Some(self.screen(rect.x + rect.w + 160., rect.y));
-        }
-        self.place(json!({"kind":"generation","generation":id}), cx);
+        self.place_refinement(&reply["generation"], node, cx);
         true
     }
 

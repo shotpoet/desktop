@@ -63,7 +63,8 @@ impl Canvas {
                 && (world.1 - (r.y + r.h / 2.)).abs() * self.scale <= 13.
             {
                 self.flush_inspector(cx);
-                self.drag = Some(Drag::Wire { source: id, end: world, left: !self.auto && world.0 < r.x + r.w * 0.5 });
+                let left = !self.auto && world.0 < r.x + r.w * 0.5;
+                self.drag = Some(Drag::Wire { source: id, start: pos, end: world, left, inward: left });
             } else if multi {
                 let mut next = self.selected.clone();
                 if next.contains(&id) {
@@ -149,7 +150,7 @@ impl Canvas {
                         .map(|n| key(n).to_owned()),
                 );
             }
-            Some(Drag::Wire { source, end, left }) => {
+            Some(Drag::Wire { source, end, left, .. }) => {
                 *end = world;
                 if !self.auto
                     && let Some(r) = self.boxes.get(source)
@@ -180,16 +181,41 @@ impl Canvas {
             None => return,
             Some(Drag::Pan { .. }) => self.viewport_changed(cx),
             Some(Drag::Select { .. }) => {}
-            Some(Drag::Wire { source, .. }) => {
-                if let Some(target) = self.hit(world, false).filter(|id| id != &source) {
-                    if let Some(link) = self.node(&source).map(edit::input) {
-                        self.connect(&[link], &target, window, cx);
+            Some(Drag::Wire { source, start, left, inward, .. }) => {
+                let moved = (start.0 - pos.0).hypot(start.1 - pos.1) > 4.;
+                let target = self.hit(world, false).filter(|id| moved && id != &source);
+                let mut sources = if self.selected.contains(&source) { self.selected.clone() } else { vec![] };
+                sources.retain(|id| id != &source);
+                sources.push(source.clone());
+                if let Some(target) = target {
+                    let reverse = self.node(&source).is_some_and(|n| n["kind"] == "draft")
+                        && !self.node(&target).is_some_and(|n| n["kind"] == "draft");
+                    if inward || reverse {
+                        if let Some(link) = self.node(&target).map(edit::input) {
+                            self.connect(&[link], &source, window, cx);
+                        }
+                    } else {
+                        let links: Vec<_> =
+                            sources.iter().filter(|id| **id != target).filter_map(|id| self.node(id).map(edit::input)).collect();
+                        self.connect(&links, &target, window, cx);
                     }
+                } else if inward {
+                    if self.owner()
+                        && self.node(&source).is_some_and(|n| self.accepts_inputs(n))
+                        && let Some(rect) = self.boxes.get(&source)
+                    {
+                        let point = if moved { world } else { (rect.x - 160., rect.y + rect.h / 2.) };
+                        self.select(vec![source], cx);
+                        self.open_inputs(window, cx);
+                        self.wire_drop = Some(edit::Landing { point, left });
+                    } else {
+                        toast::error(cx, t(if self.owner() { "canvas.wire.refused" } else { "canvas.share.ownerOnly" }));
+                    }
+                } else if !moved {
+                    self.continue_keys(sources, cx);
                 } else {
-                    let mut sources = if self.selected.contains(&source) { self.selected.clone() } else { vec![] };
-                    sources.retain(|id| id != &source);
-                    sources.push(source);
                     self.add_menu(sources, Some(pos), cx);
+                    self.wire_drop = Some(edit::Landing { point: world, left });
                 }
             }
             Some(Drag::Move { start, copy: true, .. }) => {

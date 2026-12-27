@@ -344,7 +344,11 @@ impl Canvas {
         }
         match panel {
             Panel::Replace => self.choose_replacement(&item.input(), window, cx),
-            Panel::Inputs => self.add_library_input(&item.input(), cx),
+            Panel::Inputs => {
+                let mut input = item.input();
+                input["aspect"] = item.output["aspect"].clone();
+                self.add_library_input(&input, cx);
+            }
             _ if self.library.picker(panel).is_some() => self.pick_character_file(item, window, cx),
             _ => {
                 if let Some(id) = self.placed_resource(item) {
@@ -356,7 +360,7 @@ impl Canvas {
                     if at.is_some() {
                         self.anchor = at;
                     }
-                    self.place(item.entry(), cx);
+                    self.place_resource(item.entry(), &item.kind, &item.output, cx);
                 }
                 self.panel = Some(Panel::Library);
                 cx.notify();

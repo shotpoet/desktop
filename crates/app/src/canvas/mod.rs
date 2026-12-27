@@ -87,7 +87,7 @@ enum Drag {
     Move { start: XY, copy: bool, original: HashMap<String, Rect> },
     Frame(manage::frames::FrameDrag),
     Select { start: XY, end: XY, keep: Vec<String> },
-    Wire { source: String, end: XY, left: bool },
+    Wire { source: String, start: XY, end: XY, left: bool, inward: bool },
 }
 
 pub struct Canvas {
@@ -143,6 +143,7 @@ pub struct Canvas {
     tools: toolbar::Toolbar,
     manage: manage::Manage,
     anchor: Option<XY>,
+    wire_drop: Option<edit::Landing>,
     sources: Vec<String>,
     filter: Entity<InputState>,
     library: panels::Library,
@@ -252,6 +253,7 @@ impl Canvas {
             tools: toolbar::Toolbar::load(),
             manage: Default::default(),
             anchor: None,
+            wire_drop: None,
             sources: vec![],
             filter,
             library: Default::default(),

@@ -299,7 +299,7 @@ impl Canvas {
                 lines.push(line);
             }
         }
-        if let Some(Drag::Wire { source, end, left }) = &self.drag
+        if let Some(Drag::Wire { source, end, left, .. }) = &self.drag
             && let Some(r) = self.boxes.get(source)
         {
             let a = port(screen(*r), *left);

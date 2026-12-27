@@ -1,0 +1,86 @@
+//! 新建节点的落点和归框。自由模式按中心位置判断，自动排版跟随主来源
+
+use super::*;
+
+#[derive(Clone, Copy)]
+pub(in crate::canvas) struct Landing {
+    pub point: XY,
+    pub left: bool,
+}
+
+impl Landing {
+    pub(in crate::canvas) fn place(self, size: Rect) -> Rect {
+        let x = self.point.0 - if self.left { size.w } else { 0. };
+        Rect { x: snap(x), y: snap(self.point.1 - size.h / 2.), ..size }
+    }
+}
+
+impl Canvas {
+    pub(in crate::canvas) fn occupied_nodes(&self) -> Vec<Rect> {
+        let mut sizes = layout::NodeSizes::new(&self.nodes);
+        self.nodes.iter().filter_map(|n| self.boxes.get(key(n)).copied().or_else(|| layout::positioned(n).then(|| sizes.rect(n)))).collect()
+    }
+
+    pub(in crate::canvas) fn place(&mut self, body: Value, cx: &mut Context<Self>) {
+        let size = layout::NodeSizes::new(&self.nodes).rect(&body);
+        self.place_node(body, size, None, cx);
+    }
+
+    pub(in crate::canvas) fn place_resource(&mut self, body: Value, kind: &str, result: &Value, cx: &mut Context<Self>) {
+        let size = Rect::from_node(&json!({"kind":"asset","upload":{"kind":kind,"output":result}}));
+        self.place_node(body, size, None, cx);
+    }
+
+    pub(in crate::canvas) fn place_refinement(&mut self, generation: &Value, source: &str, cx: &mut Context<Self>) {
+        let size = Rect::from_node(&json!({"kind":"generation","generation":generation}));
+        self.anchor = None;
+        self.place_node(json!({"kind":"generation","generation":generation["key"]}), size, Some(source), cx);
+    }
+
+    fn place_node(&mut self, mut body: Value, size: Rect, after: Option<&str>, cx: &mut Context<Self>) {
+        if self.read_only || self.denied || self.board.is_empty() {
+            return;
+        }
+        self.flush_inspector(cx);
+        let source = after.or_else(|| layout::parent(&body)).map(str::to_owned);
+        let wire = self.wire_drop.take().filter(|_| self.panel == Some(Panel::Add) && self.anchor.is_some() && !self.sources.is_empty());
+        let frame = if self.auto {
+            source.as_deref().and_then(|id| self.node(id)).and_then(|n| n["frame"].as_str())
+        } else {
+            let rect = if let Some(point) = wire {
+                point.place(size)
+            } else if let Some((x, y)) = self.anchor {
+                let (x, y) = self.world(x, y);
+                Rect { x: snap(x - size.w / 2.), y: snap(y - size.h / 2.), ..size }
+            } else {
+                let (x, y) = if let Some(parent) = source.as_deref().and_then(|id| self.boxes.get(id)) {
+                    (parent.x + parent.w + 160., parent.y)
+                } else {
+                    let (x, y) = self.center();
+                    let (x, y) = self.world(x, y);
+                    (x - size.w / 2., y - size.h / 2.)
+                };
+                layout::free_spot(Rect { x, y, ..size }, self.occupied_nodes().into_iter())
+            };
+            body["x"] = json!(rect.x);
+            body["y"] = json!(rect.y);
+            self.frame_at(rect)
+        };
+        let target = frame
+            .filter(|_| self.realtime())
+            .and_then(|id| self.frames.iter().find(|f| key(f) == id && f["locked"] != true && f["collapsed"] != true).cloned());
+        self.panel = None;
+        self.anchor = None;
+        self.sources.clear();
+        if let Some(frame) = target {
+            if key(&body).is_empty() {
+                body["key"] = json!(new_key());
+            }
+            body["frame"] = frame["key"].clone();
+            self.send_framed_node(body, frame, source, cx);
+        } else {
+            body["layoutVersion"] = json!(LAYOUT_VERSION);
+            self.send(Method::POST, self.endpoint("nodes"), body, cx);
+        }
+    }
+}

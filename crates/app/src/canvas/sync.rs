@@ -33,6 +33,7 @@ pub(super) struct Command {
 enum Guard {
     Group { id: String, name: String, hidden: bool },
     Frame(manage::frames::Guard),
+    Placement { frames: Vec<Value>, auto: bool, source: Option<String>, import: bool },
     Choice(results::Choice),
 }
 
@@ -41,9 +42,24 @@ impl Guard {
         Self::Group { id: key(g).to_owned(), name: g["name"].as_str().unwrap_or_default().to_owned(), hidden: g["hidden"] == true }
     }
 
-    fn matches(&self, content: &Content) -> bool {
+    fn matches(&self, snapshot: &Snapshot) -> bool {
+        let content = &snapshot.content;
         match self {
             Self::Frame(guard) => guard.matches(content),
+            Self::Placement { frames, auto, source, .. } => {
+                *auto == (snapshot.board["mode"] == "auto")
+                    && frames.iter().all(|frame| {
+                        content.frames.iter().any(|f| {
+                            key(f) == key(frame)
+                                && f["locked"] != true
+                                && f["collapsed"] != true
+                                && (*auto || ["x", "y", "w", "h"].iter().all(|field| f[*field].as_f64() == frame[*field].as_f64()))
+                        })
+                    })
+                    && source.as_deref().is_none_or(|id| {
+                        content.nodes.iter().any(|n| key(n) == id && (!*auto || frames.iter().any(|f| n["frame"] == f["key"])))
+                    })
+            }
             Self::Choice(choice) => choice.matches(content),
             Self::Group { id, name, hidden } => {
                 content.groups.iter().any(|g| key(g) == id && g["name"] == *name && (g["hidden"] == true) == *hidden)
@@ -591,6 +607,18 @@ impl Canvas {
         self.run_next(cx);
     }
 
+    pub(super) fn send_framed_node(&mut self, node: Value, frame: Value, source: Option<String>, cx: &mut Context<Self>) {
+        let body = json!({"nodes":[node],"frames":[],"layoutVersion":LAYOUT_VERSION});
+        let command = Command::new(Method::POST, self.endpoint("nodes/batch"), body).guarded(Guard::Placement {
+            frames: vec![frame],
+            auto: self.auto,
+            source,
+            import: false,
+        });
+        self.writes.push_back((command, Direction::Normal));
+        self.run_next(cx);
+    }
+
     pub(super) fn send_choice(&mut self, choice: results::Choice, cx: &mut Context<Self>) {
         if self.read_only || self.board.is_empty() {
             return;
@@ -622,8 +650,16 @@ impl Canvas {
     }
 
     pub(super) fn send_import(&mut self, nodes: Vec<Value>, attachment: Option<imports::Attachment>, cx: &mut Context<Self>) {
+        let ids: HashSet<_> = nodes.iter().filter_map(|n| n["frame"].as_str().filter(|id| !id.is_empty())).collect();
         let body = json!({"nodes":nodes,"frames":[],"layoutVersion":LAYOUT_VERSION});
         let mut command = Command::new(Method::POST, self.endpoint("nodes/batch"), body);
+        if !ids.is_empty() {
+            let frames: Vec<_> = self.frames.iter().filter(|f| ids.contains(key(f))).cloned().collect();
+            if frames.len() != ids.len() {
+                return toast::error(cx, t("canvas.history.changed"));
+            }
+            command = command.guarded(Guard::Placement { frames, auto: self.auto, source: None, import: true });
+        }
         command.on_success = attachment.map(|link| Box::new(Completion::Attach(link)));
         self.writes.push_back((command, Direction::Normal));
         self.run_next(cx);
@@ -685,13 +721,13 @@ impl Canvas {
                 }
                 if let Some(guard) = request.guard.as_deref() {
                     let snapshot = client.canvas_snapshot(&id, &slug, team.as_deref()).await?;
-                    let frame = matches!(guard, Guard::Frame(_));
+                    let frame = matches!(guard, Guard::Frame(_) | Guard::Placement { .. });
                     if (frame || matches!(guard, Guard::Choice(_)))
                         && (!editable(&client, &snapshot.content) || (frame && snapshot.content.at == 0))
                     {
                         return Err(Error::Status { status: 403, message: String::new() });
                     }
-                    if key(&snapshot.board) != board || !guard.matches(&snapshot.content) {
+                    if key(&snapshot.board) != board || !guard.matches(&snapshot) {
                         return Err(Error::Status { status: 409, message: String::new() });
                     }
                 }
@@ -926,8 +962,15 @@ impl Canvas {
                 self.relayout();
             }
         }
-        if command.method == Method::POST && path.ends_with("/nodes") && !key(reply).is_empty() {
-            self.published(&command.body["asset"], cx);
+        let added = if matches!(command.guard.as_deref(), Some(Guard::Placement { import: false, .. })) {
+            Some((&command.body["nodes"][0], &reply["nodes"][0]))
+        } else if command.method == Method::POST && path.ends_with("/nodes") {
+            Some((&command.body, reply))
+        } else {
+            None
+        };
+        if let Some((input, reply)) = added.filter(|(_, node)| !key(node).is_empty()) {
+            self.published(&input["asset"], cx);
             let id = key(reply).to_owned();
             if let Some(node) = self.nodes.iter_mut().find(|n| key(n) == id) {
                 *node = reply.clone();
@@ -935,7 +978,7 @@ impl Canvas {
                 self.nodes.push(reply.clone());
             }
             self.relayout();
-            let keep_library = self.panel == Some(Panel::Library) && matches!(command.body["kind"].as_str(), Some("asset" | "generation"));
+            let keep_library = self.panel == Some(Panel::Library) && matches!(input["kind"].as_str(), Some("asset" | "generation"));
             self.select(vec![id.clone()], cx);
             if keep_library {
                 self.panel = Some(Panel::Library);

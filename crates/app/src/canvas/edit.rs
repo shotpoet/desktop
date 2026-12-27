@@ -1,6 +1,8 @@
 //! 节点、连线、批量编辑、编组与画框
 
+mod placement;
 mod watch;
+pub(super) use placement::Landing;
 pub(super) use watch::Watch;
 
 use super::inspector::sources::{matches_role, primary_input};
@@ -82,6 +84,7 @@ impl Canvas {
         self.panel = Some(Panel::Add);
         self.sources = sources;
         self.anchor = anchor;
+        self.wire_drop = None;
         if self.realtime() {
             self.fetch_fixed_models(cx);
         }
@@ -89,7 +92,11 @@ impl Canvas {
     }
 
     pub(super) fn continue_from(&mut self, cx: &mut Context<Self>) {
-        self.sources = self.selected.clone();
+        self.continue_keys(self.selected.clone(), cx);
+    }
+
+    pub(super) fn continue_keys(&mut self, sources: Vec<String>, cx: &mut Context<Self>) {
+        self.sources = sources;
         self.anchor = None;
         let Some(source) = self.main_source() else { return };
         let video = media(source) == "video" || self.sources.iter().any(|id| self.node(id).is_some_and(|n| media(n) == "audio"));
@@ -220,36 +227,6 @@ impl Canvas {
             self.normalize_draft(&mut body, cx);
         }
         self.place(body, cx);
-    }
-
-    pub(super) fn place(&mut self, mut body: Value, cx: &mut Context<Self>) {
-        self.flush_inspector(cx);
-        body["layoutVersion"] = json!(LAYOUT_VERSION);
-        if !self.auto {
-            let mut rect = Rect::from_node(&body);
-            if let Some((x, y)) = self.anchor {
-                let world = self.world(x, y);
-                rect.x = world.0 - rect.w / 2.;
-                rect.y = world.1 - rect.h / 2.;
-            } else if let Some(r) = layout::parent(&body).and_then(|id| self.boxes.get(id)) {
-                rect.x = r.x + r.w + 160.;
-                rect.y = r.y;
-            } else {
-                let c = self.center();
-                let (x, y) = self.world(c.0, c.1);
-                rect.x = x - rect.w / 2.;
-                rect.y = y - rect.h / 2.;
-            }
-            while let Some(other) = self.boxes.values().find(|r| r.overlaps(rect.around())) {
-                rect.y = other.y + other.h + 100.;
-            }
-            body["x"] = json!(snap(rect.x));
-            body["y"] = json!(snap(rect.y));
-        }
-        self.panel = None;
-        self.anchor = None;
-        self.sources.clear();
-        self.send(Method::POST, self.endpoint("nodes"), body, cx);
     }
 
     pub(super) fn change(&mut self, mut body: Value, cx: &mut Context<Self>) {
