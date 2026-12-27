@@ -101,6 +101,8 @@ pub struct Canvas {
     loading: bool,
     failed: bool,
     refresh_pending: bool,
+    full_pending: bool,
+    loose: bool,
     revision: u64,
     writes: VecDeque<(Command, Direction)>,
     undo: Vec<Command>,
@@ -121,6 +123,8 @@ pub struct Canvas {
     space: bool,
     drag: Option<Drag>,
     panel: Option<Panel>,
+    removal: Option<edit::Removal>,
+    mode_change: Option<Value>,
     tools: toolbar::Toolbar,
     manage: manage::Manage,
     anchor: Option<XY>,
@@ -189,6 +193,8 @@ impl Canvas {
             loading: false,
             failed: false,
             refresh_pending: false,
+            full_pending: false,
+            loose: false,
             revision: 0,
             writes: VecDeque::new(),
             undo: vec![],
@@ -209,6 +215,8 @@ impl Canvas {
             space: false,
             drag: None,
             panel: None,
+            removal: None,
+            mode_change: None,
             tools: toolbar::Toolbar::load(),
             manage: Default::default(),
             anchor: None,
@@ -306,12 +314,18 @@ impl Canvas {
         if self.selected.len() == 1 && self.boxes.contains_key(&self.selected[0]) { 310. } else { 0. }
     }
 
+    fn visible_size(&self) -> XY {
+        ((self.size.0 - self.inspector_width()).max(1.), self.size.1)
+    }
+
     fn relayout(&mut self) {
         if self.manage.solo.as_deref().is_some_and(|id| id != "ungrouped" && !self.groups.iter().any(|g| key(g) == id)) {
             self.manage.solo = None;
         }
         let visible = layout::visible(&self.nodes, &self.groups, &self.frames, self.manage.solo.as_deref(), self.manage.hide_ungrouped);
-        self.boxes = layout::arrange(&self.nodes, &visible, self.auto);
+        self.loose = !self.auto && visible.iter().any(|n| !layout::positioned(n));
+        let center = (!self.auto).then(|| self.world(self.size.0 / 2., self.size.1 / 2.));
+        self.boxes = layout::arrange(&self.nodes, &visible, center);
         self.frame_boxes.clear();
         for f in &self.frames {
             let mut r = Rect { x: num(&f["x"]), y: num(&f["y"]), w: num(&f["w"]), h: num(&f["h"]) };
@@ -597,6 +611,15 @@ impl Canvas {
 
 impl Render for Canvas {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.panel != Some(Panel::Remove) {
+            self.removal = None;
+        }
+        if self.panel != Some(Panel::Mode) {
+            self.mode_change = None;
+        }
+        if self.loose {
+            self.place_loose(cx);
+        }
         let p = cx.theme();
         let bounds = self.bounds.get().size;
         if bounds.width > px(0.) {
@@ -638,7 +661,8 @@ impl Render for Canvas {
                 });
         } else if !self.studio.active() && !self.cut.full() {
             self.load_video_poster(cx);
-            area = area.child(self.surface(p, cx)).child(self.toolbar(p, cx)).child(self.controls(p, cx));
+            area =
+                area.child(self.surface(p, cx)).child(self.live_overlay(window, cx)).child(self.toolbar(p, cx)).child(self.controls(p, cx));
             if self.minimap {
                 area = area.child(self.map_view(p, cx));
             }
@@ -666,7 +690,6 @@ impl Render for Canvas {
                     ),
                 );
             }
-            area = area.child(self.live_overlay(window, cx));
             if let Some(view) = &self.viewer {
                 area = area.child(div().absolute().inset_0().bg(p.overlay_image).occlude().p(px(50.)).child(view.clone()).child(
                     div().absolute().right(px(14.)).top(px(12.)).bg(p.surface).rounded_full().child(
@@ -743,6 +766,11 @@ impl Render for Canvas {
                     return;
                 }
                 if event.keystroke.key == "escape" {
+                    if this.cancel_pin() {
+                        cx.stop_propagation();
+                        cx.notify();
+                        return;
+                    }
                     if this.viewer.take().is_some() {
                         cx.notify();
                         return;

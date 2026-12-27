@@ -82,16 +82,21 @@ fn unchanged(board: &Value, route: &str, body: &Value) -> bool {
                         .is_none_or(|name| node["name"].as_str().unwrap_or_default() == name.as_str().unwrap_or_default())
             })
         }),
-        "layout" => body["expectPositions"].as_object().is_none_or(|items| {
-            items.iter().all(|(id, position)| {
-                records
-                    .get(id.as_str())
-                    .is_some_and(|node| node["x"].as_f64() == position[0].as_f64() && node["y"].as_f64() == position[1].as_f64())
-            })
-        }),
+        "layout" => {
+            body.get("expectMode").is_none_or(|mode| board["board"]["mode"] == *mode)
+                && body["expectPositions"].as_object().is_none_or(|items| {
+                    records.values().filter(|n| n["x"].is_number() && n["y"].is_number()).count() == items.len()
+                        && items.iter().all(|(id, position)| {
+                            records.get(id.as_str()).is_some_and(|node| {
+                                node["x"].as_f64() == position[0].as_f64() && node["y"].as_f64() == position[1].as_f64()
+                            })
+                        })
+                })
+        }
         "removals" => {
             let Some(expected) = body["expect"]["nodes"].as_object() else { return true };
-            expected.iter().all(|(id, fields)| records.get(id.as_str()).is_some_and(|node| matches_fields(node, fields)))
+            body["expect"]["links"].as_object().is_none_or(|links| links.keys().all(|id| records.contains_key(id.as_str())))
+                && expected.iter().all(|(id, fields)| records.get(id.as_str()).is_some_and(|node| matches_fields(node, fields)))
                 && records.iter().filter(|(id, _)| !expected.contains_key(**id)).all(|(id, node)| {
                     let links: Vec<_> = node["inputs"]
                         .as_array()
@@ -115,6 +120,7 @@ impl Client {
             return Err(invalid());
         }
         if (route == "nodes" && method == Method::PATCH)
+            || body.get("expectMode").is_some()
             || body.get("expectPositions").is_some()
             || (route == "removals" && body["expect"].is_object())
         {

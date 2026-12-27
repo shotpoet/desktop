@@ -116,6 +116,7 @@
     "use": "Use result {number}"
   },
   "history": {
+    "changed": "The canvas changed. Review the latest version and try again.",
     "title": "Version history",
     "version": "Version {number}",
     "undo": "Undo",

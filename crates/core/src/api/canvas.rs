@@ -1,5 +1,7 @@
 //! 画布快照、增量与写入。每个视图的请求和房间事件使用相同的客户端标识
 
+use std::time::Duration;
+
 use reqwest::{Method, multipart};
 use serde::Deserialize;
 use serde_json::Value;
@@ -83,14 +85,14 @@ impl Client {
     pub async fn canvas_snapshot_for(&self, client: &str, slug: &str, team: Option<&str>, member: &str) -> Result<Snapshot, Error> {
         if self.is_canvas_guest() {
             let request = self.request(Method::GET, "/api/canvas/board")?.header("X-Canvas-Client", client);
-            return self.json(request).await;
+            return self.json(request.timeout(Duration::from_secs(45))).await;
         }
         let slug: String = url::form_urlencoded::byte_serialize(slug.as_bytes()).collect();
         let mut request = self.request(Method::GET, &format!("/api/canvas/projects/{slug}"))?.header("X-Canvas-Client", client);
         if let Some(key) = team {
             request = request.query(&[("team", key)]);
         }
-        let mut snapshot: Snapshot = self.json(request).await?;
+        let mut snapshot: Snapshot = self.json(request.timeout(Duration::from_secs(45))).await?;
         let board = &mut snapshot.board;
         let tag = board["memberTag"].as_str().filter(|s| !s.is_empty()).or_else(|| team.map(|_| member));
         if let Some(tag) = tag {
@@ -109,7 +111,7 @@ impl Client {
 
     pub async fn canvas_delta(&self, client: &str, board: &str, since: i64) -> Result<Delta, Error> {
         let path = format!("/api/canvas/boards/{board}/delta?since={since}");
-        self.json(self.request(Method::GET, &path)?.header("X-Canvas-Client", client)).await
+        self.json(self.request(Method::GET, &path)?.header("X-Canvas-Client", client).timeout(Duration::from_secs(25))).await
     }
 
     pub async fn canvas_write(&self, client: &str, method: Method, path: &str, body: &Value) -> Result<(u16, Value), Error> {

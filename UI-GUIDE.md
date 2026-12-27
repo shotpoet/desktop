@@ -30,11 +30,13 @@ pages/                                   整页内容：新建项目起始页、
 ## 界面驱动（验证用，调试构建）
 
 ```
-scripts/run-driven.sh SHOTPOET_URL=http://127.0.0.1:29021 SHOTPOET_SESSION=mock-session-token SHOTPOET_LANG=zh-CN
+scripts/run-driven.sh SHOTPOET_DRIVER_HIDDEN=1 SHOTPOET_URL=http://127.0.0.1:29021 SHOTPOET_SESSION=mock-session-token SHOTPOET_LANG=zh-CN
 scripts/drive.py /tmp/shotpoet-driver-$(basename $PWD).sock 'wait 1500' 'click 100 132' 'wait 1000' 'screenshot /tmp/a.png'
 ```
 
-命令（一行一条，每条回一行 JSON）：`windows`、`click X Y`（窗口内逻辑像素）、`click id:… / label:…`（只能找到 gpui-kit 组件，自绘 div 用坐标）、`move`、`down`、`up`、`drag X Y X Y`、`scroll X Y dx dy`、`key cmd+a`、`type 文字`、`wait 毫秒`、`resize 1280x800`、`appearance dark|light`、`screenshot 路径`、`record …`、`quit`。窗口不可见时只在截图、驱动命令时才绘制，所以操作后先 `wait` 再 `screenshot`。
+命令（一行一条，每条回一行 JSON）：`windows`、`click X Y`（窗口内逻辑像素）、`click id:… / label:…`（只能找到 gpui-kit 组件，自绘 div 用坐标）、`move`、`down`、`up`、`drag X Y X Y`、`scroll X Y dx dy`、`key cmd-a`、`type 文字`、`wait 毫秒`、`resize 1280 800`、`appearance dark|light`、`screenshot 路径`、`record …`、`quit`。窗口不可见时只在截图、驱动命令时才绘制，所以操作后先 `wait` 再 `screenshot`。
+`SHOTPOET_DRIVER_HIDDEN=1` 让调试构建在启用界面驱动时创建不可见窗口。多客户端验证时，每个实例使用单独的驱动套接字和 `--user-data-dir`。
+
 `SHOTPOET_SESSION` 直接注入模拟会话，`SHOTPOET_LANG` 指定语言，`SHOTPOET_URL` 指向模拟站点；**开发中不要走浏览器登录，不要用 `open` 前台启动应用**（会抢用户焦点）。`run-driven.sh` 会按 worktree 目录名生成套接字、进程号文件与日志，多个代理同时运行互不影响；结束用 `scripts/stop-driven.sh`（只按进程号结束，**不要用 `pkill -f` 按名字杀进程**，会误杀别人的）。
 
 ## 端口分配（多个代理同时运行，务必用自己的）

@@ -130,6 +130,10 @@ impl Rect {
     }
 }
 
+pub(super) fn positioned(n: &Value) -> bool {
+    n["x"].is_number() && n["y"].is_number()
+}
+
 pub(super) fn parent(node: &Value) -> Option<&str> {
     node["inputs"][0]["node"].as_str().filter(|&s| s != key(node))
 }
@@ -196,9 +200,12 @@ pub(super) fn visible_parents<'a>(all: &'a [Value], visible: &[&'a Value]) -> Ha
 }
 
 /// 先按主输入构建树，计算每列最大宽度与各子树高度，再将父节点和子树垂直居中
-pub(super) fn arrange(all: &[Value], nodes: &[&Value], auto: bool) -> HashMap<String, Rect> {
-    let parents = visible_parents(all, nodes);
+pub(super) fn arrange(all: &[Value], nodes: &[&Value], free_center: Option<XY>) -> HashMap<String, Rect> {
     let mut rects: HashMap<_, _> = nodes.iter().map(|n| (key(n).to_owned(), Rect::from_node(n))).collect();
+    if free_center.is_some() && nodes.iter().all(|n| positioned(n)) {
+        return rects;
+    }
+    let parents = visible_parents(all, nodes);
     let mut roots = vec![];
     let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
     for n in nodes {
@@ -207,6 +214,41 @@ pub(super) fn arrange(all: &[Value], nodes: &[&Value], auto: bool) -> HashMap<St
         } else {
             roots.push(key(n));
         }
+    }
+    if let Some(center) = free_center {
+        let mut placed: Vec<_> =
+            all.iter().filter(|n| positioned(n)).map(|n| rects.get(key(n)).copied().unwrap_or_else(|| Rect::from_node(n))).collect();
+        let loose: HashSet<_> = nodes.iter().filter(|n| !positioned(n)).map(|n| key(n)).collect();
+        let mut order = roots;
+        let mut i = 0;
+        while i < order.len() {
+            let id = order[i];
+            i += 1;
+            if let Some(kids) = children.get(id) {
+                order.extend_from_slice(kids);
+            }
+            if !loose.contains(id) {
+                continue;
+            }
+            let mut r = rects[id];
+            let (x, y) =
+                parents.get(id).and_then(|p| rects.get(*p)).map_or((center.0 - r.w / 2., center.1 - r.h / 2.), |p| (p.x + p.w + 160., p.y));
+            r.x = snap(x);
+            r.y = snap(y);
+            let mut column: Vec<_> = placed.iter().filter(|v| v.x < r.x + r.w + 16. && v.x + v.w + 16. > r.x).collect();
+            column.sort_by(|a, b| a.y.total_cmp(&b.y));
+            for v in column {
+                if v.y >= r.y + r.h + HEAD + 16. {
+                    break;
+                }
+                if v.y + v.h + HEAD + 16. > r.y {
+                    r.y = ((v.y + v.h + HEAD + 16.) / 8.).ceil() * 8.;
+                }
+            }
+            placed.push(r);
+            rects.insert(id.to_owned(), r);
+        }
+        return rects;
     }
     let mut widths: Vec<f32> = vec![];
     let mut order: Vec<_> = roots.iter().map(|&k| (k, 0usize)).collect();
@@ -239,11 +281,13 @@ pub(super) fn arrange(all: &[Value], nodes: &[&Value], auto: bool) -> HashMap<St
         tops.insert(root, y);
         y += heights[root].0 + 240.;
     }
-    let mut positions = HashMap::new();
     for (id, d) in order {
         let (total, kids) = heights[id];
         let top = tops[id];
-        positions.insert(id, (widths[d], top + HEAD + (total - rects[id].h - HEAD) * 0.5));
+        if let Some(r) = rects.get_mut(id) {
+            r.x = widths[d];
+            r.y = top + HEAD + (total - r.h - HEAD) * 0.5;
+        }
         if let Some(keys) = children.get(id) {
             let mut child_top = top + (total - kids) * 0.5;
             for k in keys {
@@ -251,34 +295,6 @@ pub(super) fn arrange(all: &[Value], nodes: &[&Value], auto: bool) -> HashMap<St
                 child_top += heights[k].0 + 72.;
             }
         }
-    }
-    let mut placed: Vec<Rect> = vec![];
-    for n in nodes {
-        if !auto && n["x"].is_number() && n["y"].is_number() {
-            placed.push(rects[key(n)]);
-        }
-    }
-    for n in nodes {
-        if !auto && n["x"].is_number() && n["y"].is_number() {
-            continue;
-        }
-        let id = key(n);
-        let mut r = rects[id];
-        if let Some(&(x, y)) = positions.get(id) {
-            r.x = x;
-            r.y = y;
-        }
-        if !auto {
-            if let Some(p) = parents.get(key(n)).and_then(|&p| rects.get(p)) {
-                r.x = p.x + p.w + 160.;
-                r.y = p.y;
-            }
-            while let Some(other) = placed.iter().find(|v| v.overlaps(r.around())) {
-                r.y = snap(other.y + other.h + 100.);
-            }
-            placed.push(r);
-        }
-        rects.insert(id.to_owned(), r);
     }
     rects
 }

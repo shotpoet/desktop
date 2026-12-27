@@ -137,14 +137,10 @@ impl Canvas {
     pub(super) fn toolbar(&self, p: Palette, cx: &Context<Self>) -> AnyElement {
         let vertical = self.tools.vertical();
         let mut items = vec![
-            tool("board-select", "cursor", "canvas.header.select", !self.hand, p).on_click(cx.listener(|this, _, _, cx| {
-                this.hand = false;
-                cx.notify();
-            })),
-            tool("board-hand", "hand", "canvas.header.hand", self.hand, p).on_click(cx.listener(|this, _, _, cx| {
-                this.hand = true;
-                cx.notify();
-            })),
+            tool("board-select", "cursor", "canvas.header.select", !self.hand && !self.commenting(), p)
+                .on_click(cx.listener(|this, _, _, cx| this.choose_pointer(false, cx))),
+            tool("board-hand", "hand", "canvas.header.hand", self.hand, p)
+                .on_click(cx.listener(|this, _, _, cx| this.choose_pointer(true, cx))),
         ];
         for (panel, id, glyph, label) in [
             (Panel::Add, "board-add", "plus", "canvas.menu.newNode"),
@@ -185,7 +181,7 @@ impl Canvas {
         }
         if !self.read_only && self.realtime() {
             items.push(
-                tool("board-comment", "chat-plus", "canvas.comments.add", false, p)
+                tool("board-comment", "chat-plus", "canvas.comments.add", self.commenting(), p)
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_comments(cx))),
             );
         }

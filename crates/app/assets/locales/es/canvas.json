@@ -116,6 +116,7 @@
     "use": "Usar el resultado {number}"
   },
   "history": {
+    "changed": "El lienzo ha cambiado. Revisa los cambios y vuelve a intentarlo.",
     "title": "Historial de versiones",
     "version": "Versión {number}",
     "undo": "Deshacer",

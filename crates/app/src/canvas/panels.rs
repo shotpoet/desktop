@@ -29,8 +29,16 @@ impl Canvas {
         if matches!(panel, Panel::Library | Panel::Templates | Panel::Replace) && !self.owner() {
             return;
         }
+        if self.commenting() {
+            self.choose_pointer(false, cx);
+        }
         let anchor = self.anchor.take().filter(|_| self.panel == Some(Panel::Add) && matches!(panel, Panel::Templates | Panel::Library));
         self.panel = (self.panel != Some(panel)).then_some(panel);
+        self.mode_change = (self.panel == Some(Panel::Mode)).then(|| self.mode_request());
+        self.removal = if self.panel == Some(Panel::Remove) { self.confirm_removal() } else { None };
+        if self.panel == Some(Panel::Remove) && self.removal.is_none() {
+            self.panel = None;
+        }
         self.anchor = anchor;
         self.sources.clear();
         self.focus.focus(window, cx);
@@ -553,18 +561,20 @@ impl Canvas {
                     .child(div().p(px(8.)).t_body().child(t(if self.auto { "canvas.mode.freeText" } else { "canvas.mode.autoText" })))
                     .child(
                         button::primary("switch-layout", t(if self.auto { "canvas.mode.freeOk" } else { "canvas.mode.autoOk" }))
+                            .disabled(self.busy)
                             .on_click(cx.listener(|this, _, _, cx| this.switch_mode(cx))),
                     );
             }
             Panel::Remove => {
+                let Some(removal) = self.removal.as_ref() else { return div().into_any_element() };
                 body = body
-                    .child(div().p(px(8.)).t_body().child(t_with("canvas.remove.text", &[("count", self.selected.len().to_string())])))
+                    .child(div().p(px(8.)).t_body().child(t_with("canvas.remove.text", &[("count", removal.roots.len().to_string())])))
                     .child(
                         button::danger("remove-nodes", t("canvas.remove.ok"))
                             .on_click(cx.listener(|this, _, _, cx| this.remove(false, cx))),
                     );
-                let count = self.subtree().len();
-                if count > self.selected.len() {
+                let count = removal.count();
+                if count > removal.roots.len() {
                     body = body
                         .child(div().p(px(8.)).t_body().child(t_with("canvas.remove.textWithSteps", &[("count", count.to_string())])))
                         .child(
@@ -695,11 +705,7 @@ impl Canvas {
                         if self.hand { "select" } else { "hand" },
                         if self.hand { "canvas.menu.selectTool" } else { "canvas.menu.handTool" },
                     )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.panel = None;
-                        this.hand = !this.hand;
-                        cx.notify();
-                    })),
+                    .on_click(cx.listener(|this, _, _, cx| this.choose_pointer(!this.hand, cx))),
                 );
         }
         let label = if panel == Panel::Nodes && !self.manage.list.quick {

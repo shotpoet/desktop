@@ -113,6 +113,7 @@
     "use": "使用第 {number} 个结果"
   },
   "history": {
+    "changed": "画布内容已变化，操作未生效。请确认最新内容后重试",
     "title": "版本历史",
     "version": "版本 {number}",
     "undo": "撤销",

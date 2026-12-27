@@ -67,7 +67,7 @@ pub enum Signal {
     Other,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct Spot {
     /// 附着节点时为节点内的比例，否则为画布坐标
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -97,6 +97,7 @@ pub enum Discussion {
     Post(Spot, String),
     Reply(String, String),
     Edit(String, String),
+    Move(String, Spot),
     Resolve(String, bool),
     Delete(String),
 }
@@ -250,6 +251,7 @@ impl Room {
             }
             Discussion::Reply(parent, text) => self.request(Method::POST, "comments")?.json(&json!({"parent": parent, "text": text})),
             Discussion::Edit(key, text) => one(Method::PATCH, key)?.json(&json!({"text":text})),
+            Discussion::Move(key, spot) => one(Method::PATCH, key)?.json(&json!({"node":spot.node,"x":spot.x,"y":spot.y})),
             Discussion::Resolve(key, resolved) => one(Method::PATCH, key)?.json(&json!({"resolved": resolved})),
             Discussion::Delete(key) => one(Method::DELETE, key)?,
         };

@@ -19,6 +19,16 @@ pub(super) struct Comments {
     reading: Option<Task<()>>,
     pending: bool,
     saving: Option<Task<()>>,
+    pin: Option<Pin>,
+}
+
+struct Pin {
+    key: String,
+    original: Spot,
+    start: XY,
+    offset: XY,
+    current: Option<XY>,
+    opened: bool,
 }
 
 pub(super) struct Thread {
@@ -38,6 +48,24 @@ impl Thread {
 }
 
 impl Canvas {
+    pub(in crate::canvas) fn cancel_pin(&mut self) -> bool {
+        self.room.comments.pin.take().is_some()
+    }
+
+    pub(in crate::canvas) fn commenting(&self) -> bool {
+        self.room.comments.active
+    }
+
+    pub(in crate::canvas) fn choose_pointer(&mut self, hand: bool, cx: &mut Context<Self>) {
+        self.hand = hand;
+        self.room.comments.active = false;
+        self.room.comments.pin = None;
+        self.room.comments.listing = None;
+        self.room.comments.thread = None;
+        self.panel = None;
+        cx.notify();
+    }
+
     pub(in crate::canvas) fn toggle_comments(&mut self, cx: &mut Context<Self>) {
         if self.read_only || !self.realtime() {
             return;
@@ -46,7 +74,9 @@ impl Canvas {
         self.room.comments.listing = None;
         self.room.comments.active = !self.room.comments.active;
         self.room.comments.thread = None;
+        self.room.comments.pin = None;
         if self.room.comments.active {
+            self.hand = false;
             self.reload_comments(cx);
         }
         cx.notify();
@@ -83,6 +113,11 @@ impl Canvas {
                     }
                     return;
                 };
+                if let Some(pin) = &state.pin
+                    && !items.iter().any(|item| item.key == pin.key && item.spot == pin.original)
+                {
+                    state.pin = None;
+                }
                 if let Some(thread) = &mut state.thread
                     && let Some(key) = &thread.parent
                 {
@@ -109,8 +144,7 @@ impl Canvas {
         }));
     }
 
-    fn spot_at(&self, position: Point<Pixels>) -> Spot {
-        let (x, y) = self.local(position);
+    fn spot_at(&self, (x, y): XY) -> Spot {
         let (x, y) = self.world(x, y);
         for node in self.nodes.iter().rev() {
             let Some(key) = node["key"].as_str() else { continue };
@@ -120,7 +154,7 @@ impl Canvas {
                 && (left..=left + w).contains(&x)
                 && (top..=top + h).contains(&y)
             {
-                return Spot { node: key.to_owned(), x: (x - left) / w, y: (y - top) / h };
+                return Spot { node: key.to_owned(), x: ((x - left) / w).clamp(0., 1.), y: ((y - top) / h).clamp(0., 1.) };
             }
         }
         Spot { node: String::new(), x: x.round(), y: y.round() }
@@ -140,6 +174,36 @@ impl Canvas {
             let rect = self.frame_boxes.get(frame)?;
             Some(self.screen(rect.x + rect.w / 2., rect.y + rect.h / 2.))
         })
+    }
+
+    fn drag_pin(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let (x, y) = self.local(position);
+        let Some(pin) = &mut self.room.comments.pin else { return };
+        if pin.current.is_none() && (x - pin.start.0).hypot(y - pin.start.1) < 4. {
+            return;
+        }
+        pin.current = Some((x - pin.offset.0, y - pin.offset.1));
+        self.presence(Some((x, y)));
+        cx.notify();
+    }
+
+    fn release_pin(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.drag_pin(event.position, cx);
+        let Some(pin) = self.room.comments.pin.take() else { return };
+        if let Some((x, y)) = pin.current {
+            if x >= 0. && x < self.size.0 - self.inspector_width() && y >= 0. && y <= self.size.1 {
+                let spot = self.spot_at((x, y));
+                if spot != pin.original {
+                    self.change_comment(Discussion::Move(pin.key, spot), window, cx);
+                }
+            }
+        } else if pin.opened {
+            self.room.comments.thread = None;
+            self.focus.focus(window, cx);
+        } else {
+            self.open_thread(pin.original, Some(pin.key), window, cx);
+        }
+        cx.notify();
     }
 
     fn comment_input(label: &str, text: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Entity<TextareaState> {
@@ -217,6 +281,7 @@ impl Canvas {
             Discussion::Delete(key) => state.thread.as_ref().and_then(|it| it.parent.as_ref()) == Some(key),
             _ => false,
         };
+        let posted = matches!(change, Discussion::Post(..));
         let edit = matches!(change, Discussion::Edit(..));
         let reply = matches!(change, Discussion::Reply(..));
         state.saving = Some(cx.spawn_in(window, async move |this, cx| {
@@ -228,6 +293,9 @@ impl Canvas {
                     return;
                 }
                 if let Ok(Ok(())) = result {
+                    if posted {
+                        state.active = false;
+                    }
                     if close {
                         state.thread = None;
                         this.focus.focus(window, cx);
@@ -271,7 +339,7 @@ impl Canvas {
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     this.stop_following(cx);
-                    this.open_thread(this.spot_at(event.position), None, window, cx);
+                    this.open_thread(this.spot_at(this.local(event.position)), None, window, cx);
                 }),
             ));
         }
@@ -280,8 +348,9 @@ impl Canvas {
             if item.resolved && !state.active && !active {
                 continue;
             }
-            let Some((x, y)) = self.comment_position(&item.spot) else { continue };
-            if x < -32. || x > self.size.0 || y < 0. || y > self.size.1 + 32. {
+            let moving = state.pin.as_ref().filter(|pin| pin.key == item.key).and_then(|pin| pin.current);
+            let Some((x, y)) = moving.or_else(|| self.comment_position(&item.spot)) else { continue };
+            if x < -32. || x > self.size.0 - self.inspector_width() || y < 0. || y > self.size.1 + 32. {
                 continue;
             }
             let key = item.key.clone();
@@ -309,16 +378,23 @@ impl Canvas {
                     .tooltip(tooltip::text(t_with("canvas.comments.open", &[("name", name)])))
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this, _, window, cx| {
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                             cx.stop_propagation();
-                            this.stop_following(cx);
-                            if active {
-                                this.room.comments.thread = None;
-                                this.focus.focus(window, cx);
-                                cx.notify();
-                            } else {
-                                this.open_thread(spot.clone(), Some(key.clone()), window, cx);
+                            if this.room.comments.saving.is_some() {
+                                return;
                             }
+                            this.stop_following(cx);
+                            this.focus.focus(window, cx);
+                            let start = this.local(event.position);
+                            this.room.comments.pin = Some(Pin {
+                                key: key.clone(),
+                                original: spot.clone(),
+                                start,
+                                offset: (start.0 - x, start.1 - y),
+                                current: None,
+                                opened: active,
+                            });
+                            cx.notify();
                         }),
                     ),
             );
@@ -368,11 +444,31 @@ impl Canvas {
                     .top(px(top.clamp(12., (self.size.1 - height - 12.).max(12.)))),
             );
         }
+        if state.pin.is_some() {
+            layer = layer.child(
+                div()
+                    .id("comment-drag")
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .cursor(CursorStyle::ClosedHand)
+                    .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| this.drag_pin(event.position, cx)))
+                    .on_mouse_up(MouseButton::Left, cx.listener(Self::release_pin))
+                    .on_mouse_up_out(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.cancel_pin();
+                            cx.notify();
+                        }),
+                    ),
+            );
+        }
         layer
     }
 
     fn comment_panel(&self, thread: &Thread, root: Option<&Comment>, cx: &mut Context<Self>) -> Stateful<Div> {
         let p = cx.theme();
+        let pin = root.and_then(|item| self.comment_position(&item.spot));
         let mut panel = div()
             .id("comment-panel")
             .v_flex()
@@ -392,7 +488,13 @@ impl Canvas {
                     cx.stop_propagation();
                 }
             }))
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+            .on_mouse_down_out(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                if let Some((left, bottom)) = pin {
+                    let (x, y) = this.local(event.position);
+                    if (left..=left + 32.).contains(&x) && (bottom - 32.0..=bottom).contains(&y) {
+                        return;
+                    }
+                }
                 this.room.comments.thread = None;
                 cx.notify();
             }));

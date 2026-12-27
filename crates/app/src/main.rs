@@ -157,6 +157,10 @@ fn main() {
 }
 
 fn open_main_window(cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity<root::Root>)>> {
+    // 界面驱动可在离屏窗口内验证多个客户端
+    let hidden = cfg!(all(feature = "driver", debug_assertions))
+        && std::env::var_os("GPUI_KIT_DRIVER").is_some()
+        && std::env::var_os("SHOTPOET_DRIVER_HIDDEN").is_some_and(|value| value == "1");
     // 记住的窗口位置与大小：仍在某块显示器内时沿用，否则居中
     let saved = workspace::layout::Layout::load().window.filter(|rect| {
         let bounds = Bounds::new(point(px(rect.x), px(rect.y)), size(px(rect.width), px(rect.height)));
@@ -168,6 +172,8 @@ fn open_main_window(cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity<root::
     };
 
     let options = WindowOptions {
+        show: !hidden,
+        focus: !hidden,
         titlebar: Some(TitlebarOptions {
             title: Some("ShotPoet".into()),
             appears_transparent: true,

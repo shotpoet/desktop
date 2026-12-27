@@ -73,6 +73,8 @@ impl Canvas {
         self.redo.clear();
         self.drag = None;
         self.panel = None;
+        self.removal = None;
+        self.mode_change = None;
         self.chat_open = false;
         self.assistant = Default::default();
         self.inspector = Default::default();
@@ -82,8 +84,10 @@ impl Canvas {
     pub(super) fn load(&mut self, full: bool, cx: &mut Context<Self>) {
         if self.busy || self.loading || self.drag.is_some() {
             self.refresh_pending = true;
+            self.full_pending |= full;
             return;
         }
+        let full = std::mem::take(&mut self.full_pending) || full;
         self.refresh_pending = false;
         self.loading = true;
         let client = self.store.read(cx).client.clone();
@@ -110,7 +114,7 @@ impl Canvas {
                     return;
                 }
                 if this.revision != revision || this.drag.is_some() || this.busy {
-                    this.refresh(cx);
+                    this.load(full, cx);
                     return;
                 }
                 match reply {
@@ -130,6 +134,8 @@ impl Canvas {
                 }
                 if this.refresh_pending && !this.failed {
                     this.refresh(cx);
+                } else if !this.failed && !this.loading && this.realtime() {
+                    this.poll_disconnected(cx);
                 }
                 cx.notify();
             });
@@ -239,9 +245,16 @@ impl Canvas {
             self.load(true, cx);
             return;
         }
+        let removed: HashSet<_> = delta.removed.iter().map(String::as_str).collect();
+        let mut keys = HashSet::with_capacity(delta.content.nodes.len());
+        if delta.content.nodes.iter().any(|n| key(n).is_empty() || !keys.insert(key(n)) || removed.contains(key(n)))
+            || self.nodes.iter().filter(|n| !removed.contains(key(n)) && !keys.contains(key(n))).count() + keys.len() != delta.total
+        {
+            self.load(true, cx);
+            return;
+        }
         self.name = delta.name;
         self.auto = delta.mode == "auto";
-        let removed: HashSet<_> = delta.removed.iter().map(String::as_str).collect();
         self.nodes.retain(|n| !removed.contains(key(n)));
         let indices: HashMap<_, _> = self.nodes.iter().enumerate().map(|(i, n)| (key(n).to_owned(), i)).collect();
         for node in std::mem::take(&mut delta.content.nodes) {
@@ -250,14 +263,16 @@ impl Canvas {
                 None => self.nodes.push(node),
             }
         }
-        if self.nodes.len() != delta.total {
-            self.load(true, cx);
-            return;
-        }
         self.finish_read(delta.content, cx);
     }
 
     fn finish_read(&mut self, content: Content, cx: &mut Context<Self>) {
+        if self.panel == Some(Panel::Mode) && self.mode_change.as_ref().is_some_and(|change| (change["expectMode"] == "auto") != self.auto)
+        {
+            self.panel = None;
+            self.mode_change = None;
+            toast::error(cx, t("canvas.history.changed"));
+        }
         self.at = content.at;
         self.groups = content.groups;
         self.frames = content.frames;
@@ -501,19 +516,36 @@ impl Canvas {
                         this.run_next(cx);
                     }
                     Err(err) => {
+                        if command.body["onlyUnplaced"] == true && command.body["mode"].is_null() {
+                            match err {
+                                Error::Unauthorized => this.store.update(cx, |_, cx| cx.emit(SessionExpired)),
+                                Error::Status { status: 403 | 404 | 409, .. } => this.load(true, cx),
+                                _ => this.retry_live(true, err, cx),
+                            }
+                            this.run_next(cx);
+                            cx.notify();
+                            return;
+                        }
                         this.reshoot_pending.clear();
                         this.closing = false;
                         let conflict = matches!(err, Error::Status { status: 409, .. });
                         this.director_error();
-                        this.inspector_write_failed(&command.path, &command.body, conflict, cx);
-                        while let Some((pending, _)) = this.writes.pop_front() {
-                            this.inspector_write_failed(&pending.path, &pending.body, false, cx);
+                        if direction == Direction::Normal {
+                            this.inspector_write_failed(&command.path, &command.body, conflict, cx);
+                        } else if !conflict {
+                            let history = if direction == Direction::Undo { &mut this.undo } else { &mut this.redo };
+                            history.push(command);
+                        }
+                        while let Some((pending, direction)) = this.writes.pop_front() {
+                            if direction == Direction::Normal {
+                                this.inspector_write_failed(&pending.path, &pending.body, false, cx);
+                            }
                         }
                         if matches!(err, Error::Unauthorized) {
                             this.store.update(cx, |_, cx| cx.emit(SessionExpired));
                         }
-                        let message = if matches!(err, Error::Status { status: 409, .. }) {
-                            t("canvas.history.conflict")
+                        let message = if conflict {
+                            t(if direction == Direction::Normal { "canvas.history.changed" } else { "canvas.history.conflict" })
                         } else if err.to_string().is_empty() {
                             t("canvas.layout.saveFailed")
                         } else {
@@ -552,6 +584,28 @@ impl Canvas {
         }
         if path.ends_with("/layout") && command.body["viewport"].is_object() && command.body["upgrade"].is_null() {
             return;
+        }
+        if path.ends_with("/layout") {
+            if let Some(mode) = command.body["mode"].as_str() {
+                self.auto = mode == "auto";
+            }
+            for n in &mut self.nodes {
+                if let Some(point) = command.body["positions"].get(key(n)) {
+                    n["x"] = point[0].clone();
+                    n["y"] = point[1].clone();
+                } else if command.body["clearPositions"] == true {
+                    n["x"] = Value::Null;
+                    n["y"] = Value::Null;
+                }
+            }
+            for patch in array(&command.body["frames"]) {
+                if let Some(f) = self.frames.iter_mut().find(|f| key(f) == key(patch)) {
+                    for field in ["x", "y", "w", "h"] {
+                        f[field] = patch[field].clone();
+                    }
+                }
+            }
+            self.relayout();
         }
         if command.method == Method::PUT && path.ends_with("/content") {
             self.apply_replacement(reply, cx);
@@ -640,7 +694,14 @@ impl Canvas {
     fn inverse(&self, cmd: &Command, code: u16, reply: &Value) -> Option<Command> {
         let path = &cmd.path;
         let body = &cmd.body;
-        let remove = |ids: Vec<&str>| Command::new(Method::POST, self.endpoint("removals"), json!({"nodes":ids,"subtree":false}));
+        let remove = |nodes: &[Value]| {
+            if nodes.is_empty() || nodes.iter().any(|node| key(node).is_empty() || !node["kind"].is_string()) {
+                return None;
+            }
+            let ids: Vec<_> = nodes.iter().map(key).collect();
+            let expected = self.removal_state(nodes.iter(), array(&reply["changed"]), false);
+            Some(Command::new(Method::POST, self.endpoint("removals"), json!({"nodes":ids,"subtree":false,"expect":expected})))
+        };
         if cmd.method == Method::POST && path == &self.endpoint("frames") && !key(reply).is_empty() {
             return Some(Command::new(Method::DELETE, format!("{path}/{}", key(reply)), Value::Null));
         }
@@ -676,25 +737,25 @@ impl Canvas {
             return Some(Command::new(Method::POST, format!("{path}/{token}/restore"), Value::Null));
         }
         if path.ends_with("/restore") || path.ends_with("/nodes/batch") {
-            return Some(remove(array(&reply["nodes"]).iter().map(key).collect()));
+            return remove(array(&reply["nodes"]));
         }
         if path.ends_with("/nodes") && cmd.method == Method::POST && code == 201 {
-            return Some(remove(vec![key(reply)]));
+            return remove(std::slice::from_ref(reply));
         }
-        if path.ends_with("/layout") && body["positions"].is_object() && body["upgrade"].is_null() {
-            let mut positions = json!({});
-            for k in body["positions"].as_object()?.keys() {
-                let n = self.node(k)?;
-                if n["x"].is_null() {
-                    return None;
+        if path.ends_with("/layout") {
+            let mut back = json!({"layoutVersion":LAYOUT_VERSION, "mode":body["expectMode"], "expectMode":body["mode"]});
+            match body["mode"].as_str()? {
+                "free" => {
+                    back["clearPositions"] = json!(true);
+                    back["expectPositions"] = body["positions"].clone();
                 }
-                positions[k] = json!([n["x"], n["y"]]);
+                "auto" => {
+                    back["positions"] = body["expectPositions"].clone();
+                    back["expectPositions"] = json!({});
+                }
+                _ => return None,
             }
-            return Some(Command::new(
-                Method::PUT,
-                path.clone(),
-                json!({"positions":positions,"expectPositions":body["positions"],"layoutVersion":LAYOUT_VERSION}),
-            ));
+            return Some(Command::new(Method::PUT, path.clone(), back));
         }
         if cmd.method != Method::PATCH || (!path.ends_with("/nodes") && !path.starts_with("/api/canvas/nodes/")) {
             return None;
@@ -706,7 +767,7 @@ impl Canvas {
             let id = if batch { key(change) } else { path.rsplit('/').next()? };
             let node = self.node(id)?;
             let mut patch = json!({"key":id});
-            for field in ["scene", "script", "name", "order", "text", "frame", "bypass", "draft", "inputs", "x", "y"] {
+            for field in ["scene", "script", "name", "order", "text", "frame", "bypass", "draft", "inputs"] {
                 if change.get(field).is_none() {
                     continue;
                 }
@@ -730,8 +791,16 @@ impl Canvas {
             if let Some(scene) = change.get("scene") {
                 patch["expectScene"] = scene.clone();
             }
-            if change["x"].is_number() && change["y"].is_number() {
+            if layout::positioned(change) || change["unplaced"] == true {
                 patch["expectPosition"] = json!({"x":change["x"],"y":change["y"]});
+                if layout::positioned(node) {
+                    patch["x"] = node["x"].clone();
+                    patch["y"] = node["y"].clone();
+                } else if self.realtime() {
+                    patch["unplaced"] = json!(true);
+                } else {
+                    return None;
+                }
             }
             if change.get("draft").is_some() || change.get("inputs").is_some() {
                 let mut expect = json!({"inputs":change.get("inputs").unwrap_or(&node["inputs"])});

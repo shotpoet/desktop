@@ -68,6 +68,8 @@ async fn comments_and_share_links_use_board_and_comment_keys() {
     assert_eq!(mock.last().json(), json!({"node":"node1","x":0.5,"y":0.25,"text":"好"}));
     room.discuss(Discussion::Reply("a".into(), "收到".into())).await.unwrap();
     assert_eq!(mock.last().json(), json!({"parent":"a","text":"收到"}));
+    room.discuss(Discussion::Move("a".into(), Spot { node: String::new(), x: 12., y: -20. })).await.unwrap();
+    assert_eq!(mock.last().json(), json!({"node":"","x":12.0,"y":-20.0}));
     room.discuss(Discussion::Resolve("a".into(), true)).await.unwrap();
     assert_eq!(mock.last().json(), json!({"resolved":true}));
     let share = room.link(Link::Save(Access::Edit)).await.unwrap().unwrap();

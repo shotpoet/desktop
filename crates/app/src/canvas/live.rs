@@ -37,6 +37,8 @@ pub(super) struct Room {
     stream: Option<Task<()>>,
     heartbeat: Option<Task<()>>,
     pull: Option<Task<()>>,
+    placement: Option<Task<()>>,
+    offline_poll: bool,
     retry_full: Option<bool>,
     outgoing: Option<watch::Sender<Cursor>>,
     sending: Option<Task<()>>,
@@ -50,8 +52,51 @@ pub(super) struct Room {
 }
 
 impl Canvas {
+    /// 同一批无坐标节点由在线成员错峰提交，已摆放的节点由服务端拒绝覆盖
+    pub(super) fn place_loose(&mut self, cx: &mut Context<Self>) {
+        if self.room.placement.is_some()
+            || self.room.online != Some(true)
+            || self.read_only
+            || self.failed
+            || self.busy
+            || self.loading
+            || self.drag.is_some()
+        {
+            return;
+        }
+        let delay = if self.room.peers.keys().any(|id| id < &self.client_key) { 1400 } else { 450 };
+        self.room.placement = Some(cx.spawn(async move |this,cx| {
+            cx.background_executor().timer(Duration::from_millis(delay)).await;
+            let _ = this.update(cx, |this,cx| {
+                this.room.placement = None;
+                if !this.loose || this.auto || this.read_only || this.room.online != Some(true) || this.failed || this.busy || this.loading || this.drag.is_some() {
+                    return;
+                }
+                let mut positions = serde_json::json!({});
+                for n in this.nodes.iter().filter(|n| !super::layout::positioned(n)) {
+                    let id = super::key(n);
+                    if let Some(r) = this.boxes.get(id) {
+                        positions[id] = serde_json::json!([r.x, r.y]);
+                    }
+                }
+                this.loose = false;
+                if positions.as_object().is_some_and(|items| !items.is_empty()) {
+                    let body = serde_json::json!({"positions":positions,"expectMode":"free","onlyUnplaced":true,"layoutVersion":super::LAYOUT_VERSION});
+                    this.send(reqwest::Method::PUT, this.endpoint("layout"), body, cx);
+                }
+            });
+        }));
+    }
+
     pub(super) fn poll_snapshot(&mut self, cx: &mut Context<Self>) {
         self.pull_live(Duration::from_secs(4), true, cx);
+    }
+
+    pub(super) fn poll_disconnected(&mut self, cx: &mut Context<Self>) {
+        if self.room.online == Some(false) && self.room.pull.is_none() {
+            self.room.offline_poll = true;
+            self.pull_live(Duration::from_secs(4), false, cx);
+        }
     }
 
     pub(super) fn join_room(&mut self, cx: &mut Context<Self>) {
@@ -143,15 +188,20 @@ impl Canvas {
     /// 每个时间段只拉取一次，连续通知不会推迟已安排的读取
     fn pull_live(&mut self, delay: Duration, full: bool, cx: &mut Context<Self>) {
         if self.room.pull.is_some() {
+            self.full_pending |= full;
             return;
         }
         self.room.pull = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(delay).await;
             let _ = this.update(cx, |this, cx| {
                 this.room.pull = None;
+                this.room.offline_poll = false;
                 this.room.retry_full = None;
                 if this.realtime() {
                     this.refresh_cuts(cx);
+                    if this.room.online == Some(false) {
+                        this.reload_comments(cx);
+                    }
                 }
                 this.load(full, cx);
             });
@@ -161,8 +211,9 @@ impl Canvas {
     /// 重连时立即补齐中断期间的变更，限流期间沿用服务端指定的等候时间
     fn catch_up(&mut self, cx: &mut Context<Self>) {
         let retry = self.room.retry_full.take();
-        if retry.is_some() {
+        if retry.is_some() || self.room.offline_poll {
             self.room.pull = None;
+            self.room.offline_poll = false;
         }
         self.pull_live(PRESENCE_GAP, retry.unwrap_or(false), cx);
     }
@@ -174,6 +225,7 @@ impl Canvas {
             _ => return,
         };
         self.room.pull = None;
+        self.room.offline_poll = false;
         self.room.retry_full = retry;
         self.pull_live(Duration::from_secs(delay), full, cx);
     }
@@ -235,7 +287,7 @@ impl Canvas {
             (x.round(), y.round())
         });
         // 跟随期间仅广播自己的指针与选中节点
-        let (width, height) = self.size;
+        let (width, height) = self.visible_size();
         let view = (self.room.members.following.is_none() && width > 0. && height > 0.).then(|| {
             let (x, y) = self.world(width / 2., height / 2.);
             RoomView { x, y, width: width / self.scale, height: height / self.scale }

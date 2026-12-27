@@ -364,6 +364,10 @@ def board_request(method, part, body, db, data):
         if method == 'GET':
             return 200, data['comments']
         parent = find(data['comments'], body.get('parent'))
+        if body.get('parent') and not parent:
+            return 404, {}
+        if parent:
+            parent['resolved'] = False
         item = dict({'x': 0, 'y': 0}, **body, key=f'c{time.time_ns()}', author='测试用户', mine=True, deletable=True,
                     resolved=False, createdAt=now(), replies=[])
         (parent['replies'] if parent else data['comments']).append(item)
@@ -371,10 +375,16 @@ def board_request(method, part, body, db, data):
     if part == 'layout':
         if body.get('expectMode', layout['mode']) != layout['mode']:
             return 409, {}
-        for key, position in body.get('expectPositions', {}).items():
-            current = find(nodes, key)
-            if not current or [current.get('x'), current.get('y')] != position:
+        placed = {n['key']: [n['x'], n['y']] for n in nodes if n.get('x') is not None and n.get('y') is not None}
+        if body.get('onlyUnplaced'):
+            if placed.keys() & body.get('positions', {}).keys():
                 return 409, {}
+        elif 'expectPositions' in body and body['expectPositions'] != placed:
+            return 409, {}
+        if body.get('frames'):
+            status, reply = patch_nodes(data, {'frames': body['frames']})
+            if status != 200:
+                return status, reply
         layout.update({k: body[k] for k in ('mode', 'viewport', 'layoutVersion') if k in body})
         for item in nodes:
             if body.get('clearPositions'):
@@ -400,17 +410,20 @@ def board_request(method, part, body, db, data):
                 ids.update(children)
         if 'expect' in body:
             expected = body['expect']
-            if set(expected.get('nodes', {})) != ids:
+            if set(expected.get('nodes', {})) != ids or not ids <= {item['key'] for item in nodes}:
                 return 409, {}
+            links = {}
             for item in nodes:
                 if item['key'] in ids:
                     previous = expected['nodes'][item['key']]
                     if any(item.get(k) != v for k, v in previous.items()):
                         return 409, {}
                 else:
-                    links = [i for i in item['inputs'] if i['node'] in ids]
-                    if links != expected.get('links', {}).get(item['key'], []):
-                        return 409, {}
+                    linked = [i for i in item['inputs'] if i['node'] in ids]
+                    if linked:
+                        links[item['key']] = linked
+            if links != expected.get('links', {}):
+                return 409, {}
         saved = [n for n in nodes if n['key'] in ids]
         data['nodes'] = [n for n in nodes if n['key'] not in ids]
         affected = {n['key']: n['inputs'] for n in data['nodes'] if any(i['node'] in ids for i in n['inputs'])}
@@ -418,7 +431,8 @@ def board_request(method, part, body, db, data):
         data['removed'].extend(ids)
         for item in data['nodes']:
             item['inputs'] = [i for i in item['inputs'] if i['node'] not in ids]
-        return 200, {'removal': token, 'removed': list(ids), 'changed': []}
+        changed = [{k: n[k] for k in ('key', 'inputs', 'draft') if k in n} for n in data['nodes'] if n['key'] in affected]
+        return 200, {'removal': token, 'removed': list(ids), 'changed': changed}
     if part.startswith('removals/') and part.endswith('/restore'):
         saved, affected = data['removals'].pop(part.split('/')[1], ([], {}))
         nodes.extend(saved)
@@ -426,7 +440,8 @@ def board_request(method, part, body, db, data):
         for item in nodes:
             if item['key'] in affected:
                 item['inputs'] = affected[item['key']]
-        return 200, {'nodes': saved, 'groups': data['groups'], 'changed': []}
+        changed = [{k: n[k] for k in ('key', 'inputs', 'draft') if k in n} for n in nodes if n['key'] in affected]
+        return 200, {'nodes': saved, 'groups': data['groups'], 'changed': changed}
     if part == 'groups':
         group = {'key': f'g{time.time_ns()}', 'name': '编组', 'members': [], 'hidden': False, 'color': 0, 'sort': 0}
         group.update(body)

@@ -85,7 +85,7 @@ impl Canvas {
             self.room.members.glide = None;
             return;
         };
-        let (width, height) = self.size;
+        let (width, height) = self.visible_size();
         let scale = (width / view.width).min(height / view.height).clamp(0.05, 8.);
         let camera = (width / 2. - view.x * scale, height / 2. - view.y * scale);
         if !camera.0.is_finite() || !camera.1.is_finite() {

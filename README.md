@@ -38,7 +38,8 @@ Select **New project** and choose **Canvas** or **Agent**. You can also pick eit
 
 Collaboration and generation tools depend on the site’s APIs. On sites that only provide snapshots, the app checks for team changes every four seconds and supports team links. Live pointers, comments and guest sharing are unavailable. If the site lacks cloud editing, the app saves cuts locally by account, workspace and canvas and exports to the disk library or Downloads.
 
-- See teammates' pointers and selections on the canvas. Click a member's avatar to follow their view. Press `C` to comment. You can reply, edit, resolve and reopen threads. The app saves pan and zoom settings on each device.
+- See teammates' pointers and selections on the canvas. Click a member's avatar to follow their view. Press `C` to comment. Drag a pin to move a discussion to another node or a point on the canvas. You can reply, edit, resolve and reopen threads. The app saves pan and zoom settings on each device.
+- The app checks node contents and links before removing nodes or undoing a node creation. When you switch to automatic layout, it checks all saved positions. If a teammate has changed them, review the current canvas and retry. While the live connection is down, the app checks for changes every four seconds.
 - Use the share menu to copy a team link or create, change and revoke guest links. Choose **Open canvas link** in the project list and paste a link from the current site. Confirm the workspace switch when opening another team's canvas.
 - Anyone with a view link can view the canvas without signing in. Edit links let signed-in guests make changes. Guests cannot run generations, add files or access the team's disk library.
 

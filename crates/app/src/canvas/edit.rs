@@ -4,6 +4,19 @@ use super::inspector::sources::{matches_role, primary_input};
 use super::*;
 use shotpoet_core::api::models::{InputMode, Kind};
 
+/// 删除确认框显示的范围和内容在打开时确定
+pub(super) struct Removal {
+    pub roots: Vec<String>,
+    direct: Value,
+    subtree: Option<Value>,
+}
+
+impl Removal {
+    pub fn count(&self) -> usize {
+        self.subtree.as_ref().and_then(|v| v["nodes"].as_object()).map_or(self.roots.len(), |nodes| nodes.len())
+    }
+}
+
 pub(super) fn custom_title(n: &Value) -> Option<&str> {
     [
         &n["name"],
@@ -324,33 +337,55 @@ impl Canvas {
         keys
     }
 
-    pub(super) fn remove(&mut self, subtree: bool, cx: &mut Context<Self>) {
-        self.panel = None;
-        if !self.selected.is_empty() && !self.read_only {
-            let keys = if subtree { self.subtree() } else { self.selected.iter().map(String::as_str).collect() };
-            let mut expected = json!({"nodes":{},"links":{}});
-            for n in &self.nodes {
-                let id = key(n);
-                if keys.contains(id) {
-                    let mut item = json!({"kind":n["kind"], "x":n["x"], "y":n["y"], "inputs":array(&n["inputs"])});
-                    let latest = self.copy_fields(n);
-                    for field in ["name", "text", "draft", "inputs"] {
-                        if n.get(field).is_some() || (field == "name" && latest["name"] != "") {
-                            item[field] = latest[field].clone();
-                        }
-                    }
-                    expected["nodes"][id] = item;
-                } else {
-                    let links: Vec<_> =
-                        array(&n["inputs"]).iter().filter(|i| i["node"].as_str().is_some_and(|k| keys.contains(k))).collect();
-                    if !links.is_empty() {
-                        expected["links"][id] = json!(links);
-                    }
+    pub(super) fn removal_state<'a>(&self, targets: impl Iterator<Item = &'a Value>, linked: &[Value], include_editor: bool) -> Value {
+        let mut expected = json!({"nodes":{},"links":{}});
+        for n in targets {
+            let mut item = json!({"kind":n["kind"], "x":n["x"], "y":n["y"], "inputs":array(&n["inputs"])});
+            let edit = include_editor.then(|| self.copy_fields(n));
+            let content = edit.as_ref().unwrap_or(n);
+            for field in ["name", "text", "draft", "inputs"] {
+                if n.get(field).is_some() || (field == "name" && content["name"].as_str().is_some_and(|s| !s.is_empty())) {
+                    item[field] = content[field].clone();
                 }
             }
-            self.flush_inspector(cx);
-            self.send(Method::POST, self.endpoint("removals"), json!({"nodes":self.selected,"subtree":subtree,"expect":expected}), cx);
+            expected["nodes"][key(n)] = item;
         }
+        for n in linked {
+            if expected["nodes"].get(key(n)).is_some() {
+                continue;
+            }
+            let links: Vec<_> = array(&n["inputs"])
+                .iter()
+                .filter(|input| input["node"].as_str().is_some_and(|id| expected["nodes"].get(id).is_some()))
+                .collect();
+            if !links.is_empty() {
+                expected["links"][key(n)] = json!(links);
+            }
+        }
+        expected
+    }
+
+    pub(super) fn confirm_removal(&self) -> Option<Removal> {
+        if self.selected.is_empty() || self.read_only {
+            return None;
+        }
+        let capture = |keys: &HashSet<&str>| self.removal_state(self.nodes.iter().filter(|n| keys.contains(key(n))), &self.nodes, true);
+        let keys = self.selected.iter().map(String::as_str).collect::<HashSet<_>>();
+        let tree = self.subtree();
+        Some(Removal { roots: self.selected.clone(), direct: capture(&keys), subtree: (tree.len() > keys.len()).then(|| capture(&tree)) })
+    }
+
+    pub(super) fn remove(&mut self, subtree: bool, cx: &mut Context<Self>) {
+        self.panel = None;
+        let Some(removal) = self.removal.take().filter(|_| !self.read_only) else { return };
+        let expected = if subtree {
+            let Some(expected) = removal.subtree else { return };
+            expected
+        } else {
+            removal.direct
+        };
+        self.flush_inspector(cx);
+        self.send(Method::POST, self.endpoint("removals"), json!({"nodes":removal.roots,"subtree":subtree,"expect":expected}), cx);
     }
 
     fn can_bypass(&self, n: &Value) -> bool {
@@ -431,19 +466,48 @@ impl Canvas {
         self.send(Method::POST, self.endpoint("frames"), body, cx);
     }
 
-    pub(super) fn switch_mode(&mut self, cx: &mut Context<Self>) {
-        self.panel = None;
+    pub(super) fn mode_request(&self) -> Value {
         let mut body = json!({"layoutVersion":LAYOUT_VERSION,"expectMode":if self.auto {"auto"} else {"free"}});
         if self.auto {
+            let visible = layout::visible(&self.nodes, &self.groups, &[], self.manage.solo.as_deref(), self.manage.hide_ungrouped);
+            let boxes = layout::arrange(&self.nodes, &visible, None);
             body["mode"] = json!("free");
             body["positions"] = json!({});
-            for (id, r) in &self.boxes {
-                body["positions"][id] = json!([snap(r.x), snap(r.y)]);
+            for (id, r) in &boxes {
+                body["positions"][id] = json!([r.x.round(), r.y.round()]);
+            }
+            if self.realtime() {
+                let mut frames = Vec::new();
+                for f in &self.frames {
+                    let Some(outer) =
+                        visible.iter().filter(|n| n["frame"] == f["key"]).filter_map(|n| boxes.get(key(n))).copied().reduce(Rect::union)
+                    else {
+                        continue;
+                    };
+                    let r = outer.around();
+                    frames.push(json!({"key":key(f),"x":r.x.round(),"y":r.y.round(),"w":r.w,"h":r.h,
+                        "expect":{"x":f["x"],"y":f["y"],"w":f["w"],"h":f["h"]}}));
+                }
+                body["frames"] = Value::Array(frames);
             }
         } else {
             body["mode"] = json!("auto");
             body["clearPositions"] = json!(true);
         }
+        body["expectPositions"] = json!({});
+        for n in self.nodes.iter().filter(|n| layout::positioned(n)) {
+            body["expectPositions"][key(n)] = json!([n["x"], n["y"]]);
+        }
+        body
+    }
+
+    pub(super) fn switch_mode(&mut self, cx: &mut Context<Self>) {
+        if self.read_only || self.busy {
+            return;
+        }
+        self.panel = None;
+        let Some(body) = self.mode_change.take() else { return };
+        self.flush_inspector(cx);
         self.send(Method::PUT, self.endpoint("layout"), body, cx);
     }
 
@@ -453,14 +517,14 @@ impl Canvas {
             self.viewport_changed(cx);
             return;
         }
-        let mut positions = json!({});
+        let mut changes = Vec::new();
         let mut visible = self.visible_nodes();
         visible.retain(|n| (self.selected.is_empty() || self.selected.iter().any(|k| k == key(n))) && !self.locked(n));
         let extent = visible.iter().filter_map(|n| self.boxes.get(key(n))).copied().reduce(Rect::union);
         let Some(rect) = extent else {
             return;
         };
-        let layout = layout::arrange(&self.nodes, &visible, true);
+        let layout = layout::arrange(&self.nodes, &visible, None);
         let mut step = 0.;
         if how == "distribute" {
             if visible.len() < 3 {
@@ -469,7 +533,6 @@ impl Canvas {
             visible.sort_by(|a, b| self.boxes[key(a)].x.total_cmp(&self.boxes[key(b)].x));
             step = (self.boxes[key(visible.last().unwrap())].x - rect.x) / (visible.len() - 1) as f32;
         }
-        let mut expected = json!({});
         for (i, node) in visible.into_iter().enumerate() {
             let id = key(node);
             let current = self.boxes[id];
@@ -480,17 +543,14 @@ impl Canvas {
                 "middle" => (current.x, rect.y + (rect.h - current.h) / 2.),
                 _ => (rect.x + layout[id].x, rect.y + layout[id].y - HEAD),
             };
-            positions[id] = json!([x.round(), y.round()]);
-            if node["x"].is_number() && node["y"].is_number() {
-                expected[id] = json!([node["x"], node["y"]]);
+            if !layout::positioned(node) || num(&node["x"]) != x.round() || num(&node["y"]) != y.round() {
+                changes.push(json!({"key":id,"x":x.round(),"y":y.round(),"expectPosition":{"x":node["x"],"y":node["y"]}}));
             }
         }
-        self.send(
-            Method::PUT,
-            self.endpoint("layout"),
-            json!({"layoutVersion":LAYOUT_VERSION,"positions":positions,"expectPositions":expected}),
-            cx,
-        );
+        if !changes.is_empty() {
+            self.flush_inspector(cx);
+            self.change(json!({"nodes":changes}), cx);
+        }
     }
 
     pub(super) fn locked(&self, n: &Value) -> bool {
@@ -643,12 +703,12 @@ impl Canvas {
             (false, "left" | "right" | "up" | "down") if self.auto => self.follow(k, cx),
             (false, "b") => self.bypass(cx),
             (false, "c") => self.toggle_comments(cx),
-            (false, "v" | "h") => self.hand = k == "h",
+            (false, "v" | "h") => self.choose_pointer(k == "h", cx),
             (false, "m") => self.minimap = !self.minimap,
             (false, "f") if mods.shift => self.frame(cx),
             (false, "space") => self.space = true,
             (false, "?") | (false, "/") if k == "?" || mods.shift => self.open_panel(Panel::Help, window, cx),
-            (false, "backspace" | "delete") if !self.selected.is_empty() => self.panel = Some(Panel::Remove),
+            (false, "backspace" | "delete") if !self.selected.is_empty() => self.open_panel(Panel::Remove, window, cx),
             (false, "tab") | (true, "l") if !self.selected.is_empty() => self.continue_from(cx),
             _ => return,
         }
