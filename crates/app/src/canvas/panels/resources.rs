@@ -339,6 +339,7 @@ impl Canvas {
                 }
                 this.load_thumbnails(cx);
                 this.load_mention_thumbnails(cx);
+                this.load_chat_thumbnails(cx);
                 this.load_prompt_images(cx);
                 cx.notify();
             });

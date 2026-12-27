@@ -85,6 +85,8 @@
     "discard": "Eliminar borrador local",
     "confirm": "¿Eliminar el texto local, los archivos y los mensajes en cola de «{name}»?",
     "paused": "Cola en pausa. Revisa y envía cada mensaje manualmente.",
+    "interrupted": "Hay una nueva instrucción. Se pausó la cola. Revisa y envía cada mensaje por separado.",
+    "unconfirmed": "El envío no está confirmado. Cola en pausa. Revisa la conversación antes de reenviar.",
     "replies": "Respuestas a tarjetas sin enviar",
     "insert": "Añadir al borrador",
     "discardReplies": "Eliminar respuestas sin enviar",
@@ -93,6 +95,7 @@
   "activity": {
     "sessions": "Conversaciones con novedades",
     "badge": "Novedades",
+    "queued": "{count} en cola",
     "changed": "Esta conversación ha cambiado. Revísala antes de continuar.",
     "wait": "Demasiadas solicitudes. Se reintentará en breve."
   }

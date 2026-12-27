@@ -41,7 +41,7 @@ pub(super) struct Check {
     after: i64,
     cards: BTreeMap<i64, Value>,
     references: References,
-    queued: bool,
+    queue_epoch: Option<u64>,
     strict: bool,
 }
 
@@ -86,13 +86,13 @@ impl Check {
             after: chat.after,
             cards,
             references,
-            queued,
+            queue_epoch: queued.then_some(chat.queue_epoch),
             strict: matches!(action, ChatAction::Continue) || (queued && !chat.busy()),
         })
     }
 
     fn changed(&self) -> &'static str {
-        if self.queued { "canvasAgent.composer.queueChanged" } else { "canvasAgent.composer.changed" }
+        if self.queue_epoch.is_some() { "canvasAgent.composer.queueChanged" } else { "canvasAgent.composer.changed" }
     }
 
     pub(super) fn issue(&self, canvas: &Canvas, action: &ChatAction, cx: &App) -> Option<&'static str> {
@@ -101,6 +101,7 @@ impl Check {
             || self.board != canvas.board
             || self.team.as_deref() != canvas.store.read(cx).account.workspace.as_ref().map(|t| t.key.as_str())
             || self.session != chat.current
+            || self.queue_epoch.is_some_and(|epoch| epoch != chat.queue_epoch || !canvas.queue_visible(cx))
             || (!self.session.is_empty() && chat.session().is_none())
             || (matches!(action, ChatAction::Answer(..) | ChatAction::Decline(..)) && self.cards.is_empty())
         {

@@ -3,6 +3,9 @@
 use super::super::{HEAD, Rect, edit, media, preview};
 use super::*;
 
+mod files;
+pub(super) use files::ChatFiles;
+
 #[derive(Clone)]
 pub(super) enum Target {
     Node(String),
@@ -135,66 +138,12 @@ impl Canvas {
     }
 
     fn chat_user(&self, m: &Message, p: Palette, cx: &mut Context<Self>) -> AnyElement {
-        let mut bubble = div().v_flex().min_w_0().ml(px(20.)).gap(px(4.)).bg(p.background).px(px(12.)).py(px(8.)).rounded(px(16.)).t_body();
-        for (i, mention) in array(&m.content["mentions"]).iter().enumerate() {
-            if let Some(id) = mention["file"].as_str() {
-                let file = self.library.reference_files("").find(|file| file.id() == id);
-                let glyph = match file.map(|file| file.kind.as_str()) {
-                    Some("video") => "type-video",
-                    Some("image") => "type-image",
-                    _ => "nav-library",
-                };
-                let name = file.map(|file| file.name.as_str()).unwrap_or_else(|| id.rsplit('/').next().unwrap_or(id));
-                bubble = bubble.child(
-                    div()
-                        .h_flex()
-                        .gap(px(5.))
-                        .items_center()
-                        .t_caption()
-                        .text_color(p.accent)
-                        .child(icon(glyph, 14, p.secondary))
-                        .child(div().min_w_0().truncate().child(format!("@{name}"))),
-                );
-                continue;
-            }
-            let Some(id) = mention["node"].as_str() else { continue };
-            let id = id.to_owned();
-            bubble = bubble.child(
-                div()
-                    .id(SharedString::from(format!("ref-{}-{i}", m.seq)))
-                    .h_flex()
-                    .items_center()
-                    .gap(px(5.))
-                    .min_w_0()
-                    .text_color(p.accent)
-                    .t_caption()
-                    .cursor_pointer()
-                    .child(self.mention_image(&id, p, cx))
-                    .child(div().truncate().min_w_0().child(format!("@{}", self.assistant_node_name(&id))))
-                    .on_click(cx.listener(move |this, _, _, cx| this.locate_targets(vec![Target::Node(id.clone())], cx))),
-            );
-        }
-        for file in array(&m.content["files"]).iter().filter_map(Value::as_str) {
-            bubble = bubble.child(
-                div()
-                    .h_flex()
-                    .gap(px(4.))
-                    .items_center()
-                    .t_caption()
-                    .text_color(p.secondary)
-                    .child(icon("upload", 14, p.secondary))
-                    .child(div().min_w_0().truncate().child(file.rsplit('/').next().unwrap_or(file).to_owned())),
-            );
-        }
-        if let Some(text) = m.text().filter(|s| !s.is_empty()) {
-            bubble = bubble.child(text.to_owned());
-        }
         div()
             .my(px(10.))
             .v_flex()
             .items_end()
             .gap(px(4.))
-            .child(bubble)
+            .child(self.user_content(m, p, cx))
             .when(self.assistant.read_next.contains(&m.seq), |d| {
                 d.child(div().t_caption().text_color(p.tertiary).child(t("agent.chat.readNext")))
             })

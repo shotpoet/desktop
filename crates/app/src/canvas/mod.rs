@@ -563,6 +563,11 @@ impl Canvas {
                 .when(self.agent_enabled(cx), |d| {
                     d.child(tool("board-agent", "nav-agent", "nav.agent", self.chat_open, p).on_click(cx.listener(|this, _, _, cx| {
                         this.chat_open = !this.chat_open && this.agent_enabled(cx);
+                        if this.chat_open {
+                            this.ensure_chat_files(cx);
+                        } else {
+                            this.assistant.pause_current_queue();
+                        }
                         cx.notify();
                     })))
                 });

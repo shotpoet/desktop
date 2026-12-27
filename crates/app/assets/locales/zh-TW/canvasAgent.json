@@ -74,6 +74,8 @@
     "discard": "刪除本機草稿",
     "confirm": "刪除「{name}」的本機輸入、附件和佇列訊息？",
     "paused": "佇列已暫停，請逐一確認後傳送",
+    "interrupted": "對話有新指令，排隊已暫停，請核對後逐條傳送",
+    "unconfirmed": "傳送結果未確認，排隊已暫停，請先核對對話記錄",
     "replies": "下列卡片回覆尚未傳送",
     "insert": "加入輸入框",
     "discardReplies": "刪除未傳送的回覆",
@@ -82,6 +84,7 @@
   "activity": {
     "sessions": "對話清單有新動態",
     "badge": "有更新",
+    "queued": "排隊 {count}",
     "changed": "對話已變更，請核對後再操作",
     "wait": "請求過於頻繁，稍後自動重試"
   }

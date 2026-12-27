@@ -8,6 +8,8 @@ const MENTIONS: usize = 20;
 
 pub(super) struct Queued {
     pub(super) id: u64,
+    after: i64,
+    unconfirmed: bool,
     input: MessageInput,
     draft: Draft,
     pub(super) references: context::References,
@@ -23,14 +25,48 @@ pub(super) struct Composer {
     pub(super) reading: bool,
     pub(super) attachment_request: u64,
     pub(super) queue: Vec<Queued>,
-    pub(super) paused: bool,
-    next: u64,
+    pub(super) paused: Option<&'static str>,
     pub(super) picker: references::Picker,
     pub(super) file_issues: Vec<(String, String)>,
     placeholder: String,
 }
 
+impl Assistant {
+    pub(super) fn observe_queue(&mut self, messages: &[Message]) {
+        let Some(first) = self.composer.queue.first() else { return };
+        if first.after == 0 || first.after > self.after {
+            self.composer.pause_queue();
+            return;
+        }
+        // 游标之前的消息可能是旧卡片。游标之后已在本机出现的用户消息来自发送回执
+        for message in messages.iter().filter(|m| m.seq > self.after) {
+            if message.role == "event" && message.text() == Some("The user stopped the agent") {
+                self.composer.pause_queue();
+            }
+            if message.role == "user" && !self.messages.iter().any(|old| old.seq == message.seq && old.role == "user") {
+                self.composer.paused = Some("canvasAgent.recovery.interrupted");
+                return;
+            }
+        }
+    }
+}
+
 impl Composer {
+    pub(super) fn mark_unconfirmed(&mut self, id: Option<u64>) {
+        if let Some(item) = self.queue.iter_mut().find(|item| Some(item.id) == id) {
+            item.unconfirmed = true;
+        }
+    }
+
+    pub(super) fn remove_queued(&mut self, id: u64) -> Option<Queued> {
+        let index = self.queue.iter().position(|q| q.id == id)?;
+        let item = self.queue.remove(index);
+        if self.queue.is_empty() {
+            self.paused = None;
+        }
+        Some(item)
+    }
+
     pub(super) fn unsent(&self, cx: &App) -> bool {
         !self.empty(cx)
             || !self.queue.is_empty()
@@ -182,9 +218,13 @@ impl Canvas {
         }
         let Some((input, draft)) = self.compose(cx) else { return };
         let references = context::References::capture(self, &input);
-        let composer = &mut self.assistant.composer;
-        composer.next += 1;
-        composer.queue.push(Queued { id: composer.next, input, draft, references });
+        let chat = &mut self.assistant;
+        let composer = &mut chat.composer;
+        chat.queue_id += 1;
+        composer.queue.push(Queued { id: chat.queue_id, after: chat.after, unconfirmed: false, input, draft, references });
+        if chat.after == 0 || chat.failed || chat.activity.list_failed || chat.activity.limited() {
+            composer.pause_queue();
+        }
         composer.files.clear();
         composer.file_issues.clear();
         if let Some(editor) = &composer.input {
@@ -203,12 +243,8 @@ impl Canvas {
         if self.assistant.saving || composer.reading || !composer.empty(cx) {
             return;
         }
-        let Some(index) = composer.queue.iter().position(|q| q.id == id) else { return };
-        let Some(editor) = &composer.input else { return };
-        let item = composer.queue.remove(index);
-        if composer.queue.is_empty() {
-            composer.paused = false;
-        }
+        let Some(editor) = composer.input.clone() else { return };
+        let Some(item) = composer.remove_queued(id) else { return };
         let mut content = gpui_kit::component::input::InputContent::new(item.draft.text.clone());
         for (range, key, name) in &item.draft.tokens {
             let token = InlineToken::new(key.clone(), item.draft.text[range.clone()].to_owned()).with_label(name.clone());
@@ -241,13 +277,17 @@ impl Canvas {
     fn assistant_queue(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let composer = &self.assistant.composer;
         let can_edit = composer.empty(cx) && !composer.reading;
-        let hint = if composer.paused { "canvasAgent.recovery.paused" } else { "agent.composer.queued" };
+        let hint = if composer.queue.iter().any(|item| item.unconfirmed) {
+            "canvasAgent.recovery.unconfirmed"
+        } else {
+            composer.paused.unwrap_or("agent.composer.queued")
+        };
         div()
             .id("assistant-queue")
             .max_h(px(104.))
             .overflow_y_scroll()
             .t_caption()
-            .child(div().text_color(if composer.paused { p.warning } else { p.secondary }).child(t(hint)))
+            .child(div().text_color(if composer.paused.is_some() { p.warning } else { p.secondary }).child(t(hint)))
             .children(composer.queue.iter().map(|item| {
                 let id = item.id;
                 let text = if item.input.text.is_empty() {
@@ -255,33 +295,29 @@ impl Canvas {
                 } else {
                     item.input.text.clone()
                 };
-                div().h_flex().items_center().gap(px(4.)).min_w_0().child(div().flex_1().min_w_0().truncate().child(text)).when(
-                    !self.assistant.saving,
-                    |d| {
+                let label = div().flex_1().min_w_0().truncate().when(item.unconfirmed, |d| d.text_color(p.warning)).child(text);
+                div().h_flex().items_center().gap(px(4.)).min_w_0().child(label).when(!self.assistant.saving, |d| {
+                    d.child(
+                        live::action(("assistant-queue-send", id as usize), "arrow-up", "agent.composer.sendNow", p)
+                            .on_click(cx.listener(move |this, _, window, cx| this.send_queued(id, window, cx))),
+                    )
+                    .when(can_edit, |d| {
                         d.child(
-                            live::action(("assistant-queue-send", id as usize), "arrow-up", "agent.composer.sendNow", p)
-                                .on_click(cx.listener(move |this, _, window, cx| this.send_queued(id, window, cx))),
+                            live::action(("assistant-queue-edit", id as usize), "edit", "agent.composer.edit", p)
+                                .on_click(cx.listener(move |this, _, window, cx| this.edit_queued(id, window, cx))),
                         )
-                        .when(can_edit, |d| {
-                            d.child(
-                                live::action(("assistant-queue-edit", id as usize), "edit", "agent.composer.edit", p)
-                                    .on_click(cx.listener(move |this, _, window, cx| this.edit_queued(id, window, cx))),
-                            )
-                        })
-                        .child(
-                            live::action(("assistant-queue-remove", id as usize), "close", "agent.composer.unqueue", p).on_click(
-                                cx.listener(move |this, _, _, cx| {
-                                    let composer = &mut this.assistant.composer;
-                                    composer.queue.retain(|q| q.id != id);
-                                    if composer.queue.is_empty() {
-                                        composer.paused = false;
-                                    }
+                    })
+                    .child(
+                        live::action(("assistant-queue-remove", id as usize), "close", "agent.composer.unqueue", p).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                if !this.assistant.saving {
+                                    this.assistant.composer.remove_queued(id);
                                     cx.notify();
-                                }),
-                            ),
-                        )
-                    },
-                )
+                                }
+                            },
+                        )),
+                    )
+                })
             }))
             .into_any_element()
     }

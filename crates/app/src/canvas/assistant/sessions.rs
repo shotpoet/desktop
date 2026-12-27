@@ -57,7 +57,6 @@ impl Canvas {
         let answered = matches!(&action,ChatAction::Send(input,..) if !input.answers.is_empty());
         let queued = if let ChatAction::Send(_, _, id) = &action { *id } else { None };
         let resume = t("canvasAgent.end.continue");
-        let paused = chat.composer.paused;
         if matches!(action, ChatAction::Stop) {
             chat.composer.pause_queue();
         }
@@ -172,9 +171,6 @@ impl Canvas {
                 }
                 let chat = &mut this.assistant;
                 chat.saving = false;
-                if queued.is_some() {
-                    chat.composer.paused = true;
-                }
                 match response {
                     Ok(Ok(ChatReply::Session(session))) => {
                         let id = session.key.clone();
@@ -210,8 +206,7 @@ impl Canvas {
                         match message {
                             Ok(message) => {
                                 if let Some(id) = queued {
-                                    chat.composer.queue.retain(|q| q.id != id);
-                                    chat.composer.paused = paused && !chat.composer.queue.is_empty();
+                                    chat.composer.remove_queued(id);
                                 }
                                 if let Some((text, files)) = submitted {
                                     chat.composer.files.retain(|file| !files.contains(&file.id));
@@ -233,8 +228,12 @@ impl Canvas {
                                 if let Some(session) = chat.sessions.iter_mut().find(|s| s.key == chat.current) {
                                     session.pending = true;
                                 }
+                                this.ensure_chat_files(cx);
                             }
                             Err(err) => {
+                                if matches!(err, Error::Status { status: 408 | 500.., .. } | Error::Decode(_) | Error::Network(_)) {
+                                    chat.composer.mark_unconfirmed(queued);
+                                }
                                 this.closing = false;
                                 toast::error(cx, failure_text(&err, &t(fallback)));
                                 this.assistant_error(Some(&err), true, cx);
@@ -280,6 +279,8 @@ impl Canvas {
                         this.poll_assistant(false, cx);
                     }
                     Err(_) => {
+                        chat.composer.mark_unconfirmed(queued);
+                        chat.pause_queues();
                         this.closing = false;
                         toast::error(cx, t(fallback));
                     }
@@ -357,6 +358,12 @@ impl Canvas {
             }
             if self.assistant.activity.unread.contains(&session.key) {
                 item = item.child(div().t_caption().text_color(p.accent).child(t("canvasAgent.activity.badge")));
+            }
+            let draft = if selected { Some(&self.assistant.composer) } else { self.assistant.drafts.get(&session.key) };
+            if let Some(draft) = draft.filter(|d| !d.queue.is_empty()) {
+                let count = draft.queue.len().to_string();
+                let color = if draft.paused.is_some() { p.warning } else { p.secondary };
+                item = item.child(div().t_caption().text_color(color).child(t_with("canvasAgent.activity.queued", &[("count", count)])));
             }
             if selected {
                 item = item.child(

@@ -43,10 +43,13 @@ pub(super) struct Assistant {
     activity: activity::Activity,
     current: String,
     messages: Vec<Message>,
+    files: timeline::ChatFiles,
     composer: composer::Composer,
     drafts: BTreeMap<String, composer::Composer>,
     saved: BTreeMap<String, recovery::Saved>,
     queue_ready: bool,
+    queue_id: u64,
+    queue_epoch: u64,
     rename: Option<Entity<InputState>>,
     scroll: ScrollHandle,
     reading: bool,
@@ -67,6 +70,12 @@ pub(super) struct Assistant {
 }
 
 impl Assistant {
+    pub(super) fn pause_current_queue(&mut self) {
+        self.queue_ready = false;
+        self.queue_epoch += 1;
+        self.composer.pause_queue();
+    }
+
     fn session(&self) -> Option<&Session> {
         self.sessions.iter().find(|item| item.key == self.current)
     }
@@ -100,6 +109,16 @@ impl Assistant {
 }
 
 impl Canvas {
+    fn queue_visible(&self, cx: &App) -> bool {
+        self.chat_open
+            && !self.assistant.menu
+            && !self.closing
+            && !self.studio.editing()
+            && !self.cut.full()
+            && self.viewer.is_none()
+            && dialog::current(cx).is_none()
+    }
+
     pub(super) fn agent_enabled(&self, cx: &App) -> bool {
         self.owner() && !self.denied && self.store.read(cx).agent_available()
     }
@@ -111,6 +130,7 @@ impl Canvas {
         self.title.open_agent = None;
         self.chat_open = false;
         let chat = &mut self.assistant;
+        chat.files = Default::default();
         if chat.watch.take().is_some() {
             chat.pause_queues();
             chat.shortcuts = None;
@@ -184,20 +204,22 @@ impl Canvas {
                             return;
                         }
                         if chat.queue_ready
-                            && !chat.composer.paused
+                            && chat.composer.paused.is_none()
                             && !chat.failed
+                            && !chat.activity.list_failed
                             && !this.busy
                             && this.writes.is_empty()
                             && chat.after > 0
                             && chat.session().is_some_and(|s| s.status == "idle" && !s.pending)
                             && let Some(first) = chat.composer.queue.first()
+                            && this.queue_visible(cx)
                         {
                             this.send_queued(first.id, window, cx);
                             return;
                         }
                         if this.chat_open && ticks.is_multiple_of(5) {
                             this.read_conversations(cx);
-                        } else if (chat.busy() && !chat.failed) || (ticks.is_multiple_of(5) && !chat.composer.queue.is_empty()) {
+                        } else if chat.busy() && !chat.failed {
                             this.poll_assistant(false, cx);
                         }
                     })
@@ -218,6 +240,7 @@ impl Canvas {
         chat.menu = false;
         chat.rename = None;
         if chat.current != id {
+            chat.pause_current_queue();
             if !chat.current.is_empty() {
                 if chat.session().is_some() && chat.composer.unsent(cx) {
                     chat.composer.reading = false;
@@ -416,9 +439,7 @@ impl Canvas {
                     chat.before = page_start(&page.messages, page.has_more, MESSAGE_PAGE);
                 }
                 if !older {
-                    if page.messages.iter().any(|m| m.seq > after && m.role == "event" && m.text() == Some("The user stopped the agent")) {
-                        chat.composer.pause_queue();
-                    }
+                    chat.observe_queue(&page.messages);
                     chat.queue_ready = true;
                     chat.after = page.messages.iter().map(|m| m.seq).max().unwrap_or(after).max(after);
                 }
@@ -428,6 +449,7 @@ impl Canvas {
                     chat.reading = true;
                     chat.scroll.scroll_to_top_of_item(count + usize::from(chat.before > 0));
                 }
+                this.ensure_chat_files(cx);
                 if (changed || rewound) && !this.failed {
                     this.refresh(cx);
                 }
@@ -492,6 +514,7 @@ impl Canvas {
                     .child(super::live::action("canvas-chat-hide", "panel-collapse", "agent.chat.collapse", p).on_click(cx.listener(
                         |this, _, window, cx| {
                             this.chat_open = false;
+                            this.assistant.pause_current_queue();
                             this.focus.focus(window, cx);
                             cx.notify();
                         },
@@ -571,7 +594,7 @@ impl Canvas {
         if let Some(session) = state.session().filter(|s| s.busy()) {
             list = list.child(div().py(px(10.)).t_caption().text_color(p.secondary).child(step(session)));
         }
-        panel = panel.child(list);
+        panel = panel.child(list).children(self.chat_files_notice(p, cx));
         if state.reading_history() {
             panel = panel.child(div().h_flex().justify_center().child(
                 button::outline("assistant-latest", t("agent.chat.jumpToLatest")).small().on_click(cx.listener(|this, _, _, cx| {

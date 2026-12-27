@@ -11,7 +11,7 @@ pub(super) struct Saved {
 impl Composer {
     pub(super) fn pause_queue(&mut self) {
         if !self.queue.is_empty() {
-            self.paused = true;
+            self.paused.get_or_insert("canvasAgent.recovery.paused");
         }
     }
 
@@ -60,8 +60,7 @@ impl Composer {
 
 impl Assistant {
     pub(super) fn pause_queues(&mut self) {
-        self.queue_ready = false;
-        self.composer.pause_queue();
+        self.pause_current_queue();
         for draft in self.drafts.values_mut() {
             draft.pause_queue();
         }

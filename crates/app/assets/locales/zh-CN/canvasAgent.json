@@ -74,6 +74,8 @@
     "discard": "删除本机草稿",
     "confirm": "删除「{name}」的本机输入、附件和排队消息？",
     "paused": "已暂停排队，请逐条确认后发送",
+    "interrupted": "对话有新指令，排队已暂停，请核对后逐条发送",
+    "unconfirmed": "发送结果未确认，排队已暂停，请先核对对话记录",
     "replies": "以下卡片回复尚未发送",
     "insert": "加入输入框",
     "discardReplies": "删除未发回复",
@@ -82,6 +84,7 @@
   "activity": {
     "sessions": "对话列表有新动态",
     "badge": "有更新",
+    "queued": "排队 {count}",
     "changed": "对话已变更，请核对后再操作",
     "wait": "请求过于频繁，稍后自动重试"
   }

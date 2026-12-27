@@ -85,6 +85,8 @@
     "discard": "Delete local draft",
     "confirm": "Delete the local draft for \"{name}\", including attachments and queued messages?",
     "paused": "Queue paused. Review and send each message manually.",
+    "interrupted": "A new instruction paused the queue. Review and send each message individually.",
+    "unconfirmed": "Delivery is unconfirmed. The queue is paused. Check the conversation before resending.",
     "replies": "Unsent card replies",
     "insert": "Add to draft",
     "discardReplies": "Delete unsent replies",
@@ -93,6 +95,7 @@
   "activity": {
     "sessions": "Chats with updates",
     "badge": "Updated",
+    "queued": "{count} queued",
     "changed": "This chat changed. Review it before trying again.",
     "wait": "Too many requests. Retrying shortly."
   }
