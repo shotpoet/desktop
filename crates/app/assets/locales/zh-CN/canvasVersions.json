@@ -1,6 +1,7 @@
 {
   "remove": "删除版本 {number}？",
   "removeText": "删除后切换到相邻的文本版本。",
+  "removeScript": "删除后切换到相邻的脚本版本。",
   "blockDelete": "当前版本有未提交的修改。请先另存为新节点或放弃修改。",
   "draft": "草稿",
   "kept": "版本 {number} 有未提交的修改，切回该版本可继续编辑。",

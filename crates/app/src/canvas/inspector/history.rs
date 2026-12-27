@@ -19,11 +19,19 @@ struct Review {
     current: String,
     chosen: Value,
     text: Option<String>,
+    script: Option<Value>,
     versions: Vec<String>,
     failed: HashSet<String>,
     action: Action,
     focus: FocusHandle,
     loading: Option<Task<()>>,
+}
+
+impl Review {
+    fn same_content(&self, value: &Value) -> bool {
+        self.text.as_ref().is_none_or(|text| string(&value["text"]) == text)
+            && self.script.as_ref().is_none_or(|script| &value["script"] == script)
+    }
 }
 
 enum Action {
@@ -121,7 +129,7 @@ impl Canvas {
     }
 
     fn version_review(&self, key: &str, action: Action, cx: &mut Context<Self>) -> Option<Review> {
-        if !self.owner() || self.selected.len() != 1 || self.selected[0] != key || self.closing {
+        if !self.owner() || self.selected.len() != 1 || self.selected[0] != key || self.closing || self.inspector.sheet.is_some() {
             return None;
         }
         let node = self.node(key)?;
@@ -136,7 +144,8 @@ impl Canvas {
             editor: edit.editor.entity_id(),
             current: current.to_owned(),
             chosen: node["chosen"].clone(),
-            text: (edit.kind == "text").then(|| string(&edit.value["text"]).to_owned()),
+            text: matches!(edit.kind.as_str(), "text" | "script").then(|| string(&edit.value["text"]).to_owned()),
+            script: (edit.kind == "script").then(|| edit.value["script"].clone()),
             versions,
             failed: HashSet::new(),
             action,
@@ -251,10 +260,9 @@ impl Canvas {
                     && self.inspector.active.as_ref().is_some_and(|edit| {
                         edit.editor.entity_id() == review.editor
                             && edit.matches(node)
-                            && (edit.saving > 0
-                                || self.busy
-                                || self.loading
-                                || review.text.as_ref().is_none_or(|text| string(&node["text"]) == text))
+                            && self.inspector.sheet.is_none()
+                            && review.same_content(&edit.value)
+                            && (edit.saving > 0 || self.busy || self.loading || review.same_content(node))
                     })
             })
     }
@@ -315,7 +323,7 @@ impl Canvas {
                 .items_center()
                 .flex_none()
                 .rounded(px(10.))
-                .child(icon("text", 16, p.secondary))
+                .child(icon(if review.script.is_some() { "agent-script" } else { "text" }, 16, p.secondary))
                 .child(div().flex_1().min_w_0().truncate().t_body().child(number(index)))
                 .when(current, |r| r.bg(p.alpha1).child(icon("check", 16, p.accent)))
                 .when(selected, |r| r.child(div().t_caption().text_color(p.secondary).child(t("canvasVersions.checking"))))
@@ -482,7 +490,13 @@ impl Canvas {
         let panel = if matches!(review.action, Action::ConfirmDelete | Action::Delete) {
             let index = review.versions.iter().position(|v| v == &review.current)?;
             let title = t_with("canvasVersions.remove", &[("number", (index + 1).to_string())]);
-            let message = if review.text.is_some() { "canvasVersions.removeText" } else { "canvasInspector.removeVersion" };
+            let message = if review.script.is_some() {
+                "canvasVersions.removeScript"
+            } else if review.text.is_some() {
+                "canvasVersions.removeText"
+            } else {
+                "canvasInspector.removeVersion"
+            };
             panel
                 .p(px(28.))
                 .gap(px(14.))

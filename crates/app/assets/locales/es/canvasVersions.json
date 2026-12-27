@@ -1,6 +1,7 @@
 {
   "remove": "¿Eliminar la versión {number}?",
   "removeText": "El nodo cambiará a una versión de texto contigua.",
+  "removeScript": "El nodo cambiará a una versión de guion contigua.",
   "blockDelete": "Hay cambios sin guardar en esta versión. Guárdalos en un nodo nuevo o descártalos antes de eliminarla.",
   "draft": "Borrador",
   "kept": "La versión {number} tiene cambios sin guardar. Vuelve a ella para seguir editando.",
