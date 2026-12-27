@@ -1,5 +1,7 @@
 {
   "extract": {
+    "partial": "Uploaded {count}. Retry the remaining items.",
+    "detached": "The source on the canvas could not be verified. Uploaded files are available in the library.",
     "title": "Extract",
     "clip": "Extract clips",
     "audio": "Extract audio",

@@ -4,9 +4,11 @@ use super::*;
 use shotpoet_core::api::library::{Upload, UploadFile};
 
 mod download;
+mod extract;
 mod tasks;
 mod video;
 
+pub(super) use extract::Derivative;
 pub(super) use tasks::{Scope, member_limit};
 pub(super) use video::erase::EraseState;
 
@@ -276,6 +278,8 @@ pub(super) struct Original {
     node: String,
     output: String,
     index: usize,
+    generation: Value,
+    file: Value,
     pub(super) name: String,
     url: String,
 }
@@ -296,20 +300,43 @@ impl Original {
     }
 
     fn new(node: &Value, url: &str) -> Option<Self> {
-        if !ready(node) || !url.starts_with("/api/") {
+        if !layout::output_ready(output(node)) || !url.starts_with("/api/") {
             return None;
         }
         let out = output(node);
         let index = layout::output_index(node);
-        Some(Self { node: key(node).to_owned(), output: out["id"].as_str()?.to_owned(), index, name: basename(node), url: url.to_owned() })
+        Some(Self {
+            node: key(node).to_owned(),
+            output: out["id"].as_str()?.to_owned(),
+            index,
+            generation: node["generation"]["key"].clone(),
+            file: out["file"].clone(),
+            name: basename(node),
+            url: url.to_owned(),
+        })
     }
 
-    pub(super) fn present(&self, canvas: &Canvas) -> bool {
+    pub(super) fn matches(&self, node: &Value) -> bool {
+        let out = output(node);
+        let url = match media(node) {
+            "video" => out["video"].as_str().or_else(|| out["file"].as_str()),
+            "image" => out["file"].as_str().or_else(|| out["image"].as_str()),
+            _ => None,
+        };
+        key(node) == self.node
+            && node["generation"]["key"] == self.generation
+            && layout::output_index(node) == self.index
+            && layout::output_ready(out)
+            && out["id"] == self.output
+            && out["file"] == self.file
+            && url == Some(self.url.as_str())
+    }
+
+    fn present(&self, canvas: &Canvas) -> bool {
         canvas.owner()
-            && canvas.node(&self.node).is_some_and(|node| {
-                let out = if node["kind"] == "asset" { output(node) } else { &node["generation"]["outputs"][self.index] };
-                out["id"] == self.output && out["status"] == "succeeded" && out["deletedAt"].is_null()
-            })
+            && !canvas.in_run(&self.node)
+            && canvas.boxes.contains_key(&self.node)
+            && canvas.node(&self.node).is_some_and(|node| self.matches(node))
     }
 
     pub(super) async fn load(
@@ -317,6 +344,9 @@ impl Original {
         client: &shotpoet_core::api::Client,
         workspace: Option<std::sync::Arc<shotpoet_local::Workspace>>,
     ) -> Option<std::sync::Arc<Image>> {
+        if client.is_canvas_guest() || client.workspace_gone() {
+            return None;
+        }
         if let Some(workspace) = workspace
             && let Ok(Some(path)) = workspace.locate(&self.output, None).await
             && let Ok(data) = tokio::fs::read(path).await
@@ -346,14 +376,7 @@ impl Canvas {
         }
     }
 
-    pub(super) fn add_extracted(&mut self, original: Original, assets: Vec<Upload>, cx: &mut Context<Self>) {
-        let nodes = self.extracted_nodes(original, assets, false, cx);
-        if !nodes.is_empty() {
-            self.send_import(nodes, None, cx);
-        }
-    }
-
-    pub(super) fn extracted_nodes(&self, original: Original, assets: Vec<Upload>, reference: bool, cx: &mut Context<Self>) -> Vec<Value> {
+    pub(super) fn extracted_nodes(&self, original: &Original, assets: Vec<Upload>, reference: bool, cx: &mut Context<Self>) -> Vec<Value> {
         if !self.owner() || assets.is_empty() {
             return vec![];
         }
@@ -361,7 +384,7 @@ impl Canvas {
             self.save_uploaded(asset, cx);
         }
         if !original.present(self) {
-            toast::error(cx, t("canvas.history.conflict"));
+            toast::error(cx, t("canvas.extract.detached"));
             return vec![];
         }
         let Some(source) = self.node(&original.node) else { return vec![] };

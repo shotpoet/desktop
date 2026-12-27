@@ -31,7 +31,7 @@ impl Original {
         client: &shotpoet_core::api::Client,
         source: Option<Source>,
         local: Option<&std::sync::Arc<local::Video>>,
-    ) -> Result<Upload, String> {
+    ) -> Result<Upload, Error> {
         let name = self.name.clone();
         let title = |key| t_with(key, &[("name", name.clone())]);
         let body = match action {
@@ -46,15 +46,15 @@ impl Original {
                     Extract::First => (Some(0.), title("detail.frame.nameFirst")),
                     _ => (None, title("detail.frame.nameLast")),
                 };
-                let source = source.ok_or_else(|| t("detail.frameUnreadable"))?;
-                let file = Self::frame_file(source, target, label).await?;
-                return client.upload(&file).await.map_err(|e| translate_server(&e.to_string()));
+                let source = source.ok_or_else(|| Error::Server(t("detail.frameUnreadable")))?;
+                let file = Self::frame_file(source, target, label).await.map_err(Error::Server)?;
+                return client.upload(&file).await;
             }
         };
         if let Some(local) = local {
             return local.extract(action, body["name"].as_str().unwrap_or_default(), client).await;
         }
-        client.post("/api/uploads/extractions", &body).await.map_err(|e| translate_server(&e.to_string()))
+        client.post("/api/uploads/extractions", &body).await
     }
 
     pub(in crate::canvas) async fn frame_file(source: Source, target: Option<f64>, label: String) -> Result<UploadFile, String> {
@@ -119,17 +119,15 @@ impl Canvas {
                     || this.closing
                     || this.access_epoch != epoch
                     || !this.selected.contains(&id)
-                    || this
-                        .node(&id)
-                        .and_then(Original::video)
-                        .is_none_or(|current| current.output != video.output || current.url != video.url)
+                    || !video.present(this)
                 {
                     return;
                 }
-                let display = cx.new(|cx| picker::Picker::new(source.clone(), image, size.w / size.h, duration, clip, start, cx));
+                let display = cx.new(|cx| picker::Picker::new(video, source.clone(), (image, size.w / size.h), duration, clip, start, cx));
                 cx.subscribe(&display, move |this, picker, event: &Vec<Extract>, cx| {
                     if !picker.read(cx).saving && !this.fetching {
-                        this.submit_extract(video.clone(), Some(source.clone()), event.clone(), Some(picker.clone()), cx);
+                        let original = picker.read(cx).original.clone();
+                        this.submit_extract(original, Some(source.clone()), event.clone(), Some(picker.clone()), cx);
                     }
                 })
                 .detach();
@@ -138,6 +136,16 @@ impl Canvas {
             });
         })
         .detach();
+    }
+
+    pub(in crate::canvas) fn sync_extractor(&mut self, cx: &mut Context<Self>) {
+        let Some(picker) = self.viewer.clone().and_then(|view| view.downcast::<picker::Picker>().ok()) else { return };
+        if !picker.read(cx).original.present(self) {
+            self.viewer = None;
+            if !picker.read(cx).saving && self.owner() {
+                toast::error(cx, t("canvas.history.changed"));
+            }
+        }
     }
 
     pub(in crate::canvas) fn extract_audio(&mut self, cx: &mut Context<Self>) {
@@ -164,7 +172,7 @@ impl Canvas {
             cx.notify();
             return;
         }
-        self.fetching = true;
+        self.flush_inspector(cx);
         if let Some(editor) = &editor {
             editor.update(cx, |editor, cx| editor.set_saving(true, cx));
         }
@@ -178,48 +186,37 @@ impl Canvas {
                 original.url = file.to_owned();
             }
         }
-        cx.spawn(async move |this, cx| {
-            let (assets, error) = shotpoet_core::spawn(async move {
-                let mut assets = Vec::new();
-                let local = if native {
-                    match local::Video::prepare(&original, &client, workspace).await {
-                        Ok(video) => Some(video),
-                        Err(e) => return (assets, Some(e)),
-                    }
-                } else {
-                    None
-                };
-                for action in jobs {
-                    match original.extract(action, &client, source.clone(), local.as_ref()).await {
-                        Ok(upload) => assets.push(upload),
-                        Err(e) => return (assets, Some(e)),
-                    }
+        let work = async move {
+            let mut assets = Vec::new();
+            let local = if native {
+                match local::Video::prepare(&original, &client, workspace).await {
+                    Ok(video) => Some(video),
+                    Err(e) => return (assets, Some(e)),
                 }
-                (assets, None)
-            })
-            .await
-            .unwrap_or_else(|_| (Vec::new(), Some(t("canvas.addTo.failed"))));
-            let _ = this.update(cx, |this, cx| {
-                this.fetching = false;
+            } else {
+                None
+            };
+            for (index, action) in jobs.into_iter().enumerate() {
+                match original.extract(action, &client, source.clone(), local.as_ref()).await {
+                    Ok(upload) => assets.push((index, upload)),
+                    Err(e) => return (assets, Some(e)),
+                }
+            }
+            (assets, None)
+        };
+        self.derive_media(
+            video,
+            work,
+            move |this, done, saved, cx| {
                 if let Some(editor) = editor {
-                    if error.is_none() && this.viewer.as_ref().is_some_and(|view| view.entity_id() == editor.entity_id()) {
+                    if done && this.viewer.as_ref().is_some_and(|view| view.entity_id() == editor.entity_id()) {
                         this.viewer = None;
                     } else {
-                        editor.update(cx, |editor, cx| editor.set_saving(false, cx));
+                        editor.update(cx, |editor, cx| editor.retry_segments(saved.len(), cx));
                     }
                 }
-                if let Some(error) = error {
-                    toast::error(cx, error);
-                }
-                if !assets.is_empty() {
-                    this.add_extracted(video, assets, cx);
-                }
-                if this.closing {
-                    this.close(cx);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+            },
+            cx,
+        );
     }
 }

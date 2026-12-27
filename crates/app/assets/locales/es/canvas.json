@@ -1,5 +1,7 @@
 {
   "extract": {
+    "partial": "Se han subido {count}. Puedes volver a intentar subir el resto.",
+    "detached": "No se pudo verificar el origen en el lienzo. Los archivos subidos están disponibles en la biblioteca.",
     "title": "Extraer",
     "clip": "Extraer fragmentos",
     "audio": "Extraer audio",

@@ -112,26 +112,25 @@ impl Video {
         video: &Original,
         client: &Client,
         workspace: Option<Arc<shotpoet_local::Workspace>>,
-    ) -> Result<Arc<Self>, String> {
-        let tools = Toolchain::locate(None).map_err(|_| t("errors.generation.videoUnavailable"))?;
-        let file = video.local_video(client, workspace).await.map_err(|e| match e {
-            Error::Unauthorized => t("detail.frameUnreadable"),
-            _ => e.to_string(),
-        })?;
+    ) -> Result<Arc<Self>, Error> {
+        let tools = Toolchain::locate(None).map_err(|_| Error::Server(t("errors.generation.videoUnavailable")))?;
+        let file = video.local_video(client, workspace).await?;
         Ok(Arc::new(Self { tools, file }))
     }
 
-    pub(super) async fn extract(self: &Arc<Self>, action: Extract, name: &str, client: &Client) -> Result<Upload, String> {
+    pub(super) async fn extract(self: &Arc<Self>, action: Extract, name: &str, client: &Client) -> Result<Upload, Error> {
         let video = self.clone();
-        let output =
-            tokio::task::spawn_blocking(move || video.encode(action)).await.map_err(|_| t("errors.generation.videoUnavailable"))??;
+        let output = tokio::task::spawn_blocking(move || video.encode(action))
+            .await
+            .map_err(|_| Error::Server(t("errors.generation.videoUnavailable")))?
+            .map_err(Error::Server)?;
         let mut file = UploadFile::path(&output);
         file.name = if output.extension().is_some_and(|ext| ext == "wav") {
             format!("{}.wav", name.trim_end_matches(".mp3"))
         } else {
             name.to_owned()
         };
-        client.upload(&file).await.map_err(|e| translate_server(&e.to_string()))
+        client.upload(&file).await
     }
 
     fn encode(&self, action: Extract) -> Result<PathBuf, String> {

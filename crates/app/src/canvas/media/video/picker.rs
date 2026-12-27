@@ -23,6 +23,7 @@ enum Drag {
 }
 
 pub(super) struct Picker {
+    pub(super) original: Original,
     player: Entity<ShotPlayer>,
     source: Source,
     clips: bool,
@@ -41,18 +42,20 @@ impl EventEmitter<Vec<Extract>> for Picker {}
 
 impl Picker {
     pub(super) fn new(
+        original: Original,
         source: Source,
-        image: Option<ImageSource>,
-        ratio: f32,
+        poster: (Option<ImageSource>, f32),
         duration: f64,
         clips: bool,
         start: f64,
         cx: &mut Context<Self>,
     ) -> Self {
+        let (image, ratio) = poster;
         let player = cx.new(|cx| ShotPlayer::new(source.clone(), image, ratio, duration, cx));
         cx.observe(&player, |this, _, cx| this.advance(cx)).detach();
         player.update(cx, |p, cx| p.preview_at(start, false, cx));
         let mut this = Self {
+            original,
             player,
             source,
             clips,
@@ -132,6 +135,14 @@ impl Picker {
             self.player.update(cx, |player, cx| player.preview_at(player.transport().0, false, cx));
         }
         cx.notify();
+    }
+
+    pub(super) fn retry_segments(&mut self, saved: usize, cx: &mut Context<Self>) {
+        if saved > 0 && saved < self.segments.len() {
+            self.segments.drain(..saved);
+            self.seek(self.segments[0].start, cx);
+        }
+        self.set_saving(false, cx);
     }
 
     fn at(&self, x: Pixels) -> f64 {

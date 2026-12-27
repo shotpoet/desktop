@@ -210,6 +210,15 @@ impl Repaint {
         }
     }
 
+    pub(super) fn skip_uploaded(&mut self, saved: &[usize]) {
+        if self.tool == "split" && !saved.is_empty() {
+            for index in saved {
+                self.grid.skipped |= 1 << index;
+            }
+            self.grid.edited = true;
+        }
+    }
+
     pub(super) fn focused(&self, window: &Window, cx: &App) -> bool {
         self.prompt.read(cx).focus_handle(cx).is_focused(window)
     }

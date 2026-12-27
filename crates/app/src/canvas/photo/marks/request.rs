@@ -497,10 +497,12 @@ impl Canvas {
                             && active
                             && let Some(original) = this.node(&node).and_then(Original::video)
                         {
-                            let nodes = this.extracted_nodes(original, vec![*asset], matches!(action, Submit::Reference), cx);
-                            if !nodes.is_empty() {
+                            let nodes = this.extracted_nodes(&original, vec![*asset], matches!(action, Submit::Reference), cx);
+                            if !nodes.is_empty()
+                                && let Some(source) = media::Derivative::capture(this, original)
+                            {
                                 this.studio.saving = true;
-                                this.send_marked_still(nodes, cx);
+                                this.send_derived(nodes, source, true, cx);
                                 return;
                             }
                         }

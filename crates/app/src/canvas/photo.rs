@@ -228,6 +228,7 @@ impl Canvas {
                                         return;
                                     }
                                     if let Some(action) = &action {
+                                        this.focus.focus(window, cx);
                                         this.transform_picture(action.clone(), None, cx);
                                     } else {
                                         this.open_photo(op, None, window, cx);
@@ -520,7 +521,7 @@ impl Canvas {
     }
 
     pub(super) fn photo_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.studio.active() {
+        if self.studio.active() || self.viewer.is_some() {
             self.studio.last_focus = window.focused(cx);
         } else if self.studio.last_focus.take().is_some_and(|last| last.is_focused(window))
             && !self.focus.is_focused(window)
@@ -748,74 +749,59 @@ impl Canvas {
             return;
         };
         self.flush_inspector(cx);
-        self.fetching = true;
         self.studio.saving = paint.is_some();
         let image = paint.as_ref().and_then(|_| self.studio.image.clone());
         let source = original.clone();
         let workspace = self.store.read(cx).local.as_ref().map(|local| local.workspace.clone());
         let client = self.client(cx);
-        let reader = client.clone();
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let files = shotpoet_core::spawn(async move {
-                let image = match image {
-                    Some(image) => image,
-                    None => source.load(&reader, workspace).await?,
-                };
-                tokio::task::spawn_blocking(move || action.files(&image.bytes, &source.name)).await.ok()?.ok()
-            })
-            .await;
+        let work = async move {
+            use futures::{StreamExt, stream};
+            let image = match image {
+                Some(image) => Some(image),
+                None => source.load(&client, workspace).await,
+            };
+            let failed = || (vec![], Some(Error::Server(t("canvas.picture.failed"))));
+            let Some(image) = image else { return failed() };
+            let Ok(Ok(files)) = tokio::task::spawn_blocking(move || action.files(&image.bytes, &source.name)).await else {
+                return failed();
+            };
             let mut assets = vec![];
             let mut error = None;
-            match files {
-                Ok(Some(files)) if this.update(cx, |this, _| original.present(this)).unwrap_or(false) => {
-                    let results = shotpoet_core::spawn(async move {
-                        use futures::{StreamExt, stream};
-                        stream::iter(files)
-                            .map(|file| {
-                                let client = client.clone();
-                                async move { client.upload(&file).await }
-                            })
-                            .buffered(3)
-                            .collect::<Vec<_>>()
-                            .await
-                    })
-                    .await;
-                    if let Ok(results) = results {
-                        for result in results {
-                            match result {
-                                Ok(upload) => assets.push(upload),
-                                Err(e) => {
-                                    error.get_or_insert_with(|| translate_server(&e.to_string()));
-                                }
-                            }
-                        }
-                    } else {
-                        error = Some(t("canvas.addTo.failed"));
+            let mut uploads = stream::iter(files)
+                .map(|(index, file)| {
+                    let client = client.clone();
+                    async move { client.upload(&file).await.map(|upload| (index, upload)) }
+                })
+                .buffered(3);
+            while let Some(result) = uploads.next().await {
+                match result {
+                    Ok(upload) => assets.push(upload),
+                    Err(e @ (Error::Unauthorized | Error::WorkspaceGone)) => return (assets, Some(e)),
+                    Err(e) => {
+                        error.get_or_insert(e);
                     }
                 }
-                Ok(Some(_)) => error = Some(t("canvas.history.conflict")),
-                _ => error = Some(t("canvas.picture.failed")),
             }
-            let _ = this.update(cx, |this, cx| {
-                this.fetching = false;
+            (assets, error)
+        };
+        self.derive_media(
+            original,
+            work,
+            move |this, done, saved, cx| {
                 this.studio.saving = false;
                 if let Some(editor) = paint {
-                    editor.update(cx, |paint, cx| paint.reset_busy(cx));
-                    if !assets.is_empty() && matches!(this.studio.editor(), Some(Editor::Paint(current)) if current == editor) {
+                    editor.update(cx, |paint, cx| {
+                        if !done {
+                            paint.skip_uploaded(saved);
+                        }
+                        paint.reset_busy(cx);
+                    });
+                    if done && matches!(this.studio.editor(), Some(Editor::Paint(current)) if current == editor) {
                         this.close_photo(true, cx);
                     }
                 }
-                if let Some(message) = error {
-                    toast::error(cx, message);
-                }
-                this.add_extracted(original, assets, cx);
-                if this.closing {
-                    this.close(cx);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+            },
+            cx,
+        );
     }
 }

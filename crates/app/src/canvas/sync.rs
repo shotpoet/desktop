@@ -34,6 +34,7 @@ enum Guard {
     Group { id: String, name: String, hidden: bool },
     Frame(manage::frames::Guard),
     Placement { frames: Vec<Value>, auto: bool, source: Option<String>, import: bool },
+    Derive(media::Derivative),
     Choice(results::Choice),
     Launch(inspector::Launch),
 }
@@ -61,6 +62,7 @@ impl Guard {
                         content.nodes.iter().any(|n| key(n) == id && (!*auto || frames.iter().any(|f| n["frame"] == f["key"])))
                     })
             }
+            Self::Derive(source) => source.matches(snapshot),
             Self::Choice(choice) => choice.matches(content),
             Self::Launch(review) => review.matches(&content.nodes),
             Self::Group { id, name, hidden } => {
@@ -672,18 +674,26 @@ impl Canvas {
     }
 
     pub(super) fn send_import(&mut self, nodes: Vec<Value>, attachment: Option<imports::Attachment>, cx: &mut Context<Self>) {
-        self.enqueue_import(nodes, attachment.map(Completion::Attach), cx);
+        self.enqueue_import(nodes, attachment.map(Completion::Attach), None, cx);
     }
 
-    pub(super) fn send_marked_still(&mut self, nodes: Vec<Value>, cx: &mut Context<Self>) {
-        self.enqueue_import(nodes, Some(Completion::MarkedStill), cx);
+    pub(super) fn send_derived(&mut self, nodes: Vec<Value>, source: media::Derivative, marked: bool, cx: &mut Context<Self>) {
+        self.enqueue_import(nodes, marked.then_some(Completion::MarkedStill), Some(source), cx);
     }
 
-    fn enqueue_import(&mut self, nodes: Vec<Value>, completion: Option<Completion>, cx: &mut Context<Self>) {
+    fn enqueue_import(
+        &mut self,
+        nodes: Vec<Value>,
+        completion: Option<Completion>,
+        source: Option<media::Derivative>,
+        cx: &mut Context<Self>,
+    ) {
         let ids: HashSet<_> = nodes.iter().filter_map(|n| n["frame"].as_str().filter(|id| !id.is_empty())).collect();
         let body = json!({"nodes":nodes,"frames":[],"layoutVersion":LAYOUT_VERSION});
         let mut command = Command::new(Method::POST, self.endpoint("nodes/batch"), body);
-        if !ids.is_empty() {
+        if let Some(source) = source {
+            command = command.guarded(Guard::Derive(source));
+        } else if !ids.is_empty() {
             let frames: Vec<_> = self.frames.iter().filter(|f| ids.contains(key(f))).cloned().collect();
             if frames.len() != ids.len() {
                 if matches!(completion, Some(Completion::MarkedStill)) {
@@ -755,8 +765,9 @@ impl Canvas {
                 if let Some(guard) = request.guard.as_deref() {
                     let snapshot = client.canvas_snapshot(&id, &slug, team.as_deref()).await?;
                     let frame = matches!(guard, Guard::Frame(_) | Guard::Placement { .. });
-                    if (matches!(guard, Guard::Launch(_)) && client.is_canvas_guest())
-                        || (frame || matches!(guard, Guard::Choice(_) | Guard::Launch(_)))
+                    let owner = matches!(guard, Guard::Launch(_) | Guard::Derive(_));
+                    if (owner && client.is_canvas_guest())
+                        || (frame || owner || matches!(guard, Guard::Choice(_)))
                             && (!editable(&client, &snapshot.content) || (frame && snapshot.content.at == 0))
                     {
                         return Err(Error::Status { status: 403, message: String::new() });
@@ -831,6 +842,7 @@ impl Canvas {
                         let conflict = matches!(err, Error::Status { status: 409, .. });
                         let project_conflict = conflict && command.path.starts_with("/api/canvas/projects/");
                         let launch_conflict = conflict && matches!(command.guard.as_deref(), Some(Guard::Launch(_)));
+                        let derived = matches!(command.guard.as_deref(), Some(Guard::Derive(_)));
                         let retry = this.retry_inspector(&err, cx);
                         this.director_error(&err, cx);
                         if matches!(command.on_success.as_deref(), Some(Completion::MarkedStill)) {
@@ -857,6 +869,8 @@ impl Canvas {
                         }
                         let message = if project_conflict {
                             t("canvasCollab.projectChanged")
+                        } else if derived && !matches!(err, Error::Unauthorized | Error::WorkspaceGone) {
+                            t("canvas.extract.detached")
                         } else if launch_conflict {
                             t("canvas.run.reason.changed")
                         } else if conflict {

@@ -9,7 +9,7 @@ use std::{io::Cursor, sync::Arc};
 #[derive(Clone)]
 pub(in crate::canvas) enum Picture {
     Crop(Frame),
-    Split(Vec<Frame>),
+    Split(Vec<(usize, Frame)>),
     Left,
     Right,
     Horizontal,
@@ -58,21 +58,24 @@ pub(in crate::canvas) fn image_file(image: image::RgbaImage, label: &str) -> Res
 }
 
 impl Picture {
-    pub(in crate::canvas) fn files(self, data: &[u8], name: &str) -> Result<Vec<UploadFile>> {
+    pub(in crate::canvas) fn files(self, data: &[u8], name: &str) -> Result<Vec<(usize, UploadFile)>> {
         let (image, _) = upright(data)?;
         ensure!(image.width() > 0 && image.height() > 0);
         let encode = |part: DynamicImage, suffix: String| image_file(part.into_rgba8(), &format!("{name} {suffix}"));
         let (result, suffix) = match self {
             Self::Crop(frame) => (crop(&image, frame), "cropped"),
             Self::Split(frames) => {
-                return frames.into_iter().enumerate().map(|(i, frame)| encode(crop(&image, frame), (i + 1).to_string())).collect();
+                return frames
+                    .into_iter()
+                    .map(|(i, frame)| encode(crop(&image, frame), (i + 1).to_string()).map(|file| (i, file)))
+                    .collect();
             }
             Self::Left => (image.rotate270(), "rotated"),
             Self::Right => (image.rotate90(), "rotated"),
             Self::Horizontal => (image.fliph(), "flipped"),
             Self::Vertical => (image.flipv(), "flipped"),
         };
-        Ok(vec![encode(result, super::t(&format!("canvas.picture.{suffix}")))?])
+        Ok(vec![(0, encode(result, super::t(&format!("canvas.picture.{suffix}")))?)])
     }
 }
 
@@ -104,8 +107,8 @@ impl Grid {
         Frame { x, y, w, h }
     }
 
-    pub fn chosen(&self) -> Vec<Frame> {
-        (0..self.total()).filter(|i| self.skipped & (1 << i) == 0).map(|i| self.cell(i)).collect()
+    pub fn chosen(&self) -> Vec<(usize, Frame)> {
+        (0..self.total()).filter(|i| self.skipped & (1 << i) == 0).map(|i| (i, self.cell(i))).collect()
     }
 
     pub fn set_line(&mut self, vertical: bool, i: usize, at: f32) {

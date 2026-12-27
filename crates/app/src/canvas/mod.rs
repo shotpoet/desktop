@@ -678,6 +678,7 @@ impl Render for Canvas {
             return table;
         }
         self.sync_follow(window);
+        self.sync_extractor(cx);
         let gallery = self.sync_gallery(cx);
         self.sync_playback(cx);
         let mut area = div()
