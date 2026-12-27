@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use crate::layout::{Layout, SourceInfo, SourceKind, source_span, speed_of};
+use crate::layout::{Layout, Placement, SourceInfo, SourceKind, source_span, speed_of};
 use crate::model::{Item, MIN_LENGTH, Timeline, Track, TrackKind};
 use crate::ops::round3;
 
@@ -212,6 +212,14 @@ pub fn trim_item<'a>(
     let place = *layout.placements.get(key)?;
     let main = timeline.tracks[track_index].is_main();
     let source = if item.has_source() { resolve(item) } else { None };
+    let (patch, shift) = trimmed_clip(item, place, main, source, side, delta);
+    let mut next = timeline.clone();
+    *next.tracks[track_index].items.iter_mut().find(|item| item.key == key)? = patch;
+    Some(Trimmed { timeline: next, shift })
+}
+
+/// 按下时的片段与布局决定修剪结果，调用方按片段标识合并到当前时间线
+pub fn trimmed_clip(item: &Item, place: Placement, main: bool, source: Option<&SourceInfo>, side: TrimSide, delta: f64) -> (Item, f64) {
     let timed = source.filter(|source| source.kind != SourceKind::Image);
     let mut patch = item.clone();
     let mut shift = 0.0;
@@ -258,15 +266,7 @@ pub fn trim_item<'a>(
         }
     }
 
-    let mut next = timeline.clone();
-
-    for entry in &mut next.tracks[track_index].items {
-        if entry.key == key {
-            *entry = patch.clone();
-        }
-    }
-
-    Some(Trimmed { timeline: next, shift: if main { shift } else { 0.0 } })
+    (patch, if main { shift } else { 0.0 })
 }
 
 #[cfg(test)]

@@ -1,21 +1,22 @@
 //! 多轨时间轴：工具条、时间尺、轨道头、片段块（缩略图条与波形）、转场与关键帧标记、播放头，以及拖动、修剪、框选与定位
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use shotpoet_editor::{
-    DropTarget, DropTrack, Item, Lane, Layout, MaterialKind, SNAP_RANGE, SourceKind, Timeline, Track, TrackKind, TrimSide,
+    DropTarget, DropTrack, Edit, Item, Lane, Layout, MaterialKind, Placement, SNAP_RANGE, SourceKind, Timeline, Track, TrackKind, TrimSide,
     drag_target_track, drop_target, edge_length, find_item, insert_index, keyframe_times, lane_at, move_in_main, move_item, snap_points,
-    snap_start, source_span, speed_of, transition_length, trim_item,
+    snap_start, source_span, speed_of, transition_length, trimmed_clip,
 };
 
 use super::widgets::{Tip as _, inset_ring, inset_ring2, tool_button};
 use super::{EditingStage, Gesture, HEADER, INSET, LANE_GAP, RULER, TAIL};
 use crate::i18n::t;
 use crate::images::Thumb;
-use crate::store::editing::{DEFAULT_ZOOM, FPS, ZOOM_RANGE};
+use crate::store::editing::{DEFAULT_ZOOM, FPS, ZOOM_RANGE, edit_id};
 use crate::theme::{Palette, Typography};
 use crate::ui::icon;
 
@@ -92,6 +93,7 @@ pub fn duration_label(seconds: f64) -> String {
 /// 片段拖动：主轨为要放到的序号，其余轨道为预览的起点与轨道
 #[derive(Clone)]
 pub struct ClipDrag {
+    edit: Rc<Edit>,
     pub key: String,
     pub track: usize,
     pub origin: Point<Pixels>,
@@ -109,8 +111,12 @@ pub struct TrimDrag {
     pub key: String,
     pub side: TrimSide,
     pub origin: f32,
-    pub base: Timeline,
-    pub layout: Layout,
+    edit: String,
+    track: String,
+    main: bool,
+    base: Rc<Item>,
+    expected: Rc<Item>,
+    place: Placement,
     pub tag: String,
     pub shift: f64,
 }
@@ -178,12 +184,13 @@ impl EditingStage {
     // —— 片段拖动 ——
 
     pub(super) fn clip_down(&mut self, key: &str, track: usize, position: Point<Pixels>, shift: bool, cx: &mut Context<Self>) {
-        let (timeline, _) = self.snapshot(cx);
-        let Some(info) = timeline.tracks.get(track) else { return };
+        let Some(edit) = self.store.read(cx).current_edit() else { return };
+        let Some(info) = edit.timeline.tracks.get(track) else { return };
 
         if info.locked.unwrap_or(false) {
             // 锁定轨道上的片段只能选中
             self.gesture = Some(Gesture::Clip(ClipDrag {
+                edit: Rc::new(edit),
                 key: key.to_owned(),
                 track,
                 origin: position,
@@ -219,6 +226,7 @@ impl EditingStage {
         let grab = self.content_point(position).map_or(0., |(x, _)| x) - self.clip_x(key, cx);
 
         self.gesture = Some(Gesture::Clip(ClipDrag {
+            edit: Rc::new(edit),
             key: key.to_owned(),
             track,
             origin: position,
@@ -297,6 +305,19 @@ impl EditingStage {
     }
 
     pub(super) fn clip_end(&mut self, drag: ClipDrag, cancel: bool, cx: &mut Context<Self>) {
+        if cancel {
+            return;
+        }
+        // 移动目标按轨道序号与片段顺序定位，放下时重新核对方案
+        let Some(edit) = self
+            .store
+            .read(cx)
+            .current_edit_ref()
+            .filter(|edit| edit_id(edit) == edit_id(&drag.edit) && edit.timeline == drag.edit.timeline)
+        else {
+            crate::ui::toast::error(cx, t("canvasCuts.review"));
+            return;
+        };
         if !drag.started {
             // 没有拖动：点击选中，按住 Shift、⌘ 或 Ctrl 时加选或取消选中
             let selected = self.store.read(cx).editing.selected.clone();
@@ -315,14 +336,10 @@ impl EditingStage {
             return;
         }
 
-        if cancel {
-            return;
-        }
-
-        let (timeline, _) = self.snapshot(cx);
+        let timeline = &edit.timeline;
         let next = match (drag.index, drag.start) {
-            (Some(index), _) => move_in_main(&timeline, &drag.key, index),
-            (None, Some(start)) => move_item(&timeline, &drag.key, start, drag.target),
+            (Some(index), _) => move_in_main(timeline, &drag.key, index),
+            (None, Some(start)) => move_item(timeline, &drag.key, start, drag.target),
             _ => None,
         };
 
@@ -334,12 +351,32 @@ impl EditingStage {
     // —— 修剪 ——
 
     pub(super) fn trim_down(&mut self, key: &str, side: TrimSide, position: Point<Pixels>, cx: &mut Context<Self>) {
-        let (timeline, layout) = self.snapshot(cx);
+        let store = self.store.read(cx);
+        let Some(edit) = store.current_edit_ref() else { return };
+        let Some((index, item)) = find_item(&edit.timeline, key) else { return };
+        let track = &edit.timeline.tracks[index];
+        if track.locked == Some(true) {
+            return;
+        }
+        let Some(&place) = store.current_layout(&edit.timeline).placements.get(key) else { return };
+        let base = Rc::new(item.clone());
         let origin = self.content_point(position).map_or(0., |(x, _)| x);
-        let tag = format!("gesture:trim:{key}:{}", self.store.read(cx).editing.playhead.to_bits() ^ (f32::from(position.x) as u64));
+        let tag = format!("gesture:trim:{}", shotpoet_editor::new_key());
 
         self.trimming = Some((key.to_owned(), side == TrimSide::In));
-        self.gesture = Some(Gesture::Trim(TrimDrag { key: key.to_owned(), side, origin, base: timeline, layout, tag, shift: 0.0 }));
+        self.gesture = Some(Gesture::Trim(TrimDrag {
+            key: key.to_owned(),
+            side,
+            origin,
+            edit: edit_id(edit),
+            track: track.key.clone(),
+            main: track.is_main(),
+            expected: base.clone(),
+            base,
+            place,
+            tag,
+            shift: 0.0,
+        }));
         cx.notify();
     }
 
@@ -349,16 +386,35 @@ impl EditingStage {
         let Some((x, _)) = self.content_point(position) else { return };
         let pps = self.pps(cx);
         let delta = (x - drag.origin) as f64 / pps;
-        let sources = self.store.read(cx).sources.clone();
-
-        if let Some(result) = trim_item(&drag.base, &drag.layout, |item| sources.get(&item.key), &drag.key, drag.side, delta) {
-            let place = drag.layout.placements.get(&drag.key).copied();
-            drag.shift = result.shift;
+        // 其他轨道或片段可同时修改。当前片段已被移动、替换或锁定时中止本次拖动
+        let store = self.store.read(cx);
+        let mut edit = store.current_edit().filter(|edit| edit_id(edit) == drag.edit);
+        let current = edit
+            .as_mut()
+            .and_then(|edit| {
+                edit.timeline
+                    .tracks
+                    .iter_mut()
+                    .find(|track| track.key == drag.track && track.is_main() == drag.main && track.locked != Some(true))
+            })
+            .and_then(|track| track.items.iter_mut().find(|item| item.key == drag.key && **item == *drag.expected));
+        let Some(current) = current else {
+            self.gesture = None;
+            self.trimming = None;
+            crate::ui::toast::error(cx, t("canvasCuts.review"));
+            cx.notify();
+            return;
+        };
+        let (patch, shift) = trimmed_clip(&drag.base, drag.place, drag.main, store.sources.get(&drag.key), drag.side, delta);
+        drag.shift = shift;
+        if *current != patch {
+            *current = patch.clone();
+            drag.expected = Rc::new(patch);
 
             let tag = drag.tag.clone();
             let side = drag.side;
             let key = drag.key.clone();
-            let timeline = result.timeline;
+            let timeline = edit.unwrap().timeline;
 
             self.store.update(cx, |store, cx| {
                 store.change(timeline, Some(tag), cx);
@@ -366,7 +422,7 @@ impl EditingStage {
                 // 预览停在被调整一端的画面
                 let layout = store.current_layout(&store.current_timeline());
 
-                if let Some(place) = layout.placements.get(&key).or(place.as_ref()) {
+                if let Some(place) = layout.placements.get(&key) {
                     let time = if side == TrimSide::In { place.start } else { (place.start + place.length - 1.0 / FPS).max(place.start) };
                     store.editing.playing = false;
                     store.editing.playhead = time;

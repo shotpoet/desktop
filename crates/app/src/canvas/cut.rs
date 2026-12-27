@@ -28,6 +28,13 @@ impl Cut {
     }
 }
 
+fn same_account(main: &AppStore, cut: &AppStore) -> bool {
+    std::sync::Arc::ptr_eq(&main.client, &cut.client)
+        && !main.client.workspace_gone()
+        && main.account.email == cut.account.email
+        && main.account.workspace.as_ref().map(|w| &w.key) == cut.account.workspace.as_ref().map(|w| &w.key)
+}
+
 fn clip(node: &Value, posters: &super::posters::Posters) -> Option<Material> {
     let out = output(node);
     let id = out["id"].as_str().filter(|id| !id.is_empty())?;
@@ -159,6 +166,9 @@ impl Canvas {
         let Some(store) = &self.cut.store else { return };
         let main = self.store.read(cx);
         let cut = store.read(cx);
+        if !self.owner() || !same_account(main, cut) {
+            return;
+        }
         let library_changed =
             main.library_revision != cut.library_revision || main.root != cut.root || main.local.is_some() != cut.local.is_some();
         let balance = |s: &AppStore| (s.generation_balance(), s.account.workspace.as_ref().map(|w| (w.cap, w.used)));
@@ -244,7 +254,12 @@ impl Canvas {
         })
         .detach();
         cx.subscribe(&store, |this, _, _: &SessionExpired, cx| this.store.update(cx, |_, cx| cx.emit(SessionExpired))).detach();
-        cx.subscribe(&store, |this, _, _: &crate::store::CutCharged, cx| this.store.update(cx, |s, cx| s.load_profile(cx))).detach();
+        cx.subscribe(&store, |this, sender, _: &crate::store::CutCharged, cx| {
+            if this.owner() && this.cut.store.as_ref() == Some(&sender) && same_account(this.store.read(cx), sender.read(cx)) {
+                this.store.update(cx, AppStore::load_profile);
+            }
+        })
+        .detach();
         cx.subscribe(&store, |this, sender, film: &CanvasFilm, cx| {
             if !this.owner() || this.cut.store.as_ref() != Some(&sender) {
                 return;
@@ -326,26 +341,7 @@ impl Canvas {
             return;
         }
         let queue = std::mem::take(&mut self.cut.queue);
-        store.update(cx, |s, cx| {
-            let Some(board) = s.board.as_ref() else { return };
-            let mut timeline = s.current_timeline();
-            let mut selected = vec![];
-            for material in &queue {
-                let layout = shotpoet_editor::layout_timeline(&timeline, |item| s.sources.get(&item.key));
-                if let Some(edited) = shotpoet_editor::insert_material(&timeline, &layout, material, None, s.editing.playhead) {
-                    if let Some(source) = board.source_of(&material.item) {
-                        s.sources.insert(edited.created.clone(), source);
-                    }
-                    selected.push(edited.created);
-                    timeline = edited.timeline;
-                }
-            }
-            if !selected.is_empty() {
-                s.change(timeline, None, cx);
-                s.select_items(selected, cx);
-                s.prefetch_clip_images(cx);
-            }
-        });
+        store.update(cx, |s, cx| s.append_canvas_clips(queue, cx));
     }
 
     fn set_cut_view(&mut self, view: CutView, cx: &mut Context<Self>) {

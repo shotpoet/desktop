@@ -11,6 +11,8 @@
   "other": "“{name}” has unsaved changes.",
   "switch": "View cut",
   "resolveFirst": "Resolve the unsaved changes in this cut first.",
+  "quoteFailed": "Dialogue pricing is unavailable. Retry or start the rough cut without dialogue recognition.",
+  "quoteChanged": "Dialogue pricing changed. Check the new price before continuing.",
   "review": "The cut was changed or deleted. Review the latest version before continuing.",
   "refreshFailed": "Couldn’t sync cuts. Showing the last loaded version.",
   "missingFiles": "Some clips have unavailable media. Retry or replace the missing files before saving.",

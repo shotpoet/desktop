@@ -11,6 +11,8 @@
   "other": "Hay cambios sin guardar en «{name}».",
   "switch": "Ver montaje",
   "resolveFirst": "Resuelve primero los cambios sin guardar de este montaje.",
+  "quoteFailed": "No se pudo obtener el precio del reconocimiento de diálogos. Reinténtalo o empieza el montaje sin reconocer los diálogos.",
+  "quoteChanged": "El precio del reconocimiento de diálogos ha cambiado. Revisa el nuevo precio antes de continuar.",
   "review": "El montaje cambió o se eliminó. Comprueba la última versión antes de continuar.",
   "refreshFailed": "No se pudieron sincronizar los montajes. Se muestra la última versión cargada.",
   "missingFiles": "Faltan archivos en algunos clips. Vuelve a intentarlo o sustituye los archivos antes de guardar.",

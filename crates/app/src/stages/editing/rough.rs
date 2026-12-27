@@ -5,11 +5,14 @@ use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use shotpoet_core::{agent::TranscriptionQuote, api::Error};
+use shotpoet_editor::Edit;
+
 use super::EditingStage;
 use super::export::{modal, outline_button, segmented, solid_button, switch};
 use super::widgets::{Tip as _, pill};
 use crate::i18n::{t, t_with};
-use crate::store::AppStore;
+use crate::store::{AppStore, SessionExpired};
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
 
@@ -20,6 +23,12 @@ pub(in crate::stages) struct RoughDialog {
     prompt: Entity<TextareaState>,
     seconds: u32,
     dialogue: bool,
+    source: Edit,
+    offer: Option<TranscriptionQuote>,
+    loading: bool,
+    checking: bool,
+    error: Option<String>,
+    cancelled: bool,
 }
 
 struct Close;
@@ -46,9 +55,9 @@ impl EditingStage {
             .when(disabled, |button| button.opacity(0.48).cursor_default())
             .when(!disabled, |button| {
                 button.on_click(cx.listener(|this, _, window, cx| {
+                    let Some(source) = this.store.read(cx).current_edit() else { return };
                     this.store.update(cx, |store, cx| {
                         store.editing.playing = false;
-                        store.load_quote(cx);
                         cx.notify();
                     });
                     let prompt = cx.new(|cx| TextareaState::new(window, cx).rows(3).placeholder(t("canvas.cut.roughPlaceholder")));
@@ -68,7 +77,20 @@ impl EditingStage {
                         })
                         .detach();
                         cx.observe(&this.store, |_, _, cx| cx.notify()).detach();
-                        RoughDialog { store: this.store.clone(), prompt, seconds: 0, dialogue: true }
+                        let mut dialog = RoughDialog {
+                            store: this.store.clone(),
+                            prompt,
+                            seconds: 0,
+                            dialogue: true,
+                            source,
+                            offer: None,
+                            loading: false,
+                            checking: false,
+                            error: None,
+                            cancelled: false,
+                        };
+                        dialog.quote(cx);
+                        dialog
                     });
                     cx.subscribe(&dialog, |this, _, _: &Close, cx| {
                         this.rough = None;
@@ -87,12 +109,107 @@ impl EditingStage {
     }
 }
 
+impl RoughDialog {
+    fn cancel(&mut self, cx: &mut Context<Self>) {
+        self.cancelled = true;
+        cx.emit(Close);
+    }
+
+    fn matches(&self, store: &AppStore) -> bool {
+        store
+            .current_edit_ref()
+            .is_some_and(|edit| (self.source.key.is_empty() || self.source.key == edit.key) && self.source.timeline == edit.timeline)
+    }
+
+    fn quote(&mut self, cx: &mut Context<Self>) {
+        if self.loading || self.checking {
+            return;
+        }
+        let store = self.store.read(cx);
+        self.offer = None;
+        if store.rough_footage().1 <= 0. {
+            cx.notify();
+            return;
+        }
+        let client = store.client.clone();
+        self.loading = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move { client.edit_api(true).transcription_quote().await }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.loading = false;
+                match result {
+                    Ok(Ok(quote)) => this.offer = Some(quote),
+                    Ok(Err(Error::Unauthorized)) => this.store.update(cx, |_, cx| cx.emit(SessionExpired)),
+                    _ => this.offer = None,
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn submit(&mut self, footage: (usize, f64, f64), offer: Option<(i64, i64)>, cx: &mut Context<Self>) {
+        let store = self.store.read(cx);
+        if self.loading || self.checking || store.editing.roughing || !self.matches(store) || footage != store.rough_footage() {
+            return;
+        }
+        let seconds = self.seconds;
+        let prompt = self.prompt.read(cx).value().trim().to_owned();
+        let enabled = self.dialogue;
+        let review = self.store.update(cx, |store, cx| store.review_rough_cut(offer, cx));
+        self.checking = true;
+        self.error = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = review.await;
+            let _ = this.update(cx, |this, cx| {
+                this.checking = false;
+                cx.notify();
+                if this.cancelled || this.seconds != seconds || this.dialogue != enabled || this.prompt.read(cx).value().trim() != prompt {
+                    return;
+                }
+                match result {
+                    Ok(saved) => {
+                        let store = this.store.read(cx);
+                        if !this.matches(store) || footage != store.rough_footage() {
+                            this.error = Some(t("canvasCuts.review"));
+                            return;
+                        }
+                        if this.store.update(cx, |store, cx| store.rough_cut(saved, prompt, seconds, offer.is_some(), cx)) {
+                            cx.emit(Close);
+                        }
+                    }
+                    Err(Error::Unauthorized) => this.store.update(cx, |_, cx| cx.emit(SessionExpired)),
+                    Err(error) => {
+                        let conflict = matches!(error, Error::Status { status: 403 | 404 | 409, .. });
+                        this.error = Some(match error {
+                            Error::Server(message) if !message.is_empty() => message,
+                            _ if conflict => t("canvasCuts.review"),
+                            _ => t("canvas.cut.roughFailed"),
+                        });
+                        if conflict {
+                            this.store.update(cx, |store, cx| store.refresh_canvas_cuts(cx));
+                        } else if offer.is_some() {
+                            this.dialogue = false;
+                            this.quote(cx);
+                        }
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+}
+
 impl Render for RoughDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.theme();
         let store = self.store.read(cx);
         let (clips, seconds, longest) = store.rough_footage();
-        let problem = if clips == 0 {
+        let problem = if !self.matches(store) {
+            Some(t("canvasCuts.review"))
+        } else if clips == 0 {
             Some(t("errors.canvas.roughCutEmpty"))
         } else if clips > 60 {
             Some(t_with("errors.canvas.roughCutClips", &[("count", "60".into())]))
@@ -103,7 +220,7 @@ impl Render for RoughDialog {
         } else {
             None
         };
-        let blocked = problem.is_some() || store.editing.roughing;
+        let blocked = problem.is_some() || self.loading || self.checking || store.editing.roughing;
         let entity = cx.entity();
         let duration = segmented(
             "cut-rough-target",
@@ -130,11 +247,14 @@ impl Render for RoughDialog {
             },
         );
 
-        let mut dialogue = false;
-        let speech = store.editing.quote.as_ref().filter(|quote| quote.available && seconds > 0.0).map(|quote| {
+        let mut offer = None;
+        let speech = self.offer.as_ref().filter(|quote| quote.available && seconds > 0.0).map(|quote| {
             let credits = (seconds * quote.credits_per_minute as f64 / 60.0 - 1e-9).ceil().max(1.) as i64;
             let affordable = quote.usable >= credits;
-            dialogue = self.dialogue && affordable;
+            let dialogue = self.dialogue && affordable;
+            if dialogue {
+                offer = Some((quote.credits_per_minute, credits));
+            }
             let dialog = entity.clone();
             div()
                 .mt(px(20.))
@@ -165,6 +285,7 @@ impl Render for RoughDialog {
                             if affordable {
                                 dialog.update(cx, |this, cx| {
                                     this.dialogue = !this.dialogue;
+                                    this.error = None;
                                     cx.notify();
                                 });
                             }
@@ -176,34 +297,55 @@ impl Render for RoughDialog {
                     "common.notEnoughCredits"
                 })))
         });
-        let cancel = outline_button("cut-rough-cancel", p, t("common.cancel"), false).on_click(cx.listener(|_, _, _, cx| cx.emit(Close)));
+        let quote = if self.loading || self.checking {
+            Some(div().mt(px(16.)).t_caption().text_color(p.secondary).child(t("canvas.addTo.loading")))
+        } else if seconds > 0. && self.offer.is_none() {
+            Some(
+                div()
+                    .mt(px(16.))
+                    .h_flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().t_caption().text_color(p.warning).child(t("canvasCuts.quoteFailed")))
+                    .child(
+                        outline_button("cut-quote-retry", p, t("common.retry"), false)
+                            .on_click(cx.listener(|this, _, _, cx| this.quote(cx))),
+                    ),
+            )
+        } else {
+            None
+        };
+        let cancel =
+            outline_button("cut-rough-cancel", p, t("common.cancel"), false).on_click(cx.listener(|this, _, _, cx| this.cancel(cx)));
         let start = solid_button("cut-rough-start", p, t("canvas.cut.roughStart"), blocked).when(!blocked, |button| {
             button.on_click(cx.listener(move |this, _, _, cx| {
-                let prompt = this.prompt.read(cx).value().to_string();
-                this.store.update(cx, |store, cx| store.rough_cut(prompt.trim().to_owned(), this.seconds, dialogue, cx));
-                cx.emit(Close);
+                this.submit((clips, seconds, longest), offer, cx);
             }))
         });
-        let body =
-            div()
-                .v_flex()
-                .key_context("RoughCutDialog")
-                .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
-                    if event.keystroke.key == "escape" {
-                        cx.emit(Close);
-                    }
+        let body = div()
+            .v_flex()
+            .key_context("RoughCutDialog")
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    this.cancel(cx);
                     cx.stop_propagation();
-                }))
-                .child(div().t_title().child(t("canvas.cut.rough")))
-                .child(div().mt(px(12.)).t_small().text_color(p.secondary).child(t("canvas.cut.roughNote")))
-                .child(div().mt(px(20.)).rounded(px(12.)).bg(p.surface_hover).px_3().py_2().child(
+                }
+            }))
+            .child(div().t_title().child(t("canvas.cut.rough")))
+            .child(div().mt(px(12.)).t_small().text_color(p.secondary).child(t("canvas.cut.roughNote")))
+            .child(
+                div().mt(px(20.)).rounded(px(12.)).bg(p.surface_hover).px_3().py_2().child(
                     Textarea::new(&self.prompt).appearance(false).bordered(false).h(px(66.)).aria_label(t("canvas.cut.roughPrompt")),
-                ))
-                .child(div().mt(px(20.)).mb_2().t_body().child(t("canvas.cut.roughLength")))
-                .child(duration)
-                .children(speech)
-                .children(problem.map(|message| div().mt(px(16.)).t_caption().text_color(p.warning).child(message)))
-                .child(div().mt(px(24.)).h_flex().justify_end().gap_2().child(cancel).child(start));
-        modal(window, p, 480., 20., 32., body, move |_, cx| entity.update(cx, |_, cx| cx.emit(Close)))
+                ),
+            )
+            .child(div().mt(px(20.)).mb_2().t_body().child(t("canvas.cut.roughLength")))
+            .child(duration)
+            .children(speech)
+            .children(quote)
+            .children(
+                problem.or_else(|| self.error.clone()).map(|message| div().mt(px(16.)).t_caption().text_color(p.warning).child(message)),
+            )
+            .child(div().mt(px(24.)).h_flex().justify_end().gap_2().child(cancel).child(start));
+        modal(window, p, 480., 20., 32., body, move |_, cx| entity.update(cx, |this, cx| this.cancel(cx)))
     }
 }

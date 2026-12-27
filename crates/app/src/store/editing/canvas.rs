@@ -2,7 +2,7 @@
 
 use super::*;
 use shotpoet_core::api::library::{MediaKind, Upload};
-use shotpoet_editor::{SourceKind, source_span};
+use shotpoet_editor::{DEFAULT_SECONDS, SourceKind, item_length, round3, source_span};
 
 mod recovery;
 pub(crate) use recovery::SaveIssue;
@@ -54,6 +54,50 @@ impl AppStore {
 
         self.notify_editing(t_with(key, &[("count", limit.to_string())]), false, cx);
         false
+    }
+
+    /// 整批画面接在主轨后，配音从本批画面的起点依次排开。主轨锁定时两类片段都从播放头开始
+    pub(crate) fn append_canvas_clips(&mut self, queue: Vec<Material>, cx: &mut Context<Self>) {
+        let (Some(board), Some(edit)) = (&self.board, self.current_edit_ref()) else { return };
+        let mut timeline = edit.timeline.clone();
+        let layout = self.current_layout(&timeline);
+        let main = timeline.tracks.iter().position(|track| track.is_main() && track.locked != Some(true));
+        let (visuals, audios): (Vec<_>, Vec<_>) = queue.into_iter().partition(|m| m.kind != MaterialKind::Audio);
+        let mut selected = Vec::with_capacity(visuals.len() + audios.len());
+        let mut audio_start = self.editing.playhead;
+        if let Some(index) = main.filter(|_| !visuals.is_empty()) {
+            audio_start = timeline.tracks[index]
+                .items
+                .last()
+                .and_then(|item| layout.placements.get(&item.key))
+                .map_or(0., |place| place.start + place.length);
+        }
+        for (batch, mut start) in [(visuals, self.editing.playhead), (audios, audio_start)] {
+            for material in batch {
+                let mut item = material.item;
+                item.key = new_key();
+                selected.push(item.key.clone());
+                let kind = material.kind.track_kind();
+                if let Some(index) = main.filter(|_| kind == TrackKind::Video) {
+                    timeline.tracks[index].items.push(item);
+                    continue;
+                }
+                item.start = Some(round3(start));
+                let length = item_length(&item, board.source_of(&item).as_ref());
+                let length = if length > 0. {
+                    length
+                } else if material.seconds > 0. {
+                    material.seconds
+                } else {
+                    DEFAULT_SECONDS
+                };
+                place_in(&mut timeline.tracks, kind, item, length, &layout);
+                start += length;
+            }
+        }
+        if !selected.is_empty() && self.try_change(timeline, None, cx) {
+            self.select_items(selected, cx);
+        }
     }
 
     fn cut_versions(&self) -> Vec<(String, Option<i64>)> {
@@ -284,63 +328,120 @@ impl AppStore {
         (clips, seconds, longest)
     }
 
-    pub fn rough_cut(&mut self, prompt: String, seconds: u32, dialogue: bool, cx: &mut Context<Self>) {
-        if self.local_cuts() || self.canvas_board.is_none() || self.editing.roughing || self.rough_footage().0 == 0 {
-            return;
-        }
+    /// 等本机保存完成，核对当前账户、识别报价和云端方案。取消对话框时不发起粗剪
+    pub(crate) fn review_rough_cut(
+        &mut self,
+        offer: Option<(i64, i64)>,
+        cx: &mut Context<Self>,
+    ) -> impl Future<Output = Result<Edit, Error>> + 'static + use<> {
+        let client = self.client.clone();
+        let board = self.canvas_board.clone();
+        let email = self.account.email.clone();
+        let workspace = self.account.workspace.as_ref().map(|w| w.key.clone());
+        let (send, receive) = futures::channel::oneshot::channel();
         self.ensure_canvas_edit(
-            move |this, saved, cx| {
-                if this.editing.roughing {
-                    return;
-                }
-                this.editing.roughing = true;
-                this.editing.playing = false;
-                cx.notify();
-
-                let mut name = t_with("canvas.cut.roughName", &[("name", saved.name)]);
-                if name.encode_utf16().count() > 80 {
-                    name.clear();
-                }
-
-                let epoch = this.epoch;
-                let client = this.client.clone();
-                let key = saved.key.clone();
-                cx.spawn(async move |this, cx| {
-                    let result = shotpoet_core::spawn(async move { client.rough_cut(&key, &name, &prompt, seconds, dialogue).await }).await;
-                    let _ = this.update(cx, |this, cx| {
-                        if this.epoch != epoch {
-                            return;
-                        }
-                        this.editing.roughing = false;
-                        if dialogue {
-                            this.refresh_speech_credits(cx);
-                        }
-                        match result {
-                            Ok(Ok(plan)) => {
-                                let open = this.current_edit().is_some_and(|edit| edit.key == saved.key);
-                                let key = plan.edit.key.clone();
-                                let name = plan.edit.name.clone();
-                                if let Some(board) = this.board.as_mut() {
-                                    board.edits.retain(|edit| edit.key != key);
-                                    board.edits.push(plan.edit);
-                                }
-                                this.rebuild_sources();
-                                this.prefetch_clip_images(cx);
-                                if open {
-                                    this.choose_edit(&key, cx);
-                                }
-                                this.notify_editing(t_with("canvas.cut.roughDone", &[("name", name)]), true, cx);
-                            }
-                            Ok(Err(error)) => this.failure(&error, "canvas.cut.roughFailed", cx),
-                            Err(_) => this.notify_editing(t("canvas.cut.roughFailed"), false, cx),
-                        }
-                        cx.notify();
-                    });
-                })
-                .detach();
+            move |_, edit, _| {
+                let _ = send.send(edit);
             },
             cx,
         );
+        async move {
+            let saved = receive.await.map_err(|_| Error::Server(t("canvasCuts.resolveFirst")))?;
+            let board = board.ok_or(Error::WorkspaceGone)?;
+            shotpoet_core::spawn(async move {
+                let profile = client.profile().await?;
+                let team = profile.workspace.as_ref();
+                if client.is_canvas_guest() || profile.email != email || team.map(|w| &w.key) != workspace.as_ref() {
+                    client.suspend_workspace();
+                    return Err(Error::WorkspaceGone);
+                }
+                if let Some((rate, cost)) = offer {
+                    let quote = client.edit_api(true).transcription_quote().await?;
+                    if !quote.available || rate != quote.credits_per_minute {
+                        return Err(Error::Server(t("canvasCuts.quoteChanged")));
+                    }
+                    if team.map_or(profile.credits, |w| w.credits) < cost {
+                        return Err(Error::Server(t("common.notEnoughCredits")));
+                    }
+                    if team.is_some_and(|w| w.cap.is_some_and(|cap| cap.saturating_sub(w.used) < cost)) {
+                        return Err(Error::Server(t("agent.cards.memberLimited")));
+                    }
+                    if quote.usable < cost {
+                        return Err(Error::Server(t("agent.editing.transcribeLimited")));
+                    }
+                }
+                let plans = client.canvas_edits(&board).await?;
+                if !plans.iter().any(|p| p.edit.key == saved.key && p.edit.revision == saved.revision && p.edit.timeline == saved.timeline)
+                {
+                    return Err(Error::Status { status: 409, message: t("canvasCuts.review") });
+                }
+                Ok(saved)
+            })
+            .await
+            .unwrap_or_else(|_| Err(Error::Server(t("canvas.cut.roughFailed"))))
+        }
+    }
+
+    pub(crate) fn rough_cut(&mut self, saved: Edit, prompt: String, seconds: u32, dialogue: bool, cx: &mut Context<Self>) -> bool {
+        if self.local_cuts()
+            || self.canvas_board.is_none()
+            || self.editing.roughing
+            || self.client.workspace_gone()
+            || self.editing.cuts.deleting.contains(&saved.key)
+            || self.editing.held.contains_key(&saved.key)
+            || !self.current_edit_ref().is_some_and(|e| e.key == saved.key && e.revision == saved.revision && e.timeline == saved.timeline)
+        {
+            self.notify_editing(t("canvasCuts.review"), false, cx);
+            return false;
+        }
+        self.editing.roughing = true;
+        self.editing.playing = false;
+        cx.notify();
+        let mut name = t_with("canvas.cut.roughName", &[("name", saved.name)]);
+        if name.encode_utf16().count() > 80 {
+            name.clear();
+        }
+        let epoch = self.epoch;
+        let client = self.client.clone();
+        let key = saved.key.clone();
+        cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move { client.rough_cut(&key, &name, &prompt, seconds, dialogue).await }).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.epoch != epoch {
+                    return;
+                }
+                this.editing.roughing = false;
+                if this.client.workspace_gone() {
+                    cx.notify();
+                    return;
+                }
+                if dialogue {
+                    this.refresh_speech_credits(cx);
+                }
+                match result {
+                    Ok(Ok(plan)) => {
+                        let open = this.current_edit_ref().is_some_and(|edit| edit.key == saved.key && edit.timeline == saved.timeline);
+                        let key = plan.edit.key.clone();
+                        let name = plan.edit.name.clone();
+                        if let Some(board) = this.board.as_mut()
+                            && !board.edits.iter().any(|edit| edit.key == key)
+                        {
+                            board.edits.push(plan.edit);
+                        }
+                        if open {
+                            this.choose_edit(&key, cx);
+                        }
+                        this.notify_editing(t_with("canvas.cut.roughDone", &[("name", name)]), true, cx);
+                    }
+                    Ok(Err(Error::Unauthorized)) => cx.emit(SessionExpired),
+                    Ok(Err(error)) => this.failure(&error, "canvas.cut.roughFailed", cx),
+                    Err(_) => this.notify_editing(t("canvas.cut.roughFailed"), false, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        true
     }
 
     pub(super) fn add_canvas_uploads(&mut self, uploads: &[Upload]) {

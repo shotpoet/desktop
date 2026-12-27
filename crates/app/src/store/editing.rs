@@ -85,6 +85,7 @@ pub struct EditingState {
     held: HashMap<String, (Timeline, Option<i64>)>,
     pub clipboard: Vec<Copied>,
     pub quote: Option<TranscriptionQuote>,
+    quote_request: u64,
     pub transcribing: bool,
     pub cuts_ready: bool,
     pub cuts_failed: bool,
@@ -127,6 +128,7 @@ impl Default for EditingState {
             held: HashMap::new(),
             clipboard: Vec::new(),
             quote: None,
+            quote_request: 0,
             transcribing: false,
             cuts_ready: false,
             cuts_failed: false,
@@ -207,7 +209,7 @@ impl AppStore {
             .collect()
     }
 
-    pub(super) fn current_edit_ref(&self) -> Option<&Edit> {
+    pub(crate) fn current_edit_ref(&self) -> Option<&Edit> {
         let scope = self.editing_scope();
         let edits = &self.board.as_ref()?.edits;
         let mut matching = edits.iter().filter(|edit| edit.episode == scope);
@@ -266,9 +268,13 @@ impl AppStore {
 
     /// 修改当前方案的时间线：`tag` 相同且相隔不到 1 秒的连续修改并为一步撤销；以 `gesture:` 开头的标记表示一次拖动，整个拖动为一步
     pub fn change(&mut self, timeline: Timeline, tag: Option<String>, cx: &mut Context<Self>) {
-        let Some(edit) = self.current_edit() else { return };
+        self.try_change(timeline, tag, cx);
+    }
+
+    fn try_change(&mut self, timeline: Timeline, tag: Option<String>, cx: &mut Context<Self>) -> bool {
+        let Some(edit) = self.current_edit() else { return false };
         if !self.timeline_fits(&edit.timeline, &timeline, cx) {
-            return;
+            return false;
         }
         let id = edit_id(&edit);
         let history = self.editing.histories.entry(id.clone()).or_insert_with(|| History::new(edit.revision));
@@ -289,6 +295,7 @@ impl AppStore {
 
         self.editing.version = None;
         self.apply_timeline(&id, timeline, cx);
+        true
     }
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
@@ -1323,9 +1330,15 @@ impl AppStore {
         let client = self.client.clone();
 
         let canvas = self.canvas_board.is_some();
+        self.editing.quote_request += 1;
+        let request = self.editing.quote_request;
+        let epoch = self.epoch;
         cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move { client.edit_api(canvas).transcription_quote().await }).await;
             let _ = this.update(cx, |this, cx| {
+                if this.epoch != epoch || request != this.editing.quote_request {
+                    return;
+                }
                 if let Ok(Ok(quote)) = result {
                     this.editing.quote = Some(quote);
                     cx.notify();

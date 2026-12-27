@@ -6,6 +6,12 @@ use shotpoet_editor::{TRANSCRIBE_POLL_SECONDS, TRANSCRIBE_TIMEOUT_SECONDS};
 
 impl AppStore {
     pub(super) fn refresh_speech_credits(&mut self, cx: &mut Context<Self>) {
+        if self.canvas_board.is_some() {
+            cx.emit(CutCharged);
+            self.editing.quote = None;
+            self.load_quote(cx);
+            return;
+        }
         let client = self.client.clone();
         let epoch = self.epoch;
         cx.spawn(async move |this, cx| {
@@ -59,8 +65,8 @@ impl AppStore {
             let team = self.account.workspace.as_ref();
             let short = if team.map_or(self.account.credits, |w| w.credits) < cost {
                 Some("common.notEnoughCredits")
-            } else if team.is_some_and(|w| w.cap.is_some_and(|cap| cap - w.used < cost)) {
-                Some("agent.workspace.memberLimited")
+            } else if team.is_some_and(|w| w.cap.is_some_and(|cap| cap.saturating_sub(w.used) < cost)) {
+                Some("agent.cards.memberLimited")
             } else if quote.usable < cost {
                 Some("agent.editing.transcribeLimited")
             } else {
