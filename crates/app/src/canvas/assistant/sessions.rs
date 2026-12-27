@@ -30,17 +30,22 @@ impl Canvas {
         {
             return;
         }
+        let verify = matches!(action, ChatAction::Rename(..) | ChatAction::Delete(_));
+        if verify && (!action.applies_to(chat.session()) || chat.activity.limited()) {
+            toast::error(cx, t(if chat.activity.limited() { "errors.http.tooManyRequests" } else { "canvasAgent.activity.changed" }));
+            return;
+        }
         let session = chat.current.clone();
         let fallback = match &action {
             ChatAction::Create | ChatAction::Restore(_) => "agent.chat.createFailed",
             ChatAction::Send(..) | ChatAction::Continue => "agent.composer.sendFailed",
             ChatAction::Stop => "agent.chat.stopFailed",
-            ChatAction::Rename(_) => "agent.chat.renameFailed",
-            ChatAction::Delete => "agent.chat.deleteFailed",
+            ChatAction::Rename(..) => "agent.chat.renameFailed",
+            ChatAction::Delete(_) => "agent.chat.deleteFailed",
             ChatAction::Answer(..) => "agent.cards.answerFailed",
             ChatAction::Decline(..) | ChatAction::Open(..) => "agent.cards.respondFailed",
         };
-        let session_request = matches!(action, ChatAction::Delete | ChatAction::Rename(_) | ChatAction::Stop);
+        let session_request = verify || matches!(action, ChatAction::Stop);
         let submitted = if let ChatAction::Send(_, files, None) = &action {
             chat.composer.input.as_ref().map(|input| (input.read(cx).value().to_string(), files.iter().map(|f| f.id).collect::<Vec<_>>()))
         } else {
@@ -91,10 +96,16 @@ impl Canvas {
                 }
             }
             let response = shotpoet_core::spawn(async move {
+                if verify {
+                    let sessions = client.get::<Vec<Session>>(&path).await?;
+                    if !action.applies_to(sessions.iter().find(|s| s.key == session)) {
+                        return Ok(ChatReply::Changed(sessions));
+                    }
+                }
                 let create = || async { client.post::<_, Session>(&path, &json!({"title":""})).await };
                 Ok::<_, Error>(match action {
                     ChatAction::Create | ChatAction::Restore(_) => ChatReply::Session(create().await?),
-                    ChatAction::Rename(title) => ChatReply::Session(client.rename_session(&session, &title).await?),
+                    ChatAction::Rename(_, title) => ChatReply::Session(client.rename_session(&session, &title).await?),
                     ChatAction::Send(input, files, _) => {
                         let attachments = files
                             .into_iter()
@@ -111,7 +122,7 @@ impl Canvas {
                     }
                     ChatAction::Continue => ChatReply::Sent(None, client.send_message(&session, &resume).await),
                     ChatAction::Stop => ChatReply::Session(client.stop_session(&session).await?),
-                    ChatAction::Delete => {
+                    ChatAction::Delete(_) => {
                         client.delete_session(&session).await?;
                         ChatReply::Deleted
                     }
@@ -159,6 +170,7 @@ impl Canvas {
                             this.choose_conversation(id, cx);
                         } else {
                             if rewound {
+                                chat.activity.rewind(&chat.current);
                                 chat.composer.pause_queue();
                                 chat.reset_history();
                                 this.refresh(cx);
@@ -211,8 +223,15 @@ impl Canvas {
                             chat.keep_draft(&session.key.clone(), session_title(session), cx);
                         }
                         chat.sessions.retain(|s| s.key != chat.current);
+                        chat.activity.unread.remove(&chat.current);
+                        chat.activity.rewind(&chat.current);
                         let id = chat.sessions.first().map(|s| s.key.clone()).unwrap_or_default();
                         this.choose_conversation(id, cx);
+                    }
+                    Ok(Ok(ChatReply::Changed(sessions))) => {
+                        this.closing = false;
+                        toast::error(cx, t("canvasAgent.activity.changed"));
+                        this.update_conversations(sessions, true, cx);
                     }
                     Ok(Ok(ChatReply::Card(key, data))) => {
                         if let Some(card) = chat.messages.iter_mut().find(|m| m.content["key"] == key)
@@ -229,6 +248,9 @@ impl Canvas {
                     }
                     Ok(Err(err)) => {
                         this.closing = false;
+                        if verify {
+                            chat.activity.failed(Some(&err));
+                        }
                         toast::error(cx, failure_text(&err, &t(fallback)));
                         this.assistant_error(Some(&err), session_request, cx);
                         this.poll_assistant(false, cx);
@@ -270,17 +292,16 @@ impl Canvas {
         if !self.owner() || self.assistant.saving {
             return;
         }
-        let Some(session) = self.assistant.session() else { return };
-        let initial = session.title.clone();
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(initial.clone()).validate(|s, _| s.chars().count() <= 120));
+        let Some(initial) = self.assistant.session().cloned() else { return };
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(initial.title.clone()).validate(|s, _| s.chars().count() <= 120));
         cx.subscribe_in(&input, window, move |this, source, event: &InputEvent, window, cx| {
             if this.assistant.rename.as_ref() != Some(source) || !matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 return;
             }
             this.assistant.rename = None;
             let title = source.read(cx).value().trim().to_owned();
-            if !title.is_empty() && title != initial {
-                this.assistant_action(ChatAction::Rename(title), window, cx);
+            if !title.is_empty() && title != initial.title {
+                this.assistant_action(ChatAction::Rename(initial.clone(), title), window, cx);
             }
             cx.notify();
         })
@@ -329,6 +350,9 @@ impl Canvas {
             if session.busy() {
                 item = item.child(div().t_caption().text_color(p.accent).child(step(session)));
             }
+            if self.assistant.activity.unread.contains(&session.key) {
+                item = item.child(div().t_caption().text_color(p.accent).child(t("canvasAgent.activity.badge")));
+            }
             if selected {
                 item = item.child(
                     live::action("board-session-rename", "edit", "agent.chat.renameSession", p)
@@ -337,11 +361,11 @@ impl Canvas {
             }
             if selected && !session.busy() {
                 let title = session_title(session);
-                let key = session.key.clone();
+                let initial = session.clone();
                 item = item.child(live::action("board-session-delete", "delete", "agent.chat.delete", p).on_click(cx.listener(
                     move |_, _, _, cx| {
                         let this = cx.weak_entity();
-                        let key = key.clone();
+                        let initial = initial.clone();
                         dialog::confirm(
                             cx,
                             dialog::Confirm {
@@ -351,8 +375,8 @@ impl Canvas {
                                 danger: true,
                                 on_ok: Rc::new(move |window, cx| {
                                     let _ = this.update(cx, |this, cx| {
-                                        if this.assistant.current == key {
-                                            this.assistant_action(ChatAction::Delete, window, cx);
+                                        if this.assistant.current == initial.key {
+                                            this.assistant_action(ChatAction::Delete(initial.clone()), window, cx);
                                         }
                                     });
                                 }),

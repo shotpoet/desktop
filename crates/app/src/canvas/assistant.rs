@@ -1,5 +1,6 @@
 //! 画布对话按画布和会话隔离消息、输入草稿与 Agent 的操作记录
 
+mod activity;
 mod attachments;
 mod cards;
 mod composer;
@@ -33,9 +34,12 @@ use crate::store::chat::{failure_text, merge_messages};
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::{button, dialog, icon, toast, tooltip};
 
+const MESSAGE_PAGE: u32 = 40;
+
 #[derive(Default)]
 pub(super) struct Assistant {
     sessions: Vec<Session>,
+    activity: activity::Activity,
     current: String,
     messages: Vec<Message>,
     composer: composer::Composer,
@@ -53,10 +57,10 @@ pub(super) struct Assistant {
     saving: bool,
     failed: bool,
     older: bool,
-    more: bool,
     instance: Option<EntityId>,
     epoch: u64,
     // 只有从站点读到的连续消息才能推进游标
+    before: i64,
     after: i64,
     locate: Option<(Vec<timeline::Target>, Vec<String>, super::XY)>,
 }
@@ -81,7 +85,7 @@ impl Assistant {
         self.epoch += 1;
         self.locate = None;
         self.messages.clear();
-        self.more = false;
+        self.before = 0;
         self.after = 0;
         self.scroll = ScrollHandle::new();
         self.reading = false;
@@ -152,7 +156,7 @@ impl Canvas {
                 if this
                     .update_in(cx, |this, window, cx| {
                         let chat = &this.assistant;
-                        if !this.can_import(cx) || chat.saving || chat.loading {
+                        if !this.can_import(cx) || chat.saving || chat.loading || chat.activity.limited() {
                             return;
                         }
                         if chat.queue_ready
@@ -167,12 +171,9 @@ impl Canvas {
                             this.send_queued(first.id, window, cx);
                             return;
                         }
-                        if !chat.busy() && ((!this.chat_open && chat.composer.queue.is_empty()) || !ticks.is_multiple_of(5)) {
-                            return;
-                        }
-                        if chat.current.is_empty() || (chat.menu && ticks.is_multiple_of(5)) {
+                        if this.chat_open && ticks.is_multiple_of(5) {
                             this.read_conversations(cx);
-                        } else {
+                        } else if (chat.busy() && !chat.failed) || (ticks.is_multiple_of(5) && !chat.composer.queue.is_empty()) {
                             this.poll_assistant(false, cx);
                         }
                     })
@@ -216,7 +217,7 @@ impl Canvas {
             Some(Error::Status { status: 403 | 404, .. }) => {
                 if session_request {
                     self.assistant.failed = true;
-                    self.read_conversations(cx);
+                    self.fetch_conversations(false, cx);
                 }
                 self.load(true, cx);
             }
@@ -226,7 +227,11 @@ impl Canvas {
     }
 
     fn read_conversations(&mut self, cx: &mut Context<Self>) {
-        if !self.owner() || self.assistant.saving {
+        self.fetch_conversations(true, cx);
+    }
+
+    fn fetch_conversations(&mut self, check_messages: bool, cx: &mut Context<Self>) {
+        if !self.can_import(cx) || self.assistant.saving || self.assistant.activity.limited() {
             return;
         }
         let client = self.client(cx);
@@ -246,48 +251,73 @@ impl Canvas {
                 let chat = &mut this.assistant;
                 chat.loading = false;
                 let Ok(Ok(sessions)) = result else {
-                    chat.failed = true;
-                    this.assistant_error(result.ok().and_then(Result::err).as_ref(), false, cx);
-                    return;
-                };
-                let rewinds = chat.session().map(|s| s.rewinds);
-                let retry = chat.failed;
-                chat.reconcile(sessions, cx);
-                chat.failed = false;
-                if let Some(current) = chat.session() {
-                    let rewound = rewinds != Some(current.rewinds);
-                    if rewound {
-                        chat.composer.pause_queue();
-                        chat.reset_history();
-                        this.refresh(cx);
-                    }
-                    // 会话列表与消息页的可见性可能暂时不同，失败后等下次轮询
-                    if rewound || !retry {
+                    let error = result.ok().and_then(Result::err);
+                    // 会话列表故障时，已打开的对话仍可独立读取最新消息
+                    let read_current = check_messages
+                        && !chat.current.is_empty()
+                        && matches!(error, Some(Error::Status { status: 408 | 500.., .. } | Error::Decode(_) | Error::Network(_)));
+                    chat.failed = !read_current;
+                    chat.activity.list_failed = true;
+                    chat.activity.failed(error.as_ref());
+                    this.assistant_error(error.as_ref(), false, cx);
+                    if read_current {
                         this.poll_assistant(false, cx);
                     }
-                } else if !chat.current.is_empty() || (!chat.sessions.is_empty() && !chat.composer.unsent(cx)) {
-                    let menu = chat.menu;
-                    let key = chat.sessions.first().map(|s| s.key.clone()).unwrap_or_default();
-                    this.choose_conversation(key, cx);
-                    this.assistant.menu = menu;
-                }
-                cx.notify();
+                    return;
+                };
+                this.update_conversations(sessions, check_messages, cx);
             });
         })
         .detach();
     }
 
+    fn update_conversations(&mut self, sessions: Vec<Session>, check_messages: bool, cx: &mut Context<Self>) {
+        let chat = &mut self.assistant;
+        let mut refresh = chat.activity.observe_list(&chat.current, &chat.sessions, &sessions);
+        if let Some(next) = sessions.iter().find(|s| s.key == chat.current)
+            && (next.status != "running" || chat.session().is_none_or(|s| s.step != next.step))
+        {
+            chat.read_next.clear();
+        }
+        let rewinds = chat.session().map(|s| s.rewinds);
+        chat.reconcile(sessions, cx);
+        chat.failed = false;
+        if let Some(current) = chat.session() {
+            let rewound = rewinds != Some(current.rewinds);
+            if rewound {
+                chat.composer.pause_queue();
+                chat.reset_history();
+                refresh = true;
+            }
+            // 消息页暂时不可见时只核对会话是否存在，避免立即重试同一页
+            if rewound || check_messages {
+                self.poll_assistant(false, cx);
+            } else {
+                chat.failed = true;
+            }
+        } else if !chat.current.is_empty() || (!chat.sessions.is_empty() && !chat.composer.unsent(cx)) {
+            let menu = chat.menu;
+            let key = chat.sessions.first().map(|s| s.key.clone()).unwrap_or_default();
+            self.choose_conversation(key, cx);
+            self.assistant.menu = menu;
+        }
+        if refresh && !self.failed {
+            self.refresh(cx);
+        }
+        cx.notify();
+    }
+
     fn poll_assistant(&mut self, older: bool, cx: &mut Context<Self>) {
-        if !self.owner() {
+        if !self.can_import(cx) || self.assistant.activity.limited() {
             return;
         }
         let state = &mut self.assistant;
-        if state.current.is_empty() || state.saving || state.loading {
+        if state.current.is_empty() || state.saving || state.loading || (older && state.before == 0) {
             return;
         }
         let session = state.current.clone();
         let after = state.after;
-        let before = state.messages.first().map_or(0, |m| m.seq);
+        let before = state.before;
         let watched: Vec<_> = state
             .messages
             .iter()
@@ -304,9 +334,9 @@ impl Canvas {
         cx.spawn(async move |this, cx| {
             let reply = shotpoet_core::spawn(async move {
                 if older {
-                    client.messages_before(&session, before, 40).await
+                    client.messages_before(&session, before, MESSAGE_PAGE).await
                 } else {
-                    client.messages(&session, after, if after == 0 { 40 } else { 0 }, &watched).await
+                    client.messages(&session, after, if after == 0 { MESSAGE_PAGE } else { 0 }, &watched).await
                 }
             })
             .await;
@@ -319,7 +349,9 @@ impl Canvas {
                 chat.older = false;
                 let Ok(Ok(page)) = reply else {
                     chat.failed = true;
-                    this.assistant_error(reply.ok().and_then(Result::err).as_ref(), true, cx);
+                    let error = reply.ok().and_then(Result::err);
+                    chat.activity.failed(error.as_ref());
+                    this.assistant_error(error.as_ref(), true, cx);
                     return;
                 };
                 chat.failed = false;
@@ -337,6 +369,7 @@ impl Canvas {
                     *record = page.session;
                 }
                 if rewound {
+                    chat.activity.rewind(&chat.current);
                     chat.composer.pause_queue();
                 }
                 if rewound && !chat.messages.is_empty() {
@@ -345,10 +378,21 @@ impl Canvas {
                     this.refresh(cx);
                     return;
                 }
-                let changed = !older && page.messages.iter().any(|m| m.seq > after && m.kind == "operation");
-                let prepend = older.then(|| page.messages.iter().filter(|m| m.seq < before && in_log(m)).count());
+                let changed = !older && chat.activity.observe_page(&chat.current, &page.messages);
+                let prepend = older.then(|| {
+                    page.messages
+                        .iter()
+                        .filter(|m| m.seq < before && in_log(m) && !chat.messages.iter().any(|old| old.seq == m.seq && in_log(old)))
+                        .count()
+                });
                 if older || after == 0 {
-                    chat.more = page.has_more;
+                    // 本页之前仍开放的卡片会排在连续消息前面
+                    chat.before = if page.has_more {
+                        let index = page.messages.len().saturating_sub(MESSAGE_PAGE as usize);
+                        page.messages.get(index).map_or(0, |m| m.seq)
+                    } else {
+                        0
+                    };
                 }
                 if !older {
                     if page.messages.iter().any(|m| m.seq > after && m.role == "event" && m.text() == Some("The user stopped the agent")) {
@@ -366,9 +410,9 @@ impl Canvas {
                 }
                 if let Some(count) = prepend.filter(|n| *n > 0) {
                     chat.reading = true;
-                    chat.scroll.scroll_to_top_of_item(count + usize::from(chat.more));
+                    chat.scroll.scroll_to_top_of_item(count + usize::from(chat.before > 0));
                 }
-                if changed {
+                if (changed || rewound) && !this.failed {
                     this.refresh(cx);
                 }
                 cx.notify();
@@ -383,6 +427,8 @@ impl Canvas {
         let p = cx.theme();
         let state = &self.assistant;
         let title = state.session().map(session_title).unwrap_or_else(|| t("agent.chat.sessionTitle"));
+        let unread = !state.activity.unread.is_empty();
+        let history = if unread { "canvasAgent.activity.sessions" } else { "agent.chat.sessions" };
         let mut panel = div()
             .id("canvas-assistant")
             .w(px(350.))
@@ -415,15 +461,18 @@ impl Canvas {
                         super::live::action("canvas-chat-add", "chat-plus", "agent.chat.newSession", p)
                             .on_click(cx.listener(|this, _, window, cx| this.assistant_action(ChatAction::Create, window, cx))),
                     )
-                    .child(super::live::action("canvas-chat-menu", "history", "agent.chat.sessions", p).on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.assistant.menu = !this.assistant.menu;
-                            if this.assistant.menu {
-                                this.read_conversations(cx);
-                            }
-                            cx.notify();
-                        },
-                    )))
+                    .child(
+                        super::live::action("canvas-chat-menu", "history", history, p)
+                            .relative()
+                            .when(unread, |d| d.child(div().absolute().top(px(2.)).right(px(2.)).size(px(6.)).rounded_full().bg(p.accent)))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.assistant.menu = !this.assistant.menu;
+                                if this.assistant.menu {
+                                    this.read_conversations(cx);
+                                }
+                                cx.notify();
+                            })),
+                    )
                     .child(super::live::action("canvas-chat-hide", "panel-collapse", "agent.chat.collapse", p).on_click(cx.listener(
                         |this, _, window, cx| {
                             this.chat_open = false;
@@ -432,21 +481,28 @@ impl Canvas {
                         },
                     ))),
             );
-        if state.failed {
+        let limited = state.activity.limited();
+        if state.failed || limited || (state.menu && state.activity.list_failed) {
             panel = panel.child(
                 div()
                     .h_flex()
                     .items_center()
                     .p(px(12.))
                     .gap(px(8.))
-                    .child(div().flex_1().t_caption().text_color(p.warning).child(t("canvas.chat.loadFailed")))
-                    .child(button::outline("canvas-chat-retry", t("common.retry")).small().on_click(cx.listener(|this, _, _, cx| {
-                        if this.assistant.menu || this.assistant.current.is_empty() {
-                            this.read_conversations(cx);
-                        } else {
-                            this.poll_assistant(false, cx);
-                        }
-                    }))),
+                    .child(div().flex_1().t_caption().text_color(p.warning).child(t(if limited {
+                        "canvasAgent.activity.wait"
+                    } else {
+                        "canvas.chat.loadFailed"
+                    })))
+                    .child(button::outline("canvas-chat-retry", t("common.retry")).small().disabled(limited).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            if this.assistant.menu || this.assistant.current.is_empty() {
+                                this.read_conversations(cx);
+                            } else {
+                                this.poll_assistant(false, cx);
+                            }
+                        },
+                    ))),
             );
         }
         if state.menu {
@@ -471,7 +527,7 @@ impl Canvas {
                 this.assistant.reading = delta > 0. || f32::from(scroll.max_offset().y + scroll.offset().y) + delta > 32.;
                 cx.notify();
             }));
-        if state.more {
+        if state.before > 0 {
             list = list.child(
                 button::outline("canvas-chat-older", t("common.more"))
                     .small()
@@ -479,7 +535,7 @@ impl Canvas {
                     .on_click(cx.listener(|this, _, _, cx| this.poll_assistant(true, cx))),
             );
         }
-        if state.messages.is_empty() && !state.loading && !state.failed {
+        if state.messages.is_empty() && !state.loading && !state.failed && !limited {
             list = list.child(
                 div()
                     .size_full()
@@ -537,9 +593,9 @@ enum ChatAction {
     Send(Box<MessageInput>, Vec<crate::store::chat::Attached>, Option<u64>),
     Continue,
     Stop,
-    Delete,
+    Delete(Session),
     Answer(String, BTreeMap<String, Vec<String>>, Vec<String>),
-    Rename(String),
+    Rename(Session, String),
     Decline(String, String),
     Open(String),
 }
@@ -548,6 +604,7 @@ enum ChatReply {
     Session(Session),
     Sent(Option<Session>, Result<Message, Error>),
     Deleted,
+    Changed(Vec<Session>),
     Card(String, Value),
 }
 

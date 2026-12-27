@@ -81,5 +81,11 @@
     "discard": "Delete local draft",
     "confirm": "Delete the local draft for \"{name}\", including attachments and queued messages?",
     "paused": "Queue paused. Review and send each message manually."
+  },
+  "activity": {
+    "sessions": "Chats with updates",
+    "badge": "Updated",
+    "changed": "This chat changed. Review it before trying again.",
+    "wait": "Too many requests. Retrying shortly."
   }
 }

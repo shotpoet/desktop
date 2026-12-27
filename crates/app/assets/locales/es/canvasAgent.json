@@ -81,5 +81,11 @@
     "discard": "Eliminar borrador local",
     "confirm": "¿Eliminar el texto local, los archivos y los mensajes en cola de «{name}»?",
     "paused": "Cola en pausa. Revisa y envía cada mensaje manualmente."
+  },
+  "activity": {
+    "sessions": "Conversaciones con novedades",
+    "badge": "Novedades",
+    "changed": "Esta conversación ha cambiado. Revísala antes de continuar.",
+    "wait": "Demasiadas solicitudes. Se reintentará en breve."
   }
 }
