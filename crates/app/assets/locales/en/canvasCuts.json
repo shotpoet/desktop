@@ -1,0 +1,21 @@
+{
+  "changed": "This cut changed elsewhere. Save your changes as a new cut or discard them.",
+  "missing": "The original cut was deleted or is unavailable. You can save your changes as a new cut.",
+  "failed": "Couldn’t save this cut. Check your changes and try again.",
+  "retrying": "This cut hasn’t been saved. Retrying automatically.",
+  "copy": "Save as new cut",
+  "copied": "Saved as a new cut",
+  "discard": "Discard local changes",
+  "discardTitle": "Discard changes to “{name}”?",
+  "discardBody": "The unsaved timeline and its undo history will be removed from this device. Saved cuts will be kept.",
+  "other": "“{name}” has unsaved changes.",
+  "switch": "View cut",
+  "resolveFirst": "Resolve the unsaved changes in this cut first.",
+  "review": "The cut was changed or deleted. Review the latest version before continuing.",
+  "refreshFailed": "Couldn’t sync cuts. Showing the last loaded version.",
+  "missingFiles": "Some clips have unavailable media. Retry or replace the missing files before saving.",
+  "incomplete": "Some clips weren’t saved. Your timeline is still here. Replace or remove the missing media and retry.",
+  "cancelQueue": "Discard the pending clips?",
+  "queue": "The cut couldn’t load. Leaving the canvas will cancel the pending clips.",
+  "cancelAdd": "Discard clips"
+}

@@ -4,19 +4,38 @@ use super::*;
 use shotpoet_core::api::library::{MediaKind, Upload};
 use shotpoet_editor::{SourceKind, source_span};
 
+mod recovery;
+pub(crate) use recovery::SaveIssue;
+
 pub(super) const MAX_ITEMS: usize = 1000;
 const MAX_TRACKS: usize = 10;
 
 #[derive(Default)]
 pub(super) struct Cuts {
     read: u64,
+    reading: bool,
+    finding: bool,
+    searched: HashSet<String>,
     pub(super) file: Option<local::LocalFile>,
     pub(super) pending: HashMap<String, String>,
     pub(super) written: HashSet<String>,
+    pub(super) saved: HashMap<String, Edit>,
+    pub(super) blocked: HashMap<String, SaveIssue>,
+    pub(super) deleting: HashSet<String>,
 }
 
 fn item_count(timeline: &Timeline) -> usize {
     timeline.tracks.iter().map(|track| track.items.len()).sum()
+}
+
+// 远端改名与删除请求不接受版本号，提交前重读方案
+pub(super) async fn check_cut_version(client: &Client, board: &str, key: &str, revision: Option<i64>) -> Result<(), Error> {
+    let edits = client.canvas_edits(board).await?;
+    if edits.iter().any(|plan| plan.edit.key == key && plan.edit.revision == revision) {
+        Ok(())
+    } else {
+        Err(Error::Status { status: 409, message: t("canvasCuts.review") })
+    }
 }
 
 impl AppStore {
@@ -41,11 +60,18 @@ impl AppStore {
         self.board.iter().flat_map(|board| &board.edits).map(|edit| (edit_id(edit), edit.revision)).collect()
     }
 
+    pub(crate) fn refresh_canvas_cuts(&mut self, cx: &mut Context<Self>) {
+        if !self.editing.cuts.reading {
+            self.edit_reload_board(cx);
+        }
+    }
+
     pub(super) fn load_canvas_cuts(&mut self, board: String, cx: &mut Context<Self>) {
         let client = self.client.clone();
         let file = self.editing.cuts.file.clone();
         let epoch = self.epoch;
         self.editing.cuts.read += 1;
+        self.editing.cuts.reading = true;
         let read = self.editing.cuts.read;
         self.editing.cuts_failed = false;
         let before = self.cut_versions();
@@ -61,8 +87,12 @@ impl AppStore {
                 if this.epoch != epoch || this.editing.cuts.read != read {
                     return;
                 }
+                this.editing.cuts.reading = false;
                 let Ok(Ok(plans)) = result else {
-                    this.editing.cuts_failed = !this.editing.cuts_ready;
+                    this.editing.cuts_failed = true;
+                    if matches!(result, Ok(Err(Error::Unauthorized))) {
+                        cx.emit(SessionExpired);
+                    }
                     cx.notify();
                     return;
                 };
@@ -72,7 +102,7 @@ impl AppStore {
                     return;
                 }
 
-                let previous = this.current_edit().map(|edit| edit_id(&edit));
+                let previous = this.current_edit_ref().map(edit_id);
                 let Some(board) = this.board.as_mut() else { return };
                 let state = &mut this.editing;
                 state.cuts.pending.clear();
@@ -81,12 +111,18 @@ impl AppStore {
                     if let Some(job) = plan.transcription {
                         state.cuts.pending.insert(plan.edit.key.clone(), job.key);
                     }
+                    if state.held.contains_key(&edit_id(&plan.edit)) {
+                        state.cuts.saved.insert(edit_id(&plan.edit), plan.edit.clone());
+                    }
                     edits.push(plan.edit);
                 }
                 // 其他成员新建或删除了方案时，本机仍在保存的方案继续留在列表中
                 for local in &board.edits {
                     let id = edit_id(local);
                     if state.held.contains_key(&id) && !edits.iter().any(|edit| edit_id(edit) == id) {
+                        if !local.key.is_empty() {
+                            state.cuts.saved.remove(&id);
+                        }
                         edits.push(local.clone());
                     }
                 }
@@ -108,9 +144,11 @@ impl AppStore {
                 state.cuts_ready = true;
                 this.restore_held_edits();
                 this.rebuild_sources();
+                this.find_cut_files(false, cx);
+                this.load_audios(cx);
                 this.prefetch_clip_images(cx);
                 this.place_pending_material(cx);
-                if previous.is_some() && previous != this.current_edit().map(|edit| edit_id(&edit)) {
+                if previous.is_some() && previous != this.current_edit_ref().map(edit_id) {
                     this.editing_reset_view(cx);
                 }
                 this.resume_transcription(cx);
@@ -124,6 +162,61 @@ impl AppStore {
         self.current_edit_ref().is_some_and(|edit| edit.key.is_empty() || self.editing.held.contains_key(&edit_id(edit)))
     }
 
+    pub(crate) fn find_cut_files(&mut self, retry: bool, cx: &mut Context<Self>) {
+        if self.canvas_board.is_none() || self.editing.cuts.finding {
+            return;
+        }
+        let Some(board) = self.board.as_ref() else { return };
+        let loaded: HashSet<_> = board.uploads.iter().map(|upload| upload.output.id.as_str()).collect();
+        let cuts = &mut self.editing.cuts;
+        let wanted: HashSet<_> = board
+            .edits
+            .iter()
+            .flat_map(|edit| &edit.timeline.tracks)
+            .flat_map(|track| &track.items)
+            .filter_map(|item| item.upload.as_ref())
+            .filter(|id| !loaded.contains(id.as_str()) && (retry || !cuts.searched.contains(*id)))
+            .cloned()
+            .collect();
+        if wanted.is_empty() {
+            return;
+        }
+        cuts.finding = true;
+        cuts.searched.extend(wanted.iter().cloned());
+        self.editing.audios_loaded = false;
+        self.load_audios(cx);
+        let client = self.client.clone();
+        let epoch = self.epoch;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move {
+                let mut records = client.get::<serde_json::Value>("/api/generations").await?;
+                if let Some(rows) = records.as_array_mut() {
+                    rows.retain(|record| {
+                        record["outputs"]
+                            .as_array()
+                            .is_some_and(|files| files.iter().any(|out| out["id"].as_str().is_some_and(|id| wanted.contains(id))))
+                    });
+                }
+                Ok::<_, Error>(records)
+            })
+            .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.epoch != epoch {
+                    return;
+                }
+                this.editing.cuts.finding = false;
+                match result {
+                    Ok(Ok(records)) => this.merge_cut_records(&records, cx),
+                    Ok(Err(Error::Unauthorized)) => cx.emit(SessionExpired),
+                    _ => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// 保存后继续当前方案上的操作，切换到其他方案时取消尚未开始的操作
     pub fn ensure_canvas_edit(&mut self, done: impl FnOnce(&mut Self, Edit, &mut Context<Self>) + 'static, cx: &mut Context<Self>) {
         let Some(edit) = self.current_edit() else {
@@ -132,6 +225,10 @@ impl AppStore {
             return;
         };
         let id = edit_id(&edit);
+        if self.editing.cuts.blocked.contains_key(&id) || self.editing.cuts.deleting.contains(&id) {
+            self.notify_editing(t("canvasCuts.resolveFirst"), false, cx);
+            return;
+        }
         if !edit.key.is_empty() && !self.editing.held.contains_key(&id) {
             done(self, edit, cx);
             return;
@@ -154,7 +251,7 @@ impl AppStore {
         }
         let retry_after = match error {
             Error::Server(_) if self.local_cuts() => None,
-            Error::Network(_) | Error::Status { status: 500..=599, .. } => None,
+            Error::Network(_) | Error::Status { status: 408 | 500..=599, .. } => None,
             Error::RateLimited { retry_after, .. } => *retry_after,
             _ => return false,
         };

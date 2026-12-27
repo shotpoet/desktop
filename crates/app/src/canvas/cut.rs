@@ -16,6 +16,7 @@ pub(super) struct Cut {
     resize: Option<(f32, f32)>,
     closing: bool,
     published: Option<CanvasFilm>,
+    sync: Option<Task<()>>,
 }
 
 impl Cut {
@@ -77,7 +78,7 @@ fn clip(node: &Value, posters: &super::posters::Posters) -> Option<Material> {
 fn uploads(record: &Value, outputs: &[Value]) -> impl Iterator<Item = Upload> {
     outputs.iter().filter_map(move |o| {
         let mut out: Output = serde_json::from_value(o.clone()).ok()?;
-        if out.id.is_empty() || out.status != "succeeded" || out.deleted_at.is_some() {
+        if out.id.is_empty() || out.status != "succeeded" || out.deleted_at.is_some() || o["pending"] == true {
             return None;
         }
         if out.kind.is_empty() {
@@ -114,8 +115,15 @@ fn merge_sources(store: &mut AppStore, items: impl Iterator<Item = Upload>, curr
     }
     store.check_local_files(cx);
     store.rebuild_sources();
+    store.resume_cut_saves(cx);
     store.prefetch_clip_images(cx);
     cx.notify();
+}
+
+impl AppStore {
+    pub(crate) fn merge_cut_records(&mut self, records: &Value, cx: &mut Context<Self>) {
+        merge_sources(self, array(records).iter().flat_map(|g| uploads(g, array(&g["outputs"]))), false, cx);
+    }
 }
 
 impl Canvas {
@@ -184,7 +192,7 @@ impl Canvas {
 
     pub(super) fn refresh_cuts(&self, cx: &mut Context<Self>) {
         if let Some(store) = &self.cut.store {
-            store.update(cx, AppStore::edit_reload_board);
+            store.update(cx, AppStore::refresh_canvas_cuts);
         }
     }
 
@@ -195,9 +203,13 @@ impl Canvas {
         }
         let Some(store) = &self.cut.store else { return };
         let mut assets = Vec::new();
+        let mut missing = HashSet::new();
         for n in &self.nodes {
             let record = if n["kind"] == "asset" { &n["upload"] } else { &n["generation"] };
             let outputs = if n["kind"] == "asset" { std::slice::from_ref(output(n)) } else { array(&record["outputs"]) };
+            missing.extend(
+                outputs.iter().filter(|out| !out["deletedAt"].is_null() || out["pending"] == true).filter_map(|out| out["id"].as_str()),
+            );
             for mut upload in uploads(record, outputs) {
                 if upload.title.is_empty() {
                     upload.title = edit::title(n);
@@ -209,6 +221,7 @@ impl Canvas {
             store.canvas_clips = self.nodes.iter().filter_map(|n| clip(n, &self.video_posters)).collect();
             if let Some(board) = store.board.as_mut() {
                 board.project.name = self.name.clone();
+                board.uploads.retain(|u| !missing.contains(u.output.id.as_str()));
             }
             merge_sources(store, assets.into_iter(), true, cx);
         });
@@ -241,11 +254,16 @@ impl Canvas {
         })
         .detach();
         cx.observe(&store, |this, store, cx| {
+            if this.cut.store.as_ref() != Some(&store) {
+                return;
+            }
             this.drain_clips(cx);
-            if this.cut.closing && store.read(cx).editing.save_retrying() {
+            if this.cut.closing
+                && (store.read(cx).editing.save_retrying() || (!this.cut.queue.is_empty() && store.read(cx).editing.cuts_failed))
+            {
                 this.cut.closing = false;
                 this.set_cut_view(CutView::Dock, cx);
-            } else if this.cut.closing && !store.read(cx).has_pending_edits() {
+            } else if this.cut.closing && this.cut.queue.is_empty() && !store.read(cx).has_pending_edits() {
                 this.cut.closing = false;
                 this.close(cx);
             }
@@ -257,24 +275,8 @@ impl Canvas {
         self.sync_clips(cx);
         store.update(cx, |s, cx| {
             s.edit_reload_board(cx);
-            s.load_audios(cx);
             s.load_quote(cx);
         });
-        let client = store.read(cx).client.clone();
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(records)) = shotpoet_core::spawn(async move { client.get::<Vec<Value>>("/api/generations?limit=100").await }).await
-            else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| {
-                if !this.owner() || this.cut.store.as_ref() != Some(&store) {
-                    return;
-                }
-                store
-                    .update(cx, |store, cx| merge_sources(store, records.iter().flat_map(|g| uploads(g, array(&g["outputs"]))), false, cx));
-            });
-        })
-        .detach();
     }
 
     pub(super) fn published(&mut self, id: &Value, cx: &mut Context<Self>) {
@@ -355,7 +357,33 @@ impl Canvas {
             });
         }
         if view == CutView::Closed {
+            self.cut.sync = None;
             self.pause_cut(cx);
+        } else if self.cut.sync.is_none() && self.realtime() && self.store.read(cx).account.workspace.is_some() {
+            // 剪辑方案的保存不会触发画布节点变更通知
+            self.cut.sync = Some(cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_secs(15)).await;
+                    if this
+                        .update(cx, |this, cx| {
+                            if let Some(stage) = &this.cut.stage {
+                                let stage = stage.read(cx);
+                                if stage.renaming
+                                    || stage.gesture.is_some()
+                                    || stage.dialog.is_some()
+                                    || stage.store.read(cx).editing.playing
+                                {
+                                    return;
+                                }
+                            }
+                            this.refresh_cuts(cx);
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }));
         }
         cx.notify();
     }
@@ -367,7 +395,35 @@ impl Canvas {
             self.set_cut_view(CutView::Full, cx);
             return true;
         }
+        if !self.cut.queue.is_empty() {
+            self.cut.closing = !s.editing.cuts_failed;
+            if !self.cut.closing {
+                self.set_cut_view(CutView::Dock, cx);
+                let target = cx.entity().downgrade();
+                ui::dialog::confirm(
+                    cx,
+                    ui::dialog::Confirm {
+                        title: t("canvasCuts.cancelQueue").into(),
+                        text: t("canvasCuts.queue").into(),
+                        ok: t("canvasCuts.cancelAdd").into(),
+                        danger: true,
+                        on_ok: Rc::new(move |_, cx| {
+                            let _ = target.update(cx, |this, cx| {
+                                this.cut.queue.clear();
+                                this.close(cx);
+                            });
+                        }),
+                    },
+                );
+            }
+            return true;
+        }
         if s.has_pending_edits() {
+            if s.editing.save_retrying() {
+                self.cut.closing = false;
+                self.set_cut_view(CutView::Dock, cx);
+                return true;
+            }
             self.cut.closing = true;
             store.update(cx, AppStore::flush_all);
             return true;

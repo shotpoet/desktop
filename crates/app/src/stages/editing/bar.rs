@@ -490,6 +490,7 @@ impl EditingStage {
         let Some(dialog) = self.dialog.take() else { return };
         let store = self.store.read(cx);
         let edit: Option<Edit> = store.current_edit();
+        let cut = store.canvas_board.as_ref().and(edit.as_ref()).map(|e| (e.key.clone(), e.revision));
         let layout_duration = self.snapshot(cx).1.duration;
         let quote = store.editing.quote.clone();
         let entity = self.store.clone();
@@ -525,7 +526,15 @@ impl EditingStage {
                 ok: ok.into(),
                 danger,
                 on_ok: Rc::new(move |_, cx| match dialog {
-                    Dialog::DeleteCut => entity.update(cx, |store, cx| store.delete_cut(cx)),
+                    Dialog::DeleteCut => entity.update(cx, |store, cx| {
+                        if let Some((key, revision)) = &cut
+                            && !store.current_edit().is_some_and(|e| e.key == *key && e.revision == *revision)
+                        {
+                            store.notify_editing(t("canvasCuts.review"), false, cx);
+                            return;
+                        }
+                        store.delete_cut(cx);
+                    }),
                     Dialog::Transcribe => entity.update(cx, |store, cx| store.transcribe(cx)),
                 }),
             },

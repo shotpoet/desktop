@@ -4,7 +4,9 @@ use super::material::MaterialView;
 use super::widgets::tool_button;
 use super::*;
 use crate::i18n::t_with;
+use crate::store::editing::{SaveIssue, edit_id};
 use crate::store::{EditFormat, edit_format};
+use crate::ui::{button, dialog};
 use shotpoet_core::agent::Workspace;
 use shotpoet_editor::{Material, MaterialKind, source_span, speed_of};
 
@@ -41,7 +43,7 @@ impl AppStore {
         for track in &timeline.tracks {
             for item in &track.items {
                 let Some(&clip) = item.board_node.as_ref().and_then(|id| clips.get(id)) else { continue };
-                if item.upload == clip.item.upload || (clip.kind != MaterialKind::Image && clip.seconds <= 0.) {
+                if item.upload == clip.item.upload {
                     continue;
                 }
                 let audio = track.kind == TrackKind::Audio;
@@ -54,16 +56,23 @@ impl AppStore {
         changes
     }
 
+    fn replacement_ready(&self, clip: &Material) -> bool {
+        (clip.kind == MaterialKind::Image || clip.seconds > 0.)
+            && self.board.as_ref().is_some_and(|board| board.source_of(&clip.item).is_some())
+    }
+
     fn replace_clips(&mut self, key: Option<&str>, cx: &mut Context<Self>) {
         let mut timeline = self.current_timeline();
         let updates = self.replacements(&timeline);
+        let mut replaced = false;
         for item in timeline.tracks.iter_mut().flat_map(|t| t.items.iter_mut()) {
             let Some(clip) = updates.get(&item.key) else { continue };
-            if key.is_some_and(|key| key != item.key) {
+            if key.is_some_and(|key| key != item.key) || !self.replacement_ready(clip) {
                 continue;
             }
+            replaced = true;
             let (start, end) = source_span(item, self.sources.get(&item.key));
-            let length = end - start;
+            let length = if end > start { end - start } else { item.duration.unwrap_or_default() };
             item.upload = clip.item.upload.clone();
             item.media = None;
             item.version = clip.item.version;
@@ -80,12 +89,111 @@ impl AppStore {
                 item.duration = None;
             }
         }
-        self.change(timeline, None, cx);
-        self.prefetch_clip_images(cx);
+        if replaced {
+            self.change(timeline, None, cx);
+        }
     }
 }
 
 impl EditingStage {
+    fn cut_status(&self, timeline: &Timeline, p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
+        let store = self.store.read(cx);
+        if !store.editing.cuts_ready {
+            return None;
+        }
+        let row = |message: String| {
+            div()
+                .h_flex()
+                .items_center()
+                .gap(px(6.))
+                .px(px(12.))
+                .h(px(40.))
+                .flex_none()
+                .bg(p.surface_hover)
+                .child(div().flex_1().min_w_0().t_caption().text_color(p.warning).truncate().child(message))
+        };
+        let Some((id, issue, busy)) = store.cut_issue() else {
+            if !store.editing.cuts_failed
+                && timeline.tracks.iter().flat_map(|t| &t.items).any(|item| item.upload.is_some() && !store.sources.contains_key(&item.key))
+            {
+                return Some(
+                    row(t("canvasCuts.missingFiles"))
+                        .child(button::outline("retry-cut-files", t("common.retry")).small().on_click(cx.listener(|this, _, _, cx| {
+                            this.store.update(cx, |s, cx| s.find_cut_files(true, cx));
+                        })))
+                        .into_any_element(),
+                );
+            }
+            return store.editing.cuts_failed.then(|| {
+                row(t("canvasCuts.refreshFailed"))
+                    .child(button::outline("cut-refresh", t("common.retry")).small().on_click(cx.listener(|this, _, _, cx| {
+                        this.store.update(cx, AppStore::refresh_canvas_cuts);
+                    })))
+                    .into_any_element()
+            });
+        };
+        let current = store.current_edit()?;
+        if edit_id(&current) != id {
+            let name = store.scope_edits().into_iter().find(|e| edit_id(e) == id)?.name;
+            return Some(
+                row(t_with("canvasCuts.other", &[("name", name)]))
+                    .child(button::outline("cut-switch-unsaved", t("canvasCuts.switch")).small().on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.store.update(cx, |store, cx| store.choose_edit(&id, cx));
+                        },
+                    )))
+                    .into_any_element(),
+            );
+        }
+        let message = match issue {
+            SaveIssue::Changed => "canvasCuts.changed",
+            SaveIssue::Missing => "canvasCuts.missing",
+            SaveIssue::Rejected => "canvasCuts.failed",
+            SaveIssue::Retrying => "canvasCuts.retrying",
+            SaveIssue::MissingFiles => "canvasCuts.missingFiles",
+            SaveIssue::Incomplete => "canvasCuts.incomplete",
+        };
+        let copy = matches!(issue, SaveIssue::Changed | SaveIssue::Missing);
+        let target = id.clone();
+        Some(
+            row(t(message))
+                .child(button::outline("cut-discard", t("canvasCuts.discard")).small().disabled(busy).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        let store = this.store.downgrade();
+                        let id = target.clone();
+                        dialog::confirm(
+                            cx,
+                            dialog::Confirm {
+                                title: t_with("canvasCuts.discardTitle", &[("name", current.name.clone())]).into(),
+                                text: t("canvasCuts.discardBody").into(),
+                                ok: t("canvasCuts.discard").into(),
+                                danger: true,
+                                on_ok: Rc::new(move |_, cx| {
+                                    let _ = store.update(cx, |store, cx| store.discard_cut_draft(&id, cx));
+                                }),
+                            },
+                        );
+                    },
+                )))
+                .child(
+                    button::dark("cut-resolve", t(if copy { "canvasCuts.copy" } else { "common.retry" })).small().disabled(busy).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.store.update(cx, |store, cx| {
+                                if copy {
+                                    store.copy_cut_draft(&id, cx);
+                                } else if issue == SaveIssue::MissingFiles {
+                                    store.find_cut_files(true, cx);
+                                } else {
+                                    store.retry_cut(&id, cx);
+                                }
+                            });
+                        }),
+                    ),
+                )
+                .into_any_element(),
+        )
+    }
+
     pub(super) fn canvas_materials(&self, audio: bool, cx: &App) -> Vec<MaterialView> {
         let store = self.store.read(cx);
         let Some(board) = &store.board else { return vec![] };
@@ -120,7 +228,7 @@ impl EditingStage {
             let source = board.source_of(item);
             let image = source.as_ref().and_then(|s| store.image(&s.src));
             let mut view =
-                div().w(px(68.)).h(px(44.)).flex().items_center().justify_center().rounded(px(6.)).bg(p.alpha1).overflow_hidden();
+                div().size(px(42.)).flex_none().flex().items_center().justify_center().rounded(px(6.)).bg(p.alpha1).overflow_hidden();
             if let Some(image) = image {
                 view = view.child(img(image).size_full().object_fit(ObjectFit::Cover));
             } else {
@@ -135,6 +243,8 @@ impl EditingStage {
         for item in timeline.tracks.iter().flat_map(|t| &t.items) {
             let Some(update) = updates.get(&item.key) else { continue };
             let key = item.key.clone();
+            let label = board.upload_title(&update.item).unwrap_or_default().to_owned();
+            let ready = store.replacement_ready(update);
             rows.push(
                 div()
                     .h_flex()
@@ -144,30 +254,32 @@ impl EditingStage {
                     .child(cover(item))
                     .child(icon("arrow-right", 16, p.secondary))
                     .child(cover(&update.item))
-                    .child(div().flex_1())
+                    .child(div().flex_1().min_w_0().truncate().t_caption().child(label))
                     .child(
-                        crate::ui::button::outline(SharedString::from(format!("replace-{key}")), t("canvas.cut.replace")).small().on_click(
-                            cx.listener(move |this, _, _, cx| {
+                        crate::ui::button::outline(SharedString::from(format!("replace-{key}")), t("canvas.cut.replace"))
+                            .small()
+                            .disabled(!ready)
+                            .on_click(cx.listener(move |this, _, _, cx| {
                                 this.menu = None;
                                 this.store.update(cx, |s, cx| s.replace_clips(Some(&key), cx));
-                            }),
-                        ),
+                            })),
                     )
                     .into_any_element(),
             );
         }
-        if !updates.is_empty() {
+        if updates.len() > 1 {
+            let ready = updates.values().any(|clip| store.replacement_ready(clip));
             rows.push(
                 div()
                     .h_flex()
                     .p_2()
                     .justify_end()
-                    .child(crate::ui::button::outline("cut-replace-all", t("canvas.cut.replaceAll")).small().on_click(cx.listener(
-                        |this, _, _, cx| {
+                    .child(crate::ui::button::outline("cut-replace-all", t("canvas.cut.replaceAll")).small().disabled(!ready).on_click(
+                        cx.listener(|this, _, _, cx| {
                             this.menu = None;
                             this.store.update(cx, |s, cx| s.replace_clips(None, cx));
-                        },
-                    )))
+                        }),
+                    ))
                     .into_any_element(),
             );
         }
@@ -178,6 +290,7 @@ impl EditingStage {
         let store = self.store.read(cx);
         let timeline = store.current_timeline();
         let ready = store.editing.cuts_ready;
+        let status = self.cut_status(&timeline, p, cx);
         let local = store.local_cuts();
         let changes = store.replacements(&timeline);
 
@@ -226,7 +339,8 @@ impl EditingStage {
                     })),
             );
         }
-        bar.child(div().flex_1().h_full().when(full, |d| d.window_control_area(WindowControlArea::Drag)))
+        let bar = bar
+            .child(div().flex_1().h_full().when(full, |d| d.window_control_area(WindowControlArea::Drag)))
             .child(export)
             .child(
                 tool_button(
@@ -247,7 +361,7 @@ impl EditingStage {
                 tool_button("cut-close", "chevron-down", t("canvas.cut.close"), None, false, false, p)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(CutView::Closed))),
             )
-            .when(full, |d| d.child(crate::workspace::chrome::window_controls()))
-            .into_any_element()
+            .when(full, |d| d.child(crate::workspace::chrome::window_controls()));
+        div().v_flex().flex_none().child(bar).children(status).into_any_element()
     }
 }

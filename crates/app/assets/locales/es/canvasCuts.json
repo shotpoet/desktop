@@ -1,0 +1,21 @@
+{
+  "changed": "Este montaje cambió en otro lugar. Guarda tus cambios en un montaje nuevo o descártalos.",
+  "missing": "El montaje original se eliminó o no está disponible. Puedes guardar tus cambios en un montaje nuevo.",
+  "failed": "No se pudo guardar el montaje. Revisa los cambios y vuelve a intentarlo.",
+  "retrying": "El montaje no se ha guardado. Se volverá a intentar automáticamente.",
+  "copy": "Guardar como montaje nuevo",
+  "copied": "Guardado como montaje nuevo",
+  "discard": "Descartar cambios locales",
+  "discardTitle": "¿Descartar los cambios de «{name}»?",
+  "discardBody": "Se borrarán de este dispositivo la línea de tiempo sin guardar y su historial. Se conservarán los montajes guardados.",
+  "other": "Hay cambios sin guardar en «{name}».",
+  "switch": "Ver montaje",
+  "resolveFirst": "Resuelve primero los cambios sin guardar de este montaje.",
+  "review": "El montaje cambió o se eliminó. Comprueba la última versión antes de continuar.",
+  "refreshFailed": "No se pudieron sincronizar los montajes. Se muestra la última versión cargada.",
+  "missingFiles": "Faltan archivos en algunos clips. Vuelve a intentarlo o sustituye los archivos antes de guardar.",
+  "incomplete": "Algunos clips no se guardaron. Se conservó la línea de tiempo local. Sustituye o elimina los archivos que faltan y vuelve a intentarlo.",
+  "cancelQueue": "¿Descartar los clips pendientes?",
+  "queue": "No se pudo cargar el montaje. Si sales del lienzo, se cancelará la incorporación de los clips pendientes.",
+  "cancelAdd": "Descartar clips"
+}

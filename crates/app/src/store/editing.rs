@@ -19,6 +19,7 @@ mod canvas;
 mod erase;
 mod local;
 mod speech;
+pub(crate) use canvas::SaveIssue;
 
 /// 撤销与重做至多保留的步数
 const HISTORY_LIMIT: usize = 100;
@@ -105,7 +106,7 @@ pub struct EditingState {
 
 impl EditingState {
     pub(crate) fn save_retrying(&self) -> bool {
-        self.savers.values().any(|s| s.failures != 0)
+        !self.cuts.blocked.is_empty() || self.savers.values().any(|s| s.failures != 0)
     }
 }
 
@@ -157,7 +158,7 @@ pub fn edit_id(edit: &Edit) -> String {
 
 impl AppStore {
     pub(crate) fn has_pending_edits(&self) -> bool {
-        !self.editing.held.is_empty()
+        !self.editing.held.is_empty() || !self.editing.cuts.deleting.is_empty()
     }
 
     /// 当前范围：集的标识，合集为空；没有选过时取第一集
@@ -206,7 +207,7 @@ impl AppStore {
             .collect()
     }
 
-    fn current_edit_ref(&self) -> Option<&Edit> {
+    pub(super) fn current_edit_ref(&self) -> Option<&Edit> {
         let scope = self.editing_scope();
         let edits = &self.board.as_ref()?.edits;
         let mut matching = edits.iter().filter(|edit| edit.episode == scope);
@@ -235,6 +236,10 @@ impl AppStore {
         self.flush_all(cx);
         let scope = self.editing_scope();
         self.editing.chosen.insert(scope, id.to_owned());
+        if self.canvas_board.is_some() {
+            self.rebuild_sources();
+            self.prefetch_clip_images(cx);
+        }
         self.editing_reset_view(cx);
         self.resume_transcription(cx);
     }
@@ -317,11 +322,17 @@ impl AppStore {
         let Some(board) = self.board.as_mut() else { return };
         let Some(edit) = board.edits.iter_mut().find(|edit| edit_id(edit) == id) else { return };
 
+        if self.canvas_board.is_some() && !self.editing.held.contains_key(id) && !edit.key.is_empty() {
+            self.editing.cuts.saved.insert(id.to_owned(), edit.clone());
+        }
         edit.timeline = timeline.clone();
         let revision = edit.revision;
 
         self.editing.held.insert(id.to_owned(), (timeline, revision));
         self.rebuild_sources();
+        if self.canvas_board.is_some() {
+            self.resume_cut_saves(cx);
+        }
         self.prefetch_clip_images(cx);
 
         // 选中的片段被删掉后不再选中
@@ -337,6 +348,9 @@ impl AppStore {
         let saver = self.editing.savers.entry(id.to_owned()).or_default();
         if saver.in_flight {
             saver.dirty = true;
+            return;
+        }
+        if self.editing.cuts.blocked.contains_key(id) || saver.failures > 0 {
             return;
         }
         self.save_after(id, SAVE_DELAY, cx);
@@ -370,6 +384,18 @@ impl AppStore {
 
     /// 保存方案：同一方案的保存依次进行；还没保存过的默认方案第一次保存时新建，之后带上本地的版本整体保存时间线
     pub fn flush(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.editing.cuts.blocked.contains_key(id) || self.editing.cuts.deleting.contains(id) {
+            return;
+        }
+        if self.canvas_board.is_some()
+            && !self.local_cuts()
+            && !self.editing.savers.get(id).is_some_and(|saver| saver.in_flight)
+            && self.editing.held.get(id).is_some_and(|(timeline, _)| self.missing_cut_files(timeline))
+        {
+            self.block_cut_save(id, SaveIssue::MissingFiles, cx);
+            self.find_cut_files(false, cx);
+            return;
+        }
         let saver = self.editing.savers.entry(id.to_owned()).or_default();
 
         if saver.in_flight {
@@ -430,6 +456,19 @@ impl AppStore {
     }
 
     fn finish_save(&mut self, id: &str, result: Result<EditPlan, SaveEditError>, cx: &mut Context<Self>) {
+        // 上一次保存的响应丢失时，重试可能带着旧版本，服务端已有相同时间线即可确认保存
+        let result = match result {
+            Err(SaveEditError::Conflict { edit, .. })
+                if self.canvas_board.is_some()
+                    && self.editing.held.get(id).is_some_and(|(timeline, _)| timeline == &edit.edit.timeline) =>
+            {
+                if let Some(saver) = self.editing.savers.get_mut(id) {
+                    saver.dirty = false;
+                }
+                Ok(*edit)
+            }
+            other => other,
+        };
         let saver = self.editing.savers.entry(id.to_owned()).or_default();
         saver.in_flight = false;
         let dirty = saver.dirty;
@@ -439,12 +478,20 @@ impl AppStore {
             }
         } else {
             saver.failures = 0;
+            saver.client_key = None;
         }
 
         match result {
             Ok(plan) => {
                 let to = edit_id(&plan.edit);
                 let revision = plan.edit.revision;
+                let incomplete = self.canvas_board.is_some() && !dirty && self.cut_lost_media(id, &plan.edit.timeline);
+                if self.canvas_board.is_some() {
+                    self.editing.cuts.saved.remove(id);
+                    if dirty || incomplete {
+                        self.editing.cuts.saved.insert(to.clone(), plan.edit.clone());
+                    }
+                }
 
                 if to != id
                     && let Some(board) = self.board.as_mut()
@@ -456,12 +503,12 @@ impl AppStore {
                 {
                     edit.revision = revision;
 
-                    if to != id {
+                    if to != id || self.canvas_board.is_some() {
                         edit.key = plan.edit.key.clone();
                         edit.name = plan.edit.name.clone();
                     }
 
-                    if !dirty {
+                    if !dirty && !incomplete {
                         edit.timeline = plan.edit.timeline.clone();
                     }
                 }
@@ -478,7 +525,9 @@ impl AppStore {
                     history.revision = revision;
                 }
 
-                if dirty {
+                if incomplete {
+                    self.block_cut_save(&to, SaveIssue::Incomplete, cx);
+                } else if dirty {
                     self.flush(&to, cx);
                 } else {
                     self.editing.held.remove(&to);
@@ -488,6 +537,10 @@ impl AppStore {
                         done(self, Some(plan.edit.clone()), cx);
                     }
                 }
+            }
+            Err(SaveEditError::Conflict { edit, .. }) if self.canvas_board.is_some() => {
+                self.editing.cuts.saved.insert(id.to_owned(), edit.edit);
+                self.block_cut_save(id, SaveIssue::Changed, cx);
             }
             Err(SaveEditError::Conflict { edit: latest, .. }) => {
                 if let Some(board) = self.board.as_mut()
@@ -505,6 +558,20 @@ impl AppStore {
             }
             Err(SaveEditError::Api(error)) => {
                 if self.retry_canvas_save(id, &error, cx) {
+                    return;
+                }
+                if self.canvas_board.is_some() {
+                    let missing = matches!(error, Error::Status { status: 404 | 409, .. });
+                    if missing {
+                        self.editing.cuts.saved.remove(id);
+                        self.block_cut_save(id, SaveIssue::Missing, cx);
+                    } else {
+                        if matches!(error, Error::Unauthorized) {
+                            cx.emit(SessionExpired);
+                        }
+                        self.failure(&error, "agent.editing.saveFailed", cx);
+                        self.block_cut_save(id, SaveIssue::Rejected, cx);
+                    }
                     return;
                 }
                 self.editing.held.remove(id);
@@ -683,6 +750,7 @@ impl AppStore {
             let saver = self.editing.savers.entry(id.clone()).or_default();
             saver.in_flight = true;
             saver.dirty = false;
+            self.editing.cuts.saved.insert(id.clone(), edit.clone());
             self.editing.held.insert(id.clone(), (edit.timeline.clone(), edit.revision));
         }
         if let Some(board) = self.board.as_mut()
@@ -697,6 +765,7 @@ impl AppStore {
         let project = self.project.clone();
         let epoch = self.epoch;
         let previous = edit.name.clone();
+        let previous_timeline = canvas.then(|| edit.timeline.clone());
 
         cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move {
@@ -704,6 +773,9 @@ impl AppStore {
                     let mut edit = edit;
                     edit.name = name;
                     return file.save(edit).await.map_err(local::as_api);
+                }
+                if canvas && !edit.key.is_empty() {
+                    canvas::check_cut_version(&client, project.as_deref().unwrap_or_default(), &edit.key, edit.revision).await?;
                 }
                 let client = client.edit_api(canvas);
                 if edit.key.is_empty() {
@@ -728,6 +800,13 @@ impl AppStore {
                 match result {
                     Ok(Ok(plan)) => {
                         let to = edit_id(&plan.edit);
+                        if previous_timeline.as_ref().is_some_and(|timeline| *timeline != plan.edit.timeline) {
+                            if this.editing.savers.get(&id).is_some_and(|saver| saver.dirty) {
+                                this.finish_save(&id, Err(SaveEditError::Conflict { message: String::new(), edit: Box::new(plan) }), cx);
+                                return;
+                            }
+                            this.editing.histories.remove(&id);
+                        }
 
                         if let Some(board) = this.board.as_mut()
                             && let Some(item) = board.edits.iter_mut().find(|item| edit_id(item) == id)
@@ -764,6 +843,7 @@ impl AppStore {
                                 this.flush(&id, cx);
                             } else {
                                 this.editing.held.remove(&id);
+                                this.editing.cuts.saved.remove(&id);
                                 for done in std::mem::take(&mut saver.waiters) {
                                     done(this, None, cx);
                                 }
@@ -771,7 +851,7 @@ impl AppStore {
                         }
                         if let Ok(Err(error)) = error {
                             this.failure(&error, "agent.editing.renameCutFailed", cx);
-                            if this.local_cuts() && matches!(error, Error::Status { status: 409, .. }) {
+                            if canvas && matches!(error, Error::Status { status: 404 | 409, .. }) {
                                 this.edit_reload_board(cx);
                             }
                         } else {
@@ -798,16 +878,26 @@ impl AppStore {
             self.ensure_canvas_edit(|this, _, cx| this.delete_cut(cx), cx);
             return;
         }
+        if canvas && !self.editing.cuts.deleting.insert(edit.key.clone()) {
+            return;
+        }
         self.flush_all(cx);
 
         let client = self.client.clone();
+        let board = self.canvas_board.clone();
         let epoch = self.epoch;
 
         cx.spawn(async move |this, cx| {
             let key = edit.key.clone();
             let revision = edit.revision;
             let result = shotpoet_core::spawn(async move {
-                if let Some(file) = file { file.delete(key, revision).await } else { client.edit_api(canvas).delete_edit(&key).await }
+                if let Some(file) = file {
+                    return file.delete(key, revision).await;
+                }
+                if let Some(board) = board {
+                    canvas::check_cut_version(&client, &board, &key, revision).await?;
+                }
+                client.edit_api(canvas).delete_edit(&key).await
             })
             .await;
 
@@ -816,27 +906,44 @@ impl AppStore {
                     return;
                 }
 
+                this.editing.cuts.deleting.remove(&edit.key);
+                cx.notify();
                 match result {
                     Ok(Ok(())) => {
+                        if canvas && this.editing.held.contains_key(&edit.key) {
+                            this.editing.cuts.saved.remove(&edit.key);
+                            this.block_cut_save(&edit.key, SaveIssue::Missing, cx);
+                            return;
+                        }
+                        let selected = this.current_edit_ref().is_some_and(|e| e.key == edit.key);
                         if let Some(board) = this.board.as_mut() {
                             board.edits.retain(|item| item.key != edit.key);
                         }
 
                         let scope = this.editing_scope();
-                        this.editing.chosen.remove(&scope);
+                        if !canvas || selected {
+                            this.editing.chosen.remove(&scope);
+                            this.editing_reset_view(cx);
+                        }
                         this.editing.histories.remove(&edit.key);
                         this.editing.held.remove(&edit.key);
                         this.editing.savers.remove(&edit.key);
-                        this.editing_reset_view(cx);
+                        if canvas {
+                            this.editing.cuts_ready = this.board.as_ref().is_some_and(|board| !board.edits.is_empty());
+                            this.rebuild_sources();
+                        }
                         this.edit_reload_board(cx);
                     }
                     Ok(Err(error)) => {
                         this.failure(&error, "agent.editing.deleteCutFailed", cx);
-                        if this.local_cuts() && matches!(error, Error::Status { status: 409, .. }) {
+                        if canvas && matches!(error, Error::Status { status: 404 | 409, .. }) {
                             this.edit_reload_board(cx);
                         }
                     }
                     Err(_) => {}
+                }
+                if canvas && this.editing.held.contains_key(&edit.key) {
+                    this.flush(&edit.key, cx);
                 }
             });
         })
@@ -1248,6 +1355,7 @@ impl AppStore {
 
                     this.add_canvas_uploads(&usable);
                     if this.canvas_board.is_some() {
+                        this.resume_cut_saves(cx);
                         this.prefetch_clip_images(cx);
                     }
                     this.editing.audios = usable.iter().filter(|upload| upload.output.kind == MediaKind::Audio).cloned().collect();

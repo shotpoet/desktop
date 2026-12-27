@@ -425,7 +425,10 @@ impl AppStore {
 
         let Some(board) = self.board.as_ref() else { return };
 
-        for track in board.edits.iter().flat_map(|edit| edit.timeline.tracks.iter()) {
+        // 复制画布方案会沿用片段标识，当前时间线与其他方案的同名片段可以指向不同的素材
+        let current = self.canvas_board.as_ref().and_then(|_| self.current_edit_ref().map(editing::edit_id));
+        let edits = board.edits.iter().filter(|edit| current.as_ref().is_none_or(|id| editing::edit_id(edit) == *id));
+        for track in edits.flat_map(|edit| edit.timeline.tracks.iter()) {
             for item in &track.items {
                 if let Some(source) = board.source_of(item) {
                     self.sources.insert(item.key.clone(), source);
