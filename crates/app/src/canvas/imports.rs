@@ -6,7 +6,7 @@ use crate::store::chat::FileKind;
 use shotpoet_core::api::library::{UploadFile, UploadSource};
 use tokio::sync::watch;
 
-async fn check_media(file: &UploadFile) -> Result<(), Error> {
+pub(super) async fn check_media(file: &UploadFile) -> Result<(), Error> {
     let size = match &file.source {
         UploadSource::Path(path) => {
             let metadata = tokio::fs::metadata(path).await?;

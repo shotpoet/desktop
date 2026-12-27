@@ -761,10 +761,17 @@ def handle_http(method, path, query, body, state, headers):
                               for i, out in enumerate(g['outputs']) if out['id'] == asset), None)
                 if upload:
                     item.pop('generation', None)
-                    item.update(kind='asset', upload=upload, chosen=0)
+                    item.update(kind='asset', upload=upload, chosen=0, versions=[])
                 elif match:
+                    current = item.get('generation', {}).get('key')
+                    versions = item.get('versions', [])
+                    next_key = match[0]['key']
+                    if current in versions:
+                        versions = [next_key if v == current else v for v in versions if v == current or v != next_key]
+                    else:
+                        versions = []
                     item.pop('upload', None)
-                    item.update(kind='generation', generation=match[0], chosen=match[1])
+                    item.update(kind='generation', generation=match[0], chosen=match[1], versions=versions if len(versions) > 1 else [])
                 else:
                     return 404, {}
                 changed = []

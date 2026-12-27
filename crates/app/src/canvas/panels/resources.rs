@@ -120,6 +120,7 @@ struct Grab {
 
 #[derive(Default)]
 pub(in crate::canvas) struct Library {
+    pub(in crate::canvas) replacement: Option<media::Replacement>,
     files: Vec<Item>,
     project: HashSet<String>,
     failed: Vec<Source>,
@@ -205,6 +206,9 @@ impl Library {
 
 impl Canvas {
     pub(super) fn open_resources(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.panel != Some(Panel::Replace) {
+            self.library.replacement = None;
+        }
         self.library.grab = None;
         self.library.picture = None;
         if self.library.search.is_none() {
@@ -234,7 +238,7 @@ impl Canvas {
 
     fn resource_kind(&self, panel: Panel) -> &str {
         if panel == Panel::Replace {
-            return self.replace_target().map(media).unwrap_or_default();
+            return self.library.replacement.as_ref().map(media::Replacement::kind).unwrap_or_default();
         }
         match self.library.picker(panel) {
             Some(Pick::Look) => "image",

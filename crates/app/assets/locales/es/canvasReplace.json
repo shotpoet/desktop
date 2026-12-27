@@ -1,0 +1,8 @@
+{
+  "history": "Al sustituir este nodo por un archivo subido, se perderá su historial de versiones.",
+  "unconfirmed": "No se pudo confirmar el reemplazo. Comprueba el lienzo antes de volver a intentarlo.",
+  "changed": "El nodo o sus referencias han cambiado. Vuelve a elegir el nodo que quieres reemplazar.",
+  "video": "Un vídeo subido elimina las conexiones que usan este nodo como imagen de referencia o como fotograma inicial o final.",
+  "uploaded": "El archivo está en la biblioteca. No se actualizó el lienzo.",
+  "unsaved": "Resuelve los cambios sin guardar en este nodo y en los que lo usan antes de reemplazar el archivo."
+}

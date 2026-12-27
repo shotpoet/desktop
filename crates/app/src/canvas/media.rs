@@ -6,11 +6,13 @@ use shotpoet_core::api::library::{Upload, UploadFile};
 mod asset;
 mod download;
 mod extract;
+mod replacement;
 mod tasks;
 mod video;
 
 pub(super) use asset::Asset;
 pub(super) use extract::{Derivative, Placement};
+pub(super) use replacement::Replacement;
 pub(super) use tasks::{Scope, member_limit};
 pub(super) use video::erase::EraseState;
 
@@ -21,8 +23,8 @@ fn ready(node: &Value) -> bool {
 
 fn replaceable(node: &Value) -> bool {
     match node["kind"].as_str() {
-        Some("asset") => output(node)["pending"] != true && output(node)["id"].is_string(),
-        Some("generation") => node["generation"]["sending"] != true && !inspector::running(node),
+        Some("asset") => output(node)["pending"] != true && ready(node),
+        Some("generation") => !key(&node["generation"]).is_empty() && node["generation"]["sending"] != true && !inspector::running(node),
         _ => false,
     }
 }
@@ -48,7 +50,7 @@ impl Canvas {
         let mut tools = div().h_flex().flex_none().items_center().gap(px(6.)).px(px(16.)).pb(px(6.));
         let out = output(node);
         let video = ready(node) && out["video"].is_string();
-        let replace = replaceable(node) && !self.in_run(key(node));
+        let replace = self.can_import(cx) && self.replace_target().is_some_and(|target| key(target) == key(node));
         if !ready(node) && !replace {
             return None;
         }
@@ -62,8 +64,14 @@ impl Canvas {
         }
         if replace {
             tools = tools.child(
-                tool("media-replace", "replace", "canvas.node.replace", false, p)
-                    .on_click(cx.listener(|this, _, window, cx| this.start_replace(window, cx))),
+                tool(
+                    SharedString::from(format!("media-replace-{}-{}-{}", key(node), key(&node["generation"]), output(node)["id"])),
+                    "replace",
+                    "canvas.node.replace",
+                    false,
+                    p,
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.start_replace(window, cx))),
             );
         }
         if let Some(asset) = Asset::selected(self).filter(|asset| asset.node == key(node)) {
@@ -100,138 +108,11 @@ impl Canvas {
     }
 
     pub(super) fn replace_target(&self) -> Option<&Value> {
-        if !self.owner() || self.selected.len() != 1 {
+        if !self.owner() || self.denied || self.failed || self.selected.len() != 1 {
             return None;
         }
         let node = self.node(&self.selected[0])?;
-        (replaceable(node) && !self.in_run(key(node))).then_some(node)
-    }
-
-    fn start_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(node) = self.replace_target() else { return };
-        if self.fetching || self.busy {
-            return;
-        }
-        if media(node) == "audio" {
-            self.replace_file(cx);
-        } else {
-            self.open_panel(Panel::Replace, window, cx);
-        }
-    }
-
-    pub(super) fn replace_file(&mut self, cx: &mut Context<Self>) {
-        let Some(node) = self.replace_target() else { return };
-        let expected = node.clone();
-        let kind = media(node).to_owned();
-        self.panel = None;
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some(t("canvas.node.replace").into()),
-        });
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = picked.await else { return };
-            let Some(path) = paths.first() else { return };
-            let ext = path.extension().and_then(|s| s.to_str()).unwrap_or_default().to_ascii_lowercase();
-            let valid = matches!(
-                (kind.as_str(), ext.as_str()),
-                ("image", "png" | "jpg" | "jpeg" | "webp") | ("video", "mp4" | "webm") | ("audio", "mp3" | "wav" | "ogg")
-            );
-            let Ok(Some(client)) = this.update(cx, |this, cx| {
-                if !valid {
-                    toast::error(cx, t(&format!("canvas.node.replaceFormats.{kind}")));
-                    return None;
-                }
-                if this.fetching || !this.owner() {
-                    return None;
-                }
-                this.fetching = true;
-                cx.notify();
-                Some(this.client(cx))
-            }) else {
-                return;
-            };
-            let file = UploadFile::path(path);
-            let result = shotpoet_core::spawn(async move { client.upload(&file).await }).await;
-            let _ = this.update(cx, |this, cx| {
-                this.fetching = false;
-                match result {
-                    Ok(Ok(item))
-                        if this
-                            .node(key(&expected))
-                            .is_some_and(|n| output(n)["id"] == output(&expected)["id"] && media(n) == kind && replaceable(n)) =>
-                    {
-                        this.save_uploaded(&item, cx);
-                        this.replace_content(key(&expected), item.output.id, cx);
-                    }
-                    Ok(Err(e)) => toast::error(cx, translate_server(&e.to_string())),
-                    _ => toast::error(cx, t("canvas.node.replaceFailed")),
-                }
-                if this.closing {
-                    this.close(cx);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub(super) fn choose_replacement(&mut self, value: &Value, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(node) = self.replace_target() else { return };
-        let Some(asset) = value["id"].as_str() else { return };
-        if value["media"] != media(node) {
-            return;
-        }
-        let id = key(node).to_owned();
-        if let Some(existing) = self.nodes.iter().find(|n| {
-            key(n) != id
-                && ((n["kind"] == "asset" && output(n)["id"] == asset)
-                    || (n["kind"] == "generation" && array(&n["generation"]["outputs"]).iter().any(|o| o["id"] == asset)))
-        }) {
-            self.reveal(key(existing).to_owned(), window, cx);
-            toast::show(cx, t("canvas.alreadyHere"), false);
-            return;
-        }
-        let changed = output(node)["id"] != asset;
-        self.panel = None;
-        if changed {
-            self.replace_content(&id, asset.to_owned(), cx);
-        }
-        cx.notify();
-    }
-
-    fn replace_content(&mut self, node: &str, asset: String, cx: &mut Context<Self>) {
-        if !self.owner() || self.in_run(node) {
-            return;
-        }
-        self.flush_inspector(cx);
-        self.send(Method::PUT, format!("/api/canvas/nodes/{node}/content"), json!({"asset":asset}), cx);
-    }
-
-    pub(super) fn apply_replacement(&mut self, reply: &Value, cx: &mut Context<Self>) {
-        let replaced = &reply["node"];
-        let id = key(replaced);
-        let Some(node) = self.nodes.iter_mut().find(|n| key(n) == id) else { return };
-        *node = replaced.clone();
-        let mut dropped = false;
-        for patch in array(&reply["changed"]) {
-            let Some(node) = self.nodes.iter_mut().find(|n| key(n) == key(patch)) else { continue };
-            if patch["inputs"].is_array() {
-                dropped |= node["kind"] == "draft"
-                    && array(&node["inputs"]).iter().any(|i| {
-                        i["node"] == id && !array(&patch["inputs"]).iter().any(|after| after["node"] == id && after["role"] == i["role"])
-                    });
-                node["inputs"] = patch["inputs"].clone();
-            }
-            if patch["draft"].is_object() {
-                node["draft"] = patch["draft"].clone();
-            }
-        }
-        if dropped {
-            toast::show(cx, t("canvas.node.replaceDropped"), false);
-        }
-        self.relayout();
+        (replaceable(node) && self.boxes.contains_key(key(node)) && !self.in_run(key(node))).then_some(node)
     }
 }
 

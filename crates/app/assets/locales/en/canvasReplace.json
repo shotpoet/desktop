@@ -1,0 +1,8 @@
+{
+  "history": "Replacing this node with an uploaded file removes its version history.",
+  "unconfirmed": "Replacement could not be confirmed. Check the canvas before retrying.",
+  "changed": "The node or its references changed. Select the node to replace again.",
+  "video": "An uploaded video removes links that use this node as a reference image, first frame or last frame.",
+  "uploaded": "The file is in the library. The canvas was not updated.",
+  "unsaved": "Resolve unsaved edits on this node and on nodes that use it before replacing the file."
+}

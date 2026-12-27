@@ -40,6 +40,7 @@ enum Guard {
     Tidy(edit::Tidy),
     Placement { frames: Vec<Value>, auto: bool, source: Option<String>, import: bool },
     Derive(media::Derivative),
+    Replacement(media::Replacement),
     Director(director::output::Source),
     Choice(results::Choice),
     Bypass(inspector::Bypass),
@@ -69,6 +70,7 @@ impl Guard {
                     })
             }
             Self::Derive(source) => source.matches(snapshot),
+            Self::Replacement(expected) => expected.matches(snapshot),
             Self::Director(source) => source.matches(snapshot),
             Self::Choice(choice) => choice.matches(content),
             Self::Bypass(guard) => guard.matches(&content.nodes),
@@ -659,6 +661,16 @@ impl Canvas {
         self.run_next(cx);
     }
 
+    pub(super) fn send_replacement(&mut self, node: &str, asset: String, expected: media::Replacement, cx: &mut Context<Self>) {
+        if !self.owner() || self.denied || self.board.is_empty() || self.in_run(node) {
+            return;
+        }
+        let path = format!("/api/canvas/nodes/{node}/content");
+        let command = Command::new(Method::PUT, path, json!({"asset":asset})).guarded(Guard::Replacement(expected));
+        self.writes.push_back((command, Direction::Normal));
+        self.run_next(cx);
+    }
+
     pub(super) fn send_group_changes(&mut self, changes: manage::groups::Changes, cx: &mut Context<Self>) {
         if self.read_only || self.board.is_empty() {
             return;
@@ -882,7 +894,7 @@ impl Canvas {
                     let snapshot = client.canvas_snapshot(&id, &slug, team.as_deref()).await?;
                     let live =
                         matches!(guard, Guard::Frame(_) | Guard::Placement { .. } | Guard::Batch(_) | Guard::Bypass(_) | Guard::Removal(_));
-                    let owner = matches!(guard, Guard::Launch(_) | Guard::Derive(_) | Guard::Director(_))
+                    let owner = matches!(guard, Guard::Launch(_) | Guard::Derive(_) | Guard::Director(_) | Guard::Replacement(_))
                         || matches!(guard, Guard::Batch(batch) if batch.owner_only());
                     if (owner && client.is_canvas_guest())
                         || (live || owner || matches!(guard, Guard::Choice(_) | Guard::Tidy(_) | Guard::Group(_) | Guard::Members(_)))
@@ -990,6 +1002,17 @@ impl Canvas {
                         let group_denied = matches!(err, Error::Status { status: 403, .. })
                             && (command.path.starts_with("/api/canvas/groups/") || command.path == this.endpoint("groups"));
                         let launch_conflict = conflict && matches!(command.guard.as_deref(), Some(Guard::Launch(_)));
+                        let replacement_failure = if let Some(Guard::Replacement(expected)) = command.guard.as_deref() {
+                            match &err {
+                                Error::Status { status: 403, .. } => Some("errors.http.forbidden"),
+                                Error::Status { status: 404, .. } => Some("canvas.node.replaceFailed"),
+                                Error::Status { status: 409, .. } => Some(expected.conflict()),
+                                Error::Network(_) | Error::Status { status: 408 | 500..=599, .. } => Some("canvasReplace.unconfirmed"),
+                                _ => None,
+                            }
+                        } else {
+                            None
+                        };
                         let derived = matches!(command.guard.as_deref(), Some(Guard::Derive(_) | Guard::Director(_)))
                             && command.body["nodes"][0]["kind"] == "asset";
                         let retry = this.retry_inspector(&err, cx);
@@ -1020,6 +1043,8 @@ impl Canvas {
                             t(if this.guest { "canvasCollab.shareChanged" } else { "errors.http.forbidden" })
                         } else if project_conflict {
                             t("canvasCollab.projectChanged")
+                        } else if let Some(key) = replacement_failure {
+                            t(key)
                         } else if derived && !matches!(err, Error::Unauthorized | Error::WorkspaceGone) {
                             t("canvas.extract.detached")
                         } else if launch_conflict {
@@ -1145,8 +1170,8 @@ impl Canvas {
             }
             self.relayout();
         }
-        if command.method == Method::PUT && path.ends_with("/content") {
-            self.apply_replacement(reply, cx);
+        if let Some(Guard::Replacement(expected)) = command.guard.as_deref() {
+            self.apply_replacement(expected, &command.body["asset"], reply, cx);
         }
         if command.method == Method::PATCH && path.ends_with("/nodes") {
             // 批量接口可以只返回状态码。下一次撤销和连续拖动都使用本次已保存的值

@@ -152,6 +152,17 @@ impl Canvas {
                 cx.notify();
             },
         ))));
+        if panel == Panel::Replace {
+            let hint = div().flex_none().px(px(6.)).t_caption();
+            if !self.replacement_current(cx) {
+                return card.child(hint.text_color(p.warning).child(t("canvasReplace.changed"))).into_any_element();
+            }
+            let kind = self.resource_kind(panel);
+            card = card.child(hint.text_color(p.secondary).child(t(&format!("canvas.node.replaceFormats.{kind}"))));
+            if lib.replacement.as_ref().is_some_and(|source| source.drops_images(self)) {
+                card = card.child(div().flex_none().px(px(6.)).t_caption().text_color(p.warning).child(t("canvasReplace.video")));
+            }
+        }
         if characters && let Some(team) = &self.store.read(cx).account.workspace {
             let name = if team.name.is_empty() { &team.key } else { &team.name };
             card = card.child(
@@ -406,7 +417,18 @@ impl Canvas {
             return;
         }
         match panel {
-            Panel::Replace => self.choose_replacement(&item.input(), window, cx),
+            Panel::Replace => {
+                if self.library.reading.is_some() {
+                    return toast::show(cx, t("canvas.addTo.loading"), false);
+                }
+                let origin = if item.generation.is_empty() { Source::Uploaded } else { Source::Generated };
+                if self.library.failed.contains(&origin)
+                    || !self.resource_items(panel, cx).iter().any(|current| current.id() == item.id() && current.kind == item.kind)
+                {
+                    return toast::error(cx, t("canvasLibrary.loadFailed"));
+                }
+                self.choose_replacement(&item.input(), window, cx)
+            }
             Panel::Inputs => {
                 let mut input = item.input();
                 input["aspect"] = item.output["aspect"].clone();
@@ -467,7 +489,11 @@ impl Canvas {
                 let title = if placed { format!("{} · {}", item.name, t("canvas.alreadyHere")) } else { item.name.clone() };
                 let preview = item.clone();
                 div()
-                    .id(("lib-entry", index))
+                    .id(if panel == Panel::Replace {
+                        ElementId::Name(SharedString::from(format!("replace-item-{}", item.id())))
+                    } else {
+                        ("lib-entry", index).into()
+                    })
                     .group("library-tile")
                     .relative()
                     .size(px(side))
