@@ -352,5 +352,31 @@
     "mode": "Este modelo no admite {mode}",
     "providerModes": "Este tipo de API no admite los modos de generación seleccionados",
     "comfyuiBaseUrl": "Introduce la URL del servidor de ComfyUI"
+  },
+  "team": {
+    "forbidden": "No tienes permiso para hacer esto en este equipo",
+    "ownedLimit": "Ya eres propietario de un equipo",
+    "seatsFull": "A este equipo no le quedan plazas",
+    "nameLength": "El nombre del equipo puede tener hasta {count} caracteres",
+    "keyFormat": "El ID del equipo debe tener de {min} a {max} letras minúsculas, números o guiones",
+    "keyTaken": "Este ID de equipo ya está en uso",
+    "capRange": "Introduce un límite mensual de 0 a {count}",
+    "capInvalid": "Elige un límite mensual válido",
+    "capFormat": "Introduce un límite mensual válido",
+    "ownerLeave": "Transfiere la propiedad antes de salir del equipo",
+    "alreadyOwner": "Ya eres el propietario de este equipo",
+    "memberOwns": "Este miembro ya es propietario de un equipo",
+    "roleInvalid": "Elige un rol válido",
+    "alreadyMember": "Esta persona ya es miembro del equipo",
+    "inviteMailFailed": "La invitación se guardó, pero no se pudo enviar el correo. Reenvíala",
+    "inviteInvalid": "Esta invitación ya no es válida",
+    "inviteOtherEmail": "Esta invitación se envió a otra dirección de correo",
+    "memberCap": "Solo te quedan {count} créditos de tu límite mensual en este equipo",
+    "notMember": "No eres miembro de este equipo",
+    "managersOnly": "Solo el propietario y los administradores del equipo pueden hacer esto",
+    "personalOnly": "No está disponible en el espacio de trabajo de un equipo",
+    "workspaceGone": "El espacio de trabajo de este equipo ya no está disponible",
+    "deleteOwn": "En este equipo solo puedes eliminar lo que has creado",
+    "cancelOwn": "En este equipo solo puedes cancelar lo que has creado"
   }
 }

@@ -352,5 +352,31 @@
     "mode": "這個模型不支援{mode}",
     "providerModes": "這種介面類型不支援所選的生成方式",
     "comfyuiBaseUrl": "請輸入 ComfyUI 的伺服器位址"
+  },
+  "team": {
+    "forbidden": "你在這個團隊裡沒有權限執行此操作",
+    "ownedLimit": "你已經擁有一個團隊",
+    "seatsFull": "團隊的席位已滿",
+    "nameLength": "團隊名稱不能超過 {count} 個字元",
+    "keyFormat": "團隊識別碼須為 {min}~{max} 個小寫字母、數字或連字號",
+    "keyTaken": "這個團隊識別碼已被使用",
+    "capRange": "每月上限須在 0 到 {count} 之間",
+    "capInvalid": "請選擇有效的每月上限",
+    "capFormat": "請輸入有效的每月上限",
+    "ownerLeave": "退出團隊前請先轉讓擁有權",
+    "alreadyOwner": "你已經是這個團隊的擁有者",
+    "memberOwns": "該成員已經擁有一個團隊",
+    "roleInvalid": "請選擇有效的角色",
+    "alreadyMember": "對方已經是團隊的成員",
+    "inviteMailFailed": "邀請已儲存，但郵件寄送失敗，請重寄",
+    "inviteInvalid": "邀請已失效",
+    "inviteOtherEmail": "這份邀請寄給了其他電子郵件",
+    "memberCap": "你在這個團隊的本月額度只剩 {count} 點數",
+    "notMember": "你不是這個團隊的成員",
+    "managersOnly": "只有團隊的擁有者與管理員可以執行此操作",
+    "personalOnly": "團隊工作區不支援此功能",
+    "workspaceGone": "該團隊的工作區已無法使用",
+    "deleteOwn": "在團隊裡只能刪除自己發起的產出內容",
+    "cancelOwn": "在團隊裡只能取消自己發起的生成"
   }
 }

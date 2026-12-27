@@ -61,6 +61,12 @@ impl EventEmitter<OpenCanvas> for AppStore {}
 pub struct OpenLibrary;
 impl EventEmitter<OpenLibrary> for AppStore {}
 
+pub struct OpenTeam;
+impl EventEmitter<OpenTeam> for AppStore {}
+
+pub struct TeamsChanged;
+impl EventEmitter<TeamsChanged> for AppStore {}
+
 pub struct AppStore {
     pub client: Arc<Client>,
     pub account: Account,
@@ -126,6 +132,23 @@ pub struct SessionExpired;
 impl EventEmitter<SessionExpired> for AppStore {}
 
 impl AppStore {
+    pub(crate) fn workspace_busy(&self) -> bool {
+        self.local.as_ref().is_some_and(|local| local.tasks.busy() || local.saver.status().pending > 0)
+            || self.acct.choosing
+            || self.export.job.as_ref().is_some_and(|job| job.busy())
+            || self.export.zip.is_some()
+            || self.has_pending_edits()
+            || self.editing.uploading > 0
+            || !self.storyboard.uploading.is_empty()
+            || !self.storyboard.sending_to_canvas.is_empty()
+            || !self.assets.relocating.is_empty()
+            || self.start.creating
+            || self.start.sending
+            || self.chat.busy
+            || !self.chat.local.is_empty()
+            || self.acct.changing_team
+    }
+
     pub fn new(client: Arc<Client>, account: Account, cx: &mut Context<Self>) -> Self {
         let mut this = Self::blank(client, account);
         this.load_projects(cx);

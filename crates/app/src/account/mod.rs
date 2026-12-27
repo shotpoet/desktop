@@ -25,6 +25,7 @@ mod ownmodels;
 mod parts;
 mod profile;
 mod referral;
+mod team;
 mod usage;
 
 pub use dialog::Tab;
@@ -59,6 +60,8 @@ impl Footer {
     pub fn new(store: Entity<AppStore>, sign_out: Rc<dyn Fn(&mut App)>, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&store, |this, _, _: &crate::store::OpenLibrary, cx| this.request(Request::Dialog(Tab::Folder), cx)).detach();
+        cx.subscribe(&store, |this, _, _: &crate::store::OpenTeam, cx| this.request(Request::Dialog(Tab::Team), cx)).detach();
+        cx.subscribe(&store, |this, _, _: &crate::store::TeamsChanged, cx| this.load_teams(cx)).detach();
 
         #[cfg(target_os = "macos")]
         crate::platform::menu::attach_account(cx);
@@ -368,6 +371,7 @@ impl Footer {
         let mut entries = vec![header, credit, Entry::Item(Item::new(t("nav.manageAccount"), open_tab(Tab::Profile)).icon("account"))];
         entries.extend(self.workspace_menu(cx));
         entries.extend([
+            Entry::Item(Item::new(t("account.team.membership"), open_tab(Tab::Team)).icon("group")),
             Entry::Item(Item::new(t("nav.folder"), open_tab(Tab::Folder)).icon("download")),
             Entry::Item(Item::new(t("nav.channels"), open_tab(Tab::Channels)).icon("layers")),
             Entry::Submenu { icon: Some("theme"), label: t("common.theme").into(), trail: None, width: 196., entries: themes },
@@ -395,7 +399,7 @@ impl Footer {
             None => {
                 let store = self.store.clone();
                 let sign_out = self.sign_out.clone();
-                let dialog = cx.new(|cx| AccountDialog::new(store, tab, sign_out, window, cx));
+                let dialog = cx.new(|cx| AccountDialog::new(store, tab, sign_out, self.dialog_only, window, cx));
                 let subscription = cx.subscribe(&dialog, |this, _, _: &DialogEvent, cx| this.dismiss_dialog(cx));
 
                 self.dialog = Some((dialog, subscription));

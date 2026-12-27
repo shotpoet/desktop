@@ -29,6 +29,8 @@ where
 pub struct Team {
     pub key: String,
     pub name: String,
+    #[serde(default)]
+    pub role: String,
 }
 
 /// 会话所在的团队工作区，个人工作区时没有；有它时积分与免费积分是团队账户的

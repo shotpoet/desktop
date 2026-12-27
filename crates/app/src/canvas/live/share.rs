@@ -111,6 +111,12 @@ impl Canvas {
             url.query_pairs_mut().clear().append_pair("team", &team.key);
             body = body
                 .child(div().t_caption().text_color(p.tertiary).child(t_with("canvasLink.teamShared", &[("team", team.name.clone())])))
+                .child(button::outline("canvas-members", t("account.team.membership")).icon("group").fill().on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.room.sharing.open = false;
+                        this.open_team(cx);
+                    },
+                )))
                 .child(button::outline("canvas-copy-team", t("canvasLink.copyTeam")).icon("copy").fill().on_click(move |_, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(url.to_string()));
                     toast::show(cx, t("menu.linkCopied"), true);

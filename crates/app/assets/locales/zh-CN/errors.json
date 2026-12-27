@@ -352,5 +352,31 @@
     "mode": "这个模型不支持{mode}",
     "providerModes": "这种接口类型不支持所选的生成方式",
     "comfyuiBaseUrl": "请输入 ComfyUI 的服务地址"
+  },
+  "team": {
+    "forbidden": "你在这个团队里没有权限执行此操作",
+    "ownedLimit": "你已经拥有一个团队",
+    "seatsFull": "团队的席位已满",
+    "nameLength": "团队名称不能超过 {count} 个字符",
+    "keyFormat": "团队标识须为 {min}~{max} 位小写字母、数字或连字符",
+    "keyTaken": "这个团队标识已被使用",
+    "capRange": "月度上限须在 0 到 {count} 之间",
+    "capInvalid": "请选择有效的月度上限",
+    "capFormat": "请输入有效的月度上限",
+    "ownerLeave": "退出团队前请先转让所有权",
+    "alreadyOwner": "你已经是这个团队的所有者",
+    "memberOwns": "该成员已经拥有一个团队",
+    "roleInvalid": "请选择有效的角色",
+    "alreadyMember": "对方已经是团队的成员",
+    "inviteMailFailed": "邀请已保存，但邮件发送失败，请重发",
+    "inviteInvalid": "邀请已失效",
+    "inviteOtherEmail": "这份邀请发给了其他邮箱",
+    "memberCap": "你在这个团队的本月额度只剩 {count} 积分",
+    "notMember": "你不是这个团队的成员",
+    "managersOnly": "只有团队的所有者与管理员可以执行此操作",
+    "personalOnly": "团队工作区不支持此功能",
+    "workspaceGone": "该团队的工作区已不可用",
+    "deleteOwn": "在团队里只能删除自己发起的产物",
+    "cancelOwn": "在团队里只能取消自己发起的生成"
   }
 }

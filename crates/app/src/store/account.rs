@@ -48,6 +48,7 @@ impl<T> Load<T> {
 /// 账户区域的状态
 #[derive(Default)]
 pub struct AccountState {
+    pub changing_team: bool,
     pub profile: Option<Profile>,
     pub avatar: Option<std::sync::Arc<Image>>,
     avatar_path: String,
@@ -205,6 +206,35 @@ impl AppStore {
                 this.account.workspace.clone_from(&profile.workspace);
                 this.apply_profile(profile, cx);
             }
+        });
+    }
+
+    pub fn change_team(
+        &mut self,
+        team: String,
+        change: shotpoet_core::api::teams::Change,
+        done: impl FnOnce(Result<Option<String>, Error>, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let leaving =
+            matches!(change, shotpoet_core::api::teams::Change::Leave) && self.account.workspace.as_ref().is_some_and(|w| w.key == team);
+        if self.acct.changing_team || (leaving && self.workspace_busy()) {
+            toast::error(cx, t("team.busy"));
+            return;
+        }
+        self.acct.changing_team = true;
+        cx.notify();
+        let client = self.client.clone();
+        self.task(cx, async move { client.change_team(&team, &change).await }, move |this, result, cx| {
+            this.acct.changing_team = false;
+            if matches!(result, Err(Error::Unauthorized)) {
+                cx.emit(SessionExpired);
+            } else {
+                cx.emit(TeamsChanged);
+                this.load_profile(cx);
+            }
+            cx.notify();
+            cx.defer(move |cx| done(result, cx));
         });
     }
 

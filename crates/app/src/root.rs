@@ -130,21 +130,7 @@ impl Root {
             return;
         }
 
-        let busy = store.local.as_ref().is_some_and(|local| local.tasks.busy() || local.saver.status().pending > 0)
-            || self.shell.as_ref().is_some_and(|shell| shell.read(cx).canvas_busy(cx))
-            || store.acct.choosing
-            || store.export.job.as_ref().is_some_and(|job| job.busy())
-            || store.export.zip.is_some()
-            || store.has_pending_edits()
-            || store.editing.uploading > 0
-            || !store.storyboard.uploading.is_empty()
-            || !store.storyboard.sending_to_canvas.is_empty()
-            || !store.assets.relocating.is_empty()
-            || store.start.creating
-            || store.start.sending
-            || store.chat.busy
-            || !store.chat.local.is_empty();
-        if busy {
+        if store.workspace_busy() || self.shell.as_ref().is_some_and(|shell| shell.read(cx).canvas_busy(cx)) {
             toast::error(cx, t("team.busy"));
             return;
         }

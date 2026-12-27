@@ -252,6 +252,14 @@ impl Canvas {
         !self.guest && !self.read_only
     }
 
+    fn open_team(&mut self, cx: &mut Context<Self>) {
+        if !self.guest && self.store.read(cx).account.workspace.is_some() {
+            self.flush_inspector(cx);
+            self.store.update(cx, |_, cx| cx.emit(crate::store::OpenTeam));
+            cx.notify();
+        }
+    }
+
     fn client(&self, cx: &App) -> std::sync::Arc<shotpoet_core::api::Client> {
         self.store.read(cx).client.clone()
     }
@@ -390,7 +398,7 @@ impl Canvas {
         let ready = !self.board.is_empty();
         let store = self.store.read(cx);
         let (sync, warning) = store.library_status();
-        let scope = store.account.workspace.as_ref().map(|v| v.name.clone());
+        let scope = store.account.workspace.as_ref().filter(|_| !self.guest).map(|v| v.name.clone());
         let mut header = div()
             .h_flex()
             .px(px(12.))
@@ -410,15 +418,22 @@ impl Canvas {
             .child(self.board_title(p, cx))
             .children(scope.map(|name| {
                 div()
+                    .id("canvas-team")
+                    .cursor_pointer()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(4.))
                     .max_w(px(120.))
-                    .truncate()
                     .t_caption()
                     .text_color(p.secondary)
                     .rounded_full()
                     .bg(p.alpha1)
                     .px(px(8.))
                     .py(px(4.))
-                    .child(name)
+                    .hover(|s| s.bg(p.surface_hover))
+                    .child(ui::icon("group", 14, p.secondary))
+                    .child(div().min_w_0().truncate().child(name))
+                    .on_click(cx.listener(|this, _, _, cx| this.open_team(cx)))
             }))
             .child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag));
         if ready && self.guest {

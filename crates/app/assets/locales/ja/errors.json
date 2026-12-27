@@ -352,5 +352,31 @@
     "mode": "このモデルは{mode}に対応していません",
     "providerModes": "この API タイプは選択した生成方法に対応していません",
     "comfyuiBaseUrl": "ComfyUI のサーバー URL を入力してください"
+  },
+  "team": {
+    "forbidden": "このチームでこの操作を行う権限がありません",
+    "ownedLimit": "すでにチームを所有しています",
+    "seatsFull": "このチームのシートに空きがありません",
+    "nameLength": "チーム名は {count} 文字以内で入力してください",
+    "keyFormat": "チーム ID は小文字の英字、数字、ハイフンで {min}〜{max} 文字にしてください",
+    "keyTaken": "このチーム ID はすでに使われています",
+    "capRange": "月間上限は 0 から {count} の範囲で入力してください",
+    "capInvalid": "有効な月間上限を選択してください",
+    "capFormat": "有効な月間上限を入力してください",
+    "ownerLeave": "チームを退出する前にオーナー権限を譲渡してください",
+    "alreadyOwner": "すでにこのチームのオーナーです",
+    "memberOwns": "このメンバーはすでにチームを所有しています",
+    "roleInvalid": "有効な役割を選択してください",
+    "alreadyMember": "この人はすでにチームのメンバーです",
+    "inviteMailFailed": "招待は保存されましたが、メールを送信できませんでした。再送信してください",
+    "inviteInvalid": "この招待は無効になりました",
+    "inviteOtherEmail": "この招待は別のメールアドレス宛てです",
+    "memberCap": "このチームでの今月の上限は残り {count} クレジットです",
+    "notMember": "このチームのメンバーではありません",
+    "managersOnly": "チームのオーナーと管理者のみ実行できます",
+    "personalOnly": "チームのワークスペースでは利用できません",
+    "workspaceGone": "このチームのワークスペースは利用できなくなりました",
+    "deleteOwn": "チームでは自分が作成したものだけ削除できます",
+    "cancelOwn": "チームでは自分が作成した生成だけキャンセルできます"
   }
 }

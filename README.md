@@ -6,6 +6,10 @@ ShotPoet is a native desktop app for macOS, Windows, and Linux, built with Rust 
 
 ## Disk library and team workspaces
 
+Open **Members and invitations** in the account menu, click the team name on a canvas, or use the share menu. Owners and admins can invite members by email, manage pending invitations, remove members and set monthly credit limits. Owners can also rename the team, appoint admins and transfer ownership. Members can view their own usage. A limit of zero pauses generation.
+
+To join a team, paste the invitation link from your email into **Join team** and confirm the team and inviter. The link must match the site and the signed-in account. When you join from a canvas, the canvas stays open in its original workspace. Switch workspaces from the account menu after closing it.
+
 Select a personal or team workspace in the account menu. Open **Disk library** from the same menu or the lower-right corner of the workbench. Each workspace has its own save location. Team members who choose the same shared folder can access files synced by their teammates. Use separate folders for personal and team workspaces.
 
 - **Local or mounted folder** — Click **Choose folder** or enter an absolute path. You need permission to create, write, rename, and delete files in the folder.

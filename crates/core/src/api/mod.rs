@@ -15,6 +15,7 @@ pub mod mcp;
 pub mod models;
 pub mod referral;
 pub mod site;
+pub mod teams;
 
 use crate::{auth::Handoff, config, session_file};
 

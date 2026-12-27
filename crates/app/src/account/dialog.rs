@@ -12,6 +12,7 @@ use super::folder::FolderPanel;
 use super::mcp::McpPanel;
 use super::profile::ProfilePanel;
 use super::referral::ReferralPanel;
+use super::team::TeamPanel;
 use super::usage::UsagePanel;
 use crate::i18n::t;
 use crate::store::AppStore;
@@ -23,6 +24,7 @@ pub enum Tab {
     Profile,
     Usage,
     Billing,
+    Team,
     Referral,
     Mcp,
     Folder,
@@ -30,7 +32,7 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 7] = [Tab::Profile, Tab::Usage, Tab::Billing, Tab::Referral, Tab::Mcp, Tab::Folder, Tab::Channels];
+    pub const ALL: [Tab; 8] = [Tab::Profile, Tab::Usage, Tab::Billing, Tab::Team, Tab::Referral, Tab::Mcp, Tab::Folder, Tab::Channels];
 
     /// 语言包 `account.tabs` 中的键
     pub fn key(self) -> &'static str {
@@ -38,6 +40,7 @@ impl Tab {
             Tab::Profile => "profile",
             Tab::Usage => "usage",
             Tab::Billing => "billing",
+            Tab::Team => "team",
             Tab::Referral => "referral",
             Tab::Mcp => "mcp",
             Tab::Folder => "folder",
@@ -50,6 +53,7 @@ impl Tab {
             Tab::Profile => "profile",
             Tab::Usage => "usage",
             Tab::Billing => "billing",
+            Tab::Team => "group",
             Tab::Referral => "referral",
             Tab::Mcp => "cube",
             Tab::Folder => "download",
@@ -71,6 +75,7 @@ pub struct AccountDialog {
     profile: Entity<ProfilePanel>,
     usage: Entity<UsagePanel>,
     billing: Entity<BillingPanel>,
+    team: Entity<TeamPanel>,
     referral: Entity<ReferralPanel>,
     mcp: Entity<McpPanel>,
     folder: Entity<FolderPanel>,
@@ -78,7 +83,14 @@ pub struct AccountDialog {
 }
 
 impl AccountDialog {
-    pub fn new(store: Entity<AppStore>, tab: Tab, sign_out: Rc<dyn Fn(&mut App)>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        store: Entity<AppStore>,
+        tab: Tab,
+        sign_out: Rc<dyn Fn(&mut App)>,
+        canvas: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
 
         let mut this = Self {
@@ -87,6 +99,7 @@ impl AccountDialog {
             profile: cx.new(|cx| ProfilePanel::new(store.clone(), sign_out, window, cx)),
             usage: cx.new(|cx| UsagePanel::new(store.clone(), window, cx)),
             billing: cx.new(|cx| BillingPanel::new(store.clone(), cx)),
+            team: cx.new(|cx| TeamPanel::new(store.clone(), canvas, cx)),
             referral: cx.new(|cx| ReferralPanel::new(store.clone(), window, cx)),
             mcp: cx.new(|cx| McpPanel::new(store.clone(), window, cx)),
             folder: cx.new(|cx| FolderPanel::new(store.clone(), window, cx)),
@@ -118,6 +131,7 @@ impl AccountDialog {
                 store.load_models(cx);
             }
             Tab::Billing => store.load_orders(1, cx),
+            Tab::Team => store.load_profile(cx),
             Tab::Referral => store.load_referral(1, cx),
             Tab::Mcp => store.load_tokens(cx),
             Tab::Folder => store.load_recent_roots(cx),
@@ -130,12 +144,13 @@ impl AccountDialog {
         match tab {
             Tab::Usage => self.usage.update(cx, |panel, cx| panel.reset(cx)),
             Tab::Billing => self.billing.update(cx, |panel, _| panel.reset()),
+            Tab::Team => self.team.update(cx, |panel, cx| panel.reload(cx)),
             Tab::Referral => self.referral.update(cx, |panel, _| panel.reset()),
             _ => {}
         }
     }
 
-    /// 邀请页只对开放了 MCP 内测功能的账户显示 MCP 分页
+    /// MCP 分页只对已开放的账户显示
     fn visible(&self, cx: &App) -> Vec<Tab> {
         let mcp = self.store.read(cx).acct.profile.as_ref().is_some_and(|profile| profile.features.iter().any(|feature| feature == "mcp"));
 
@@ -190,6 +205,7 @@ impl Render for AccountDialog {
             Tab::Profile => self.profile.clone().into_any_element(),
             Tab::Usage => self.usage.clone().into_any_element(),
             Tab::Billing => self.billing.clone().into_any_element(),
+            Tab::Team => self.team.clone().into_any_element(),
             Tab::Referral => self.referral.clone().into_any_element(),
             Tab::Mcp => self.mcp.clone().into_any_element(),
             Tab::Folder => self.folder.clone().into_any_element(),

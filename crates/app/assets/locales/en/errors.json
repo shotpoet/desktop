@@ -352,5 +352,31 @@
     "mode": "This model doesn't take {mode}",
     "providerModes": "This API type doesn't support the selected generation modes",
     "comfyuiBaseUrl": "Enter the ComfyUI server URL"
+  },
+  "team": {
+    "forbidden": "You don't have permission to do this in this team",
+    "ownedLimit": "You already own a team",
+    "seatsFull": "This team has no seats left",
+    "nameLength": "Enter a team name of up to {count} characters",
+    "keyFormat": "Enter a team ID of {min} to {max} lowercase letters, numbers or hyphens",
+    "keyTaken": "This team ID is already taken",
+    "capRange": "Enter a monthly limit from 0 to {count}",
+    "capInvalid": "Choose a valid monthly limit",
+    "capFormat": "Enter a valid monthly limit",
+    "ownerLeave": "Transfer ownership before leaving the team",
+    "alreadyOwner": "You already own this team",
+    "memberOwns": "This member already owns a team",
+    "roleInvalid": "Choose a valid role",
+    "alreadyMember": "This person is already a member of the team",
+    "inviteMailFailed": "The invitation was saved, but the email couldn't be sent. Try resending it",
+    "inviteInvalid": "This invitation is no longer valid",
+    "inviteOtherEmail": "This invitation was sent to another email address",
+    "memberCap": "Only {count} credits are left in your monthly limit for this team",
+    "notMember": "You're not a member of this team",
+    "managersOnly": "Only team owners and admins can do this",
+    "personalOnly": "This isn't available in a team workspace",
+    "workspaceGone": "This team workspace is no longer available",
+    "deleteOwn": "You can only delete what you created in this team",
+    "cancelOwn": "You can only cancel what you created in this team"
   }
 }
