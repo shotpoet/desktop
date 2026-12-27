@@ -101,6 +101,7 @@ Select **New project** and choose **Canvas** or **Agent**. You can also pick eit
 - Agent projects, canvas chat and linked assets are available to authorized members or when enabled sitewide. Both project types remain visible without access, and members can still create canvases and unlink projects.
 - Canvas Agent waits for node saves and checks the canvas and chat before sending, continuing or replying to cards. If a referenced node or input changes while a message is queued, the queue pauses and keeps the draft for review.
 - Agent and Canvas Agent load older messages without gaps. Agent reloads the latest messages after a teammate rewinds a chat. Unsent Canvas Agent card replies stay in that chat and can be added to the draft.
+- The main Agent keeps unsent messages, attachments, mentions, selections and form entries in memory for each project and chat. Failed sends preserve both drafts. Workspace changes and app exit also check inactive chats.
 - Select assets and segments across episodes, or Shift-click to select a range. Reference up to 20 items per message, limit the Agent to those items, or send selected segments together to the linked canvas.
 - Open **Disk library** in the top bar to choose where the current workspace saves files.
 

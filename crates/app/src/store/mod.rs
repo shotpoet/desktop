@@ -112,14 +112,19 @@ pub enum StoreEvent {
     ScrollToBottom,
     /// 向上翻页读到了更早的消息
     OlderLoaded,
-    /// 离开或切换项目时清空草稿
+    /// 离开或切换项目
     ProjectChanged,
-    /// 当前对话发送失败，输入框恢复草稿
-    SendFailed(Box<chat::Draft>),
+    /// 切换对话时把上一份选区随草稿保存
+    ConversationChanged(Box<Selection>),
+    /// 本机在空项目发起的第一条对话已创建
+    FirstConversation(chat::Conversation),
+    /// 用户明确删除了对话或项目
+    DiscardConversation(chat::Conversation),
+    SendFailed(chat::Conversation, Box<chat::Draft>),
     /// 回退后把被删的用户消息放回输入框
     Restore(Box<shotpoet_core::agent::TextContent>),
     /// 编辑重发完成
-    ReplaceDone,
+    ReplaceDone(i64, String),
     /// 计划已变化，卡片上的本地勾选作废
     PlanChanged,
 }
@@ -421,9 +426,9 @@ impl AppStore {
     }
 
     fn reset_project(&mut self, project: Option<&str>, cx: &mut Context<Self>) {
+        self.shift_conversation(cx);
         if self.project.as_deref() != project {
             self.chat.toasts.clear();
-            self.selection = Selection::default();
             self.storyboard.focus = None;
             self.storyboard.notice = None;
             self.storyboard.quotes = None;
@@ -469,7 +474,10 @@ impl AppStore {
                         this.sessions = sessions;
                         match first {
                             Some(key) => this.select_session(&key, cx),
-                            None => cx.notify(),
+                            None => {
+                                this.shift_conversation(cx);
+                                cx.notify();
+                            }
                         }
                     }
                     Ok(Err(error)) => this.fail(&error, cx),

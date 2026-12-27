@@ -25,6 +25,19 @@ use crate::{
 /// 最近一页的消息数
 pub const PAGE: u32 = 50;
 
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct Conversation {
+    pub project: String,
+    pub session: String,
+}
+
+impl Conversation {
+    /// 删除项目时覆盖项目内所有对话和首次发送前的草稿
+    pub fn covers(&self, other: &Self) -> bool {
+        self.project == other.project && (self.session.is_empty() || self.session == other.session)
+    }
+}
+
 /// 消息页前面可附带早期未结束的卡片，翻页从连续消息的起点开始
 pub(crate) fn page_start(messages: &[Message], more: bool, limit: u32) -> i64 {
     if !more {
@@ -161,6 +174,11 @@ pub struct ChatState {
     pub read_next: HashMap<String, ReadNext>,
     turn_starts: RefCell<HashMap<String, i64>>,
     pub queues: HashMap<String, Vec<Queued>>,
+    queue_projects: HashMap<String, String>,
+    removed: HashSet<Conversation>,
+    creating: HashSet<String>,
+    pending: usize,
+    pub(crate) file_reads: usize,
     dispatching: HashSet<String>,
     stalled: HashSet<String>,
     pub toasts: Vec<Toast>,
@@ -181,6 +199,14 @@ struct History {
 }
 
 impl ChatState {
+    pub(crate) fn loaded(&self) -> bool {
+        self.history.rewinds.is_some()
+    }
+
+    pub(crate) fn creating(&self, project: &str) -> bool {
+        self.creating.contains(project)
+    }
+
     pub(crate) fn before(&self) -> i64 {
         self.history.before
     }
@@ -196,7 +222,7 @@ impl ChatState {
     }
 
     pub(super) fn sending(&self) -> bool {
-        !self.local.is_empty() || !self.dispatching.is_empty()
+        self.pending != 0 || self.file_reads != 0 || !self.local.is_empty() || !self.dispatching.is_empty()
     }
 
     /// 排进队列：重新排队后允许再次自动发出
@@ -344,8 +370,36 @@ impl AppStore {
 
     // ---------- 对话 ----------
 
+    pub(crate) fn conversation(&self) -> Option<Conversation> {
+        self.board.as_ref()?;
+        Some(Conversation {
+            project: self.project.clone()?,
+            session: self.session.as_ref().map(|item| item.key.clone()).unwrap_or_default(),
+        })
+    }
+
+    pub(super) fn shift_conversation(&mut self, cx: &mut Context<Self>) {
+        cx.emit(StoreEvent::ConversationChanged(Box::new(std::mem::take(&mut self.selection))));
+    }
+
+    pub(super) fn discard_conversation(&mut self, key: Conversation, cx: &mut Context<Self>) {
+        self.chat.queue_projects.retain(|session, project| {
+            if *project == key.project && (key.session.is_empty() || *session == key.session) {
+                self.chat.queues.remove(session);
+                self.chat.stalled.remove(session);
+                return false;
+            }
+            true
+        });
+        self.chat.removed.insert(key.clone());
+        cx.emit(StoreEvent::DiscardConversation(key));
+    }
+
     pub fn create_session(&mut self, cx: &mut Context<Self>) {
         let Some(project) = self.project.clone() else { return };
+        if self.chat.creating(&project) || self.agent_exit_pending() {
+            return;
+        }
         let client = self.client.clone();
         let epoch = self.epoch;
 
@@ -359,6 +413,10 @@ impl AppStore {
                 match result {
                     Ok(Ok(session)) => {
                         let key = session.key.clone();
+                        if let Some(mut origin) = this.conversation().filter(|c| c.session.is_empty()) {
+                            origin.session = key.clone();
+                            cx.emit(StoreEvent::FirstConversation(origin));
+                        }
                         this.sessions.retain(|item| item.key != key);
                         this.sessions.insert(0, session);
                         this.select_session(&key, cx);
@@ -383,6 +441,10 @@ impl AppStore {
     }
 
     pub fn select_session(&mut self, key: &str, cx: &mut Context<Self>) {
+        if !self.sessions.iter().any(|item| item.key == key) {
+            return;
+        }
+        self.shift_conversation(cx);
         self.reset_session();
         self.session = self.sessions.iter().find(|session| session.key == key).cloned();
         cx.notify();
@@ -436,6 +498,10 @@ impl AppStore {
     }
 
     pub fn delete_session(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(project) = self.project.clone() else { return };
+        if !self.sessions.iter().any(|item| item.key == key) {
+            return;
+        }
         let client = self.client.clone();
         let session = key.to_owned();
 
@@ -445,14 +511,17 @@ impl AppStore {
             let _ = this.update(cx, |this, cx| match result {
                 Ok(Ok(())) => {
                     this.sessions.retain(|item| item.key != session);
-                    this.chat.queues.remove(&session);
 
                     if this.session.as_ref().is_some_and(|item| item.key == session) {
                         match this.sessions.first().map(|item| item.key.clone()) {
                             Some(next) => this.select_session(&next, cx),
-                            None => this.reset_session(),
+                            None => {
+                                this.shift_conversation(cx);
+                                this.reset_session();
+                            }
                         }
                     }
+                    this.discard_conversation(Conversation { project, session }, cx);
                     cx.notify();
                 }
                 Ok(Err(error)) => this.chat_toast(failure_text(&error, &t("agent.chat.deleteFailed")), false, cx),
@@ -713,6 +782,8 @@ impl AppStore {
 
     /// 排进队列
     pub fn enqueue(&mut self, session: &str, input: MessageInput, draft: Draft, cx: &mut Context<Self>) {
+        let Some(project) = self.project.clone() else { return };
+        self.chat.queue_projects.insert(session.to_owned(), project);
         let id = self.chat.next_id();
 
         self.chat.queue_push(session, Queued { id, input, draft });
@@ -746,7 +817,7 @@ impl AppStore {
         self.deliver(MessageInput { text, ..Default::default() }, None, cx);
     }
 
-    /// 发送时先显示本地消息。只有原对话仍在前台时，发送失败才恢复草稿
+    /// 发送时先显示本地消息，失败的草稿归入原对话
     pub fn deliver(&mut self, input: MessageInput, draft: Option<Draft>, cx: &mut Context<Self>) {
         let target = self.session.as_ref().map(|session| session.key.clone());
 
@@ -761,10 +832,15 @@ impl AppStore {
         requeue: Option<Queued>,
         cx: &mut Context<Self>,
     ) {
+        let mut origin = Conversation { project: self.project.clone().unwrap_or_default(), session: target.clone().unwrap_or_default() };
         let issue = self.mention_issue(&input);
-        if !self.agent_available() || issue.is_some() {
+        if !self.agent_available()
+            || self.agent_exit_pending()
+            || issue.is_some()
+            || target.is_none() && self.chat.creating(&origin.project)
+        {
             if let Some(draft) = draft {
-                cx.emit(StoreEvent::SendFailed(Box::new(draft)));
+                cx.emit(StoreEvent::SendFailed(origin, Box::new(draft)));
             }
             if let (Some(item), Some(key)) = (requeue, target) {
                 self.chat.dispatching.remove(&key);
@@ -779,6 +855,10 @@ impl AppStore {
         let project = self.project.clone();
         let epoch = self.epoch;
         let id = self.chat.next_id();
+        self.chat.pending += 1;
+        if target.is_none() {
+            self.chat.creating.insert(origin.project.clone());
+        }
         let files =
             draft.as_ref().or_else(|| requeue.as_ref().map(|item| &item.draft)).map(|draft| draft.files.clone()).unwrap_or_default();
 
@@ -844,14 +924,18 @@ impl AppStore {
                     .iter()
                     .map(|file| Attachment { name: file.name.clone(), mime: FileKind::mime(&file.name), data: file.data.as_ref().clone() })
                     .collect();
-                let message = client.post_message(&session, &input, attachments).await?;
-
+                let message = client.post_message(&session, &input, attachments).await;
                 Ok::<_, Error>((session, message))
             })
             .await
             .unwrap_or_else(|_| Err(Error::Server(String::new())));
 
             let _ = this.update(cx, |this, cx| {
+                this.chat.pending -= 1;
+                if target.is_none() {
+                    this.chat.creating.remove(&origin.project);
+                }
+                cx.notify();
                 if requeue.is_some()
                     && let Some(key) = &target
                 {
@@ -862,8 +946,36 @@ impl AppStore {
                 }
                 this.chat.local.retain(|local| local.id != id);
 
+                if let Ok((session, _)) = &result {
+                    origin.session = session.clone();
+                }
+                if this.chat.removed.iter().any(|key| key.covers(&origin)) {
+                    return;
+                }
                 let active = visible && this.epoch == epoch;
-                let (session, message) = match result {
+                if target.is_none()
+                    && let Ok((session, posted)) = &result
+                {
+                    cx.emit(StoreEvent::FirstConversation(origin.clone()));
+                    if this.project == project {
+                        if !this.sessions.iter().any(|item| item.key == *session) {
+                            let created = Session {
+                                key: session.clone(),
+                                title: String::new(),
+                                status: if posted.is_ok() { "running".into() } else { "idle".into() },
+                                step: String::new(),
+                                pending: false,
+                                updated_at: String::new(),
+                                rewinds: 0,
+                            };
+                            this.sessions.insert(0, created);
+                        }
+                        if active {
+                            this.select_session(session, cx);
+                        }
+                    }
+                }
+                let (session, message) = match result.and_then(|(session, message)| message.map(|m| (session, m))) {
                     Ok(sent) => sent,
                     Err(error) => {
                         if matches!(error, Error::Status { status: 403 | 404, .. }) {
@@ -872,34 +984,17 @@ impl AppStore {
                         if let (Some(item), Some(key)) = (requeue, target) {
                             this.chat.queue_requeue(&key, item);
                         }
-                        if active && let Some(draft) = draft {
-                            cx.emit(StoreEvent::SendFailed(Box::new(draft)));
-                        }
-                        if this.project == project {
+                        if this.conversation().as_ref() == Some(&origin) {
                             this.chat_toast(failure_text(&error, &t("agent.composer.sendFailed")), false, cx);
+                        }
+                        if let Some(draft) = draft {
+                            cx.emit(StoreEvent::SendFailed(origin, Box::new(draft)));
                         }
                         return;
                     }
                 };
 
-                if this.project != project {
-                    return;
-                }
-                // 只有本次发送新建的对话可以加入列表，切换后保留当前选择
-                if target.is_none() && !this.sessions.iter().any(|item| item.key == session) {
-                    let created = Session {
-                        key: session.clone(),
-                        title: String::new(),
-                        status: "running".into(),
-                        step: String::new(),
-                        pending: false,
-                        updated_at: String::new(),
-                        rewinds: 0,
-                    };
-                    this.sessions.insert(0, created);
-                }
-                if active && target.is_none() {
-                    this.select_session(&session, cx);
+                if this.project != project || active && target.is_none() {
                     return;
                 }
 
@@ -959,11 +1054,14 @@ impl AppStore {
         }
         let epoch = self.epoch;
         self.chat.busy = true;
+        self.chat.pending += 1;
         cx.notify();
 
         cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(request).await;
             let _ = this.update(cx, |this, cx| {
+                this.chat.pending -= 1;
+                cx.notify();
                 if this.epoch != epoch {
                     return;
                 }
@@ -1017,6 +1115,7 @@ impl AppStore {
         }
         let client = self.client.clone();
 
+        let submitted = input.text.clone();
         let target = session.clone();
         self.chat_action(cx, async move { client.post_message(&target, &input, Vec::new()).await }, move |this, result, cx| match result {
             Ok(_) => {
@@ -1031,7 +1130,7 @@ impl AppStore {
                 this.follow = true;
                 this.reload_messages(cx);
                 this.force_board(cx);
-                cx.emit(StoreEvent::ReplaceDone);
+                cx.emit(StoreEvent::ReplaceDone(seq, submitted));
             }
             Err(error) => this.chat_toast(failure_text(&error, &t("agent.composer.sendFailed")), false, cx),
         });

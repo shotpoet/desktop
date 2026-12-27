@@ -3,6 +3,8 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+mod drafts;
+
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{InlineToken, InputContent, InputEvent, Textarea, TextareaState};
@@ -19,7 +21,7 @@ use crate::{
     i18n::{t, t_with},
     store::{
         AppStore, StoreEvent,
-        chat::{AttachError, Attached, Draft, FileKind, check_attachment},
+        chat::{AttachError, Attached, Conversation, Draft, FileKind, check_attachment},
     },
     theme::{Palette, ThemeExt, Typography},
     ui::{icon, switch},
@@ -53,6 +55,7 @@ struct Picker {
 
 pub struct Composer {
     store: Entity<AppStore>,
+    drafts: drafts::Drafts,
     editor: Entity<TextareaState>,
     attachments: Vec<Attached>,
     skill: Option<String>,
@@ -83,13 +86,10 @@ impl Composer {
                 _ => {}
             }),
             cx.subscribe_in(&store, window, |this, _, event: &StoreEvent, window, cx| match event {
-                StoreEvent::ProjectChanged => {
-                    this.results = None;
-                    this.skills_open = false;
-                    this.model_open = false;
-                    this.clear(window, cx);
-                }
-                StoreEvent::SendFailed(draft) => this.restore_failed((**draft).clone(), window, cx),
+                StoreEvent::ConversationChanged(selection) => this.switch_draft((**selection).clone(), window, cx),
+                StoreEvent::FirstConversation(key) => this.first_conversation(key, window, cx),
+                StoreEvent::DiscardConversation(key) => this.drafts.discard(key),
+                StoreEvent::SendFailed(key, draft) => this.keep_failed(key.clone(), (**draft).clone(), window, cx),
                 StoreEvent::Restore(content) => this.restore_content((**content).clone(), window, cx),
                 _ => {}
             }),
@@ -109,6 +109,7 @@ impl Composer {
         store.update(cx, |store, cx| store.load_skills(cx));
 
         Self {
+            drafts: drafts::Drafts::new(store.read(cx).conversation()),
             store,
             editor,
             attachments: Vec::new(),
@@ -232,12 +233,12 @@ impl Composer {
         Some(input)
     }
 
-    pub(super) fn ready(&self, cx: &App) -> bool {
+    fn ready(&self, cx: &App) -> bool {
         !self.editor.read(cx).value().trim().is_empty() || !self.attachments.is_empty() || self.skill.is_some()
     }
 
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.ready(cx) || self.store.read(cx).agent_exit_pending() {
+        if !self.can_send(cx) {
             return;
         }
 
@@ -262,26 +263,6 @@ impl Composer {
         self.skill = None;
         self.picker = None;
         cx.notify();
-    }
-
-    /// 发送失败：输入框已有新内容时保留新内容，否则放回发出的内容
-    fn restore_failed(&mut self, mut draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.ready(cx) {
-            draft.selection.merge(self.store.read(cx).selection.clone());
-            self.apply(draft, window, cx);
-        } else {
-            let known: Vec<u64> = self.attachments.iter().map(|item| item.id).collect();
-            self.attachments.extend(draft.files.into_iter().filter(|file| !known.contains(&file.id)));
-            self.skill = self.skill.take().or(draft.skill);
-            self.store.update(cx, |store, cx| {
-                store.selection.merge(draft.selection);
-                if let Some(board) = &store.board {
-                    store.selection.prune(board);
-                }
-                cx.notify();
-            });
-            cx.notify();
-        }
     }
 
     /// 回退到一条用户消息之前，它的内容放回输入框（输入框里已有内容时接在后面）
@@ -408,7 +389,7 @@ impl Composer {
     }
 
     fn enqueue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.ready(cx) || self.results.is_some() || self.store.read(cx).agent_exit_pending() {
+        if !self.can_send(cx) || self.results.is_some() {
             return;
         }
 
@@ -542,11 +523,11 @@ impl Composer {
     // ---------- 本机文件 ----------
 
     pub fn pick_files(&mut self, cx: &mut Context<Self>) {
-        let project = self.store.read(cx).project.clone();
+        let Some(read) = self.begin_read(cx) else { return };
         let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
 
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = picked.await else { return };
+            let paths = picked.await.ok().and_then(Result::ok).flatten().unwrap_or_default();
             let files = shotpoet_core::spawn(async move {
                 let mut files = Vec::new();
 
@@ -563,18 +544,25 @@ impl Composer {
             .await
             .unwrap_or_default();
 
-            let _ = this.update(cx, |this, cx| {
-                if this.store.read(cx).project == project {
-                    this.add_files(files, cx);
-                }
-            });
+            let _ = this.update(cx, |this, cx| this.finish_read(read, files, cx));
         })
         .detach();
     }
 
     pub fn add_files(&mut self, files: Vec<(String, Vec<u8>)>, cx: &mut Context<Self>) {
-        let mut total: usize = self.attachments.iter().map(|file| file.data.len()).sum();
-        let mut texts: usize = self.attachments.iter().filter(|file| file.kind == FileKind::Text).map(|file| file.data.len()).sum();
+        if let Some(key) = self.current_conversation(cx) {
+            self.attach_files(key, files, cx);
+        }
+    }
+
+    fn attach_files(&mut self, key: Conversation, files: Vec<(String, Vec<u8>)>, cx: &mut Context<Self>) {
+        let attachments = if self.drafts.bound.as_ref() == Some(&key) {
+            &mut self.attachments
+        } else {
+            &mut self.drafts.saved.entry(key).or_default().files
+        };
+        let mut total: usize = attachments.iter().map(|file| file.data.len()).sum();
+        let mut texts: usize = attachments.iter().filter(|file| file.kind == FileKind::Text).map(|file| file.data.len()).sum();
 
         for (name, data) in files {
             let kind = match check_attachment(&name, data.len(), total, texts) {
@@ -599,7 +587,7 @@ impl Composer {
             self.next_file += 1;
             let image = (kind == FileKind::Image).then(|| crate::images::decode(data.clone(), None)).flatten();
 
-            self.attachments.push(Attached { id: self.next_file, name, kind, data: Arc::new(data), image });
+            attachments.push(Attached { id: self.next_file, name, kind, data: Arc::new(data), image });
         }
 
         cx.notify();
@@ -1091,8 +1079,11 @@ async fn tokio_read(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
 
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.current_conversation(cx).is_none() {
+            return div().into_any_element();
+        }
         let p = cx.theme();
-        let ready = self.ready(cx);
+        let ready = self.can_send(cx);
         let store = self.store.clone();
         let skill_name = self.skill.as_ref().map(|key| {
             let name = store.read(cx).skill_name(key);
@@ -1197,7 +1188,7 @@ impl Render for Composer {
         };
         let session_key = self.store.read(cx).session.as_ref().map(|session| session.key.clone());
         let queueable = self.queueable && ready && self.results.is_none() && session_key.is_some();
-        let stopping = !ready && self.stoppable;
+        let stopping = !self.ready(cx) && self.stoppable && !self.reading();
         let paste_target = cx.entity().downgrade();
         let editor = Textarea::new(&self.editor)
             .appearance(false)
@@ -1282,6 +1273,7 @@ impl Render for Composer {
         div()
             .relative()
             .v_flex()
+            .children(self.draft_notice(p, cx))
             .child(self.queue_tray(queue, session_key.clone(), p, cx))
             .child(
                 div()
@@ -1454,6 +1446,7 @@ impl Render for Composer {
             .when(self.picker.is_some(), |root| {
                 root.child(deferred(div().absolute().bottom_full().left_0().mb(px(8.)).child(self.picker_popup(p, cx))).with_priority(2))
             })
+            .into_any_element()
     }
 }
 

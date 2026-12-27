@@ -16,6 +16,7 @@ use crate::ui::icon;
 
 mod cards;
 mod composer;
+mod drafts;
 mod header;
 mod list;
 pub mod text;
@@ -88,11 +89,13 @@ pub struct Rename {
 pub struct Editing {
     pub seq: i64,
     pub editor: Entity<TextareaState>,
+    original: String,
 }
 
 pub struct ChatPanel {
     pub(crate) store: Entity<AppStore>,
     pub(crate) composer: Entity<Composer>,
+    views: drafts::Views,
     pub(crate) scroll: ScrollHandle,
     pub(crate) popup: Option<(Popup, Point<Pixels>)>,
     pub(crate) rename: Option<Rename>,
@@ -121,39 +124,6 @@ pub struct ChatPanel {
 }
 
 impl ChatPanel {
-    fn unsent(&self, cx: &App) -> bool {
-        if self.composer.read(cx).ready(cx) {
-            return true;
-        }
-        let store = self.store.read(cx);
-        if let Some(edit) = &self.editing {
-            let value = edit.editor.read(cx).value();
-            let original = store.messages.iter().find(|message| message.seq == edit.seq).and_then(|m| m.content["text"].as_str());
-            if !value.trim().is_empty() && Some(value.trim()) != original.map(str::trim) {
-                return true;
-            }
-        }
-        if self.cards.question.is_empty() && self.cards.reason.is_empty() {
-            return false;
-        }
-        store.messages.iter().any(|message| {
-            let Some(key) = message.content["key"].as_str() else { return false };
-            let reason = match message.kind.as_str() {
-                "question" if message.content["status"] == "open" => {
-                    return self
-                        .cards
-                        .question
-                        .get(key)
-                        .is_some_and(|ui| ui.answers.values().any(|answer| answer.option.is_some() || !answer.text.trim().is_empty()));
-                }
-                "confirmation" if message.content["status"] == "open" => format!("confirm-{key}"),
-                "plan" if message.content["status"] == "pending" => format!("plan-{key}"),
-                _ => return false,
-            };
-            self.cards.reason.get(&reason).is_some_and(|input| !input.read(cx).value().trim().is_empty())
-        })
-    }
-
     pub fn new(store: Entity<AppStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let composer = cx.new(|cx| Composer::new(store.clone(), window, cx));
         let panel = cx.weak_entity();
@@ -167,7 +137,13 @@ impl ChatPanel {
                     cx.notify();
                 }
                 StoreEvent::OlderLoaded => cx.notify(),
-                StoreEvent::ReplaceDone => this.editing = None,
+                StoreEvent::ConversationChanged(_) => this.switch_view(cx),
+                StoreEvent::DiscardConversation(key) => this.views.discard(key),
+                StoreEvent::ReplaceDone(seq, text) => {
+                    if this.editing.as_ref().is_some_and(|edit| edit.seq == *seq && edit.editor.read(cx).value().trim() == text) {
+                        this.editing = None;
+                    }
+                }
                 StoreEvent::PlanChanged => {
                     this.cards.reset_plan_overrides();
                     cx.notify();
@@ -209,6 +185,7 @@ impl ChatPanel {
         .detach();
 
         Self {
+            views: drafts::Views::new(store.read(cx).conversation()),
             store,
             composer,
             scroll: ScrollHandle::new(),
@@ -355,6 +332,10 @@ impl Render for ChatPanel {
         }
 
         let snap = self.snapshot(cx);
+        let loaded = self.store.read(cx).chat.loaded();
+        if loaded {
+            self.check_edit(&snap, window, cx);
+        }
         let pending: Vec<usize> =
             snap.messages.iter().enumerate().filter(|(_, message)| card_pending(message, &snap.messages)).map(|(index, _)| index).collect();
 
@@ -402,17 +383,14 @@ impl Render for ChatPanel {
             );
         });
 
-        if self.changes.is_some() && results_ref.is_none() {
+        if loaded && self.changes.is_some() && results_ref.is_none() {
             self.changes = None;
         }
 
         if self.last_session != snap.session.as_ref().map(|session| session.key.clone()) {
             self.last_session = snap.session.as_ref().map(|session| session.key.clone());
-            self.editing = None;
             self.confirm = None;
             self.rename = None;
-            self.typing.clear();
-            self.cards = CardUi::default();
             self.folds.clear();
             self.following = true;
             self.older_anchor = None;

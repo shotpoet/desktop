@@ -252,6 +252,7 @@ impl AppStore {
                     if this.project.as_deref() == Some(key.as_str()) {
                         this.clear_project(cx);
                     }
+                    this.discard_conversation(super::chat::Conversation { project: key, session: String::new() }, cx);
                     cx.notify();
                     done(true, cx);
                 }

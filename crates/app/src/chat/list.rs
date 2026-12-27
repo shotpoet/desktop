@@ -754,7 +754,7 @@ impl ChatPanel {
         })
         .detach();
 
-        self.editing = Some(Editing { seq, editor });
+        self.editing = Some(Editing { seq, editor, original: text.to_owned() });
         cx.notify();
     }
 
@@ -763,7 +763,7 @@ impl ChatPanel {
         let value = editing.editor.read(cx).value().trim().to_owned();
         let original = self.store.read(cx).messages.iter().find(|message| message.seq == editing.seq).map(text_of).unwrap_or_default();
 
-        if value.is_empty() || value == original.trim() || self.store.read(cx).chat.busy {
+        if value.is_empty() || value == original.trim() || original != editing.original || self.store.read(cx).chat.busy {
             return;
         }
 

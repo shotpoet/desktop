@@ -1,0 +1,6 @@
+{
+  "reading": "Reading attachments…",
+  "failed": "Unsent ({count})",
+  "restore": "Restore",
+  "occupied": "Clear the current draft before restoring this message."
+}
