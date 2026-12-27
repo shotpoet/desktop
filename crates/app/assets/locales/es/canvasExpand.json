@@ -1,5 +1,5 @@
 {
-  "partial": "Se actualizaron los borradores, pero algunos marcos no se pudieron sincronizar. Revisa los marcos en el lienzo.",
+  "partial": "Se actualizaron los nodos, pero algunos marcos no se pudieron sincronizar. Revisa los marcos en el lienzo.",
   "missing": "No hay modelos disponibles para {kind}. Cambia la selección.",
   "changed": "El guion o los ajustes del modelo han cambiado. Revisa tu selección antes de expandir."
 }

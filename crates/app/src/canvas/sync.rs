@@ -1,7 +1,7 @@
 //! 同一画布的写入按序提交。增量读取与写入交错时从原游标重读，拖动期间保留本机坐标
 
+mod batch;
 mod document;
-mod expansion;
 
 use super::*;
 
@@ -44,7 +44,8 @@ enum Guard {
     Choice(results::Choice),
     Bypass(inspector::Bypass),
     Launch(inspector::Launch),
-    Expansion(expansion::History),
+    Removal(edit::Members),
+    Batch(batch::History),
 }
 
 impl Guard {
@@ -72,7 +73,8 @@ impl Guard {
             Self::Choice(choice) => choice.matches(content),
             Self::Bypass(guard) => guard.matches(&content.nodes),
             Self::Launch(review) => review.matches(&content.nodes),
-            Self::Expansion(expansion) => expansion.matches(content),
+            Self::Removal(members) => members.matches(content),
+            Self::Batch(batch) => batch.matches(content),
             Self::Group(group) => content.groups.iter().any(|g| manage::groups::same_group(group, g)),
             Self::Members(changes) => changes.matches(content),
         }
@@ -662,6 +664,18 @@ impl Canvas {
         self.run_next(cx);
     }
 
+    pub(super) fn send_removal(&mut self, body: Value, members: edit::Members, cx: &mut Context<Self>) {
+        if self.read_only || self.board.is_empty() {
+            return;
+        }
+        let mut command = Command::new(Method::POST, self.endpoint("removals"), body);
+        if self.realtime() {
+            command = command.guarded(Guard::Removal(members));
+        }
+        self.writes.push_back((command, Direction::Normal));
+        self.run_next(cx);
+    }
+
     pub(super) fn send_bypass(&mut self, changes: Vec<Value>, cx: &mut Context<Self>) {
         let guard = inspector::Bypass::capture(self, &changes);
         let body = json!({"nodes":changes,"layoutVersion":LAYOUT_VERSION});
@@ -790,9 +804,12 @@ impl Canvas {
             (if undo { &mut self.undo } else { &mut self.redo }).push(command);
             return toast::error(cx, t("canvas.run.locked"));
         }
-        if let Some(Guard::Expansion(group)) = command.guard.as_deref()
-            && group.pending(self)
-        {
+        let pending = match command.guard.as_deref() {
+            Some(Guard::Batch(group)) => group.pending(self),
+            Some(Guard::Removal(members)) => members.pending(self),
+            _ => false,
+        };
+        if pending {
             (if undo { &mut self.undo } else { &mut self.redo }).push(command);
             return toast::error(cx, t("canvas.history.changed"));
         }
@@ -831,8 +848,10 @@ impl Canvas {
                 }
                 if let Some(guard) = request.guard.as_deref() {
                     let snapshot = client.canvas_snapshot(&id, &slug, team.as_deref()).await?;
-                    let live = matches!(guard, Guard::Frame(_) | Guard::Placement { .. } | Guard::Expansion(_) | Guard::Bypass(_));
-                    let owner = matches!(guard, Guard::Launch(_) | Guard::Derive(_) | Guard::Director(_) | Guard::Expansion(_));
+                    let live =
+                        matches!(guard, Guard::Frame(_) | Guard::Placement { .. } | Guard::Batch(_) | Guard::Bypass(_) | Guard::Removal(_));
+                    let owner = matches!(guard, Guard::Launch(_) | Guard::Derive(_) | Guard::Director(_))
+                        || matches!(guard, Guard::Batch(batch) if batch.owner_only());
                     if (owner && client.is_canvas_guest())
                         || (live || owner || matches!(guard, Guard::Choice(_) | Guard::Tidy(_) | Guard::Group(_) | Guard::Members(_)))
                             && (!editable(&client, &snapshot.content) || (live && snapshot.content.at == 0))
@@ -861,7 +880,7 @@ impl Canvas {
                 }
                 if realtime {
                     let mut reply = client.canvas_write(&id, request.method.clone(), &request.path, &request.body).await?;
-                    if let Some(Guard::Expansion(group)) = request.guard.as_deref() {
+                    if let Some(Guard::Batch(group)) = request.guard.as_deref() {
                         group.finish(&client, &id, &slug, team.as_deref(), &board, &mut reply.1).await;
                     }
                     if let Some(Guard::Frame(guard)) = request.guard.as_deref()
@@ -1143,7 +1162,7 @@ impl Canvas {
             if reply["kind"] == "tool" {
                 self.open_director(id, cx);
             }
-        } else if let Some(Guard::Expansion(group)) = command.guard.as_deref() {
+        } else if let Some(Guard::Batch(group)) = command.guard.as_deref() {
             group.apply(self, reply, cx);
         } else if path.ends_with("/removals") {
             self.selected.clear();
@@ -1205,13 +1224,19 @@ impl Canvas {
     fn inverse(&self, cmd: &Command, code: u16, reply: &Value) -> Option<Command> {
         let path = &cmd.path;
         let body = &cmd.body;
-        let remove = |nodes: &[Value]| {
+        let remove = |nodes: &[Value], batch: Option<batch::History>| {
             if nodes.is_empty() || nodes.iter().any(|node| key(node).is_empty() || !node["kind"].is_string()) {
                 return None;
             }
             let ids: Vec<_> = nodes.iter().map(key).collect();
             let expected = self.removal_state(nodes.iter(), array(&reply["changed"]), false);
-            Some(Command::new(Method::POST, self.endpoint("removals"), json!({"nodes":ids,"subtree":false,"expect":expected})))
+            let mut command = Command::new(Method::POST, self.endpoint("removals"), json!({"nodes":ids,"subtree":false,"expect":expected}));
+            if let Some(batch) = batch {
+                command = command.guarded(Guard::Batch(batch));
+            } else if self.realtime() {
+                command = command.guarded(Guard::Removal(edit::Members::capture(nodes.iter(), array(&reply["groups"]))));
+            }
+            Some(command)
         };
         if let Some(Guard::Frame(guard)) = cmd.guard.as_deref() {
             return Some(Command::frame(self.endpoint("frames"), guard.reversed(reply)));
@@ -1242,27 +1267,30 @@ impl Canvas {
         if self.realtime()
             && let Some(source) = path.strip_suffix("/expand").and_then(|p| p.rsplit('/').next())
         {
-            let group = expansion::History::capture(source, reply)?;
-            return Some(remove(array(&reply["nodes"]))?.guarded(Guard::Expansion(group)));
+            let group = batch::History::capture(Some(source), array(&reply["frames"]), array(&reply["nodes"]))?;
+            return remove(array(&reply["nodes"]), Some(group));
         }
-        if let Some(Guard::Expansion(group)) = cmd.guard.as_deref() {
-            let inverse = if path.ends_with("/removals") {
+        if let Some(Guard::Batch(group)) = cmd.guard.as_deref() {
+            if path.ends_with("/removals") {
                 let token = reply["removal"].as_str()?;
-                Command::new(Method::POST, format!("{path}/{token}/restore"), Value::Null)
-            } else {
-                remove(array(&reply["nodes"]))?
-            };
-            return Some(inverse.guarded(Guard::Expansion(group.reversed())));
+                let inverse = Command::new(Method::POST, format!("{path}/{token}/restore"), Value::Null);
+                return Some(inverse.guarded(Guard::Batch(group.reversed())));
+            }
+            return remove(array(&reply["nodes"]), Some(group.reversed()));
         }
         if path.ends_with("/removals") {
             let token = reply["removal"].as_str()?;
             return Some(Command::new(Method::POST, format!("{path}/{token}/restore"), Value::Null));
         }
+        if self.realtime() && path.ends_with("/nodes/batch") && !array(&body["frames"]).is_empty() {
+            let group = batch::History::capture(None, array(&body["frames"]), array(&reply["nodes"]))?;
+            return remove(array(&reply["nodes"]), Some(group));
+        }
         if path.ends_with("/restore") || path.ends_with("/nodes/batch") {
-            return remove(array(&reply["nodes"]));
+            return remove(array(&reply["nodes"]), None);
         }
         if path.ends_with("/nodes") && cmd.method == Method::POST && code == 201 {
-            return remove(std::slice::from_ref(reply));
+            return remove(std::slice::from_ref(reply), None);
         }
         if path.ends_with("/layout") {
             let mut back = json!({"layoutVersion":LAYOUT_VERSION, "mode":body["expectMode"], "expectMode":body["mode"]});

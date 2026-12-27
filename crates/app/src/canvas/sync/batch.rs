@@ -1,13 +1,13 @@
-//! 脚本展开的节点与画框共用一次撤销。节点移出和还原的凭证由服务端保管
+//! 批量添加的节点与画框共用一次撤销。节点移出和还原的凭证由服务端保管
 
 use super::*;
 use shotpoet_core::api::Client;
 
 #[derive(Clone)]
 pub(super) struct History {
-    source: String,
+    source: Option<String>,
     frames: Vec<Value>,
-    members: HashMap<String, String>,
+    members: edit::Members,
     restoring: bool,
 }
 
@@ -17,24 +17,32 @@ fn unchanged(frame: &Value, before: &Value) -> bool {
 }
 
 impl History {
-    pub(super) fn capture(source: &str, reply: &Value) -> Option<Self> {
-        let frames = array(&reply["frames"]);
-        let nodes = array(&reply["nodes"]);
-        if frames.is_empty() || nodes.is_empty() || frames.len() > 3 {
+    pub(super) fn capture(source: Option<&str>, frames: &[Value], nodes: &[Value]) -> Option<Self> {
+        if frames.is_empty() || nodes.is_empty() || frames.len() > 100 || frames.iter().any(|frame| key(frame).is_empty()) {
             return None;
         }
-        let mut members = HashMap::new();
-        for node in nodes {
-            let frame = node["frame"].as_str()?;
-            if key(node).is_empty() || node["kind"] != "draft" || frame.is_empty() || !frames.iter().any(|f| key(f) == frame) {
-                return None;
-            }
-            members.insert(key(node).to_owned(), frame.to_owned());
-        }
-        if members.len() != nodes.len() || frames.iter().any(|f| !members.values().any(|id| id == key(f))) {
+        let members = edit::Members::capture(nodes.iter(), &[]);
+        if members.len() != nodes.len() || nodes.iter().any(|node| key(node).is_empty()) {
             return None;
         }
-        Some(Self { source: source.to_owned(), frames: frames.to_owned(), members, restoring: false })
+        if source.is_some()
+            && (frames.len() > 3
+                || frames.iter().any(|frame| members.inside(key(frame)) == 0)
+                || nodes.iter().any(|node| node["kind"] != "draft" || !frames.iter().any(|f| node["frame"] == key(f))))
+        {
+            return None;
+        }
+        let mut frames = frames.to_vec();
+        for f in &mut frames {
+            f["title"] = json!(f["title"].as_str().unwrap_or_default().trim());
+            f["locked"] = json!(f["locked"] == true);
+            f["collapsed"] = json!(f["collapsed"] == true);
+        }
+        Some(Self { source: source.map(str::to_owned), frames, members, restoring: false })
+    }
+
+    pub(super) fn owner_only(&self) -> bool {
+        self.source.is_some()
     }
 
     pub(super) fn reversed(&self) -> Self {
@@ -42,15 +50,11 @@ impl History {
     }
 
     pub(super) fn pending(&self, canvas: &Canvas) -> bool {
-        !self.restoring
-            && self
-                .members
-                .keys()
-                .any(|id| canvas.in_run(id) || canvas.node(id).is_some_and(|node| canvas.copy_fields(node) != inspector::fields(node)))
+        !self.restoring && self.members.pending(canvas)
     }
 
     pub(super) fn matches(&self, content: &Content) -> bool {
-        if content.groups.iter().flat_map(|g| array(&g["members"])).filter_map(Value::as_str).any(|id| self.members.contains_key(id)) {
+        if !self.restoring && !self.members.matches(content) {
             return false;
         }
         for expected in &self.frames {
@@ -60,18 +64,9 @@ impl History {
                 _ => {}
             }
         }
-        let mut found = 0;
-        for node in &content.nodes {
-            if let Some(frame) = self.members.get(key(node)) {
-                if self.restoring || node["kind"] != "draft" || node["bypass"] == true || node["frame"] != *frame {
-                    return false;
-                }
-                found += 1;
-            } else if self.frames.iter().any(|f| f["key"] == node["frame"]) {
-                return false;
-            }
-        }
-        self.restoring || found == self.members.len()
+        !content.nodes.iter().any(|node| {
+            if self.members.contains(key(node)) { self.restoring } else { self.frames.iter().any(|frame| node["frame"] == key(frame)) }
+        })
     }
 
     pub(super) fn apply(&self, canvas: &mut Canvas, reply: &Value, cx: &mut Context<Canvas>) {
@@ -79,14 +74,34 @@ impl History {
             toast::error(cx, t("canvasExpand.partial"));
         }
         if self.restoring {
-            canvas.expansion_created(&self.source, reply, cx);
-        } else if canvas.selected.len() == self.members.len()
-            && canvas.selected.iter().all(|id| self.members.contains_key(id))
-            && canvas.boxes.contains_key(&self.source)
-        {
-            canvas.select(vec![self.source.clone()], cx);
-            canvas.fit(true);
-            canvas.viewport_changed(cx);
+            if let Some(source) = &self.source {
+                canvas.expansion_created(source, reply, cx);
+            } else {
+                for frame in array(&reply["frames"]) {
+                    if !canvas.frames.iter().any(|other| key(other) == key(frame)) {
+                        canvas.frames.push(frame.clone());
+                    }
+                }
+                for node in array(&reply["nodes"]) {
+                    canvas.merge_node(node.clone());
+                }
+                canvas.relayout();
+                if canvas.selected.is_empty() {
+                    canvas.select(array(&reply["nodes"]).iter().map(|n| key(n).to_owned()).collect(), cx);
+                    canvas.bring_into_view();
+                }
+            }
+        } else {
+            let selected = canvas.selected.len() == self.members.len() && canvas.selected.iter().all(|id| self.members.contains(id));
+            canvas.frames.retain(|f| !array(&reply["frames"]).iter().any(|gone| key(gone) == key(f)));
+            if selected && let Some(source) = self.source.as_ref().filter(|source| canvas.boxes.contains_key(*source)) {
+                canvas.select(vec![source.clone()], cx);
+                canvas.fit(true);
+                canvas.viewport_changed(cx);
+            } else if canvas.selected.iter().any(|id| self.members.contains(id)) {
+                let remaining = canvas.selected.iter().filter(|id| !self.members.contains(id)).cloned().collect();
+                canvas.select(remaining, cx);
+            }
         }
     }
 
@@ -100,7 +115,11 @@ impl History {
         for frame in &self.frames {
             let Ok(snapshot) = client.canvas_snapshot(author, slug, team).await else { break };
             let content = &snapshot.content;
-            if key(&snapshot.board) != board || content.at == 0 || !editable(client, content) || client.is_canvas_guest() {
+            if key(&snapshot.board) != board
+                || content.at == 0
+                || !editable(client, content)
+                || self.owner_only() && client.is_canvas_guest()
+            {
                 break;
             }
             let id = key(frame);
@@ -116,16 +135,16 @@ impl History {
                     break;
                 }
             } else {
-                if content.nodes.iter().any(|node| node["frame"] == id && !self.members.contains_key(key(node))) {
+                if content.nodes.iter().any(|node| node["frame"] == id && !self.members.contains(key(node))) {
                     continue;
                 }
                 let mut patches = vec![];
                 let mut found = 0;
                 for node in &content.nodes {
-                    if self.members.get(key(node)).is_none_or(|expected| expected != id) {
+                    if !self.members.belongs(node, id) {
                         continue;
                     }
-                    if node["kind"] != "draft" || node["frame"].as_str().is_some_and(|s| !s.is_empty() && s != id) {
+                    if node["frame"].as_str().is_some_and(|s| !s.is_empty() && s != id) {
                         continue;
                     }
                     if node["frame"] != id {
@@ -133,7 +152,7 @@ impl History {
                     }
                     found += 1;
                 }
-                if found != self.members.values().filter(|s| *s == id).count() {
+                if found != self.members.inside(id) {
                     continue;
                 }
                 if current.is_none() {
@@ -150,7 +169,7 @@ impl History {
                         break;
                     }
                     if let Some(nodes) = reply["nodes"].as_array_mut() {
-                        for node in nodes.iter_mut().filter(|n| self.members.get(key(n)).is_some_and(|s| s == id)) {
+                        for node in nodes.iter_mut().filter(|n| self.members.belongs(n, id)) {
                             node["frame"] = json!(id);
                         }
                     }

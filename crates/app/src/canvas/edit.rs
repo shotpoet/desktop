@@ -1,28 +1,17 @@
 //! 节点、连线、批量编辑与画框
 
 mod placement;
+mod removal;
 mod tidy;
 mod watch;
 pub(super) use placement::Landing;
+pub(super) use removal::{Members, Removal};
 pub(super) use tidy::{Scope as TidyScope, Tidy};
 pub(super) use watch::Watch;
 
 use super::inspector::sources::{matches_role, primary_input};
 use super::*;
 use shotpoet_core::api::models::{InputMode, Kind};
-
-/// 删除确认框显示的范围和内容在打开时确定
-pub(super) struct Removal {
-    pub roots: Vec<String>,
-    direct: Value,
-    subtree: Option<Value>,
-}
-
-impl Removal {
-    pub fn count(&self) -> usize {
-        self.subtree.as_ref().and_then(|v| v["nodes"].as_object()).map_or(self.roots.len(), |nodes| nodes.len())
-    }
-}
 
 pub(super) fn custom_title(n: &Value) -> Option<&str> {
     [
@@ -260,57 +249,6 @@ impl Canvas {
             }
         }
         keys
-    }
-
-    pub(super) fn removal_state<'a>(&self, targets: impl Iterator<Item = &'a Value>, linked: &[Value], include_editor: bool) -> Value {
-        let mut expected = json!({"nodes":{},"links":{}});
-        for n in targets {
-            let mut item = json!({"kind":n["kind"], "x":n["x"], "y":n["y"], "inputs":array(&n["inputs"])});
-            let edit = include_editor.then(|| self.copy_fields(n));
-            let content = edit.as_ref().unwrap_or(n);
-            for field in ["name", "text", "draft", "inputs"] {
-                if n.get(field).is_some() || (field == "name" && content["name"].as_str().is_some_and(|s| !s.is_empty())) {
-                    item[field] = content[field].clone();
-                }
-            }
-            expected["nodes"][key(n)] = item;
-        }
-        for n in linked {
-            if expected["nodes"].get(key(n)).is_some() {
-                continue;
-            }
-            let links: Vec<_> = array(&n["inputs"])
-                .iter()
-                .filter(|input| input["node"].as_str().is_some_and(|id| expected["nodes"].get(id).is_some()))
-                .collect();
-            if !links.is_empty() {
-                expected["links"][key(n)] = json!(links);
-            }
-        }
-        expected
-    }
-
-    pub(super) fn confirm_removal(&self) -> Option<Removal> {
-        if self.selected.is_empty() || self.read_only {
-            return None;
-        }
-        let capture = |keys: &HashSet<&str>| self.removal_state(self.nodes.iter().filter(|n| keys.contains(key(n))), &self.nodes, true);
-        let keys = self.selected.iter().map(String::as_str).collect::<HashSet<_>>();
-        let tree = self.subtree();
-        Some(Removal { roots: self.selected.clone(), direct: capture(&keys), subtree: (tree.len() > keys.len()).then(|| capture(&tree)) })
-    }
-
-    pub(super) fn remove(&mut self, subtree: bool, cx: &mut Context<Self>) {
-        self.panel = None;
-        let Some(removal) = self.removal.take().filter(|_| !self.read_only) else { return };
-        let expected = if subtree {
-            let Some(expected) = removal.subtree else { return };
-            expected
-        } else {
-            removal.direct
-        };
-        self.flush_inspector(cx);
-        self.send(Method::POST, self.endpoint("removals"), json!({"nodes":removal.roots,"subtree":subtree,"expect":expected}), cx);
     }
 
     fn can_bypass(&self, n: &Value) -> bool {
