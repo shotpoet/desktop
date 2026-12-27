@@ -68,16 +68,22 @@ fn play_one_second(audio: bool) {
         assert!(wait_for(Duration::from_secs(3), || player.position() >= 0.2), "音频时钟未启动，统计为 {:?}", player.stats());
     }
 
-    let start = player.position();
     let frames = count_frames(&player);
+    let before = player.stats();
+    let initial = frames.load(Ordering::Relaxed);
+    let start = player.position();
+    let clock = Instant::now();
 
-    thread::sleep(Duration::from_secs(1));
-
+    // 以媒体时间的一秒为准，同时检查真实耗时和这段时间内交付的帧数
+    assert!(wait_for(Duration::from_secs(2), || player.position() - start >= 1.), "播放进度不足一秒，统计为 {:?}", player.stats());
     let progress = player.position() - start;
-    let received = frames.load(Ordering::Relaxed);
+    let elapsed = clock.elapsed().as_secs_f64();
+    let received = frames.load(Ordering::Relaxed) - initial;
+    let stats = player.stats();
 
-    assert!((0.8..=1.3).contains(&progress), "播放 1 秒后前进了 {progress} 秒");
+    assert!((0.8..=1.3).contains(&(progress / elapsed)), "播放 {elapsed} 秒后前进了 {progress} 秒");
     assert!(received >= 22, "播放 1 秒收到 {received} 帧，统计为 {:?}", player.stats());
+    assert!(stats.frames_shown - before.frames_shown >= 22 && stats.played_seconds - before.played_seconds >= 1., "{stats:?}");
     assert_eq!(player.uses_audio_clock(), audio, "时钟来源");
 
     player.pause();
@@ -89,9 +95,7 @@ fn play_one_second(audio: bool) {
     assert!((player.position() - paused_at).abs() < 0.02, "暂停后位置不应前进");
     assert_eq!(*events.lock().unwrap(), vec![PlayerState::Playing, PlayerState::Paused]);
 
-    let stats = player.stats();
-
-    assert!(stats.frames_shown >= 22 && stats.played_seconds - start > 0.8, "{stats:?}");
+    assert!((player.stats().played_seconds - paused_at).abs() < 0.02, "暂停后的累计播放时长与位置不符");
 }
 
 #[test]
@@ -161,7 +165,8 @@ fn ends_and_replays() {
     player.seek(0.6);
     player.play();
 
-    assert!(wait_for(Duration::from_secs(3), || player.state() == PlayerState::Ended), "没有播完");
+    assert!(wait_for(Duration::from_secs(3), || states.lock().unwrap().last() == Some(&PlayerState::Ended)), "未收到播放结束回调");
+    assert_eq!(player.state(), PlayerState::Ended);
     assert!((player.position() - player.duration()).abs() < 0.01);
     assert!(!player.is_playing());
     assert_eq!(*states.lock().unwrap(), vec![PlayerState::Playing, PlayerState::Ended]);
