@@ -1,6 +1,6 @@
 //! 三维操作手柄。绘制与指针命中使用相同的透视投影
 
-use super::super::{Mode, Studio, array, aspect, camera_index, scene};
+use super::super::{Mode, Stage, Studio, array, aspect, camera_index, scene};
 use super::*;
 use std::f32::consts::TAU;
 
@@ -50,10 +50,7 @@ pub struct Gizmo {
 
 impl Gizmo {
     pub fn new(d: &Studio, width: f32, height: f32) -> Self {
-        let mut key = d.view_key().clone();
-        if d.free {
-            key["fov"] = 45.into();
-        }
+        let key = Stage::new(&d.scene, width, height).lens(d, d.view_key());
         let view = View::new(&d.scene, &key, width, height);
         let mut pivot = vec(&key["target"]);
         let mut axes = BASIS;

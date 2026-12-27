@@ -8,13 +8,16 @@ use std::{sync::Arc, time::Instant};
 mod capture;
 mod characters;
 mod controls;
+mod fields;
 mod merge;
 mod motion;
 pub(super) mod output;
 mod render;
 mod scene;
+mod stage;
 mod viewport;
 use render::handles::Hit;
+use stage::Stage;
 use viewport::Movement;
 
 pub(super) fn active(scene: &Value) -> &Value {
@@ -42,6 +45,9 @@ pub(super) struct Studio {
     after: Vec<Value>,
     item: Option<usize>,
     picking: Option<characters::Picker>,
+    number: Option<fields::Editor>,
+    slider: Option<fields::Slider>,
+    last_number: Option<(fields::Target, Instant)>,
     action: usize,
     capture: Option<capture::Capture>,
     action_bounds: ui::popup::BoundsCell,
@@ -68,14 +74,13 @@ pub(super) struct Studio {
     naming: Option<(String, Entity<InputState>)>,
     preview: Option<Arc<RenderImage>>,
     inset: Option<Arc<RenderImage>>,
-    last_frame: Option<(Value, Frame)>,
+    last_frame: Option<(Value, Frame, Stage)>,
     rendering: Option<Task<()>>,
 }
 
-fn preview(world: &mut render::World, scene: &Value, at: &Value, edge: f32, guides: bool) -> Arc<RenderImage> {
-    let ratio = aspect(scene);
-    let width = (edge * ratio.min(1.)).round() as u32;
-    let height = (edge / ratio.max(1.)).round() as u32;
+fn preview(world: &mut render::World, scene: &Value, at: &Value, ratio: f32, edge: f32, guides: bool) -> Arc<RenderImage> {
+    let width = (edge * ratio.min(1.)).round().max(1.) as u32;
+    let height = (edge / ratio.max(1.)).round().max(1.) as u32;
     let mut image = world.draw(scene, at, if guides { "free" } else { "color" }, width, height);
     if guides {
         render::trails(&mut image, scene, at);
@@ -95,6 +100,9 @@ impl Studio {
             original: scene.clone(),
             item: None,
             picking: None,
+            number: None,
+            slider: None,
+            last_number: None,
             action: 0,
             capture: None,
             action_bounds: Default::default(),
@@ -120,7 +128,7 @@ impl Studio {
             retry: None,
             timer: None,
             outputs: vec!["color".to_owned()],
-            drafts: false,
+            drafts: true,
             naming: None,
             preview: None,
             inset: None,
@@ -141,6 +149,7 @@ impl Studio {
 
     fn checkpoint(&mut self, old: Value) {
         if self.scene != old {
+            self.last_number = None;
             if self.before.len() >= 80 {
                 self.before.remove(0);
             }
@@ -226,7 +235,7 @@ impl Canvas {
         {
             return Some(image.clone());
         }
-        let image = preview(&mut render::World::new(scene, Frame::Start), scene, at, 320., false);
+        let image = preview(&mut render::World::new(scene, Frame::Start), scene, at, aspect(scene), 320., false);
         if cache.len() >= 128 {
             cache.clear();
         }
@@ -273,7 +282,7 @@ impl Canvas {
         if finish.is_some() {
             d.finish = finish;
         }
-        if d.saving || d.drag.is_some() || (d.failed && finish.is_none()) {
+        if d.saving || d.drag.is_some() || d.slider.is_some() || (d.failed && finish.is_none()) {
             return;
         }
         if editable && !merge::same(&d.original, &d.scene) {
@@ -346,7 +355,7 @@ impl Canvas {
 
     pub(super) fn director_sync(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.director.as_ref() else { return };
-        if d.saving || d.forking || d.drag.is_some() {
+        if d.saving || d.forking || d.drag.is_some() || d.slider.is_some() {
             return;
         }
         let Some(node) = self.node(&d.id).filter(|n| n["kind"] == "tool") else {
@@ -393,29 +402,26 @@ impl Canvas {
         }
     }
 
-    fn director_preview(&mut self, at: &Value, frame: Frame, cx: &mut Context<Self>) {
+    fn director_preview(&mut self, at: &Value, frame: Frame, stage: Stage, cx: &mut Context<Self>) {
         let d = self.director.as_mut().unwrap();
-        if d.rendering.is_some() || d.last_frame.as_ref().is_some_and(|(key, old)| key == at && *old == frame) {
+        if d.rendering.is_some() || d.last_frame.as_ref().is_some_and(|(key, old, size)| key == at && *old == frame && *size == stage) {
             return;
         }
-        d.last_frame = Some((at.clone(), frame));
+        d.last_frame = Some((at.clone(), frame, stage));
         let scene = d.playing.as_ref().map_or_else(|| Arc::new(d.scene.clone()), |(_, scene)| Arc::clone(scene));
         let inset = d.free.then(|| match frame {
             Frame::At(progress) => motion::camera_at(active(&scene), progress),
             _ => d.current().clone(),
         });
-        let mut at = at.clone();
-        if d.free {
-            at["fov"] = json!(45);
-        }
-        let edge = if d.playing.is_some() || d.drag.is_some() { 560. } else { 1024. };
+        let at = stage.lens(d, at);
+        let edge = if d.playing.is_some() || d.drag.is_some() || d.slider.is_some() { 560. } else { 1024. };
         d.rendering = Some(cx.spawn(async move |this, cx| {
             let (image, inset) = cx
                 .background_executor()
                 .spawn(async move {
                     let mut world = render::World::new(&scene, frame);
-                    let image = preview(&mut world, &scene, &at, edge, inset.is_some());
-                    (image, inset.map(|key| preview(&mut world, &scene, &key, 240., false)))
+                    let image = preview(&mut world, &scene, &at, stage.width / stage.height, edge, inset.is_some());
+                    (image, inset.map(|key| preview(&mut world, &scene, &key, aspect(&scene), 280., false)))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {

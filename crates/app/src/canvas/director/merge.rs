@@ -109,6 +109,8 @@ fn history(stack: &mut Vec<Value>, base: &Value, remote: &Value) {
 
 impl Studio {
     pub(super) fn replace_scene(&mut self, next: Value) -> Value {
+        self.last_number = None;
+        let editing = self.editing_number();
         if let Some(i) = self.item {
             let selected = &self.scene["items"][i];
             self.item = array(&next["items"]).iter().position(|v| v["id"] == selected["id"]);
@@ -132,6 +134,9 @@ impl Studio {
             self.naming = None;
         }
         self.normalize();
+        if self.editing_number() != editing || editing.is_none() {
+            self.number = None;
+        }
         old
     }
 

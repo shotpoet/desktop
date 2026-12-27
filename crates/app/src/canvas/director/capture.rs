@@ -237,7 +237,7 @@ impl Canvas {
                     .spawn(async move {
                         let key = motion::camera_at(active(&source), t);
                         let mut world = render::World::new(&source, Frame::At(t));
-                        preview(&mut world, &source, &key, 520., false)
+                        preview(&mut world, &source, &key, aspect(&source), 520., false)
                     })
                     .await;
                 let more = this

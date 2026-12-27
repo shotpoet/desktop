@@ -1,6 +1,7 @@
 //! 导演台的对象、机位、关键帧和画幅控制
 
 use super::*;
+use fields::Field;
 use scene::{COLORS, JOINTS, MOVES, POSES, RATIOS, add_object, move_keys, name_for, pose};
 
 fn label(text: impl Into<SharedString>, p: Palette) -> Div {
@@ -23,32 +24,6 @@ fn choice(id: impl Into<ElementId>, text: String, selected: bool, p: Palette) ->
         .text_color(if selected { p.accent } else { p.primary })
         .hover(|e| e.bg(p.surface_hover))
         .child(text)
-}
-
-fn slider(
-    axis: &'static str,
-    name: String,
-    value: f32,
-    p: Palette,
-    cx: &Context<Canvas>,
-    adjust: impl Fn(&mut Studio, f32) + Copy + 'static,
-) -> Div {
-    let step = |delta: f32, glyph: &'static str| {
-        choice(SharedString::from(format!("{axis}-{delta}")), glyph.to_owned(), false, p)
-            .on_click(cx.listener(move |canvas, _, _, cx| canvas.edit_scene(cx, |d| adjust(d, delta))))
-    };
-    div()
-        .h_flex()
-        .items_center()
-        .gap(px(4.))
-        .child(div().flex_1().t_caption().child(name))
-        .child(step(-1., "−"))
-        .child(div().w(px(54.)).text_center().t_caption().tabular().child(if axis == "fov" {
-            format!("{value:.0} mm")
-        } else {
-            format!("{value:.2}")
-        }))
-        .child(step(1., "+"))
 }
 
 impl Studio {
@@ -407,49 +382,17 @@ impl Canvas {
                 }
                 panel = panel.child(joints);
             }
-            let (field, step) = match d.mode {
-                Mode::Scale => ("scale", 0.1),
-                Mode::Rotate => ("rotation", 5.),
-                Mode::Joint => ("pose", 5.),
-                _ => ("position", 0.1),
-            };
             let current = motion::step(item, d.action);
-            let v = vector(match field {
-                "pose" => &current["pose"][d.joint],
-                "scale" => &item[field],
-                _ => &current[field],
-            });
             for (n, axis) in ["X", "Y", "Z"].into_iter().enumerate() {
-                let name = if field == "pose" { title(&format!("axes.{}", ["bend", "twist", "tilt"][n])) } else { axis.to_owned() };
-                if field == "scale" && figure && n != 1 {
-                    continue;
-                }
-                panel = panel.child(slider(
-                    axis,
-                    if field == "scale" && figure { title("height") } else { name },
-                    v[n],
-                    p,
-                    cx,
-                    move |d, delta| {
-                        let step_index = if field == "scale" { 0 } else { d.action };
-                        let target = motion::step_mut(&mut d.scene["items"][i], step_index);
-                        let mut xyz = if field == "pose" { vector(&target["pose"][d.joint]) } else { vector(&target[field]) };
-                        let bounds = match (field, figure) {
-                            ("scale", true) => (0.3, 4.),
-                            ("scale", false) => (0.02, 100.),
-                            _ => (-1000., 1000.),
-                        };
-                        xyz[n] = (xyz[n] + delta * step).clamp(bounds.0, bounds.1);
-                        if field == "scale" && figure {
-                            xyz = [xyz[n]; 3];
-                        }
-                        if field == "pose" {
-                            target["pose"][d.joint] = json!(xyz);
-                        } else {
-                            target[field] = json!(xyz);
-                        }
-                    },
-                ));
+                let (field, name) = match d.mode {
+                    Mode::Scale if figure && n != 1 => continue,
+                    Mode::Scale if figure => (Field::Height, title("height")),
+                    Mode::Scale => (Field::Scale(n), axis.into()),
+                    Mode::Rotate => (Field::Rotation(n), axis.into()),
+                    Mode::Joint => (Field::Joint(n), title(&format!("axes.{}", ["bend", "twist", "tilt"][n]))),
+                    _ => (Field::Position(n), axis.into()),
+                };
+                panel = panel.child(self.number_field(field, name, p, cx));
             }
             if figure {
                 let mut poses = chips();
@@ -491,7 +434,6 @@ impl Canvas {
                     ),
             );
         } else {
-            let camera = active(&d.scene);
             let mut moves = chips();
             for op in MOVES {
                 moves = moves.child(choice(op, title(&format!("moves.{op}")), false, p).on_click(cx.listener(move |this, _, _, cx| {
@@ -502,14 +444,9 @@ impl Canvas {
                     })
                 })));
             }
-            let lens = (12. / (num(&camera["fov"]).to_radians() / 2.).tan()).round();
             panel = panel
-                .child(slider("fov", title("lens"), lens, p, cx, move |d, n| {
-                    d.camera()["fov"] = json!(((12. / (lens + n).clamp(14., 135.)).atan().to_degrees() * 200.).round() / 100.);
-                }))
-                .child(slider("seconds", t("common.duration"), num(&camera["seconds"]), p, cx, |d, n| {
-                    d.camera()["seconds"] = json!(((num(&active(&d.scene)["seconds"]) + n) as i32).clamp(1, 15));
-                }))
+                .child(self.number_field(Field::Lens, title("lens"), p, cx))
+                .child(self.number_field(Field::Seconds, t("common.duration"), p, cx))
                 .child(label(title("move"), p))
                 .child(moves);
             for field in ["position", "target"] {
@@ -530,12 +467,7 @@ impl Canvas {
                     panel = panel.child(label(title(field), p));
                 }
                 for (n, axis) in ["X", "Y", "Z"].into_iter().enumerate() {
-                    let id = if field == "position" { axis } else { ["tx", "ty", "tz"][n] };
-                    panel = panel.child(slider(id, axis.into(), num(&d.current()[field][n]), p, cx, move |d, delta| {
-                        let shot = d.shot;
-                        let component = &mut d.camera()["keys"][shot][field][n];
-                        *component = json!((num(component) + delta * 0.1).clamp(-1000., 1000.));
-                    }));
+                    panel = panel.child(self.number_field(Field::Camera(field, n), axis.into(), p, cx));
                 }
             }
             panel = panel.child(
@@ -550,20 +482,19 @@ impl Canvas {
 }
 
 impl Canvas {
-    fn director_stage(&self, width: f32, height: f32, p: Palette, cx: &Context<Self>) -> AnyElement {
+    fn director_stage(&self, size: Stage, p: Palette, cx: &Context<Self>) -> AnyElement {
         let d = self.director.as_ref().unwrap();
         let stage = div()
             .id("director-stage")
             .relative()
-            .w(px(width))
-            .h(px(height))
+            .size_full()
             .overflow_hidden()
             .bg(p.surface_pressed)
-            .children(d.preview.clone().map(|image| img(image).size_full()))
+            .children(d.preview.clone().map(|image| img(image).size_full().object_fit(ObjectFit::Fill)))
             .on_scroll(cx.listener(|this, e: &ScrollEvent, window, cx| {
                 let factor = (-f32::from(e.delta.pixel_delta(window.line_height()).y) * 0.003).exp();
                 if let Some(d) = &mut this.director {
-                    if d.playing.is_some() || d.drag.is_some() {
+                    if d.playing.is_some() || d.drag.is_some() || d.slider.is_some() {
                         return;
                     }
                     if d.free {
@@ -578,19 +509,19 @@ impl Canvas {
                     d.camera()["keys"][shot] = key;
                 });
             }));
-        let mut stage = self.director_handles(stage, width, height, p, cx);
-        if d.free
-            && let Some(image) = &d.inset
-        {
-            let w = (width * 0.30).min(215.).min(height * 0.33 * aspect(&d.scene));
-            let h = w / aspect(&d.scene);
+        let mut stage = self.director_handles(stage, size.width, size.height, p, cx);
+        if !d.free {
+            return stage.child(size.mask(p)).into_any_element();
+        }
+        if let Some(image) = &d.inset {
+            let (w, h) = size.inset();
             let camera = active(&d.scene)["name"].as_str().unwrap_or_default().to_owned();
             stage = stage.child(
                 div()
                     .id("d-camera-inset")
                     .absolute()
-                    .right(px(12.))
-                    .bottom(px(12.))
+                    .right(px(16.))
+                    .bottom(px(16.))
                     .w(px(w))
                     .v_flex()
                     .gap(px(3.))
@@ -623,18 +554,20 @@ impl Canvas {
         if self.director.as_ref().is_some_and(|d| d.preview.is_none() && d.rendering.is_none()) {
             self.focus.focus(window, cx);
         }
+        self.director.as_mut().unwrap().clear_old_editor();
         self.prepare_character(cx);
         let name = editable.then(|| self.director_name(window, cx));
         let (at, frame) = self.director.as_mut().unwrap().frame(window);
-        self.director_preview(&at, frame, cx);
+        let d = self.director.as_ref().unwrap();
+        let bounds = d.viewport.get().size;
+        let size = Stage::new(&d.scene, bounds.width.into(), bounds.height.into());
+        if size.width > 1. && size.height > 1. {
+            self.director_preview(&at, frame, size, cx);
+        }
         let d = self.director.as_ref().unwrap();
         let keys = array(&active(&d.scene)["keys"]);
-        let frame_ratio = aspect(&d.scene);
-        let available = window.viewport_size();
-        let width = (f32::from(available.width) - 515.).min((f32::from(available.height) - 240.) * frame_ratio).max(80.);
-        let height = width / frame_ratio;
         let playing = d.playing.is_some();
-        let stage = self.director_stage(width, height, p, cx);
+        let stage = self.director_stage(size, p, cx);
         let mut header = div()
             .h_flex()
             .items_center()
@@ -827,7 +760,7 @@ impl Canvas {
             .p(px(12.))
             .gap(px(10.))
             .child(ratios)
-            .child(div().flex().flex_1().items_center().child(stage))
+            .child(div().flex().flex_1().min_h_0().w_full().child(stage))
             .child(shots);
         let side = div()
             .h_full()
@@ -910,7 +843,7 @@ impl Canvas {
                     return;
                 }
                 let Some(d) = &mut this.director else { return };
-                if key.modifiers.alt || d.drag.is_some() || d.finish.is_some() || d.forking {
+                if key.modifiers.alt || d.drag.is_some() || d.slider.is_some() || d.finish.is_some() || d.forking {
                     return;
                 }
                 let command = key.modifiers.platform || key.modifiers.control;

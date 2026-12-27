@@ -177,11 +177,23 @@ impl Canvas {
         stage = stage
             .child(d.viewport.track())
             .child(
-                canvas(|_, _, _| (), move |bounds, _, window, _| paint_lines(&lines, bounds.origin, active, highlight, p, window))
-                    .absolute()
-                    .left_0()
-                    .top_0()
-                    .size_full(),
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        if bounds.size.width <= px(1.) || bounds.size.height <= px(1.) {
+                            return;
+                        }
+                        if bounds.size != size(px(width), px(height)) {
+                            window.request_animation_frame();
+                            return;
+                        }
+                        paint_lines(&lines, bounds.origin, active, highlight, p, window)
+                    },
+                )
+                .absolute()
+                .left_0()
+                .top_0()
+                .size_full(),
             )
             .when(highlight.is_some(), |el| el.cursor_pointer())
             .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
@@ -218,7 +230,7 @@ impl Canvas {
 
     fn begin_director_drag(&mut self, e: &MouseDownEvent, cx: &mut Context<Self>) {
         let Some(d) = &mut self.director else { return };
-        if d.drag.is_some() {
+        if d.drag.is_some() || d.slider.is_some() {
             if e.button == MouseButton::Right {
                 self.end_director_drag(true, cx);
             }
@@ -293,16 +305,25 @@ impl Canvas {
     fn end_director_drag(&mut self, cancel: bool, cx: &mut Context<Self>) {
         let Some(d) = &mut self.director else { return };
         d.scrubbing = false;
-        let Some(drag) = d.drag.take() else { return };
-        if cancel {
-            d.scene = drag.base;
-            if d.free {
-                d.view = drag.view;
+        if let Some(slider) = d.slider.take() {
+            if cancel || self.read_only {
+                d.scene = slider.base;
+            } else {
+                d.checkpoint(slider.base);
             }
-        } else if !drag.moved && matches!(drag.gesture, Gesture::Orbit) {
-            d.deselect();
-        } else if !self.read_only {
-            d.checkpoint(drag.base);
+        } else if let Some(drag) = d.drag.take() {
+            if cancel {
+                d.scene = drag.base;
+                if d.free {
+                    d.view = drag.view;
+                }
+            } else if !drag.moved && matches!(drag.gesture, Gesture::Orbit) {
+                d.deselect();
+            } else if !self.read_only {
+                d.checkpoint(drag.base);
+            }
+        } else {
+            return;
         }
         d.last_frame = None;
         d.hovered = None;
@@ -316,7 +337,14 @@ impl Canvas {
     pub(super) fn director_gestures(&self, editor: Div, cx: &Context<Self>) -> Div {
         let mut editor = editor.on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
             let Some(d) = &mut this.director else { return };
-            if d.scrubbing && e.pressed_button == Some(MouseButton::Left) {
+            if d.slider.is_some() {
+                if e.pressed_button == Some(MouseButton::Left) {
+                    d.slide(e.position.x);
+                    cx.notify();
+                } else {
+                    this.end_director_drag(true, cx);
+                }
+            } else if d.scrubbing && e.pressed_button == Some(MouseButton::Left) {
                 d.scrub(e.position);
                 cx.notify();
             } else if let Some(drag) = &d.drag {
@@ -331,7 +359,11 @@ impl Canvas {
         for button in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
             for outside in [false, true] {
                 let listener = cx.listener(move |this, e: &MouseUpEvent, _, cx| {
-                    if this.director.as_ref().is_some_and(|d| d.scrubbing || d.drag.as_ref().is_some_and(|m| m.button == e.button)) {
+                    if this.director.as_ref().is_some_and(|d| {
+                        d.scrubbing
+                            || (d.slider.is_some() && e.button == MouseButton::Left)
+                            || d.drag.as_ref().is_some_and(|m| m.button == e.button)
+                    }) {
                         this.end_director_drag(outside, cx);
                     }
                 });
@@ -343,6 +375,12 @@ impl Canvas {
 
     pub(super) fn director_gesture_key(&mut self, key: &Keystroke, cx: &mut Context<Self>) -> bool {
         let Some(d) = &mut self.director else { return false };
+        if d.slider.is_some() {
+            if key.key == "escape" {
+                self.end_director_drag(true, cx);
+            }
+            return true;
+        }
         let Some(drag) = &mut d.drag else { return false };
         if key.key == "escape" {
             self.end_director_drag(true, cx);
