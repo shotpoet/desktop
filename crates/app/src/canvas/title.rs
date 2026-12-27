@@ -15,7 +15,7 @@ pub(super) struct Title {
 
 impl Canvas {
     pub(super) fn rename_input(&self) -> Option<&Entity<InputState>> {
-        self.title.input.as_ref().or_else(|| self.manage.rename.as_ref().map(|(_, _, input)| input))
+        self.node_name_input().or(self.title.input.as_ref()).or_else(|| self.manage.rename.as_ref().map(|(_, _, input)| input))
     }
 
     fn rename_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -30,6 +30,7 @@ mod panel;
 pub(super) mod params;
 pub(super) mod prompt;
 mod recovery;
+mod rename;
 mod run;
 pub(super) mod script;
 pub(super) mod sources;
@@ -76,6 +77,7 @@ struct Edit {
     kind: String,
     version: String,
     name: Entity<InputState>,
+    rename: Option<rename::Rename>,
     editor: Entity<TextareaState>,
     audio_input: Entity<TextareaState>,
     base: Value,
@@ -308,7 +310,8 @@ impl Canvas {
         if kind == "draft" && value["draft"]["model"].as_str().is_none_or(str::is_empty) {
             self.normalize_draft(&mut value, cx);
         }
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder(t("canvas.node.name")));
+        let name =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t("canvas.node.name")).validate(|text, _| text.chars().count() <= 40));
         name.update(cx, |input, cx| input.set_value(string(&value["name"]).to_owned(), window, cx));
         let placeholder = match kind {
             "text" => "canvas.text.placeholder",
@@ -321,6 +324,18 @@ impl Canvas {
         audio_input.update(cx, |state, cx| state.set_value(string(&value["draft"]["audio"][audio_key(&value)]).to_owned(), window, cx));
         cx.subscribe_in(&name, window, |this, input, event: &InputEvent, window, cx| {
             let Some(edit) = this.inspector.active.as_mut().filter(|edit| edit.name == *input) else { return };
+            if let Some(rename) = &edit.rename {
+                match event {
+                    InputEvent::Change => edit.value["name"] = json!(rename.value(&input.read(cx).value())),
+                    InputEvent::PressEnter { .. } if !input.read(cx).is_composing() => {
+                        this.finish_node_name(false, window, cx);
+                        this.focus.focus(window, cx);
+                    }
+                    InputEvent::Blur => this.finish_node_name(false, window, cx),
+                    _ => {}
+                }
+                return;
+            }
             match event {
                 InputEvent::Change => {
                     edit.value["name"] = json!(input.read(cx).value().to_string());
@@ -363,6 +378,7 @@ impl Canvas {
             kind: kind.to_owned(),
             version: version.to_owned(),
             name,
+            rename: None,
             editor,
             audio_input,
             base,
@@ -412,6 +428,7 @@ impl Canvas {
         self.inspector.timer = None;
         let Some(edit) = self.inspector.active.as_mut() else { return };
         if self.read_only
+            || edit.rename.is_some()
             || !edit.dirty()
             || edit.save_error.is_some()
             || edit.composing(cx)

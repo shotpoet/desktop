@@ -1,0 +1,129 @@
+//! 节点标题与侧栏共用编辑记录。标题在回车或失焦时提交，取消时还原进入编辑时的名称
+
+use super::*;
+use crate::canvas::{edit, layout};
+
+pub(super) struct Rename {
+    before: String,
+    displayed: String,
+}
+
+impl Rename {
+    pub(super) fn value(&self, text: &str) -> String {
+        let text = text.trim().trim_start_matches(['@', '＠']).trim();
+        if text == self.displayed { self.before.clone() } else { text.to_owned() }
+    }
+}
+
+impl Canvas {
+    pub(in crate::canvas) fn node_name_input(&self) -> Option<&Entity<InputState>> {
+        self.inspector.active.as_ref().filter(|e| e.rename.is_some()).map(|e| &e.name)
+    }
+
+    fn edit_node_name(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only || self.closing || self.denied || self.in_run(id) || self.commenting() {
+            return;
+        }
+        let Some(node) = self.node(id).filter(|n| n["upload"]["output"]["pending"] != true).cloned() else { return };
+        self.finish_node_name(false, window, cx);
+        self.stop_following(cx);
+        self.select(vec![id.to_owned()], cx);
+        self.bind_editor(&node, window, cx);
+        let Some(editor) = self.inspector.active.as_mut().filter(|e| e.matches(&node) && e.save_error.is_none()) else { return };
+        let before = string(&editor.value["name"]).to_owned();
+        let displayed = if before.is_empty() && node["name"].as_str().is_none_or(str::is_empty) {
+            edit::custom_title(&node).unwrap_or_default().chars().take(40).collect()
+        } else {
+            before.clone()
+        };
+        editor.rename = Some(Rename { before, displayed: displayed.clone() });
+        self.inspector.timer = None;
+        editor.name.update(cx, |input, cx| {
+            input.set_value(displayed, window, cx);
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
+        cx.notify();
+    }
+
+    pub(super) fn finish_node_name(&mut self, cancel: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = self.inspector.active.as_mut() else { return };
+        let Some(rename) = editor.rename.take() else { return };
+        let name = if cancel { rename.before } else { rename.value(&editor.name.read(cx).value()) };
+        editor.value["name"] = json!(name);
+        if editor.name.read(cx).value().as_ref() != name {
+            editor.name.update(cx, |input, cx| input.set_value(name, window, cx));
+        }
+        if editor.saving == 0
+            && let Some(latest) = self.nodes.iter().find(|node| editor.matches(node))
+        {
+            editor.reconcile(&fields(latest), false, None, window, cx);
+        }
+        if !self.read_only && !self.denied {
+            self.flush_inspector(cx);
+        }
+        cx.notify();
+    }
+
+    pub(in crate::canvas) fn check_node_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(edit) = self.inspector.active.as_ref().filter(|e| e.rename.is_some())
+            && (self.selected.len() != 1
+                || self.selected[0] != edit.key
+                || !self.boxes.contains_key(&edit.key)
+                || !self.node(&edit.key).is_some_and(|n| edit.matches(n)))
+        {
+            self.finish_node_name(false, window, cx);
+        }
+    }
+
+    pub(in crate::canvas) fn node_name(&self, node: &Value, width: f32, p: Palette, cx: &Context<Self>) -> AnyElement {
+        let id = layout::key(node);
+        if let Some(active) = &self.inspector.active
+            && active.rename.is_some()
+            && active.key == id
+        {
+            return field::inline(&active.name, (width - 24.).clamp(80., 340.), cx)
+                .flex_shrink(1.)
+                .min_w_0()
+                .border_color(p.accent)
+                .cursor_text()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape" && !this.node_name_input().is_some_and(|i| i.read(cx).is_composing()) {
+                        cx.stop_propagation();
+                        this.finish_node_name(true, window, cx);
+                        this.focus.focus(window, cx);
+                    }
+                }))
+                .into_any_element();
+        }
+        let enabled = !self.read_only
+            && !self.hand
+            && !self.space
+            && !self.commenting()
+            && node["upload"]["output"]["pending"] != true
+            && !self.in_run(id);
+        let id = id.to_owned();
+        div()
+            .id("node-name")
+            .min_w_0()
+            .truncate()
+            .child(edit::title(node))
+            .when(enabled, |el| {
+                el.cursor_text()
+                    .tooltip(crate::ui::tooltip::text(t("canvas.node.renameHint")))
+                    .hover(|s| s.text_color(p.accent))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                            if e.modifiers.shift || e.modifiers.platform || e.modifiers.control || e.modifiers.alt {
+                                return;
+                            }
+                            cx.stop_propagation();
+                            this.edit_node_name(&id, window, cx);
+                        }),
+                    )
+            })
+            .into_any_element()
+    }
+}

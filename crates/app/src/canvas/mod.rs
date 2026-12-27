@@ -345,7 +345,7 @@ impl Canvas {
         ((self.size.0 - self.inspector_width() + 56.) * 0.5, self.size.1 * 0.5)
     }
     fn inspector_width(&self) -> f32 {
-        if self.selected.len() == 1 && self.boxes.contains_key(&self.selected[0]) { 310. } else { 0. }
+        if self.selected.len() == 1 && self.node_name_input().is_none() && self.boxes.contains_key(&self.selected[0]) { 310. } else { 0. }
     }
 
     fn visible_size(&self) -> XY {
@@ -629,6 +629,7 @@ impl Render for Canvas {
         self.finish_import(window, cx);
         self.sync_group_panel(window, cx);
         self.edit_created_frame(window, cx);
+        self.check_node_name(window, cx);
         self.resume_edits(window, cx);
         if self.loose {
             self.place_loose(cx);

@@ -96,7 +96,9 @@ impl Canvas {
         let history_key = key.clone();
         let p = cx.theme();
         let prompt = display_prompt(&edit.value);
-        let preview = [prompt.text().as_ref(), string(&edit.value["script"]["title"]), string(&edit.value["name"])]
+        let name = string(&edit.value["name"]);
+        let renamed = if edit.value["name"] != edit.base["name"] { name } else { "" };
+        let preview = [renamed, prompt.text().as_ref(), string(&edit.value["script"]["title"]), name]
             .into_iter()
             .find(|s| !s.trim().is_empty())
             .unwrap_or_default()

@@ -1,6 +1,5 @@
 //! 视口、节点、连接端口与画框。鼠标位置统一换算成画布坐标再做命中测试
 
-use super::edit::title;
 use super::*;
 use crate::stages::storyboard::player::ShotPlayer;
 use shotpoet_player::Source;
@@ -363,7 +362,7 @@ impl Canvas {
                     .text_color(if selected { p.accent } else { p.secondary })
                     .t_caption_strong()
                     .child(icon(glyph, 14, if selected { p.accent } else { p.tertiary }))
-                    .child(div().flex_1().min_w_0().truncate().child(title(n)))
+                    .child(div().flex_1().min_w_0().h_flex().child(self.node_name(n, w, p, cx)))
                     .when(!groups.is_empty() && w >= 88., |head| {
                         let room = w - if count > 1 { 92. } else { 66. };
                         head.child(self.group_tags(groups, room, p, cx))
