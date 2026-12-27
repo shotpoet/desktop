@@ -403,6 +403,7 @@ impl EditingStage {
                     title: version.name.clone(),
                     image: output.image.clone(),
                     video: output.file.clone(),
+                    has_original: output.file.as_ref().is_some_and(|file| !file.is_empty()),
                     ..Default::default()
                 })
             })

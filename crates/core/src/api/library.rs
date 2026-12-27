@@ -139,6 +139,8 @@ pub struct ShareLink {
     pub image: Option<String>,
     #[serde(default, rename = "allowDownload")]
     pub allow_download: bool,
+    #[serde(default, rename = "aiDeclared")]
+    pub ai_declared: bool,
     #[serde(default, rename = "hasOriginal")]
     pub has_original: bool,
 }
@@ -241,9 +243,11 @@ struct Names<'a> {
 }
 
 #[derive(Serialize)]
-struct Download {
-    #[serde(rename = "allowDownload")]
-    allow_download: bool,
+struct ShareSettings {
+    #[serde(rename = "allowDownload", skip_serializing_if = "Option::is_none")]
+    allow_download: Option<bool>,
+    #[serde(rename = "aiDeclared", skip_serializing_if = "Option::is_none")]
+    ai_declared: Option<bool>,
 }
 
 /// 与 `encodeURIComponent` 一致的路径段编码：字母、数字与 `-_.~` 以外的字节写成 `%XX`
@@ -330,9 +334,20 @@ impl Client {
 
     /// 创建公开链接，已有有效链接时返回它；`allow_download` 为空时沿用站点默认
     pub async fn create_share(&self, name: &str, allow_download: Option<bool>) -> Result<Option<ShareLink>, Error> {
-        match allow_download {
-            Some(allow_download) => self.post(&asset_path(name, "/share"), &Download { allow_download }).await,
-            None => self.call(Method::POST, &asset_path(name, "/share")).await,
+        self.save_share(name, allow_download, None).await
+    }
+
+    /// 创建或更新公开链接，未指定的选项保留当前设置
+    pub async fn save_share(
+        &self,
+        name: &str,
+        allow_download: Option<bool>,
+        ai_declared: Option<bool>,
+    ) -> Result<Option<ShareLink>, Error> {
+        if allow_download.is_none() && ai_declared.is_none() {
+            self.call(Method::POST, &asset_path(name, "/share")).await
+        } else {
+            self.post(&asset_path(name, "/share"), &ShareSettings { allow_download, ai_declared }).await
         }
     }
 

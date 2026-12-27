@@ -193,6 +193,7 @@ impl Canvas {
         self.samples.clear();
         self.stop_gallery(cx);
         self.viewer = None;
+        self.public_share = None;
         self.playback.clear(cx);
         self.access_epoch += 1;
         self.busy = false;

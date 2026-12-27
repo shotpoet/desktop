@@ -279,7 +279,7 @@ impl Canvas {
         self.place(body, cx);
     }
 
-    fn info_model(&self, record: &Value, cx: &App) -> String {
+    pub(in crate::canvas) fn info_model(&self, record: &Value, cx: &App) -> String {
         let id = string(&record["model"]);
         if let Some(model) = self.inspector.audio.iter().chain(self.inspector.video.iter()).flatten().find(|m| m["id"] == id)
             && let Some(name) = model["name"].as_str().filter(|name| !name.is_empty())

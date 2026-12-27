@@ -45,6 +45,7 @@ mod pieces;
 mod playback;
 mod posters;
 mod results;
+pub(crate) mod share_output;
 mod surface;
 mod sync;
 mod title;
@@ -156,6 +157,7 @@ pub struct Canvas {
     chat_open: bool,
     assistant: assistant::Assistant,
     viewer: Option<AnyView>,
+    public_share: Option<share_output::Dialog>,
     transfer: Option<transfer::Transfer>,
     eraser: media::EraseState,
     reshoot_pending: Vec<String>,
@@ -275,6 +277,7 @@ impl Canvas {
             chat_open: false,
             assistant: Default::default(),
             viewer: None,
+            public_share: None,
             transfer: None,
             eraser: Default::default(),
             reshoot_pending: vec![],
@@ -828,6 +831,10 @@ impl Render for Canvas {
 
         canvas
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.public_share.is_some() {
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.transfer.is_some() {
                     if event.keystroke.key == "escape" {
                         this.dismiss_transfer(window, cx);
@@ -903,6 +910,7 @@ impl Render for Canvas {
             .children(self.director_progress(cx))
             .children(gallery)
             .children(self.transfer_dialog(window, cx))
+            .children(self.public_share_view(cx))
             .into_any_element()
     }
 }

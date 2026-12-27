@@ -1,6 +1,9 @@
 //! 工作台上的全局浮层：分享弹窗与大图查看；各阶段经 `open_share`、`open_image` 打开，由 `WorkspaceView` 登记并承载
 
-use std::rc::Rc;
+mod links;
+
+use links::LinkOp;
+use std::{rc::Rc, sync::Arc};
 
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -15,7 +18,7 @@ use crate::ui::dialog::modal;
 use crate::ui::icon;
 
 /// 分享的对象：`asset` 为自己的生成结果或上传文件，由用户在弹窗里创建公开链接；否则直接分享 `url`
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct ShareTarget {
     pub asset: Option<String>,
     pub url: Option<String>,
@@ -24,6 +27,9 @@ pub struct ShareTarget {
     pub image: Option<String>,
     pub video: Option<String>,
     pub model: Option<String>,
+    pub has_original: bool,
+    pub ai_generated: bool,
+    pub source: Option<Rc<crate::canvas::share_output::Source>>,
 }
 
 /// 打开分享弹窗的回调
@@ -93,13 +99,20 @@ enum Link {
     /// 还没有公开链接
     None,
     Ready(ShareLink),
-    Failed,
+    Failed(&'static str),
 }
 
 pub struct ShareDialog {
     store: Entity<AppStore>,
     target: ShareTarget,
+    client: Arc<shotpoet_core::api::Client>,
     link: Link,
+    com: bool,
+    download: bool,
+    declared: bool,
+    refresh: bool,
+    suspended: bool,
+    closed: bool,
     busy: bool,
     focus: FocusHandle,
 }
@@ -111,40 +124,37 @@ impl ShareDialog {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        cx.observe_window_activation(window, |dialog, window, cx| dialog.on_activation(window.is_window_active(), cx)).detach();
 
         if let Some(image) = target.image.clone() {
             store.update(cx, |store, cx| store.prefetch_paths(vec![image], cx));
         }
-
-        let mut this = Self { store, link: if target.asset.is_some() { Link::Loading } else { Link::None }, target, busy: false, focus };
-
-        if let Some(asset) = this.target.asset.clone() {
-            let client = this.store.read(cx).client.clone();
-
-            cx.spawn(async move |this, cx| {
-                let result = shotpoet_core::spawn(async move { client.share_link(&asset).await }).await;
-                let _ = this.update(cx, |this, cx| {
-                    this.link = match result {
-                        Ok(Ok(Some(link))) => Link::Ready(link),
-                        Ok(Ok(None)) => Link::None,
-                        _ => Link::Failed,
-                    };
-                    cx.notify();
-                });
-            })
-            .detach();
-        }
-
-        this.busy = false;
+        let mut this = Self {
+            client: store.read(cx).client.clone(),
+            store,
+            target,
+            link: Link::None,
+            busy: false,
+            refresh: false,
+            suspended: false,
+            closed: false,
+            com: false,
+            download: false,
+            declared: false,
+            focus,
+        };
+        this.request(LinkOp::Load, cx);
         this
     }
 
-    fn url(&self, cx: &App) -> String {
+    fn url(&self) -> String {
+        if self.suspended || self.refresh || self.busy {
+            return String::new();
+        }
         match (&self.target.asset, &self.link) {
-            (Some(_), Link::Ready(link)) => {
-                let mut site = shotpoet_core::config::site();
+            (Some(_), Link::Ready(link)) if !link.token.is_empty() => {
+                let mut site = self.client.site().clone();
                 site.set_path(&format!("/s/{}", link.token));
-                let _ = cx;
                 site.to_string()
             }
             (None, _) => self.target.url.clone().unwrap_or_default(),
@@ -152,78 +162,50 @@ impl ShareDialog {
         }
     }
 
-    fn create(&mut self, cx: &mut Context<Self>) {
-        let Some(asset) = self.target.asset.clone() else { return };
-        let client = self.store.read(cx).client.clone();
-        self.busy = true;
-        cx.notify();
-
-        cx.spawn(async move |this, cx| {
-            let result = shotpoet_core::spawn(async move { client.create_share(&asset, None).await }).await;
-            let _ = this.update(cx, |this, cx| {
-                this.busy = false;
-                match result {
-                    Ok(Ok(Some(link))) => this.link = Link::Ready(link),
-                    Ok(Ok(None)) => {}
-                    Ok(Err(error)) => {
-                        let text = crate::store::start::error_text(&error, "share.failed");
-                        crate::ui::toast::error(cx, text);
-                    }
-                    Err(_) => {}
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn revoke(&mut self, cx: &mut Context<Self>) {
-        let Some(asset) = self.target.asset.clone() else { return };
-        let client = self.store.read(cx).client.clone();
-        self.busy = true;
-        cx.notify();
-
-        cx.spawn(async move |this, cx| {
-            let result = shotpoet_core::spawn(async move { client.revoke_share(&asset).await }).await;
-            let _ = this.update(cx, |this, cx| {
-                this.busy = false;
-                match result {
-                    Ok(Ok(())) => {
-                        this.link = Link::None;
-                        crate::ui::toast::show(cx, t("share.revoked"), true);
-                    }
-                    Ok(Err(error)) => {
-                        let text = crate::store::start::error_text(&error, "share.failed");
-                        crate::ui::toast::error(cx, text);
-                    }
-                    Err(_) => {}
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+    fn preference(&self, download: bool, window: &mut Window, cx: &Context<Self>) -> Div {
+        let (id, label, selected) = if download {
+            let value = if let Link::Ready(link) = &self.link { link.allow_download } else { self.download };
+            ("share-download", t("share.allowDownload"), value)
+        } else {
+            let value = if let Link::Ready(link) = &self.link { link.ai_declared } else { self.declared };
+            ("share-declare", t("share.declare"), value)
+        };
+        let dialog = cx.entity();
+        div()
+            .mt(px(16.))
+            .h_flex()
+            .items_center()
+            .gap_3()
+            .t_body()
+            .when(self.busy || self.suspended || matches!(self.link, Link::Failed(_)), |row| row.opacity(0.48))
+            .child(div().flex_1().child(label))
+            .child(crate::ui::switch::switch(id, selected, window, cx, move |value, _, cx| {
+                dialog.update(cx, |this, cx| this.toggle(download, value, cx));
+            }))
     }
 }
 
 impl Render for ShareDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.theme();
-        let url = self.url(cx);
+        let url = self.url();
         let images = self.store.read(cx).images.clone();
         let has_media = self.target.image.is_some() || self.target.video.is_some();
         let asset = self.target.asset.is_some();
         let width = (f32::from(window.viewport_size().width) - 32.).min(440.);
 
+        let height = (f32::from(window.viewport_size().height) - if self.com { 560. } else { 416. }).clamp(100., 240.);
         let preview = has_media.then(|| {
             let image = self.target.image.as_deref().and_then(|path| match images.get(path) {
                 Some(Thumb::Ready(image)) => Some(image),
                 _ => None,
             });
 
+            let missing = image.is_none();
             div()
                 .relative()
                 .mt(px(24.))
-                .h(px(240.))
+                .h(px(height))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -231,6 +213,15 @@ impl Render for ShareDialog {
                 .rounded(px(16.))
                 .bg(p.background)
                 .children(image.map(|image| img(ImageSource::Image(image)).size_full().object_fit(ObjectFit::Contain)))
+                .when(missing, |frame| {
+                    frame.children(
+                        self.target
+                            .source
+                            .as_ref()
+                            .and_then(|source| source.poster(cx))
+                            .map(|poster| img(poster).size_full().object_fit(ObjectFit::Contain)),
+                    )
+                })
                 .when(self.target.video.is_some(), |frame| {
                     frame.child(div().absolute().top(px(12.)).left(px(12.)).child(icon("play-circle", 20, p.on_image)))
                 })
@@ -261,7 +252,7 @@ impl Render for ShareDialog {
                     .cursor_pointer()
                     .hover(|b| b.bg(p.surface_hover).text_color(p.primary))
                     .child(t("share.revoke"))
-                    .on_click(cx.listener(|this, _, _, cx| this.revoke(cx)))
+                    .on_click(cx.listener(|this, _, _, cx| this.request(LinkOp::Revoke, cx)))
             });
 
             div()
@@ -278,6 +269,25 @@ impl Render for ShareDialog {
                 )
                 .child(div().mt(px(4.)).t_caption().text_color(p.tertiary).child(t("share.publicHint")))
         });
+
+        let notice = (asset && self.com).then(|| {
+            let row = if self.can_declare() {
+                self.preference(false, window, cx)
+            } else {
+                div().mt(px(16.)).t_caption_strong().child(t(if self.target.model.is_some() { "share.generated" } else { "share.mixed" }))
+            };
+            let policy = self.client.site().join("/acceptable-use.html#ai-labels").ok();
+            div().child(row).child(div().mt_2().t_caption().text_color(p.secondary).child(t("share.labelsHint"))).child(
+                div().id("share-label-policy").t_caption().text_color(p.accent).cursor_pointer().child(t("share.policy")).on_click(
+                    move |_, _, cx| {
+                        if let Some(url) = &policy {
+                            cx.open_url(url.as_str());
+                        }
+                    },
+                ),
+            )
+        });
+        let download = (asset && self.original()).then(|| self.preference(true, window, cx));
 
         let link_row: AnyElement = match (&self.link, asset) {
             (Link::None, true) => div()
@@ -296,14 +306,19 @@ impl Render for ShareDialog {
                 .child(t(if self.busy { "share.creating" } else { "share.create" }))
                 .on_click(cx.listener(|this, _, _, cx| this.create(cx)))
                 .into_any_element(),
-            (Link::Failed, true) => div()
+            (Link::Failed(message), true) => div()
                 .mt(px(16.))
                 .h(px(48.))
-                .flex()
+                .h_flex()
                 .items_center()
+                .gap_2()
                 .t_body()
                 .text_color(p.tertiary)
-                .child(t("share.loadFailed"))
+                .child(div().flex_1().child(t(message)))
+                .child(
+                    crate::ui::button::outline("share-retry", t("common.retry"))
+                        .on_click(cx.listener(|this, _, _, cx| this.request(LinkOp::Load, cx))),
+                )
                 .into_any_element(),
             _ => {
                 let copy_url = url.clone();
@@ -335,8 +350,8 @@ impl Render for ShareDialog {
                             .t_body_strong()
                             .when(ready, |button| button.cursor_pointer())
                             .child(t("share.copy"))
-                            .on_click(cx.listener(move |_this, _, _, cx| {
-                                if copy_url.is_empty() {
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if copy_url.is_empty() || !this.current(cx) || this.url() != copy_url {
                                     return;
                                 }
                                 cx.write_to_clipboard(ClipboardItem::new_string(copy_url.clone()));
@@ -347,15 +362,16 @@ impl Render for ShareDialog {
             }
         };
 
-        let image_url = self.target.image.as_ref().map(|path| {
-            let mut site = shotpoet_core::config::site();
-            site.set_path(path);
-            site.to_string()
-        });
+        let image_url = match &self.link {
+            Link::Ready(link) if asset => link.image.clone(),
+            _ if !asset => self.target.image.as_ref().and_then(|path| self.client.site().join(path).ok()).map(|url| url.to_string()),
+            _ => None,
+        };
         let platforms = div().mt(px(24.)).h_flex().justify_between().gap(px(8.)).children(PLATFORMS.iter().map(|platform| {
             let href =
                 if url.is_empty() { String::new() } else { platform_href(platform.name, &url, &self.target.title, image_url.as_deref()) };
             let enabled = !href.is_empty();
+            let link = url.clone();
 
             div()
                 .id(SharedString::from(format!("share-{}", platform.name)))
@@ -370,27 +386,27 @@ impl Render for ShareDialog {
                 .when(enabled, |button| button.cursor_pointer().hover(|b| b.border_color(p.border_strong)))
                 .tooltip(crate::ui::tooltip::text(platform.name))
                 .child(icon(platform.icon, 20, if enabled { p.primary } else { p.disabled }))
-                .on_click(move |_, _, cx| {
-                    if enabled {
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if enabled && this.current(cx) && this.url() == link {
                         cx.open_url(&href);
                     }
-                })
+                }))
         }));
 
         let panel = div()
             .id("share-dialog")
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
                     cx.stop_propagation();
-                    cx.emit(DismissEvent);
+                    this.close(cx);
                 }
             }))
             .relative()
             .v_flex()
             .w(px(width))
             .max_h(window.viewport_size().height - px(32.))
-            .overflow_hidden()
+            .overflow_y_scroll()
             .rounded(px(20.))
             .bg(p.surface)
             .text_color(p.primary)
@@ -400,7 +416,10 @@ impl Render for ShareDialog {
             .children(preview)
             .children(titles)
             .children(header)
+            .children(notice)
+            .children(download)
             .child(link_row)
+            .when(self.com, |panel| panel.child(div().mt(px(16.)).t_caption().text_color(p.secondary).child(t("share.externalHint"))))
             .child(platforms)
             .child(
                 div()
@@ -418,11 +437,11 @@ impl Render for ShareDialog {
                     .cursor_pointer()
                     .hover(|b| b.bg(p.surface_hover))
                     .child(icon("close", 20, p.primary))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
+                    .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
             );
 
         let entity = cx.entity();
 
-        modal(window, p, panel, move |_, cx| entity.update(cx, |_, cx| cx.emit(DismissEvent))).into_any_element()
+        modal(window, p, panel, move |_, cx| entity.update(cx, |this, cx| this.close(cx))).into_any_element()
     }
 }

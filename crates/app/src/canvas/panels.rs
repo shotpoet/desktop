@@ -296,6 +296,15 @@ impl Canvas {
                                     this.favorite_output(asset.clone(), !favorite, cx);
                                 }
                             })));
+                            if matches!(media(node), "image" | "video")
+                                && output(node)["kind"] != "audio"
+                                && (node["generation"].is_object() || node["upload"].is_object())
+                            {
+                                let source = asset.clone();
+                                body = body.child(item("share", "common.share").on_click(cx.listener(move |this, _, window, cx| {
+                                    this.share_output(source.clone(), window, cx);
+                                })));
+                            }
                             body = body.child(
                                 item("nav-library", "common.addToCollections")
                                     .on_click(cx.listener(move |this, _, window, cx| this.open_collections(asset.clone(), window, cx))),
