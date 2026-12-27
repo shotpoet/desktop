@@ -23,7 +23,7 @@ pub(super) fn array(value: &Value) -> &[Value] {
 }
 
 pub(super) fn snap(n: f32) -> f32 {
-    (n / 8.).round() * 8.
+    (n / 8. + 0.5).floor() * 8.
 }
 
 pub(super) fn output(node: &Value) -> &Value {
@@ -97,6 +97,86 @@ impl Rect {
     }
 
     pub fn from_node(node: &Value) -> Self {
+        NodeSizes::new(&[]).rect(node)
+    }
+}
+
+fn ratio_value(ratio: &str) -> Option<f64> {
+    let (w, h) = ratio.split_once(':')?;
+    let (w, h) = (w.parse::<f64>().ok()?, h.parse::<f64>().ok()?);
+    (w > 0. && h > 0. && w.is_finite() && h.is_finite()).then_some(w / h)
+}
+
+fn own_aspect(node: &Value) -> Option<f64> {
+    if node["scene"].is_object() {
+        return Some(node["scene"]["ratio"].as_str().and_then(ratio_value).unwrap_or(16. / 9.));
+    }
+    let out = output(node);
+    if let Some(aspect) = out["aspect"].as_f64().filter(|n| *n > 0.) {
+        return Some(aspect);
+    }
+    if let (Some(w), Some(h)) = (out["width"].as_f64(), out["height"].as_f64())
+        && w > 0.
+        && h > 0.
+    {
+        return Some(w / h);
+    }
+    let ratio = if node["kind"] == "draft" {
+        node["draft"]["ratio"].as_str()
+    } else {
+        node["generation"]["ratio"].as_str().or_else(|| node["upload"]["generation"]["ratio"].as_str())
+    };
+    match ratio {
+        Some("auto") => None,
+        _ => Some(ratio.and_then(ratio_value).unwrap_or(1.)),
+    }
+}
+
+fn aspect_input(node: &Value) -> Option<&str> {
+    let payload = if node["kind"] == "draft" { &node["draft"] } else { &node["generation"] };
+    let editing = payload["videoEdit"].is_object();
+    let input = array(&node["inputs"])
+        .iter()
+        .find(|v| if editing { v["role"] == "video" } else { !matches!(v["role"].as_str(), Some("video" | "audio" | "prompt")) })?;
+    input["node"].as_str().filter(|&s| s != key(node))
+}
+
+/// 自动比例沿首张图片或编辑原片查找，跨过画框和隐藏编组。缓存只在本次布局内使用
+pub(super) struct NodeSizes<'a> {
+    all: &'a [Value],
+    sources: Option<HashMap<&'a str, &'a Value>>,
+    aspects: HashMap<&'a str, f64>,
+}
+
+impl<'a> NodeSizes<'a> {
+    pub(super) fn new(all: &'a [Value]) -> Self {
+        Self { all, sources: None, aspects: HashMap::new() }
+    }
+
+    fn aspect(&mut self, mut node: &'a Value) -> f64 {
+        let mut path = Vec::new();
+        let aspect = loop {
+            if let Some(&aspect) = self.aspects.get(key(node)) {
+                break aspect;
+            }
+            if let Some(aspect) = own_aspect(node) {
+                break aspect;
+            }
+            let source = aspect_input(node)
+                .and_then(|id| self.sources.get_or_insert_with(|| self.all.iter().map(|n| (key(n), n)).collect()).get(id).copied());
+            let Some(source) = source.filter(|_| path.len() < self.all.len()) else {
+                break if media(node) == "video" { 16. / 9. } else { 1. };
+            };
+            path.push(key(node));
+            node = source;
+        };
+        for id in path {
+            self.aspects.insert(id, aspect);
+        }
+        aspect
+    }
+
+    pub(super) fn rect(&mut self, node: &'a Value) -> Rect {
         let x = num(&node["x"]);
         let y = num(&node["y"]);
         let kind = media(node);
@@ -113,23 +193,14 @@ impl Rect {
             }
             "audio" => (350., 160.),
             _ => {
-                let out = output(node);
-                let ratio = node["draft"]["ratio"]
-                    .as_str()
-                    .or_else(|| node["generation"]["ratio"].as_str())
-                    .or_else(|| node["scene"]["ratio"].as_str());
-                let ratio = ratio.and_then(|r| r.split_once(':')).and_then(|(a, b)| Some(a.parse::<f32>().ok()? / b.parse::<f32>().ok()?));
-                let aspect = if num(&out["width"]) > 0. && num(&out["height"]) > 0. {
-                    num(&out["width"]) / num(&out["height"])
-                } else {
-                    ratio.filter(|r| *r > 0.).unwrap_or(if kind == "video" { 16. / 9. } else { 1. })
-                }
-                .clamp(0.05, 20.);
-                let w = (350. * aspect.max(1.)).min(622.).min(622. * aspect);
-                (w.round(), (w / aspect).round())
+                let aspect = self.aspect(node);
+                let ratio = aspect.max(aspect.recip());
+                let long = (350. * ratio).min(622.).round() as f32;
+                let short = (622. / ratio).clamp(1., 350.).round() as f32;
+                if aspect >= 1. { (long, short) } else { (short, long) }
             }
         };
-        Self { x, y, w, h }
+        Rect { x, y, w, h }
     }
 }
 
@@ -206,13 +277,17 @@ fn parents_of<'a>(all: impl IntoIterator<Item = &'a Value>, visible: &[&'a Value
     parents
 }
 
-pub(super) fn free_spot(mut r: Rect, occupied: impl Iterator<Item = Rect>) -> Rect {
-    r.x = snap(r.x);
-    r.y = snap(r.y);
-    clear_column(r, occupied, HEAD)
+/// 从原点每次下移 40，越过占用区后再吸附到网格
+pub(super) fn free_spot(r: Rect, occupied: impl Iterator<Item = Rect>) -> Rect {
+    let next = clear_top(r, occupied, HEAD, |y| r.y + ((y - r.y) / 40.).ceil() * 40.);
+    Rect { x: snap(next.x), y: snap(next.y), ..next }
 }
 
-pub(super) fn clear_column(mut r: Rect, occupied: impl Iterator<Item = Rect>, head: f32) -> Rect {
+pub(super) fn clear_column(r: Rect, occupied: impl Iterator<Item = Rect>, head: f32) -> Rect {
+    clear_top(r, occupied, head, |y| (y / 8.).ceil() * 8.)
+}
+
+fn clear_top(mut r: Rect, occupied: impl Iterator<Item = Rect>, head: f32, advance: impl Fn(f32) -> f32) -> Rect {
     let mut column: Vec<_> = occupied.filter(|v| v.x < r.x + r.w + 16. && v.x + v.w + 16. > r.x).collect();
     column.sort_by(|a, b| a.y.total_cmp(&b.y));
     for v in column {
@@ -220,15 +295,40 @@ pub(super) fn clear_column(mut r: Rect, occupied: impl Iterator<Item = Rect>, he
             break;
         }
         if v.y + v.h + head + 16. > r.y {
-            r.y = ((v.y + v.h + head + 16.) / 8.).ceil() * 8.;
+            r.y = advance(v.y + v.h + head + 16.);
         }
     }
     r
 }
 
+/// 旧版节点宽 220。按原坐标从上到下、从左到右处理，仅移动与其他节点或名称行重叠的节点
+pub(super) fn upgrade(nodes: &mut [Value], ratio: f64) {
+    let mut sizes = NodeSizes::new(nodes);
+    let mut boxes: Vec<_> = nodes.iter().enumerate().filter(|(_, n)| positioned(n)).map(|(i, n)| (i, sizes.rect(n))).collect();
+    boxes.sort_by(|(a, _), (b, _)| {
+        let compare = |field: &str| nodes[*a][field].as_f64().unwrap_or_default().total_cmp(&nodes[*b][field].as_f64().unwrap_or_default());
+        compare("y").then_with(|| compare("x"))
+    });
+    let scaled = |value: &Value| (((value.as_f64().unwrap_or_default() * ratio / 8.) + 0.5).floor() * 8.) as f32;
+    let mut occupied = Vec::<Rect>::with_capacity(boxes.len());
+    for (i, mut r) in boxes {
+        let node = &mut nodes[i];
+        r.x = scaled(&node["x"]);
+        r.y = scaled(&node["y"]);
+        let with_titles = Rect { y: r.y - HEAD, h: r.h + 2. * HEAD, ..r };
+        if occupied.iter().any(|other| other.overlaps(with_titles)) {
+            r = free_spot(r, occupied.iter().copied());
+        }
+        node["x"] = r.x.into();
+        node["y"] = r.y.into();
+        occupied.push(r);
+    }
+}
+
 /// 先按主输入构建树，计算每列最大宽度与各子树高度，再将父节点和子树垂直居中
 pub(super) fn arrange(all: &[Value], nodes: &[&Value], free_center: Option<XY>) -> HashMap<String, Rect> {
-    let mut rects: HashMap<_, _> = nodes.iter().map(|n| (key(n).to_owned(), Rect::from_node(n))).collect();
+    let mut sizes = NodeSizes::new(all);
+    let mut rects: HashMap<_, _> = nodes.iter().map(|n| (key(n).to_owned(), sizes.rect(n))).collect();
     if free_center.is_some() && nodes.iter().all(|n| positioned(n)) {
         return rects;
     }
@@ -237,7 +337,7 @@ pub(super) fn arrange(all: &[Value], nodes: &[&Value], free_center: Option<XY>) 
     if let Some(center) = free_center {
         let Forest { roots, children } = forest;
         let mut placed: Vec<_> =
-            all.iter().filter(|n| positioned(n)).map(|n| rects.get(key(n)).copied().unwrap_or_else(|| Rect::from_node(n))).collect();
+            all.iter().filter(|n| positioned(n)).map(|n| rects.get(key(n)).copied().unwrap_or_else(|| sizes.rect(n))).collect();
         let loose: HashSet<_> = nodes.iter().filter(|n| !positioned(n)).map(|n| key(n)).collect();
         let mut order = roots;
         let mut i = 0;

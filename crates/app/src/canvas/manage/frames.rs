@@ -56,6 +56,7 @@ pub(in crate::canvas) struct FrameDrag {
 impl FrameDrag {
     fn new(canvas: &Canvas, frame: &Value, start: XY, resize: bool) -> Self {
         let initial = canvas.frame_boxes[key(frame)];
+        let mut sizes = layout::NodeSizes::new(&canvas.nodes);
         let nodes = canvas
             .nodes
             .iter()
@@ -69,7 +70,7 @@ impl FrameDrag {
                 } else if !member {
                     return None;
                 }
-                let rect = canvas.boxes.get(key(node)).copied().or_else(|| layout::positioned(node).then(|| Rect::from_node(node)))?;
+                let rect = canvas.boxes.get(key(node)).copied().or_else(|| layout::positioned(node).then(|| sizes.rect(node)))?;
                 Some(Origin { key: key(node).to_owned(), rect, position: placed(node), member })
             })
             .collect();
@@ -218,7 +219,7 @@ impl Canvas {
         }
         let members: Vec<_> = self.visible_nodes().into_iter().filter(|n| n["frame"] == id).collect();
         let all: Vec<_> = self.nodes.iter().filter(|n| n["frame"] == id).collect();
-        let positions = layout::frame_members(&all, &members);
+        let positions = layout::frame_members(&all, &members, &mut layout::NodeSizes::new(&self.nodes));
         let Some(outer) = positions.values().copied().reduce(Rect::union).map(Rect::around) else { return };
         let current = bounds(frame);
         let mut nodes = vec![];

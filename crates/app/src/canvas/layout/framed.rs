@@ -2,9 +2,9 @@
 
 use super::*;
 
-pub(in crate::canvas) fn frame_members<'a>(all: &[&'a Value], visible: &[&'a Value]) -> Boxes {
+pub(in crate::canvas) fn frame_members<'a>(all: &[&'a Value], visible: &[&'a Value], sizes: &mut NodeSizes<'a>) -> Boxes {
     let parents = parents_of(all.iter().copied(), visible);
-    let positions = visible.iter().map(|n| (key(n).to_owned(), Rect::from_node(n))).collect();
+    let positions = visible.iter().map(|n| (key(n).to_owned(), sizes.rect(n))).collect();
     Forest::new(visible.iter().map(|n| key(n)), &parents).layout(positions, 120.)
 }
 
@@ -33,6 +33,7 @@ pub(in crate::canvas) fn arrange_frames(all: &[Value], visible: &[&Value], frame
     let mut units = vec![];
     let mut owners = HashMap::new();
     let mut sizes = Boxes::new();
+    let mut node_sizes = NodeSizes::new(all);
     let mut ancestors = HashMap::new();
     for &n in &ordered {
         let id = key(n);
@@ -51,7 +52,7 @@ pub(in crate::canvas) fn arrange_frames(all: &[Value], visible: &[&Value], frame
         } else if shown.contains(id) {
             units.push((order, time, id));
             owners.insert(id, id);
-            sizes.insert(id.to_owned(), Rect::from_node(n));
+            sizes.insert(id.to_owned(), node_sizes.rect(n));
         }
         if let Some(p) = parent(n) {
             ancestors.insert(id, p);
@@ -87,7 +88,7 @@ pub(in crate::canvas) fn arrange_frames(all: &[Value], visible: &[&Value], frame
             units.push((i64::MAX, 0, name));
         }
         let visible: Vec<_> = own.iter().copied().filter(|n| shown.contains(key(n))).collect();
-        let placed = frame_members(own, &visible);
+        let placed = frame_members(own, &visible, &mut node_sizes);
         let size = placed.values().copied().reduce(Rect::union).map(Rect::around).unwrap_or(Rect {
             w: 350.,
             h: if folded.contains(id) { 96. } else { 200. },

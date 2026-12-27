@@ -99,6 +99,13 @@ impl Canvas {
         self.load(false, cx);
     }
 
+    pub(super) fn retry_board(&mut self, cx: &mut Context<Self>) {
+        if self.legacy_layout {
+            self.failed = false;
+        }
+        self.load(true, cx);
+    }
+
     pub(super) fn deny_access(&mut self, cx: &mut Context<Self>) {
         self.failed = true;
         self.denied = true;
@@ -112,6 +119,7 @@ impl Canvas {
         self.name.clear();
         self.title = Default::default();
         self.at = 0;
+        self.legacy_layout = false;
         self.room = Default::default();
         self.viewer = None;
         self.video_posters = Default::default();
@@ -186,7 +194,8 @@ impl Canvas {
             self.full_pending |= full;
             return;
         }
-        let full = std::mem::take(&mut self.full_pending) || full;
+        // 旧版坐标必须整板换算，不能直接合并未换算的增量
+        let full = std::mem::take(&mut self.full_pending) || full || self.legacy_layout;
         self.refresh_pending = false;
         self.loading = true;
         let client = self.store.read(cx).client.clone();
@@ -271,6 +280,7 @@ impl Canvas {
         self.title.linked = serde_json::from_value(snapshot.project["agent"].clone()).ok();
         let name = snapshot.project["name"].as_str().unwrap_or_default();
         if !first
+            && !self.legacy_layout
             && !self.realtime()
             && snapshot.content.at == 0
             && !self.failed
@@ -296,44 +306,40 @@ impl Canvas {
         self.auto = snapshot.board["mode"] == "auto";
         let viewport = &snapshot.board["viewport"];
         let upgrade = snapshot.board["layoutVersion"].as_u64().is_some_and(|version| version < u64::from(LAYOUT_VERSION));
-        let ratio = if upgrade { 622. / 220. } else { 1. };
+        let may_upgrade = upgrade && self.can_edit(&snapshot.content, cx);
+        let retry_required = may_upgrade && self.legacy_layout && self.failed;
+        self.legacy_layout = upgrade;
+        let ratio = if upgrade { 622_f64 / 220. } else { 1. };
         if first && viewport.is_object() {
-            self.scale = (num(&viewport["scale"]) / ratio).clamp(0.05, 8.);
+            self.scale = (num(&viewport["scale"]) / ratio as f32).clamp(0.05, 8.);
             self.camera = (num(&viewport["x"]), num(&viewport["y"]));
         }
         self.nodes = std::mem::take(&mut snapshot.content.nodes);
-        if upgrade {
-            let mut occupied: Vec<Rect> = vec![];
-            self.nodes.sort_by(|a, b| num(&a["y"]).total_cmp(&num(&b["y"])));
-            for n in &mut self.nodes {
-                if !n["x"].is_number() || !n["y"].is_number() {
-                    continue;
-                }
-                let mut r = Rect::from_node(n);
-                r.x = snap(r.x * ratio);
-                r.y = snap(r.y * ratio);
-                while let Some(old) = occupied.iter().find(|old| old.overlaps(r.around())) {
-                    r.y = snap(old.y + old.h + 100.);
-                }
-                n["x"] = json!(r.x);
-                n["y"] = json!(r.y);
-                occupied.push(r);
-            }
-        }
-        self.finish_read(snapshot.content, cx);
-        if upgrade && !self.read_only {
-            let positions: Value = self
-                .nodes
+        let positions = |nodes: &[Value]| {
+            nodes
                 .iter()
-                .filter(|n| n["x"].is_number() && n["y"].is_number())
+                .filter(|n| layout::positioned(n))
                 .map(|n| (key(n).to_owned(), json!([n["x"], n["y"]])))
                 .collect::<serde_json::Map<_, _>>()
-                .into();
-            let mut body = json!({"positions":positions,"layoutVersion":LAYOUT_VERSION,"upgrade":true});
-            if viewport.is_object() && self.member_view.is_none() && self.owner() {
+        };
+        let expected = (may_upgrade && !retry_required).then(|| positions(&self.nodes));
+        if upgrade {
+            layout::upgrade(&mut self.nodes, ratio);
+        }
+        self.finish_read(snapshot.content, cx);
+        if retry_required {
+            self.failed = true;
+        }
+        if let Some(expected) = expected {
+            let mut body = json!({
+                "positions":positions(&self.nodes), "layoutVersion":LAYOUT_VERSION, "upgrade":true,
+                "expectPositions":expected, "expectMode":snapshot.board["mode"]
+            });
+            if viewport.is_object() && self.member_view.is_none() && !self.guest {
                 body["viewport"] = self.viewport();
             }
-            self.send(Method::PUT, self.endpoint("layout"), body, cx);
+            self.writes.push_back((Command::new(Method::PUT, self.endpoint("layout"), body), Direction::Normal));
+            self.run_next(cx);
         }
         if first {
             if let Some(asset) = self.requested_asset.take()
@@ -359,7 +365,7 @@ impl Canvas {
     }
 
     pub(super) fn apply_delta(&mut self, mut delta: Delta, cx: &mut Context<Self>) -> bool {
-        if delta.content.at < self.at {
+        if self.legacy_layout || delta.content.at < self.at {
             self.load(true, cx);
             return false;
         }
@@ -399,7 +405,8 @@ impl Canvas {
         self.at = content.at;
         self.groups = content.groups;
         self.frames = content.frames;
-        self.read_only = !editable;
+        // 升级成功后重新读取整张画布，换算完成前不允许用新版坐标修改旧版布局
+        self.read_only = !editable || self.legacy_layout;
         self.denied = false;
         self.sign_in = self.guest && content.sign_in && !self.client(cx).has_session();
         self.update_live_access(cx);
@@ -714,6 +721,9 @@ impl Canvas {
                         }
                     }
                     Err(err) => {
+                        if this.legacy_layout && command.body["upgrade"] == true {
+                            this.failed = true;
+                        }
                         if command.body["onlyUnplaced"] == true && command.body["mode"].is_null() {
                             match err {
                                 Error::Unauthorized => this.store.update(cx, |_, cx| cx.emit(SessionExpired)),

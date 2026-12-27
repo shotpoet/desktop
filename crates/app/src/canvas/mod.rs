@@ -112,6 +112,7 @@ pub struct Canvas {
     failed: bool,
     refresh_pending: bool,
     full_pending: bool,
+    legacy_layout: bool,
     loose: bool,
     revision: u64,
     writes: VecDeque<(Command, Direction)>,
@@ -216,6 +217,7 @@ impl Canvas {
             failed: false,
             refresh_pending: false,
             full_pending: false,
+            legacy_layout: false,
             loose: false,
             revision: 0,
             writes: VecDeque::new(),
@@ -661,7 +663,7 @@ impl Render for Canvas {
                     "canvas.addTo.loading"
                 }))
                 .when(self.failed, |d| {
-                    d.child(button::outline("board-retry", t("common.retry")).on_click(cx.listener(|this, _, _, cx| this.load(true, cx))))
+                    d.child(button::outline("board-retry", t("common.retry")).on_click(cx.listener(|this, _, _, cx| this.retry_board(cx))))
                 });
         } else if !self.studio.editing() && !self.cut.full() {
             self.load_video_poster(cx);
@@ -690,7 +692,7 @@ impl Render for Canvas {
                     div().absolute().top(px(12.)).left(px(84.)).child(
                         button::outline("refresh-board", t("common.retry"))
                             .icon("sync")
-                            .on_click(cx.listener(|this, _, _, cx| this.load(true, cx))),
+                            .on_click(cx.listener(|this, _, _, cx| this.retry_board(cx))),
                     ),
                 );
             }
