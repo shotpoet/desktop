@@ -1,0 +1,8 @@
+{
+  "remove": "Delete version {number}?",
+  "removeText": "The node will switch to an adjacent text version.",
+  "blockDelete": "This version has unsaved changes. Save them as a new node or discard them first.",
+  "draft": "Draft",
+  "kept": "Version {number} has unsaved changes. Switch back to continue editing.",
+  "checking": "Checking versions…"
+}

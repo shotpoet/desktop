@@ -850,6 +850,7 @@ impl Render for Canvas {
             .children(self.photo_view(window, cx))
             .children(self.run_dialog(window, cx))
             .children(self.watch_dialog(window, cx))
+            .children(self.node_history_dialog(window, cx))
             .children(self.director_progress(cx))
             .into_any_element()
     }

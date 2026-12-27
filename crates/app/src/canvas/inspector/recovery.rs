@@ -88,6 +88,12 @@ impl Canvas {
         let id = edit.editor.entity_id();
         let key = edit.key.clone();
         let exists = self.node(&key).is_some_and(|node| edit.matches(node)) && self.boxes.contains_key(&key);
+        let version = self
+            .node(&key)
+            .filter(|node| !exists && self.owner() && edit.kind == "generation" && node["kind"] == "generation")
+            .and_then(|node| array(&node["versions"]).iter().position(|id| id == &edit.version));
+        let browsable = version.is_some() && self.selected.len() == 1 && self.selected[0] == key;
+        let history_key = key.clone();
         let p = cx.theme();
         let prompt = display_prompt(&edit.value);
         let preview = [prompt.text().as_ref(), string(&edit.value["script"]["title"]), string(&edit.value["name"])]
@@ -127,19 +133,32 @@ impl Canvas {
             .p(px(14.))
             .t_body()
             .text_color(p.primary)
-            .child(t(if !exists {
-                "canvasInspector.detached"
-            } else if edit.save_error == Some(SaveError::Retrying) {
-                "canvasInspector.retrying"
+            .child(if let Some(index) = version {
+                t_with("canvasVersions.kept", &[("number", (index + 1).to_string())])
             } else {
-                "canvasInspector.unsaved"
-            }))
+                t(if !exists {
+                    "canvasInspector.detached"
+                } else if edit.save_error == Some(SaveError::Retrying) {
+                    "canvasInspector.retrying"
+                } else {
+                    "canvasInspector.unsaved"
+                })
+            })
             .when(!preview.is_empty(), |d| d.child(div().truncate().t_small().text_color(p.secondary).child(preview)))
             .child(
                 div()
                     .h_flex()
                     .gap(px(8.))
                     .justify_end()
+                    .flex_wrap()
+                    .when(browsable, |row| {
+                        row.child(
+                            button::outline("resume-version", t("canvas.history.title"))
+                                .small()
+                                .disabled(pending)
+                                .on_click(cx.listener(move |this, _, _, cx| this.open_node_history(&history_key, cx))),
+                        )
+                    })
                     .child(
                         button::outline("discard-lost", t("canvas.composer.discard"))
                             .small()

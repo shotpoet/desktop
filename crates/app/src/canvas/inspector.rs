@@ -23,6 +23,7 @@ use crate::ui::{
 mod changes;
 mod controls;
 mod fixed;
+mod history;
 mod motion;
 mod panel;
 pub(super) mod params;
@@ -56,6 +57,7 @@ pub(super) struct Inspector {
     audio: Option<Vec<Value>>,
     video: Option<Vec<Value>>,
     ranges: fixed::Ranges,
+    history: history::History,
     fetching: bool,
     run: run::RunState,
 }

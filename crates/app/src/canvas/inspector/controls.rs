@@ -161,7 +161,6 @@ impl Canvas {
             return;
         }
         match id {
-            "version" => return self.save_and_send(Method::PUT, "version", json!({"generation":choice}), cx),
             "chosen" => {
                 let path = format!("/api/canvas/nodes/{}", edit.key);
                 self.flush_inspector(cx);

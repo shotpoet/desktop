@@ -3,11 +3,7 @@
 use super::super::layout::{media, output};
 use super::controls::{label, section};
 use super::*;
-use crate::ui::{dialog, tooltip};
-
-fn version_state(node: &Value) -> Value {
-    json!([node["generation"]["key"], node["output"], node["versions"]])
-}
+use crate::ui::tooltip;
 
 fn token_chip(token: &gpui_kit::component::input::InlineTokenContext, _: &mut Window, cx: &mut App) -> AnyElement {
     let p = cx.theme();
@@ -113,48 +109,25 @@ impl Canvas {
     }
 
     fn version_controls(&self, node: &Value, edit: &Edit, cx: &Context<Self>) -> Div {
-        let versions = array(&node["versions"]);
-        let current = if edit.kind == "generation" { &node["generation"]["key"] } else { &node["output"] };
-        let options = versions
-            .iter()
-            .enumerate()
-            .rev()
-            .map(|(i, key)| (t_with("canvas.history.version", &[("number", (i + 1).to_string())]), key.clone()))
-            .collect();
-        section().child(self.pick("version", t("canvas.history.title"), current, options, cx)).when(!self.read_only, |row| {
-            row.child(
-                button::outline("delete-node-version", t("canvas.menu.deleteVersion"))
-                    .small()
-                    .disabled(self.busy || running(node))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let target = cx.entity().downgrade();
-                        let selected = this.selected.clone();
-                        let expected = selected.first().and_then(|id| this.node(id)).map(version_state);
-                        dialog::confirm(
-                            cx,
-                            dialog::Confirm {
-                                title: t("canvas.menu.deleteVersion").into(),
-                                text: t("canvasInspector.removeVersion").into(),
-                                ok: t("common.delete").into(),
-                                danger: true,
-                                on_ok: std::rc::Rc::new(move |_, cx| {
-                                    let _ = target.update(cx, |this, cx| {
-                                        if this.selected == selected
-                                            && expected.is_some()
-                                            && expected
-                                                == selected.first().and_then(|id| this.node(id)).filter(|n| !running(n)).map(version_state)
-                                        {
-                                            this.save_and_send(Method::DELETE, "version", Value::Null, cx);
-                                        } else {
-                                            toast::error(cx, t("canvas.history.changed"));
-                                        }
-                                    });
-                                }),
-                            },
-                        );
-                    })),
-            )
-        })
+        let row = section().child(self.node_history_button(node, cx));
+        if edit.modified() && edit.save_error.is_none() {
+            let id = edit.editor.entity_id();
+            return row.child(
+                div().id("fork-version-hint").tooltip(tooltip::text(t("canvasVersions.blockDelete"))).child(
+                    button::outline("fork-node-version", t("canvas.director.fork"))
+                        .small()
+                        .fill()
+                        .busy(self.busy || self.failed || self.loading)
+                        .on_click(cx.listener(move |this, _, window, cx| this.fork_edit(id, window, cx))),
+                ),
+            );
+        }
+        row.child(
+            button::outline("delete-node-version", t("canvas.menu.deleteVersion"))
+                .small()
+                .busy(self.busy || self.failed || running(node) || self.in_run(&edit.key) || edit.save_error.is_some())
+                .on_click(cx.listener(|this, _, _, cx| this.confirm_node_version_deletion(cx))),
+        )
     }
 
     pub(super) fn script_expansion(&self, script: &Value, edit: &Edit, cx: &Context<Self>) -> Div {
