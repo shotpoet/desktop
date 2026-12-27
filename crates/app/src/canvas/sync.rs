@@ -536,6 +536,16 @@ impl Canvas {
             let command = std::sync::Arc::new(command);
             let request = command.clone();
             let result = shotpoet_core::spawn(async move {
+                if request.method == Method::PATCH
+                    && let Some(project) = request.path.strip_prefix("/api/canvas/projects/")
+                    && let Some(before) = request.body["expectName"].as_str()
+                {
+                    let current = client.canvas_projects().await?;
+                    if !current.iter().any(|p| p.key == project && p.name == before) {
+                        return Err(Error::Status { status: 409, message: String::new() });
+                    }
+                    return client.canvas_write(&id, Method::PATCH, &request.path, &json!({"name": request.body["name"]})).await;
+                }
                 if realtime {
                     client.canvas_write(&id, request.method.clone(), &request.path, &request.body).await
                 } else {
@@ -571,6 +581,7 @@ impl Canvas {
                         this.reshoot_pending.clear();
                         this.closing = false;
                         let conflict = matches!(err, Error::Status { status: 409, .. });
+                        let project_conflict = conflict && command.path.starts_with("/api/canvas/projects/");
                         let retry = this.retry_inspector(&err, cx);
                         this.director_error(&err, cx);
                         while let Some((pending, origin)) = this.writes.pop_back() {
@@ -589,7 +600,9 @@ impl Canvas {
                         if matches!(err, Error::Unauthorized) {
                             this.store.update(cx, |_, cx| cx.emit(SessionExpired));
                         }
-                        let message = if conflict {
+                        let message = if project_conflict {
+                            t("canvasCollab.projectChanged")
+                        } else if conflict {
                             t(if !matches!(direction, Direction::Undo | Direction::Redo) {
                                 "canvas.history.changed"
                             } else {

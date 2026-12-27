@@ -9,6 +9,7 @@ pub(super) struct Title {
     pub(super) project: String,
     pub(super) linked: Option<LinkedProject>,
     pub(super) open_agent: Option<String>,
+    checking: bool,
     input: Option<Entity<InputState>>,
 }
 
@@ -29,7 +30,16 @@ impl Canvas {
             }
             let name = source.read(cx).value().trim().to_owned();
             if this.owner() && !name.is_empty() && name != initial && name != this.name {
-                this.send(Method::PATCH, format!("/api/canvas/projects/{}", this.title.project), json!({"name":name}), cx);
+                if initial == this.name {
+                    this.send(
+                        Method::PATCH,
+                        format!("/api/canvas/projects/{}", this.title.project),
+                        json!({"name":name,"expectName":initial}),
+                        cx,
+                    );
+                } else {
+                    toast::error(cx, t("canvasCollab.projectChanged"));
+                }
             }
             cx.notify();
         })
@@ -40,6 +50,44 @@ impl Canvas {
         });
         self.title.input = Some(input);
         cx.notify();
+    }
+
+    fn open_linked(&mut self, expected: String, cx: &mut Context<Self>) {
+        if !self.owner() || self.closing || self.title.checking || self.title.project.is_empty() {
+            return;
+        }
+        self.title.checking = true;
+        cx.notify();
+        let client = self.client(cx);
+        let key = self.title.project.clone();
+        cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move { client.canvas_projects().await }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.title.checking = false;
+                cx.notify();
+                if !this.owner() || this.closing || this.title.project != key {
+                    return;
+                }
+                match result {
+                    Ok(Ok(projects)) => {
+                        let Some(current) = projects.into_iter().find(|project| project.key == key) else {
+                            this.load(true, cx);
+                            return toast::error(cx, t("canvasCollab.projectChanged"));
+                        };
+                        this.title.linked = current.agent;
+                        if this.title.linked.as_ref().is_some_and(|agent| agent.key == expected) {
+                            this.title.open_agent = Some(expected);
+                            this.close(cx);
+                        } else {
+                            toast::error(cx, t("canvasCollab.linkChanged"));
+                        }
+                    }
+                    Ok(Err(Error::Unauthorized)) => this.store.update(cx, |_, cx| cx.emit(SessionExpired)),
+                    _ => toast::error(cx, t("canvas.projects.loadFailed")),
+                }
+            });
+        })
+        .detach();
     }
 
     pub(super) fn board_title(&self, p: Palette, cx: &Context<Self>) -> AnyElement {
@@ -88,10 +136,8 @@ impl Canvas {
                         false,
                         p,
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.title.open_agent = Some(project.clone());
-                        this.close(cx);
-                    })),
+                    .when(self.title.checking, |button| button.opacity(0.5))
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_linked(project.clone(), cx))),
                 )
             })
             .into_any_element()

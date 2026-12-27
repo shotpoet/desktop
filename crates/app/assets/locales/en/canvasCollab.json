@@ -1,0 +1,6 @@
+{
+  "projectChanged": "This project changed or was deleted. Check the project before trying again.",
+  "linkChanged": "The linked project changed. Check the link before trying again.",
+  "shareChanged": "The guest link or its permissions changed. Check the link before trying again.",
+  "shareUnknown": "Could not verify guest access. Reload the link and try again."
+}

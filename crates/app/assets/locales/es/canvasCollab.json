@@ -1,0 +1,6 @@
+{
+  "projectChanged": "El proyecto se ha modificado o eliminado. Compruébalo antes de volver a intentarlo.",
+  "linkChanged": "El proyecto vinculado ha cambiado. Comprueba el vínculo antes de volver a intentarlo.",
+  "shareChanged": "El enlace de invitados o sus permisos han cambiado. Revisa el enlace antes de volver a intentarlo.",
+  "shareUnknown": "No se pudo verificar el acceso de invitados. Vuelve a cargar el enlace e inténtalo de nuevo."
+}

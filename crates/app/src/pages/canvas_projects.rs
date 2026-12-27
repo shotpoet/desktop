@@ -48,18 +48,54 @@ pub struct CanvasProjects {
 
 enum Change {
     Create,
-    Rename { key: String, name: String, keep_on_error: bool },
-    Delete(String),
-    Link { key: String, agent: Option<String> },
+    Rename { key: String, previous: String, name: String, keep_on_error: bool },
+    Delete(CanvasProject),
+    Link { key: String, previous: Option<String>, agent: Option<String> },
+    OpenLinked { key: String, agent: String },
+}
+
+enum Update {
+    Saved(CanvasProject),
+    Deleted,
+    Open,
+    Changed(Vec<CanvasProject>),
+}
+
+fn linked_key(project: &CanvasProject) -> Option<&str> {
+    project.agent.as_ref().map(|linked| linked.key.as_str())
 }
 
 impl Change {
-    async fn apply(&self, client: &Client) -> Result<Option<CanvasProject>, Error> {
+    // 关联变动不更新画布时间，删除时同时核对内容和关联
+    fn matches(&self, project: &CanvasProject) -> bool {
         match self {
-            Self::Create => client.create_canvas_project(&t("agent.projects.untitled")).await.map(Some),
-            Self::Rename { key, name, .. } => client.rename_canvas_project(key, name).await.map(Some),
-            Self::Delete(key) => client.delete_canvas_project(key).await.map(|_| None),
-            Self::Link { key, agent } => client.link_canvas_project(key, agent.as_deref()).await.map(Some),
+            Self::Create => true,
+            Self::Delete(before) => {
+                before.key == project.key
+                    && before.updated_at == project.updated_at
+                    && before.nodes == project.nodes
+                    && before.name == project.name
+                    && linked_key(before) == linked_key(project)
+            }
+            Self::Rename { key, previous, .. } => *key == project.key && *previous == project.name,
+            Self::Link { key, previous, .. } => *key == project.key && linked_key(project) == previous.as_deref(),
+            Self::OpenLinked { key, agent } => *key == project.key && linked_key(project) == Some(agent.as_str()),
+        }
+    }
+
+    async fn apply(&self, client: &Client) -> Result<Update, Error> {
+        if !matches!(self, Self::Create) {
+            let current = client.canvas_projects().await?;
+            if !current.iter().any(|project| self.matches(project)) {
+                return Ok(Update::Changed(current));
+            }
+        }
+        match self {
+            Self::Create => client.create_canvas_project(&t("agent.projects.untitled")).await.map(Update::Saved),
+            Self::Rename { key, name, .. } => client.rename_canvas_project(key, name).await.map(Update::Saved),
+            Self::Delete(before) => client.delete_canvas_project(&before.key).await.map(|_| Update::Deleted),
+            Self::Link { key, agent, .. } => client.link_canvas_project(key, agent.as_deref()).await.map(Update::Saved),
+            Self::OpenLinked { .. } => Ok(Update::Open),
         }
     }
 
@@ -70,6 +106,7 @@ impl Change {
             Self::Delete(_) => "canvas.projects.deleteFailed",
             Self::Link { agent: Some(_), .. } => "canvas.projects.linkFailed",
             Self::Link { agent: None, .. } => "canvas.projects.unlinkFailed",
+            Self::OpenLinked { .. } => "canvas.projects.loadFailed",
         }
     }
 }
@@ -136,6 +173,13 @@ impl CanvasProjects {
         self.card(&self.projects[index], width, cx.theme(), window, cx)
     }
 
+    fn show_projects(&mut self, projects: Vec<CanvasProject>, cx: &mut Context<Self>) {
+        self.failed = false;
+        self.projects = projects;
+        let paths = self.projects.iter().flat_map(|project| project.covers.iter().filter_map(|out| out.image.clone())).collect();
+        self.store.update(cx, |store, cx| store.prefetch_paths(paths, cx));
+    }
+
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         if self.loading.is_some() || self.writing {
             return;
@@ -158,12 +202,7 @@ impl CanvasProjects {
             let _ = this.update(cx, |this, cx| {
                 this.loading = None;
                 match result {
-                    Ok(Ok(projects)) => {
-                        this.projects = projects;
-                        let paths =
-                            this.projects.iter().flat_map(|project| project.covers.iter().filter_map(|out| out.image.clone())).collect();
-                        this.store.update(cx, |store, cx| store.prefetch_paths(paths, cx));
-                    }
+                    Ok(Ok(projects)) => this.show_projects(projects, cx),
                     Ok(Err(Error::Unauthorized)) => this.store.update(cx, |_, cx| cx.emit(SessionExpired)),
                     _ => this.failed = true,
                 }
@@ -214,7 +253,7 @@ impl CanvasProjects {
                     return toast::error(cx, t("canvas.projects.loadFailed"));
                 };
                 match result {
-                    Ok(Some(project)) => {
+                    Ok(Update::Saved(project)) => {
                         this.editing = None;
                         if matches!(change, Change::Link { .. }) {
                             if let Some(item) = this.projects.iter_mut().find(|item| item.key == project.key) {
@@ -228,15 +267,34 @@ impl CanvasProjects {
                             this.projects.insert(0, project);
                         }
                     }
-                    Ok(None) => {
-                        if let Change::Delete(key) = change {
-                            this.projects.retain(|item| item.key != key);
+                    Ok(Update::Deleted) => {
+                        if let Change::Delete(before) = change {
+                            this.projects.retain(|item| item.key != before.key);
+                        }
+                    }
+                    Ok(Update::Changed(projects)) => {
+                        this.editing = None;
+                        this.show_projects(projects, cx);
+                        let message = match change {
+                            Change::Link { .. } | Change::OpenLinked { .. } => "canvasCollab.linkChanged",
+                            _ => "canvasCollab.projectChanged",
+                        };
+                        toast::error(cx, t(message));
+                    }
+                    Ok(Update::Open) => {
+                        if let Change::OpenLinked { agent, .. } = change
+                            && this.store.read(cx).project.is_none()
+                        {
+                            nav::go_project(&agent, cx);
                         }
                     }
                     Err(Error::Unauthorized) => this.store.update(cx, |_, cx| cx.emit(SessionExpired)),
                     Err(error) => {
                         if !matches!(change, Change::Rename { keep_on_error: true, .. }) {
                             this.editing = None;
+                        }
+                        if matches!(error, Error::Network(_) | Error::Decode(_) | Error::Status { status: 404 | 408 | 500.., .. }) {
+                            this.reload(cx);
                         }
                         toast::error(cx, failure_text(&error, &t(change.error())));
                     }
@@ -251,7 +309,8 @@ impl CanvasProjects {
             return;
         }
         let input = cx.new(|cx| InputState::new(window, cx).default_value(name.to_owned()).validate(|text, _| text.chars().count() <= 120));
-        cx.subscribe_in(&input, window, |this, source, event: &InputEvent, _, cx| {
+        let previous = name.to_owned();
+        cx.subscribe_in(&input, window, move |this, source, event: &InputEvent, _, cx| {
             if this.writing || !matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 return;
             }
@@ -261,7 +320,15 @@ impl CanvasProjects {
                 this.editing = None;
                 cx.notify();
             } else {
-                this.write(Change::Rename { key: key.clone(), name, keep_on_error: matches!(event, InputEvent::PressEnter { .. }) }, cx);
+                this.write(
+                    Change::Rename {
+                        key: key.clone(),
+                        previous: previous.clone(),
+                        name,
+                        keep_on_error: matches!(event, InputEvent::PressEnter { .. }),
+                    },
+                    cx,
+                );
             }
         })
         .detach();
@@ -296,15 +363,19 @@ impl CanvasProjects {
         let store = self.store.read(cx);
         if let Some(linked) = &project.agent {
             let (page, key, agent) = (page.clone(), key.to_owned(), linked.key.clone());
+            let (open_page, open_key, open_agent) = (page.clone(), key.clone(), agent.clone());
             entries.push(Entry::Item(
                 Item::new(t_with("canvas.projects.openLinked", &[("name", linked.name.clone())]), move |_, cx| {
-                    super::nav::go_project(&agent, cx);
+                    let _ = open_page
+                        .update(cx, |this, cx| this.write(Change::OpenLinked { key: open_key.clone(), agent: open_agent.clone() }, cx));
                 })
                 .icon("nav-agent"),
             ));
             entries.push(Entry::Item(
                 Item::new(t("canvas.projects.unlink"), move |_, cx| {
-                    let _ = page.update(cx, |this, cx| this.write(Change::Link { key: key.clone(), agent: None }, cx));
+                    let _ = page.update(cx, |this, cx| {
+                        this.write(Change::Link { key: key.clone(), previous: Some(agent.clone()), agent: None }, cx)
+                    });
                 })
                 .icon("nav-agent"),
             ));
@@ -329,19 +400,18 @@ impl CanvasProjects {
             });
         }
         let delete = {
-            let key = key.to_owned();
-            let name = project.name.clone();
+            let before = project.clone();
             Item::new(t("common.delete"), move |_, cx| {
-                let (page, key) = (page.clone(), key.clone());
+                let (page, before) = (page.clone(), before.clone());
                 confirm(
                     cx,
                     Confirm {
                         title: t("canvas.projects.delete").into(),
-                        text: t_with("canvas.projects.deleteText", &[("name", name.clone())]).into(),
+                        text: t_with("canvas.projects.deleteText", &[("name", before.name.clone())]).into(),
                         ok: t("common.delete").into(),
                         danger: true,
                         on_ok: Rc::new(move |_, cx| {
-                            let _ = page.update(cx, |this, cx| this.write(Change::Delete(key.clone()), cx));
+                            let _ = page.update(cx, |this, cx| this.write(Change::Delete(before.clone()), cx));
                         }),
                     },
                 );
@@ -625,7 +695,7 @@ impl Render for LinkTargets {
                     menu::row(("link-agent", i), p, false).child(div().truncate().child(agent.name.clone())).on_click(cx.listener(
                         move |this, _, _, cx| {
                             let _ = this.page.update(cx, |page, cx| {
-                                page.write(Change::Link { key: this.key.clone(), agent: Some(id.clone()) }, cx);
+                                page.write(Change::Link { key: this.key.clone(), previous: None, agent: Some(id.clone()) }, cx);
                             });
                         },
                     ))
