@@ -79,13 +79,14 @@ impl Video {
         let failed = || t("errors.generation.videoUnavailable");
         let tools = Toolchain::locate(None).map_err(|_| failed())?;
         let dir = std::env::temp_dir().join(format!("shotpoet-extract-{}", new_key()));
-        let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
-        {
+        let created = {
             use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
-        }
-        builder.create(&dir).map_err(|_| failed())?;
+            std::fs::DirBuilder::new().mode(0o700).create(&dir)
+        };
+        #[cfg(not(unix))]
+        let created = std::fs::create_dir(&dir);
+        created.map_err(|_| failed())?;
         let mut local = Self { input: dir.join("video"), tools, dir };
         if let Some(workspace) = workspace
             && let Ok(Some(path)) = workspace.locate(&video.output, None).await
