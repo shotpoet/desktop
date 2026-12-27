@@ -1,0 +1,10 @@
+{
+  "drafts": "Borradores",
+  "relocate": "Elegir otro lugar para el comentario",
+  "place": "Haz clic en el lienzo para elegir otro lugar para este comentario",
+  "detached": "La conversación o el nodo ya no está disponible. El texto sin enviar está en los borradores de comentarios.",
+  "changed": "La conversación ha cambiado. Revisa los últimos comentarios e inténtalo de nuevo.",
+  "latest": "Ver últimas respuestas",
+  "deleteThread": "Si eliminas este comentario, se eliminarán todas sus respuestas. ¿Quieres eliminar la conversación?",
+  "leaveUnsaved": "Si sales del lienzo, se perderán los cambios sin guardar y los borradores de comentarios."
+}

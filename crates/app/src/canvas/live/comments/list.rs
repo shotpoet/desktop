@@ -8,7 +8,7 @@ fn latest(item: &Comment) -> &Comment {
 }
 
 impl Canvas {
-    fn discussions(&self) -> impl Iterator<Item = &Comment> {
+    pub(super) fn discussions(&self) -> impl Iterator<Item = &Comment> {
         self.room.comments.items.iter().filter(|item| {
             let node = &item.spot.node;
             node.is_empty() || self.boxes.contains_key(node) || self.node(node).is_some()
@@ -18,7 +18,8 @@ impl Canvas {
     pub(in crate::canvas::live) fn comment_button(&self, cx: &Context<Self>) -> AnyElement {
         let state = &self.room.comments;
         let count = self.discussions().filter(|item| !item.resolved).count();
-        let add = state.active || (state.listing.is_none() && self.discussions().next().is_none());
+        let empty = self.discussions().next().is_none();
+        let add = state.active || (state.listing.is_none() && empty && state.drafts.is_empty() && !state.read_failed);
         let (glyph, label) = if add { ("chat-plus", "canvas.comments.add") } else { ("feedback", "canvas.comments.list") };
         let p = cx.theme();
         action("canvas-comments", glyph, label, p)
@@ -53,7 +54,13 @@ impl Canvas {
                 this.panel = None;
                 this.room.comments.thread = None;
                 if this.room.comments.listing.take().is_none() {
-                    this.room.comments.listing = Some(count == 0);
+                    this.room.comments.listing = Some(if empty && this.has_comment_drafts() {
+                        Tab::Drafts
+                    } else if count == 0 && !empty {
+                        Tab::Resolved
+                    } else {
+                        Tab::Open
+                    });
                     this.reload_comments(cx);
                 }
                 cx.notify();
@@ -61,26 +68,26 @@ impl Canvas {
             .into_any_element()
     }
 
-    pub(super) fn comment_list(&self, resolved: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn comment_list(&self, tab: Tab, cx: &mut Context<Self>) -> AnyElement {
         let p = cx.theme();
-        let mut items: Vec<_> = self.discussions().filter(|item| item.resolved == resolved).collect();
+        let state = &self.room.comments;
+        let mut items: Vec<_> = self.discussions().filter(|item| item.resolved == (tab == Tab::Resolved)).collect();
         items.sort_by_key(|item| std::cmp::Reverse(latest(item).created_at));
+        let count = if tab == Tab::Drafts { state.drafts.len() } else { items.len() };
         let height = (self.size.1 - 24.).max(120.);
-        let width = (self.size.0 - 24.).clamp(160., 340.);
+        let width = (self.size.0 - self.inspector_width() - 24.).clamp(160., 340.);
         let right = (self.inspector_width() + 12.).min((self.size.0 - width - 12.).max(12.));
         let this = cx.weak_entity();
-        let tabs = segmented(
-            "comment-status",
-            vec![(false, t("canvas.comments.unresolved").into()), (true, t("canvas.comments.resolved").into())],
-            &resolved,
-            cx,
-            move |resolved, _, cx| {
-                let _ = this.update(cx, |this, cx| {
-                    this.room.comments.listing = Some(resolved);
-                    cx.notify();
-                });
-            },
-        );
+        let mut options = vec![(Tab::Open, t("canvas.comments.unresolved").into()), (Tab::Resolved, t("canvas.comments.resolved").into())];
+        if !state.drafts.is_empty() {
+            options.push((Tab::Drafts, t("canvasComments.drafts").into()));
+        }
+        let tabs = segmented("comment-status", options, &tab, cx, move |tab, _, cx| {
+            let _ = this.update(cx, |this, cx| {
+                this.room.comments.listing = Some(tab);
+                cx.notify();
+            });
+        });
         let target = self.room.comments.target.clone();
         div()
             .id("canvas-comment-list")
@@ -111,11 +118,7 @@ impl Canvas {
                     .gap(px(8.))
                     .pl(px(10.))
                     .h(px(38.))
-                    .child(div().flex_1().min_w_0().t_body_strong().truncate().child(format!(
-                        "{} · {}",
-                        t("canvas.comments.list"),
-                        items.len()
-                    )))
+                    .child(div().flex_1().min_w_0().t_body_strong().truncate().child(format!("{} · {}", t("canvas.comments.list"), count)))
                     .child(action("comment-add", "chat-plus", "canvas.comments.add", p).on_click(cx.listener(|this, _, window, cx| {
                         this.focus.focus(window, cx);
                         this.toggle_comments(cx);
@@ -127,19 +130,26 @@ impl Canvas {
                     }))),
             )
             .child(tabs)
+            .when(state.read_failed, |el| el.child(self.comment_retry(cx)))
             .child(
                 div()
-                    .id(("comment-threads", usize::from(resolved)))
-                    .max_h(px((height - 90.).min(480.)))
+                    .id(("comment-threads", tab as usize))
+                    .max_h(px((height - 90. - if state.read_failed { 36. } else { 0. }).clamp(46., 480.)))
                     .overflow_y_scroll()
-                    .when(items.is_empty(), |el| {
-                        el.child(div().p(px(10.)).t_caption().text_color(p.tertiary).child(t(if resolved {
+                    .when(count == 0 && !state.read_failed, |el| {
+                        el.child(div().p(px(10.)).t_caption().text_color(p.tertiary).child(t(if tab == Tab::Resolved {
                             "canvas.comments.noResolved"
                         } else {
                             "canvas.comments.noOpen"
                         })))
                     })
-                    .children(items.into_iter().map(|item| self.comment_row(item, p, cx))),
+                    .map(|el| {
+                        if tab == Tab::Drafts {
+                            el.children(state.drafts.iter().rev().map(|draft| self.draft_row(draft, p, cx)))
+                        } else {
+                            el.children(items.into_iter().map(|item| self.comment_row(item, p, cx)))
+                        }
+                    }),
             )
             .into_any_element()
     }
@@ -161,13 +171,8 @@ impl Canvas {
             .cursor_pointer()
             .hover(move |el| el.bg(p.surface_hover))
             .on_click(cx.listener(move |this, _, window, cx| {
-                if let Some((x, y)) = this.locate_comment(&spot) {
-                    let center = this.center();
-                    this.camera.0 += center.0 - x;
-                    this.camera.1 += center.1 - y;
-                    this.viewport_changed(cx);
-                }
-                this.open_thread(spot.clone(), Some(key.clone()), window, cx);
+                this.center_comment(&spot, cx);
+                this.open_thread(spot.clone(), Some(key.clone()), None, window, cx);
             }))
             .child(initial(&name, user_color(&item.author, p), p))
             .child(

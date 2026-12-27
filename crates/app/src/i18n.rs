@@ -7,6 +7,7 @@ use std::{
     sync::{LazyLock, RwLock},
 };
 
+use chrono::{DateTime, Datelike, Local};
 use serde_json::Value;
 
 #[derive(rust_embed::RustEmbed)]
@@ -144,6 +145,19 @@ fn load(language: Language) -> HashMap<String, Entry> {
 /// 当前语言
 pub fn language() -> Language {
     STATE.read().unwrap().language
+}
+
+/// 按界面语言排列本地月日与时分
+pub fn local_short_time(local: DateTime<Local>) -> String {
+    match language() {
+        Language::ZhCn | Language::ZhTw | Language::Ja => local.format("%-m月%-d日 %H:%M").to_string(),
+        Language::En => local.format("%b %-d, %I:%M %p").to_string(),
+        Language::Es => {
+            const MONTHS: [&str; 12] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"];
+
+            format!("{} {}, {}", local.day(), MONTHS[local.month0() as usize], local.format("%H:%M"))
+        }
+    }
 }
 
 /// 切换语言并保存选择

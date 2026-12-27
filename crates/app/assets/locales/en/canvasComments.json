@@ -1,0 +1,10 @@
+{
+  "drafts": "Drafts",
+  "relocate": "Pick a new spot for this comment",
+  "place": "Click the canvas to choose a new spot for this comment",
+  "detached": "The discussion or node is unavailable. Your unsent text is in comment drafts.",
+  "changed": "The discussion has changed. Review the latest comments and try again.",
+  "latest": "See latest replies",
+  "deleteThread": "Deleting this comment will delete all its replies. Delete the discussion?",
+  "leaveUnsaved": "Leaving the canvas will discard unsaved changes and comment drafts."
+}

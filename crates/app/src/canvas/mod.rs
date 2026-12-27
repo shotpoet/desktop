@@ -279,9 +279,9 @@ impl Canvas {
         if self.wait_for_cut(cx) {
             return;
         }
-        if self.busy || self.fetching {
+        if self.busy || self.fetching || self.comment_saving() {
             self.closing = true;
-        } else if self.unsaved_edits() {
+        } else if self.unsaved_edits() || self.has_comment_drafts() {
             self.closing = false;
             let target = cx.entity().downgrade();
             let agent = self.title.open_agent.take();
@@ -289,7 +289,7 @@ impl Canvas {
                 cx,
                 ui::dialog::Confirm {
                     title: t("canvas.composer.discard").into(),
-                    text: t("canvasInspector.leaveUnsaved").into(),
+                    text: t(if self.has_comment_drafts() { "canvasComments.leaveUnsaved" } else { "canvasInspector.leaveUnsaved" }).into(),
                     ok: t("canvas.composer.discard").into(),
                     danger: true,
                     on_ok: Rc::new(move |_, cx| {

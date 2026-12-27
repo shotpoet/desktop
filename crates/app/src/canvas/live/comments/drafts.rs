@@ -1,0 +1,221 @@
+//! 草稿只保留在当前画布内。回复和编辑分别记录，编辑始终携带开始时的正文
+
+use super::*;
+
+pub(super) struct Edit {
+    pub key: String,
+    pub base: String,
+    pub input: Entity<TextareaState>,
+}
+
+#[derive(Clone)]
+pub(super) struct Draft {
+    spot: Spot,
+    parent: Option<String>,
+    original: Option<(String, String)>,
+    input: Entity<TextareaState>,
+}
+
+impl Draft {
+    pub(super) fn belongs_to(&self, thread: &Thread, include_reply: bool) -> bool {
+        (include_reply && self.input == thread.input) || thread.editing.as_ref().is_some_and(|edit| edit.input == self.input)
+    }
+}
+
+impl Comments {
+    pub(super) fn forget(&mut self, id: EntityId) {
+        self.drafts.retain(|draft| draft.input.entity_id() != id);
+        if self.drafts.is_empty() && self.listing == Some(Tab::Drafts) {
+            self.listing = Some(Tab::Open);
+        }
+    }
+
+    pub(super) fn remember(&mut self, input: &Entity<TextareaState>, cx: &App) {
+        let Some(thread) = &self.thread else { return };
+        let edit = thread.editing.as_ref().filter(|edit| input == &edit.input);
+        if edit.is_none() && input != &thread.input {
+            return;
+        }
+        let value = input.read(cx).value();
+        if value.trim().is_empty() || edit.is_some_and(|edit| edit.base == value.trim()) {
+            self.forget(input.entity_id());
+            return;
+        }
+        let draft = Draft {
+            spot: thread.spot.clone(),
+            parent: thread.parent.clone(),
+            original: edit.map(|edit| (edit.key.clone(), edit.base.clone())),
+            input: input.clone(),
+        };
+        self.drafts.retain(|entry| entry.input != *input);
+        self.drafts.push(draft);
+    }
+
+    pub(super) fn finish_edit(&mut self, window: &mut Window, cx: &mut Context<Canvas>) {
+        let Some(thread) = &mut self.thread else { return };
+        let Some(edit) = thread.editing.take() else { return };
+        if edit.input.read(cx).focus_handle(cx).is_focused(window) {
+            thread.input.update(cx, |editor, cx| editor.focus(window, cx));
+        }
+        self.forget(edit.input.entity_id());
+        cx.notify();
+    }
+}
+
+impl Canvas {
+    pub(super) fn open_thread(
+        &mut self,
+        spot: Spot,
+        parent: Option<String>,
+        edit: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.read_only {
+            return;
+        }
+        let state = &mut self.room.comments;
+        state.listing = None;
+        let relocate = state.relocate.take();
+        let existing = state.drafts.iter().find(|draft| {
+            if parent.is_some() { draft.parent == parent && draft.original.is_none() } else { Some(draft.input.entity_id()) == relocate }
+        });
+        let label = if parent.is_some() { "canvas.comments.reply" } else { "canvas.comments.placeholder" };
+        let input = if let Some(draft) = existing {
+            let input = draft.input.clone();
+            input.update(cx, |editor, cx| {
+                editor.set_placeholder(t(label), window, cx);
+                editor.focus(window, cx);
+            });
+            input
+        } else {
+            Self::comment_input(label, None, window, cx)
+        };
+        let scroll = ScrollHandle::new();
+        if edit.is_none() {
+            scroll.scroll_to_bottom();
+        }
+        let height = Rc::new(Cell::new(if parent.is_some() { 180. } else { 72. }));
+        state.thread = Some(Thread { spot, parent, editing: None, input: input.clone(), scroll, unseen: false, sent_reply: false, height });
+        if relocate.is_some() {
+            state.remember(&input, cx);
+        }
+        if let Some(key) = edit {
+            self.start_edit(key, window, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn start_edit(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let state = &mut self.room.comments;
+        let Some(thread) = &mut state.thread else { return };
+        let Some(root) = state.items.iter().find(|entry| thread.parent.as_ref() == Some(&entry.key)) else { return };
+        let Some((index, item)) =
+            std::iter::once(root).chain(&root.replies).enumerate().find(|(_, entry)| entry.key == key && entry.mine && entry.deletable)
+        else {
+            return;
+        };
+        let restored = state.drafts.iter().find_map(|draft| {
+            let (id, base) = draft.original.as_ref()?;
+            (id == key).then(|| (base.clone(), draft.input.clone()))
+        });
+        let (base, input) = if let Some((base, input)) = restored {
+            input.update(cx, |editor, cx| editor.focus(window, cx));
+            (base, input)
+        } else {
+            (item.text.clone(), Self::comment_input("canvas.comments.edit", Some(item.text.clone()), window, cx))
+        };
+        thread.editing = Some(Edit { key: item.key.clone(), base, input });
+        thread.scroll.scroll_to_top_of_item(index);
+        cx.notify();
+    }
+
+    pub(super) fn center_comment(&mut self, spot: &Spot, cx: &mut Context<Self>) {
+        if let Some((x, y)) = self.locate_comment(spot) {
+            let center = self.center();
+            self.camera.0 += center.0 - x;
+            self.camera.1 += center.1 - y;
+            self.viewport_changed(cx);
+        }
+    }
+
+    fn draft_spot(&self, draft: &Draft) -> Option<Spot> {
+        let Some(parent) = &draft.parent else {
+            return self.comment_position(&draft.spot).map(|_| draft.spot.clone());
+        };
+        let root = self.discussions().find(|item| item.key == *parent)?;
+        if let Some((key, _)) = &draft.original
+            && !std::iter::once(root).chain(&root.replies).any(|item| item.key == *key && item.mine && item.deletable)
+        {
+            return None;
+        }
+        Some(root.spot.clone())
+    }
+
+    fn resume_comment(&mut self, id: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only || self.room.comments.sending == Some(id) {
+            return;
+        }
+        let Some(draft) = self.room.comments.drafts.iter().find(|draft| draft.input.entity_id() == id).cloned() else { return };
+        let Some(spot) = self.draft_spot(&draft) else {
+            self.toggle_comments(cx);
+            self.room.comments.relocate = Some(id);
+            self.focus.focus(window, cx);
+            return;
+        };
+        self.center_comment(&spot, cx);
+        if draft.parent.is_none() {
+            self.room.comments.relocate = Some(id);
+        }
+        self.open_thread(spot, draft.parent, draft.original.as_ref().map(|(key, _)| key.as_str()), window, cx);
+    }
+
+    pub(super) fn draft_row(&self, draft: &Draft, p: Palette, cx: &Context<Self>) -> AnyElement {
+        let id = draft.input.entity_id();
+        let label = if self.draft_spot(draft).is_none() {
+            "canvasComments.relocate"
+        } else if draft.original.is_some() {
+            "canvas.comments.edit"
+        } else if draft.parent.is_some() {
+            "canvas.comments.reply"
+        } else {
+            "canvas.comments.add"
+        };
+        div()
+            .id(("comment-draft", id))
+            .h_flex()
+            .items_center()
+            .p(px(8.))
+            .gap(px(8.))
+            .rounded(px(12.))
+            .hover(move |el| el.bg(p.surface_hover))
+            .child(
+                div()
+                    .id(("comment-resume", id))
+                    .v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(4.))
+                    .when_else(
+                        self.room.comments.sending == Some(id),
+                        |el| el.opacity(0.5),
+                        |el| {
+                            el.cursor_pointer()
+                                .tooltip(tooltip::text(t("canvasInspector.resume")))
+                                .on_click(cx.listener(move |this, _, window, cx| this.resume_comment(id, window, cx)))
+                        },
+                    )
+                    .child(div().t_caption().truncate().text_color(p.secondary).child(t(label)))
+                    .child(div().t_body().truncate().child(draft.input.read(cx).value().trim().to_owned())),
+            )
+            .when(self.room.comments.sending != Some(id), |el| {
+                el.child(action(("comment-discard", id), "delete", "canvas.composer.discard", p).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.room.comments.forget(id);
+                        cx.notify();
+                    },
+                )))
+            })
+            .into_any_element()
+    }
+}
