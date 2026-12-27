@@ -1,4 +1,9 @@
 {
+  "checkResult": "Save status unknown. Check the library before retrying.",
+  "collectionChanged": "The collection was renamed or deleted. Select it again.",
+  "createCollection": "Create “{name}” and add",
+  "findCollection": "Search or name a new collection",
+  "emptyCollections": "No collections yet",
   "title": "Characters",
   "saveLook": "Save to characters",
   "chooseRole": "Choose a character to add this image as a look.",

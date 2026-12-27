@@ -1,4 +1,9 @@
 {
+  "checkResult": "保存を確認できません。再試行の前にライブラリを確認してください。",
+  "collectionChanged": "コレクションの名前が変更されたか、削除されました。選び直してください。",
+  "createCollection": "「{name}」を作成して追加",
+  "findCollection": "検索または新しいコレクション名を入力",
+  "emptyCollections": "コレクションがありません",
   "title": "キャラクター",
   "saveLook": "キャラクターに保存",
   "chooseRole": "画像をルックとして追加するキャラクターを選んでください。",

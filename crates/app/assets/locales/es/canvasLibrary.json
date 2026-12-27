@@ -1,4 +1,9 @@
 {
+  "checkResult": "No se ha confirmado el guardado. Revisa la biblioteca antes de reintentar.",
+  "collectionChanged": "La colección se ha renombrado o eliminado. Vuelve a elegirla.",
+  "createCollection": "Crear «{name}» y añadir",
+  "findCollection": "Busca o escribe el nombre de una colección nueva",
+  "emptyCollections": "Aún no hay colecciones",
   "title": "Personajes",
   "saveLook": "Guardar en personajes",
   "chooseRole": "Elige un personaje para añadir la imagen como apariencia.",

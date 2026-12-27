@@ -99,6 +99,8 @@ impl Canvas {
                         this.reset_resources(cx);
                         if i == 1 {
                             this.fetch_characters(cx);
+                        } else if this.library.source == Source::Collections {
+                            this.fetch_collections(cx);
                         }
                     }))
                 })));
@@ -121,13 +123,22 @@ impl Canvas {
         let files = if editor.is_none() && !list_characters { self.resource_items(panel, cx) } else { Vec::new() };
         let rows = if list_characters && !(picture.is_some() && lib.character_error) { self.matching_characters(cx) } else { Vec::new() };
         if editor.is_none() {
-            let count = if list_characters { rows.len() } else { files.len() };
+            let count = if list_characters {
+                rows.len()
+            } else if lib.source == Source::Collections && lib.catalog.active().is_none() {
+                lib.catalog.matching(&lib.query(cx)).count()
+            } else {
+                files.len()
+            };
             header = header.child(div().t_caption().text_color(p.tertiary).child(count.to_string())).child(
                 tool("library-reload", "sync", "canvasLibrary.refresh", false, p).on_click(cx.listener(move |this, _, _, cx| {
                     if list_characters {
                         this.fetch_characters(cx);
                     } else {
                         this.fetch_resources(cx);
+                        if this.library.source == Source::Collections {
+                            this.fetch_collections(cx);
+                        }
                     }
                 })),
             );
@@ -199,6 +210,12 @@ impl Canvas {
             card = card.child(search);
             if !list_characters {
                 card = card.child(self.source_filter(p, cx));
+                if lib.source == Source::Collections {
+                    let Some(active) = lib.catalog.active().filter(|_| !lib.catalog.loading()) else {
+                        return card.child(self.collection_picker(p, cx)).into_any_element();
+                    };
+                    card = card.child(self.collection_title(active.name.clone(), p, cx));
+                }
                 if panel != Panel::Replace && picking.is_none() {
                     card = card.child(self.kind_filter(p, cx));
                 }
@@ -240,6 +257,7 @@ impl Canvas {
                             Source::Generated => "library.empty.filters",
                             Source::Uploaded => "library.empty.uploaded",
                             Source::Favorites => "library.empty.favorites",
+                            Source::Collections => "library.empty.collection",
                         }
                     })
                 };
@@ -343,12 +361,17 @@ impl Canvas {
             (Source::Uploaded, "library.sources.uploaded"),
             (Source::Favorites, "library.sources.favorites"),
         ];
-        tabs(p).children(choices.into_iter().enumerate().map(|(i, (source, label))| {
-            option("library-source", i, label, self.library.source == source, p).on_click(cx.listener(move |this, _, _, cx| {
-                this.library.source = source;
-                this.reset_resources(cx);
+        tabs(p)
+            .children(choices.into_iter().enumerate().map(|(i, (source, label))| {
+                option("library-source", i, label, self.library.source == source, p).on_click(cx.listener(move |this, _, _, cx| {
+                    this.library.source = source;
+                    this.reset_resources(cx);
+                }))
             }))
-        }))
+            .child(
+                tool("library-collections", "nav-library", "library.sources.collections", self.library.source == Source::Collections, p)
+                    .on_click(cx.listener(|this, _, window, cx| this.choose_collections(window, cx))),
+            )
     }
 
     fn kind_filter(&self, p: Palette, cx: &Context<Self>) -> Div {

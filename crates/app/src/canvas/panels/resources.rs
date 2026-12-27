@@ -4,6 +4,7 @@ use super::*;
 use crate::store::assets::thumb;
 
 mod characters;
+mod collections;
 mod editor;
 mod look;
 mod view;
@@ -19,6 +20,7 @@ enum Source {
     Generated,
     Uploaded,
     Favorites,
+    Collections,
 }
 
 #[derive(Clone)]
@@ -123,6 +125,7 @@ pub(in crate::canvas) struct Library {
     failed: Vec<Source>,
     reading: Option<Task<()>>,
     source: Source,
+    catalog: collections::Catalog,
     kind: &'static str,
     search: Option<Entity<InputState>>,
     count: usize,
@@ -194,7 +197,7 @@ impl Library {
     fn failed(&self) -> bool {
         self.failed.iter().any(|source| match self.source {
             Source::Project => true,
-            Source::Favorites => *source != Source::Project,
+            Source::Favorites | Source::Collections => *source != Source::Project,
             _ => *source == self.source,
         })
     }
@@ -218,6 +221,8 @@ impl Canvas {
         self.fetch_resources(cx);
         if self.panel.is_some_and(|panel| self.library.tab(panel)) {
             self.fetch_characters(cx);
+        } else if self.library.source == Source::Collections {
+            self.fetch_collections(cx);
         }
     }
 
@@ -254,6 +259,11 @@ impl Canvas {
         }
         let kind = self.resource_kind(panel);
         let query = lib.query(cx);
+        let names: HashSet<_> = if lib.source == Source::Collections {
+            lib.catalog.active().into_iter().flat_map(|collection| collection.names.iter().map(String::as_str)).collect()
+        } else {
+            HashSet::new()
+        };
         let linked = self.title.linked.as_ref().filter(|_| self.agent_enabled(cx)).map(|project| project.key.as_str());
         lib.files
             .iter()
@@ -269,6 +279,7 @@ impl Canvas {
                         Source::Generated => !item.generation.is_empty(),
                         Source::Uploaded => item.generation.is_empty(),
                         Source::Favorites => item.output["favorite"] == true,
+                        Source::Collections => names.contains(item.id()),
                     }
             })
             .collect()

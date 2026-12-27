@@ -1,4 +1,9 @@
 {
+  "checkResult": "未確認儲存結果，請先核對資源庫。",
+  "collectionChanged": "合集已重新命名或刪除，請重新選擇。",
+  "createCollection": "新增「{name}」並加入",
+  "findCollection": "搜尋或輸入新合集名稱",
+  "emptyCollections": "還沒有合集",
   "title": "角色庫",
   "saveLook": "存入角色庫",
   "chooseRole": "選擇角色，將圖片新增為造型。",

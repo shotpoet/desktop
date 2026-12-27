@@ -65,6 +65,7 @@ impl Canvas {
             Panel::Frame => "canvas.frames.menu",
             Panel::Inputs => "canvas.wire.addInput",
             Panel::Library => "canvas.add.library",
+            Panel::Collections => "common.addToCollections",
             Panel::Replace => "canvas.node.replace",
             Panel::Help => "canvas.shortcuts.title",
             Panel::Remove => "canvas.remove.ok",
@@ -284,6 +285,22 @@ impl Canvas {
                         if self.realtime() && media(node) == "video" {
                             body = body.child(item("agent-script", "canvas.script.fromVideo").on_click(source("script")));
                         }
+                        if let Some(asset) = media::Asset::selected(self) {
+                            let favorite = output(node)["favorite"] == true;
+                            let (glyph, label) =
+                                if favorite { ("card-like-solid", "library.removeFavorite") } else { ("card-like", "common.favorite") };
+                            body = body.child(item(glyph, label).on_click(cx.listener({
+                                let asset = asset.clone();
+                                move |this, _, _, cx| {
+                                    this.panel = None;
+                                    this.favorite_output(asset.clone(), !favorite, cx);
+                                }
+                            })));
+                            body = body.child(
+                                item("nav-library", "common.addToCollections")
+                                    .on_click(cx.listener(move |this, _, window, cx| this.open_collections(asset.clone(), window, cx))),
+                            );
+                        }
                         if media(node) == "image" {
                             body = body.children(self.save_look_action(node, p, cx));
                             body = body.child(item("type-video", "canvas.menu.animate").on_click(cx.listener(|this, _, _, cx| {
@@ -501,6 +518,7 @@ impl Canvas {
                 }
             }
             Panel::Help => return self.shortcut_panel(cx),
+            Panel::Collections => body = body.child(self.collection_actions(window, cx)),
             Panel::Templates => body = body.child(self.template_panel(window, cx)),
             Panel::Library | Panel::Replace | Panel::Inputs => return self.resource_panel(panel, window, cx),
         }

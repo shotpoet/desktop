@@ -66,24 +66,27 @@ impl Canvas {
                     .on_click(cx.listener(|this, _, window, cx| this.start_replace(window, cx))),
             );
         }
-        if ready(node) {
+        if let Some(asset) = Asset::selected(self).filter(|asset| asset.node == key(node)) {
             let favorite = out["favorite"] == true;
-            let id = out["id"].as_str()?.to_owned();
-            tools = tools
-                .child(
-                    tool(
-                        "media-star",
-                        if favorite { "card-like-solid" } else { "card-like" },
-                        if favorite { "detail.removeFavorite" } else { "common.favorite" },
-                        favorite,
-                        p,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| this.favorite_output(id.clone(), !favorite, cx))),
+            tools = tools.child(
+                tool(
+                    "media-star",
+                    if favorite { "card-like-solid" } else { "card-like" },
+                    if favorite { "detail.removeFavorite" } else { "common.favorite" },
+                    favorite,
+                    p,
                 )
-                .child(
-                    tool("media-save", "download", "common.download", false, p)
-                        .on_click(cx.listener(|this, _, _, cx| this.download_media(cx))),
-                );
+                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    if event.click_count() <= 1 {
+                        this.favorite_output(asset.clone(), !favorite, cx);
+                    }
+                })),
+            );
+        }
+        if ready(node) {
+            tools = tools.child(
+                tool("media-save", "download", "common.download", false, p).on_click(cx.listener(|this, _, _, cx| this.download_media(cx))),
+            );
         }
         Some(
             div()
@@ -94,42 +97,6 @@ impl Canvas {
                 .child(tools)
                 .into_any_element(),
         )
-    }
-
-    fn favorite_output(&mut self, id: String, favorite: bool, cx: &mut Context<Self>) {
-        if !self.owner() || self.fetching {
-            return;
-        }
-        let client = self.client(cx);
-        let name = id.clone();
-        cx.spawn(async move |this, cx| {
-            let result = shotpoet_core::spawn(async move { client.set_favorite(&name, favorite).await }).await;
-            let _ = this.update(cx, |this, cx| {
-                if !this.owner() {
-                    return;
-                }
-                if matches!(result, Ok(Ok(()))) {
-                    for node in &mut this.nodes {
-                        let item = if node["kind"] == "asset" {
-                            Some(&mut node["upload"]["output"])
-                        } else if node["kind"] == "generation" {
-                            node["generation"]["outputs"].as_array_mut().and_then(|outputs| outputs.iter_mut().find(|o| o["id"] == id))
-                        } else {
-                            None
-                        };
-                        if let Some(item) = item
-                            && item["id"] == id
-                        {
-                            item["favorite"] = json!(favorite);
-                        }
-                    }
-                    cx.notify();
-                } else {
-                    toast::error(cx, t("library.favoriteFailed"));
-                }
-            });
-        })
-        .detach();
     }
 
     pub(super) fn replace_target(&self) -> Option<&Value> {

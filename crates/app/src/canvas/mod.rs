@@ -74,6 +74,7 @@ enum Panel {
     Group,
     Frame,
     Library,
+    Collections,
     Inputs,
     Replace,
     Help,

@@ -2,6 +2,8 @@
 
 import re
 import time
+from datetime import datetime, timezone
+from urllib.parse import unquote
 
 
 def now():
@@ -49,14 +51,63 @@ def after(method, path, query, body, state, result):
             if 'output' in up:
                 lib['files'][up['output']['id']] = {'file': up['output'], 'output': 0}
     else:
-        for generation in items + db['generated'] + [db['original']]:
+        if not any(generation['key'] == db['original']['key'] for generation in items):
+            items = [*items, db['original']]
+        for generation in items + db['generated']:
             for index, output in enumerate(generation.get('outputs') or []):
                 if output.get('status') == 'succeeded' and not output.get('deletedAt'):
                     lib['files'][output['id']] = {'file': output, 'generation': generation['key'], 'output': index}
-    return result
+    return code, items
+
+
+def outputs(state):
+    db = state.get('canvas', {})
+    for item in library(state)['files'].values():
+        yield item['file']
+    for board in db.get('boards', []):
+        for node in board['nodes']:
+            if node.get('upload'):
+                yield node['upload']['output']
+            yield from (node.get('generation') or {}).get('outputs', [])
+
+
+def collections(state, method, key, body):
+    items = library(state).setdefault('collections', [])
+    if method == 'GET' and not key:
+        return 200, items
+    if (method, bool(key)) not in (('POST', False), ('PATCH', True)):
+        return 405, {}
+    name = body.get('name', '').strip()
+    names = body.get('names', [])
+    ready = {item['id'] for item in outputs(state) if item.get('status') == 'succeeded' and not item.get('deletedAt')}
+    if len(name) > 120 or len(names) > 1000 or not set(names) <= ready:
+        return 400, {}
+    if key:
+        collection = next((c for c in items if c['key'] == key), None)
+        if not collection:
+            return 404, {}
+    else:
+        collection = {'key': f'collection{time.time_ns()}', 'name': 'Untitled', 'names': []}
+        items.insert(0, collection)
+    collection['name'] = name or collection['name']
+    collection['updatedAt'] = datetime.now(timezone.utc).isoformat()
+    if body.get('remove'):
+        collection['names'] = [n for n in collection['names'] if n not in names]
+    else:
+        collection['names'] = list(dict.fromkeys(collection['names'] + names))
+    return 200, {k: v for k, v in collection.items() if k != 'names'}
 
 
 def handle(method, path, query, body, state):
+    if match := re.fullmatch(r'/api/collections(?:/([^/]+))?', path):
+        return collections(state, method, match[1], body)
+    if method == 'PUT' and (match := re.fullmatch(r'/api/assets/([^/]+)/favorite', path)):
+        files = [item for item in outputs(state) if item['id'] == unquote(match[1]) and not item.get('deletedAt')]
+        if not files:
+            return 404, {}
+        for item in files:
+            item['favorite'] = body['favorite']
+        return 200, {}
     board = re.fullmatch(r'/api/canvas/boards/([^/]+)/assets', path)
     if method == 'GET' and board:
         data = next((b for b in state.get('canvas', {}).get('boards', []) if b['board']['key'] == board[1]), None)
