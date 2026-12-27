@@ -1,7 +1,6 @@
 //! 复制与模板共用节点、内部引用和画框的转换规则
 
 use super::*;
-use shotpoet_core::api::library::UploadFile;
 
 fn remap(piece: &mut Value, targets: &HashMap<String, String>, external: &HashSet<&str>) {
     let previous = array(&piece["inputs"]);
@@ -156,24 +155,7 @@ impl Canvas {
             self.insert_pieces(&clip, None, cx);
             return;
         }
-        let mut files = vec![];
-        for entry in item.entries() {
-            match entry {
-                ClipboardEntry::Image(image) => {
-                    let ext = match image.format() {
-                        ImageFormat::Jpeg => "jpg",
-                        ImageFormat::Webp => "webp",
-                        ImageFormat::Gif => "gif",
-                        ImageFormat::Png => "png",
-                        _ => continue,
-                    };
-                    files.push(UploadFile::bytes(format!("canvas.{ext}"), image.bytes().to_vec()));
-                }
-                ClipboardEntry::ExternalPaths(paths) => files.extend(paths.paths().iter().map(UploadFile::path)),
-                _ => {}
-            }
-        }
-        if !files.is_empty() {
+        if let Some(files) = self.pasted_files(&item, cx) {
             self.upload_files(files, cx);
         } else if let Some(text) = item.text().filter(|s| !s.trim().is_empty()) {
             self.place(json!({"kind":"text","text":text,"inputs":[]}), cx);

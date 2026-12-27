@@ -1,8 +1,30 @@
 //! 拖放、粘贴和资源库共用素材摆放规则。上传结束后核对目标节点，再接入指定的结果
 
 use super::*;
-use shotpoet_core::api::library::UploadFile;
+use crate::store::chat::FileKind;
+use shotpoet_core::api::library::{UploadFile, UploadSource};
 use tokio::sync::watch;
+
+async fn check_media(file: &UploadFile) -> Result<(), Error> {
+    let size = match &file.source {
+        UploadSource::Path(path) => {
+            let metadata = tokio::fs::metadata(path).await?;
+            if !metadata.is_file() {
+                return Err(Error::Server(t("errors.library.uploadFormats")));
+            }
+            metadata.len()
+        }
+        UploadSource::Bytes(data) => data.len() as u64,
+    };
+    let limit = if FileKind::of(&file.name, "") == Some(FileKind::Image) { FileKind::Image.limit() as u64 } else { 100 << 20 };
+    if size == 0 {
+        return Err(Error::Server(t("errors.agent.fileEmpty")));
+    }
+    if size > limit {
+        return Err(Error::Server(t("errors.library.uploadSize")));
+    }
+    Ok(())
+}
 
 struct Progress {
     name: String,
@@ -31,6 +53,51 @@ pub(super) struct Imports {
 }
 
 impl Canvas {
+    pub(super) fn can_import(&self, cx: &App) -> bool {
+        self.owner() && !self.denied && !self.closing && !self.client(cx).workspace_gone()
+    }
+
+    /// 只有图片与文件交给附件入口，普通文本留给当前编辑器
+    pub(super) fn pasted_files(&self, item: &ClipboardItem, cx: &mut App) -> Option<Vec<UploadFile>> {
+        if !item.entries().iter().any(|entry| matches!(entry, ClipboardEntry::Image(_) | ClipboardEntry::ExternalPaths(_))) {
+            return None;
+        }
+        if !self.can_import(cx) {
+            if !self.owner() {
+                toast::error(cx, t("canvas.share.ownerOnly"));
+            }
+            return Some(Vec::new());
+        }
+        let mut files = vec![];
+        let mut error = None;
+        for entry in item.entries() {
+            match entry {
+                ClipboardEntry::Image(image) => {
+                    let ext = match image.format() {
+                        ImageFormat::Jpeg => "jpg",
+                        ImageFormat::Webp => "webp",
+                        ImageFormat::Png => "png",
+                        _ => {
+                            error = Some("errors.library.uploadFormats");
+                            continue;
+                        }
+                    };
+                    if image.bytes().len() > FileKind::Image.limit() {
+                        error = Some("errors.agent.imageTooLarge");
+                        continue;
+                    }
+                    files.push(UploadFile::bytes(format!("canvas.{ext}"), image.bytes().to_vec()));
+                }
+                ClipboardEntry::ExternalPaths(paths) => files.extend(paths.paths().iter().map(UploadFile::path)),
+                ClipboardEntry::String(_) => {}
+            }
+        }
+        if let Some(message) = error {
+            toast::error(cx, t(message));
+        }
+        Some(files)
+    }
+
     pub(super) fn upload_progress(&self, p: Palette) -> Option<Div> {
         let progress = self.imports.progress.as_ref()?.borrow();
         let label = t_with("library.tile.uploading", &[("name", progress.name.clone())]);
@@ -97,7 +164,7 @@ impl Canvas {
     }
 
     pub(super) fn pick_files(&mut self, for_input: bool, cx: &mut Context<Self>) {
-        if !self.owner() || self.fetching {
+        if !self.can_import(cx) || self.fetching {
             return;
         }
         let target = self.imports.picker.take().filter(|_| for_input);
@@ -107,6 +174,7 @@ impl Canvas {
         }
         let (x, y) = self.anchor.take().unwrap_or_else(|| self.center());
         let origin = self.world(x, y);
+        let epoch = self.access_epoch;
         self.panel = None;
         cx.notify();
         let picked = cx.prompt_for_paths(PathPromptOptions {
@@ -118,7 +186,9 @@ impl Canvas {
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = picked.await {
                 let _ = this.update(cx, |this, cx| {
-                    this.upload_at(paths.into_iter().map(UploadFile::path).collect(), origin, target, wire, cx);
+                    if this.access_epoch == epoch {
+                        this.upload_at(paths.into_iter().map(UploadFile::path).collect(), origin, target, wire, cx);
+                    }
                 });
             }
         })
@@ -126,6 +196,9 @@ impl Canvas {
     }
 
     pub(super) fn drop_files(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_import(cx) || self.fetching {
+            return;
+        }
         let (x, y) = self.local(window.mouse_position());
         let point = self.world(x, y);
         let target = if x >= self.size.0 - self.inspector_width() && self.inspector_width() > 0. {
@@ -147,15 +220,24 @@ impl Canvas {
 
     fn upload_at(
         &mut self,
-        files: Vec<UploadFile>,
+        mut files: Vec<UploadFile>,
         origin: XY,
         target: Option<Target>,
         wire: Option<edit::Landing>,
         cx: &mut Context<Self>,
     ) {
-        if self.fetching || !self.owner() || files.is_empty() {
+        if self.fetching || !self.can_import(cx) {
             return;
         }
+        let count = files.len();
+        files.retain(|file| matches!(FileKind::of(&file.name, ""), Some(FileKind::Image | FileKind::Video | FileKind::Audio)));
+        if files.len() < count {
+            toast::error(cx, t("errors.library.uploadFormats"));
+        }
+        if files.is_empty() {
+            return;
+        }
+        let epoch = self.access_epoch;
         self.fetching = true;
         self.panel = None;
         cx.notify();
@@ -180,6 +262,7 @@ impl Canvas {
                 let name = file.name.clone();
                 progress.send_replace(Progress { name: name.clone(), current: index + 1, total, percent: 0 });
                 let result = shotpoet_core::spawn(async move {
+                    check_media(&file).await?;
                     client
                         .upload_with_progress(&file, move |sent, size| {
                             let percent = (sent.saturating_mul(100) / size.max(1)).min(100);
@@ -190,7 +273,7 @@ impl Canvas {
                 .await;
                 if this
                     .update(cx, |this, cx| {
-                        if !this.owner() || this.denied {
+                        if !this.owner() || this.denied || this.access_epoch != epoch || this.client(cx).workspace_gone() {
                             return false;
                         }
                         match result {
@@ -214,9 +297,14 @@ impl Canvas {
                 }
             }
             let _ = this.update(cx, |this, cx| {
+                if this.access_epoch != epoch {
+                    return;
+                }
                 this.fetching = false;
                 this.imports.progress = None;
-                this.import_media(entries, origin, target, wire, cx);
+                if this.owner() && !this.denied && !this.client(cx).workspace_gone() {
+                    this.import_media(entries, origin, target, wire, cx);
+                }
                 if this.closing {
                     this.close(cx);
                 }

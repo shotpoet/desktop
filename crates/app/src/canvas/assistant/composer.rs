@@ -13,6 +13,7 @@ pub(super) struct Composer {
     pub(super) decline: Option<(String, Entity<InputState>)>,
     pub(super) files: Vec<Attached>,
     pub(super) reading: bool,
+    pub(super) attachment_request: u64,
     pub(super) queue: Vec<Queued>,
     pub(super) paused: bool,
     next: u64,
@@ -386,7 +387,13 @@ impl Canvas {
                     )
                 });
         }
-        wrapper.child(Textarea::new(editor).disabled(self.assistant.saving).appearance(false).bordered(false)).child(
+        let paste_target = cx.entity().downgrade();
+        let input = Textarea::new(editor)
+            .disabled(self.assistant.saving)
+            .appearance(false)
+            .bordered(false)
+            .on_paste(move |item, _, cx| paste_target.update(cx, |this, cx| this.paste_attachment(item, cx)).unwrap_or(false));
+        wrapper.child(input).child(
             bar.child(
                 div()
                     .id("canvas-chat-send")
