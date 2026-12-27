@@ -172,11 +172,16 @@ impl Canvas {
         let library_changed =
             main.library_revision != cut.library_revision || main.root != cut.root || main.local.is_some() != cut.local.is_some();
         let balance = |s: &AppStore| (s.generation_balance(), s.account.workspace.as_ref().map(|w| (w.cap, w.used)));
-        if library_changed || balance(main) != balance(cut) {
+        let funds_changed = balance(main) != balance(cut);
+        if library_changed || funds_changed {
             let (root, local, revision) = (main.root.clone(), main.local.clone(), main.library_revision);
             let account = main.account.clone();
             store.update(cx, |s, cx| {
                 s.account = account;
+                if funds_changed {
+                    s.editing.quote = None;
+                    s.load_quote(cx);
+                }
                 if library_changed {
                     s.root = root;
                     s.local = local;

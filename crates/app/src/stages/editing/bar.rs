@@ -493,15 +493,20 @@ impl EditingStage {
         let cut = store.canvas_board.as_ref().and(edit.as_ref()).map(|e| (e.key.clone(), e.revision));
         let layout_duration = self.snapshot(cx).1.duration;
         let quote = store.editing.quote.clone();
+        let rate = quote.as_ref().map_or(0, |q| q.credits_per_minute);
+        let pending = store.pending_transcription().map(str::to_owned);
         let entity = self.store.clone();
 
         let (title, text, ok, danger) = match dialog {
             Dialog::DeleteCut => (
                 t("agent.editing.deleteCutTitle"),
-                t_with("agent.editing.deleteCutText", &[("name", edit.map(|edit| edit.name).unwrap_or_default())]),
+                t_with("agent.editing.deleteCutText", &[("name", edit.as_ref().map(|edit| edit.name.clone()).unwrap_or_default())]),
                 t("agent.editing.deleteCut"),
                 true,
             ),
+            Dialog::Transcribe if pending.is_some() => {
+                (t("canvasCuts.speechResume"), t("canvasCuts.speechConfirm"), t("canvasCuts.speechWrite"), false)
+            }
             Dialog::Transcribe => {
                 let credits =
                     quote.map_or(0, |quote| ((layout_duration / 60.0) * quote.credits_per_minute as f64 - 1e-9).ceil().max(1.0) as i64);
@@ -535,7 +540,11 @@ impl EditingStage {
                         }
                         store.delete_cut(cx);
                     }),
-                    Dialog::Transcribe => entity.update(cx, |store, cx| store.transcribe(cx)),
+                    Dialog::Transcribe => {
+                        if let Some(edit) = &edit {
+                            entity.update(cx, |store, cx| store.transcribe(edit, layout_duration, rate, pending.as_deref(), cx));
+                        }
+                    }
                 }),
             },
         );

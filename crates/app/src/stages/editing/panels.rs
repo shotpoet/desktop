@@ -146,6 +146,8 @@ impl EditingStage {
     pub(super) fn text_tab(&mut self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let store = self.store.read(cx);
         let transcribing = store.editing.transcribing;
+        let resume = store.pending_transcription().is_some();
+        let written = store.speech_written();
         let quote = store.editing.quote.clone();
         let (timeline, layout) = self.snapshot(cx);
         let has_subtitles = timeline.tracks.iter().any(|track| track.subtitles.unwrap_or(false) && !track.items.is_empty());
@@ -230,21 +232,33 @@ impl EditingStage {
                             ),
                         )
                     })
-                    .when(can_transcribe || transcribing, |column| {
+                    .when(can_transcribe || transcribing || resume || written, |column| {
                         column.child(
                             action(
                                 "sub-transcribe",
                                 "voice",
-                                if transcribing { t("agent.editing.transcribing") } else { t("agent.editing.transcribe") },
-                                (!transcribing).then(|| crate::i18n::t_with("agent.editing.perMinute", &[("credits", price.to_string())])),
+                                if transcribing {
+                                    t("agent.editing.transcribing")
+                                } else if written {
+                                    t("canvasCuts.speechSync")
+                                } else if resume {
+                                    t("canvasCuts.speechResume")
+                                } else {
+                                    t("agent.editing.transcribe")
+                                },
+                                (!transcribing && !resume && !written)
+                                    .then(|| crate::i18n::t_with("agent.editing.perMinute", &[("credits", price.to_string())])),
                                 !transcribing,
                                 transcribing,
                             )
                             .when(!transcribing, |row| {
-                                row.on_click(cx.listener(|this, _, _, cx| {
+                                row.on_click(cx.listener(move |this, _, _, cx| {
+                                    if !this.store.update(cx, crate::store::AppStore::check_subtitles) {
+                                        return;
+                                    }
                                     let duration = this.snapshot(cx).1.duration;
 
-                                    if !shotpoet_editor::can_transcribe(duration) {
+                                    if !resume && !shotpoet_editor::can_transcribe(duration) {
                                         this.store
                                             .update(cx, |store, cx| store.notify_editing(t("agent.editing.transcribeLength"), false, cx));
                                         return;

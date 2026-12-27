@@ -19,6 +19,8 @@ pub(super) struct Cuts {
     pub(super) file: Option<local::LocalFile>,
     pub(super) pending: HashMap<String, String>,
     pub(super) written: HashSet<String>,
+    pub(super) paused: HashSet<String>,
+    pub(super) marking: HashSet<String>,
     pub(super) saved: HashMap<String, Edit>,
     pub(super) blocked: HashMap<String, SaveIssue>,
     pub(super) deleting: HashSet<String>,
@@ -160,6 +162,7 @@ impl AppStore {
                     }
                     edits.push(plan.edit);
                 }
+                state.cuts.paused.retain(|key| state.cuts.pending.values().any(|job| job == key));
                 // 其他成员新建或删除了方案时，本机仍在保存的方案继续留在列表中
                 for local in &board.edits {
                     let id = edit_id(local);
@@ -334,10 +337,7 @@ impl AppStore {
         offer: Option<(i64, i64)>,
         cx: &mut Context<Self>,
     ) -> impl Future<Output = Result<Edit, Error>> + 'static + use<> {
-        let client = self.client.clone();
-        let board = self.canvas_board.clone();
-        let email = self.account.email.clone();
-        let workspace = self.account.workspace.as_ref().map(|w| w.key.clone());
+        let review = review::Review::new(self);
         let (send, receive) = futures::channel::oneshot::channel();
         self.ensure_canvas_edit(
             move |_, edit, _| {
@@ -347,34 +347,9 @@ impl AppStore {
         );
         async move {
             let saved = receive.await.map_err(|_| Error::Server(t("canvasCuts.resolveFirst")))?;
-            let board = board.ok_or(Error::WorkspaceGone)?;
+            let review = review.ok_or(Error::WorkspaceGone)?;
             shotpoet_core::spawn(async move {
-                let profile = client.profile().await?;
-                let team = profile.workspace.as_ref();
-                if client.is_canvas_guest() || profile.email != email || team.map(|w| &w.key) != workspace.as_ref() {
-                    client.suspend_workspace();
-                    return Err(Error::WorkspaceGone);
-                }
-                if let Some((rate, cost)) = offer {
-                    let quote = client.edit_api(true).transcription_quote().await?;
-                    if !quote.available || rate != quote.credits_per_minute {
-                        return Err(Error::Server(t("canvasCuts.quoteChanged")));
-                    }
-                    if team.map_or(profile.credits, |w| w.credits) < cost {
-                        return Err(Error::Server(t("common.notEnoughCredits")));
-                    }
-                    if team.is_some_and(|w| w.cap.is_some_and(|cap| cap.saturating_sub(w.used) < cost)) {
-                        return Err(Error::Server(t("agent.cards.memberLimited")));
-                    }
-                    if quote.usable < cost {
-                        return Err(Error::Server(t("agent.editing.transcribeLimited")));
-                    }
-                }
-                let plans = client.canvas_edits(&board).await?;
-                if !plans.iter().any(|p| p.edit.key == saved.key && p.edit.revision == saved.revision && p.edit.timeline == saved.timeline)
-                {
-                    return Err(Error::Status { status: 409, message: t("canvasCuts.review") });
-                }
+                review.check(&saved, offer, false).await?;
                 Ok(saved)
             })
             .await

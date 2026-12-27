@@ -17,7 +17,9 @@ use crate::i18n::{t, t_with, translate_server};
 
 mod canvas;
 mod erase;
+mod jobs;
 mod local;
+mod review;
 mod speech;
 pub(crate) use canvas::SaveIssue;
 

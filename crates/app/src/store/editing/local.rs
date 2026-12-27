@@ -12,12 +12,15 @@ use super::*;
 pub(super) struct LocalFile(PathBuf);
 
 impl AppStore {
-    pub(crate) fn use_local_cuts(&mut self) {
-        let Some(board) = self.canvas_board.as_deref() else { return };
+    pub(super) fn cut_file(&self) -> Option<PathBuf> {
+        let board = self.canvas_board.as_deref()?;
         let team = self.account.workspace.as_ref().map(|team| team.key.as_str()).unwrap_or_default();
         let scope = format!("{}\n{}\n{}\n{}", self.client.site(), self.account.email, team, board);
-        let path = shotpoet_core::paths::data_dir().join("canvas-edits").join(format!("{:x}.json", Sha256::digest(scope)));
-        self.editing.cuts.file = Some(LocalFile(path));
+        Some(shotpoet_core::paths::data_dir().join("canvas-edits").join(format!("{:x}.json", Sha256::digest(scope))))
+    }
+
+    pub(crate) fn use_local_cuts(&mut self) {
+        self.editing.cuts.file = self.cut_file().map(LocalFile);
     }
 
     pub(crate) fn local_cuts(&self) -> bool {
@@ -57,6 +60,35 @@ pub(super) fn as_api(error: SaveEditError) -> Error {
     }
 }
 
+/// 同一画布的多个窗口在锁内重读文件，变更成功后原子替换
+pub(super) fn write_locked<D: serde::Serialize, T, E: From<Error>>(
+    path: &Path,
+    read: impl FnOnce(&Path) -> Result<D, Error>,
+    op: impl FnOnce(&mut D) -> Result<T, E>,
+) -> Result<T, E> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(io_error)?;
+    }
+    let lock = File::options().read(true).write(true).create(true).truncate(false).open(path.with_extension("lock")).map_err(io_error)?;
+    lock.lock().map_err(io_error)?;
+    let mut value = read(path)?;
+    let result = op(&mut value)?;
+    let bytes = serde_json::to_vec(&value).map_err(Error::from)?;
+    let temp = path.with_extension(format!("{}.tmp", new_key()));
+    let mut file = File::create_new(&temp).map_err(io_error)?;
+    let written = (|| {
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temp, path)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(temp);
+    }
+    written.map_err(io_error)?;
+    Ok(result)
+}
+
 impl LocalFile {
     pub(super) async fn list(self) -> Result<Vec<EditPlan>, Error> {
         tokio::task::spawn_blocking(move || Ok(read_edits(&self.0)?.into_iter().map(plan).collect()))
@@ -64,35 +96,13 @@ impl LocalFile {
             .map_err(|e| Error::Server(e.to_string()))?
     }
 
-    // 同一画布的多个窗口在锁内重读文件，校验方案版本后原子替换
     async fn change<T: Send + 'static>(
         self,
         op: impl FnOnce(&mut Vec<Edit>) -> Result<T, SaveEditError> + Send + 'static,
     ) -> Result<T, SaveEditError> {
         tokio::task::spawn_blocking(move || {
             let path = self.0;
-            if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent).map_err(io_error)?;
-            }
-            let lock =
-                File::options().read(true).write(true).create(true).truncate(false).open(path.with_extension("lock")).map_err(io_error)?;
-            lock.lock().map_err(io_error)?;
-            let mut edits = read_edits(&path)?;
-            let result = op(&mut edits)?;
-            let bytes = serde_json::to_vec(&edits).map_err(Error::from)?;
-            let temp = path.with_extension(format!("{}.tmp", new_key()));
-            let mut file = File::create_new(&temp).map_err(io_error)?;
-            let written = (|| {
-                file.write_all(&bytes)?;
-                file.sync_all()?;
-                drop(file);
-                fs::rename(&temp, &path)
-            })();
-            if written.is_err() {
-                let _ = fs::remove_file(temp);
-            }
-            written.map_err(io_error)?;
-            Ok(result)
+            write_locked(&path, read_edits, op)
         })
         .await
         .map_err(|e| Error::Server(e.to_string()))?
