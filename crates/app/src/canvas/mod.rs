@@ -134,7 +134,7 @@ pub struct Canvas {
     sources: Vec<String>,
     minimap: bool,
     filter: Entity<InputState>,
-    library: Vec<Value>,
+    library: panels::Library,
     imports: imports::Imports,
     templates: Vec<Value>,
     fetching: bool,
@@ -227,7 +227,7 @@ impl Canvas {
             sources: vec![],
             minimap: false,
             filter,
-            library: vec![],
+            library: Default::default(),
             imports: imports::Imports::default(),
             templates: vec![],
             fetching: false,
@@ -279,6 +279,9 @@ impl Canvas {
         if self.unsent_assistant(cx) {
             warnings.push(t("canvasAgent.leaveUnsaved"));
         }
+        if self.library.dirty(cx) {
+            warnings.push(t("canvasLibrary.leaveUnsaved"));
+        }
         (!warnings.is_empty()).then(|| warnings.join("\n"))
     }
 
@@ -292,7 +295,7 @@ impl Canvas {
         if self.wait_for_cut(cx) {
             return;
         }
-        if self.busy || self.fetching || self.comment_saving() || self.assistant_saving() {
+        if self.busy || self.fetching || self.comment_saving() || self.assistant_saving() || self.library.saving() {
             self.closing = true;
         } else if let Some(warning) = self.leave_warning(cx) {
             self.closing = false;
@@ -719,7 +722,7 @@ impl Render for Canvas {
             if let Some(panel) = self.panel {
                 area = area.child(self.panel_view(panel, window, cx));
             }
-            if self.failed {
+            if self.failed && self.panel.is_none() {
                 area = area.child(
                     div().absolute().top(px(12.)).left(px(84.)).child(
                         button::outline("refresh-board", t("common.retry"))

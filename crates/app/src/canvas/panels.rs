@@ -1,9 +1,11 @@
 //! 画布工具栏、节点搜索、编组与资源库
 
 mod nodes;
+mod resources;
 use super::surface::tool;
 use super::*;
 pub(super) use nodes::List;
+pub(super) use resources::Library;
 
 fn row(id: impl Into<ElementId>, glyph: &str, label: String, p: Palette) -> Stateful<Div> {
     div()
@@ -44,56 +46,26 @@ impl Canvas {
         if self.panel == Some(Panel::Nodes) {
             self.manage.list.quick = false;
             self.filter.update(cx, |s, cx| s.set_value("", window, cx));
-        } else if matches!(self.panel, Some(Panel::Library | Panel::Templates | Panel::Replace | Panel::Inputs)) {
-            self.fetch_items(panel, cx);
+        } else if self.panel == Some(Panel::Templates) {
+            self.fetch_templates(cx);
+        } else if matches!(self.panel, Some(Panel::Library | Panel::Replace | Panel::Inputs)) {
+            self.open_resources(window, cx);
         }
         cx.notify();
     }
 
-    fn fetch_items(&mut self, panel: Panel, cx: &mut Context<Self>) {
+    fn fetch_templates(&mut self, cx: &mut Context<Self>) {
         if self.fetching || !self.owner() {
             return;
         }
         self.fetching = true;
         let client = self.client(cx);
         cx.spawn(async move |this, cx| {
-            let result = shotpoet_core::spawn(async move {
-                if panel == Panel::Templates {
-                    return client.get::<Vec<Value>>("/api/canvas/templates").await;
-                }
-                let (made, uploads) = tokio::join!(client.get::<Value>("/api/generations?limit=100"), client.get::<Value>("/api/uploads"));
-                let mut items = vec![];
-                for g in array(&made?).iter().rev() {
-                    for (index, out) in array(&g["outputs"]).iter().enumerate() {
-                        if out["status"] == "succeeded" && out["deletedAt"].is_null() {
-                            let entry = json!({"kind":"generation","generation":g["key"],"chosen":index});
-                            items.push(json!({"entry":entry,"image":out["image"],"title":g["title"],"id":out["id"],"media":g["kind"],"width":out["width"],"height":out["height"]}));
-                        }
-                    }
-                }
-                for up in array(&uploads?) {
-                    let out = &up["output"];
-                    if !out["deletedAt"].is_null() || out["pending"]==true {continue;}
-                    let entry = json!({"kind":"asset","asset":out["id"]});
-                    items.push(json!({"entry":entry,"image":out["image"],"title":up["title"],"id":out["id"],"width":out["width"],"height":out["height"],"media":out["kind"].as_str().or_else(||up["kind"].as_str()).unwrap_or("image")}));
-                }
-                Ok(items)
-            })
-            .await;
+            let result = shotpoet_core::spawn(async move { client.get::<Vec<Value>>("/api/canvas/templates").await }).await;
             let _ = this.update(cx, |this, cx| {
                 this.fetching = false;
                 match result {
-                    Ok(Ok(items)) if panel == Panel::Templates => this.templates = items,
-                    Ok(Ok(items)) => {
-                        let paths = items
-                            .iter()
-                            .filter_map(|i| i["image"].as_str())
-                            .filter(|s| s.starts_with("/api/"))
-                            .map(str::to_owned)
-                            .collect();
-                        this.store.update(cx, |s, cx| s.ensure_images(paths, cx));
-                        this.library = items;
-                    }
+                    Ok(Ok(items)) => this.templates = items,
                     _ => toast::error(cx, t("canvas.addTo.loadFailed")),
                 }
                 if this.closing {
@@ -579,58 +551,7 @@ impl Canvas {
                 }
             }
             Panel::Templates => body = body.child(self.template_panel(window, cx)),
-            Panel::Library | Panel::Replace | Panel::Inputs => {
-                let replacing = panel == Panel::Replace;
-                let kind = self.replace_target().map(media).unwrap_or_default();
-                if replacing {
-                    body = body.child(item("upload", "canvas.add.upload").on_click(cx.listener(|this, _, _, cx| this.replace_file(cx))));
-                }
-                if panel == Panel::Inputs {
-                    body =
-                        body.child(item("upload", "canvas.add.upload").on_click(cx.listener(|this, _, _, cx| this.pick_files(true, cx))));
-                }
-                let mut entries = self.library.iter().filter(|entry| !replacing || entry["media"] == kind).peekable();
-                if entries.peek().is_none() {
-                    body = body.child(div().t_body().p(px(12.)).child(t(if self.fetching {
-                        "canvas.addTo.loading"
-                    } else {
-                        "canvas.add.empty"
-                    })));
-                }
-                for (i, entry) in entries.enumerate() {
-                    let image = entry["image"].as_str().and_then(|path| self.store.read(cx).image(path));
-                    let name =
-                        entry["title"].as_str().filter(|s| !s.is_empty()).or_else(|| entry["id"].as_str()).unwrap_or_default().to_owned();
-                    let value = entry.clone();
-                    body = body.child(
-                        div()
-                            .id(("lib-entry", i))
-                            .flex_none()
-                            .h_flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .p(px(6.))
-                            .rounded(px(8.))
-                            .cursor_pointer()
-                            .hover(|d| d.bg(p.alpha1))
-                            .child(
-                                div()
-                                    .w(px(60.))
-                                    .h(px(40.))
-                                    .rounded(px(6.))
-                                    .overflow_hidden()
-                                    .bg(p.background)
-                                    .children(image.map(|im| img(im).size_full().object_fit(ObjectFit::Cover))),
-                            )
-                            .child(div().truncate().t_body().child(name))
-                            .on_click(cx.listener(move |this, _, window, cx| match panel {
-                                Panel::Replace => this.choose_replacement(&value, window, cx),
-                                Panel::Inputs => this.add_library_input(&value, cx),
-                                _ => this.place(value["entry"].clone(), cx),
-                            })),
-                    );
-                }
-            }
+            Panel::Library | Panel::Replace | Panel::Inputs => return self.resource_panel(panel, window, cx),
         }
         if (panel == Panel::Add && self.sources.is_empty()) || (panel == Panel::Selection && self.read_only) {
             body = body

@@ -97,6 +97,7 @@ impl Canvas {
         self.mode_change = None;
         self.chat_open = false;
         self.assistant = Default::default();
+        self.library = Default::default();
         self.inspector = Default::default();
         self.reshoot_pending.clear();
     }
@@ -711,7 +712,11 @@ impl Canvas {
                 self.nodes.push(reply.clone());
             }
             self.relayout();
+            let keep_library = self.panel == Some(Panel::Library) && matches!(command.body["kind"].as_str(), Some("asset" | "generation"));
             self.select(vec![id.clone()], cx);
+            if keep_library {
+                self.panel = Some(Panel::Library);
+            }
             self.bring_into_view();
             if reply["kind"] == "tool" {
                 self.open_director(id, cx);

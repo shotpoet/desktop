@@ -1,0 +1,329 @@
+//! 画布资源库与角色库。放置、替换和连线共用同一份素材索引
+
+use super::*;
+use crate::store::assets::thumb;
+
+mod characters;
+mod editor;
+mod view;
+
+use editor::{Editor, Pick};
+
+const PAGE: usize = 60;
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Source {
+    Project,
+    #[default]
+    Generated,
+    Uploaded,
+    Favorites,
+}
+
+#[derive(Clone)]
+struct Item {
+    output: Value,
+    generation: String,
+    chosen: usize,
+    kind: String,
+    name: String,
+    search: String,
+    agent: String,
+    created: i64,
+}
+
+fn text(value: &Value) -> &str {
+    value.as_str().unwrap_or_default()
+}
+
+fn file(value: &Value) -> Option<&str> {
+    value.as_str().filter(|path| path.starts_with("/api/"))
+}
+
+impl Item {
+    fn id(&self) -> &str {
+        text(&self.output["id"])
+    }
+
+    fn original(&self) -> Option<&str> {
+        file(&self.output["file"]).or_else(|| file(&self.output[self.kind.as_str()]))
+    }
+
+    fn cover(&self) -> Option<String> {
+        let url = file(&self.output["image"]).or_else(|| (self.kind == "image").then(|| self.original()).flatten())?;
+        Some(thumb(url, 240))
+    }
+
+    fn entry(&self) -> Value {
+        if self.generation.is_empty() {
+            json!({"kind":"asset","asset":self.id()})
+        } else {
+            json!({"kind":"generation","generation":self.generation,"chosen":self.chosen})
+        }
+    }
+
+    fn input(&self) -> Value {
+        json!({"entry":self.entry(), "id":self.id(), "media":self.kind, "width":self.output["width"], "height":self.output["height"]})
+    }
+
+    fn from_output(owner: &Value, output: &Value, index: usize, generated: bool) -> Option<Self> {
+        let id = text(&output["id"]);
+        let kind = output["kind"].as_str().unwrap_or(text(&owner["kind"]));
+        if id.is_empty()
+            || !matches!(kind, "image" | "video" | "audio")
+            || !output["deletedAt"].is_null()
+            || output["pending"] == true
+            || (generated && (output["status"] != "succeeded" || key(owner).is_empty()))
+        {
+            return None;
+        }
+        let name = [&output["title"], &owner["title"]].into_iter().map(text).find(|s| !s.is_empty()).unwrap_or(id);
+        let prompt = array(&owner["prompt"]).iter().map(|piece| piece.as_str().unwrap_or(text(&piece["text"]))).collect::<String>();
+        let created = chrono::DateTime::parse_from_rfc3339(text(&owner["createdAt"]))
+            .ok()
+            .map(|date| date.timestamp_millis())
+            .or_else(|| owner["createdAt"].as_i64())
+            .unwrap_or_default();
+        let item = Self {
+            output: output.clone(),
+            generation: if generated { key(owner).to_owned() } else { String::new() },
+            chosen: index,
+            kind: kind.to_owned(),
+            name: name.to_owned(),
+            search: format!("{name} {id} {} {prompt} {}", text(&owner["title"]), text(&owner["model"])).to_lowercase(),
+            agent: key(&owner["agent"]).to_owned(),
+            created,
+        };
+        (item.original().is_some() || output["location"] == "local").then_some(item)
+    }
+
+    fn from_character(media: &Value, name: String) -> Option<Self> {
+        let mut item = Self::from_output(media, &media["file"], media["output"].as_u64().unwrap_or_default() as usize, false)?;
+        item.generation = text(&media["generation"]).to_owned();
+        item.name = name;
+        Some(item)
+    }
+}
+
+struct Grab {
+    item: Item,
+    start: XY,
+    current: Option<XY>,
+}
+
+#[derive(Default)]
+pub(in crate::canvas) struct Library {
+    files: Vec<Item>,
+    project: HashSet<String>,
+    failed: Vec<Source>,
+    reading: Option<Task<()>>,
+    source: Source,
+    kind: &'static str,
+    search: Option<Entity<InputState>>,
+    count: usize,
+    scroll: ScrollHandle,
+    characters: Vec<Value>,
+    speech: Vec<Value>,
+    show_characters: bool,
+    character_error: bool,
+    loading_characters: Option<Task<()>>,
+    editor: Option<Editor>,
+    saving: Option<Task<()>>,
+    preview: Option<Task<()>>,
+    grab: Option<Grab>,
+}
+
+impl Library {
+    pub(in crate::canvas) fn saving(&self) -> bool {
+        self.saving.is_some()
+    }
+
+    pub(in crate::canvas) fn dirty(&self, cx: &App) -> bool {
+        self.editor.as_ref().is_some_and(|edit| edit.dirty(cx))
+    }
+
+    fn reset_page(&mut self) {
+        self.preview = None;
+        self.count = PAGE;
+        self.scroll = ScrollHandle::new();
+    }
+
+    fn query(&self, cx: &App) -> String {
+        self.search.as_ref().map(|s| s.read(cx).value().trim().to_lowercase()).unwrap_or_default()
+    }
+
+    fn tab(&self, panel: Panel) -> bool {
+        panel == Panel::Library && self.show_characters
+    }
+
+    fn picker(&self, panel: Panel) -> Option<Pick> {
+        self.editor.as_ref().filter(|_| self.tab(panel)).and_then(|edit| edit.picking)
+    }
+
+    fn failed(&self) -> bool {
+        self.failed.iter().any(|source| match self.source {
+            Source::Project => true,
+            Source::Favorites => *source != Source::Project,
+            _ => *source == self.source,
+        })
+    }
+}
+
+impl Canvas {
+    pub(super) fn open_resources(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.library.grab = None;
+        if self.library.search.is_none() {
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder(t("library.search")));
+            cx.subscribe(&input, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.reset_resources(cx);
+                }
+            })
+            .detach();
+            self.library.search = Some(input);
+        }
+        self.reset_resources(cx);
+        self.fetch_resources(cx);
+        if self.panel.is_some_and(|panel| self.library.tab(panel)) {
+            self.fetch_characters(cx);
+        }
+    }
+
+    fn reset_resources(&mut self, cx: &mut Context<Self>) {
+        self.library.reset_page();
+        self.load_thumbnails(cx);
+        cx.notify();
+    }
+
+    fn resource_kind(&self, panel: Panel) -> &str {
+        if panel == Panel::Replace {
+            return self.replace_target().map(media).unwrap_or_default();
+        }
+        match self.library.picker(panel) {
+            Some(Pick::Look) => "image",
+            Some(Pick::Sample) => "audio",
+            _ => self.library.kind,
+        }
+    }
+
+    fn resource_items(&self, panel: Panel, cx: &App) -> Vec<&Item> {
+        let lib = &self.library;
+        let mut scope = HashSet::new();
+        if lib.source == Source::Project {
+            scope.extend(lib.project.iter().map(String::as_str));
+            for node in &self.nodes {
+                scope.insert(key(&node["generation"]));
+                scope.insert(text(&node["upload"]["output"]["id"]));
+                scope.extend(array(&node["versions"]).iter().filter_map(Value::as_str));
+            }
+            scope.remove("");
+        }
+        let kind = self.resource_kind(panel);
+        let query = lib.query(cx);
+        let linked = self.title.linked.as_ref().map(|project| project.key.as_str());
+        lib.files
+            .iter()
+            .filter(|item| {
+                (kind.is_empty() || item.kind == kind)
+                    && (query.is_empty() || item.search.contains(&query))
+                    && match lib.source {
+                        Source::Project => {
+                            scope.contains(item.id())
+                                || scope.contains(item.generation.as_str())
+                                || (!item.agent.is_empty() && linked == Some(item.agent.as_str()))
+                        }
+                        Source::Generated => !item.generation.is_empty(),
+                        Source::Uploaded => item.generation.is_empty(),
+                        Source::Favorites => item.output["favorite"] == true,
+                    }
+            })
+            .collect()
+    }
+
+    fn fetch_resources(&mut self, cx: &mut Context<Self>) {
+        if !self.owner() || self.denied || self.library.reading.is_some() {
+            return;
+        }
+        let client = self.client(cx);
+        let path = self.title.linked.as_ref().map(|_| self.endpoint("assets"));
+        self.library.reading = Some(cx.spawn(async move |this, cx| {
+            let result = shotpoet_core::spawn(async move {
+                let assets = async {
+                    match path {
+                        Some(path) => client.get::<Value>(&path).await,
+                        None => Ok(Value::Null),
+                    }
+                };
+                tokio::join!(client.get::<Value>("/api/generations"), client.get::<Value>("/api/uploads"), assets)
+            })
+            .await;
+            let _ = this.update(cx, |this, cx| {
+                this.library.reading = None;
+                if !this.owner() || this.denied {
+                    return;
+                }
+                let lib = &mut this.library;
+                lib.failed.clear();
+                if let Ok((made, uploads, assets)) = result {
+                    for result in [&made, &uploads, &assets] {
+                        if matches!(result, Err(Error::Unauthorized)) {
+                            this.library = Library::default();
+                            this.store.update(cx, |_, cx| cx.emit(SessionExpired));
+                            return;
+                        }
+                    }
+                    if let Ok(records) = made {
+                        lib.files.retain(|item| item.generation.is_empty());
+                        for g in array(&records) {
+                            lib.files
+                                .extend(array(&g["outputs"]).iter().enumerate().filter_map(|(i, out)| Item::from_output(g, out, i, true)));
+                        }
+                    } else {
+                        lib.failed.push(Source::Generated);
+                    }
+                    if let Ok(entries) = uploads {
+                        lib.files.retain(|item| !item.generation.is_empty());
+                        lib.files.extend(array(&entries).iter().filter_map(|up| Item::from_output(up, &up["output"], 0, false)));
+                    } else {
+                        lib.failed.push(Source::Uploaded);
+                    }
+                    if let Ok(assets) = assets {
+                        lib.project =
+                            array(&assets["assets"]).iter().filter_map(|asset| asset["file"]["id"].as_str().map(str::to_owned)).collect();
+                    } else {
+                        lib.failed.push(Source::Project);
+                    }
+                    lib.files.sort_by_key(|item| std::cmp::Reverse(item.created));
+                    let mut ids = HashSet::new();
+                    lib.files.retain(|item| ids.insert(item.id().to_owned()));
+                } else {
+                    lib.failed.extend([Source::Generated, Source::Uploaded]);
+                }
+                this.load_thumbnails(cx);
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn load_thumbnails(&self, cx: &mut Context<Self>) {
+        let Some(panel @ (Panel::Library | Panel::Inputs | Panel::Replace)) = self.panel else { return };
+        if !self.owner() || self.denied {
+            return;
+        }
+        let paths = if self.library.tab(panel) && self.library.picker(panel).is_none() {
+            self.library
+                .characters
+                .iter()
+                .flat_map(|character| array(&character["looks"]))
+                .filter_map(|look| {
+                    let output = &look["media"]["file"];
+                    file(&output["image"]).or_else(|| file(&output["file"])).map(|path| thumb(path, 240))
+                })
+                .collect()
+        } else {
+            self.resource_items(panel, cx).into_iter().take(self.library.count).filter_map(Item::cover).collect()
+        };
+        self.store.update(cx, |s, cx| s.ensure_images(paths, cx));
+    }
+}
