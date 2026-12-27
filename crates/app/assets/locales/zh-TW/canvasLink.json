@@ -1,4 +1,5 @@
 {
+  "loadFailed": "無法載入團隊清單，請檢查網路連線後再試。",
   "copyTeam": "複製團隊連結",
   "guestLink": "訪客連結",
   "switchTeam": "切換至「{team}」工作區並開啟畫布？",

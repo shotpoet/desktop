@@ -2,6 +2,7 @@
 
 mod canvas_link;
 
+use canvas_link::PendingLink;
 use std::sync::Arc;
 
 use gpui_kit::*;
@@ -34,7 +35,7 @@ pub struct Root {
     pending: Option<Arc<Pending>>,
     shell: Option<Entity<Shell>>,
     link_entry: Entity<LinkEntry>,
-    pending_link: Option<CanvasLink>,
+    pending_link: Option<PendingLink>,
     guest: Option<Entity<crate::canvas::Canvas>>,
 }
 
@@ -121,8 +122,7 @@ impl Root {
                             let workspace = account.workspace.as_ref().map_or_else(|| t("team.personal"), |team| team.name.clone());
                             toast::error(cx, crate::i18n::t_with("team.changed", &[("workspace", workspace)]));
                         } else if failed {
-                            this.pending_link = None;
-                            toast::error(cx, t("team.switchFailed"));
+                            this.link_switch_failed(cx);
                         }
                         Status::SignedIn(account)
                     }
@@ -210,6 +210,7 @@ impl Root {
     }
 
     pub fn sign_out(&mut self, cx: &mut Context<Self>) {
+        crate::ui::dialog::cancel(cx);
         drop(shotpoet_core::spawn(self.client.sign_out()));
         self.client = Arc::new(self.client.disconnect());
         self.guest = None;
@@ -311,8 +312,7 @@ impl Render for Root {
                     })
                     .detach();
                     if let Some(link) = self.pending_link.take() {
-                        let destination = store.clone();
-                        cx.defer(move |cx| destination.update(cx, |_, cx| cx.emit(link)));
+                        self.resume_link(&store, link, cx);
                     }
                     let created = cx.new(|cx| Shell::new(store, sign_out, window, cx));
                     self.shell = Some(created.clone());

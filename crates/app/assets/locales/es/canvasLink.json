@@ -1,4 +1,5 @@
 {
+  "loadFailed": "No se pudieron cargar tus equipos. Comprueba la conexión y vuelve a intentarlo.",
   "copyTeam": "Copiar enlace del equipo",
   "guestLink": "Enlace para invitados",
   "switchTeam": "¿Cambiar al espacio de trabajo de {team} para abrir este lienzo?",

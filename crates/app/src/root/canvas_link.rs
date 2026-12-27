@@ -7,7 +7,93 @@ use crate::canvas::{Canvas, CloseCanvas, SignInForCanvas};
 use crate::i18n::t_with;
 use crate::ui::dialog::{Confirm, confirm};
 
+pub(super) enum PendingLink {
+    Open(CanvasLink),
+    RetrySwitch(CanvasLink),
+}
+
+enum TeamAction {
+    Switch(String),
+    Retry(&'static str),
+}
+
 impl Root {
+    pub(super) fn link_switch_failed(&mut self, cx: &mut Context<Self>) {
+        if let Some(PendingLink::Open(link @ CanvasLink::Project { team: Some(_), .. })) = self.pending_link.take() {
+            self.pending_link = Some(PendingLink::RetrySwitch(link));
+        } else {
+            toast::error(cx, t("team.switchFailed"));
+        }
+    }
+
+    fn link_active(&self, store: &Entity<AppStore>, navigation: u64, cx: &App) -> bool {
+        let store = store.read(cx);
+        Arc::ptr_eq(&store.client, &self.client)
+            && self.client.has_session()
+            && !self.client.workspace_gone()
+            && matches!(self.status, Status::SignedIn(_))
+            && store.start.navigation == navigation
+            && self.guest.is_none()
+            && self.shell.as_ref().is_some_and(|shell| !shell.read(cx).canvas_busy(cx))
+            && crate::ui::dialog::current(cx).is_none()
+    }
+
+    // 登录或切换后，原链接只能交给本次创建的工作区
+    pub(super) fn resume_link(&self, store: &Entity<AppStore>, pending: PendingLink, cx: &mut Context<Self>) {
+        let root = cx.weak_entity();
+        let navigation = store.read(cx).start.navigation;
+        let source = store.downgrade();
+        cx.defer(move |cx| {
+            let Some(store) = source.upgrade() else { return };
+            let _ = root.update(cx, |this, cx| {
+                if !this.link_active(&store, navigation, cx) {
+                    return;
+                }
+                match pending {
+                    PendingLink::Open(link) => store.update(cx, |_, cx| cx.emit(link)),
+                    PendingLink::RetrySwitch(link) => this.prompt_team(&store, link, TeamAction::Retry("team.switchFailed"), cx),
+                }
+            });
+        });
+    }
+
+    fn prompt_team(&self, store: &Entity<AppStore>, link: CanvasLink, action: TeamAction, cx: &mut Context<Self>) {
+        let root = cx.weak_entity();
+        let navigation = store.read(cx).start.navigation;
+        let source = store.downgrade();
+        let (title, text, ok) = match &action {
+            TeamAction::Switch(name) => {
+                (t_with("canvasLink.switchTeam", &[("team", name.clone())]), t("canvasLink.workspaceHint"), t("canvasLink.switchTo"))
+            }
+            TeamAction::Retry(reason) => (t("canvasLink.open"), t(reason), t("common.retry")),
+        };
+        confirm(
+            cx,
+            Confirm {
+                title: title.into(),
+                text: text.into(),
+                ok: ok.into(),
+                danger: false,
+                on_ok: Rc::new(move |window, cx| {
+                    let Some(store) = source.upgrade() else { return };
+                    let _ = root.update(cx, |this, cx| {
+                        if !this.link_active(&store, navigation, cx) {
+                            return;
+                        }
+                        if matches!(action, TeamAction::Retry(_)) {
+                            this.enter_link(Some(store), link.clone(), window, cx);
+                        } else if let CanvasLink::Project { team: Some(team), .. } = &link {
+                            this.switch_workspace(store, team, cx);
+                            if matches!(this.status, Status::Switching) {
+                                this.pending_link = Some(PendingLink::Open(link.clone()));
+                            }
+                        }
+                    });
+                }),
+            },
+        );
+    }
+
     pub(super) fn enter_link(&mut self, store: Option<Entity<AppStore>>, link: CanvasLink, window: &mut Window, cx: &mut Context<Self>) {
         if self.guest.is_some() || self.shell.as_ref().is_some_and(|shell| shell.read(cx).canvas_busy(cx)) {
             return;
@@ -56,7 +142,7 @@ impl Root {
                         return;
                     }
                     this.guest = None;
-                    this.pending_link = Some(CanvasLink::Guest(target.clone()));
+                    this.pending_link = Some(PendingLink::Open(CanvasLink::Guest(target.clone())));
                     this.sign_in(cx);
                 })
                 .detach();
@@ -65,8 +151,11 @@ impl Root {
                 cx.notify();
             }
             CanvasLink::Project { target, team } => {
+                if team.as_deref() == Some("") {
+                    return toast::error(cx, t("canvasLink.invalid"));
+                }
                 let Some(store) = store else {
-                    self.pending_link = Some(CanvasLink::Project { target, team });
+                    self.pending_link = Some(PendingLink::Open(CanvasLink::Project { target, team }));
                     self.sign_in(cx);
                     return;
                 };
@@ -77,47 +166,31 @@ impl Root {
                 }
                 let client = self.client.clone();
                 let navigation = store.read(cx).start.navigation;
+                let source = store.downgrade();
                 cx.spawn(async move |this, cx| {
                     let result = shotpoet_core::spawn(async move { client.teams().await }).await;
                     let _ = this.update(cx, |this, cx| {
-                        if !Arc::ptr_eq(&store.read(cx).client, &this.client)
-                            || !matches!(this.status, Status::SignedIn(_))
-                            || store.read(cx).start.navigation != navigation
-                            || this.guest.is_some()
-                            || this.shell.as_ref().is_some_and(|shell| shell.read(cx).canvas_busy(cx))
-                            || crate::ui::dialog::current(cx).is_some()
-                        {
+                        let Some(store) = source.upgrade() else { return };
+                        if matches!(result, Ok(Err(api::Error::Unauthorized))) {
+                            if Arc::ptr_eq(&store.read(cx).client, &this.client) && !this.client.has_session() {
+                                this.sign_out(cx);
+                            }
                             return;
                         }
-                        let teams = match result {
-                            Ok(Ok(teams)) => teams,
-                            Ok(Err(api::Error::Unauthorized)) => return this.sign_out(cx),
-                            _ => return toast::error(cx, t("team.switchFailed")),
+                        if !this.link_active(&store, navigation, cx) {
+                            return;
+                        }
+                        let action = match result {
+                            Ok(Ok(teams)) => {
+                                let Some(workspace) = teams.into_iter().find(|item| Some(&item.key) == team.as_ref()) else {
+                                    return toast::error(cx, t("canvasLink.teamDenied"));
+                                };
+                                TeamAction::Switch(workspace.name)
+                            }
+                            Ok(Err(api::Error::WorkspaceGone)) => return,
+                            _ => TeamAction::Retry("canvasLink.loadFailed"),
                         };
-                        let Some(workspace) = teams.into_iter().find(|item| Some(&item.key) == team.as_ref()) else {
-                            return toast::error(cx, t("canvasLink.teamDenied"));
-                        };
-                        let root = cx.weak_entity();
-                        confirm(
-                            cx,
-                            Confirm {
-                                title: t_with("canvasLink.switchTeam", &[("team", workspace.name)]).into(),
-                                text: t("canvasLink.workspaceHint").into(),
-                                ok: t("canvasLink.switchTo").into(),
-                                danger: false,
-                                on_ok: Rc::new(move |_, cx| {
-                                    let _ = root.update(cx, |this, cx| {
-                                        if this.guest.is_some() || store.read(cx).start.navigation != navigation {
-                                            return;
-                                        }
-                                        this.switch_workspace(store.clone(), &workspace.key, cx);
-                                        if matches!(this.status, Status::Switching) {
-                                            this.pending_link = Some(CanvasLink::Project { target: target.clone(), team: team.clone() });
-                                        }
-                                    });
-                                }),
-                            },
-                        );
+                        this.prompt_team(&store, CanvasLink::Project { target, team }, action, cx);
                     });
                 })
                 .detach();

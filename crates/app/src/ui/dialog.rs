@@ -2,6 +2,7 @@
 
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::*;
+use std::rc::Rc;
 
 use crate::i18n::t;
 use crate::theme::{ThemeExt, Typography};
@@ -94,16 +95,21 @@ impl Render for Confirms {
         let Some(request) = &self.current else { return div().into_any_element() };
         let p = cx.theme();
         let width = f32::from(window.viewport_size().width);
-        let close = cx.listener(|this, _: &ClickEvent, _, cx| {
-            this.current = None;
-            cx.notify();
-        });
-        let on_ok = request.on_ok.clone();
-        let ok = cx.listener(move |this, _: &ClickEvent, window, cx| {
-            this.current = None;
-            on_ok(window, cx);
-            cx.notify();
-        });
+        let view = cx.weak_entity();
+        let expected = request.on_ok.clone();
+        let dismiss = move |cx: &mut App| {
+            view.update(cx, |this, cx| {
+                if !this.current.as_ref().is_some_and(|active| Rc::ptr_eq(&expected, &active.on_ok)) {
+                    return None;
+                }
+                cx.notify();
+                this.current.take()
+            })
+            .ok()
+            .flatten()
+        };
+        let cancel = dismiss.clone();
+        let accept = dismiss.clone();
         let ok_button =
             if request.danger { button::danger("confirm-ok", request.ok.clone()) } else { button::dark("confirm-ok", request.ok.clone()) };
         let panel = div()
@@ -121,16 +127,19 @@ impl Render for Confirms {
                     .h_flex()
                     .justify_end()
                     .gap(px(8.))
-                    .child(button::outline("confirm-cancel", t("common.cancel")).on_click(close))
-                    .child(ok_button.on_click(ok)),
+                    .child(button::outline("confirm-cancel", t("common.cancel")).on_click(move |_, _, cx| {
+                        cancel(cx);
+                    }))
+                    .child(ok_button.on_click(move |_, window, cx| {
+                        // 先结束确认框的实体更新，回调可以关闭或打开另一个确认框
+                        if let Some(request) = accept(cx) {
+                            (request.on_ok)(window, cx);
+                        }
+                    })),
             );
-        let view = cx.entity().downgrade();
 
         modal(window, p, panel, move |_, cx| {
-            let _ = view.update(cx, |this, cx| {
-                this.current = None;
-                cx.notify();
-            });
+            dismiss(cx);
         })
         .into_any_element()
     }
