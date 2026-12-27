@@ -232,12 +232,12 @@ impl Composer {
         Some(input)
     }
 
-    fn ready(&self, cx: &App) -> bool {
+    pub(super) fn ready(&self, cx: &App) -> bool {
         !self.editor.read(cx).value().trim().is_empty() || !self.attachments.is_empty() || self.skill.is_some()
     }
 
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.ready(cx) {
+        if !self.ready(cx) || self.store.read(cx).agent_exit_pending() {
             return;
         }
 
@@ -362,7 +362,7 @@ impl Composer {
     }
 
     fn on_keystroke(&mut self, keystroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.editor_focused(window, cx) {
+        if !self.editor_focused(window, cx) || self.store.read(cx).agent_exit_pending() {
             return false;
         }
 
@@ -408,7 +408,7 @@ impl Composer {
     }
 
     fn enqueue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.ready(cx) || self.results.is_some() {
+        if !self.ready(cx) || self.results.is_some() || self.store.read(cx).agent_exit_pending() {
             return;
         }
 

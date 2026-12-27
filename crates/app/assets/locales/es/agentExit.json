@@ -1,0 +1,8 @@
+{
+  "warning": "Si continúas, se descartarán los mensajes sin enviar, los adjuntos y las instrucciones en cola del Agent en este espacio de trabajo.",
+  "switchTitle": "¿Cambiar de espacio de trabajo?",
+  "switch": "Descartar y cambiar",
+  "leave": "Descartar y salir",
+  "logOut": "Descartar y cerrar sesión",
+  "remove": "Descartar y eliminar"
+}

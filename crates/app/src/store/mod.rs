@@ -1,4 +1,4 @@
-use std::{sync::Arc, time::Duration};
+use std::{rc::Rc, sync::Arc, time::Duration};
 
 use gpui_kit::*;
 use shotpoet_core::{
@@ -69,6 +69,8 @@ impl EventEmitter<OpenTeam> for AppStore {}
 pub struct TeamsChanged;
 impl EventEmitter<TeamsChanged> for AppStore {}
 
+type AgentDraft = Box<dyn Fn(&App) -> bool>;
+
 pub struct AppStore {
     pub client: Arc<Client>,
     pub account: Account,
@@ -97,6 +99,9 @@ pub struct AppStore {
     pub assets: assets::AssetsState,
     pub storyboard: storyboard::StoryboardState,
     pub chat: chat::ChatState,
+    agent_drafts: Vec<AgentDraft>,
+    /// 放弃草稿的确认框持有此凭据期间，队列不自动发送
+    pub(crate) agent_exit: Rc<()>,
     pub selection: Selection,
     pub editing: editing::EditingState,
 }
@@ -135,6 +140,19 @@ pub struct SessionExpired;
 impl EventEmitter<SessionExpired> for AppStore {}
 
 impl AppStore {
+    /// 只登记输入框的弱引用，退出工作区时读取当前内容
+    pub(crate) fn watch_agent_draft<T: 'static>(&mut self, panel: WeakEntity<T>, unsent: fn(&T, &App) -> bool) {
+        self.agent_drafts.push(Box::new(move |cx| panel.upgrade().is_some_and(|view| unsent(view.read(cx), cx))));
+    }
+
+    pub(crate) fn unsent_agent(&self, cx: &App) -> bool {
+        self.chat.queues.values().any(|queue| !queue.is_empty()) || self.agent_drafts.iter().any(|unsent| unsent(cx))
+    }
+
+    pub(crate) fn agent_exit_pending(&self) -> bool {
+        self.acct.removing_devices || Rc::strong_count(&self.agent_exit) > 1
+    }
+
     pub(crate) fn workspace_busy(&self) -> bool {
         self.local.as_ref().is_some_and(|local| local.tasks.busy() || local.saver.status().pending > 0)
             || self.acct.choosing
@@ -148,8 +166,9 @@ impl AppStore {
             || self.start.creating
             || self.start.sending
             || self.chat.busy
-            || !self.chat.local.is_empty()
+            || self.chat.sending()
             || self.acct.changing_team
+            || self.acct.removing_devices
     }
 
     pub fn new(client: Arc<Client>, account: Account, cx: &mut Context<Self>) -> Self {
@@ -220,6 +239,8 @@ impl AppStore {
             assets: Default::default(),
             storyboard: Default::default(),
             chat: chat::ChatState::default(),
+            agent_drafts: Vec::new(),
+            agent_exit: Rc::new(()),
             selection: Selection::default(),
             editing: editing::EditingState::default(),
         }

@@ -50,6 +50,7 @@ impl<T> Load<T> {
 #[derive(Default)]
 pub struct AccountState {
     pub changing_team: bool,
+    pub removing_devices: bool,
     pub profile: Option<Profile>,
     agent_released: Option<bool>,
     checking_release: bool,
@@ -356,7 +357,9 @@ impl AppStore {
         let client = self.client.clone();
         self.task(cx, async move { client.change_team(&team, &change).await }, move |this, result, cx| {
             this.acct.changing_team = false;
-            if matches!(result, Err(Error::Unauthorized)) {
+            if leaving && result.is_ok() {
+                cx.emit(WorkspaceGone);
+            } else if matches!(result, Err(Error::Unauthorized)) {
                 cx.emit(SessionExpired);
             } else {
                 cx.emit(TeamsChanged);
@@ -500,11 +503,21 @@ impl AppStore {
 
     /// 踢出全部设备，成功后调用 `signed_out` 回到登录页
     pub fn remove_all_devices(&mut self, signed_out: impl FnOnce(&mut App) + 'static, cx: &mut Context<Self>) {
+        if self.acct.removing_devices {
+            return;
+        }
+        self.acct.removing_devices = true;
+        cx.notify();
         let client = self.client.clone();
 
-        self.task(cx, async move { client.remove_all_devices().await }, move |_, result, cx| match result {
-            Ok(()) => signed_out(cx),
-            Err(_) => toast::error(cx, t("account.profile.removeAllFailed")),
+        self.task(cx, async move { client.remove_all_devices().await }, move |this, result, cx| {
+            this.acct.removing_devices = false;
+            cx.notify();
+            match result {
+                Ok(()) => signed_out(cx),
+                Err(Error::Unauthorized) => cx.emit(SessionExpired),
+                Err(_) => toast::error(cx, t("account.profile.removeAllFailed")),
+            }
         });
     }
 

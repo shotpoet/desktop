@@ -26,7 +26,7 @@ impl Root {
         }
     }
 
-    fn link_active(&self, store: &Entity<AppStore>, navigation: u64, cx: &App) -> bool {
+    pub(super) fn link_active(&self, store: &Entity<AppStore>, navigation: u64, cx: &App) -> bool {
         let store = store.read(cx);
         Arc::ptr_eq(&store.client, &self.client)
             && self.client.has_session()
@@ -67,31 +67,41 @@ impl Root {
             }
             TeamAction::Retry(reason) => (t("canvasLink.open"), t(reason), t("common.retry")),
         };
-        confirm(
-            cx,
-            Confirm {
-                title: title.into(),
-                text: text.into(),
-                ok: ok.into(),
-                danger: false,
-                on_ok: Rc::new(move |window, cx| {
-                    let Some(store) = source.upgrade() else { return };
-                    let _ = root.update(cx, |this, cx| {
-                        if !this.link_active(&store, navigation, cx) {
+        let discard = matches!(action, TeamAction::Switch(_)) && store.read(cx).unsent_agent(cx);
+        let request = Confirm {
+            title: title.into(),
+            text: text.into(),
+            ok: if discard { t("agentExit.switch") } else { ok }.into(),
+            danger: false,
+            on_ok: Rc::new(move |window, cx| {
+                let Some(store) = source.upgrade() else { return };
+                let _ = root.update(cx, |this, cx| {
+                    if !this.link_active(&store, navigation, cx) {
+                        return;
+                    }
+                    if matches!(action, TeamAction::Retry(_)) {
+                        this.enter_link(Some(store), link.clone(), window, cx);
+                    } else if let CanvasLink::Project { team: Some(team), .. } = &link {
+                        if !discard
+                            && store.read(cx).unsent_agent(cx)
+                            && let TeamAction::Switch(name) = &action
+                        {
+                            this.prompt_team(&store, link.clone(), TeamAction::Switch(name.clone()), cx);
                             return;
                         }
-                        if matches!(action, TeamAction::Retry(_)) {
-                            this.enter_link(Some(store), link.clone(), window, cx);
-                        } else if let CanvasLink::Project { team: Some(team), .. } = &link {
-                            this.switch_workspace(store, team, cx);
-                            if matches!(this.status, Status::Switching) {
-                                this.pending_link = Some(PendingLink::Open(link.clone()));
-                            }
+                        this.switch_workspace(store, team, discard, cx);
+                        if matches!(this.status, Status::Switching) {
+                            this.pending_link = Some(PendingLink::Open(link.clone()));
                         }
-                    });
-                }),
-            },
-        );
+                    }
+                });
+            }),
+        };
+        if discard {
+            crate::account::confirm_agent_exit(store, request, cx);
+        } else {
+            confirm(cx, request);
+        }
     }
 
     pub(super) fn enter_link(&mut self, store: Option<Entity<AppStore>>, link: CanvasLink, window: &mut Window, cx: &mut Context<Self>) {

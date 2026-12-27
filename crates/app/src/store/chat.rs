@@ -195,6 +195,10 @@ impl ChatState {
         self.stalled.extend(self.queues.keys().cloned());
     }
 
+    pub(super) fn sending(&self) -> bool {
+        !self.local.is_empty() || !self.dispatching.is_empty()
+    }
+
     /// 排进队列：重新排队后允许再次自动发出
     pub fn queue_push(&mut self, session: &str, item: Queued) {
         self.stalled.remove(session);
@@ -694,7 +698,7 @@ impl AppStore {
 
     /// 各对话空闲且没有在发的排队消息时发出它排队的第一条；发送失败时放回队首并不再自动发出
     pub fn dispatch_queues(&mut self, cx: &mut Context<Self>) {
-        if !self.agent_available() {
+        if !self.agent_available() || self.acct.changing_team || self.agent_exit_pending() {
             return;
         }
         let ready = self.chat.queues_ready(&self.sessions);
@@ -950,6 +954,9 @@ impl AppStore {
         request: impl Future<Output = T> + Send + 'static,
         apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
     ) {
+        if self.agent_exit_pending() {
+            return;
+        }
         let epoch = self.epoch;
         self.chat.busy = true;
         cx.notify();

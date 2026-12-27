@@ -38,6 +38,8 @@ impl StartComposer {
     pub fn new(store: Entity<AppStore>, opener: OpenProject, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let editor = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 10).placeholder(t("agent.start.placeholder")));
         let models = cx.new(|cx| ModelMenu::new(store.clone(), window, cx));
+        let panel = cx.weak_entity();
+        store.update(cx, |store, _| store.watch_agent_draft(panel, Self::unsent));
 
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
         cx.observe(&editor, |_, _, cx| cx.notify()).detach();
@@ -67,9 +69,13 @@ impl StartComposer {
         self.editor.read(cx).value().trim().to_owned()
     }
 
+    fn unsent(&self, cx: &App) -> bool {
+        !self.editor.read(cx).value().trim().is_empty() || !self.files.is_empty() || self.skill.is_some()
+    }
+
     fn ready(&self, cx: &App) -> bool {
-        let start = &self.store.read(cx).start;
-        (!self.text(cx).is_empty() || !self.files.is_empty() || self.skill.is_some()) && !start.sending && !start.creating
+        let store = self.store.read(cx);
+        self.unsent(cx) && !store.start.sending && !store.start.creating
     }
 
     /// 添加本机文件：格式与大小不合要求的提示原因
@@ -119,7 +125,7 @@ impl StartComposer {
     }
 
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.ready(cx) {
+        if !self.ready(cx) || self.store.read(cx).agent_exit_pending() {
             return;
         }
 
@@ -138,25 +144,32 @@ impl StartComposer {
         };
         let opener = self.opener.clone();
         let navigation = self.store.read(cx).start.navigation;
-        let editor = self.editor.clone();
-        let entity = cx.entity();
-        let _ = window;
+        let sent = (self.editor.read(cx).value().to_string(), self.files.clone(), self.skill.clone());
+        let entity = cx.weak_entity();
+        let handle = window.window_handle();
 
         self.store.update(cx, |store, cx| {
             store.start_project(
                 input,
                 skill_name,
                 move |key, cx| {
+                    let Some(entity) = entity.upgrade() else { return };
+                    // 仅清除提交时的内容，保留用户等待期间的新输入
+                    let _ = handle.update(cx, |_, window, cx| {
+                        entity.update(cx, |this, cx| {
+                            if this.editor.read(cx).value().as_ref() == sent.0.as_str() && !this.editor.read(cx).is_composing() {
+                                this.editor.update(cx, |editor, cx| editor.set_value(String::new(), window, cx));
+                            }
+                            this.files.retain(|file| !sent.1.contains(file));
+                            if this.skill == sent.2 {
+                                this.skill = None;
+                            }
+                            cx.notify();
+                        });
+                    });
                     if entity.read(cx).store.read(cx).start.navigation == navigation {
                         opener(key, cx);
                     }
-                    // 发出后清空输入框，回到起始页时是空白的
-                    entity.update(cx, |this, cx| {
-                        this.files.clear();
-                        this.skill = None;
-                        cx.notify();
-                    });
-                    let _ = editor;
                 },
                 cx,
             )

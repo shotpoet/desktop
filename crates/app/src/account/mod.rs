@@ -40,6 +40,20 @@ pub(crate) struct SwitchWorkspace(pub String);
 
 impl EventEmitter<SwitchWorkspace> for AppStore {}
 
+/// 将未发提醒合并到原操作确认框。取消或失去工作区时随确认框释放队列
+pub(crate) fn confirm_agent_exit(store: &Entity<AppStore>, mut request: crate::ui::dialog::Confirm, cx: &mut App) {
+    let hold = store.read(cx).agent_exit.clone();
+    let warning = t("agentExit.warning");
+    request.text = if request.text.is_empty() { warning } else { format!("{}\n\n{warning}", request.text) }.into();
+    request.danger = true;
+    let accept = request.on_ok;
+    request.on_ok = Rc::new(move |window, cx| {
+        let _ = &hold;
+        accept(window, cx);
+    });
+    crate::ui::dialog::confirm(cx, request);
+}
+
 pub struct Footer {
     store: Entity<AppStore>,
     sign_out: Rc<dyn Fn(&mut App)>,
@@ -393,7 +407,27 @@ impl Footer {
                 entries: support_entries,
             },
             Entry::Separator,
-            Entry::Item(Item::new(t("nav.logOut"), move |_, cx| sign_out(cx)).icon("logout")),
+            Entry::Item(
+                Item::new(t("nav.logOut"), move |_, cx| {
+                    if !store.read(cx).unsent_agent(cx) {
+                        sign_out(cx);
+                        return;
+                    }
+                    let sign_out = sign_out.clone();
+                    confirm_agent_exit(
+                        &store,
+                        crate::ui::dialog::Confirm {
+                            title: t("nav.logOut").into(),
+                            text: "".into(),
+                            ok: t("agentExit.logOut").into(),
+                            danger: true,
+                            on_ok: Rc::new(move |_, cx| sign_out(cx)),
+                        },
+                        cx,
+                    );
+                })
+                .icon("logout"),
+            ),
         ]);
 
         entries

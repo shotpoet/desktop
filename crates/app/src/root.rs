@@ -139,17 +139,48 @@ impl Root {
         .detach();
     }
 
-    fn switch_workspace(&mut self, source: Entity<AppStore>, team: &str, cx: &mut Context<Self>) {
+    fn switch_workspace(&mut self, source: Entity<AppStore>, team: &str, discard: bool, cx: &mut Context<Self>) {
         let store = source.read(cx);
         if !matches!(self.status, Status::SignedIn(_)) || !Arc::ptr_eq(&store.client, &self.client) {
             return;
         }
 
+        if store.account.workspace.as_ref().map_or("", |workspace| workspace.key.as_str()) == team || self.client.workspace_gone() {
+            return;
+        }
         if self.guest.is_some() || store.workspace_busy() || self.shell.as_ref().is_some_and(|shell| shell.read(cx).canvas_busy(cx)) {
             toast::error(cx, t("team.busy"));
             return;
         }
 
+        if !discard && store.unsent_agent(cx) {
+            if crate::ui::dialog::current(cx).is_some() {
+                return;
+            }
+            let root = cx.weak_entity();
+            let from = source.downgrade();
+            let team = team.to_owned();
+            let navigation = store.start.navigation;
+            crate::account::confirm_agent_exit(
+                &source,
+                crate::ui::dialog::Confirm {
+                    title: t("agentExit.switchTitle").into(),
+                    text: "".into(),
+                    ok: t("agentExit.switch").into(),
+                    danger: true,
+                    on_ok: std::rc::Rc::new(move |_, cx| {
+                        let Some(store) = from.upgrade() else { return };
+                        let _ = root.update(cx, |this, cx| {
+                            if this.link_active(&store, navigation, cx) {
+                                this.switch_workspace(store, &team, true, cx);
+                            }
+                        });
+                    }),
+                },
+                cx,
+            );
+            return;
+        }
         self.reload_workspace(source, Some(team.to_owned()), cx);
     }
 
@@ -299,7 +330,8 @@ impl Render for Root {
                         }
                     })
                     .detach();
-                    cx.subscribe(&store, |this, source, event: &SwitchWorkspace, cx| this.switch_workspace(source, &event.0, cx)).detach();
+                    cx.subscribe(&store, |this, source, event: &SwitchWorkspace, cx| this.switch_workspace(source, &event.0, false, cx))
+                        .detach();
                     cx.subscribe(&store, |this, source, _: &crate::store::WorkspaceGone, cx| {
                         let store = source.read(cx);
                         if matches!(this.status, Status::SignedIn(_)) && Arc::ptr_eq(&store.client, &this.client) {

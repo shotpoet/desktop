@@ -1,0 +1,8 @@
+{
+  "warning": "Continuing will discard unsent Agent messages, attachments, and queued instructions in this workspace.",
+  "switchTitle": "Switch workspaces?",
+  "switch": "Discard and switch",
+  "leave": "Discard and leave",
+  "logOut": "Discard and log out",
+  "remove": "Discard and remove"
+}

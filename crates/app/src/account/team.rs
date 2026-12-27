@@ -191,21 +191,31 @@ impl TeamPanel {
         let panel = cx.entity().downgrade();
         let team = self.selected.clone();
         let role = self.detail.as_ref().map(|d| d.team.role.clone());
-        dialog::confirm(
-            cx,
-            dialog::Confirm {
-                title: with(&format!("{action}Title"), params).into(),
-                text: with(&format!("{action}Text"), params).into(),
-                ok: text(action).into(),
-                danger: action != "transfer",
-                on_ok: Rc::new(move |_, cx| {
-                    let _ = panel.update(cx, |this, cx| {
-                        if this.selected == team && this.detail.as_ref().map(|d| &d.team.role) == role.as_ref() {
-                            this.change(change.clone(), cx);
+        let leaving = matches!(change, Change::Leave) && team.as_deref().is_some_and(|key| self.inside(key, cx));
+        let discard = leaving && self.store.read(cx).unsent_agent(cx);
+        let request = dialog::Confirm {
+            title: with(&format!("{action}Title"), params).into(),
+            text: with(&format!("{action}Text"), params).into(),
+            ok: if discard { t("agentExit.leave") } else { text(action) }.into(),
+            danger: action != "transfer",
+            on_ok: Rc::new(move |_, cx| {
+                let _ = panel.update(cx, |this, cx| {
+                    if this.selected == team && this.detail.as_ref().map(|d| &d.team.role) == role.as_ref() {
+                        if leaving && !discard && this.store.read(cx).unsent_agent(cx) {
+                            if let Some(detail) = &this.detail {
+                                this.confirm(Change::Leave, "leave", &[("team", detail.team.name.clone())], cx);
+                            }
+                            return;
                         }
-                    });
-                }),
-            },
-        );
+                        this.change(change.clone(), cx);
+                    }
+                });
+            }),
+        };
+        if discard {
+            super::confirm_agent_exit(&self.store, request, cx);
+        } else {
+            dialog::confirm(cx, request);
+        }
     }
 }

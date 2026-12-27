@@ -22,7 +22,7 @@ const METHODS: [(&str, &str, &str); 3] = [("google", "Google", "google"), ("disc
 #[derive(Clone, PartialEq)]
 enum Confirm {
     Disconnect(usize),
-    RemoveAll,
+    RemoveAll(Option<Rc<()>>),
 }
 
 pub struct ProfilePanel {
@@ -342,7 +342,8 @@ impl Render for ProfilePanel {
                     ))
                     .child(div().relative().child(remove_all.track()).child(
                         button::danger("remove-all", t("account.profile.removeAll")).min_w(162.).on_click(cx.listener(|this, _, _, cx| {
-                            this.confirm = Some(Confirm::RemoveAll);
+                            let store = this.store.read(cx);
+                            this.confirm = Some(Confirm::RemoveAll(store.unsent_agent(cx).then(|| store.agent_exit.clone())));
                             this.pending = false;
                             cx.notify();
                         })),
@@ -378,11 +379,15 @@ impl Render for ProfilePanel {
                         t("account.profile.disconnect"),
                     )
                 }
-                Confirm::RemoveAll => (
+                Confirm::RemoveAll(hold) => (
                     self.remove_all.get(),
                     t("account.profile.removeAllTitle"),
-                    t("account.profile.removeAllDescription"),
-                    t("account.profile.remove"),
+                    if hold.is_some() {
+                        format!("{}\n\n{}", t("account.profile.removeAllDescription"), t("agentExit.warning"))
+                    } else {
+                        t("account.profile.removeAllDescription")
+                    },
+                    if hold.is_some() { t("agentExit.remove") } else { t("account.profile.remove") },
                 ),
             };
             let cancel = weak.clone();
@@ -408,7 +413,12 @@ impl Render for ProfilePanel {
                                 let (method, label, _) = METHODS[index];
                                 this.store.update(cx, |store, cx| store.unlink(method, label, cx));
                             }
-                            Confirm::RemoveAll => {
+                            Confirm::RemoveAll(hold) => {
+                                if hold.is_none() && this.store.read(cx).unsent_agent(cx) {
+                                    this.confirm = Some(Confirm::RemoveAll(Some(this.store.read(cx).agent_exit.clone())));
+                                    cx.notify();
+                                    return;
+                                }
                                 let sign_out = this.sign_out.clone();
                                 this.pending = true;
                                 this.store.update(cx, |store, cx| store.remove_all_devices(move |cx| sign_out(cx), cx));
