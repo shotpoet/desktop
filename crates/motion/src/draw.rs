@@ -5,13 +5,14 @@ mod geometry;
 mod shadow;
 mod style;
 
-use std::rc::Rc;
+use std::{borrow::Cow, rc::Rc};
 
 use anyhow::{Context as _, Result, ensure};
 use serde_json::Value;
 use tiny_skia::*;
 
 use crate::{Job, text::Fonts};
+use style::Brush;
 
 fn n(values: &[Value], index: usize) -> f32 {
     values.get(index).and_then(Value::as_f64).unwrap_or(0.).clamp(-1e6, 1e6) as f32
@@ -20,8 +21,8 @@ fn n(values: &[Value], index: usize) -> f32 {
 #[derive(Clone)]
 struct State {
     ts: Transform,
-    ink: Shader<'static>,
-    fill: Shader<'static>,
+    ink: Brush,
+    fill: Brush,
     stroke: Stroke,
     dash: Vec<f32>,
     dash_offset: f32,
@@ -43,8 +44,8 @@ impl Default for State {
     fn default() -> Self {
         Self {
             ts: Transform::identity(),
-            ink: Shader::SolidColor(Color::BLACK),
-            fill: Shader::SolidColor(Color::BLACK),
+            ink: Brush::Color(Shader::SolidColor(Color::BLACK)),
+            fill: Brush::Color(Shader::SolidColor(Color::BLACK)),
             stroke: Stroke::default(),
             dash: vec![],
             dash_offset: 0.,
@@ -86,35 +87,41 @@ impl State {
         stroke
     }
 
-    fn shape(&self, target: &mut Pixmap, path: &Path, op: &str, rule: FillRule) {
+    fn shape(&self, target: &mut Pixmap, path: &Path, op: &str, rule: FillRule, images: &[Cow<'_, Pixmap>]) {
         let stroking = op.starts_with("stroke");
-        let clear = op == "clearRect";
-        let mut shader = if clear {
-            Shader::SolidColor(Color::BLACK)
-        } else if stroking {
-            self.ink.clone()
-        } else {
-            self.fill.clone()
-        };
-        if !clear {
-            shader.transform(self.ts);
-            shader.apply_opacity(self.alpha);
+        if op == "clearRect" {
+            let paint = Paint { blend_mode: BlendMode::Clear, ..Default::default() };
+            return target.fill_path(path, &paint, rule, Transform::identity(), self.mask.as_deref());
         }
-        let mut paint = Paint { shader, ..Default::default() };
         let stroke = stroking.then(|| self.stroke_style());
+        let padding = stroke.as_ref().map_or(0., |s| s.width * s.miter_limit.max(1.) * 0.5);
+        let bounds = path.bounds().outset(padding, padding).unwrap_or(path.bounds());
+        let brush = if stroking { &self.ink } else { &self.fill };
+        let Some((mut shader, region)) = brush.resolve(images, self, bounds) else { return };
+        shader.transform(self.ts);
+        shader.apply_opacity(self.alpha);
+        let mut paint = Paint { shader, ..Default::default() };
         let draw = |target: &mut Pixmap, paint: &Paint, ts, clip: Option<&Mask>| {
+            let mut mask;
+            let clip = if let Some(region) = &region {
+                if let Some(original) = clip {
+                    mask = original.clone();
+                    mask.intersect_path(region, FillRule::Winding, true, ts);
+                } else {
+                    let Some(empty) = Mask::new(target.width(), target.height()) else { return };
+                    mask = empty;
+                    mask.fill_path(region, FillRule::Winding, true, ts);
+                }
+                Some(&mask)
+            } else {
+                clip
+            };
             if let Some(stroke) = &stroke {
                 target.stroke_path(path, paint, stroke, ts, clip);
             } else {
                 target.fill_path(path, paint, rule, ts, clip);
             }
         };
-        if clear {
-            paint.blend_mode = BlendMode::Clear;
-            return draw(target, &paint, Transform::identity(), self.mask.as_deref());
-        }
-        let padding = stroke.as_ref().map_or(0., |s| s.width * s.miter_limit.max(1.) * 0.5);
-        let bounds = path.bounds().outset(padding, padding).unwrap_or(path.bounds());
         self.compose(target, bounds, |state, target, offset| {
             if state.has_shadow() {
                 state.draw_shadow(target, path.bounds(), stroke.as_ref().map_or(0., |s| s.width), |tmp, ts| draw(tmp, &paint, ts, None));
@@ -151,8 +158,7 @@ impl State {
         path?.transform(self.ts.pre_translate(x, y).pre_scale(sx, 1.))
     }
 
-    fn image(&self, target: &mut Pixmap, images: &[Pixmap], args: &[Value]) {
-        let Some(source) = args.first().and_then(Value::as_u64).and_then(|i| images.get(i as usize)) else { return };
+    fn image(&self, target: &mut Pixmap, source: &Pixmap, args: &[Value]) {
         let (w, h) = (source.width() as f32, source.height() as f32);
         let Some(full) = Rect::from_xywh(0., 0., w, h) else { return };
         let (source_rect, dest) = match args.len() {
@@ -197,6 +203,7 @@ impl State {
 
 pub(super) fn frame(job: &Job, images: &[Pixmap], commands: &[Vec<Value>], fonts: &mut Fonts) -> Result<Pixmap> {
     let mut target = Pixmap::new(job.width, job.height).context("frame size")?;
+    let mut pictures: Vec<_> = images.iter().map(Cow::Borrowed).collect();
     let mut pen = PathBuilder::new();
     let mut stack = Vec::new();
     let mut state = State::default();
@@ -216,7 +223,24 @@ pub(super) fn frame(job: &Job, images: &[Pixmap], commands: &[Vec<Value>], fonts
                     state = previous;
                 }
             }
-            "drawImage" => state.image(&mut target, images, args),
+            "reset" => {
+                target.fill(Color::TRANSPARENT);
+                pen = PathBuilder::new();
+                state = State::default();
+                stack.clear();
+            }
+            "snapshot" => {
+                ensure!(pictures.len() - images.len() < crate::MAX_IMAGES, "too many canvas snapshots");
+                pictures.push(Cow::Owned(target.clone()));
+            }
+            "drawImage" => {
+                if arg == "canvas" {
+                    let source = target.clone();
+                    state.image(&mut target, &source, args);
+                } else if let Some(source) = arg.as_u64().and_then(|i| images.get(i as usize)) {
+                    state.image(&mut target, source, args);
+                }
+            }
             "fill" | "stroke" | "clip" | "clearRect" | "fillRect" | "strokeRect" | "fillText" | "strokeText" => {
                 let path = match op {
                     "fillText" | "strokeText" => state.text(args, fonts),
@@ -230,7 +254,7 @@ pub(super) fn frame(job: &Job, images: &[Pixmap], commands: &[Vec<Value>], fonts
                     if op == "clip" {
                         state.clip(&target, &path, rule);
                     } else {
-                        state.shape(&mut target, &path, op, rule);
+                        state.shape(&mut target, &path, op, rule, &pictures);
                     }
                 } else if op == "clip" {
                     state.mask = Mask::new(job.width, job.height).map(Rc::new);

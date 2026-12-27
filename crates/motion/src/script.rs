@@ -138,20 +138,34 @@ const BRIDGE: &str = r#"
             font: '10px sans-serif', textAlign: 'start', textBaseline: 'alphabetic', letterSpacing: '0px',
             shadowColor: 'transparent', shadowBlur: 0, shadowOffsetX: 0, shadowOffsetY: 0, imageSmoothingEnabled: true
         })
+        const brushes = new WeakMap()
         function gradient(kind, args) {
             const stops = []
-            return {kind, args, stops, addColorStop(at, color) {
+            const brush = {addColorStop(at, color) {
                 if (stops.length >= 128) throw Error('too many gradient stops')
                 if (!(at >= 0 && at <= 1)) throw RangeError('gradient offset')
                 stops.push([Number(at), String(color)])
+                brushes.set(brush, {kind, args, stops: stops.slice()})
             }}
+            brushes.set(brush, {kind, args, stops: []})
+            return brush
         }
         return t => {
             const commands = [], stack = []
-            let state = {...defaults, dash: [], matrix: matrix()}, used = 0
+            const initial = () => ({...defaults, dash: [], matrix: matrix()})
+            let state = initial(), used = 0, snapshots = 0
             const emit = (...args) => {
                 if (++used > limit) throw Error('too many drawing commands')
                 commands.push(args)
+            }
+            function paint(method, ...args) {
+                const key = method.startsWith('stroke') ? 'strokeStyle' : 'fillStyle'
+                const brush = brushes.get(state[key])
+                if (brush && state[key + 'Sent'] !== brush) {
+                    emit(key, brush)
+                    state[key + 'Sent'] = brush
+                }
+                emit(method, ...args)
             }
             function set(m) {
                 if (m.length !== 6 || !m.every(Number.isFinite)) return
@@ -163,8 +177,14 @@ const BRIDGE: &str = r#"
                 const [A,B,C,D,E,F] = state.matrix
                 set([A*a+C*b, B*a+D*b, A*c+C*d, B*c+D*d, A*e+C*f+E, B*e+D*f+F])
             }
+            const canvas = Object.freeze({width, height, getContext: type => type === '2d' ? ctx : null})
+            function reference(image) {
+                if (!image || images[image.index] !== image) throw TypeError('invalid reference image')
+                return image.index
+            }
             const ctx = {
-                canvas: {width, height},
+                canvas,
+                reset() { state = initial(); stack.length = 0; emit('reset') },
                 getTransform() { const [a,b,c,d,e,f] = state.matrix; return {a,b,c,d,e,f} },
                 setTransform(...args) { set(args.length <= 1 ? matrix(args[0]) : args.slice(0,6).map(Number)) },
                 resetTransform() { set(matrix()) },
@@ -172,39 +192,68 @@ const BRIDGE: &str = r#"
                 rotate(angle) { const s = Math.sin(angle), c = Math.cos(angle); transform(c,s,-s,c,0,0) },
                 save() { if (stack.length >= 64) throw Error('too many saves'); stack.push({...state}); emit('save') },
                 restore() { if (stack.length) { state = stack.pop(); emit('restore') } },
-                setLineDash(items) { state.dash = Array.from(items, Number); emit('dash', state.dash) },
+                setLineDash(items) {
+                    const dash = Array.from(items, Number)
+                    if (!dash.every(x => Number.isFinite(x) && x >= 0)) return
+                    state.dash = dash.length % 2 ? dash.concat(dash) : dash
+                    emit('dash', state.dash)
+                },
                 getLineDash() { return state.dash.slice() },
                 createLinearGradient(...args) { return gradient('linear', args) },
                 createRadialGradient(...args) { return gradient('radial', args) },
                 createConicGradient(...args) { return gradient('conic', args) },
+                createPattern(image, repetition) {
+                    if (repetition == null || repetition === '') repetition = 'repeat'
+                    if (!['repeat','repeat-x','repeat-y','no-repeat'].includes(repetition)) throw SyntaxError('invalid repetition')
+                    let index
+                    if (image === canvas) {
+                        if (snapshots >= 8) throw Error('too many canvas snapshots')
+                        index = images.length + snapshots++
+                        emit('snapshot')
+                    } else index = reference(image)
+                    const brush = {setTransform(value) {
+                        const args = matrix(value)
+                        if (!args.every(Number.isFinite)) return
+                        if (args.some(v => Math.abs(v) > 1e6)) throw Error('invalid transform')
+                        brushes.set(brush, {kind:'pattern', args, repetition, index})
+                    }}
+                    brush.setTransform()
+                    return brush
+                },
                 measureText(value) {
                     const size = Number(/([\d.]+)px/.exec(state.font)?.[1] || 10)
                     const w = measure(String(state.font), String(value), String(state.letterSpacing))
                     return {width:w, actualBoundingBoxLeft:0, actualBoundingBoxRight:w, actualBoundingBoxAscent:.8*size, actualBoundingBoxDescent:.2*size}
                 },
                 drawImage(image, ...args) {
-                    if (!image || images[image.index] !== image) throw TypeError('invalid reference image')
-                    emit('drawImage', image.index, ...args)
+                    emit('drawImage', image === canvas ? 'canvas' : reference(image), ...args)
                 },
-                fillText(s, ...args) { emit('fillText', String(s), ...args) },
-                strokeText(s, ...args) { emit('strokeText', String(s), ...args) }
+                fillText(s, ...args) { paint('fillText', String(s), ...args) },
+                strokeText(s, ...args) { paint('strokeText', String(s), ...args) },
+                fillRect(...args) { paint('fillRect', ...args) },
+                strokeRect(...args) { paint('strokeRect', ...args) }
             }
             for (const key of Object.keys(defaults)) {
                 Object.defineProperty(ctx, key, {get: () => state[key], set(value) {
                     if (key === 'globalAlpha' && !(value >= 0 && value <= 1)) return
                     state[key] = value
+                    if (key === 'fillStyle' || key === 'strokeStyle') {
+                        if (brushes.has(value)) return
+                        state[key + 'Sent'] = null
+                    }
                     emit(key, value)
                 }})
             }
-            for (const method of ['beginPath','fillRect','strokeRect','clearRect', ...methods]) {
+            for (const method of ['beginPath','clearRect', ...methods]) {
                 ctx[method] = (...args) => emit(...segment(method, args))
             }
             for (const method of ['clip','fill','stroke']) {
                 ctx[method] = (path, rule) => {
                     const ops = paths.get(path)
-                    if (!ops) return emit(method, path)
+                    const issue = method === 'clip' ? emit : paint
+                    if (!ops) return issue(method, path)
                     used += ops.length
-                    emit(method, rule, ops.slice())
+                    issue(method, rule, ops.slice())
                 }
             }
             draw(ctx, t, env)
