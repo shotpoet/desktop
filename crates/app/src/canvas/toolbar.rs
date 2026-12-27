@@ -78,8 +78,16 @@ impl Canvas {
 
     pub(super) fn flyout_rect(&self, panel: Panel) -> Rect {
         let (width, height) = self.toolbar_area();
-        let w = (width - EDGE * 2.).clamp(120., 320.);
-        let h = (height - EDGE - TOP).clamp(100., if panel == Panel::Dock { 208. } else { 520. });
+        let w = (width - EDGE * 2.).clamp(120., if panel == Panel::Group { 240. } else { 320. });
+        let h = (height - EDGE - TOP).clamp(
+            100.,
+            match panel {
+                Panel::Dock => 208.,
+                Panel::Group if self.read_only => 140.,
+                Panel::Group => 324.,
+                _ => 520.,
+            },
+        );
         if panel == Panel::Nodes && self.manage.list.quick {
             return Rect { x: (width - w) / 2., y: TOP, w, h };
         }
@@ -150,7 +158,7 @@ impl Canvas {
             (Panel::Groups, "board-groups", "layers", "canvas.header.groups"),
         ] {
             if (panel == Panel::Templates && !self.realtime())
-                || (self.read_only && panel != Panel::Nodes)
+                || (self.read_only && !matches!(panel, Panel::Nodes | Panel::Groups))
                 || (!self.owner() && matches!(panel, Panel::Library | Panel::Templates))
             {
                 continue;

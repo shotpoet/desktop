@@ -7,7 +7,7 @@ use super::*;
 pub(super) use nodes::List;
 pub(super) use resources::Library;
 
-fn row(id: impl Into<ElementId>, glyph: &str, label: String, p: Palette) -> Stateful<Div> {
+pub(super) fn row(id: impl Into<ElementId>, glyph: &str, label: String, p: Palette) -> Stateful<Div> {
     div()
         .id(id)
         .h_flex()
@@ -83,7 +83,7 @@ impl Canvas {
             Panel::Add => "canvas.menu.newNode",
             Panel::Selection => "canvas.tools.title",
             Panel::Nodes => "canvas.find.title",
-            Panel::Groups => "canvas.groups.title",
+            Panel::Groups | Panel::Group => "canvas.groups.title",
             Panel::Frame => "canvas.frames.menu",
             Panel::Inputs => "canvas.wire.addInput",
             Panel::Library => "canvas.add.library",
@@ -514,7 +514,8 @@ impl Canvas {
                 node_count = count;
                 body = body.child(list);
             }
-            Panel::Groups => body = body.child(self.group_panel(window, cx)),
+            Panel::Groups => body = body.track_scroll(&self.manage.group_scroll).child(self.group_panel(window, cx)),
+            Panel::Group => body = body.child(self.group_actions(cx)),
             Panel::Frame => body = body.child(self.frame_panel(window, cx)),
             Panel::Dock => {
                 for dock in ["left", "right", "top", "bottom"] {
@@ -591,6 +592,8 @@ impl Canvas {
         }
         let label = if panel == Panel::Nodes && !self.manage.list.quick {
             format!("{}  {node_count}", t("canvas.list.title"))
+        } else if panel == Panel::Group {
+            self.manage.group.as_ref().and_then(|g| g["name"].as_str()).unwrap_or_default().to_owned()
         } else if panel == Panel::Frame {
             let title = self.frames.iter().find(|f| key(f) == self.manage.frame).and_then(|f| f["title"].as_str()).unwrap_or_default();
             t_with(label, &[("name", title.to_owned())])

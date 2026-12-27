@@ -483,8 +483,14 @@ def board_request(method, part, body, db, data):
         changed = [{k: n[k] for k in ('key', 'inputs', 'draft') if k in n} for n in nodes if n['key'] in affected]
         return 200, {'nodes': saved, 'groups': data['groups'], 'changed': changed}
     if part == 'groups':
-        group = {'key': f'g{time.time_ns()}', 'name': '编组', 'members': [], 'hidden': False, 'color': 0, 'sort': 0}
+        if not body.get('members') or any(not (node := find(nodes, k)) or node['kind'] == 'draft' for k in body['members']):
+            return 400, {}
+        if body.get('key') and find(data['groups'], body['key']):
+            return 409, {}
+        order = max((g['sort'] for g in data['groups']), default=-1) + 1
+        group = {'key': f'g{time.time_ns()}', 'hidden': False, 'color': order % 7}
         group.update(body)
+        group.update(name=body.get('name') or f'Group {order + 1}', sort=order)
         data['groups'].append(group)
         return 201, group
     if part == 'frames':
@@ -536,9 +542,10 @@ def shared_request(method, token, route, query, body, state, headers):
     if route == 'board' and method == 'GET':
         route = 'projects/' + data['project']['slug']
     elif route.startswith(prefix):
-        if route[len(prefix):] not in allowed and not route.startswith(prefix + 'removals/'):
+        suffix = route[len(prefix):]
+        if suffix not in allowed and not re.fullmatch(r'removals/[^/]+/restore|frames/[^/]+', suffix):
             return 403, {}
-    elif not re.fullmatch(r'(comments|nodes|frames|groups)/[^/]+(/(version|members|draft))?', route):
+    elif not re.fullmatch(r'(comments|nodes|groups)/[^/]+|groups/[^/]+/members', route):
         return 403, {}
     scope = dict(state, canvas=dict(db, boards=[data]))
     code, result = handle_http(method, '/api/canvas/' + route, query, body, scope, headers)
@@ -739,13 +746,13 @@ def handle_http(method, path, query, body, state, headers):
                 publish(data, client)
                 return 200, {'node': item, 'changed': changed}
             if collection == 'groups' and method == 'PUT' and part == 'members':
-                if item['members'] != body.get('expect', []):
+                if 'expect' in body and sorted(item['members']) != sorted(body['expect']):
                     return 409, {}
                 item['members'] = body['members']
                 if not item['members']:
                     items.remove(item)
                 publish(data, client)
-                return 200, item if item['members'] else None
+                return (200, item) if item['members'] else (204, None)
             if collection == 'groups' and 'expectName' in body:
                 if item['name'] != body.pop('expectName'):
                     return 409, {}

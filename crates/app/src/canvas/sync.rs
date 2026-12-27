@@ -16,7 +16,27 @@ pub(super) struct Command {
     method: Method,
     path: String,
     body: Value,
+    guard: Option<Box<Guard>>,
     on_success: Option<Box<Completion>>,
+}
+
+#[derive(Clone)]
+enum Guard {
+    Group { id: String, name: String, hidden: bool },
+}
+
+impl Guard {
+    fn group(g: &Value) -> Self {
+        Self::Group { id: key(g).to_owned(), name: g["name"].as_str().unwrap_or_default().to_owned(), hidden: g["hidden"] == true }
+    }
+
+    fn matches(&self, content: &Content) -> bool {
+        match self {
+            Self::Group { id, name, hidden } => {
+                content.groups.iter().any(|g| key(g) == id && g["name"] == *name && (g["hidden"] == true) == *hidden)
+            }
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -36,7 +56,12 @@ pub(super) enum Direction {
 
 impl Command {
     fn new(method: Method, path: String, body: Value) -> Self {
-        Self { method, path, body, on_success: None }
+        Self { method, path, body, guard: None, on_success: None }
+    }
+
+    fn guarded(mut self, guard: Guard) -> Self {
+        self.guard = Some(Box::new(guard));
+        self
     }
 }
 
@@ -93,6 +118,7 @@ impl Canvas {
         self.redo.clear();
         self.drag = None;
         self.panel = None;
+        self.manage = Default::default();
         self.removal = None;
         self.breakdown = Default::default();
         self.mode_change = None;
@@ -468,7 +494,17 @@ impl Canvas {
         if self.read_only || self.board.is_empty() {
             return;
         }
-        self.writes.push_back((Command::new(method, path, body), Direction::Normal));
+        let mut command = Command::new(method, path, body);
+        if command.method == Method::PUT
+            && command.body["members"].as_array().is_some_and(Vec::is_empty)
+            && let Some(id) = command.path.strip_prefix("/api/canvas/groups/").and_then(|p| p.strip_suffix("/members"))
+        {
+            let Some(group) = self.groups.iter().find(|g| key(g) == id) else {
+                return toast::error(cx, t("canvas.history.changed"));
+            };
+            command = command.guarded(Guard::group(group));
+        }
+        self.writes.push_back((command, Direction::Normal));
         self.run_next(cx);
     }
 
@@ -532,10 +568,18 @@ impl Canvas {
         let id = self.client_key.clone();
         let realtime = self.realtime();
         let slug = self.slug.clone();
+        let board = self.board.clone();
+        let team = self.store.read(cx).account.workspace.as_ref().map(|team| team.key.clone());
         cx.spawn(async move |this, cx| {
             let command = std::sync::Arc::new(command);
             let request = command.clone();
             let result = shotpoet_core::spawn(async move {
+                if let Some(guard) = request.guard.as_deref() {
+                    let snapshot = client.canvas_snapshot(&id, &slug, team.as_deref()).await?;
+                    if key(&snapshot.board) != board || !guard.matches(&snapshot.content) {
+                        return Err(Error::Status { status: 409, message: String::new() });
+                    }
+                }
                 if request.method == Method::PATCH
                     && let Some(project) = request.path.strip_prefix("/api/canvas/projects/")
                     && let Some(before) = request.body["expectName"].as_str()
@@ -649,6 +693,22 @@ impl Canvas {
             }
         }
         let path = &command.path;
+        if path == &self.endpoint("groups") || path.starts_with("/api/canvas/groups/") {
+            if command.method == Method::POST && direction == Direction::Normal && !key(reply).is_empty() {
+                self.manage.created = Some(key(reply).to_owned());
+            }
+            if !key(reply).is_empty() && reply["members"].is_array() {
+                self.groups.retain(|g| g["key"] != reply["key"]);
+                self.groups.push(reply.clone());
+                self.groups.sort_by_key(|g| g["sort"].as_i64());
+            } else if command.method == Method::PUT
+                && array(&command.body["members"]).is_empty()
+                && let Some(id) = path.split('/').nth(4)
+            {
+                self.groups.retain(|g| key(g) != id);
+            }
+            self.relayout();
+        }
         if path.ends_with("/motion") {
             self.motion_written(path, &command.body, cx);
         }
@@ -807,18 +867,21 @@ impl Canvas {
             return Some(Command::new(Method::POST, self.endpoint("frames"), frame));
         }
         if cmd.method == Method::POST && path == &self.endpoint("groups") && !key(reply).is_empty() {
-            return Some(Command::new(Method::DELETE, format!("/api/canvas/groups/{}", key(reply)), Value::Null));
+            let members = reply["members"].as_array()?;
+            return Some(
+                Command::new(Method::PUT, format!("/api/canvas/groups/{}/members", key(reply)), json!({"members":[],"expect":members}))
+                    .guarded(Guard::group(reply)),
+            );
         }
         if path.starts_with("/api/canvas/groups/") {
             let id = path.split('/').nth(4)?;
             let group = self.groups.iter().find(|g| key(g) == id)?;
             return match cmd.method {
-                Method::DELETE => Some(Command::new(Method::POST, self.endpoint("groups"), group.clone())),
                 Method::PATCH if body["name"].is_string() => {
                     Some(Command::new(Method::PATCH, path.clone(), json!({"name":group["name"],"expectName":body["name"]})))
                 }
-                Method::PATCH if body["hidden"].is_boolean() => {
-                    Some(Command::new(Method::PATCH, path.clone(), json!({"hidden":group["hidden"]})))
+                Method::PATCH if body["hidden"].is_boolean() && !key(reply).is_empty() => {
+                    Some(Command::new(Method::PATCH, path.clone(), json!({"hidden":group["hidden"]})).guarded(Guard::group(reply)))
                 }
                 Method::PUT if path.ends_with("/members") && !array(&body["members"]).is_empty() => {
                     Some(Command::new(Method::PUT, path.clone(), json!({"members":group["members"],"expect":body["members"]})))

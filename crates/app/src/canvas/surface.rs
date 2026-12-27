@@ -284,7 +284,7 @@ impl Canvas {
         .size_full()
     }
 
-    fn card(&self, n: &Value, p: Palette, cx: &App) -> Option<AnyElement> {
+    fn card(&self, n: &Value, groups: &[&Value], p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
         let id = key(n);
         let r = self.boxes.get(id)?;
         let (x, y) = self.screen(r.x, r.y);
@@ -381,7 +381,11 @@ impl Canvas {
                     .text_color(if selected { p.accent } else { p.secondary })
                     .t_caption_strong()
                     .child(icon(glyph, 14, if selected { p.accent } else { p.tertiary }))
-                    .child(div().flex_1().truncate().child(title(n)))
+                    .child(div().flex_1().min_w_0().truncate().child(title(n)))
+                    .when(!groups.is_empty() && w >= 88., |head| {
+                        let room = w - if count > 1 { 92. } else { 66. };
+                        head.child(self.group_tags(groups, room, p, cx))
+                    })
                     .when(count > 1, |d| d.child(format!("×{count}")))
                     .when(n["bypass"] == true, |d| d.child(t("canvas.node.bypassed"))),
             );
@@ -604,8 +608,14 @@ impl Canvas {
             stage = stage.child(self.frame_surface(frame, p, cx));
         }
         stage = stage.children(labels);
+        let mut tags: HashMap<&str, Vec<&Value>> = HashMap::new();
+        for group in &self.groups {
+            for id in array(&group["members"]).iter().filter_map(Value::as_str) {
+                tags.entry(id).or_default().push(group);
+            }
+        }
         for n in &self.nodes {
-            stage = stage.children(self.card(n, p, cx));
+            stage = stage.children(self.card(n, tags.get(key(n)).map_or(&[], Vec::as_slice), p, cx));
         }
         if let Some(Drag::Select { start, end, .. }) = &self.drag {
             let area = Rect::between(self.screen(start.0, start.1), self.screen(end.0, end.1));

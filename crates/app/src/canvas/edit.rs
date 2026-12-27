@@ -355,13 +355,21 @@ impl Canvas {
     }
 
     pub(super) fn group(&mut self, ungroup: bool, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         if ungroup {
+            let mut any = false;
             for g in self.groups.clone() {
                 let all = array(&g["members"]);
                 let keep: Vec<_> = all.iter().filter(|m| !self.selected.iter().any(|id| *m == id)).collect();
                 if keep.len() != all.len() {
+                    any = true;
                     self.send(Method::PUT, format!("/api/canvas/groups/{}/members", key(&g)), json!({"members":keep,"expect":all}), cx);
                 }
+            }
+            if !any {
+                toast::error(cx, t("canvas.groups.noneGrouped"));
             }
         } else {
             let members: Vec<_> = self.selected.iter().filter(|k| self.node(k).is_some_and(|n| n["kind"] != "draft")).collect();
@@ -369,8 +377,8 @@ impl Canvas {
                 toast::error(cx, t("canvas.groups.needNode"));
                 return;
             }
-            let name = format!("{} {}", t("canvas.header.group"), self.groups.len() + 1);
-            self.send(Method::POST, self.endpoint("groups"), json!({"name":name,"members":members}), cx);
+            self.send(Method::POST, self.endpoint("groups"), json!({"name":"","members":members}), cx);
+            self.anchor = None;
             self.panel = Some(Panel::Groups);
         }
     }

@@ -1,6 +1,8 @@
 //! 编组、画框、模板的名称与成员管理
 
-use super::surface::{named_tool, tool};
+mod groups;
+
+use super::surface::tool;
 use super::*;
 use crate::ui::dialog;
 
@@ -8,6 +10,9 @@ use crate::ui::dialog;
 pub(super) struct Manage {
     pub(super) list: panels::List,
     pub(super) frame: String,
+    pub(super) group: Option<Value>,
+    pub(super) created: Option<String>,
+    pub(super) group_scroll: ScrollHandle,
     pub(super) solo: Option<String>,
     pub(super) hide_ungrouped: bool,
     pub(super) rename: Option<(Panel, String, Entity<InputState>)>,
@@ -30,7 +35,9 @@ impl Canvas {
     }
 
     fn start_rename(&mut self, panel: Panel, id: String, old: String, window: &mut Window, cx: &mut Context<Self>) {
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(old.clone()).validate(|value, _| value.chars().count() <= 60));
+        let limit = if panel == Panel::Groups { 40 } else { 60 };
+        let input =
+            cx.new(|cx| InputState::new(window, cx).default_value(old.clone()).validate(move |value, _| value.chars().count() <= limit));
         self.manage.rename = Some((panel, id.clone(), input.clone()));
         cx.subscribe_in(&input, window, move |this, input, event: &InputEvent, window, cx| {
             if !matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur)
@@ -57,7 +64,10 @@ impl Canvas {
             }
         })
         .detach();
-        input.update(cx, |s, cx| s.focus(window, cx));
+        input.update(cx, |s, cx| {
+            s.focus(window, cx);
+            s.select_all(window, cx);
+        });
         cx.notify();
     }
 
@@ -67,158 +77,6 @@ impl Canvas {
             .as_ref()
             .filter(|(p, key, _)| *p == panel && key == id)
             .map(|(_, _, editor)| ui::field::input(editor, window, cx).into_any_element())
-    }
-
-    fn solo_group(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.manage.solo = (self.manage.solo.as_deref() != Some(id)).then(|| id.to_owned());
-        self.relayout();
-        self.fit(false);
-        self.viewport_changed(cx);
-        cx.notify();
-    }
-
-    pub(super) fn group_panel(&self, window: &Window, cx: &Context<Self>) -> Div {
-        let p = cx.theme();
-        let mut list = div().v_flex().gap(px(4.)).flex_none().child(
-            div()
-                .h_flex()
-                .gap(px(4.))
-                .child(
-                    button::outline("create-group", t("canvas.menu.newGroup"))
-                        .small()
-                        .icon("plus")
-                        .on_click(cx.listener(|this, _, _, cx| this.group(false, cx))),
-                )
-                .child(button::outline("show-all-groups", t("canvas.groups.showAll")).small().on_click(cx.listener(|this, _, _, cx| {
-                    this.manage.solo = None;
-                    this.manage.hide_ungrouped = false;
-                    this.relayout();
-                    for g in this.groups.clone().iter().filter(|g| g["hidden"] == true) {
-                        this.send(Method::PATCH, format!("/api/canvas/groups/{}", key(g)), json!({"hidden":false}), cx);
-                    }
-                    cx.notify();
-                }))),
-        );
-        if self.groups.is_empty() {
-            list = list.child(
-                div()
-                    .px(px(8.))
-                    .py(px(4.))
-                    .t_small()
-                    .text_color(p.secondary)
-                    .child(t_with("canvas.groups.empty", &[("keys", "⌘ / Ctrl + G".into())])),
-            );
-        }
-        for (i, g) in self.groups.iter().enumerate() {
-            let id = key(g).to_owned();
-            let name = g["name"].as_str().unwrap_or_default().to_owned();
-            let path = format!("/api/canvas/groups/{id}");
-            let members = array(&g["members"]);
-            let include: Vec<_> = self.selected.iter().filter(|k| self.node(k).is_some_and(|n| n["kind"] != "draft")).collect();
-            let mut next = members.to_vec();
-            next.extend(include.iter().filter(|k| !members.iter().any(|m| m.as_str() == Some(k.as_str()))).map(|k| json!(k)));
-            let add = next.len() - members.len();
-            if add == 0 {
-                next.retain(|m| !include.iter().any(|k| m.as_str() == Some(k.as_str())));
-            }
-            let visible: Vec<_> =
-                members.iter().filter_map(Value::as_str).filter(|key| self.boxes.contains_key(*key)).map(str::to_owned).collect();
-            let shown = g["hidden"] != true;
-            let solo = self.manage.solo.as_deref() == Some(&id);
-            let rename = self.rename_field(Panel::Groups, &id, window, cx);
-            let mut line = div().h_flex().items_center().flex_none().child(
-                tool(
-                    ("visible-group", i),
-                    if shown { "eye" } else { "eye-off" },
-                    if shown { "canvas.groups.hide" } else { "canvas.groups.show" },
-                    shown,
-                    p,
-                )
-                .on_click(cx.listener({
-                    let path = path.clone();
-                    move |this, _, _, cx| {
-                        this.manage.solo = None;
-                        this.send(Method::PATCH, path.clone(), json!({"hidden":shown}), cx)
-                    }
-                })),
-            );
-            if let Some(editor) = rename {
-                list = list.child(line.child(div().flex_1().min_w_0().child(editor)));
-                continue;
-            }
-            line = line
-                .child(div().size(px(8.)).rounded_full().bg(live::group_color(g["color"].as_u64().unwrap_or_default() as usize, p)))
-                .child(
-                    div()
-                        .id(("group-members", i))
-                        .flex_1()
-                        .min_w_0()
-                        .mx(px(6.))
-                        .h_flex()
-                        .gap(px(4.))
-                        .items_center()
-                        .child(div().flex_1().min_w_0().t_body().truncate().child(name.clone()))
-                        .child(div().t_small().text_color(p.tertiary).child(members.len().to_string()))
-                        .when(!visible.is_empty(), |row| {
-                            row.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
-                                this.select(visible.clone(), cx);
-                                this.fit(true);
-                                this.viewport_changed(cx);
-                            }))
-                        }),
-                )
-                .child(tool(("group-solo", i), "zoom-focus", "canvas.groups.onlyThis", solo, p).on_click(cx.listener({
-                    let id = id.clone();
-                    move |this, _, _, cx| this.solo_group(&id, cx)
-                })));
-            if next != members {
-                let label = if add == 0 {
-                    t("canvas.menu.removeSelected")
-                } else {
-                    t_with("canvas.menu.addSelected", &[("count", add.to_string())])
-                };
-                let change = json!({"members":next,"expect":members});
-                let url = format!("{path}/members");
-                line = line.child(
-                    named_tool(("change-group", i), if add == 0 { "minus" } else { "plus" }, label, false, p)
-                        .on_click(cx.listener(move |this, _, _, cx| this.send(Method::PUT, url.clone(), change.clone(), cx))),
-                );
-            }
-            list = list.child(
-                line.child(tool(("rename-group", i), "edit", "canvas.groups.rename", false, p).on_click(
-                    cx.listener(move |this, _, window, cx| this.start_rename(Panel::Groups, id.clone(), name.clone(), window, cx)),
-                ))
-                .child(
-                    tool(("delete-group", i), "close", "canvas.groups.delete", false, p)
-                        .on_click(cx.listener(move |this, _, _, cx| this.send(Method::DELETE, path.clone(), Value::Null, cx))),
-                ),
-            );
-        }
-        list.child(
-            div()
-                .h_flex()
-                .items_center()
-                .child(
-                    tool("show-ungrouped", if self.manage.hide_ungrouped { "eye-off" } else { "eye" }, "canvas.groups.ungrouped", false, p)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.manage.solo = None;
-                            this.manage.hide_ungrouped = !this.manage.hide_ungrouped;
-                            this.relayout();
-                            cx.notify();
-                        })),
-                )
-                .child(div().flex_1().t_body().child(t("canvas.groups.ungrouped")))
-                .child(
-                    tool(
-                        "solo-ungrouped",
-                        "zoom-focus",
-                        "canvas.groups.onlyUngrouped",
-                        self.manage.solo.as_deref() == Some("ungrouped"),
-                        p,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.solo_group("ungrouped", cx))),
-                ),
-        )
     }
 
     pub(super) fn frame_panel(&self, window: &Window, cx: &Context<Self>) -> Div {
