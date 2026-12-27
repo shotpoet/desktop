@@ -116,6 +116,11 @@ impl State {
             }
             "globalAlpha" => self.alpha = num.clamp(0., 1.),
             "globalCompositeOperation" => self.blend = composite(text),
+            "filter" => {
+                if let Some(filters) = filter::parse(text) {
+                    self.filters = filters;
+                }
+            }
             "font" => self.font = text.chars().take(256).collect(),
             "letterSpacing" => self.spacing = text.chars().take(32).collect(),
             "textAlign" => self.align = text.to_owned(),
@@ -125,28 +130,7 @@ impl State {
             "shadowOffsetX" => self.offset.0 = num,
             "shadowOffsetY" => self.offset.1 = num,
             "shadowBlur" => self.blur = num.clamp(0., 128.),
-            "translate" => self.ts = self.ts.pre_translate(num, n(args, 1)),
-            "rotate" => self.ts = self.ts.pre_rotate(num.to_degrees()),
-            "scale" => self.ts = self.ts.pre_scale(num, n(args, 1)),
-            "resetTransform" => self.ts = Transform::identity(),
-            "transform" | "setTransform" => {
-                let row = |k: &str, i, fallback| {
-                    value
-                        .get(k)
-                        .and_then(Value::as_f64)
-                        .map(|v| (v as f32).clamp(-1e6, 1e6))
-                        .unwrap_or_else(|| if i < args.len() && !value.is_object() { n(args, i) } else { fallback })
-                };
-                let tr = Transform::from_row(
-                    row("a", 0, 1.),
-                    row("b", 1, 0.),
-                    row("c", 2, 0.),
-                    row("d", 3, 1.),
-                    row("e", 4, 0.),
-                    row("f", 5, 0.),
-                );
-                self.ts = if op == "setTransform" { tr } else { self.ts.pre_concat(tr) };
-            }
+            "setTransform" => self.ts = geometry::matrix(args),
             _ => return false,
         }
         true

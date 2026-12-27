@@ -1,5 +1,6 @@
 //! 将每帧的绘制命令投影到独立像素缓冲区
 
+mod filter;
 mod geometry;
 mod shadow;
 mod style;
@@ -35,6 +36,7 @@ struct State {
     shadow: Color,
     offset: (f32, f32),
     blur: f32,
+    filters: Rc<[filter::Effect]>,
 }
 
 impl Default for State {
@@ -57,6 +59,7 @@ impl Default for State {
             shadow: Color::TRANSPARENT,
             offset: (0., 0.),
             blur: 0.,
+            filters: Rc::default(),
         }
     }
 }
@@ -97,8 +100,7 @@ impl State {
             shader.transform(self.ts);
             shader.apply_opacity(self.alpha);
         }
-        let blend_mode = if clear { BlendMode::Clear } else { self.blend };
-        let paint = Paint { shader, blend_mode, ..Default::default() };
+        let mut paint = Paint { shader, ..Default::default() };
         let stroke = stroking.then(|| self.stroke_style());
         let draw = |target: &mut Pixmap, paint: &Paint, ts, clip: Option<&Mask>| {
             if let Some(stroke) = &stroke {
@@ -107,12 +109,19 @@ impl State {
                 target.fill_path(path, paint, rule, ts, clip);
             }
         };
-        if !clear && self.has_shadow() {
-            let mut layer = paint.clone();
-            layer.blend_mode = BlendMode::SourceOver;
-            self.draw_shadow(target, path.bounds(), stroke.as_ref().map_or(0., |s| s.width), |tmp, ts| draw(tmp, &layer, ts, None));
+        if clear {
+            paint.blend_mode = BlendMode::Clear;
+            return draw(target, &paint, Transform::identity(), self.mask.as_deref());
         }
-        draw(target, &paint, Transform::identity(), self.mask.as_deref());
+        let padding = stroke.as_ref().map_or(0., |s| s.width * s.miter_limit.max(1.) * 0.5);
+        let bounds = path.bounds().outset(padding, padding).unwrap_or(path.bounds());
+        self.compose(target, bounds, |state, target, offset| {
+            if state.has_shadow() {
+                state.draw_shadow(target, path.bounds(), stroke.as_ref().map_or(0., |s| s.width), |tmp, ts| draw(tmp, &paint, ts, None));
+            }
+            paint.blend_mode = state.blend;
+            draw(target, &paint, offset, state.mask.as_deref());
+        });
     }
 
     fn text(&self, args: &[Value], fonts: &mut Fonts) -> Option<Path> {
@@ -164,15 +173,25 @@ impl State {
         if !ts.is_valid() {
             return;
         }
-        let mut state = self.clone();
-        if full != src
-            && let Some(clip) = PathBuilder::from_rect(dst).transform(self.ts)
-        {
-            state.clip(target, &clip, FillRule::Winding);
-        }
+        let Some(bounds) = dst.transform(self.ts) else { return };
         let quality = if self.smooth { FilterQuality::Bilinear } else { FilterQuality::Nearest };
-        let config = PixmapPaint { opacity: self.alpha, blend_mode: self.blend, quality };
-        target.draw_pixmap(0, 0, source.as_ref(), &config, ts, state.mask.as_deref());
+        let draw = |target: &mut Pixmap, offset: Transform, blend_mode, mask| {
+            let mut local = self.clone();
+            local.mask = mask;
+            if full != src
+                && let Some(clip) = PathBuilder::from_rect(dst).transform(self.ts.post_concat(offset))
+            {
+                local.clip(target, &clip, FillRule::Winding);
+            }
+            let config = PixmapPaint { opacity: self.alpha, blend_mode, quality };
+            target.draw_pixmap(0, 0, source.as_ref(), &config, ts.post_concat(offset), local.mask.as_deref());
+        };
+        self.compose(target, bounds, |state, target, offset| {
+            if state.has_shadow() {
+                state.draw_shadow(target, bounds, 0., |tmp, ts| draw(tmp, ts, BlendMode::SourceOver, None));
+            }
+            draw(target, offset, state.blend, state.mask.clone());
+        });
     }
 }
 
@@ -181,6 +200,7 @@ pub(super) fn frame(job: &Job, images: &[Pixmap], commands: &[Vec<Value>], fonts
     let mut pen = PathBuilder::new();
     let mut stack = Vec::new();
     let mut state = State::default();
+    let mut budget = crate::script::MAX_COMMANDS.checked_sub(commands.len()).context("too many drawing commands")?;
     for command in commands {
         let Some((name, args)) = command.split_first() else { continue };
         let op = name.as_str().unwrap_or("");
@@ -203,6 +223,7 @@ pub(super) fn frame(job: &Job, images: &[Pixmap], commands: &[Vec<Value>], fonts
                     "clearRect" | "fillRect" | "strokeRect" => {
                         geometry::rectangle(args).and_then(|r| PathBuilder::from_rect(r).transform(state.ts))
                     }
+                    _ if let Some(steps) = args.get(1).and_then(Value::as_array) => geometry::path2d(steps, state.ts, &mut budget)?,
                     _ => pen.clone().finish(),
                 };
                 if let Some(path) = path {
@@ -211,12 +232,11 @@ pub(super) fn frame(job: &Job, images: &[Pixmap], commands: &[Vec<Value>], fonts
                     } else {
                         state.shape(&mut target, &path, op, rule);
                     }
+                } else if op == "clip" {
+                    state.mask = Mask::new(job.width, job.height).map(Rc::new);
                 }
             }
-            _ if state.property(op, arg, args) => {
-                let m = state.ts;
-                ensure!([m.sx, m.sy, m.kx, m.ky, m.tx, m.ty].iter().all(|v| v.is_finite() && v.abs() <= 1e6), "invalid transform");
-            }
+            _ if state.property(op, arg, args) => geometry::check(state.ts)?,
             _ => geometry::add(&mut pen, state.ts, op, args),
         }
     }
