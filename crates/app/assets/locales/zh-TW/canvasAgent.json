@@ -1,0 +1,59 @@
+{
+  "steps": {
+    "editing_canvas": "正在修改畫布"
+  },
+  "operations": {
+    "addedDrafts": {
+      "other": "新增 {count} 個草稿"
+    },
+    "updatedDrafts": {
+      "other": "更新 {count} 個草稿"
+    },
+    "removedDrafts": {
+      "other": "移除 {count} 個草稿"
+    },
+    "addedTexts": {
+      "other": "新增 {count} 個文字"
+    },
+    "updatedTexts": {
+      "other": "更新 {count} 個文字"
+    },
+    "addedScripts": {
+      "other": "新增 {count} 個腳本"
+    },
+    "updatedScripts": {
+      "other": "更新 {count} 個腳本"
+    },
+    "addedFrames": {
+      "other": "新增 {count} 個畫框"
+    },
+    "updatedFrames": {
+      "other": "更新 {count} 個畫框"
+    },
+    "insertedTemplate": "已插入範本"
+  },
+  "composer": {
+    "tooMany": "一則訊息最多帶 {count} 個檔案",
+    "clarify": "補充說明後繼續",
+    "tooManyMentions": "一則訊息最多引用 {count} 個項目",
+    "readFailed": "無法讀取「{name}」",
+    "notSaved": "引用的節點有未儲存的修改，請儲存後再傳送"
+  },
+  "cards": {
+    "defaults": "按預設開始",
+    "multiple": "可複選",
+    "answerSeparator": "、"
+  },
+  "layers": "圖層分離",
+  "end": {
+    "steps": "本輪步數已達上限，已停止",
+    "duration": "本輪用時已達上限，已停止",
+    "repeating": "同一步驟反覆執行，已停止",
+    "unavailable": "Agent 模型暫時無法使用",
+    "internal": "服務發生錯誤，本輪已停止",
+    "dailyLimit": "今日 Agent 請求次數已達上限，明天恢復",
+    "noModel": "Agent 模型尚未設定",
+    "continue": "繼續"
+  },
+  "leaveUnsaved": "離開畫布會捨棄 Agent 對話中未傳送的訊息、附件、回覆和排隊中的訊息。"
+}

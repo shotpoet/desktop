@@ -269,6 +269,19 @@ impl Canvas {
         self.store.read(cx).client.clone()
     }
 
+    fn leave_warning(&self, cx: &App) -> Option<String> {
+        let mut warnings = Vec::new();
+        if self.has_comment_drafts() {
+            warnings.push(t("canvasComments.leaveUnsaved"));
+        } else if self.unsaved_edits() {
+            warnings.push(t("canvasInspector.leaveUnsaved"));
+        }
+        if self.unsent_assistant(cx) {
+            warnings.push(t("canvasAgent.leaveUnsaved"));
+        }
+        (!warnings.is_empty()).then(|| warnings.join("\n"))
+    }
+
     fn close(&mut self, cx: &mut Context<Self>) {
         if self.studio.active() {
             self.close_photo(false, cx);
@@ -279,9 +292,9 @@ impl Canvas {
         if self.wait_for_cut(cx) {
             return;
         }
-        if self.busy || self.fetching || self.comment_saving() {
+        if self.busy || self.fetching || self.comment_saving() || self.assistant_saving() {
             self.closing = true;
-        } else if self.unsaved_edits() || self.has_comment_drafts() {
+        } else if let Some(warning) = self.leave_warning(cx) {
             self.closing = false;
             let target = cx.entity().downgrade();
             let agent = self.title.open_agent.take();
@@ -289,7 +302,7 @@ impl Canvas {
                 cx,
                 ui::dialog::Confirm {
                     title: t("canvas.composer.discard").into(),
-                    text: t(if self.has_comment_drafts() { "canvasComments.leaveUnsaved" } else { "canvasInspector.leaveUnsaved" }).into(),
+                    text: warning.into(),
                     ok: t("canvas.composer.discard").into(),
                     danger: true,
                     on_ok: Rc::new(move |_, cx| {

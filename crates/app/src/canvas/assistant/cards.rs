@@ -1,0 +1,185 @@
+use super::*;
+
+impl Canvas {
+    fn decline_card(&mut self, key: String, run: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.assistant.saving || !self.owner() {
+            return;
+        }
+        let hint = if run { "canvas.chat.run.notNowPlaceholder" } else { "canvas.chat.refine.notNowPlaceholder" };
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(t(hint)));
+        cx.subscribe_in(&input, window, |this, source, event: &InputEvent, window, cx| {
+            if let Some((key, input)) = &this.assistant.composer.decline
+                && input == source
+                && matches!(event, InputEvent::PressEnter { .. })
+            {
+                this.assistant_action(ChatAction::Decline(key.clone(), input.read(cx).value().trim().to_owned()), window, cx);
+            }
+        })
+        .detach();
+        input.update(cx, |input, cx| input.focus(window, cx));
+        self.assistant.composer.decline = Some((key, input));
+        cx.notify();
+    }
+
+    pub(super) fn assistant_card(&self, m: &Message, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let data = &m.content;
+        let key = data["key"].as_str().unwrap_or_default().to_owned();
+        let open = data["status"] == "open" && !key.is_empty();
+        let mut card = div().v_flex().gap(px(8.)).my(px(10.)).p(px(12.)).rounded(px(14.)).bg(p.background).t_body();
+        if let Some(note) = data["note"].as_str().filter(|s| !s.is_empty()) {
+            card = card.child(note.to_owned());
+        }
+        if m.kind == "question" {
+            return self.question_card(card, m, key, open, p, cx);
+        }
+        let run = data["target"] == "run";
+        let key2 = key.clone();
+        let decline = if run { "canvas.chat.run.notNow" } else { "canvas.chat.refine.notNow" };
+        let mut actions = div().h_flex().gap(px(6.)).flex_wrap().child(
+            button::outline(("chat-decline", m.seq as usize), t(decline))
+                .small()
+                .disabled(self.assistant.saving)
+                .on_click(cx.listener(move |this, _, window, cx| this.decline_card(key2.clone(), run, window, cx))),
+        );
+        if run {
+            let ids = array(&data["nodes"]);
+            if !open {
+                let label = match data["status"].as_str() {
+                    Some("done") if data["stopped"] == true => "canvas.chat.run.stopped",
+                    Some("running" | "confirmed") => "canvas.chat.run.started",
+                    Some("superseded") => "canvas.chat.run.superseded",
+                    Some("stopped") => "canvas.chat.run.stopped",
+                    Some("declined") => "canvas.chat.run.notNow",
+                    _ => "canvas.chat.run.finished",
+                };
+                let count = data["started"].as_u64().unwrap_or(ids.len() as u64);
+                card = card.child(div().text_color(p.secondary).child(t_with(label, &[("count", count.to_string())])));
+                if let Some(reason) = data["reason"].as_str().filter(|s| !s.is_empty()) {
+                    card = card.child(div().t_caption().text_color(p.secondary).child(reason.to_owned()));
+                }
+                if data["results"].is_object() {
+                    let counts =
+                        ["succeeded", "failed", "skipped"].map(|k| (k, data["results"][k].as_u64().unwrap_or_default().to_string()));
+                    card = card.child(div().t_caption().text_color(p.secondary).child(t_with("agent.cards.summaryCounts", &counts)));
+                }
+                return card.into_any_element();
+            }
+            let members: Vec<_> = ids
+                .iter()
+                .filter_map(|id| {
+                    let key = id.as_str()?;
+                    let node = self.node(key)?;
+                    let eligible = node["kind"] == "draft" || (node["kind"] == "generation" && array(&data["versions"]).contains(id));
+                    (eligible && node["bypass"] != true).then(|| key.to_owned())
+                })
+                .collect();
+            if members.is_empty() {
+                card = card.child(div().text_color(p.warning).child(t("canvas.chat.run.unavailable")));
+            } else {
+                card = card.child(div().t_body_strong().child(t_with("canvas.chat.run.pending", &[("count", members.len().to_string())])));
+                for (i, id) in members.iter().enumerate() {
+                    let id = id.clone();
+                    card = card.child(
+                        div()
+                            .id(SharedString::from(format!("chat-quote-{}-{i}", m.seq)))
+                            .t_caption()
+                            .text_color(p.accent)
+                            .cursor_pointer()
+                            .child(self.assistant_node_name(&id))
+                            .on_click(cx.listener(move |this, _, window, cx| this.reveal(id.clone(), window, cx))),
+                    );
+                }
+                actions = actions.child(
+                    button::primary(("chat-run", m.seq as usize), t("canvas.chat.run.review"))
+                        .small()
+                        .disabled(self.assistant.saving || self.busy)
+                        .on_click(cx.listener(move |this, _, _, cx| this.request_agent_run(members.clone(), key.clone(), cx))),
+                );
+            }
+        } else if data["target"] == "refine" {
+            let id = data["node"].as_str().unwrap_or_default().to_owned();
+            let tool = data["tool"].as_str().unwrap_or_default().to_owned();
+            let index = data["index"].as_u64();
+            let label = match tool.as_str() {
+                "upscale" => t("canvas.chat.refine.upscale"),
+                "layers" => t("canvasAgent.layers"),
+                "cutout" | "erase" | "inpaint" | "outpaint" => t(&format!("common.refine.{tool}")),
+                _ => tool.clone(),
+            };
+            let status = match data["status"].as_str() {
+                Some("open") => "open",
+                Some("opened") => "opened",
+                Some("declined") => "declined",
+                _ => "superseded",
+            };
+            card = card.child(div().t_body_strong().child(t_with(&format!("canvas.chat.refine.{status}"), &[("tool", label)])));
+            if self.boxes.contains_key(&id) {
+                let target = id.clone();
+                card = card.child(
+                    button::outline(("chat-target", m.seq as usize), self.assistant_node_name(&id))
+                        .small()
+                        .on_click(cx.listener(move |this, _, window, cx| this.reveal(target.clone(), window, cx))),
+                );
+            }
+            if open && self.boxes.contains_key(&id) && matches!(tool.as_str(), "inpaint" | "erase" | "outpaint") {
+                actions = actions.child(
+                    button::primary(("chat-refine", m.seq as usize), t("canvas.chat.refine.action"))
+                        .small()
+                        .disabled(self.assistant.saving || self.busy || self.fetching)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if !this.owner() || this.assistant.saving || !this.boxes.contains_key(&id) {
+                                return;
+                            }
+                            this.reveal(id.clone(), window, cx);
+                            if this.open_agent_photo(&tool, index, window, cx) {
+                                this.assistant_action(ChatAction::Open(key.clone()), window, cx);
+                            } else {
+                                toast::error(cx, t("canvas.chat.refine.unavailable"));
+                            }
+                        })),
+                );
+            } else if open {
+                card = card.child(div().text_color(p.warning).child(t("canvas.chat.refine.unavailable")));
+            }
+        } else {
+            return card.into_any_element();
+        }
+        if let Some(reason) = data["reason"].as_str().filter(|s| !s.is_empty()) {
+            card = card.child(div().t_caption().text_color(p.secondary).child(reason.to_owned()));
+        }
+        if open
+            && let Some((key, input)) = &self.assistant.composer.decline
+            && data["key"] == *key
+        {
+            let key = key.clone();
+            let source = input.clone();
+            return card
+                .child(Input::new(input).disabled(self.assistant.saving))
+                .child(
+                    div()
+                        .h_flex()
+                        .gap(px(6.))
+                        .justify_end()
+                        .child(button::outline("chat-decline-cancel", t("common.cancel")).small().disabled(self.assistant.saving).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.assistant.composer.decline = None;
+                                cx.notify();
+                            }),
+                        ))
+                        .child(
+                            button::primary("chat-decline-send", t("agent.cards.send")).small().disabled(self.assistant.saving).on_click(
+                                cx.listener(move |this, _, window, cx| {
+                                    this.assistant_action(
+                                        ChatAction::Decline(key.clone(), source.read(cx).value().trim().to_owned()),
+                                        window,
+                                        cx,
+                                    );
+                                }),
+                            ),
+                        ),
+                )
+                .into_any_element();
+        }
+        card.when(open, |el| el.child(actions)).into_any_element()
+    }
+}

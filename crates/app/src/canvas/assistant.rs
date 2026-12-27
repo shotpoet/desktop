@@ -1,20 +1,29 @@
-//! 画布对话按画布切换会话，消息、草稿与 Agent 项目的对话分开保存
+//! 画布对话按画布和会话隔离消息、输入草稿与 Agent 的操作记录
+
+mod attachments;
+mod cards;
+mod composer;
+mod questions;
+mod sessions;
+mod timeline;
 
 use std::{collections::BTreeMap, rc::Rc, time::Duration};
 
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::{
-    input::{InputEvent, Textarea, TextareaState},
+    input::{Input, InputEvent, InputState, Textarea, TextareaState},
     text::TextView,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 use shotpoet_core::agent::{Mention, Message, MessageInput, Session};
+use shotpoet_core::api::Error;
 
 use super::{
-    Canvas,
+    Canvas, SessionExpired,
     layout::{array, key, prompt},
+    live,
 };
 use crate::chat::text::{event_text, operation_text};
 use crate::i18n::{t, t_with};
@@ -27,76 +36,180 @@ pub(super) struct Assistant {
     sessions: Vec<Session>,
     current: String,
     messages: Vec<Message>,
-    input: Option<Entity<TextareaState>>,
+    composer: composer::Composer,
+    drafts: BTreeMap<String, composer::Composer>,
+    rename: Option<Entity<InputState>>,
     scroll: ScrollHandle,
+    reading: bool,
+    read_next: Vec<i64>,
     watch: Option<Task<()>>,
+    shortcuts: Option<Subscription>,
     menu: bool,
     loading: bool,
     saving: bool,
     failed: bool,
     older: bool,
     more: bool,
+    instance: Option<EntityId>,
     epoch: u64,
-    answers: BTreeMap<String, Vec<String>>,
+    // 只有从站点读到的连续消息才能推进游标
+    after: i64,
+    locate: Option<(Vec<timeline::Target>, Vec<String>, super::XY)>,
 }
 
 impl Assistant {
     fn session(&self) -> Option<&Session> {
         self.sessions.iter().find(|item| item.key == self.current)
     }
+
+    fn busy(&self) -> bool {
+        self.session().is_some_and(Session::busy)
+    }
+
+    fn reading_history(&self) -> bool {
+        self.reading && f32::from(self.scroll.max_offset().y + self.scroll.offset().y) > 32.
+    }
+
+    fn reset_history(&mut self) {
+        self.loading = false;
+        self.failed = false;
+        self.older = false;
+        self.epoch += 1;
+        self.locate = None;
+        self.messages.clear();
+        self.more = false;
+        self.after = 0;
+        self.scroll = ScrollHandle::new();
+        self.reading = false;
+        self.read_next.clear();
+    }
+
+    fn request_id(&self) -> (u64, Option<EntityId>) {
+        (self.epoch, self.instance)
+    }
 }
 
 impl Canvas {
+    pub(super) fn assistant_saving(&self) -> bool {
+        self.assistant.saving
+    }
+
+    pub(super) fn unsent_assistant(&self, cx: &App) -> bool {
+        self.assistant.composer.unsent(cx) || self.assistant.drafts.values().any(|draft| draft.unsent(cx))
+    }
+
     fn init_assistant(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.assistant.input.is_some() || self.board.is_empty() || !self.owner() {
+        if self.board.is_empty() || !self.owner() {
             return;
         }
-        let input =
-            cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 6).submit_on_enter(true).placeholder(t("canvas.chat.placeholder")));
-        cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
-            InputEvent::PressEnter { shift: false, .. } => this.ask_assistant(window, cx),
-            InputEvent::Change => cx.notify(),
-            _ => {}
-        })
-        .detach();
-        self.assistant.input = Some(input);
-        self.assistant.watch = Some(cx.spawn(async move |this, cx| {
-            let mut delay = Duration::from_secs(1);
-            loop {
-                cx.background_executor().timer(delay).await;
-                let Ok(active) = this.update(cx, |this, cx| {
-                    if !this.chat_open || !this.owner() {
-                        return false;
-                    }
-                    if !this.assistant.current.is_empty() {
-                        this.poll_assistant(false, cx);
-                    }
-                    this.assistant.session().is_some_and(Session::busy)
-                }) else {
+        if self.assistant.composer.input.is_none() {
+            let input =
+                cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 6).submit_on_enter(true).placeholder(t("canvas.chat.placeholder")));
+            cx.subscribe_in(&input, window, |this, editor, event: &InputEvent, window, cx| {
+                if this.assistant.composer.input.as_ref() != Some(editor) || !this.chat_open {
                     return;
-                };
-                delay = Duration::from_secs(if active { 1 } else { 5 });
+                }
+                match event {
+                    InputEvent::PressEnter { shift: false, .. } => this.ask_assistant(window, cx),
+                    InputEvent::Change => {
+                        this.assistant.composer.reset_picker();
+                        cx.notify();
+                    }
+                    _ => {}
+                }
+            })
+            .detach();
+            self.assistant.composer.input = Some(input);
+        }
+        self.update_placeholder(window, cx);
+        if self.assistant.watch.is_some() {
+            return;
+        }
+        let this = cx.weak_entity();
+        self.assistant.shortcuts = Some(cx.intercept_keystrokes(move |event, window, app| {
+            let key = &event.keystroke;
+            if !matches!(key.key.as_str(), "enter" | "escape" | "tab" | "up" | "down") {
+                return;
+            }
+            if this.update(app, |this, cx| this.assistant_key(key, window, cx)).unwrap_or(false) {
+                app.stop_propagation();
+            }
+        }));
+        self.assistant.instance = self.assistant.composer.input.as_ref().map(|input| input.entity_id());
+        self.assistant.watch = Some(cx.spawn_in(window, async move |this, cx| {
+            let mut ticks = 0u64;
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                ticks += 1;
+                if this
+                    .update_in(cx, |this, window, cx| {
+                        let chat = &this.assistant;
+                        if !this.owner() || this.closing || chat.saving || chat.loading {
+                            return;
+                        }
+                        if !chat.composer.paused
+                            && !chat.failed
+                            && chat.after > 0
+                            && chat.session().is_some_and(|s| s.status == "idle" && !s.pending)
+                            && let Some(first) = chat.composer.queue.first()
+                        {
+                            this.send_queued(first.id, window, cx);
+                            return;
+                        }
+                        if !chat.busy() && ((!this.chat_open && chat.composer.queue.is_empty()) || !ticks.is_multiple_of(5)) {
+                            return;
+                        }
+                        if chat.current.is_empty() || (chat.menu && ticks.is_multiple_of(5)) {
+                            this.read_conversations(cx);
+                        } else {
+                            this.poll_assistant(false, cx);
+                        }
+                    })
+                    .is_err()
+                {
+                    return;
+                }
             }
         }));
         self.read_conversations(cx);
     }
 
     fn choose_conversation(&mut self, id: String, cx: &mut Context<Self>) {
-        let chat = &mut self.assistant;
-        if chat.saving {
+        if !self.owner() || self.assistant.saving {
             return;
         }
+        let chat = &mut self.assistant;
         chat.menu = false;
-        chat.loading = false;
-        chat.failed = false;
-        chat.older = false;
-        chat.epoch += 1;
-        chat.current = id;
-        chat.answers.clear();
-        chat.messages.clear();
-        chat.more = false;
-        chat.scroll = ScrollHandle::new();
+        chat.rename = None;
+        if chat.current != id {
+            if !chat.current.is_empty() {
+                if chat.session().is_some() && chat.composer.unsent(cx) {
+                    chat.composer.reading = false;
+                    chat.drafts.insert(chat.current.clone(), std::mem::take(&mut chat.composer));
+                }
+                chat.composer = chat.drafts.remove(&id).unwrap_or_default();
+            }
+            chat.current = id;
+            chat.reset_history();
+        }
         self.poll_assistant(false, cx);
+        cx.notify();
+    }
+
+    fn assistant_error(&mut self, error: Option<&Error>, session_request: bool, cx: &mut Context<Self>) {
+        match error {
+            Some(Error::Unauthorized) => self.store.update(cx, |_, cx| cx.emit(SessionExpired)),
+            Some(Error::Status { status: 403 | 404, .. }) => {
+                if session_request {
+                    let chat = &mut self.assistant;
+                    chat.sessions.retain(|s| s.key != chat.current);
+                    self.choose_conversation(String::new(), cx);
+                    self.read_conversations(cx);
+                }
+                self.load(true, cx);
+            }
+            _ => {}
+        }
         cx.notify();
     }
 
@@ -104,27 +217,39 @@ impl Canvas {
         if !self.owner() || self.assistant.saving {
             return;
         }
-        let client = self.store.read(cx).client.clone();
+        let client = self.client(cx);
         let path = self.endpoint("sessions");
-        let epoch = self.assistant.epoch;
-        self.assistant.loading = true;
+        let chat = &mut self.assistant;
+        chat.epoch += 1;
+        chat.loading = true;
+        chat.older = false;
+        let request = chat.request_id();
         cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move { client.get::<Vec<Session>>(&path).await }).await;
             let _ = this.update(cx, |this, cx| {
-                let chat = &mut this.assistant;
-                if chat.epoch != epoch {
+                if !this.owner() || this.assistant.request_id() != request {
                     return;
                 }
+                let chat = &mut this.assistant;
                 chat.loading = false;
-                if let Ok(Ok(sessions)) = result {
-                    chat.sessions = sessions;
-                    chat.failed = false;
-                    if chat.session().is_none() {
-                        let key = chat.sessions.first().map(|s| s.key.clone()).unwrap_or_default();
-                        this.choose_conversation(key, cx);
-                    }
-                } else {
+                let Ok(Ok(sessions)) = result else {
                     chat.failed = true;
+                    this.assistant_error(result.ok().and_then(Result::err).as_ref(), false, cx);
+                    return;
+                };
+                let rewinds = chat.session().map(|s| s.rewinds);
+                chat.sessions = sessions;
+                chat.drafts.retain(|id, _| chat.sessions.iter().any(|s| s.key == *id));
+                chat.failed = false;
+                if let Some(current) = chat.session() {
+                    if rewinds != Some(current.rewinds) {
+                        chat.reset_history();
+                        this.poll_assistant(false, cx);
+                        this.refresh(cx);
+                    }
+                } else if !chat.current.is_empty() || !chat.sessions.is_empty() {
+                    let key = chat.sessions.first().map(|s| s.key.clone()).unwrap_or_default();
+                    this.choose_conversation(key, cx);
                 }
                 cx.notify();
             });
@@ -137,16 +262,22 @@ impl Canvas {
             return;
         }
         let state = &mut self.assistant;
-        if state.current.is_empty() || state.saving || state.loading || state.older {
+        if state.current.is_empty() || state.saving || state.loading {
             return;
         }
         let session = state.current.clone();
-        let after = state.messages.last().map_or(0, |m| m.seq);
+        let after = state.after;
         let before = state.messages.first().map_or(0, |m| m.seq);
-        let watched: Vec<_> =
-            state.messages.iter().filter(|m| matches!(m.content["status"].as_str(), Some("open" | "running"))).map(|m| m.seq).collect();
+        let watched: Vec<_> = state
+            .messages
+            .iter()
+            .rev()
+            .filter(|m| m.content["status"] == "running" || m.content["status"] == "open" || (m.kind == "todo" && m.card_open()))
+            .map(|m| m.seq)
+            .take(100)
+            .collect();
         let client = self.store.read(cx).client.clone();
-        let epoch = state.epoch;
+        let request = state.request_id();
         state.loading = true;
         state.older = older;
         cx.spawn(async move |this, cx| {
@@ -159,38 +290,54 @@ impl Canvas {
             })
             .await;
             let _ = this.update(cx, |this, cx| {
-                let chat = &mut this.assistant;
-                if epoch != chat.epoch {
+                if !this.owner() || this.assistant.request_id() != request {
                     return;
                 }
+                let chat = &mut this.assistant;
                 chat.loading = false;
                 chat.older = false;
                 let Ok(Ok(page)) = reply else {
                     chat.failed = true;
-                    cx.notify();
+                    this.assistant_error(reply.ok().and_then(Result::err).as_ref(), true, cx);
                     return;
                 };
                 chat.failed = false;
+                if page.session.key != chat.current {
+                    return;
+                }
+                if page.session.status != "running" || chat.session().is_none_or(|s| s.step != page.session.step) {
+                    chat.read_next.clear();
+                }
                 let rewound = chat.session().is_some_and(|s| s.rewinds != page.session.rewinds);
                 if let Some(record) = chat.sessions.iter_mut().find(|item| item.key == page.session.key) {
                     *record = page.session;
                 }
-                if rewound && after > 0 {
-                    let key = chat.current.clone();
-                    this.choose_conversation(key, cx);
+                if rewound && !chat.messages.is_empty() {
+                    chat.reset_history();
+                    this.poll_assistant(false, cx);
                     this.refresh(cx);
                     return;
                 }
+                let changed = !older && page.messages.iter().any(|m| m.seq > after && m.kind == "operation");
+                let prepend = older.then(|| page.messages.iter().filter(|m| m.seq < before && in_log(m)).count());
                 if older || after == 0 {
                     chat.more = page.has_more;
                 }
-                let changed = page.messages.iter().any(|message| message.kind == "operation");
-                let follow = f32::from(chat.scroll.max_offset().y + chat.scroll.offset().y) < 32.;
-                let added = merge_messages(&mut chat.messages, page.messages);
-                if !older && added && follow {
-                    chat.scroll.scroll_to_bottom();
+                if !older {
+                    chat.after = page.messages.iter().map(|m| m.seq).max().unwrap_or(after).max(after);
                 }
-                if changed && !older {
+                merge_messages(&mut chat.messages, page.messages);
+                chat.composer.answers.retain(|id, _| chat.messages.iter().any(|m| m.content["key"] == *id && pending(m)));
+                if let Some((id, _)) = &chat.composer.decline
+                    && !chat.messages.iter().any(|m| m.content["key"] == *id && pending(m))
+                {
+                    chat.composer.decline = None;
+                }
+                if let Some(count) = prepend.filter(|n| *n > 0) {
+                    chat.reading = true;
+                    chat.scroll.scroll_to_top_of_item(count + usize::from(chat.more));
+                }
+                if changed {
                     this.refresh(cx);
                 }
                 cx.notify();
@@ -199,21 +346,9 @@ impl Canvas {
         .detach();
     }
 
-    fn ask_assistant(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let Some(editor) = self.assistant.input.as_ref() else {
-            return;
-        };
-        let input = editor.read(cx);
-        let text = input.value().trim().to_owned();
-        if text.is_empty() || input.is_composing() {
-            return;
-        }
-        let mentions = self.selected.iter().take(20).map(|id| Mention { node: Some(id.clone()), ..Default::default() }).collect();
-        self.assistant_action(ChatAction::Send(MessageInput { text, mentions, ..Default::default() }), window, cx);
-    }
-
     pub(super) fn assistant_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.init_assistant(window, cx);
+        self.finish_locate(cx);
         let p = cx.theme();
         let state = &self.assistant;
         let title = state.session().map(session_title).unwrap_or_else(|| t("agent.chat.sessionTitle"));
@@ -226,8 +361,15 @@ impl Canvas {
             .bg(p.surface)
             .text_color(p.primary)
             .occlude()
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                cx.stop_propagation();
+                this.attach_files(Some(paths.paths().to_vec()), cx);
+            }))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_scroll(|_, _, cx| cx.stop_propagation())
+            .on_scroll(cx.listener(|_, _, _, cx| {
+                cx.stop_propagation();
+                cx.notify();
+            }))
             .child(
                 div()
                     .h_flex()
@@ -259,9 +401,6 @@ impl Canvas {
                         },
                     ))),
             );
-        if state.menu {
-            return panel.child(self.conversations(cx)).into_any_element();
-        }
         if state.failed {
             panel = panel.child(
                 div()
@@ -271,7 +410,7 @@ impl Canvas {
                     .gap(px(8.))
                     .child(div().flex_1().t_caption().text_color(p.warning).child(t("canvas.chat.loadFailed")))
                     .child(button::outline("canvas-chat-retry", t("common.retry")).small().on_click(cx.listener(|this, _, _, cx| {
-                        if this.assistant.current.is_empty() {
+                        if this.assistant.menu || this.assistant.current.is_empty() {
                             this.read_conversations(cx);
                         } else {
                             this.poll_assistant(false, cx);
@@ -279,8 +418,27 @@ impl Canvas {
                     }))),
             );
         }
-        let running = state.session().is_some_and(Session::busy);
-        let mut list = div().id("canvas-chat-log").flex_1().min_h_0().overflow_y_scroll().track_scroll(&state.scroll).px(px(14.));
+        if state.menu {
+            return panel.child(self.conversations(cx)).into_any_element();
+        }
+        let running = state.busy();
+        if !state.reading {
+            state.scroll.scroll_to_bottom();
+        }
+        let mut list = div()
+            .id("canvas-chat-log")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&state.scroll)
+            .px(px(14.))
+            .pb(px(8.))
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
+                let delta = f32::from(event.delta.pixel_delta(px(20.)).y);
+                let scroll = &this.assistant.scroll;
+                this.assistant.reading = delta > 0. || f32::from(scroll.max_offset().y + scroll.offset().y) + delta > 32.;
+                cx.notify();
+            }));
         if state.more {
             list = list.child(
                 button::outline("canvas-chat-older", t("common.more"))
@@ -302,15 +460,35 @@ impl Canvas {
             );
         }
         for message in &state.messages {
-            if message.content["edit"] != true {
+            if in_log(message) {
                 list = list.child(self.chat_message(message, p, cx));
             }
         }
-        if running {
-            list = list.child(div().py(px(10.)).t_caption().text_color(p.secondary).child(t("agent.steps.thinking")));
+        if let Some(session) = state.session().filter(|s| s.busy()) {
+            list = list.child(div().py(px(10.)).t_caption().text_color(p.secondary).child(step(session)));
         }
         panel = panel.child(list);
-        if let Some(editor) = &state.input {
+        if state.reading_history() {
+            panel = panel.child(div().h_flex().justify_center().child(
+                button::outline("assistant-latest", t("agent.chat.jumpToLatest")).small().on_click(cx.listener(|this, _, _, cx| {
+                    this.assistant.reading = false;
+                    cx.notify();
+                })),
+            ));
+        }
+        let pending = state.messages.iter().filter(|m| pending(m)).collect::<Vec<_>>();
+        if !pending.is_empty() {
+            panel = panel.child(
+                div()
+                    .id("assistant-pending")
+                    .flex_none()
+                    .px(px(12.))
+                    .max_h(px((self.size.1 * 0.45).max(100.)))
+                    .overflow_y_scroll()
+                    .children(pending.into_iter().map(|message| self.assistant_card(message, p, cx))),
+            );
+        }
+        if let Some(editor) = &state.composer.input {
             panel = panel.child(self.assistant_composer(editor, running, p, cx));
         }
         panel.into_any_element()
@@ -323,484 +501,37 @@ fn session_title(session: &Session) -> String {
 
 enum ChatAction {
     Create,
-    Send(MessageInput),
+    Send(Box<MessageInput>, Vec<crate::store::chat::Attached>, Option<u64>),
+    Continue,
     Stop,
     Delete,
-    Answer(String, BTreeMap<String, Vec<String>>),
-    Decline(String),
+    Answer(String, BTreeMap<String, Vec<String>>, Vec<String>),
+    Rename(String),
+    Decline(String, String),
+    Open(String),
 }
 
 enum ChatReply {
     Session(Session),
-    Sent(Option<Session>, Message),
+    Sent(Option<Session>, Result<Message, Error>),
     Deleted,
-    Card,
+    Card(String, Value),
 }
 
-impl Canvas {
-    fn assistant_action(&mut self, action: ChatAction, window: &Window, cx: &mut Context<Self>) {
-        if !self.owner() {
-            return;
-        }
-        let path = self.endpoint("sessions");
-        let chat = &mut self.assistant;
-        if chat.saving || (chat.current.is_empty() && chat.loading) {
-            return;
-        }
-        let session = chat.current.clone();
-        let client = self.store.read(cx).client.clone();
-        let fallback = match &action {
-            ChatAction::Create => "agent.chat.createFailed",
-            ChatAction::Send(_) => "agent.composer.sendFailed",
-            ChatAction::Stop => "agent.chat.stopFailed",
-            ChatAction::Delete => "agent.chat.deleteFailed",
-            ChatAction::Answer(..) => "agent.cards.answerFailed",
-            ChatAction::Decline(..) => "agent.cards.respondFailed",
-        };
-        chat.saving = true;
-        chat.loading = false;
-        chat.older = false;
-        chat.epoch += 1;
-        cx.notify();
-        cx.spawn_in(window, async move |this, cx| {
-            let response = shotpoet_core::spawn(async move {
-                let create = || async { client.post::<_, Session>(&path, &json!({"title":""})).await };
-                Ok::<_, shotpoet_core::api::Error>(match action {
-                    ChatAction::Create => ChatReply::Session(create().await?),
-                    ChatAction::Send(input) => {
-                        let created = if session.is_empty() { Some(create().await?) } else { None };
-                        let key = created.as_ref().map_or(&session, |s| &s.key);
-                        let m = client.post_message(key, &input, vec![]).await?;
-                        ChatReply::Sent(created, m)
-                    }
-                    ChatAction::Stop => ChatReply::Session(client.stop_session(&session).await?),
-                    ChatAction::Delete => {
-                        client.delete_session(&session).await?;
-                        ChatReply::Deleted
-                    }
-                    ChatAction::Answer(card, answers) => {
-                        client.answer_question(&card, &answers, &[]).await?;
-                        ChatReply::Card
-                    }
-                    ChatAction::Decline(card) => {
-                        client.decline_run(&card, "").await?;
-                        ChatReply::Card
-                    }
-                })
-            })
-            .await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                let chat = &mut this.assistant;
-                chat.saving = false;
-                match response {
-                    Ok(Ok(ChatReply::Session(session))) => {
-                        let id = session.key.clone();
-                        chat.sessions.retain(|s| s.key != id);
-                        chat.sessions.insert(0, session);
-                        if id != chat.current {
-                            this.choose_conversation(id, cx);
-                        } else {
-                            this.poll_assistant(false, cx);
-                        }
-                    }
-                    Ok(Ok(ChatReply::Sent(created, message))) => {
-                        if let Some(session) = created {
-                            chat.current = session.key.clone();
-                            chat.sessions.insert(0, session);
-                        }
-                        if let Some(input) = chat.input.as_ref() {
-                            input.update(cx, |editor, cx| editor.set_value(String::new(), window, cx));
-                        }
-                        merge_messages(&mut chat.messages, vec![message]);
-                        chat.scroll.scroll_to_bottom();
-                        this.poll_assistant(false, cx);
-                    }
-                    Ok(Ok(ChatReply::Deleted)) => {
-                        chat.sessions.retain(|s| s.key != chat.current);
-                        let id = chat.sessions.first().map(|s| s.key.clone()).unwrap_or_default();
-                        this.choose_conversation(id, cx);
-                    }
-                    Ok(Ok(ChatReply::Card)) => {
-                        chat.answers.clear();
-                        this.poll_assistant(false, cx);
-                        this.refresh(cx);
-                    }
-                    Ok(Err(err)) => toast::error(cx, failure_text(&err, &t(fallback))),
-                    Err(_) => toast::error(cx, t(fallback)),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn conversations(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = cx.theme();
-        let mut list = div().id("canvas-sessions").flex_1().min_h_0().overflow_y_scroll().px(px(10.));
-        for (i, session) in self.assistant.sessions.iter().enumerate() {
-            let id = session.key.clone();
-            let selected = id == self.assistant.current;
-            let mut item =
-                div().h_flex().h(px(38.)).gap(px(4.)).items_center().rounded(px(10.)).when(selected, |el| el.bg(p.surface_hover)).child(
-                    div()
-                        .id(("board-session", i))
-                        .t_body()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .px(px(8.))
-                        .cursor_pointer()
-                        .child(session_title(session))
-                        .on_click(cx.listener(move |this, _, _, cx| this.choose_conversation(id.clone(), cx))),
-                );
-            if selected && !session.busy() {
-                let title = session_title(session);
-                let key = session.key.clone();
-                item = item.child(super::live::action("board-session-delete", "delete", "agent.chat.delete", p).on_click(cx.listener(
-                    move |_, _, _, cx| {
-                        let this = cx.weak_entity();
-                        let key = key.clone();
-                        dialog::confirm(
-                            cx,
-                            dialog::Confirm {
-                                title: t("agent.chat.delete").into(),
-                                text: t_with("canvas.chat.deleteText", &[("name", title.clone())]).into(),
-                                ok: t("common.delete").into(),
-                                danger: true,
-                                on_ok: Rc::new(move |window, cx| {
-                                    let _ = this.update(cx, |this, cx| {
-                                        if this.assistant.current == key {
-                                            this.assistant_action(ChatAction::Delete, window, cx);
-                                        }
-                                    });
-                                }),
-                            },
-                        );
-                    },
-                )));
-            }
-            list = list.child(item);
-        }
-        list.into_any_element()
-    }
-
-    fn assistant_node_name(&self, id: &str) -> String {
-        let Some(node) = self.node(id) else { return t("agent.chat.missing") };
-        let name = node["name"].as_str().filter(|s| !s.is_empty()).map(str::to_owned).unwrap_or_else(|| prompt(node));
-        if name.trim().is_empty() { t("canvas.labels.draft") } else { name.chars().take(24).collect() }
-    }
-
-    fn chat_message(&self, m: &Message, p: Palette, cx: &mut Context<Self>) -> AnyElement {
-        let text = m.text().unwrap_or_default();
-        if m.role == "user" {
-            let mut bubble = div().v_flex().ml(px(20.)).bg(p.background).px(px(12.)).py(px(8.)).rounded(px(16.)).t_body();
-            for (i, mention) in array(&m.content["mentions"]).iter().enumerate() {
-                let Some(id) = mention["node"].as_str() else {
-                    continue;
-                };
-                let id = id.to_owned();
-                bubble = bubble.child(
-                    div()
-                        .id(SharedString::from(format!("ref-{}-{i}", m.seq)))
-                        .text_color(p.accent)
-                        .t_caption()
-                        .cursor_pointer()
-                        .child(format!("@{}", self.assistant_node_name(&id)))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            if this.boxes.contains_key(&id) {
-                                this.reveal(id.clone(), window, cx);
-                            }
-                        })),
-                );
-            }
-            return div().my(px(10.)).flex().justify_end().child(bubble.child(text.to_owned())).into_any_element();
-        }
-        if m.kind == "text" && m.role != "event" {
-            return div()
-                .my(px(12.))
-                .min_w_0()
-                .t_body()
-                .child(TextView::markdown(
-                    SharedString::from(format!("board-answer-{}-{}", self.assistant.current, m.seq)),
-                    text.to_owned(),
-                ))
-                .into_any_element();
-        }
-        if matches!(m.kind.as_str(), "question" | "confirmation") {
-            return self.assistant_card(m, p, cx);
-        }
-        let label = match m.kind.as_str() {
-            "event" => event_text(text),
-            "operation" => operation_text(text),
-            "todo" => array(&m.content["items"]).iter().filter_map(|item| item["title"].as_str()).collect::<Vec<_>>().join("\n"),
-            _ => text.to_owned(),
-        };
-        let ids: Vec<_> = array(&m.content["targets"]).iter().filter_map(|item| item["key"].as_str().map(str::to_owned)).collect();
-        div()
-            .id(("board-log", m.seq as usize))
-            .py(px(6.))
-            .t_caption()
-            .text_color(p.secondary)
-            .when(!ids.is_empty(), |el| {
-                el.cursor_pointer().hover(move |style| style.text_color(p.accent)).on_click(cx.listener(move |this, _, _, cx| {
-                    let selected: Vec<_> = ids.iter().filter(|id| this.boxes.contains_key(*id)).cloned().collect();
-                    if selected.is_empty() {
-                        toast::error(cx, t("canvas.chat.nodesGone"));
-                    } else {
-                        this.select(selected, cx);
-                        this.fit(true);
-                        this.viewport_changed(cx);
-                    }
-                }))
-            })
-            .child(label)
-            .into_any_element()
-    }
-
-    fn assistant_composer(&self, editor: &Entity<TextareaState>, running: bool, p: Palette, cx: &mut Context<Self>) -> Div {
-        let mut wrapper = div().m(px(12.)).v_flex().gap(px(6.)).flex_none().bg(p.background).rounded(px(18.)).p(px(8.));
-        let value = editor.read(cx).value();
-        if let Some((start, query)) = value.rsplit_once('@').filter(|(_, q)| q.chars().count() <= 24 && !q.contains(char::is_whitespace)) {
-            let suggestions: Vec<_> = self
-                .nodes
-                .iter()
-                .rev()
-                .map(key)
-                .filter(|id| {
-                    !self.selected.iter().any(|s| s == id) && self.assistant_node_name(id).to_lowercase().contains(&query.to_lowercase())
-                })
-                .take(4)
-                .collect();
-            for (idx, id) in suggestions.iter().enumerate() {
-                let name = self.assistant_node_name(id);
-                let id = id.to_string();
-                let next = start.to_owned();
-                wrapper = wrapper.child(
-                    div()
-                        .id(("chat-suggest", idx))
-                        .px(px(6.))
-                        .py(px(4.))
-                        .t_caption()
-                        .truncate()
-                        .rounded(px(8.))
-                        .cursor_pointer()
-                        .hover(move |style| style.bg(p.surface_hover))
-                        .child(name)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            let mut selected = this.selected.clone();
-                            selected.push(id.clone());
-                            this.select(selected, cx);
-                            if let Some(input) = &this.assistant.input {
-                                input.update(cx, |editor, cx| {
-                                    editor.set_value(next.clone(), window, cx);
-                                    editor.focus(window, cx);
-                                });
-                            }
-                        })),
-                );
-            }
-        }
-        if !self.selected.is_empty() {
-            let refs = self.selected.iter().take(20).enumerate().map(|(i, id)| {
-                let id = id.clone();
-                div()
-                    .id(("chat-selection", i))
-                    .h_flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .max_w(px(130.))
-                    .rounded(px(8.))
-                    .bg(p.surface_hover)
-                    .px(px(6.))
-                    .py(px(4.))
-                    .cursor_pointer()
-                    .t_caption()
-                    .child(div().min_w_0().truncate().child(self.assistant_node_name(&id)))
-                    .child(icon("close", 12, p.secondary))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.select(this.selected.iter().filter(|key| *key != &id).cloned().collect(), cx);
-                    }))
-            });
-            wrapper = wrapper.child(
-                div().id("canvas-refs").max_h(px(75.)).overflow_y_scroll().child(div().h_flex().flex_wrap().gap(px(4.)).children(refs)),
-            );
-            if self.selected.len() > 20 {
-                wrapper = wrapper
-                    .child(div().t_caption().text_color(p.warning).child(t_with("canvas.chat.referenceLimit", &[("count", "20".into())])));
-            }
-        }
-        let send = !value.trim().is_empty() && !self.assistant.saving;
-        let mut bar = div().h_flex().justify_end().items_center().gap(px(6.));
-        if running {
-            bar = bar.child(
-                button::outline("canvas-chat-stop", t("agent.chat.stop"))
-                    .small()
-                    .disabled(self.assistant.saving)
-                    .on_click(cx.listener(|this, _, window, cx| this.assistant_action(ChatAction::Stop, window, cx))),
-            );
-        }
-        wrapper.child(Textarea::new(editor).disabled(self.assistant.saving).appearance(false).bordered(false)).child(
-            bar.child(
-                div()
-                    .id("canvas-chat-send")
-                    .size(px(32.))
-                    .rounded_full()
-                    .bg(p.primary)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(icon("arrow-up", 16, p.inverse))
-                    .tooltip(tooltip::text(t("agent.composer.send")))
-                    .when(!send, |el| el.opacity(0.35))
-                    .when(send, |el| el.cursor_pointer().on_click(cx.listener(|this, _, window, cx| this.ask_assistant(window, cx)))),
-            ),
-        )
-    }
+fn pending(message: &Message) -> bool {
+    message.content["status"] == "open"
+        && (message.kind == "question"
+            || (message.kind == "confirmation" && matches!(message.content["target"].as_str(), Some("run" | "refine"))))
 }
 
-impl Canvas {
-    fn assistant_card(&self, m: &Message, p: Palette, cx: &mut Context<Self>) -> AnyElement {
-        let data = &m.content;
-        let key = data["key"].as_str().unwrap_or_default().to_owned();
-        let open = data["status"] == "open" && !key.is_empty();
-        let mut card = div().v_flex().gap(px(8.)).my(px(10.)).p(px(12.)).rounded(px(14.)).bg(p.background).t_body();
-        if let Some(note) = data["note"].as_str().filter(|s| !s.is_empty()) {
-            card = card.child(note.to_owned());
-        }
-        if m.kind == "question" {
-            let questions = array(&data["questions"]);
-            let mut answers = BTreeMap::new();
-            for (i, question) in questions.iter().enumerate() {
-                let Some(q) = question["key"].as_str() else {
-                    continue;
-                };
-                card = card.child(div().t_body_strong().child(question["question"].as_str().unwrap_or_default().to_owned()));
-                if !open {
-                    let value = &data["answers"][q];
-                    let answer = value
-                        .as_str()
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| array(value).iter().filter_map(Value::as_str).collect::<Vec<_>>().join("、"));
-                    card =
-                        card.child(div().text_color(p.secondary).child(if answer.is_empty() { t("agent.cards.skipped") } else { answer }));
-                    continue;
-                }
-                let answer_key = format!("{key}.{q}");
-                let selected = self.assistant.answers.get(&answer_key);
-                if let Some(choice) = selected.filter(|v| !v.is_empty()) {
-                    answers.insert(q.to_owned(), choice.clone());
-                }
-                let multiple = question["multiple"] == true;
-                for (j, item) in array(&question["options"]).iter().enumerate() {
-                    let Some(label) = item["label"].as_str().map(str::to_owned) else {
-                        continue;
-                    };
-                    let checked = selected.is_some_and(|values| values.contains(&label));
-                    let answer_key = answer_key.clone();
-                    card = card.child(
-                        div()
-                            .id(SharedString::from(format!("board-answer-{}-{i}-{j}", m.seq)))
-                            .px(px(10.))
-                            .py(px(6.))
-                            .rounded(px(8.))
-                            .cursor_pointer()
-                            .bg(if checked { p.surface_hover } else { p.surface })
-                            .when(checked, |el| el.text_color(p.accent))
-                            .child(label.clone())
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let values = this.assistant.answers.entry(answer_key.clone()).or_default();
-                                if !multiple {
-                                    values.clear();
-                                }
-                                if values.contains(&label) {
-                                    values.retain(|item| item != &label);
-                                } else {
-                                    values.push(label.clone());
-                                }
-                                cx.notify();
-                            })),
-                    );
-                }
-            }
-            if open {
-                card = card.child(
-                    button::primary(("chat-answered", m.seq as usize), t("agent.cards.submit"))
-                        .small()
-                        .disabled(answers.is_empty() || answers.len() != questions.len() || self.assistant.saving)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.assistant_action(ChatAction::Answer(key.clone(), answers.clone()), window, cx);
-                        })),
-                );
-            }
-            return card.into_any_element();
-        }
-        let run = data["target"] == "run";
-        let key2 = key.clone();
-        let decline = if run { "canvas.chat.run.notNow" } else { "canvas.chat.refine.notNow" };
-        let mut actions = div().h_flex().gap(px(6.)).flex_wrap().child(
-            button::outline(("chat-decline", m.seq as usize), t(decline))
-                .small()
-                .disabled(self.assistant.saving)
-                .on_click(cx.listener(move |this, _, window, cx| this.assistant_action(ChatAction::Decline(key2.clone()), window, cx))),
-        );
-        if run {
-            let ids = array(&data["nodes"]);
-            if !open {
-                let label = match data["status"].as_str() {
-                    Some("running" | "confirmed") => "canvas.chat.run.started",
-                    Some("superseded") => "canvas.chat.run.superseded",
-                    Some("stopped") => "canvas.chat.run.stopped",
-                    Some("declined") => "canvas.chat.run.notNow",
-                    _ => "canvas.chat.run.finished",
-                };
-                let count = data["started"].as_u64().unwrap_or(ids.len() as u64);
-                return card.child(div().text_color(p.secondary).child(t_with(label, &[("count", count.to_string())]))).into_any_element();
-            }
-            let members: Vec<_> = ids
-                .iter()
-                .filter_map(|id| {
-                    let key = id.as_str()?;
-                    let node = self.node(key)?;
-                    let eligible = node["kind"] == "draft" || (node["kind"] == "generation" && array(&data["versions"]).contains(id));
-                    (eligible && node["bypass"] != true).then(|| key.to_owned())
-                })
-                .collect();
-            if members.is_empty() {
-                card = card.child(div().text_color(p.warning).child(t("canvas.chat.run.unavailable")));
-            } else {
-                card = card.child(div().t_body_strong().child(t_with("canvas.chat.run.pending", &[("count", members.len().to_string())])));
-                for (i, id) in members.iter().enumerate() {
-                    let id = id.clone();
-                    card = card.child(
-                        div()
-                            .id(SharedString::from(format!("chat-quote-{}-{i}", m.seq)))
-                            .t_caption()
-                            .text_color(p.accent)
-                            .cursor_pointer()
-                            .child(self.assistant_node_name(&id))
-                            .on_click(cx.listener(move |this, _, window, cx| this.reveal(id.clone(), window, cx))),
-                    );
-                }
-                actions = actions.child(
-                    button::primary(("chat-run", m.seq as usize), t("canvas.chat.run.review"))
-                        .small()
-                        .disabled(self.assistant.saving || self.busy)
-                        .on_click(cx.listener(move |this, _, _, cx| this.request_agent_run(members.clone(), key.clone(), cx))),
-                );
-            }
-        } else if data["target"] == "refine" {
-            if let Some(id) = data["node"].as_str().filter(|id| self.boxes.contains_key(*id)).map(str::to_owned) {
-                card = card.child(
-                    button::outline(("chat-target", m.seq as usize), self.assistant_node_name(&id))
-                        .small()
-                        .on_click(cx.listener(move |this, _, window, cx| this.reveal(id.clone(), window, cx))),
-                );
-            } else {
-                card = card.child(div().text_color(p.warning).child(t("canvas.chat.refine.unavailable")));
-            }
-        } else {
-            return card.into_any_element();
-        }
-        card.when(open, |el| el.child(actions)).into_any_element()
+fn in_log(message: &Message) -> bool {
+    message.content["edit"] != true && !pending(message)
+}
+
+fn step(session: &Session) -> String {
+    match session.step.as_str() {
+        "reading" | "planning" | "writing_script" => t(&format!("agent.steps.{}", session.step)),
+        "editing_canvas" => t("canvasAgent.steps.editing_canvas"),
+        _ => t("agent.steps.thinking"),
     }
 }

@@ -1,0 +1,68 @@
+{
+  "steps": {
+    "editing_canvas": "Editing the canvas"
+  },
+  "operations": {
+    "addedDrafts": {
+      "one": "Added {count} draft",
+      "other": "Added {count} drafts"
+    },
+    "updatedDrafts": {
+      "one": "Updated {count} draft",
+      "other": "Updated {count} drafts"
+    },
+    "removedDrafts": {
+      "one": "Removed {count} draft",
+      "other": "Removed {count} drafts"
+    },
+    "addedTexts": {
+      "one": "Added {count} text",
+      "other": "Added {count} texts"
+    },
+    "updatedTexts": {
+      "one": "Updated {count} text",
+      "other": "Updated {count} texts"
+    },
+    "addedScripts": {
+      "one": "Added {count} script",
+      "other": "Added {count} scripts"
+    },
+    "updatedScripts": {
+      "one": "Updated {count} script",
+      "other": "Updated {count} scripts"
+    },
+    "addedFrames": {
+      "one": "Added {count} frame",
+      "other": "Added {count} frames"
+    },
+    "updatedFrames": {
+      "one": "Updated {count} frame",
+      "other": "Updated {count} frames"
+    },
+    "insertedTemplate": "Inserted a template"
+  },
+  "composer": {
+    "tooMany": "A message can have up to {count} files",
+    "clarify": "Add details, then continue",
+    "tooManyMentions": "A message can mention up to {count} items",
+    "readFailed": "Could not read {name}",
+    "notSaved": "A referenced node has unsaved changes. Save it and send again."
+  },
+  "cards": {
+    "defaults": "Start with defaults",
+    "multiple": "Select all that apply",
+    "answerSeparator": ", "
+  },
+  "layers": "Separate layers",
+  "end": {
+    "steps": "Stopped at the step limit",
+    "duration": "Stopped at the time limit",
+    "repeating": "Stopped because the same step kept repeating",
+    "unavailable": "The Agent model is unavailable right now",
+    "internal": "Stopped by an error on our side",
+    "dailyLimit": "Today's limit of Agent requests is reached. It resets tomorrow",
+    "noModel": "The Agent model isn't configured",
+    "continue": "Continue"
+  },
+  "leaveUnsaved": "Leaving the canvas discards unsent messages, attachments, answers and queued messages in Agent conversations."
+}

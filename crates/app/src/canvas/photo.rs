@@ -154,6 +154,40 @@ impl Canvas {
         )
     }
 
+    pub(super) fn open_agent_photo(&mut self, tool: &str, index: Option<u64>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let mode = match tool {
+            "inpaint" => "inpaint",
+            "erase" => "erase",
+            "outpaint" => "outpaint",
+            _ => return false,
+        };
+        if !self.owner() || self.studio.active() || self.selected.len() != 1 {
+            return false;
+        }
+        let Some(node) = self.node(&self.selected[0]) else { return false };
+        let out = output(node);
+        if media(node) != "image"
+            || !out["id"].is_string()
+            || out["status"] != "succeeded"
+            || !out["deletedAt"].is_null()
+            || !repaint::can_edit(mode, out, &self.studio.quote)
+        {
+            return false;
+        }
+        if let Some(index) = index {
+            let matches = if node["kind"] == "asset" {
+                index == 0
+            } else {
+                array(&node["generation"]["outputs"]).get(index as usize).is_some_and(|item| item["id"] == out["id"])
+            };
+            if !matches {
+                return false;
+            }
+        }
+        self.open_photo(mode, window, cx);
+        self.studio.active()
+    }
+
     fn open_photo(&mut self, mode: &'static str, window: &mut Window, cx: &mut Context<Self>) {
         if !self.owner() || self.fetching || self.studio.saving || self.studio.active() {
             return;

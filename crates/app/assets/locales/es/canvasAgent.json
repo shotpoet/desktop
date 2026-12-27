@@ -1,0 +1,68 @@
+{
+  "steps": {
+    "editing_canvas": "Editando el lienzo"
+  },
+  "operations": {
+    "addedDrafts": {
+      "one": "{count} borrador añadido",
+      "other": "{count} borradores añadidos"
+    },
+    "updatedDrafts": {
+      "one": "{count} borrador actualizado",
+      "other": "{count} borradores actualizados"
+    },
+    "removedDrafts": {
+      "one": "{count} borrador eliminado",
+      "other": "{count} borradores eliminados"
+    },
+    "addedTexts": {
+      "one": "{count} texto añadido",
+      "other": "{count} textos añadidos"
+    },
+    "updatedTexts": {
+      "one": "{count} texto actualizado",
+      "other": "{count} textos actualizados"
+    },
+    "addedScripts": {
+      "one": "{count} guion añadido",
+      "other": "{count} guiones añadidos"
+    },
+    "updatedScripts": {
+      "one": "{count} guion actualizado",
+      "other": "{count} guiones actualizados"
+    },
+    "addedFrames": {
+      "one": "{count} marco añadido",
+      "other": "{count} marcos añadidos"
+    },
+    "updatedFrames": {
+      "one": "{count} marco actualizado",
+      "other": "{count} marcos actualizados"
+    },
+    "insertedTemplate": "Plantilla insertada"
+  },
+  "composer": {
+    "tooMany": "Un mensaje admite hasta {count} archivos",
+    "clarify": "Añade detalles y continúa",
+    "tooManyMentions": "Un mensaje admite hasta {count} menciones",
+    "readFailed": "No se pudo leer {name}",
+    "notSaved": "Un nodo de referencia tiene cambios sin guardar. Guárdalos y vuelve a enviar el mensaje."
+  },
+  "cards": {
+    "defaults": "Empezar con los valores por defecto",
+    "multiple": "Puedes elegir varias",
+    "answerSeparator": ", "
+  },
+  "layers": "Separar capas",
+  "end": {
+    "steps": "Se detuvo al llegar al límite de pasos",
+    "duration": "Se detuvo al llegar al límite de tiempo",
+    "repeating": "Se detuvo porque el mismo paso se repetía",
+    "unavailable": "El modelo del agente no está disponible ahora",
+    "internal": "Se detuvo por un error de nuestro lado",
+    "dailyLimit": "Se alcanzó el límite diario de solicitudes al agente. Se restablece mañana",
+    "noModel": "El modelo del agente no está configurado",
+    "continue": "Continuar"
+  },
+  "leaveUnsaved": "Si sales del lienzo, se perderán los mensajes, archivos adjuntos, respuestas y mensajes en cola pendientes de envío en los chats de Agent."
+}

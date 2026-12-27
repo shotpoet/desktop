@@ -1,0 +1,59 @@
+{
+  "steps": {
+    "editing_canvas": "キャンバスを編集中"
+  },
+  "operations": {
+    "addedDrafts": {
+      "other": "下書きを {count} 件追加"
+    },
+    "updatedDrafts": {
+      "other": "下書きを {count} 件更新"
+    },
+    "removedDrafts": {
+      "other": "下書きを {count} 件削除"
+    },
+    "addedTexts": {
+      "other": "テキストを {count} 件追加"
+    },
+    "updatedTexts": {
+      "other": "テキストを {count} 件更新"
+    },
+    "addedScripts": {
+      "other": "脚本を {count} 件追加"
+    },
+    "updatedScripts": {
+      "other": "脚本を {count} 件更新"
+    },
+    "addedFrames": {
+      "other": "フレームを {count} 件追加"
+    },
+    "updatedFrames": {
+      "other": "フレームを {count} 件更新"
+    },
+    "insertedTemplate": "テンプレートを挿入しました"
+  },
+  "composer": {
+    "tooMany": "1 件のメッセージに付けられるファイルは {count} 個までです",
+    "clarify": "説明を補足して続行",
+    "tooManyMentions": "1 件のメッセージで参照できる項目は {count} 個までです",
+    "readFailed": "{name} を読み込めません",
+    "notSaved": "参照中のノードに未保存の変更があります。保存してから再送してください。"
+  },
+  "cards": {
+    "defaults": "デフォルトで開始",
+    "multiple": "複数選択可",
+    "answerSeparator": "、"
+  },
+  "layers": "レイヤー分解",
+  "end": {
+    "steps": "ステップ数の上限に達したため停止しました",
+    "duration": "時間の上限に達したため停止しました",
+    "repeating": "同じステップが繰り返されたため停止しました",
+    "unavailable": "エージェントのモデルは現在利用できません",
+    "internal": "サーバー側のエラーにより停止しました",
+    "dailyLimit": "本日のエージェントのリクエスト数が上限に達しました。明日リセットされます",
+    "noModel": "エージェントのモデルが設定されていません",
+    "continue": "続ける"
+  },
+  "leaveUnsaved": "キャンバスを閉じると、Agent の会話で未送信のメッセージ、添付ファイル、回答、送信待ちのメッセージが破棄されます。"
+}

@@ -40,7 +40,8 @@ Select **New project** and choose **Canvas** or **Agent**. You can also pick eit
 - Press `Tab` on a selection to continue downstream. Assign reference roles to connections, check sources, execution order and total credits, then run a selection or rerun just the nodes with changed sources. You can group a selection, put it in a frame or save it as a template. Send a frame's media directly to the timeline.
 - Extract the first, last or current video frame, separate audio or trim multiple clips. The new nodes link to their source. Replacing an asset in place keeps its connections.
 - Open **3D stage** from the add menu to pose figures, add motion steps, place shapes and set up cameras and keyframes. Press `W` to move, `E` to rotate or `R` to scale. Use the left and right arrow keys to switch steps. Free view shows movement paths. Click the inset to return to the camera. Export color, depth and skeleton images or camera and skeleton videos. The app merges team edits to different objects, steps or keyframes. If changes conflict, save your version as a separate node.
-- Click the Agent icon to chat about the current canvas. Open **Disk library** in the top bar to choose where the current workspace saves files.
+- Open Agent from the canvas toolbar to reference selected nodes or type `@` to insert a node. You can attach local files, switch or rename conversations, answer questions, and stop a run. Press `Alt+Enter` during a run to queue a message. Messages are sent in order when the active conversation is idle. Click an operation to locate its nodes and frames. Review nodes and costs before starting a batch, and confirm inpainting, erasing, or outpainting in the corresponding editor.
+- Open **Disk library** in the top bar to choose where the current workspace saves files.
 
 ### Collaboration and sharing
 
