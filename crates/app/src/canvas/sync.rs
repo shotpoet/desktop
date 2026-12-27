@@ -2,6 +2,15 @@
 
 use super::*;
 
+pub(super) fn editable(client: &shotpoet_core::api::Client, content: &Content) -> bool {
+    client.has_session()
+        && if client.is_canvas_guest() {
+            content.access.as_deref() == Some("edit")
+        } else {
+            content.access.as_deref().is_none_or(|s| s.is_empty() || s == "own")
+        }
+}
+
 pub(super) fn save_retry_delay(error: &Error, failures: u8) -> Option<Duration> {
     let seconds = match error {
         Error::RateLimited { retry_after, .. } => retry_after.unwrap_or(60).max(1),
@@ -24,6 +33,7 @@ pub(super) struct Command {
 enum Guard {
     Group { id: String, name: String, hidden: bool },
     Frame(manage::frames::Guard),
+    Choice(results::Choice),
 }
 
 impl Guard {
@@ -34,6 +44,7 @@ impl Guard {
     fn matches(&self, content: &Content) -> bool {
         match self {
             Self::Frame(guard) => guard.matches(content),
+            Self::Choice(choice) => choice.matches(content),
             Self::Group { id, name, hidden } => {
                 content.groups.iter().any(|g| key(g) == id && g["name"] == *name && (g["hidden"] == true) == *hidden)
             }
@@ -57,6 +68,11 @@ pub(super) enum Direction {
 }
 
 impl Command {
+    fn choice(choice: results::Choice) -> Self {
+        let (path, body) = choice.request();
+        Self::new(Method::PATCH, path, body).guarded(Guard::Choice(choice))
+    }
+
     fn frame(path: String, guard: manage::frames::Guard) -> Self {
         let (method, path, body) = guard.request(path);
         Self::new(method, path, body).guarded(Guard::Frame(guard))
@@ -167,18 +183,11 @@ impl Canvas {
         self.breakdown = Default::default();
         self.mode_change = None;
         self.chat_open = false;
+        self.results = None;
         self.assistant = Default::default();
         self.library = Default::default();
         self.inspector = Default::default();
         self.reshoot_pending.clear();
-    }
-
-    fn can_edit(&self, content: &Content, cx: &App) -> bool {
-        if self.guest {
-            content.access.as_deref() == Some("edit") && self.client(cx).has_session()
-        } else {
-            content.access.as_deref().is_none_or(|s| s.is_empty() || s == "own")
-        }
     }
 
     fn downgrade(&mut self, cx: &mut Context<Self>) {
@@ -230,7 +239,7 @@ impl Canvas {
                         this.deny_access(cx);
                         return this.store.update(cx, |_, cx| cx.emit(SessionExpired));
                     }
-                    Ok(Ok(data)) if !this.read_only && !this.can_edit(data.content(), cx) => {
+                    Ok(Ok(data)) if !this.read_only && !editable(&this.client(cx), data.content()) => {
                         let interrupted = this.drag.is_some() || this.busy || this.revision != revision;
                         this.downgrade(cx);
                         if interrupted {
@@ -307,7 +316,7 @@ impl Canvas {
         self.auto = snapshot.board["mode"] == "auto";
         let viewport = &snapshot.board["viewport"];
         let upgrade = snapshot.board["layoutVersion"].as_u64().is_some_and(|version| version < u64::from(LAYOUT_VERSION));
-        let may_upgrade = upgrade && self.can_edit(&snapshot.content, cx);
+        let may_upgrade = upgrade && editable(&self.client(cx), &snapshot.content);
         let retry_required = may_upgrade && self.legacy_layout && self.failed;
         self.legacy_layout = upgrade;
         let ratio = if upgrade { 622_f64 / 220. } else { 1. };
@@ -399,7 +408,7 @@ impl Canvas {
             self.mode_change = None;
             toast::error(cx, t("canvas.history.changed"));
         }
-        let editable = self.can_edit(&content, cx);
+        let editable = editable(&self.client(cx), &content);
         if !editable && !self.read_only {
             self.downgrade(cx);
         }
@@ -582,6 +591,14 @@ impl Canvas {
         self.run_next(cx);
     }
 
+    pub(super) fn send_choice(&mut self, choice: results::Choice, cx: &mut Context<Self>) {
+        if self.read_only || self.board.is_empty() {
+            return;
+        }
+        self.writes.push_back((Command::choice(choice), Direction::Normal));
+        self.run_next(cx);
+    }
+
     pub(super) fn send_frame(&mut self, guard: manage::frames::Guard, cx: &mut Context<Self>) {
         if self.read_only || !self.realtime() || self.board.is_empty() {
             return;
@@ -627,6 +644,12 @@ impl Canvas {
             toast::error(cx, t(if undo { "canvas.history.noUndo" } else { "canvas.history.noRedo" }));
             return;
         };
+        if let Some(Guard::Choice(choice)) = command.guard.as_deref()
+            && choice.queued(self)
+        {
+            (if undo { &mut self.undo } else { &mut self.redo }).push(command);
+            return toast::error(cx, t("canvas.run.locked"));
+        }
         self.writes.push_back((command, if undo { Direction::Undo } else { Direction::Redo }));
         self.run_next(cx);
     }
@@ -662,14 +685,9 @@ impl Canvas {
                 }
                 if let Some(guard) = request.guard.as_deref() {
                     let snapshot = client.canvas_snapshot(&id, &slug, team.as_deref()).await?;
-                    if matches!(guard, Guard::Frame(_))
-                        && (!client.has_session()
-                            || snapshot.content.at == 0
-                            || if client.is_canvas_guest() {
-                                snapshot.content.access.as_deref() != Some("edit")
-                            } else {
-                                snapshot.content.access.as_deref().is_some_and(|s| !s.is_empty() && s != "own")
-                            })
+                    let frame = matches!(guard, Guard::Frame(_));
+                    if (frame || matches!(guard, Guard::Choice(_)))
+                        && (!editable(&client, &snapshot.content) || (frame && snapshot.content.at == 0))
                     {
                         return Err(Error::Status { status: 403, message: String::new() });
                     }
@@ -686,6 +704,9 @@ impl Canvas {
                         return Err(Error::Status { status: 409, message: String::new() });
                     }
                     return client.canvas_write(&id, Method::PATCH, &request.path, &json!({"name": request.body["name"]})).await;
+                }
+                if let Some(Guard::Choice(choice)) = request.guard.as_deref() {
+                    return choice.write(&client, &id, &board, &slug, team.as_deref()).await;
                 }
                 if realtime {
                     let reply = client.canvas_write(&id, request.method.clone(), &request.path, &request.body).await?;
@@ -808,6 +829,11 @@ impl Canvas {
         let path = &command.path;
         if let Some(Guard::Frame(guard)) = command.guard.as_deref() {
             self.frame_saved(guard, reply, direction == Direction::Normal);
+        }
+        if let Some(Guard::Choice(choice)) = command.guard.as_deref() {
+            choice.apply(&mut self.nodes);
+            self.relayout();
+            self.sync_media(cx);
         }
         if path == &self.endpoint("groups") || path.starts_with("/api/canvas/groups/") {
             if command.method == Method::POST && direction == Direction::Normal && !key(reply).is_empty() {
@@ -975,6 +1001,9 @@ impl Canvas {
         };
         if let Some(Guard::Frame(guard)) = cmd.guard.as_deref() {
             return Some(Command::frame(self.endpoint("frames"), guard.reversed(reply)));
+        }
+        if let Some(Guard::Choice(choice)) = cmd.guard.as_deref() {
+            return choice.reverse().map(Command::choice);
         }
         if cmd.method == Method::POST && path == &self.endpoint("groups") && !key(reply).is_empty() {
             let members = reply["members"].as_array()?;

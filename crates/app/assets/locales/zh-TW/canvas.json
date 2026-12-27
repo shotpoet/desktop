@@ -105,6 +105,9 @@
     "more": "更多工具"
   },
   "results": {
+    "unavailable": "結果無法使用",
+    "pending": "下游草稿有未儲存的變更，請儲存後再切換結果。",
+    "checkInputs": "已切換結果。部分草稿的輸入可能未更新，請檢查連線。",
     "joined": "接回原片",
     "part": "第 {number} 段",
     "title": "全部結果",

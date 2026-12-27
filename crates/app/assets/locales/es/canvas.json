@@ -108,6 +108,9 @@
     "more": "Más herramientas"
   },
   "results": {
+    "unavailable": "No disponible",
+    "pending": "Guarda los cambios en los borradores vinculados antes de cambiar de resultado.",
+    "checkInputs": "Se cambió el resultado. Revisa las conexiones de los borradores vinculados.",
     "joined": "Vídeo unido",
     "part": "Parte {number}",
     "title": "Todos los resultados",

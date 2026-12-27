@@ -26,17 +26,37 @@ pub(super) fn snap(n: f32) -> f32 {
     (n / 8. + 0.5).floor() * 8.
 }
 
-pub(super) fn output(node: &Value) -> &Value {
+pub(super) fn output_ready(item: &Value) -> bool {
+    item["deletedAt"].is_null()
+        && item["status"] == "succeeded"
+        && item["pending"] != true
+        && item["id"].as_str().is_some_and(|id| !id.is_empty())
+        && ["image", "video", "audio", "file"].iter().any(|field| item[*field].as_str().is_some_and(|s| !s.is_empty()))
+}
+
+/// 预览、连线与编辑工具共享显示结果和它在原始数组中的位置
+fn displayed(node: &Value) -> (usize, &Value) {
     if node["kind"] == "asset" {
-        return &node["upload"]["output"];
+        return (0, &node["upload"]["output"]);
     }
     let all = array(&node["generation"]["outputs"]);
-    let ready = |item: &&Value| item["deletedAt"].is_null() && item["status"] == "succeeded";
-    all.get(node["chosen"].as_u64().unwrap_or(0) as usize)
-        .filter(ready)
-        .or_else(|| all.iter().find(ready))
-        .or_else(|| all.iter().find(|item| item["deletedAt"].is_null()))
-        .unwrap_or(&Value::Null)
+    let chosen = node["chosen"].as_u64().unwrap_or(0) as usize;
+    if let Some(out) = all.get(chosen).filter(|out| output_ready(out)) {
+        return (chosen, out);
+    }
+    all.iter()
+        .enumerate()
+        .find(|(_, item)| output_ready(item))
+        .or_else(|| all.iter().enumerate().find(|(_, item)| item["deletedAt"].is_null()))
+        .unwrap_or((0, &Value::Null))
+}
+
+pub(super) fn output_index(node: &Value) -> usize {
+    displayed(node).0
+}
+
+pub(super) fn output(node: &Value) -> &Value {
+    displayed(node).1
 }
 
 pub(super) fn media(node: &Value) -> &str {

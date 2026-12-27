@@ -440,16 +440,7 @@ impl Canvas {
         if self.owner() && array(&node["versions"]).len() > 1 {
             body = body.child(self.version_controls(&node, edit, cx));
         }
-        let outputs = array(&node["generation"]["outputs"]);
-        if outputs.len() > 1 {
-            let choices = outputs
-                .iter()
-                .enumerate()
-                .filter(|(_, o)| o["status"] == "succeeded" && o["deletedAt"].is_null())
-                .map(|(i, _)| (t_with("canvas.results.use", &[("number", (i + 1).to_string())]), json!(i)))
-                .collect();
-            body = body.child(self.pick("chosen", t("canvas.results.title"), &node["chosen"], choices, cx));
-        }
+        body = body.children(self.result_row(&node, locked || edit.save_error.is_some(), cx));
         if edit.kind == "text" && self.realtime() {
             body = body.child(
                 button::outline("open-motion", t("canvasMotion.title"))

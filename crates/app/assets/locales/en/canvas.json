@@ -108,6 +108,9 @@
     "more": "More tools"
   },
   "results": {
+    "unavailable": "Unavailable",
+    "pending": "Save pending changes to linked drafts before switching results.",
+    "checkInputs": "The result changed. Check the connections on downstream drafts.",
     "joined": "Joined video",
     "part": "Part {number}",
     "title": "All results",

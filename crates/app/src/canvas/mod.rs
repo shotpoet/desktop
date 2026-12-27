@@ -44,6 +44,7 @@ mod panels;
 mod pieces;
 mod playback;
 mod posters;
+mod results;
 mod surface;
 mod sync;
 mod title;
@@ -145,6 +146,7 @@ pub struct Canvas {
     sources: Vec<String>,
     filter: Entity<InputState>,
     library: panels::Library,
+    results: Option<results::Picker>,
     imports: imports::Imports,
     fetching: bool,
     chat_open: bool,
@@ -253,6 +255,7 @@ impl Canvas {
             sources: vec![],
             filter,
             library: Default::default(),
+            results: None,
             imports: imports::Imports::default(),
             fetching: false,
             chat_open: false,
@@ -835,6 +838,7 @@ impl Render for Canvas {
             .children(self.run_dialog(window, cx))
             .children(self.watch_dialog(window, cx))
             .children(self.node_history_dialog(window, cx))
+            .children(self.results_popup(window, cx))
             .children(self.guest_notes_dialog(window, cx))
             .children(self.director_progress(cx))
             .into_any_element()

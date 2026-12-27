@@ -15,7 +15,7 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 use shotpoet_core::api::models::{InputMode, Kind, Model};
 
-use super::{Canvas, HEAD, LAYOUT_VERSION, Rect, array, key, new_key, output};
+use super::{Canvas, HEAD, LAYOUT_VERSION, Rect, key, layout, new_key, output};
 use crate::{
     i18n::{t, t_with},
     images::Images,
@@ -86,11 +86,6 @@ pub(super) fn can_reshoot(models: &[Model]) -> bool {
     models.iter().any(editable)
 }
 
-fn output_index(node: &Value) -> usize {
-    let item = output(node);
-    array(&node["generation"]["outputs"]).iter().position(|v| std::ptr::eq(v, item)).unwrap_or(0)
-}
-
 pub(super) struct Reshoot {
     source: String,
     index: usize,
@@ -151,7 +146,7 @@ impl Camera {
             source: key(node).to_owned(),
             version: node["generation"]["key"].clone(),
             image_id: output(node)["id"].clone(),
-            index: output_index(node),
+            index: layout::output_index(node),
             image,
             mode: if light { Mode::Light } else { Mode::Single },
             yaw: 45,
@@ -393,7 +388,7 @@ impl Canvas {
         let Some(source) = self.nodes.iter().find(|n| {
             key(n) == event.source
                 && n["generation"]["key"] == event.version
-                && output_index(n) == event.index
+                && layout::output_index(n) == event.index
                 && output(n)["id"] == event.image_id
                 && output(n)["status"] == "succeeded"
                 && output(n)["deletedAt"].is_null()

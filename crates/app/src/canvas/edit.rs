@@ -56,7 +56,7 @@ pub(super) fn input(node: &Value) -> Value {
         "video" => "video",
         _ => "ref",
     };
-    let index = array(&node["generation"]["outputs"]).iter().position(|v| v == output(node)).unwrap_or(0);
+    let index = layout::output_index(node);
     json!({"node":key(node),"role":role,"index":index})
 }
 

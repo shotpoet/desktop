@@ -288,7 +288,7 @@ impl Original {
             return None;
         }
         let out = output(node);
-        let index = array(&node["generation"]["outputs"]).iter().position(|item| std::ptr::eq(item, out)).unwrap_or(0);
+        let index = layout::output_index(node);
         Some(Self { node: key(node).to_owned(), output: out["id"].as_str()?.to_owned(), index, name: basename(node), url: url.to_owned() })
     }
 

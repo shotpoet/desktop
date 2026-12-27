@@ -319,7 +319,8 @@ impl Canvas {
                     .border_color(if selected { p.accent } else { p.border })
                     .when(n["bypass"] == true, |d| d.opacity(0.45))
                     .child(content)
-                    .children(self.node_playback(n, (w, h), selected, p, cx)),
+                    .children(self.node_playback(n, (w, h), selected, p, cx))
+                    .children(self.result_pager(n, (w, h), p, cx)),
             );
         let frame = n["frame"].as_str().and_then(|id| self.frame_boxes.get(id));
         if w > 52. && frame.is_none_or(|frame| (r.y - frame.y) * self.scale >= HEAD) {

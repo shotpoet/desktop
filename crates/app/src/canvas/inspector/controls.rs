@@ -160,23 +160,14 @@ impl Canvas {
         if self.read_only || self.in_run(&edit.key) || edit.save_error.is_some() {
             return;
         }
-        match id {
-            "chosen" => {
-                let path = format!("/api/canvas/nodes/{}", edit.key);
-                self.flush_inspector(cx);
-                self.send(Method::PATCH, path, json!({"chosen":choice,"layoutVersion":2}), cx);
-                return;
-            }
-            "media" => {
-                self.inspector.active.as_mut().unwrap().media = match string(&choice) {
-                    "stills" => "stills",
-                    "clips" => "clips",
-                    _ => "both",
-                };
-                cx.notify();
-                return;
-            }
-            _ => {}
+        if id == "media" {
+            self.inspector.active.as_mut().unwrap().media = match string(&choice) {
+                "stills" => "stills",
+                "clips" => "clips",
+                _ => "both",
+            };
+            cx.notify();
+            return;
         }
         if (id.starts_with("input-") || id.starts_with("result-"))
             && !self.node(&edit.key).is_some_and(|n| edit.matches(n) && self.accepts_inputs(n))

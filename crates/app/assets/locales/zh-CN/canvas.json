@@ -105,6 +105,9 @@
     "more": "更多工具"
   },
   "results": {
+    "unavailable": "结果不可用",
+    "pending": "下游草稿有未保存的修改，请保存后再切换结果。",
+    "checkInputs": "已切换结果。部分草稿的输入可能未更新，请检查连线。",
     "joined": "接回原片",
     "part": "第 {number} 段",
     "title": "全部结果",
