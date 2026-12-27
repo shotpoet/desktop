@@ -76,6 +76,7 @@ Select **New project** and choose **Canvas** or **Agent**. You can also pick eit
 - Open Agent from the canvas toolbar to reference selected nodes or type `@` to search nodes, library images and videos. Repeated references to the same file count once toward the 10-file limit shared with local attachments. Skipped files show individual reasons. You can switch or rename conversations, answer questions, and stop a run. Press `Alt+Enter` during a run to queue a message. Messages are sent in order when the active conversation is idle. Click an operation to locate its nodes and frames. Review nodes and costs before starting a batch, and confirm inpainting, erasing, or outpainting in the corresponding editor.
 - When a Canvas Agent chat is deleted, restore local drafts, attachments and queued messages to a new chat before leaving the canvas. Manually entered card replies become text. After a stop, rewind or connection failure, review and send queued messages individually.
 - With Canvas Agent open, the chat list flags updates in other chats and new operations refresh the canvas. Before a rename or deletion, the client checks for conflicting changes from teammates.
+- Agent and Canvas Agent load older messages without gaps. Agent reloads the latest messages after a teammate rewinds a chat. Unsent Canvas Agent card replies stay in that chat and can be added to the draft.
 - Open **Disk library** in the top bar to choose where the current workspace saves files.
 
 ### Collaboration and sharing

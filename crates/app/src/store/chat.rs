@@ -25,6 +25,15 @@ use crate::{
 /// 最近一页的消息数
 pub const PAGE: u32 = 50;
 
+/// 消息页前面可附带早期未结束的卡片，翻页从连续消息的起点开始
+pub(crate) fn page_start(messages: &[Message], more: bool, limit: u32) -> i64 {
+    if !more {
+        return 0;
+    }
+    let index = messages.len().saturating_sub(limit as usize);
+    messages.get(index).map_or(0, |m| m.seq)
+}
+
 /// 本机文件的格式与单个上限，合计不超过 40 MB，与后端一致
 pub const MAX_TOTAL: usize = 40 << 20;
 
@@ -135,8 +144,7 @@ pub struct Toast {
 /// 对话栏的状态，放在 `AppStore::chat`
 #[derive(Default)]
 pub struct ChatState {
-    /// 当前对话更早还有消息
-    pub has_more: bool,
+    history: History,
     pub loading_older: bool,
     pub local: Vec<LocalMessage>,
     /// 服务端消息序号到乐观消息条目键的对应，替换后元素原位保留
@@ -164,7 +172,18 @@ pub struct ChatState {
     stopping: bool,
 }
 
+#[derive(Default)]
+struct History {
+    before: i64,
+    after: i64,
+    rewinds: Option<i64>,
+}
+
 impl ChatState {
+    pub(crate) fn before(&self) -> i64 {
+        self.history.before
+    }
+
     fn next_id(&mut self) -> u64 {
         self.seq += 1;
 
@@ -346,12 +365,9 @@ impl AppStore {
     pub(super) fn reset_session(&mut self) {
         self.epoch += 1;
         self.session = None;
-        self.messages.clear();
+        self.reset_messages();
         self.chat.local.clear();
         self.chat.previews.clear();
-        self.chat.aliases.clear();
-        self.chat.has_more = false;
-        self.chat.loading_older = false;
         self.chat.busy = false;
         self.chat.stopping = false;
         self.follow = true;
@@ -484,25 +500,57 @@ impl AppStore {
 
     // ---------- 消息 ----------
 
+    fn reset_messages(&mut self) {
+        self.messages.clear();
+        self.chat.aliases.clear();
+        self.chat.history = History::default();
+        self.chat.loading_older = false;
+        if let Some(session) = &self.session {
+            self.chat.read_next.remove(&session.key);
+        }
+    }
+
+    // 其他成员回退或替换消息后，同一序号可能对应另一条消息
+    fn accept_page(&mut self, session: &Session, cx: &mut Context<Self>) -> bool {
+        if self.session.as_ref().is_none_or(|current| current.key != session.key) {
+            return false;
+        }
+        if self.chat.history.rewinds.is_some_and(|known| known != session.rewinds) {
+            self.reset_messages();
+            self.fetch(self.epoch, 0, cx);
+            cx.notify();
+            return false;
+        }
+        self.chat.history.rewinds = Some(session.rewinds);
+        true
+    }
+
     /// 读取消息并合并：`after` 为 0 时取最近一页，否则读取新消息与状态变化的卡片
     pub fn fetch(&mut self, epoch: u64, after: i64, cx: &mut Context<Self>) {
         let Some(session) = self.session.as_ref().map(|session| session.key.clone()) else { return };
         let client = self.client.clone();
         let watched: Vec<i64> = self.messages.iter().filter(|message| message.card_open()).map(|message| message.seq).collect();
+        // 单独收到的发送回执不能跳过期间由队友写入的消息
+        let after = after.min(self.chat.history.after);
+        let rewinds = self.chat.history.rewinds;
         let limit = if after == 0 { PAGE } else { 0 };
 
         cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move { client.messages(&session, after, limit, &watched).await }).await;
             let _ = this.update(cx, |this, cx| {
-                if this.epoch != epoch {
+                if this.epoch != epoch || this.chat.history.rewinds != rewinds || this.chat.history.after != after {
                     return;
                 }
 
                 match result {
                     Ok(Ok(page)) => {
-                        if after == 0 {
-                            this.chat.has_more = page.has_more;
+                        if !this.accept_page(&page.session, cx) {
+                            return;
                         }
+                        if after == 0 {
+                            this.chat.history.before = page_start(&page.messages, page.has_more, PAGE);
+                        }
+                        this.chat.history.after = page.messages.last().map_or(after, |m| after.max(m.seq));
 
                         let changed = merge_messages(&mut this.messages, page.messages);
 
@@ -539,24 +587,21 @@ impl AppStore {
         self.epoch += 1;
         let epoch = self.epoch;
 
-        self.messages.clear();
-        self.chat.has_more = false;
+        self.reset_messages();
         cx.notify();
 
         self.fetch(epoch, 0, cx);
     }
 
-    /// 向上翻页：读取比最早一条更早的一页
+    /// 向上翻页，读取连续消息之前的一页
     pub fn load_older(&mut self, cx: &mut Context<Self>) {
-        if !self.chat.has_more || self.chat.loading_older {
+        if self.chat.history.before == 0 || self.chat.loading_older {
             return;
         }
 
-        let (Some(session), Some(first)) =
-            (self.session.as_ref().map(|session| session.key.clone()), self.messages.first().map(|message| message.seq))
-        else {
-            return;
-        };
+        let Some(session) = self.session.as_ref().map(|session| session.key.clone()) else { return };
+        let first = self.chat.history.before;
+        let rewinds = self.chat.history.rewinds;
         let client = self.client.clone();
         let epoch = self.epoch;
 
@@ -566,14 +611,17 @@ impl AppStore {
         cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move { client.messages_before(&session, first, PAGE).await }).await;
             let _ = this.update(cx, |this, cx| {
-                if this.epoch != epoch {
+                if this.epoch != epoch || this.chat.history.rewinds != rewinds || this.chat.history.before != first {
                     return;
                 }
                 this.chat.loading_older = false;
 
                 match result {
                     Ok(Ok(page)) => {
-                        this.chat.has_more = page.has_more;
+                        if !this.accept_page(&page.session, cx) {
+                            return;
+                        }
+                        this.chat.history.before = page_start(&page.messages, page.has_more, PAGE);
                         merge_messages(&mut this.messages, page.messages);
                         cx.emit(StoreEvent::OlderLoaded);
                         cx.notify();

@@ -99,6 +99,7 @@ pub struct ChatPanel {
     pub(crate) confirm: Option<Confirm>,
     pub(crate) following: bool,
     pub(crate) behind: bool,
+    older_anchor: Option<i64>,
     pub(crate) pinned: Option<String>,
     pub(crate) editing: Option<Editing>,
     pub(crate) copied: Option<(String, std::time::Instant)>,
@@ -181,6 +182,7 @@ impl ChatPanel {
             confirm: None,
             following: true,
             behind: false,
+            older_anchor: None,
             pinned: None,
             editing: None,
             copied: None,
@@ -378,6 +380,7 @@ impl Render for ChatPanel {
             self.cards = CardUi::default();
             self.folds.clear();
             self.following = true;
+            self.older_anchor = None;
             self.popup = None;
         }
 
@@ -581,7 +584,7 @@ pub struct Snap {
     pub read_next: Vec<i64>,
     pub since: i64,
     pub busy: bool,
-    pub has_more: bool,
+    pub before: i64,
     pub loading_older: bool,
     pub toasts: Vec<crate::store::chat::Toast>,
 }
@@ -605,7 +608,7 @@ impl ChatPanel {
             read_next: store.read_next(),
             since: store.session.as_ref().and_then(|session| store.turn_start(session)).unwrap_or(0),
             busy: store.chat.busy,
-            has_more: store.chat.has_more,
+            before: store.chat.before(),
             loading_older: store.chat.loading_older,
             toasts: store.chat.toasts.clone(),
         }

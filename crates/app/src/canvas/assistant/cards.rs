@@ -5,6 +5,7 @@ impl Canvas {
         if self.assistant.saving || !self.owner() {
             return;
         }
+        self.assistant.composer.keep_decline(cx);
         let hint = if run { "canvas.chat.run.notNowPlaceholder" } else { "canvas.chat.refine.notNowPlaceholder" };
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(t(hint)));
         cx.subscribe_in(&input, window, |this, source, event: &InputEvent, window, cx| {

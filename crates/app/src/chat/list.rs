@@ -163,7 +163,7 @@ impl ChatPanel {
         let idle = !running && !snap.busy;
         let session = snap.session.clone();
 
-        // 向上滚到顶时读取更早的一页
+        // 新的一页插到前面后，保持原来正在阅读的第一条连续消息可见
         let viewport = self.scroll.bounds();
         let offset = self.scroll.offset();
         let max = self.scroll.max_offset();
@@ -176,8 +176,17 @@ impl ChatPanel {
         } else {
             self.behind = !at_bottom;
         }
-        if at_top && max.y.as_f32() > 0. && snap.has_more && !snap.loading_older && !self.following {
-            self.store.update(cx, |store, cx| store.load_older(cx));
+        let before = snap.before;
+        if !snap.loading_older
+            && let Some(anchor) = self.older_anchor.take()
+            && before < anchor
+            && at_top
+            && !self.following
+            && let Some(index) = entries
+                .iter()
+                .position(|entry| entry.index.or_else(|| entry.steps.last().copied()).is_some_and(|i| snap.messages[i].seq >= anchor))
+        {
+            self.scroll.scroll_to_top_of_item(index);
         }
 
         // 吸顶的用户消息：完全翻过顶部的最后一条，下一条进入顶部 `PIN_GAP` 以内时不吸顶
@@ -300,17 +309,22 @@ impl ChatPanel {
                     .px(px(24.))
                     .pt(px(8.))
                     .pb(px(16.))
-                    .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
+                    .on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
                         // 向上滚离开底部后不再跟随，滚回底部后恢复
                         let delta = event.delta.pixel_delta(px(20.)).y.as_f32();
 
                         if delta > 0. {
                             this.following = false;
+                            if before > 0 && this.older_anchor.is_none() && this.scroll.offset().y.as_f32() + delta >= -2. {
+                                this.older_anchor = Some(before);
+                                this.store.update(cx, |store, cx| store.load_older(cx));
+                            }
                         } else {
                             let at_bottom = this.scroll.max_offset().y.as_f32() + this.scroll.offset().y.as_f32() <= FOLLOW_SLOP + (-delta);
 
                             this.following = at_bottom;
                         }
+                        this.store.update(cx, |store, _| store.follow = this.following);
                         cx.notify();
                     }))
                     .when(snap.loading_older, |s| {
@@ -343,6 +357,7 @@ impl ChatPanel {
                 .child(text.to_owned())
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.following = false;
+                    this.store.update(cx, |store, _| store.follow = false);
                     cx.notify();
                 })),
         )
@@ -369,6 +384,7 @@ impl ChatPanel {
                 .child(t("agent.chat.jumpToLatest"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.following = true;
+                    this.store.update(cx, |store, _| store.follow = true);
                     this.behind = false;
                     cx.notify();
                 })),

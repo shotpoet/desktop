@@ -30,7 +30,7 @@ use super::{
 };
 use crate::chat::text::{event_text, operation_text};
 use crate::i18n::{t, t_with};
-use crate::store::chat::{failure_text, merge_messages};
+use crate::store::chat::{failure_text, merge_messages, page_start};
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::{button, dialog, icon, toast, tooltip};
 
@@ -386,13 +386,7 @@ impl Canvas {
                         .count()
                 });
                 if older || after == 0 {
-                    // 本页之前仍开放的卡片会排在连续消息前面
-                    chat.before = if page.has_more {
-                        let index = page.messages.len().saturating_sub(MESSAGE_PAGE as usize);
-                        page.messages.get(index).map_or(0, |m| m.seq)
-                    } else {
-                        0
-                    };
+                    chat.before = page_start(&page.messages, page.has_more, MESSAGE_PAGE);
                 }
                 if !older {
                     if page.messages.iter().any(|m| m.seq > after && m.role == "event" && m.text() == Some("The user stopped the agent")) {
@@ -402,12 +396,7 @@ impl Canvas {
                     chat.after = page.messages.iter().map(|m| m.seq).max().unwrap_or(after).max(after);
                 }
                 merge_messages(&mut chat.messages, page.messages);
-                chat.composer.answers.retain(|id, _| chat.messages.iter().any(|m| m.content["key"] == *id && pending(m)));
-                if let Some((id, _)) = &chat.composer.decline
-                    && !chat.messages.iter().any(|m| m.content["key"] == *id && pending(m))
-                {
-                    chat.composer.decline = None;
-                }
+                chat.composer.keep_closed_replies(&chat.messages, cx);
                 if let Some(count) = prepend.filter(|n| *n > 0) {
                     chat.reading = true;
                     chat.scroll.scroll_to_top_of_item(count + usize::from(chat.before > 0));

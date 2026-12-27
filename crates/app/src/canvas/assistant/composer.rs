@@ -11,6 +11,7 @@ pub(super) struct Composer {
     pub(super) input: Option<Entity<TextareaState>>,
     pub(super) answers: BTreeMap<String, questions::Questions>,
     pub(super) decline: Option<(String, Entity<InputState>)>,
+    pub(super) unsent_replies: Vec<String>,
     pub(super) files: Vec<Attached>,
     pub(super) reading: bool,
     pub(super) attachment_request: u64,
@@ -27,6 +28,7 @@ impl Composer {
         !self.empty(cx)
             || !self.queue.is_empty()
             || self.reading
+            || !self.unsent_replies.is_empty()
             || self.answers.values().any(|card| card.changed(cx))
             || self.decline.as_ref().is_some_and(|(_, input)| !input.read(cx).value().trim().is_empty())
     }
@@ -281,8 +283,13 @@ impl Canvas {
         let mut wrapper = div().m(px(12.)).v_flex().gap(px(6.)).flex_none().bg(p.background).rounded(px(18.)).p(px(8.));
         if let Some(choices) = self.mention_picker(p, cx) {
             wrapper = wrapper.child(choices);
-        } else if !composer.queue.is_empty() {
-            wrapper = wrapper.child(self.assistant_queue(p, cx));
+        } else {
+            if !composer.unsent_replies.is_empty() {
+                wrapper = wrapper.child(self.unsent_replies(p, cx));
+            }
+            if !composer.queue.is_empty() {
+                wrapper = wrapper.child(self.assistant_queue(p, cx));
+            }
         }
         if !composer.file_issues.is_empty() {
             wrapper = wrapper.child(self.attachment_issues(p, cx));

@@ -69,7 +69,11 @@
     "restore": "恢复到新对话",
     "discard": "删除本机草稿",
     "confirm": "删除「{name}」的本机输入、附件和排队消息？",
-    "paused": "已暂停排队，请逐条确认后发送"
+    "paused": "已暂停排队，请逐条确认后发送",
+    "replies": "以下卡片回复尚未发送",
+    "insert": "加入输入框",
+    "discardReplies": "删除未发回复",
+    "confirmReplies": "删除这些卡片回复？"
   },
   "activity": {
     "sessions": "对话列表有新动态",

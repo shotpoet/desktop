@@ -80,7 +80,11 @@
     "restore": "Restore in new chat",
     "discard": "Delete local draft",
     "confirm": "Delete the local draft for \"{name}\", including attachments and queued messages?",
-    "paused": "Queue paused. Review and send each message manually."
+    "paused": "Queue paused. Review and send each message manually.",
+    "replies": "Unsent card replies",
+    "insert": "Add to draft",
+    "discardReplies": "Delete unsent replies",
+    "confirmReplies": "Delete these card replies?"
   },
   "activity": {
     "sessions": "Chats with updates",

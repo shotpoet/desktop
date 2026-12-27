@@ -80,7 +80,11 @@
     "restore": "Restaurar en otro chat",
     "discard": "Eliminar borrador local",
     "confirm": "¿Eliminar el texto local, los archivos y los mensajes en cola de «{name}»?",
-    "paused": "Cola en pausa. Revisa y envía cada mensaje manualmente."
+    "paused": "Cola en pausa. Revisa y envía cada mensaje manualmente.",
+    "replies": "Respuestas a tarjetas sin enviar",
+    "insert": "Añadir al borrador",
+    "discardReplies": "Eliminar respuestas sin enviar",
+    "confirmReplies": "¿Eliminar estas respuestas?"
   },
   "activity": {
     "sessions": "Conversaciones con novedades",

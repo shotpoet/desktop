@@ -69,7 +69,11 @@
     "restore": "復原至新對話",
     "discard": "刪除本機草稿",
     "confirm": "刪除「{name}」的本機輸入、附件和佇列訊息？",
-    "paused": "佇列已暫停，請逐一確認後傳送"
+    "paused": "佇列已暫停，請逐一確認後傳送",
+    "replies": "下列卡片回覆尚未傳送",
+    "insert": "加入輸入框",
+    "discardReplies": "刪除未傳送的回覆",
+    "confirmReplies": "要刪除這些卡片回覆嗎？"
   },
   "activity": {
     "sessions": "對話清單有新動態",

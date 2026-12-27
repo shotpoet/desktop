@@ -15,19 +15,35 @@ impl Composer {
         }
     }
 
-    // 新对话无法继续提交原卡片，把手动填写的内容附在原输入之后
-    fn recover_answers(&mut self, window: &mut Window, cx: &mut Context<Canvas>) {
-        let mut notes = self.answers.values().flat_map(|card| card.replies(cx)).collect::<Vec<_>>();
-        self.answers.clear();
+    pub(super) fn keep_decline(&mut self, cx: &App) {
         if let Some((_, input)) = self.decline.take() {
             let note = input.read(cx).value().trim().to_owned();
             if !note.is_empty() {
-                notes.push(note);
+                self.unsent_replies.push(note);
             }
         }
-        if !notes.is_empty()
+    }
+
+    pub(super) fn keep_closed_replies(&mut self, messages: &[Message], cx: &App) {
+        let open = |id: &str| messages.iter().any(|m| m.content["key"] == id && pending(m));
+        self.answers.retain(|id, card| {
+            if open(id) {
+                return true;
+            }
+            self.unsent_replies.extend(card.replies(cx));
+            false
+        });
+        if self.decline.as_ref().is_some_and(|(id, _)| !open(id)) {
+            self.keep_decline(cx);
+        }
+    }
+
+    fn append_replies(&mut self, window: &mut Window, cx: &mut Context<Canvas>) {
+        if !self.unsent_replies.is_empty()
             && let Some(input) = &self.input
+            && !input.read(cx).is_composing()
         {
+            let notes = std::mem::take(&mut self.unsent_replies);
             input.update(cx, |editor, cx| {
                 let value = editor.value();
                 let end = gpui_kit::component::input::Position {
@@ -89,13 +105,66 @@ impl Assistant {
 
     pub(super) fn restore_draft(&mut self, key: &str, id: String, window: &mut Window, cx: &mut Context<Canvas>) {
         if let Some(mut saved) = self.saved.remove(key) {
-            saved.composer.recover_answers(window, cx);
+            saved.composer.keep_closed_replies(&[], cx);
+            saved.composer.append_replies(window, cx);
             self.drafts.insert(id, saved.composer);
         }
     }
 }
 
 impl Canvas {
+    pub(super) fn unsent_replies(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let chat = &self.assistant;
+        let text = chat.composer.unsent_replies.join("\n");
+        let session = chat.current.clone();
+        let source = chat.composer.input.clone();
+        div().v_flex().gap(px(4.)).t_caption().child(div().text_color(p.secondary).child(t("canvasAgent.recovery.replies"))).child(
+            div()
+                .h_flex()
+                .items_center()
+                .gap(px(4.))
+                .child(div().id("chat-reply-preview").min_w_0().flex_1().max_h(px(54.)).overflow_y_scroll().child(text))
+                .child(button::outline("chat-replies-insert", t("canvasAgent.recovery.insert")).small().disabled(chat.saving).on_click(
+                    cx.listener(move |this, _, window, cx| {
+                        if this.can_import(cx) && !this.assistant.saving && this.assistant.composer.input == source {
+                            this.assistant.composer.append_replies(window, cx);
+                            cx.notify();
+                        }
+                    }),
+                ))
+                .when(!chat.saving, |row| {
+                    row.child(live::action("chat-replies-discard", "delete", "canvasAgent.recovery.discardReplies", p).on_click(
+                        cx.listener(move |canvas, _, _, cx| {
+                            if canvas.assistant.current != session || canvas.assistant.saving {
+                                return;
+                            }
+                            let this = cx.weak_entity();
+                            let session = session.clone();
+                            let original = canvas.assistant.composer.unsent_replies.clone();
+                            dialog::confirm(
+                                cx,
+                                dialog::Confirm {
+                                    title: t("canvasAgent.recovery.discardReplies").into(),
+                                    text: t("canvasAgent.recovery.confirmReplies").into(),
+                                    ok: t("common.delete").into(),
+                                    danger: true,
+                                    on_ok: Rc::new(move |_, cx| {
+                                        let _ = this.update(cx, |this, cx| {
+                                            let chat = &mut this.assistant;
+                                            if !chat.saving && chat.current == session && chat.composer.unsent_replies == original {
+                                                chat.composer.unsent_replies.clear();
+                                                cx.notify();
+                                            }
+                                        });
+                                    }),
+                                },
+                            );
+                        }),
+                    ))
+                }),
+        )
+    }
+
     pub(super) fn saved_drafts(&self, cx: &mut Context<Self>) -> Option<Div> {
         let saved = &self.assistant.saved;
         if saved.is_empty() {
