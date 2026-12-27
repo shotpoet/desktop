@@ -252,6 +252,12 @@ impl Canvas {
     }
 }
 
+/// 本机原件或按需下载的视频，临时文件随最后一个引用释放
+pub(super) struct VideoFile {
+    dir: std::path::PathBuf,
+    pub(super) path: std::path::PathBuf,
+}
+
 /// 对来源的引用固定到所选输出。异步处理期间节点可能换过版本或被替换
 #[derive(Clone)]
 pub(super) struct Original {
@@ -263,8 +269,10 @@ pub(super) struct Original {
 }
 
 impl Original {
-    fn video(node: &Value) -> Option<Self> {
-        Self::new(node, output(node)["video"].as_str()?)
+    pub(super) fn video(node: &Value) -> Option<Self> {
+        let out = output(node);
+        let url = out["video"].as_str().or_else(|| if media(node) == "video" { out["file"].as_str() } else { None })?;
+        Self::new(node, url)
     }
 
     pub(super) fn picture(node: &Value) -> Option<Self> {

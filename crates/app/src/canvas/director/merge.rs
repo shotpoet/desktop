@@ -10,6 +10,14 @@ fn empty(field: &str, value: &Value) -> bool {
     }
 }
 
+pub(super) fn same_fields(a: &Value, b: &Value, fields: &[&str]) -> bool {
+    fields.iter().all(|&field| match (a.get(field), b.get(field)) {
+        (Some(left), Some(right)) => same(left, right),
+        (Some(value), None) | (None, Some(value)) => empty(field, value),
+        (None, None) => true,
+    })
+}
+
 // 场景协议可省略空姿态与动作，坐标可序列化为整数或小数
 pub(super) fn same(a: &Value, b: &Value) -> bool {
     match (a, b) {

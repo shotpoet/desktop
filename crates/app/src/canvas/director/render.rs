@@ -10,36 +10,36 @@ mod mesh;
 mod raster;
 pub(super) mod video;
 
-type V = [f32; 3];
-type M = [V; 3];
+pub(super) type V = [f32; 3];
+pub(super) type M = [V; 3];
 
 fn vec(v: &Value) -> V {
     std::array::from_fn(|i| v[i].as_f64().unwrap_or_default() as f32)
 }
 
-fn add(a: V, b: V) -> V {
+pub(super) fn add(a: V, b: V) -> V {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
-fn sub(a: V, b: V) -> V {
+pub(super) fn sub(a: V, b: V) -> V {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
-fn mul(a: V, k: f32) -> V {
+pub(super) fn mul(a: V, k: f32) -> V {
     [a[0] * k, a[1] * k, a[2] * k]
 }
-fn dot(a: V, b: V) -> f32 {
+pub(super) fn dot(a: V, b: V) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
-fn cross(a: V, b: V) -> V {
+pub(super) fn cross(a: V, b: V) -> V {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
-fn unit(a: V) -> V {
+pub(super) fn unit(a: V) -> V {
     mul(a, 1. / dot(a, a).sqrt().max(1e-8))
 }
-fn transform(m: M, v: V) -> V {
+pub(super) fn transform(m: M, v: V) -> V {
     m.map(|row| dot(row, v))
 }
 
-fn rotation([x, y, z]: V) -> M {
+pub(super) fn rotation([x, y, z]: V) -> M {
     let (b, a) = x.to_radians().sin_cos();
     let (d, c) = y.to_radians().sin_cos();
     let (f, e) = z.to_radians().sin_cos();

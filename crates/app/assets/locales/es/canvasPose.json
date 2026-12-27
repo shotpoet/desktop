@@ -1,0 +1,17 @@
+{
+  "title": "Capturar movimiento de un vídeo",
+  "empty": "Añade al lienzo un vídeo en el que aparezca una persona.",
+  "loading": "Cargando vídeo...",
+  "hint": "Se detecta a la persona principal. Arrastra para seleccionar a una persona o haz clic para borrar la selección. Se analizan hasta 15 segundos.",
+  "follow": "Seguir los desplazamientos de la persona",
+  "start": "Iniciar captura",
+  "progress": "Capturando movimiento · {percent}%",
+  "none": "Se detectó una persona en menos de la mitad de los fotogramas. Ajusta la selección o elige un vídeo donde se vea el cuerpo entero.",
+  "failed": "No se pudo capturar el movimiento. Vuelve a seleccionar el vídeo.",
+  "modelFailed": "No se pudo cargar el modelo de poses. Comprueba tu conexión e inténtalo de nuevo.",
+  "preview": "Vista previa del movimiento",
+  "replace": "Al aplicar se sustituyen la pose y todos los pasos de esta figura y se ajusta la duración de la cámara actual.",
+  "apply": "Aplicar movimiento",
+  "changed": "La figura, la cámara o el vídeo original han cambiado. Cierra el diálogo y vuelve a seleccionar.",
+  "findFailed": "No se pudo detectar a la persona. Enmarca su cuerpo en el primer fotograma e inténtalo de nuevo."
+}

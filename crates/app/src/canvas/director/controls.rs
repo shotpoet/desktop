@@ -460,6 +460,17 @@ impl Canvas {
                 panel = panel
                     .child(label(title("pose"), p))
                     .child(poses)
+                    .child(
+                        button::outline("director-capture", t("canvasPose.title"))
+                            .icon("type-video")
+                            .small()
+                            .fill()
+                            .disabled(d.finish.is_some() || d.forking || d.failed)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.focus.focus(window, cx);
+                                this.open_pose(cx);
+                            })),
+                    )
                     .child(self.action_controls(array(&item["steps"]).len(), p, cx))
                     .child(label(title("character"), p));
                 let mut sources = chips();
@@ -623,6 +634,9 @@ impl Canvas {
         let p = cx.theme();
         let editable = !self.read_only;
         let owner = self.owner();
+        if !editable && let Some(d) = &mut self.director {
+            d.capture = None;
+        }
         if self.director.as_ref().is_some_and(|d| d.preview.is_none() && d.rendering.is_none()) {
             self.focus.focus(window, cx);
         }
@@ -885,11 +899,22 @@ impl Canvas {
             .bg(p.background)
             .text_color(p.primary)
             .child(header.child(chrome::window_controls()))
-            .child(div().h_flex().flex_1().min_h_0().child(self.object_list(p, cx)).child(center).child(side));
+            .child(div().h_flex().flex_1().min_h_0().child(self.object_list(p, cx)).child(center).child(side))
+            .children(self.pose_dialog(window, p, cx));
         self.director_gestures(editor, cx)
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                 let key = &e.keystroke;
                 if !this.focus.is_focused(window) {
+                    return;
+                }
+                if let Some(d) = &mut this.director
+                    && d.capture.is_some()
+                {
+                    if key.key == "escape" {
+                        d.capture = None;
+                        cx.notify();
+                    }
+                    cx.stop_propagation();
                     return;
                 }
                 if this.director_gesture_key(key, cx) {

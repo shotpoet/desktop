@@ -12,11 +12,10 @@ const MAX_BYTES: u64 = 512 * 1024 * 1024;
 
 pub(super) struct Video {
     tools: Toolchain,
-    dir: PathBuf,
-    input: PathBuf,
+    file: VideoFile,
 }
 
-impl Drop for Video {
+impl Drop for VideoFile {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
@@ -26,20 +25,28 @@ fn too_large() -> String {
     t_with("agent.composer.tooLarge", &[("size", (MAX_BYTES / 1024 / 1024).to_string())])
 }
 
-async fn download(client: &Client, source: &str, path: &Path) -> Result<(), String> {
-    let failed = || t("detail.frameUnreadable");
-    let path_on_site = shotpoet_local::saving::direct_path(source).ok_or_else(failed)?;
-    // 只向站内文件接口发送会话。FFmpeg 只接收本机路径
-    let request = client.request(Method::GET, &path_on_site).map_err(|_| failed())?.build().map_err(|_| failed())?;
-    if request.url().origin() != client.site().origin() || !request.url().path().starts_with("/api/files/") {
-        return Err(failed());
-    }
+async fn download(client: &Client, source: &str, path: &Path) -> Result<(), Error> {
+    let failed = || Error::Server(t("detail.frameUnreadable"));
     let http = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(300))
         .build()
         .map_err(|_| failed())?;
+    // 共享链接只使用当前分享下的文件地址，登录会话只随站内原件请求发送
+    let request = if client.is_canvas_guest() {
+        let (url, _) = client.file_source(source);
+        http.get(url).build().map_err(|_| failed())?
+    } else {
+        let path = shotpoet_local::saving::direct_path(source).ok_or_else(failed)?;
+        client.request(Method::GET, &path)?.build().map_err(|_| failed())?
+    };
+    if request.url().origin() != client.site().origin() || !client.is_canvas_guest() && !request.url().path().starts_with("/api/files/") {
+        return Err(failed());
+    }
     let mut response = http.execute(request).await.map_err(|_| failed())?;
+    if !client.is_canvas_guest() && response.status() == reqwest::StatusCode::UNAUTHORIZED {
+        return Err(Error::Unauthorized);
+    }
     if response.status().is_redirection() {
         let location = response.headers().get(reqwest::header::LOCATION).and_then(|v| v.to_str().ok()).ok_or_else(failed)?;
         let target = response.url().join(location).map_err(|_| failed())?;
@@ -53,14 +60,14 @@ async fn download(client: &Client, source: &str, path: &Path) -> Result<(), Stri
     }
     let expected = response.content_length();
     if expected.is_some_and(|n| n > MAX_BYTES) {
-        return Err(too_large());
+        return Err(Error::Server(too_large()));
     }
     let mut file = tokio::fs::File::create_new(path).await.map_err(|_| failed())?;
     let mut size = 0;
     while let Some(chunk) = response.chunk().await.map_err(|_| failed())? {
         size += chunk.len() as u64;
         if size > MAX_BYTES {
-            return Err(too_large());
+            return Err(Error::Server(too_large()));
         }
         file.write_all(&chunk).await.map_err(|_| failed())?;
     }
@@ -70,14 +77,13 @@ async fn download(client: &Client, source: &str, path: &Path) -> Result<(), Stri
     file.flush().await.map_err(|_| failed())
 }
 
-impl Video {
-    pub(super) async fn prepare(
-        video: &Original,
+impl Original {
+    pub(in crate::canvas) async fn local_video(
+        &self,
         client: &Client,
         workspace: Option<Arc<shotpoet_local::Workspace>>,
-    ) -> Result<Arc<Self>, String> {
-        let failed = || t("errors.generation.videoUnavailable");
-        let tools = Toolchain::locate(None).map_err(|_| failed())?;
+    ) -> Result<VideoFile, Error> {
+        let failed = || Error::Server(t("errors.generation.videoUnavailable"));
         let dir = std::env::temp_dir().join(format!("shotpoet-extract-{}", new_key()));
         #[cfg(unix)]
         let created = {
@@ -87,16 +93,32 @@ impl Video {
         #[cfg(not(unix))]
         let created = std::fs::create_dir(&dir);
         created.map_err(|_| failed())?;
-        let mut local = Self { input: dir.join("video"), tools, dir };
-        if let Some(workspace) = workspace
-            && let Ok(Some(path)) = workspace.locate(&video.output, None).await
+        let mut local = VideoFile { path: dir.join("video"), dir };
+        if !client.is_canvas_guest()
+            && let Some(workspace) = workspace
+            && let Ok(Some(path)) = workspace.locate(&self.output, None).await
             && tokio::fs::metadata(&path).await.is_ok_and(|file| file.is_file() && file.len() > 0)
         {
-            local.input = path;
+            local.path = path;
         } else {
-            download(client, &video.url, &local.input).await?;
+            download(client, &self.url, &local.path).await?;
         }
-        Ok(Arc::new(local))
+        Ok(local)
+    }
+}
+
+impl Video {
+    pub(super) async fn prepare(
+        video: &Original,
+        client: &Client,
+        workspace: Option<Arc<shotpoet_local::Workspace>>,
+    ) -> Result<Arc<Self>, String> {
+        let tools = Toolchain::locate(None).map_err(|_| t("errors.generation.videoUnavailable"))?;
+        let file = video.local_video(client, workspace).await.map_err(|e| match e {
+            Error::Unauthorized => t("detail.frameUnreadable"),
+            _ => e.to_string(),
+        })?;
+        Ok(Arc::new(Self { tools, file }))
     }
 
     pub(super) async fn extract(self: &Arc<Self>, action: Extract, name: &str, client: &Client) -> Result<Upload, String> {
@@ -121,7 +143,7 @@ impl Video {
             }
             _ => return Err(t("errors.generation.clipSpan")),
         };
-        let mut path = self.dir.join(format!("{}.{ext}", new_key()));
+        let mut path = self.file.dir.join(format!("{}.{ext}", new_key()));
         if !self.transcode(action, encoder, &path) {
             if !matches!(action, Extract::Audio) {
                 return Err(t("errors.generation.clipFailed"));
@@ -159,7 +181,7 @@ impl Video {
         if let Extract::Clip(start, _) = action {
             cmd.arg("-ss").arg(format!("{start:.6}"));
         }
-        cmd.arg("-i").arg(&self.input).args(["-map_metadata", "-1", "-map_chapters", "-1", "-abort_on", "empty_output"]);
+        cmd.arg("-i").arg(&self.file.path).args(["-map_metadata", "-1", "-map_chapters", "-1", "-abort_on", "empty_output"]);
         if let Extract::Clip(start, end) = action {
             cmd.args([
                 "-t",

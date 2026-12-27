@@ -5,6 +5,7 @@ use motion::Frame;
 use scene::{aspect, camera_index, vector};
 use std::{sync::Arc, time::Instant};
 
+mod capture;
 mod controls;
 mod merge;
 mod motion;
@@ -40,6 +41,7 @@ pub(super) struct Studio {
     after: Vec<Value>,
     item: Option<usize>,
     action: usize,
+    capture: Option<capture::Capture>,
     action_bounds: ui::popup::BoundsCell,
     scrubbing: bool,
     shot: usize,
@@ -91,6 +93,7 @@ impl Studio {
             original: scene.clone(),
             item: None,
             action: 0,
+            capture: None,
             action_bounds: Default::default(),
             scrubbing: false,
             free: true,

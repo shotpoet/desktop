@@ -1,0 +1,17 @@
+{
+  "title": "Capture motion from video",
+  "empty": "Add a video of a person to the canvas first.",
+  "loading": "Loading video...",
+  "hint": "The main person is detected automatically. Drag around one person to select them or click to clear. Up to 15 seconds are analyzed.",
+  "follow": "Follow the person’s movement",
+  "start": "Capture motion",
+  "progress": "Capturing motion · {percent}%",
+  "none": "A person was visible in fewer than half the frames. Adjust the selection or choose a clearer full-body video.",
+  "failed": "Could not capture motion. Select the video again.",
+  "modelFailed": "Could not load the pose model. Check your connection and try again.",
+  "preview": "Motion preview",
+  "replace": "Applying replaces this figure’s pose and all its steps, and updates the current camera’s duration.",
+  "apply": "Apply motion",
+  "changed": "The figure, camera or source video changed. Close this dialog and select again.",
+  "findFailed": "Automatic detection failed. Draw a box around one person in the first frame and try again."
+}
