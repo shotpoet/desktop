@@ -6,5 +6,10 @@
   "missing": "對話已刪除，仍有本機草稿",
   "unassigned": "有草稿尚未關聯對話",
   "recover": "復原到新對話",
-  "recoverHelp": "在此專案建立空白對話。排隊內容會轉為草稿，需手動傳送。"
+  "recoverHelp": "在此專案建立空白對話。排隊內容會轉為草稿，需手動傳送。",
+  "historyChanged": "專案或對話已變更。請核對最新內容後重試。",
+  "historyUnavailable": "無法核對專案和對話，操作已取消。",
+  "editedDraft": "原訊息已變更，編輯內容已保留為草稿。",
+  "review": "編輯期間專案或對話有更新，請在傳送前核對。",
+  "editInterrupted": "編輯內容已變更或已取消，未傳送。"
 }

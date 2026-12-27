@@ -6,5 +6,10 @@
   "missing": "Borradores de un chat eliminado",
   "unassigned": "Borradores sin chat",
   "recover": "Restaurar en otro chat",
-  "recoverHelp": "Crea un chat en este proyecto. Los mensajes en cola pasan a borradores para que los envíes manualmente."
+  "recoverHelp": "Crea un chat en este proyecto. Los mensajes en cola pasan a borradores para que los envíes manualmente.",
+  "historyChanged": "El proyecto o el chat ha cambiado. Revisa las novedades e inténtalo de nuevo.",
+  "historyUnavailable": "No se pudo comprobar el proyecto y el chat. Se canceló la acción.",
+  "editedDraft": "El mensaje original ha cambiado. Tus cambios se guardaron como borrador.",
+  "review": "El proyecto o el chat ha cambiado durante la edición. Revisa los cambios antes de enviar.",
+  "editInterrupted": "La edición cambió o se canceló. No se envió el mensaje."
 }

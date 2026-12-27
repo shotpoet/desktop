@@ -106,6 +106,7 @@ Select **New project** and choose **Canvas** or **Agent**. You can also pick eit
 - Agent and Canvas Agent load older messages without gaps. Agent reloads the latest messages after a teammate rewinds a chat. Unsent Canvas Agent card replies stay in that chat and can be added to the draft.
 - The main Agent keeps unsent messages, attachments, mentions, selections and form entries in memory for each project and chat. Failed sends preserve both drafts. Workspace changes and app exit also check inactive chats.
 - The main Agent refreshes team chats with the project. If a teammate deletes a chat, you can recover unsent messages, attachments, form entries and queued instructions as drafts in a new chat in the same project. Each draft is sent manually.
+- Before a rewind, retry or edited resend, the main Agent checks the project version, chat and messages with the site. It keeps local edits if anything changed or the check failed, and skips edits canceled or modified during verification.
 - Select assets and segments across episodes, or Shift-click to select a range. Reference up to 20 items per message, limit the Agent to those items, or send selected segments together to the linked canvas.
 - Open **Disk library** in the top bar to choose where the current workspace saves files.
 

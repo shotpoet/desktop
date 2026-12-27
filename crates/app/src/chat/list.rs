@@ -725,19 +725,35 @@ impl ChatPanel {
                 )
                 .child(button(format!("rewind-{key}"), "history", p.tertiary, t("agent.chat.rewind")).on_click(
                     cx.listener(move |this, _, _, cx| {
-                        this.confirm = Some(Confirm::Rewind(seq));
+                        let Some(target) = this.store.read(cx).history_target(seq) else {
+                            this.store.update(cx, |store, cx| store.history_changed(cx));
+                            return;
+                        };
+                        this.confirm = Some(Confirm::Rewind(Box::new(target)));
                         cx.notify();
                     }),
                 ))
             })
             .when_some(retry, |row, retry_seq| {
-                row.child(button(format!("retry-{key}"), "retry", p.tertiary, t("agent.chat.retry")).on_click(
-                    cx.listener(move |this, _, _, cx| this.store.update(cx, |store, cx| store.replace_message(retry_seq, None, cx))),
-                ))
+                row.child(button(format!("retry-{key}"), "retry", p.tertiary, t("agent.chat.retry")).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.store.update(cx, |store, cx| {
+                            let Some(target) = store.history_target(retry_seq) else {
+                                store.history_changed(cx);
+                                return;
+                            };
+                            store.retry_message(target, cx);
+                        })
+                    },
+                )))
             })
     }
 
     fn start_edit(&mut self, seq: i64, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(target) = self.store.read(cx).history_target(seq) else {
+            self.store.update(cx, |store, cx| store.history_changed(cx));
+            return;
+        };
         let value = text.to_owned();
         let editor = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 10));
 
@@ -754,7 +770,7 @@ impl ChatPanel {
         })
         .detach();
 
-        self.editing = Some(Editing { seq, editor, original: text.to_owned() });
+        self.editing = Some(Editing { seq, editor, original: text.to_owned(), target, review: false });
         cx.notify();
     }
 
@@ -773,9 +789,23 @@ impl ChatPanel {
             return;
         }
 
-        let seq = editing.seq;
-
-        self.store.update(cx, |store, cx| store.replace_message(seq, Some(value), cx));
+        let target = editing.target.clone();
+        let editor = editing.editor.entity_id();
+        let panel = cx.weak_entity();
+        self.store.update(cx, |store, cx| {
+            store.edit_message(
+                target,
+                value,
+                move |cx, submitted| {
+                    panel.upgrade().is_some_and(|panel| {
+                        panel.read(cx).editing.as_ref().is_some_and(|current| {
+                            current.editor.entity_id() == editor && current.editor.read(cx).value().trim() == submitted
+                        })
+                    })
+                },
+                cx,
+            )
+        });
     }
 
     /// 就地编辑用户消息：`background` 底、圆角 18 的气泡占满一行，其下为说明与取消、发送按钮
@@ -801,6 +831,7 @@ impl ChatPanel {
                     .text_color(p.primary)
                     .child(Textarea::new(&editing.editor).appearance(false).bordered(false).small()),
             )
+            .when(editing.review, |bubble| bubble.child(div().t_caption().text_color(p.warning).child(t("agentDrafts.review"))))
             .child(div().t_caption().text_color(p.tertiary).child(t("agent.chat.editHint")))
             .child(
                 div()

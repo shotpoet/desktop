@@ -68,6 +68,7 @@ impl Composer {
         self.ready(cx)
             && !self.reading()
             && !store.agent_exit_pending()
+            && !store.chat.busy
             && self.current_conversation(cx).is_some_and(|key| !key.session.is_empty() || !store.chat.creating(&key.project))
     }
 

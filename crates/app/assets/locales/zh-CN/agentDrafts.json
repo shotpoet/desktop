@@ -6,5 +6,10 @@
   "missing": "会话已删除，仍有本地草稿",
   "unassigned": "有草稿尚未关联会话",
   "recover": "恢复到新会话",
-  "recoverHelp": "在此项目新建空会话。排队内容会转为草稿，需手动发送。"
+  "recoverHelp": "在此项目新建空会话。排队内容会转为草稿，需手动发送。",
+  "historyChanged": "项目或对话已变化。请核对最新内容后重试。",
+  "historyUnavailable": "无法核对项目和对话，操作已取消。",
+  "editedDraft": "原消息已变化，编辑内容已保留为草稿。",
+  "review": "编辑期间项目或对话有更新，请在发送前核对。",
+  "editInterrupted": "编辑内容已变化或已取消，未发送。"
 }

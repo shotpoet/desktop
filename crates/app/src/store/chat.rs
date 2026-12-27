@@ -17,12 +17,14 @@ use shotpoet_core::{
 use super::{AppStore, StoreEvent};
 
 mod catalog;
+mod protection;
 use crate::{
     chat::time::now_millis,
     i18n::{t, translate_server},
     images::{self, Thumb},
     theme::ThemeExt,
 };
+pub use protection::HistoryTarget;
 
 /// 最近一页的消息数
 pub const PAGE: u32 = 50;
@@ -745,7 +747,8 @@ impl AppStore {
 
     /// 仅在发起状态查询前就位于队首的消息可以自动发出
     fn queue_head(&self, key: &str) -> Option<u64> {
-        if self.chat.dispatching.contains(key)
+        if self.chat.busy
+            || self.chat.dispatching.contains(key)
             || self.chat.stalled.contains(key)
             || self.chat.queue_projects.get(key) != self.project.as_ref()
             || !self.sessions.iter().any(|s| s.key == key)
@@ -1098,7 +1101,7 @@ impl AppStore {
     }
 
     /// 回退到一条用户消息之前，它的内容放回输入框（`Restore` 事件）
-    pub fn rewind(&mut self, seq: i64, cx: &mut Context<Self>) {
+    fn apply_rewind(&mut self, seq: i64, cx: &mut Context<Self>) {
         let Some(session) = self.session.as_ref().map(|session| session.key.clone()) else { return };
         let client = self.client.clone();
 
@@ -1116,7 +1119,7 @@ impl AppStore {
     }
 
     /// 替换一条用户消息重新发出：重试时原样，编辑后换成新的文字；一次请求完成回退与发送
-    pub fn replace_message(&mut self, seq: i64, text: Option<String>, cx: &mut Context<Self>) {
+    fn apply_replace(&mut self, seq: i64, text: Option<String>, cx: &mut Context<Self>) {
         let Some(session) = self.session.as_ref().map(|session| session.key.clone()) else { return };
         let Some(original) = self.messages.iter().find(|message| message.seq == seq) else { return };
         let content: TextContent = serde_json::from_value(original.content.clone()).unwrap_or_default();

@@ -98,13 +98,19 @@ impl ChatPanel {
     /// 队友回退或重发后，序号可能已指向另一条消息。手改的文字保留为普通草稿
     pub(super) fn check_edit(&mut self, snap: &Snap, window: &mut Window, cx: &mut Context<Self>) {
         self.cards.retain_pending(&snap.messages);
-        let Some(editing) = &self.editing else { return };
+        let Some(editing) = &mut self.editing else { return };
         let current = snap.messages.iter().find(|message| message.seq == editing.seq);
         if current.is_none() && editing.seq < snap.before {
             return;
         }
         let original = current.filter(|m| m.role == "user" && m.kind == "text").and_then(|m| m.content["text"].as_str());
-        if original == Some(&editing.original) {
+        if current.is_some_and(|message| editing.target.matches(message)) {
+            if let Some(latest) = self.store.read(cx).history_target(editing.seq)
+                && latest != editing.target
+            {
+                editing.target = latest;
+                editing.review = true;
+            }
             return;
         }
         if let Some(key) = self.views.bound.clone()
@@ -114,6 +120,11 @@ impl ChatPanel {
             if original != Some(&text) {
                 let draft = Draft { text, ..Default::default() };
                 self.composer.update(cx, |composer, cx| composer.keep_failed(key, draft, window, cx));
+                self.store.update(cx, |store, cx| {
+                    let changed = t("agentDrafts.historyChanged");
+                    store.chat.toasts.retain(|toast| toast.text != changed);
+                    store.chat_toast(t("agentDrafts.editedDraft"), false, cx);
+                });
             }
         }
         self.editing = None;

@@ -6,5 +6,10 @@
   "missing": "Deleted chat has unsent drafts",
   "unassigned": "Drafts without a chat",
   "recover": "Restore to new chat",
-  "recoverHelp": "Create a chat in this project. Queued messages become drafts that you send manually."
+  "recoverHelp": "Create a chat in this project. Queued messages become drafts that you send manually.",
+  "historyChanged": "The project or chat changed. Review the updates and try again.",
+  "historyUnavailable": "Could not check the project and chat. Action canceled.",
+  "editedDraft": "The original message changed. Your edits are saved as a draft.",
+  "review": "The project or chat changed during editing. Review updates before sending.",
+  "editInterrupted": "The edit changed or was canceled. Nothing was sent."
 }

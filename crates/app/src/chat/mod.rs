@@ -10,7 +10,7 @@ use gpui_kit::*;
 use shotpoet_core::agent::{Message, MessageContent, Session};
 
 use crate::i18n::t;
-use crate::store::{AppStore, StoreEvent};
+use crate::store::{AppStore, StoreEvent, chat::HistoryTarget};
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
 
@@ -72,7 +72,7 @@ pub enum Popup {
 pub enum Confirm {
     DeleteSession(String),
     DeleteProject,
-    Rewind(i64),
+    Rewind(Box<HistoryTarget>),
 }
 
 pub enum RenameTarget {
@@ -90,6 +90,8 @@ pub struct Editing {
     pub seq: i64,
     pub editor: Entity<TextareaState>,
     original: String,
+    target: HistoryTarget,
+    review: bool,
 }
 
 pub struct ChatPanel {
@@ -581,7 +583,7 @@ impl ChatPanel {
     fn run_confirm(&mut self, confirm: Confirm, cx: &mut Context<Self>) {
         match confirm {
             Confirm::DeleteSession(key) => self.store.update(cx, |store, cx| store.delete_session(&key, cx)),
-            Confirm::Rewind(seq) => self.store.update(cx, |store, cx| store.rewind(seq, cx)),
+            Confirm::Rewind(target) => self.store.update(cx, |store, cx| store.rewind(*target, cx)),
             Confirm::DeleteProject => self.delete_project(cx),
         }
     }
