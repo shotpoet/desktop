@@ -122,30 +122,3 @@ pub(super) fn from_record(record: &Value) -> Value {
     }
     draft
 }
-
-/// 图片和视频在已生成的节点中修改参数时，以当前版本为前提发起
-pub(super) fn version_payload(node: &Value, draft: &Value, price: Option<i64>, client_key: &str) -> Value {
-    let record = &node["generation"];
-    let mut body = draft.clone();
-    body["canvas"] = json!({"node":node["key"],"version":record["key"]});
-    body["requestId"] = json!(format!(
-        "{}-{}",
-        client_key,
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()
-    ));
-    for field in ["refs", "audios", "videos"] {
-        body[field] = Value::Array(array(&record[field]).iter().filter_map(Value::as_str).map(|url| json!({"url":url})).collect());
-    }
-    if let Some(url) = record["endFrame"].as_str().filter(|s| !s.is_empty()) {
-        body["endFrame"] = json!({"url":url});
-    }
-    for field in ["source", "sources"] {
-        if !record[field].is_null() {
-            body[field] = record[field].clone();
-        }
-    }
-    if let Some(price) = price {
-        body["maxUnitCredits"] = json!(price);
-    }
-    body
-}

@@ -28,6 +28,8 @@ Select **New project** and choose **Canvas** or **Agent**. You can also pick eit
 
 - Double-click an empty area to add a node. Click a node to edit its content and generation settings. Drag from its right port to a draft node to connect them, or to an empty area to create a downstream node. Double-click generated media to preview it.
 - In free layout, drag from either side of a node. Click a label on a connection to change the input role or remove it. Selecting a node highlights its main sources and downstream connections. Dashed lines indicate hidden nodes along the path.
+- Draft connections save automatically. When editing the references of an existing image or video, click **New version** to submit the changes. Team projects show who generated the current version in the node panel. If a teammate switches versions, you can save your unsubmitted changes as a separate draft.
+- Connect video, audio or text to an audio draft for dubbing, vocal separation or speech. Changing the portrait in a face swap or motion transfer draft requires confirming consent again.
 - Drag across an empty area to select multiple nodes. Hold Space and drag to pan, or pinch on a trackpad to zoom. In **Free layout**, drag nodes to position them. **Auto layout** arranges nodes by source. Press `M` to toggle the minimap.
 - Press `Cmd+F` or `Ctrl+F` to find nodes. Sort the node list and filter it by type or status. Break text or video into shots, edit characters, locations, timing, visuals, camera moves and dialogue in the shot list, then expand it onto the canvas.
 - Use **More** in the image tools to crop, rotate, flip or split a grid into individual images. When trimming video, drag clip edges and use the arrow keys for small adjustments. Hold `Shift` for larger steps.

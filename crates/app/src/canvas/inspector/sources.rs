@@ -14,7 +14,8 @@ pub(in crate::canvas) fn matches_role(source: &Value, role: &str, result: &Value
         "audio" => media(source) == "audio",
         "prompt" => matches!(media(source), "text" | "script"),
         "ref" | "start" | "end" => {
-            media(source) == "image" || (media(source) == "video" && (result["image"].is_string() || result["status"] != "succeeded"))
+            media(source) == "image"
+                || (media(source) == "video" && (result["image"].is_string() || source["kind"] == "draft" || running(source)))
         }
         _ => false,
     }
@@ -160,7 +161,7 @@ impl Canvas {
         None
     }
 
-    pub(super) fn visual_issue(&self, value: &Value, cx: &App) -> Option<String> {
+    pub(super) fn input_limit(&self, value: &Value, cx: &App) -> Option<String> {
         let draft = &value["draft"];
         let inputs = &value["inputs"];
         let model = self.store.read(cx).model(string(&draft["model"]))?;
@@ -181,9 +182,6 @@ impl Canvas {
         }
         if counts.end_frame && counts.audios > 0 {
             return Some(t("errors.generation.audiosWithFrames"));
-        }
-        if i64::from(counts.references) < caps.min_references {
-            return count("min", caps.min_references);
         }
         if i64::from(counts.references) > caps.max_references {
             return if caps.max_references == 0 { Some(t("composer.references.unsupported")) } else { count("max", caps.max_references) };
@@ -206,6 +204,21 @@ impl Canvas {
         }
         if caps.max_audio_seconds > 0 && tenths > caps.max_audio_seconds as f64 * 10. {
             return count("audioTooLong", caps.max_audio_seconds);
+        }
+        None
+    }
+
+    pub(super) fn visual_issue(&self, value: &Value, cx: &App) -> Option<String> {
+        if let Some(issue) = self.input_limit(value, cx) {
+            return Some(issue);
+        }
+        let draft = &value["draft"];
+        let inputs = &value["inputs"];
+        let model = self.store.read(cx).model(string(&draft["model"]))?;
+        let caps = model.capabilities_of(Some(params::mode(draft, inputs)));
+        let counts = params::counts(inputs);
+        if i64::from(counts.references) < caps.min_references {
+            return Some(t_with("composer.references.min", &[("count", caps.min_references.to_string())]));
         }
         let length = self.prompt_text(value).chars().count();
         if caps.max_prompt > 0 && length > caps.max_prompt as usize {

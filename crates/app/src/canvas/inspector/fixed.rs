@@ -23,27 +23,24 @@ impl Canvas {
         models.as_ref().is_some_and(|items| items.iter().any(|m| m["operation"] == op))
     }
 
-    pub(in crate::canvas) fn fetch_fixed_models(&mut self, kind: &str, cx: &mut Context<Self>) {
-        let audio = kind == "audio";
-        let loaded = if audio { self.inspector.audio.is_some() } else { self.inspector.video.is_some() };
-        if self.inspector.fetching || loaded {
+    pub(in crate::canvas) fn fetch_fixed_models(&mut self, cx: &mut Context<Self>) {
+        if self.inspector.fetching || self.inspector.audio.is_some() {
             return;
         }
-        let client = self.store.read(cx).client.clone();
+        let client = self.client(cx);
         self.inspector.fetching = true;
         cx.spawn(async move |this, cx| {
-            let models = shotpoet_core::spawn(async move {
-                client.get::<Vec<Value>>(if audio { "/api/audio-models" } else { "/api/video-edit-models" }).await
+            let (audio, video) = shotpoet_core::spawn(async move {
+                let (audio, video) =
+                    tokio::join!(client.get::<Vec<Value>>("/api/audio-models"), client.get::<Vec<Value>>("/api/video-edit-models"),);
+                (audio.unwrap_or_default(), video.unwrap_or_default())
             })
-            .await;
+            .await
+            .unwrap_or_default();
             let _ = this.update(cx, |this, cx| {
                 this.inspector.fetching = false;
-                let models = models.ok().and_then(Result::ok).unwrap_or_default();
-                if audio {
-                    this.inspector.audio = Some(models);
-                } else {
-                    this.inspector.video = Some(models);
-                }
+                this.inspector.audio = Some(audio);
+                this.inspector.video = Some(video);
                 if let Some(edit) =
                     this.inspector.active.as_ref().filter(|edit| edit.kind == "draft" && string(&edit.value["draft"]["model"]).is_empty())
                 {
@@ -327,7 +324,7 @@ impl Canvas {
                 block = block.child(self.pick(
                     "videoEdit.keepAudio",
                     t("canvas.videoEdit.keepAudio"),
-                    &json!(spec["keepAudio"] == true),
+                    &json!(spec["keepAudio"] != false),
                     toggle(),
                     cx,
                 ));

@@ -376,6 +376,7 @@ impl Canvas {
     fn select(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
         if self.selected != ids {
             self.flush_inspector(cx);
+            self.inspector.pending_wire = None;
             self.selected = ids;
         }
         self.panel = None;

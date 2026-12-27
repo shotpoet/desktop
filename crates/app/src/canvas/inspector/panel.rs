@@ -5,6 +5,10 @@ use super::controls::{label, section, toggle};
 use super::*;
 use crate::ui::{dialog, tooltip};
 
+fn version_state(node: &Value) -> Value {
+    json!([node["generation"]["key"], node["output"], node["versions"]])
+}
+
 fn token_chip(token: &gpui_kit::component::input::InlineTokenContext, _: &mut Window, cx: &mut App) -> AnyElement {
     let p = cx.theme();
     div()
@@ -80,7 +84,7 @@ impl Canvas {
                     .disabled(self.busy || self.loading)
                     .on_click(cx.listener(|this, _, window, cx| this.resolve_edit(false, window, cx))),
             )
-            .when(current.is_some() && (is_text || edit.kind == "draft"), |panel| {
+            .when(current.is_some() && (is_text || matches!(edit.kind.as_str(), "draft" | "generation")), |panel| {
                 panel.child(
                     button::outline("fork-edits", t("canvas.director.fork"))
                         .small()
@@ -118,6 +122,7 @@ impl Canvas {
                     .on_click(cx.listener(|this, _, _, cx| {
                         let target = cx.entity().downgrade();
                         let selected = this.selected.clone();
+                        let expected = selected.first().and_then(|id| this.node(id)).map(version_state);
                         dialog::confirm(
                             cx,
                             dialog::Confirm {
@@ -127,8 +132,14 @@ impl Canvas {
                                 danger: true,
                                 on_ok: std::rc::Rc::new(move |_, cx| {
                                     let _ = target.update(cx, |this, cx| {
-                                        if this.selected == selected {
+                                        if this.selected == selected
+                                            && expected.is_some()
+                                            && expected
+                                                == selected.first().and_then(|id| this.node(id)).filter(|n| !running(n)).map(version_state)
+                                        {
                                             this.save_and_send(Method::DELETE, "version", Value::Null, cx);
+                                        } else {
+                                            toast::error(cx, t("canvas.history.changed"));
                                         }
                                     });
                                 }),
@@ -322,9 +333,20 @@ impl Canvas {
         let p = cx.theme();
         let kind = media(&node);
         if matches!(kind, "audio" | "video") && !self.read_only {
-            self.fetch_fixed_models(kind, cx);
+            self.fetch_fixed_models(cx);
         }
         self.bind_editor(&node, window, cx);
+        if !self.inspector.fetching
+            && let Some((id, sources, before)) = self.inspector.pending_wire.take()
+            && let Some(edit) = self.inspector.active.as_ref().filter(|edit| edit.editor.entity_id() == id)
+        {
+            if edit.value["inputs"] == before {
+                self.connect(&sources, string(&node["key"]), window, cx);
+            } else {
+                toast::error(cx, t("canvas.history.changed"));
+            }
+        }
+        let author = self.generation_author(&node, cx);
         if self.inspector.focus_new.as_ref().is_some_and(|id| node["key"] == *id) {
             self.inspector.focus_new = None;
             self.focus_inspector(window, cx);
@@ -381,6 +403,16 @@ impl Canvas {
             );
         }
         body = body.children(library);
+        if let Some(author) = author {
+            body = body.child(
+                div()
+                    .h_flex()
+                    .gap(px(8.))
+                    .items_center()
+                    .child(label(t("canvas.history.author"), p))
+                    .child(div().flex_1().min_w_0().truncate().t_small().text_color(p.primary).child(author)),
+            );
+        }
         let locked = self.in_run(&edit.key);
         if let Some(status) = self.member_status(&edit.key) {
             body = body.child(label(status, p));

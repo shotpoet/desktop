@@ -248,7 +248,10 @@ impl Canvas {
                     line.separate(dir, self.scale, *twin, &grid);
                     *twin += 1;
                 }
-                if self.scale >= 0.25 && (skipped > 0 || (!self.auto && node["kind"] == "draft")) {
+                if self.scale >= 0.25
+                    && (skipped > 0
+                        || (!self.auto && (node["kind"] == "draft" || (self.accepts_inputs(node) && input["role"] != "prompt"))))
+                {
                     let label = if skipped > 0 {
                         format!("… {skipped}")
                     } else {

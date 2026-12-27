@@ -116,6 +116,7 @@
     "use": "Usar el resultado {number}"
   },
   "history": {
+    "author": "Generado por",
     "changed": "El lienzo ha cambiado. Revisa los cambios y vuelve a intentarlo.",
     "title": "Historial de versiones",
     "version": "Versión {number}",
@@ -165,7 +166,7 @@
     "newSource": "Nueva versión con otra fuente"
   },
   "wire": {
-    "refused": "Un resultado generado conserva sus entradas. Arrastra a un espacio vacío para crear un nodo",
+    "refused": "Este nodo no admite esa entrada. Arrastra a un espacio vacío para crear otro nodo.",
     "addInput": "Añadir entrada",
     "loop": "Esta conexión formaría un bucle",
     "audio": "El audio no se puede usar como entrada",

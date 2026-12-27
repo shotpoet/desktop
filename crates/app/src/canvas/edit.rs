@@ -46,7 +46,7 @@ pub(super) fn title(n: &Value) -> String {
     if n["kind"] == "draft" { format!("{} · {}", label, t("canvas.labels.draft")) } else { label }
 }
 
-fn input(node: &Value) -> Value {
+pub(super) fn input(node: &Value) -> Value {
     let role = match media(node) {
         "text" | "script" => "prompt",
         "audio" => "audio",
@@ -79,8 +79,8 @@ impl Canvas {
         self.panel = Some(Panel::Add);
         self.sources = sources;
         self.anchor = anchor;
-        if !self.sources.is_empty() {
-            self.fetch_fixed_models("audio", cx);
+        if self.realtime() {
+            self.fetch_fixed_models(cx);
         }
         cx.notify();
     }
@@ -148,15 +148,7 @@ impl Canvas {
                 let field = if kind == "audio" { "audio" } else { "videoEdit" };
                 let operation = role.unwrap_or("speech");
                 draft[field] = json!({"operation":operation});
-                inputs.retain(|i| {
-                    i["role"]
-                        == match operation {
-                            "separate" => "audio",
-                            "speech" | "music" | "effect" => "prompt",
-                            _ => "video",
-                        }
-                });
-                inputs.truncate(1);
+                inputs.sort_by_key(|i| i["role"] != "video");
             } else {
                 let main_key = main.map(key).unwrap_or_default();
                 inputs.sort_by_key(|i| match i["role"].as_str() {
@@ -217,6 +209,7 @@ impl Canvas {
         }
         body["inputs"] = json!(inputs);
         if body["kind"] == "draft" {
+            inspector::wiring::filter_inputs(&mut body);
             self.normalize_draft(&mut body, cx);
         }
         self.place(body, cx);
@@ -250,69 +243,6 @@ impl Canvas {
         self.anchor = None;
         self.sources.clear();
         self.send(Method::POST, self.endpoint("nodes"), body, cx);
-    }
-
-    pub(super) fn connect(&mut self, source: &str, target: &str, cx: &mut Context<Self>) {
-        let Some(node) = self.node(target) else { return };
-        if self.read_only || node["kind"] != "draft" || self.in_run(target) {
-            toast::error(cx, t("canvas.wire.refused"));
-            return;
-        }
-        let mut seen = HashSet::new();
-        let mut stack = vec![source];
-        while let Some(id) = stack.pop() {
-            if id == target {
-                toast::error(cx, t("canvas.wire.loop"));
-                return;
-            }
-            if seen.insert(id)
-                && let Some(n) = self.node(id)
-            {
-                stack.extend(array(&n["inputs"]).iter().filter_map(|i| i["node"].as_str()));
-            }
-        }
-        let Some(src) = self.node(source) else { return };
-        let mut value = self.copy_fields(node);
-        let mut link = input(src);
-        let Some((source_node, result)) = self.input_source(&link) else { return };
-        let draft = &value["draft"];
-        let fixed = draft["audio"].is_object() || draft["videoEdit"].is_object();
-        let mut inputs = array(&value["inputs"]).to_vec();
-        if !fixed && matches!(media(source_node), "video" | "image") && matches_role(source_node, "ref", result) {
-            let as_video = media(source_node) == "video"
-                && draft["kind"] == "video"
-                && self
-                    .store
-                    .read(cx)
-                    .model(draft["model"].as_str().unwrap_or_default())
-                    .is_some_and(|m| m.capabilities_of(Some(InputMode::Video)).max_videos > 0);
-            link["role"] = json!(if as_video {
-                "video"
-            } else if draft["kind"] == "video" && !inputs.iter().any(|i| i["role"] == "start") {
-                "start"
-            } else {
-                "ref"
-            });
-        }
-        if inputs.iter().any(|i| i["node"] == link["node"] && i["index"].as_u64().unwrap_or(0) == link["index"]) {
-            return;
-        }
-        if fixed && link["role"] != "prompt" {
-            inputs.retain(|i| i["role"] != link["role"]);
-        }
-        inputs.push(link);
-        let before = array(&value["inputs"]).to_vec();
-        inspector::prompt::remap(&mut value["draft"]["prompt"], &before, &inputs);
-        value["inputs"] = json!(inputs);
-        if value["draft"]["videoEdit"].is_object() {
-            value["draft"]["videoEdit"]["authorized"] = json!(false);
-        }
-        self.normalize_draft(&mut value, cx);
-        let original = self.copy_fields(node);
-        let change = json!({"key":target, "inputs":value["inputs"], "draft":value["draft"],
-            "expect":{"inputs":original["inputs"], "draft":original["draft"]}});
-        self.flush_inspector(cx);
-        self.change(json!({"nodes":[change]}), cx);
     }
 
     pub(super) fn change(&mut self, mut body: Value, cx: &mut Context<Self>) {

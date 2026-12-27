@@ -30,6 +30,7 @@ mod recovery;
 mod run;
 pub(super) mod script;
 pub(super) mod sources;
+pub(super) mod wiring;
 
 fn string(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
@@ -43,6 +44,8 @@ pub(super) struct Inspector {
     timer: Option<Task<()>>,
     pub(super) menu: Option<(Bounds<Pixels>, Entity<MenuView>, Subscription)>,
     held: Vec<Edit>,
+    pub(super) pending_wire: Option<(EntityId, Vec<String>, Value)>,
+    authors: HashMap<String, Option<String>>,
     pub(super) fork: Option<(EntityId, String)>,
     audio: Option<Vec<Value>>,
     video: Option<Vec<Value>>,
@@ -93,6 +96,24 @@ fn audio_key(value: &Value) -> &'static str {
     if value["draft"]["audio"]["operation"] == "music" { "lyrics" } else { "style" }
 }
 
+fn version_key(node: &Value) -> &str {
+    if node["kind"] == "generation" { string(&node["generation"]["key"]) } else { string(&node["output"]) }
+}
+
+pub(super) fn copied_draft(kind: &str, fields: &Value) -> (Value, Value) {
+    let mut draft = fields["draft"].clone();
+    if let Some(spec) = draft.get_mut("videoEdit").and_then(Value::as_object_mut) {
+        spec.remove("authorized");
+    }
+    let mut inputs = fields["inputs"].clone();
+    if kind == "generation"
+        && let Some(items) = inputs.as_array_mut()
+    {
+        items.retain(|i| i["role"] != "prompt");
+    }
+    (draft, inputs)
+}
+
 impl Edit {
     fn dirty(&self) -> bool {
         self.value["name"] != self.base["name"]
@@ -102,7 +123,7 @@ impl Edit {
     }
 
     fn modified(&self) -> bool {
-        self.kind == "generation" && self.value["draft"] != self.base["draft"]
+        self.kind == "generation" && (self.value["draft"] != self.base["draft"] || self.value["inputs"] != self.base["inputs"])
     }
 
     fn patch(&self) -> Value {
@@ -129,6 +150,56 @@ impl Edit {
 }
 
 impl Canvas {
+    fn generation_author(&mut self, node: &Value, cx: &mut Context<Self>) -> Option<String> {
+        if self.guest || self.store.read(cx).account.workspace.is_none() {
+            return None;
+        }
+        let record = &node["generation"];
+        let key = record["key"].as_str().filter(|s| !s.is_empty())?;
+        if let Some(name) = self.inspector.authors.get(key) {
+            return Some(name.clone().unwrap_or_else(|| "—".to_owned()));
+        }
+        let name = |member: &Value| {
+            let name = member["name"].as_str()?.trim();
+            (!name.is_empty()).then(|| if member["self"] == true { format!("{name}{}", t("account.team.you")) } else { name.to_owned() })
+        };
+        if let Some(author) = name(&record["member"]) {
+            self.inspector.authors.insert(key.to_owned(), Some(author.clone()));
+            return Some(author);
+        }
+        let key = key.to_owned();
+        let client = self.client(cx);
+        self.inspector.authors.insert(key.clone(), None);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(180)).await;
+            let selected = this.update(cx, |this, _| {
+                let selected = !this.guest
+                    && !this.denied
+                    && this.selected.len() == 1
+                    && this.node(&this.selected[0]).is_some_and(|n| n["generation"]["key"] == key);
+                if !selected {
+                    this.inspector.authors.remove(&key);
+                }
+                selected
+            });
+            if !matches!(selected, Ok(true)) {
+                return;
+            }
+            let path = format!("/api/generations/{key}");
+            let result = shotpoet_core::spawn(async move { client.get::<Value>(&path).await }).await;
+            if let Ok(Ok(reply)) = result
+                && reply["generation"]["key"] == key
+            {
+                let _ = this.update(cx, |this, cx| {
+                    this.inspector.authors.insert(key, name(&reply["generation"]["member"]));
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        Some("—".to_owned())
+    }
+
     pub(super) fn default_draft(&self, kind: &str, cx: &App) -> Value {
         params::defaults(kind, &self.store.read(cx).acct.models)
     }
@@ -159,7 +230,7 @@ impl Canvas {
     fn bind_editor(&mut self, node: &Value, window: &mut Window, cx: &mut Context<Self>) {
         let key = string(&node["key"]);
         let kind = string(&node["kind"]);
-        let version = string(&node["generation"]["key"]);
+        let version = version_key(node);
         let base = fields(node);
         let normal = if kind == "draft" && string(&base["draft"]["model"]).is_empty() {
             let mut value = base.clone();
@@ -180,6 +251,9 @@ impl Canvas {
             }
         }
         if let Some(edit) = self.inspector.active.as_mut() {
+            if edit.version.is_empty() && !version.is_empty() {
+                edit.version = version.to_owned();
+            }
             if edit.base == base
                 && string(&edit.value["draft"]["model"]).is_empty()
                 && let Some(normal) = normal
@@ -294,7 +368,7 @@ impl Canvas {
     }
 
     pub(super) fn unsaved_edits(&self) -> bool {
-        self.inspector.active.iter().chain(&self.inspector.held).any(|edit| edit.save_error.is_some() || edit.dirty())
+        self.inspector.active.iter().chain(&self.inspector.held).any(|edit| edit.save_error.is_some() || edit.dirty() || edit.modified())
     }
 
     pub(super) fn flush_inspector(&mut self, cx: &mut Context<Self>) {
@@ -334,9 +408,7 @@ impl Canvas {
             return;
         }
         let Some(node) = self.nodes.iter().find(|n| n["key"] == self.selected[0]) else { return };
-        let Some(edit) =
-            self.inspector.active.as_ref().filter(|edit| node["key"] == edit.key && edit.save_error.is_none() && node["kind"] == edit.kind)
-        else {
+        let Some(edit) = self.inspector.active.as_ref().filter(|edit| edit.matches(node) && edit.save_error.is_none()) else {
             return;
         };
         if edit.kind == "script" {
@@ -346,12 +418,7 @@ impl Canvas {
             self.save_and_send(Method::POST, "breakdown", json!({"language":language().code(),"dialogue":edit.dialogue}), cx);
             return;
         }
-        if !matches!(edit.kind.as_str(), "draft" | "generation")
-            || node["bypass"] == true
-            || running(node)
-            || tool(node)
-            || string(&node["generation"]["key"]) != edit.version
-        {
+        if !matches!(edit.kind.as_str(), "draft" | "generation") || node["bypass"] == true || running(node) || tool(node) {
             return;
         }
         if let Some(problem) = self.blocked(edit, cx) {
@@ -367,17 +434,29 @@ impl Canvas {
             }
             self.flush_inspector(cx);
             self.send(Method::POST, self.endpoint("runs"), json!({"members":[member]}), cx);
-        } else if (!self.realtime() || edit.modified()) && draft["audio"].is_null() && draft["videoEdit"].is_null() {
-            let body = params::version_payload(node, draft, price, &self.client_key);
+        } else if edit.kind == "generation"
+            && (edit.modified() || (!self.realtime() && draft["audio"].is_null() && draft["videoEdit"].is_null()))
+        {
+            let (path, body) = if draft["audio"].is_null() && draft["videoEdit"].is_null() {
+                let Some(body) = self.version_payload(node, edit, price) else {
+                    toast::error(cx, t("canvas.run.blocked.source"));
+                    return;
+                };
+                ("/api/generations".to_owned(), body)
+            } else {
+                let mut body = json!({"draft":draft});
+                if let Some(price) = price {
+                    body["maxUnitCredits"] = json!(price);
+                }
+                (format!("/api/canvas/nodes/{}/launch", edit.key), body)
+            };
+            let submission = (edit.editor.entity_id(), edit.value.clone());
             self.flush_inspector(cx);
-            self.send(Method::POST, "/api/generations".to_owned(), body, cx);
+            self.send_version(path, body, submission, cx);
         } else {
             let mut body = json!({});
             if let Some(price) = price {
                 body["maxUnitCredits"] = json!(price);
-            }
-            if edit.modified() {
-                body["draft"] = draft.clone();
             }
             self.save_and_send(Method::POST, "launch", body, cx);
         }

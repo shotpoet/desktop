@@ -68,7 +68,10 @@ fn merge_script(base: &mut Value, local: &mut Value, remote: &Value, theirs: boo
 
 impl Edit {
     pub(super) fn matches(&self, node: &Value) -> bool {
-        self.key == node["key"] && self.kind == node["kind"] && self.version == string(&node["generation"]["key"])
+        self.key == node["key"]
+            && self.kind == node["kind"]
+            && (self.version == version_key(node)
+                || (self.version.is_empty() && matches!(self.kind.as_str(), "text" | "script") && array(&node["versions"]).is_empty()))
     }
 
     pub(super) fn keep(&self) -> bool {
@@ -88,7 +91,7 @@ impl Edit {
         if self.kind == "script" && old["script"] != remote["script"] {
             conflict |= merge_script(&mut old["script"], &mut mine["script"], &remote["script"], theirs);
         }
-        if self.kind == "draft" && (old["draft"] != remote["draft"] || old["inputs"] != remote["inputs"]) {
+        if matches!(self.kind.as_str(), "draft" | "generation") && (old["draft"] != remote["draft"] || old["inputs"] != remote["inputs"]) {
             let same_inputs = old["inputs"] == mine["inputs"] && old["inputs"] == remote["inputs"];
             let same_model =
                 ["kind", "model"].iter().all(|&k| old["draft"][k] == mine["draft"][k] && old["draft"][k] == remote["draft"][k]);
@@ -112,15 +115,7 @@ impl Edit {
             } else {
                 conflict = true;
             }
-        } else if self.kind != "draft" {
-            if self.kind == "generation" {
-                if !self.modified() {
-                    self.value["draft"] = remote["draft"].clone();
-                } else if self.base["inputs"] != remote["inputs"] {
-                    prompt::remap(&mut self.value["draft"]["prompt"], array(&self.base["inputs"]), array(&remote["inputs"]));
-                }
-                self.base["draft"] = remote["draft"].clone();
-            }
+        } else if !matches!(self.kind.as_str(), "draft" | "generation") {
             self.value["inputs"] = remote["inputs"].clone();
             self.base["inputs"] = remote["inputs"].clone();
         }
@@ -166,6 +161,23 @@ impl Edit {
 }
 
 impl Canvas {
+    // 请求发出后继续编辑的内容仍归原版本，切换版本时可另存
+    pub(in crate::canvas) fn submitted_version(&mut self, id: EntityId, submitted: &Value) {
+        let inspector = &mut self.inspector;
+        if let Some(edit) = inspector.active.iter_mut().chain(&mut inspector.held).find(|edit| edit.editor.entity_id() == id)
+            && edit.value["draft"] == submitted["draft"]
+            && edit.value["inputs"] == submitted["inputs"]
+        {
+            edit.value["draft"] = edit.base["draft"].clone();
+            edit.value["inputs"] = edit.base["inputs"].clone();
+        }
+        if inspector.active.as_ref().is_some_and(|edit| edit.editor.entity_id() == id && !edit.keep()) {
+            inspector.active = None;
+            inspector.menu = None;
+        }
+        inspector.held.retain(Edit::keep);
+    }
+
     pub(in crate::canvas) fn inspector_result(&mut self, id: EntityId, failed: Option<&Value>) {
         let inspector = &mut self.inspector;
         if let Some(edit) = inspector.active.iter_mut().chain(&mut inspector.held).find(|e| e.editor.entity_id() == id) {

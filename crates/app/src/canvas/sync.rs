@@ -7,6 +7,7 @@ pub(super) struct Command {
     method: Method,
     path: String,
     body: Value,
+    submission: Option<(EntityId, Value)>,
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -20,7 +21,7 @@ pub(super) enum Direction {
 
 impl Command {
     fn new(method: Method, path: String, body: Value) -> Self {
-        Self { method, path, body }
+        Self { method, path, body, submission: None }
     }
 }
 
@@ -459,6 +460,13 @@ impl Canvas {
         self.run_next(cx);
     }
 
+    pub(super) fn send_version(&mut self, path: String, body: Value, submission: (EntityId, Value), cx: &mut Context<Self>) {
+        let mut command = Command::new(Method::POST, path, body);
+        command.submission = Some(submission);
+        self.writes.push_back((command, Direction::Normal));
+        self.run_next(cx);
+    }
+
     pub(super) fn name_fork(&mut self, key: String, name: String, cx: &mut Context<Self>) {
         let body = json!({"nodes":[{"key":key,"name":name,"expectName":""}],"layoutVersion":LAYOUT_VERSION});
         let command = Command::new(Method::PATCH, self.endpoint("nodes"), body);
@@ -575,6 +583,9 @@ impl Canvas {
     }
 
     fn complete(&mut self, command: &Command, direction: Direction, code: u16, reply: &Value, cx: &mut Context<Self>) {
+        if let Some((id, value)) = &command.submission {
+            self.submitted_version(*id, value);
+        }
         // 另存和命名作为一次撤销，删除副本时也要核对名称
         if direction == Direction::ForkName
             && let Some(undo) = self.undo.last_mut()

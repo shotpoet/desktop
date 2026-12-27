@@ -173,7 +173,7 @@ impl Canvas {
         cx.notify();
     }
 
-    fn release(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
+    fn release(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         let pos = self.local(event.position);
         let world = self.world(pos.0, pos.1);
         match self.drag.take() {
@@ -182,7 +182,7 @@ impl Canvas {
             Some(Drag::Select { .. }) => {}
             Some(Drag::Wire { source, .. }) => {
                 if let Some(target) = self.hit(world, false).filter(|id| id != &source) {
-                    self.connect(&source, &target, cx);
+                    self.connect(&[source], &target, window, cx);
                 } else {
                     let mut sources = if self.selected.contains(&source) { self.selected.clone() } else { vec![] };
                     sources.retain(|id| id != &source);
@@ -595,8 +595,8 @@ impl Canvas {
         for button in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
             stage = stage
                 .on_mouse_down(button, cx.listener(|this, e, window, cx| this.press(e, window, cx)))
-                .on_mouse_up(button, cx.listener(|this, e, _, cx| this.release(e, cx)))
-                .on_mouse_up_out(button, cx.listener(|this, e, _, cx| this.release(e, cx)));
+                .on_mouse_up(button, cx.listener(|this, e, window, cx| this.release(e, window, cx)))
+                .on_mouse_up_out(button, cx.listener(|this, e, window, cx| this.release(e, window, cx)));
         }
         for frame in &self.frames {
             stage = stage.child(self.frame_surface(frame, p, cx));

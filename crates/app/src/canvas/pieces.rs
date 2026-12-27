@@ -54,8 +54,9 @@ impl Canvas {
                     item["inputs"] = json!([]);
                 }
                 Some("draft" | "generation") if !inspector::tool(n) => {
-                    item["draft"] = fields["draft"].clone();
-                    item["inputs"] = fields["inputs"].clone();
+                    let (draft, inputs) = inspector::copied_draft(n["kind"].as_str().unwrap_or_default(), &fields);
+                    item["draft"] = draft;
+                    item["inputs"] = inputs;
                     if n["bypass"] == true {
                         item["bypass"] = json!(true);
                     }

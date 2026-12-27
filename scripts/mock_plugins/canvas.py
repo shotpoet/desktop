@@ -168,9 +168,16 @@ def upload_film(state, key, raw):
 def launch(db, nodes, target, options):
     draft = options or target.get('draft') or target['generation']
     result = generation(len(db['generated']) + 1, draft)
+    if 'canvas' in draft:
+        for field in ('refs', 'videos', 'audios'):
+            result[field] = [file['url'] for file in draft.get(field, [])]
+        if draft.get('endFrame'):
+            result['endFrame'] = draft['endFrame']['url']
+        for field in ('canvas', 'requestId', 'maxUnitCredits'):
+            result.pop(field, None)
     sources = []
     for link in target.get('inputs') or []:
-        if link.get('role') != 'ref':
+        if 'canvas' in draft or link.get('role') != 'ref':
             continue
         source = find(nodes, link['node']) or {}
         outputs = source.get('generation', {}).get('outputs') or [source.get('upload', {}).get('output', {})]
@@ -525,10 +532,29 @@ def handle_http(method, path, query, body, state, headers):
         return upload_film(state, film[1], body.get('_raw', b''))
     if method == 'GET' and path == '/api/refinement':
         return 200, {'credits': EDIT_PRICES, 'upscalers': [], 'resolutions': [], 'maxImagePixels': 3840 * 2160, 'maxVideoPixels': 0}
+    if method == 'GET' and path == '/api/audio-models':
+        return 200, [dict(id=op, name=name, operation=op, credits=6, unit=unit, minSeconds=1, maxSeconds=60,
+                         voices=[dict(id='voice', name='旁白')] if op == 'speech' else [])
+                     for op, name, unit in [('speech', '配音', 'characters'), ('music', '音乐', 'call'),
+                                           ('effect', '音效', 'call'), ('dub', '视频配音', 'minute'), ('separate', '人声分离', 'minute')]]
+    if method == 'GET' and path == '/api/video-edit-models':
+        return 200, [dict(id=op, name=name, operation=op, tiers=[dict(key='standard', name='标准', credits=2)],
+                         keepAudio=True, minAdded=1, maxAdded=10, directions=['before', 'after'])
+                     for op, name in [('edit', '修改画面'), ('swap', '替换人物'), ('motion', '动作迁移'), ('extend', '续写')]]
     if method == 'POST' and path == '/api/refinements':
         return refine(init(state), body.get('_raw', b''))
     sending = re.fullmatch(r'/api/agent/projects/([^/]+)/canvas', path)
     post = path == '/api/generations' and method == 'POST'
+    if method == 'GET' and (match := re.fullmatch(r'/api/generations/(canvasg[0-9]+)', path)):
+        db = init(state)
+        record = find([db['original'], *db['generated']], match[1])
+        if not record:
+            return 404, {}
+        result = record.copy()
+        if state.get('workspace'):
+            mine = record != db['original']
+            result['member'] = {'name': '测试用户' if mine else '小雨', 'self': mine}
+        return 200, {'generation': result, 'credits': 108}
     session = re.fullmatch(r'/api/agent/sessions/(cs[0-9]+)(/messages|/stop)?', path)
     if not path.startswith('/api/canvas/') and not sending and not post and not session:
         return None
@@ -695,6 +721,12 @@ def handle_http(method, path, query, body, state, headers):
                 publish(data, client)
                 return 200, result
             if part == 'launch':
+                if post:
+                    expected = body['draft']['canvas']
+                    if 'version' in expected and expected['version'] != item.get('generation', {}).get('key', ''):
+                        return 400, {'message': '节点版本已更改'}
+                    if 'inputs' in expected:
+                        item['inputs'] = expected['inputs']
                 result = launch(db, data['nodes'], item, body.get('draft'))
                 publish(data, client)
                 return 201, {'generation': result, 'credits': 108}

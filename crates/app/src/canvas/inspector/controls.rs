@@ -111,8 +111,11 @@ impl Canvas {
     }
 
     pub(in crate::canvas) fn edge_inputs<'a>(&'a self, node: &'a Value) -> &'a [Value] {
-        if let Some(edit) = self.inspector.active.as_ref().filter(|e| {
-            e.kind == "draft" && e.matches(node) && e.save_error.is_none() && (e.saving > 0 || e.value["inputs"] != e.base["inputs"])
+        if let Some(edit) = self.inspector.active.iter().chain(&self.inspector.held).find(|e| {
+            matches!(e.kind.as_str(), "draft" | "generation")
+                && e.matches(node)
+                && e.save_error.is_none()
+                && (e.saving > 0 || e.value["inputs"] != e.base["inputs"])
         }) {
             return array(&edit.value["inputs"]);
         }
@@ -131,7 +134,7 @@ impl Canvas {
         if self.read_only || self.in_run(target) || self.hand || self.space || self.drag.is_some() {
             return;
         }
-        let Some(node) = self.node(target).filter(|n| n["kind"] == "draft").cloned() else { return };
+        let Some(node) = self.node(target).filter(|n| self.accepts_inputs(n)).cloned() else { return };
         self.select(vec![target.to_owned()], cx);
         self.focus.focus(window, cx);
         self.bind_editor(&node, window, cx);
@@ -141,7 +144,7 @@ impl Canvas {
             return;
         }
         let Some(source) = self.node(string(&expected["node"])) else { return };
-        let roles = self.input_roles(&edit.value, expected, source, cx);
+        let roles = self.input_roles(edit, expected, source, cx);
         self.parameter_menu(&format!("input-{index}"), &expected["role"], &roles, at, cx);
     }
 
@@ -174,11 +177,16 @@ impl Canvas {
             }
             _ => {}
         }
+        if (id.starts_with("input-") || id.starts_with("result-"))
+            && !self.node(&edit.key).is_some_and(|n| edit.matches(n) && self.accepts_inputs(n))
+        {
+            return;
+        }
         let mut value = edit.value.clone();
         let mut reset_text = false;
         let mut reset_extra = false;
         if let Some(index) = id.strip_prefix("result-").and_then(|s| s.parse::<usize>().ok()) {
-            if edit.kind != "draft" || value["inputs"][index].is_null() {
+            if value["inputs"][index].is_null() {
                 return;
             }
             value["inputs"][index]["index"] = choice;
@@ -187,7 +195,7 @@ impl Canvas {
             }
         } else if let Some(index) = id.strip_prefix("input-").and_then(|s| s.parse::<usize>().ok()) {
             let before = array(&value["inputs"]).to_vec();
-            if edit.kind != "draft" || index >= before.len() || before[index]["role"] == choice {
+            if index >= before.len() || before[index]["role"] == choice {
                 return;
             }
             if choice == "remove" {
@@ -235,6 +243,8 @@ impl Canvas {
                 let prompt = draft["prompt"].clone();
                 *draft = json!({"kind":draft["kind"],"model":"","prompt":prompt,"outputs":1,(key):{"operation":operation}});
             }
+            wiring::filter_inputs(&mut value);
+            reset_text = true;
             reset_extra = true;
         } else if let Some((root, key)) = id.split_once('.') {
             value["draft"][root][key] = choice;
@@ -242,6 +252,17 @@ impl Canvas {
             value["draft"][id] = choice;
         }
         self.normalize_draft(&mut value, cx);
+        self.set_parameters(value, reset_text, reset_extra, window, cx);
+    }
+
+    pub(super) fn set_parameters(
+        &mut self,
+        value: Value,
+        reset_text: bool,
+        reset_extra: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let edit = self.inspector.active.as_mut().unwrap();
         edit.value = value;
         if reset_text {
@@ -296,7 +317,8 @@ impl Canvas {
         box_.child(self.pick("outputs", t("common.output"), &json!(draft["outputs"].as_u64().unwrap_or(1).max(1)), counts, cx))
     }
 
-    fn input_roles(&self, value: &Value, input: &Value, source: &Value, cx: &App) -> Vec<(String, Value)> {
+    fn input_roles(&self, edit: &Edit, input: &Value, source: &Value, cx: &App) -> Vec<(String, Value)> {
+        let value = &edit.value;
         let draft = &value["draft"];
         let inputs = array(&value["inputs"]);
         let video = draft["kind"] == "video";
@@ -311,7 +333,7 @@ impl Canvas {
             if still && (!video || input["role"] != "start" || inputs.iter().any(|i| i["role"] == "ref")) {
                 choices.push("ref");
             }
-            if let Some(m) = model {
+            if let Some(m) = model.filter(|_| video || edit.kind == "draft") {
                 if still {
                     choices.push("start");
                     if m.capabilities_by_input.contains_key(&InputMode::Frames) || m.capabilities.end_frame {
@@ -369,12 +391,12 @@ impl Canvas {
                         .on_click(cx.listener(move |this, _, window, cx| this.reveal(id.clone(), window, cx))),
                 );
             }
-            if edit.kind != "draft" || self.read_only {
+            if !self.node(&edit.key).is_some_and(|n| self.accepts_inputs(n)) || (edit.kind == "generation" && input["role"] == "prompt") {
                 block =
                     block.child(div().h_flex().gap(px(8.)).child(label(t(&format!("canvas.edges.menu.{}", string(&input["role"]))), p)));
                 continue;
             }
-            let roles = self.input_roles(&edit.value, input, source, cx);
+            let roles = self.input_roles(edit, input, source, cx);
             let mut row = div().h_flex().items_center().gap(px(6.));
             if !fixed && let Some(part) = prompt::mention(inputs, i, &name) {
                 let editor = edit.editor.clone();

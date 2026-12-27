@@ -60,7 +60,9 @@ impl Canvas {
             }
             "draft" | "generation" if fields["draft"]["prompt"].is_array() => {
                 node["kind"] = json!("draft");
-                node["draft"] = fields["draft"].clone();
+                let (draft, inputs) = copied_draft(&edit.kind, fields);
+                node["draft"] = draft;
+                node["inputs"] = inputs;
             }
             _ => {
                 node["kind"] = json!("text");
@@ -80,7 +82,7 @@ impl Canvas {
         }
         let edit = self.inspector.active.iter().chain(&self.inspector.held).find(|e| {
             e.saving == 0
-                && (e.dirty() || e.save_error.is_some())
+                && (e.dirty() || e.save_error.is_some() || (e.modified() && !self.node(&e.key).is_some_and(|node| e.matches(node))))
                 && !(self.selected.len() == 1 && self.selected[0] == e.key && self.node(&e.key).is_some_and(|n| e.matches(n)))
         })?;
         let id = edit.editor.entity_id();

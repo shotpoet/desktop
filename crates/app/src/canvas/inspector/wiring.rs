@@ -1,0 +1,280 @@
+//! 草稿的连线随内容保存，生成节点的连线在发起新版本时提交
+
+use super::super::{edit::input, layout::media};
+use super::sources::matches_role;
+use super::*;
+
+fn audio_roles(op: &str) -> &'static [&'static str] {
+    match op {
+        "dub" => &["video", "prompt"],
+        "separate" => &["audio"],
+        _ => &["prompt"],
+    }
+}
+
+pub(in crate::canvas) fn filter_inputs(value: &mut Value) {
+    let before = array(&value["inputs"]);
+    let draft = &value["draft"];
+    let mut person = false;
+    let mut clip = false;
+    let mut inputs = Vec::new();
+    for link in before {
+        let role = string(&link["role"]);
+        let keep = if draft["audio"].is_object() {
+            audio_roles(string(&draft["audio"]["operation"])).contains(&role) && (role == "prompt" || !std::mem::replace(&mut clip, true))
+        } else if draft["videoEdit"].is_object() {
+            match role {
+                "video" => !std::mem::replace(&mut clip, true),
+                "start" | "ref" => {
+                    !matches!(string(&draft["videoEdit"]["operation"]), "swap" | "motion") || !std::mem::replace(&mut person, true)
+                }
+                "prompt" => true,
+                _ => false,
+            }
+        } else {
+            true
+        };
+        if keep {
+            let mut next = link.clone();
+            if draft["videoEdit"].is_object() && role == "start" {
+                next["role"] = json!("ref");
+            }
+            inputs.push(next);
+        }
+    }
+    set_inputs(value, inputs);
+}
+
+fn set_inputs(value: &mut Value, inputs: Vec<Value>) {
+    let before = value["inputs"].take();
+    prompt::remap(&mut value["draft"]["prompt"], array(&before), &inputs);
+    value["inputs"] = Value::Array(inputs);
+}
+
+impl Canvas {
+    pub(in crate::canvas) fn accepts_inputs(&self, node: &Value) -> bool {
+        if self.read_only || self.in_run(string(&node["key"])) {
+            return false;
+        }
+        let record = &node["generation"];
+        node["kind"] == "draft"
+            || (node["kind"] == "generation"
+                && self.owner()
+                && !running(node)
+                && !tool(node)
+                && !record["audio"].is_object()
+                && !record["videoEdit"].is_object()
+                && matches!(media(node), "image" | "video"))
+    }
+
+    fn creates_cycle(&self, source: &str, target: &str) -> bool {
+        let mut seen = HashSet::new();
+        let mut stack = vec![source];
+        while let Some(id) = stack.pop() {
+            if id == target {
+                return true;
+            }
+            if seen.insert(id)
+                && let Some(node) = self.node(id)
+            {
+                stack.extend(self.edge_inputs(node).iter().filter_map(|i| i["node"].as_str()));
+            }
+        }
+        false
+    }
+
+    pub(in crate::canvas) fn connect(&mut self, sources: &[String], target: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(node) = self.node(target).cloned() else { return };
+        if !self.accepts_inputs(&node) {
+            toast::error(cx, t("canvas.wire.refused"));
+            return;
+        }
+        self.select(vec![target.to_owned()], cx);
+        self.bind_editor(&node, window, cx);
+        self.bring_into_view();
+        let Some(edit) = self.inspector.active.as_ref().filter(|e| e.matches(&node)) else { return };
+        if edit.save_error.is_some() || edit.composing(cx) {
+            toast::error(cx, t("canvas.history.changed"));
+            return;
+        }
+        if edit.value["draft"]["audio"].is_object() && self.inspector.audio.is_none() {
+            let id = edit.editor.entity_id();
+            if let Some((_, links, _)) = self.inspector.pending_wire.as_mut().filter(|(old, _, _)| *old == id) {
+                links.extend_from_slice(sources);
+            } else {
+                self.inspector.pending_wire = Some((id, sources.to_vec(), edit.value["inputs"].clone()));
+            }
+            self.fetch_fixed_models(cx);
+            return;
+        }
+        let mut value = edit.value.clone();
+        for source in sources {
+            if array(&value["inputs"]).iter().any(|link| link["node"] == *source) {
+                continue;
+            }
+            if self.creates_cycle(source, target) {
+                toast::error(cx, t("canvas.wire.loop"));
+                return;
+            }
+            if let Err(message) = self.append_source(&mut value, source, edit.kind == "draft", cx) {
+                toast::error(cx, message);
+                return;
+            }
+        }
+        if value == edit.value {
+            return;
+        }
+        let reset_extra = value["draft"]["audio"]["operation"] != edit.value["draft"]["audio"]["operation"];
+        self.set_parameters(value, true, reset_extra, window, cx);
+        self.flush_inspector(cx);
+    }
+
+    fn append_source(&self, value: &mut Value, source: &str, is_draft: bool, cx: &App) -> Result<(), String> {
+        let unavailable = || t("canvas.run.blocked.source");
+        let mut link = input(self.node(source).ok_or_else(unavailable)?);
+        let (from, result) = self.input_source(&link).ok_or_else(unavailable)?;
+        let role = match media(from) {
+            "text" | "script" if is_draft => "prompt",
+            "audio" => "audio",
+            "video" => "video",
+            "image" => "ref",
+            _ => return Err(t("canvas.wire.refused")),
+        };
+        let mut inputs = array(&value["inputs"]).to_vec();
+        let draft = &mut value["draft"];
+        let fixed = draft["audio"].is_object() || draft["videoEdit"].is_object();
+        let role = if draft["audio"].is_object() {
+            let current = string(&draft["audio"]["operation"]);
+            let next = match role {
+                "video" => "dub",
+                "audio" => "separate",
+                "prompt" if current == "separate" => "speech",
+                "prompt" => current,
+                _ => return Err(t("canvas.audio.unsupportedInput")),
+            };
+            if current != next {
+                if !self.operation_available(next, false) {
+                    return Err(t("canvas.audio.unsupportedInput"));
+                }
+                *draft = json!({"kind":"audio","model":"","prompt":draft["prompt"],"outputs":1,"audio":{"operation":next}});
+            }
+            let allowed = audio_roles(string(&draft["audio"]["operation"]));
+            inputs.retain(|i| allowed.contains(&string(&i["role"])) && (role == "prompt" || i["role"] != role));
+            role
+        } else if draft["videoEdit"].is_object() {
+            if role == "audio" {
+                return Err(t("canvas.videoEdit.unsupportedInput"));
+            }
+            if role == "video" || (role == "ref" && matches!(string(&draft["videoEdit"]["operation"]), "swap" | "motion")) {
+                inputs.retain(|i| i["role"] != role);
+            }
+            if role == "ref" {
+                draft["videoEdit"]["authorized"] = json!(false);
+            }
+            role
+        } else if matches!(role, "ref" | "video") && matches_role(from, "ref", result) {
+            if draft["kind"] == "video" && draft["subjects"] != true && !inputs.iter().any(|i| i["role"] == "start") {
+                "start"
+            } else {
+                "ref"
+            }
+        } else {
+            role
+        };
+        link["role"] = json!(role);
+        if fixed && matches!(role, "video" | "audio") {
+            inputs.insert(0, link);
+        } else {
+            inputs.push(link);
+        }
+        set_inputs(value, inputs);
+        self.normalize_draft(value, cx);
+        if !fixed
+            && role != "prompt"
+            && let Some(problem) = self.input_limit(value, cx)
+        {
+            return Err(problem);
+        }
+        Ok(())
+    }
+}
+
+impl Canvas {
+    pub(super) fn version_payload(&self, node: &Value, edit: &Edit, price: Option<i64>) -> Option<Value> {
+        let record = &node["generation"];
+        let mut body = edit.value["draft"].clone();
+        let inputs = &edit.value["inputs"];
+        body["canvas"] = json!({"node":node["key"],"version":record["key"],"inputs":inputs});
+        body["requestId"] = json!(format!(
+            "{}-{}",
+            self.client_key,
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()
+        ));
+        if let Some(price) = price {
+            body["maxUnitCredits"] = json!(price);
+        }
+        if *inputs == edit.base["inputs"] && array(inputs).iter().all(|link| link["role"] == "prompt") {
+            for field in ["refs", "audios", "videos"] {
+                body[field] = Value::Array(array(&record[field]).iter().filter_map(Value::as_str).map(|url| json!({"url":url})).collect());
+            }
+            if let Some(url) = record["endFrame"].as_str().filter(|s| !s.is_empty()) {
+                body["endFrame"] = json!({"url":url});
+            }
+            for field in ["source", "sources"] {
+                if !record[field].is_null() {
+                    body[field] = record[field].clone();
+                }
+            }
+            return Some(body);
+        }
+
+        let mut sources = Vec::new();
+        let mut refs = Vec::new();
+        let mut videos = Vec::new();
+        let mut audios = Vec::new();
+        for link in array(inputs).iter().filter(|i| i["role"] != "prompt") {
+            let (source, result) = self.input_source(link)?;
+            let role = string(&link["role"]);
+            let fields: &[&str] = match role {
+                "audio" => &["file"],
+                "video" => &["file", "video"],
+                _ if media(source) == "video" => &["image"],
+                _ => &["file", "image"],
+            };
+            let url = fields.iter().find_map(|&k| result[k].as_str().filter(|s| !s.is_empty()))?;
+            let file = json!({"url":url});
+            match role {
+                "start" => refs.insert(0, file),
+                "end" => body["endFrame"] = file,
+                "ref" => refs.push(file),
+                "video" => videos.push(file),
+                "audio" => audios.push(file),
+                _ => return None,
+            }
+            if source["kind"] == "generation"
+                && let Some(id) = result["id"].as_str().filter(|id| !id.is_empty())
+            {
+                sources.push(id);
+            }
+        }
+
+        // 从资源库带入的版本可能含独立的文件，只有画布连线对应的文件随输入替换
+        let old = params::counts(&edit.base["inputs"]);
+        for (field, files, count) in [("refs", refs, old.references), ("videos", videos, old.videos), ("audios", audios, old.audios)] {
+            let mut files = files;
+            files.extend(array(&record[field]).iter().skip(count as usize).filter_map(Value::as_str).map(|url| json!({"url":url})));
+            body[field] = Value::Array(files);
+        }
+        if !old.end_frame
+            && body["endFrame"].is_null()
+            && let Some(url) = record["endFrame"].as_str().filter(|s| !s.is_empty())
+        {
+            body["endFrame"] = json!({"url":url});
+        }
+        if let Some(first) = sources.first() {
+            body["source"] = json!(first);
+            body["sources"] = json!(sources);
+        }
+        Some(body)
+    }
+}
