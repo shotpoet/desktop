@@ -178,6 +178,7 @@ impl Canvas {
 
     fn reset_editors(&mut self, cx: &mut Context<Self>) {
         self.studio.clear_marks();
+        self.samples.clear();
         self.playback.clear(cx);
         self.access_epoch += 1;
         self.busy = false;

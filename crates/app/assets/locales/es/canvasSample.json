@@ -1,0 +1,8 @@
+{
+  "retry": "No se pudo confirmar el resultado. Vuelve a intentarlo más tarde en este lienzo.",
+  "confirm": "Genera un vídeo de {seconds} s en 1080p a partir de «{name}» por unos {credits} créditos.",
+  "extra": "Los vídeos de referencia cuestan {unit} créditos adicionales por segundo.",
+  "expires": "La muestra caduca el {time}",
+  "changed": "El precio ha cambiado. Revisa el coste actualizado.",
+  "detached": "Se envió la solicitud, pero no se pudo verificar el nodo original. Consulta el resultado en la biblioteca."
+}

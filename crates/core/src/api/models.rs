@@ -188,6 +188,16 @@ impl Model {
         Some(mode.pricing_name().and_then(|name| self.input_pricing.get(name)?.get(key).copied()).unwrap_or(base))
     }
 
+    /// 指定时长有单独的每秒价格时，优先于该生成方式的通用单价
+    pub fn timed_unit_price(&self, key: &str, mode: InputMode, seconds: i64) -> Option<i64> {
+        self.duration_pricing
+            .get(mode.pricing_name().unwrap_or("text"))
+            .and_then(|tiers| tiers.get(key))
+            .and_then(|rates| rates.get(&seconds.to_string()))
+            .copied()
+            .or_else(|| self.unit_price(key, mode))
+    }
+
     /// 起始积分单价：已开放档位中大于 0 的最低一档
     pub fn starting_price(&self) -> Option<i64> {
         self.pricing.values().copied().filter(|price| *price > 0).min()

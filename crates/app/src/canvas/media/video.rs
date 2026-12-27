@@ -3,6 +3,7 @@
 pub(super) mod erase;
 mod local;
 mod picker;
+mod sample;
 
 use super::*;
 use shotpoet_player::{Decoder, Size, Source};

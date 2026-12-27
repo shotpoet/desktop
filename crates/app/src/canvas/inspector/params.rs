@@ -84,13 +84,7 @@ pub(in crate::canvas) fn unit_price(model: &Model, draft: &Value, inputs: &Value
     let key = pricing_key(string(&draft["resolution"]), string(&draft["quality"]));
     let mode = mode(draft, inputs);
     let seconds = draft["duration"].as_i64().unwrap_or_default();
-    let timed = model
-        .duration_pricing
-        .get(mode.pricing_name().unwrap_or("text"))
-        .and_then(|by| by.get(&key))
-        .and_then(|rates| rates.get(&seconds.to_string()))
-        .copied();
-    let price = timed.or_else(|| model.unit_price(&key, mode))?;
+    let price = model.timed_unit_price(&key, mode, seconds)?;
     let extra = if mode == InputMode::Reference {
         let step = model.reference_pricing.get(&key).copied().or(model.reference_credits).unwrap_or(0);
         step * i64::from(counts(inputs).references.saturating_sub(2))

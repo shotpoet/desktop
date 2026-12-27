@@ -81,7 +81,15 @@ impl Canvas {
                         .on_click(cx.listener(|this, _, _, cx| this.download_media(cx))),
                 );
         }
-        Some(div().v_flex().flex_none().children(self.erase_tools(node, cx)).child(tools).into_any_element())
+        Some(
+            div()
+                .v_flex()
+                .flex_none()
+                .children(self.sample_button(node, cx))
+                .children(self.erase_tools(node, cx))
+                .child(tools)
+                .into_any_element(),
+        )
     }
 
     fn favorite_output(&mut self, id: String, favorite: bool, cx: &mut Context<Self>) {

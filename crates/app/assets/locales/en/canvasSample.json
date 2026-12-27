@@ -1,0 +1,8 @@
+{
+  "retry": "Couldn’t confirm the result. Retry later on this canvas.",
+  "confirm": "Generate one {seconds}-second 1080p video from “{name}” for an estimated {credits} credits.",
+  "extra": "Reference videos cost an additional {unit} credits per second.",
+  "expires": "Preview expires on {time}",
+  "changed": "The price changed. Review the updated cost.",
+  "detached": "The video was submitted. Check the library for the result because the original node could not be verified."
+}
