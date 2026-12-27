@@ -2,5 +2,9 @@
   "reading": "Leyendo adjuntos…",
   "failed": "Sin enviar ({count})",
   "restore": "Restaurar",
-  "occupied": "Vacía el borrador actual antes de restaurar este mensaje."
+  "occupied": "Vacía el borrador actual antes de restaurar este mensaje.",
+  "missing": "Borradores de un chat eliminado",
+  "unassigned": "Borradores sin chat",
+  "recover": "Restaurar en otro chat",
+  "recoverHelp": "Crea un chat en este proyecto. Los mensajes en cola pasan a borradores para que los envíes manualmente."
 }

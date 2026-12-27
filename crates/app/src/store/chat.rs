@@ -15,6 +15,8 @@ use shotpoet_core::{
 };
 
 use super::{AppStore, StoreEvent};
+
+mod catalog;
 use crate::{
     chat::time::now_millis,
     i18n::{t, translate_server},
@@ -175,6 +177,7 @@ pub struct ChatState {
     turn_starts: RefCell<HashMap<String, i64>>,
     pub queues: HashMap<String, Vec<Queued>>,
     queue_projects: HashMap<String, String>,
+    pub(super) catalog_version: Option<i64>,
     removed: HashSet<Conversation>,
     creating: HashSet<String>,
     pending: usize,
@@ -612,6 +615,7 @@ impl AppStore {
         let after = after.min(self.chat.history.after);
         let rewinds = self.chat.history.rewinds;
         let limit = if after == 0 { PAGE } else { 0 };
+        let queued = self.queue_head(&session);
 
         cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move { client.messages(&session, after, limit, &watched).await }).await;
@@ -632,7 +636,11 @@ impl AppStore {
 
                         let changed = merge_messages(&mut this.messages, page.messages);
 
+                        let key = page.session.key.clone();
                         this.apply_session(page.session);
+                        if let Some(id) = queued {
+                            this.dispatch_queue(&key, id, cx);
+                        }
                         this.error = None;
 
                         if changed && this.follow {
@@ -735,49 +743,57 @@ impl AppStore {
         .detach();
     }
 
-    /// 当前对话之外有排队消息的对话同样读取状态，空闲后发出排队的第一条
+    /// 仅在发起状态查询前就位于队首的消息可以自动发出
+    fn queue_head(&self, key: &str) -> Option<u64> {
+        if self.chat.dispatching.contains(key)
+            || self.chat.stalled.contains(key)
+            || self.chat.queue_projects.get(key) != self.project.as_ref()
+            || !self.sessions.iter().any(|s| s.key == key)
+        {
+            return None;
+        }
+        self.chat.queues.get(key)?.first().map(|item| item.id)
+    }
+
+    /// 同一项目里其他会话也要等到成功读回空闲状态，读取失败时保留队列
     fn watch_queues(&mut self, cx: &mut Context<Self>) {
-        let current = self.session.as_ref().map(|session| session.key.clone());
-        let others: Vec<String> = self
-            .chat
-            .queues
-            .iter()
-            .filter(|(key, items)| !items.is_empty() && Some(key.as_str()) != current.as_deref())
-            .map(|(key, _)| key.clone())
-            .collect();
-
-        for key in others {
+        let current = self.session.as_ref().map(|session| session.key.as_str());
+        let epoch = self.epoch;
+        for key in self.chat.queues.keys().filter(|k| Some(k.as_str()) != current) {
+            let Some(id) = self.queue_head(key) else { continue };
+            let key = key.clone();
             let client = self.client.clone();
-
             cx.spawn(async move |this, cx| {
                 let target = key.clone();
                 let result = shotpoet_core::spawn(async move { client.messages(&target, i64::MAX / 2, 0, &[]).await }).await;
                 let _ = this.update(cx, |this, cx| {
-                    if let Ok(Ok(page)) = result {
+                    if this.epoch == epoch
+                        && this.queue_head(&key) == Some(id)
+                        && let Ok(Ok(page)) = result
+                        && page.session.key == key
+                    {
                         this.apply_session(page.session);
-                        this.dispatch_queues(cx);
+                        this.dispatch_queue(&key, id, cx);
+                        cx.notify();
                     }
                 });
             })
             .detach();
         }
-
-        self.dispatch_queues(cx);
     }
 
-    /// 各对话空闲且没有在发的排队消息时发出它排队的第一条；发送失败时放回队首并不再自动发出
-    pub fn dispatch_queues(&mut self, cx: &mut Context<Self>) {
-        if !self.agent_available() || self.acct.changing_team || self.agent_exit_pending() {
+    fn dispatch_queue(&mut self, key: &str, id: u64, cx: &mut Context<Self>) {
+        if !self.agent_available()
+            || self.acct.changing_team
+            || self.agent_exit_pending()
+            || self.queue_head(key) != Some(id)
+            || !self.chat.queues_ready(&self.sessions).iter().any(|ready| ready == key)
+        {
             return;
         }
-        let ready = self.chat.queues_ready(&self.sessions);
-
-        for key in ready {
-            let Some(item) = self.chat.queue_take_first(&key) else { continue };
-
-            self.chat.dispatching.insert(key.clone());
-            self.deliver_to(Some(key), item.input.clone(), None, Some(item), cx);
-        }
+        let Some(item) = self.chat.queue_take_first(key) else { return };
+        self.chat.dispatching.insert(key.to_owned());
+        self.deliver_to(Some(key.to_owned()), item.input.clone(), None, Some(item), cx);
     }
 
     /// 排进队列
@@ -791,6 +807,12 @@ impl AppStore {
     }
 
     pub fn dequeue(&mut self, session: &str, id: u64, cx: &mut Context<Self>) -> Option<Queued> {
+        if self.session.as_ref().is_none_or(|current| current.key != session)
+            || self.chat.queue_projects.get(session) != self.project.as_ref()
+            || self.agent_exit_pending()
+        {
+            return None;
+        }
         let item = self.chat.queue_remove(session, id)?;
 
         cx.notify();

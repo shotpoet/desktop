@@ -138,6 +138,7 @@ impl ChatPanel {
                 }
                 StoreEvent::OlderLoaded => cx.notify(),
                 StoreEvent::ConversationChanged(_) => this.switch_view(cx),
+                StoreEvent::RecoveredConversation(key, session, queued) => this.bring_back(key, session, queued, window, cx),
                 StoreEvent::DiscardConversation(key) => this.views.discard(key),
                 StoreEvent::ReplaceDone(seq, text) => {
                     if this.editing.as_ref().is_some_and(|edit| edit.seq == *seq && edit.editor.read(cx).value().trim() == text) {
@@ -418,6 +419,7 @@ impl Render for ChatPanel {
                 canvas(move |bounds, _, _| origin.set(bounds.origin), |_, _, _, _| {}).absolute().size_full()
             })
             .child(self.render_header(&snap, p, cx))
+            .children(self.orphan_notice(p, cx))
             .child(body)
             .child(div().id("chat-dock").v_flex().flex_none().gap(px(8.)).px(px(12.)).pb(px(12.)).child(dock))
             .when(self.popup.is_some(), |panel| panel.child(self.render_popup(&snap, p, cx)))

@@ -31,6 +31,25 @@ fn filled(draft: &Draft) -> bool {
 }
 
 impl Composer {
+    pub(in crate::chat) fn saved_conversations(&self) -> impl Iterator<Item = &Conversation> {
+        self.drafts.saved.iter().filter(|(_, draft)| filled(draft)).map(|(key, _)| key).chain(self.drafts.failed.keys())
+    }
+
+    pub(in crate::chat) fn restore_conversation(
+        &mut self,
+        old: &Conversation,
+        key: Conversation,
+        extra: Vec<Draft>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let drafts =
+            self.drafts.saved.remove(old).into_iter().filter(filled).chain(self.drafts.failed.remove(old).unwrap_or_default()).chain(extra);
+        for draft in drafts {
+            self.keep_failed(key.clone(), draft, window, cx);
+        }
+    }
+
     pub(in crate::chat) fn has_unsent(&self, cx: &App) -> bool {
         self.ready(cx) || self.drafts.saved.values().any(filled) || !self.drafts.failed.is_empty()
     }

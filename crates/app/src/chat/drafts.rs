@@ -1,6 +1,8 @@
 //! 切换会话时保留正在编辑的消息、手填答案、修改原因和结果卡引用
 
 use super::*;
+
+mod recovery;
 use crate::store::chat::{Conversation, Draft};
 
 #[derive(Default)]
@@ -64,7 +66,7 @@ impl ChatPanel {
         self.composer.read(cx).has_unsent(cx)
             || self.editing.as_ref().is_some_and(|edit| edit.changed(cx))
             || self.cards.filled(cx)
-            || self.views.saved.values().any(|view| view.editing.is_some() || view.cards.filled(cx))
+            || self.views.saved.values().any(|view| view.unsent(cx))
     }
 
     pub(super) fn switch_view(&mut self, cx: &mut Context<Self>) {

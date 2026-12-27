@@ -2,5 +2,9 @@
   "reading": "Reading attachments…",
   "failed": "Unsent ({count})",
   "restore": "Restore",
-  "occupied": "Clear the current draft before restoring this message."
+  "occupied": "Clear the current draft before restoring this message.",
+  "missing": "Deleted chat has unsent drafts",
+  "unassigned": "Drafts without a chat",
+  "recover": "Restore to new chat",
+  "recoverHelp": "Create a chat in this project. Queued messages become drafts that you send manually."
 }

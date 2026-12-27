@@ -118,6 +118,7 @@ pub enum StoreEvent {
     ConversationChanged(Box<Selection>),
     /// 本机在空项目发起的第一条对话已创建
     FirstConversation(chat::Conversation),
+    RecoveredConversation(chat::Conversation, String, Vec<chat::Draft>),
     /// 用户明确删除了对话或项目
     DiscardConversation(chat::Conversation),
     SendFailed(chat::Conversation, Box<chat::Draft>),
@@ -427,6 +428,7 @@ impl AppStore {
 
     fn reset_project(&mut self, project: Option<&str>, cx: &mut Context<Self>) {
         self.shift_conversation(cx);
+        self.chat.catalog_version = None;
         if self.project.as_deref() != project {
             self.chat.toasts.clear();
             self.storyboard.focus = None;
@@ -465,6 +467,7 @@ impl AppStore {
                 match result {
                     Ok(Ok(board)) => {
                         let sessions = board.sessions.clone();
+                        this.chat.catalog_version = Some(board.project.version);
                         this.board = Some(board);
                         this.rebuild_sources();
                         this.prefetch(cx);
@@ -552,13 +555,14 @@ impl AppStore {
         }
         let (Some(project), Some(board)) = (self.project.clone(), self.board.as_ref()) else { return };
         let known = board.project.version;
+        let catalog = self.chat.catalog_version;
         let epoch = self.epoch;
         let client = self.client.clone();
 
         cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move {
                 let version = client.project_version(&project).await?;
-                if version == known {
+                if version == known && catalog == Some(known) {
                     return Ok(None);
                 }
 
@@ -573,7 +577,13 @@ impl AppStore {
 
                 if matches!(result, Ok(Err(Error::Status { status: 403 | 404, .. }))) {
                     this.recheck_agent_access(cx);
-                } else if let Ok(Ok(Some(board))) = result {
+                } else if let Ok(Ok(Some(board))) = result
+                    && this.agent_available()
+                    && this.project.as_deref() == Some(board.project.key.as_str())
+                    && !this.chat.creating(&board.project.key)
+                    && this.board.as_ref().is_some_and(|current| current.project.version <= board.project.version)
+                {
+                    this.sync_sessions(&board, cx);
                     this.board = Some(board);
                     this.restore_held_edits();
                     this.rebuild_sources();
