@@ -1,0 +1,14 @@
+{
+  "title": "Unsent text",
+  "changed": "Your edit access changed. Find unsent text at the top of the canvas.",
+  "hint": "You can copy text that was unsent when your access changed. Leaving this canvas or revoking the link clears it. If you regain edit access, submit it manually.",
+  "leave": "Leaving this canvas clears the unsent text saved here.",
+  "name": "Name",
+  "text": "Node text",
+  "prompt": "Prompt",
+  "audio": "Lyrics and style",
+  "script": "Storyboard",
+  "comment": "Comment",
+  "copy": "Copy",
+  "copied": "Copied"
+}

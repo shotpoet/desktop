@@ -63,6 +63,10 @@ impl Comments {
 }
 
 impl Canvas {
+    pub(in crate::canvas) fn comment_draft_texts(&self, cx: &App) -> Vec<String> {
+        self.room.comments.drafts.iter().map(|draft| draft.input.read(cx).value().to_string()).collect()
+    }
+
     pub(super) fn open_thread(
         &mut self,
         spot: Spot,

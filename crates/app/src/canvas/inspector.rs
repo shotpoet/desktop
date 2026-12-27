@@ -400,6 +400,14 @@ impl Canvas {
         self.inspector.active.iter().chain(&self.inspector.held).any(|edit| edit.save_error.is_some() || edit.dirty() || edit.modified())
     }
 
+    pub(super) fn collect_guest_edits(&self, notes: &mut super::guest::Notes) {
+        for edit in self.inspector.active.iter().chain(&self.inspector.held).filter(|edit| edit.keep()) {
+            // 写入期间的编辑基准已包含提交值，仍以最后一次收到的节点为准
+            let received = self.node(&edit.key).filter(|node| edit.saving > 0 && edit.matches(node)).map(fields);
+            notes.node(received.as_ref().unwrap_or(&edit.base), &edit.value);
+        }
+    }
+
     pub(super) fn flush_inspector(&mut self, cx: &mut Context<Self>) {
         self.inspector.timer = None;
         let Some(edit) = self.inspector.active.as_mut() else { return };

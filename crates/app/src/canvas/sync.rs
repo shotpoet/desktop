@@ -102,6 +102,7 @@ impl Canvas {
     pub(super) fn deny_access(&mut self, cx: &mut Context<Self>) {
         self.failed = true;
         self.denied = true;
+        self.guest_notes = Default::default();
         self.read_only = true;
         self.sign_in = false;
         self.refresh_pending = false;
@@ -172,6 +173,7 @@ impl Canvas {
     }
 
     fn downgrade(&mut self, cx: &mut Context<Self>) {
+        self.retain_guest_text(cx);
         self.read_only = true;
         self.reset_editors(cx);
         self.update_live_access(cx);

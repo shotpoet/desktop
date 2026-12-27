@@ -71,6 +71,7 @@ Collaboration and generation tools depend on the site’s APIs. On sites that on
 - Use the share menu to copy a team link or create, change and revoke guest links. Choose **Open canvas link** in the project list and paste a link from the current site. Confirm the workspace switch when opening another team's canvas.
 - Project cards check the latest project details before renaming, deleting, linking, or unlinking. The sharing panel checks the guest link and its permissions before copying, changing access, or revoking the link. When another member has made a change, the app shows the latest state and waits for you to try again.
 - Anyone with a view link can view the canvas without signing in. Edit links let signed-in guests make changes. Guests cannot run generations, add files or access the team's disk library.
+- When a guest link changes to view only, use Unsent text at the top of the canvas to recover unsent node text, prompts, storyboard edits, and comments. Submit them manually if you regain edit access. Leaving the canvas or revoking the link clears this text.
 
 ## Build and run
 

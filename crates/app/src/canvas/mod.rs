@@ -31,6 +31,7 @@ mod assistant;
 mod close;
 mod edges;
 mod edit;
+mod guest;
 mod imports;
 mod inspector;
 mod layout;
@@ -95,6 +96,7 @@ pub struct Canvas {
     sign_in: bool,
     denied: bool,
     access_epoch: u64,
+    guest_notes: guest::Notes,
     client_key: String,
     board: String,
     name: String,
@@ -198,6 +200,7 @@ impl Canvas {
             sign_in: false,
             denied: false,
             access_epoch: 0,
+            guest_notes: Default::default(),
             selected: target.selected.clone(),
             client_key: new_key(),
             board: String::new(),
@@ -288,6 +291,9 @@ impl Canvas {
 
     fn leave_warning(&self, cx: &App) -> Option<String> {
         let mut warnings = Vec::new();
+        if self.guest_notes.any() {
+            warnings.push(t("canvasGuest.leave"));
+        }
         if self.has_comment_drafts() {
             warnings.push(t("canvasComments.leaveUnsaved"));
         } else if self.unsaved_edits() {
@@ -446,6 +452,17 @@ impl Canvas {
             }))
             .child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag));
         if ready && self.guest {
+            if self.guest_notes.any() {
+                header = header.child(button::outline("guest-notes", t("canvasGuest.title")).small().on_click(cx.listener(
+                    |this, _, window, cx| {
+                        if !this.denied && this.guest_notes.any() {
+                            this.guest_notes.open = true;
+                            this.focus.focus(window, cx);
+                            cx.notify();
+                        }
+                    },
+                )));
+            }
             let access = if self.read_only { "canvas.share.view" } else { "canvas.share.edit" };
             header = header.child(div().t_caption().text_color(p.secondary).child(t(access))).when(self.sign_in, |d| {
                 d.child(
@@ -704,6 +721,7 @@ impl Render for Canvas {
             .track_focus(&self.focus)
             .when(
                 self.focus.is_focused(window)
+                    && !self.guest_notes.open
                     && !self.selected.is_empty()
                     && !self.read_only
                     && !self.planning()
@@ -718,6 +736,7 @@ impl Render for Canvas {
         #[cfg(target_os = "macos")]
         let canvas = canvas.when(
             self.focus.is_focused(window)
+                && !self.guest_notes.open
                 && !self.planning()
                 && !self.inspector_focused(window, cx)
                 && self.viewer.is_none()
@@ -746,6 +765,14 @@ impl Render for Canvas {
 
         canvas
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.guest_notes.open {
+                    if event.keystroke.key == "escape" {
+                        this.guest_notes.open = false;
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                    return;
+                }
                 if this.cut.full() {
                     return;
                 }
@@ -797,6 +824,7 @@ impl Render for Canvas {
             .children(self.run_dialog(window, cx))
             .children(self.watch_dialog(window, cx))
             .children(self.node_history_dialog(window, cx))
+            .children(self.guest_notes_dialog(window, cx))
             .children(self.director_progress(cx))
             .into_any_element()
     }
