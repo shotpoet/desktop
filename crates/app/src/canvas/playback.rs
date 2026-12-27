@@ -6,6 +6,7 @@ use stream::{Face, Input, Wave};
 use tokio::sync::Semaphore;
 
 mod controls;
+mod preview;
 mod stream;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -49,8 +50,14 @@ fn fraction(x: Pixels, bounds: Bounds<Pixels>) -> f64 {
     (f64::from(f32::from(x - bounds.origin.x)) / f64::from(f32::from(bounds.size.width).max(1.))).clamp(0., 1.)
 }
 
+#[derive(Clone)]
+enum Controller {
+    Node(WeakEntity<Canvas>),
+    Preview(WeakEntity<Face>),
+}
+
 struct Card {
-    canvas: WeakEntity<Canvas>,
+    controller: Controller,
     track: Rc<Track>,
     size: XY,
     selected: bool,
@@ -66,7 +73,7 @@ struct Card {
 #[derive(Default)]
 pub(super) struct Playback {
     face: Option<Entity<Face>>,
-    gate: Option<Arc<Semaphore>>,
+    gate: std::cell::OnceCell<Arc<Semaphore>>,
     waves: HashMap<Rc<Track>, Wave>,
     gesture: Option<Gesture>,
     board: String,
@@ -164,7 +171,7 @@ impl Canvas {
             })
             .unwrap_or_default();
         Card {
-            canvas: cx.weak_entity(),
+            controller: Controller::Node(cx.weak_entity()),
             size,
             selected,
             capture: self.owner(),
@@ -178,7 +185,10 @@ impl Canvas {
         }
     }
 
-    pub(super) fn playback_input(&mut self, path: &str, cx: &App) -> Option<Input> {
+    pub(super) fn playback_input(&self, path: &str, cx: &App) -> Option<Input> {
+        if !path.starts_with(if self.guest { "/api/canvas/shared/" } else { "/api/files/" }) || path.contains(['\\', '#']) {
+            return None;
+        }
         let client = self.client(cx);
         let url = client.site().join(path).ok()?;
         if self.denied
@@ -192,7 +202,7 @@ impl Canvas {
         if url.is_empty() || self.guest && !headers.is_empty() {
             return None;
         }
-        let gate = self.playback.gate.get_or_insert_with(|| Arc::new(Semaphore::new(1))).clone();
+        let gate = self.playback.gate.get_or_init(|| Arc::new(Semaphore::new(1))).clone();
         let local = self.store.read(cx).local.as_ref().filter(|_| !self.guest).map(|l| l.workspace.clone());
         Some(Input { remote: shotpoet_player::Source::url(url, headers), local, gate })
     }

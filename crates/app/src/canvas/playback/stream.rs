@@ -87,6 +87,7 @@ pub(super) struct Face {
     pub manual: bool,
     input: Input,
     frame: Option<Arc<RenderImage>>,
+    seeking: Option<Bounds<Pixels>>,
     playback: Option<Task<()>>,
     stream: Option<Stream>,
     sound: bool,
@@ -97,8 +98,18 @@ pub(super) struct Face {
 impl Face {
     pub fn new(ui: Card, input: Input, cx: &mut Context<Self>) -> Self {
         cx.on_release(|this, cx| this.stop(cx)).detach();
-        let mut this =
-            Self { ui, input, manual: false, frame: None, playback: None, stream: None, sound: false, wave: None, alive: Arc::new(()) };
+        let mut this = Self {
+            ui,
+            input,
+            manual: false,
+            frame: None,
+            seeking: None,
+            playback: None,
+            stream: None,
+            sound: false,
+            wave: None,
+            alive: Arc::new(()),
+        };
         if this.ui.track.audio && this.ui.wave.is_none() {
             let input = this.input.clone();
             let id = this.ui.track.asset.clone();
@@ -121,12 +132,21 @@ impl Face {
 
     pub fn stop(&mut self, cx: &mut App) {
         self.alive = Arc::new(());
+        self.seeking = None;
         self.wave = None;
         self.playback = None;
         self.stream = None;
         if let Some(old) = self.frame.take() {
             cx.drop_image(old, None);
         }
+    }
+
+    pub fn suspend(&mut self, cx: &mut Context<Self>) {
+        self.ui.playing = false;
+        self.playback = None;
+        self.stream = None;
+        self.seeking = None;
+        cx.notify();
     }
 
     pub fn decoding(&self) -> bool {
@@ -139,6 +159,17 @@ impl Face {
 
     fn player(&self) -> Option<&Player> {
         self.stream.as_ref()?.0.as_ref().map(|(player, _)| player)
+    }
+
+    pub fn start_seek(&mut self, x: Pixels, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
+        self.seeking = Some(bounds);
+        self.command(Action::Seek(fraction(x, bounds)), cx);
+    }
+
+    fn end_seek(&mut self, e: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(bounds) = self.seeking.take() {
+            self.command(Action::Seek(fraction(e.position.x, bounds)), cx);
+        }
     }
 
     pub fn command(&mut self, action: Action, cx: &mut Context<Self>) {
@@ -181,6 +212,7 @@ impl Face {
         let gate = input.gate.clone();
         let id = self.ui.track.asset.clone();
         let preview = !self.manual;
+        let max_edge = if matches!(self.ui.controller, Controller::Preview(_)) { 1920 } else { 960 };
         let sound = !self.ui.muted;
         self.sound = sound;
         self.ui.failed = false;
@@ -191,7 +223,7 @@ impl Face {
             let Ok(permit) = gate.acquire_owned().await else { return };
             let source = input.resolve(id).await;
             let result = shotpoet_player::spawn(move || {
-                let options = PlayerOptions { max_edge: 960, fps: Some(30.), audio: sound, ..Default::default() };
+                let options = PlayerOptions { max_edge, fps: Some(30.), audio: sound, ..Default::default() };
                 let player = Player::open_sequence(Sequence::single(source)?, options)?;
                 Ok(Stream(Some((player, permit))))
             })
@@ -275,6 +307,14 @@ impl Face {
 
 impl Render for Face {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.ui.view(self.frame.clone(), cx.theme())
+        self.ui.view(self.frame.clone(), cx.theme()).when(matches!(self.ui.controller, Controller::Preview(_)), |view| {
+            view.on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+                if let Some(bounds) = this.seeking {
+                    this.command(Action::Seek(fraction(e.position.x, bounds)), cx);
+                }
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::end_seek))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::end_seek))
+        })
     }
 }

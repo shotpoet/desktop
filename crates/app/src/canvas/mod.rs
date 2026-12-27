@@ -177,6 +177,7 @@ impl Canvas {
         cx.observe_window_activation(window, |this, window, cx| {
             this.playback.focus(window.is_window_active(), cx);
             if !window.is_window_active() {
+                this.blur_gallery(cx);
                 this.space = false;
                 this.tools.enter_held = false;
                 this.release_tools(cx);
@@ -677,6 +678,7 @@ impl Render for Canvas {
             return table;
         }
         self.sync_follow(window);
+        let gallery = self.sync_gallery(cx);
         self.sync_playback(cx);
         let mut area = div()
             .relative()
@@ -740,7 +742,9 @@ impl Render for Canvas {
                     ),
                 );
             }
-            if let Some(view) = &self.viewer {
+            if let Some(view) = &self.viewer
+                && gallery.is_none()
+            {
                 area = area.child(div().absolute().inset_0().bg(p.overlay_image).occlude().p(px(50.)).child(view.clone()).child(
                     div().absolute().right(px(14.)).top(px(12.)).bg(p.surface).rounded_full().child(
                         tool("close-media", "close", "common.close", false, p).on_click(cx.listener(|this, _, _, cx| {
@@ -811,6 +815,9 @@ impl Render for Canvas {
 
         canvas
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.gallery_key(event, cx) {
+                    return;
+                }
                 if this.guest_notes.open {
                     if event.keystroke.key == "escape" {
                         this.guest_notes.open = false;
@@ -874,6 +881,7 @@ impl Render for Canvas {
             .children(self.results_popup(window, cx))
             .children(self.guest_notes_dialog(window, cx))
             .children(self.director_progress(cx))
+            .children(gallery)
             .into_any_element()
     }
 }

@@ -156,7 +156,6 @@ impl Canvas {
         self.at = 0;
         self.legacy_layout = false;
         self.room = Default::default();
-        self.viewer = None;
         self.video_posters.clear(cx);
         self.member_view = None;
         self.watch = None;
@@ -179,6 +178,8 @@ impl Canvas {
     fn reset_editors(&mut self, cx: &mut Context<Self>) {
         self.studio = Default::default();
         self.samples.clear();
+        self.stop_gallery(cx);
+        self.viewer = None;
         self.playback.clear(cx);
         self.access_epoch += 1;
         self.busy = false;

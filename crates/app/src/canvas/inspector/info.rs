@@ -21,7 +21,6 @@ struct Selection {
     version: String,
     output: String,
     expanded: bool,
-    preview: Option<Task<()>>,
 }
 
 impl Selection {
@@ -125,7 +124,7 @@ fn valid_file(path: &str, guest: bool) -> bool {
 struct Reference {
     source: String,
     image: Option<String>,
-    icon: &'static str,
+    kind: &'static str,
     label: String,
 }
 
@@ -136,7 +135,7 @@ fn references(record: &Value, guest: bool) -> Vec<Reference> {
         items.push(Reference {
             source: path.to_owned(),
             image: valid_file(path, guest).then(|| thumbnail(path)),
-            icon: "type-image",
+            kind: "image",
             label: t_with("composer.mention.image", &[("index", (i + 1).to_string())]),
         });
     }
@@ -144,16 +143,16 @@ fn references(record: &Value, guest: bool) -> Vec<Reference> {
         items.push(Reference {
             source: path.to_owned(),
             image: valid_file(path, guest).then(|| thumbnail(path)),
-            icon: "type-image",
+            kind: "image",
             label: t("canvas.edges.end"),
         });
     }
-    for (field, icon, key) in [("videos", "type-video", "composer.mention.video"), ("audios", "music", "composer.referenceAudio")] {
+    for (field, kind, key) in [("videos", "video", "composer.mention.video"), ("audios", "audio", "composer.referenceAudio")] {
         for (i, path) in array(&record[field]).iter().enumerate() {
             items.push(Reference {
                 source: string(path).to_owned(),
                 image: None,
-                icon,
+                kind,
                 label: t_with(key, &[("index", (i + 1).to_string())]),
             });
         }
@@ -186,12 +185,15 @@ impl Canvas {
             version: version_key(node).to_owned(),
             output: string(&out["id"]).to_owned(),
             expanded: false,
-            preview: None,
         };
         let paths = references(&node["generation"], self.guest).into_iter().filter_map(|item| item.image).collect();
         self.inspector.info.opened = Some(opened);
         self.store.update(cx, |store, cx| store.ensure_images(paths, cx));
         cx.notify();
+        self.fetch_info_size(path, cx);
+    }
+
+    pub(in crate::canvas) fn fetch_info_size(&self, path: String, cx: &mut Context<Self>) {
         if !valid_file(&path, self.guest) || self.inspector.info.sizes.contains_key(&path) {
             return;
         }
@@ -218,50 +220,21 @@ impl Canvas {
         .detach();
     }
 
-    fn view_reference(&mut self, path: String, picture: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.denied || self.viewer.is_some() || !valid_file(&path, self.guest) {
+    fn view_reference(&mut self, index: usize, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.denied || self.viewer.is_some() || !valid_file(path, self.guest) {
             return;
         }
         let Some(node) = self.selected.first().and_then(|key| self.node(key)) else { return };
         if !self.inspector.info.opened.as_ref().is_some_and(|opened| opened.matches(node)) {
             return;
         }
-        let client = self.client(cx);
-        let epoch = self.access_epoch;
-        if !picture {
-            let (url, headers) = client.file_source(&path);
-            if url.is_empty() {
-                return;
-            }
-            let source = shotpoet_player::Source::url(url, headers);
-            self.dismiss_node_info(cx);
-            self.focus.focus(window, cx);
-            self.viewer = Some(cx.new(|cx| crate::stages::storyboard::player::ShotPlayer::new(source, None, 16. / 9., 0., cx)).into());
-            cx.notify();
+        let refs = references(&node["generation"], self.guest);
+        if refs.get(index).is_none_or(|item| item.source != path) {
             return;
         }
-        let Some(opened) = &mut self.inspector.info.opened else { return };
-        opened.preview = Some(cx.spawn_in(window, async move |this, cx| {
-            let result = shotpoet_core::spawn(async move { client.bytes(&path).await }).await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                let Some(opened) = &mut this.inspector.info.opened else { return };
-                opened.preview = None;
-                if this.denied || this.access_epoch != epoch || this.viewer.is_some() {
-                    return;
-                }
-                if let Some(image) =
-                    result.ok().and_then(Result::ok).and_then(|(data, format)| crate::images::decode(data, format.as_deref()))
-                {
-                    this.dismiss_node_info(cx);
-                    this.focus.focus(window, cx);
-                    this.viewer = Some(cx.new(|_| surface::Still(image)).into());
-                } else {
-                    toast::error(cx, t("canvasLibrary.previewFailed"));
-                }
-                cx.notify();
-            });
-        }));
-        cx.notify();
+        let items = refs.into_iter().map(|item| (item.source, item.label, item.kind)).collect();
+        self.focus.focus(window, cx);
+        self.preview_references(string(&node["key"]).to_owned(), items, index, cx);
     }
 
     fn reuse_node_info(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -316,8 +289,9 @@ impl Canvas {
         self.store.read(cx).acct.models.iter().find(|m| m.id == id).map(|m| m.name.clone()).unwrap_or_else(|| id.to_owned())
     }
 
-    fn info_rows(&self, node: &Value, author: Option<&str>, cx: &App) -> Vec<(&'static str, String)> {
-        let out = output(node);
+    pub(in crate::canvas) fn info_table(&self, node: &Value, out: &Value, author: Option<&str>, cx: &App) -> Div {
+        let p = cx.theme();
+        let author = author.or_else(|| self.inspector.authors.get(string(&node["generation"]["key"])).and_then(Option::as_deref));
         let upload = node["kind"] == "asset";
         let record = if upload { &node["upload"] } else { &node["generation"] };
         let kind = media(node);
@@ -365,7 +339,19 @@ impl Canvas {
             }
         }
         rows.retain(|(_, value)| !value.is_empty());
-        rows
+        div().flex_none().v_flex().children(rows.into_iter().enumerate().map(|(i, (key, value))| {
+            div()
+                .flex_none()
+                .min_h(px(32.))
+                .h_flex()
+                .items_center()
+                .gap(px(12.))
+                .py(px(6.))
+                .t_caption()
+                .when(i > 0, |row| row.border_t_1().border_color(p.border))
+                .child(div().flex_none().text_color(p.tertiary).child(t(key)))
+                .child(div().flex_1().min_w_0().h_flex().justify_end().child(div().min_w_0().child(value)))
+        }))
     }
 
     fn info_body(&self, node: &Value, author: Option<&str>, expanded: bool, window: &Window, cx: &Context<Self>) -> AnyElement {
@@ -404,7 +390,11 @@ impl Canvas {
                 let images = &self.store.read(cx).images;
                 prompt = prompt.child(div().flex_none().h_flex().flex_wrap().gap(px(6.)).children(refs.into_iter().enumerate().map(
                     |(index, item)| {
-                        let picture = item.image.is_some();
+                        let glyph = match item.kind {
+                            "image" => "type-image",
+                            "video" => "type-video",
+                            _ => "music",
+                        };
                         let path = item.source;
                         let tile = div()
                             .id(("node-info-reference", index))
@@ -417,15 +407,15 @@ impl Canvas {
                             .justify_center()
                             .items_center()
                             .when(valid_file(&path, self.guest), |tile| {
-                                tile.cursor_pointer().hover(|v| v.opacity(0.8)).on_click(
-                                    cx.listener(move |this, _, window, cx| this.view_reference(path.clone(), picture, window, cx)),
-                                )
+                                tile.cursor_pointer()
+                                    .hover(|v| v.opacity(0.8))
+                                    .on_click(cx.listener(move |this, _, window, cx| this.view_reference(index, &path, window, cx)))
                             })
                             .tooltip(tooltip::text(item.label));
                         if let Some(path) = item.image.filter(|path| matches!(images.get(path), Some(crate::images::Thumb::Ready(_)))) {
                             tile.child(cover(images, Some(&path)))
                         } else {
-                            tile.child(icon(item.icon, 18, p.secondary))
+                            tile.child(icon(glyph, 18, p.secondary))
                         }
                     },
                 )));
@@ -458,21 +448,7 @@ impl Canvas {
             }
             body = body.child(prompt);
         }
-        let rows = self.info_rows(node, author, cx);
-        body.child(div().flex_none().v_flex().children(rows.into_iter().enumerate().map(|(i, (key, value))| {
-            div()
-                .flex_none()
-                .min_h(px(32.))
-                .h_flex()
-                .items_center()
-                .gap(px(12.))
-                .py(px(6.))
-                .t_caption()
-                .when(i > 0, |row| row.border_t_1().border_color(p.border))
-                .child(div().flex_none().text_color(p.tertiary).child(t(key)))
-                .child(div().flex_1().min_w_0().h_flex().justify_end().child(div().min_w_0().child(value)))
-        })))
-        .into_any_element()
+        body.child(self.info_table(node, out, author, cx)).into_any_element()
     }
 
     pub(super) fn node_info(

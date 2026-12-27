@@ -1,8 +1,6 @@
 //! 视口、节点、连接端口与画框。鼠标位置统一换算成画布坐标再做命中测试
 
 use super::*;
-use crate::stages::storyboard::player::ShotPlayer;
-use shotpoet_player::Source;
 
 pub(super) fn tool(id: impl Into<ElementId>, glyph: &str, label: &str, on: bool, p: Palette) -> Stateful<Div> {
     named_tool(id, glyph, t(label), on, p)
@@ -78,7 +76,7 @@ impl Canvas {
                     self.select(vec![id.clone()], cx);
                 }
                 if event.click_count == 1 && !event.modifiers.alt {
-                    self.defer_text_reveal(pos.0, cx);
+                    self.defer_node_reveal(pos.0, cx);
                 }
                 if event.click_count >= 2 && self.node(&id).is_some_and(|n| n["kind"] == "tool") {
                     self.open_director(id, cx);
@@ -416,45 +414,7 @@ impl Canvas {
             self.show_extractor(id, false, cx);
             return;
         }
-        let image = preview(n).and_then(|path| self.store.read(cx).image(path));
-        if media(n) == "image" {
-            if let Some(img) = image {
-                self.viewer = Some(cx.new(|_| Still(img)).into());
-            }
-            return;
-        }
-        let out = output(n);
-        let asset = out["id"].as_str().unwrap_or_default().to_owned();
-        let expected = asset.clone();
-        let epoch = self.access_epoch;
-        let url = out["video"]
-            .as_str()
-            .or_else(|| out["file"].as_str())
-            .filter(|s| s.starts_with("/api/"))
-            .map(|path| self.store.read(cx).client.file_source(path));
-        let workspace = self.store.read(cx).local.as_ref().map(|l| l.workspace.clone());
-        let r = self.boxes[&id];
-        let duration = layout::output_seconds(out).unwrap_or_default();
-        cx.spawn(async move |this, cx| {
-            let local = shotpoet_core::spawn(async move { workspace?.locate(&asset, None).await.ok().flatten() }).await.ok().flatten();
-            let _ = this.update(cx, |this, cx| {
-                if this.denied
-                    || this.access_epoch != epoch
-                    || this.viewer.is_some()
-                    || this.node(&id).is_none_or(|node| output(node)["id"].as_str().unwrap_or_default() != expected)
-                {
-                    return;
-                }
-                let source = local
-                    .map(|file| Source::path(file.to_string_lossy().into_owned()))
-                    .or_else(|| url.map(|(url, headers)| Source::url(url, headers)));
-                if let Some(source) = source {
-                    this.viewer = Some(cx.new(|cx| ShotPlayer::new(source, image.map(ImageSource::from), r.w / r.h, duration, cx)).into());
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
+        self.preview_results(&id, cx);
     }
 
     pub(super) fn surface(&mut self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
@@ -531,12 +491,5 @@ impl Canvas {
             );
         }
         stage.into_any_element()
-    }
-}
-
-pub(super) struct Still(pub(super) std::sync::Arc<Image>);
-impl Render for Still {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        img(self.0.clone()).size_full().object_fit(ObjectFit::Contain)
     }
 }

@@ -34,9 +34,14 @@ impl Edit {
 
 impl Canvas {
     // 双击期间，单击引起的居中或侧栏展开不能改变指针下的节点
-    pub(in crate::canvas) fn defer_text_reveal(&mut self, x: f32, cx: &mut Context<Self>) {
+    pub(in crate::canvas) fn defer_node_reveal(&mut self, x: f32, cx: &mut Context<Self>) {
         let [key] = self.selected.as_slice() else { return };
-        if self.read_only || !self.node(key).is_some_and(|n| matches!(layout::media(n), "text" | "script")) {
+        if !self.node(key).is_some_and(|node| match layout::media(node) {
+            "text" | "script" => !self.read_only,
+            "tool" => true,
+            "image" | "video" | "audio" => !layout::output(node).is_null(),
+            _ => false,
+        }) {
             return;
         }
         let covered = x >= self.size.0 - self.inspector_width();
@@ -51,7 +56,10 @@ impl Canvas {
                 this.inspector.pending_reveal = None;
                 if this.selected.len() == 1
                     && this.selected[0] == key
-                    && !this.read_only
+                    && !this.denied
+                    && !this.closing
+                    && this.viewer.is_none()
+                    && this.director.is_none()
                     && this.drag.is_none()
                     && this.panel.is_none()
                     && (this.camera, this.scale) == from

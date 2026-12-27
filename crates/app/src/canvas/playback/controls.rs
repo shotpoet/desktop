@@ -27,7 +27,7 @@ impl Card {
         } else {
             p.on_image
         };
-        let canvas = self.canvas.clone();
+        let controller = self.controller.clone();
         let track = self.track.clone();
         div()
             .id(label)
@@ -46,6 +46,16 @@ impl Card {
                 if !plain(e) {
                     return;
                 }
+                let canvas = match &controller {
+                    Controller::Node(canvas) => canvas,
+                    Controller::Preview(player) => {
+                        cx.stop_propagation();
+                        if let Some(action) = action {
+                            let _ = player.update(cx, |this, cx| this.command(action, cx));
+                        }
+                        return;
+                    }
+                };
                 let _ = canvas.update(cx, |this, cx| {
                     if this.space || this.hand {
                         return;
@@ -62,7 +72,7 @@ impl Card {
     }
 
     fn seek(&self, p: Palette) -> Stateful<Div> {
-        let owner = self.canvas.clone();
+        let controller = self.controller.clone();
         let track = self.track.clone();
         let bounds = Rc::new(Cell::new(Bounds::default()));
         let area = bounds.clone();
@@ -78,6 +88,14 @@ impl Card {
                 if !plain(event) {
                     return;
                 }
+                let owner = match &controller {
+                    Controller::Node(owner) => owner,
+                    Controller::Preview(player) => {
+                        cx.stop_propagation();
+                        let _ = player.update(cx, |this, cx| this.start_seek(event.position.x, bounds.get(), cx));
+                        return;
+                    }
+                };
                 let _ = owner.update(cx, |this, cx| {
                     if this.space || this.hand {
                         return;
@@ -134,11 +152,20 @@ impl Card {
     pub(super) fn view(&self, image: Option<Arc<RenderImage>>, p: Palette) -> Div {
         let (w, h) = self.size;
         let audio = self.track.audio;
-        let base = div()
-            .relative()
-            .size_full()
-            .when(audio, |d| d.bg(p.surface))
-            .when_some(image, |d, image| d.child(img(image).absolute().inset_0().size_full().object_fit(ObjectFit::Contain)));
+        let preview = matches!(self.controller, Controller::Preview(_));
+        let base = div().relative().size_full().when(audio, |d| d.bg(p.surface)).when(preview, |d| d.rounded(px(16.))).when_some(
+            image,
+            |d, image| {
+                d.child(
+                    img(image)
+                        .absolute()
+                        .inset_0()
+                        .size_full()
+                        .object_fit(ObjectFit::Contain)
+                        .when(preview, |image| image.rounded(px(16.))),
+                )
+            },
+        );
         if !audio && !self.selected {
             return base.when(self.playing, |d| {
                 d.child(
@@ -173,6 +200,31 @@ impl Card {
                     .child(mute),
             );
         }
+        let base = if let Controller::Preview(player) = &self.controller {
+            let player = player.clone();
+            base.child(
+                div()
+                    .id("preview-toggle")
+                    .absolute()
+                    .inset_0()
+                    .bottom(px(46.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .when(!self.playing, |layer| {
+                        layer.child(div().rounded_full().bg(p.overlay_image).child(self.button(Some(Action::Toggle), p)))
+                    })
+                    .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                        if plain(event) {
+                            cx.stop_propagation();
+                            let _ = player.update(cx, |this, cx| this.command(Action::Toggle, cx));
+                        }
+                    }),
+            )
+        } else {
+            base
+        };
         base.child(
             div()
                 .absolute()

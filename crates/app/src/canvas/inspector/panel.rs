@@ -351,6 +351,7 @@ impl Canvas {
             .items_center()
             .child(div().t_body_strong().flex_1().truncate().child(title))
             .children(self.selection_badge(&edit.key, p))
+            .children(self.preview_control(&node, cx))
             .children(info)
             .when(edit.kind == "draft", |b| b.child(label(t("canvas.labels.draft"), p)))
             .when(self.owner() && self.accepts_inputs(&node), |b| {
