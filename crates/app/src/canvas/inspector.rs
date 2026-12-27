@@ -20,6 +20,7 @@ use crate::ui::{
     toast,
 };
 
+mod cancel;
 mod changes;
 mod controls;
 pub(super) mod enhance;
@@ -67,6 +68,8 @@ pub(super) struct Inspector {
     held: Vec<Edit>,
     pub(super) pending_wire: Option<(EntityId, Vec<Value>, Value)>,
     authors: HashMap<String, Option<String>>,
+    cancellable: HashSet<String>,
+    cancelling: Option<String>,
     pub(super) fork: Option<(EntityId, String)>,
     audio: Option<Vec<Value>>,
     voices: Option<fixed::Voices>,
@@ -193,24 +196,27 @@ impl Canvas {
             return None;
         }
         let record = &node["generation"];
-        let key = record["key"].as_str().filter(|s| !s.is_empty())?;
+        let key = cancel::generation_key(record)?;
         if let Some(name) = self.inspector.authors.get(key) {
             return Some(name.clone().unwrap_or_else(|| "—".to_owned()));
         }
-        let name = |member: &Value| {
-            let name = member["name"].as_str()?.trim();
-            (!name.is_empty()).then(|| if member["self"] == true { format!("{name}{}", t("account.team.you")) } else { name.to_owned() })
-        };
-        if let Some(author) = name(&record["member"]) {
+        if let Some(author) = cancel::member_name(record) {
             self.inspector.authors.insert(key.to_owned(), Some(author.clone()));
             return Some(author);
         }
+        if self.owner() && running(node) {
+            return Some("—".to_owned());
+        }
         let key = key.to_owned();
         let client = self.client(cx);
+        let epoch = self.access_epoch;
         self.inspector.authors.insert(key.clone(), None);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(180)).await;
             let selected = this.update(cx, |this, _| {
+                if epoch != this.access_epoch {
+                    return false;
+                }
                 let selected = !this.guest
                     && !this.denied
                     && this.selected.len() == 1
@@ -229,7 +235,10 @@ impl Canvas {
                 && reply["generation"]["key"] == key
             {
                 let _ = this.update(cx, |this, cx| {
-                    this.inspector.authors.insert(key, name(&reply["generation"]["member"]));
+                    if epoch != this.access_epoch || this.denied || this.client(cx).workspace_gone() {
+                        return;
+                    }
+                    this.inspector.authors.insert(key, cancel::member_name(&reply["generation"]));
                     cx.notify();
                 });
             }

@@ -1,0 +1,13 @@
+{
+  "preparing": "準備中",
+  "moderating": "審核中",
+  "queued": "排隊中",
+  "revising": "調整提示詞中",
+  "retrying": "正在重試",
+  "saving": "儲存中",
+  "merging": "合併中",
+  "cancelling": "正在取消生成",
+  "partial": "僅取消尚未開始的結果，生成中的結果將繼續。",
+  "changed": "生成狀態或節點版本已變更，請檢查後重試。",
+  "unconfirmed": "取消結果尚未確認，正在重新整理生成狀態。"
+}

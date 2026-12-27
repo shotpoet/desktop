@@ -158,12 +158,7 @@ impl Canvas {
         let p = cx.theme();
         let mut footer = section().border_t_1().border_color(p.border).p(px(16.));
         if running(node) {
-            let path = format!("/api/generations/{}/cancel", edit.version);
-            return footer.child(
-                button::outline("canvas-cancel-generation", t("agent.assets.cancelGeneration"))
-                    .disabled(self.busy)
-                    .on_click(cx.listener(move |this, _, _, cx| this.send(Method::POST, path.clone(), json!({}), cx))),
-            );
+            return self.generation_progress(footer, node, p, cx);
         }
         if node["bypass"] == true {
             return footer.child(label(t("canvas.node.bypassed"), p));
@@ -205,12 +200,13 @@ impl Canvas {
                     cx.notify();
                 })))
             })
-            .child(
-                button::primary("canvas-generate", title)
-                    .disabled(disabled)
-                    .fill()
-                    .on_click(cx.listener(|this, _, _, cx| this.generate_selected(cx))),
-            )
+            .child(button::primary("canvas-generate", title).disabled(disabled).fill().on_click(cx.listener(
+                |this, event: &ClickEvent, _, cx| {
+                    if event.click_count() <= 1 {
+                        this.generate_selected(cx);
+                    }
+                },
+            )))
     }
 
     pub(super) fn inspector_popup(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -339,10 +335,8 @@ impl Canvas {
             body = body.child(label(t("canvas.run.locked"), p));
         }
         if self.owner() && generation && !locked {
-            if let Some(error) =
-                array(&node["generation"]["outputs"]).iter().find_map(|o| o["error"].as_str().filter(|text| !text.is_empty()))
-            {
-                body = body.child(div().t_small().text_color(p.warning).child(crate::i18n::translate_server(error)));
+            if let Some(error) = cancel::generation_error(&node) {
+                body = body.child(div().t_small().text_color(p.warning).child(error));
             }
             let changed = self.stale_sources(&node);
             if !changed.is_empty() {

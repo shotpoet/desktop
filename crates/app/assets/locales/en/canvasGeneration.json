@@ -1,0 +1,13 @@
+{
+  "preparing": "Preparing",
+  "moderating": "In review",
+  "queued": "Queued",
+  "revising": "Revising prompt",
+  "retrying": "Retrying",
+  "saving": "Saving",
+  "merging": "Merging",
+  "cancelling": "Cancelling generation",
+  "partial": "Only pending outputs will be cancelled. Outputs already in progress will continue.",
+  "changed": "The generation status or node version changed. Check the node and try again.",
+  "unconfirmed": "Cancellation is unconfirmed. Refreshing the generation status."
+}

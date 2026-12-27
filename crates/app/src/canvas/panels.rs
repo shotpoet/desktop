@@ -310,6 +310,7 @@ impl Canvas {
                             })));
                         }
                     }
+                    body = body.children(self.cancel_action(node, p, cx));
                 }
                 if self.can_download_selection() {
                     let label = if self.selected.len() > 1 { "canvas.menu.downloadSelected" } else { "common.download" };

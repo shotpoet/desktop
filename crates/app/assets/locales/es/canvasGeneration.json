@@ -1,0 +1,13 @@
+{
+  "preparing": "En preparación",
+  "moderating": "En revisión",
+  "queued": "En cola",
+  "revising": "Ajustando el prompt",
+  "retrying": "Reintentando",
+  "saving": "Guardando",
+  "merging": "Combinando",
+  "cancelling": "Cancelando la generación",
+  "partial": "Solo se cancelarán los resultados pendientes. Los que ya están en curso continuarán.",
+  "changed": "Cambió el estado de la generación o la versión del nodo. Revisa el nodo e inténtalo de nuevo.",
+  "unconfirmed": "No se ha confirmado la cancelación. Actualizando el estado de la generación."
+}

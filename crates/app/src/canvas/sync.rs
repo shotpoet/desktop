@@ -487,6 +487,16 @@ impl Canvas {
         }
     }
 
+    pub(super) fn refresh_after_cancel(&mut self, cx: &mut Context<Self>) {
+        self.busy = false;
+        self.refresh_pending = true;
+        self.full_pending = true;
+        self.store.update(cx, |s, cx| s.load_profile(cx));
+        self.watch_outputs(cx);
+        self.run_next(cx);
+        cx.notify();
+    }
+
     /// 生成进度按生成记录查询，节点切换版本后丢弃上个版本的响应
     fn watch_outputs(&mut self, cx: &mut Context<Self>) {
         use futures::{StreamExt as _, stream};
@@ -525,7 +535,7 @@ impl Canvas {
             .await;
             let _ = this.update(cx, |this, cx| {
                 this.watch = None;
-                if this.read_only {
+                if !this.owner() || this.denied || this.client(cx).workspace_gone() {
                     return;
                 }
                 let mut changed = false;
@@ -538,16 +548,24 @@ impl Canvas {
                             this.store.update(cx, |_, cx| cx.emit(SessionExpired));
                             return;
                         }
-                        Err(Error::Status { status: 403 | 404, .. }) => continue,
+                        Err(Error::Status { status: 403 | 404, .. }) => {
+                            this.forget_cancellation(&id, cx);
+                            continue;
+                        }
                         Err(_) => {
                             retry = true;
                             continue;
                         }
                     };
                     let next = &body["generation"];
-                    if key(next) != id || !next["outputs"].is_array() {
+                    if key(next) != id
+                        || !next["outputs"].is_array()
+                        || !this.nodes.iter().any(|n| key(&n["generation"]) == id && pending(n))
+                    {
+                        this.forget_cancellation(&id, cx);
                         continue;
                     }
+                    this.remember_generation(next, cx);
                     for n in this.nodes.iter_mut().filter(|n| key(&n["generation"]) == id && pending(n)) {
                         let record = &mut n["generation"];
                         if let Some(outputs) = record["outputs"].as_array_mut() {

@@ -308,10 +308,12 @@ impl Canvas {
             img(image).object_fit(ObjectFit::Contain).size_full().into_any_element()
         } else if let Some(poster) = self.video_posters.get(n) {
             img(poster.image.clone()).object_fit(ObjectFit::Contain).size_full().into_any_element()
+        } else if out["status"] == "failed" && out["error"] == "Cancelled by the user" {
+            cover("close", "errors.agent.assetCancelled", p).into_any_element()
         } else if out["status"] == "failed" {
             cover("retry", "canvas.list.status.failed", p).into_any_element()
         } else if matches!(out["status"].as_str(), Some("pending" | "running" | "queued")) {
-            cover("progress-ring", "canvas.list.status.running", p).into_any_element()
+            cover("progress-ring", self.generation_stage(n, out), p).into_any_element()
         } else if !prompt(n).is_empty() {
             div()
                 .size_full()

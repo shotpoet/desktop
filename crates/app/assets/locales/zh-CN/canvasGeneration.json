@@ -1,0 +1,13 @@
+{
+  "preparing": "准备中",
+  "moderating": "审核中",
+  "queued": "排队中",
+  "revising": "调整提示词中",
+  "retrying": "正在重试",
+  "saving": "保存中",
+  "merging": "合并中",
+  "cancelling": "正在取消生成",
+  "partial": "仅取消尚未开始的结果，生成中的结果将继续。",
+  "changed": "生成状态或节点版本已变化，请检查后重试。",
+  "unconfirmed": "取消结果未确认，正在刷新生成状态。"
+}
