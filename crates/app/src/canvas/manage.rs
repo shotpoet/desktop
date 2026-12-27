@@ -1,5 +1,6 @@
 //! 编组、画框、模板的名称与成员管理
 
+pub(super) mod frames;
 mod groups;
 pub(super) mod templates;
 
@@ -11,6 +12,7 @@ pub(super) struct Manage {
     pub(super) list: panels::List,
     templates: templates::Templates,
     pub(super) frame: String,
+    created_frame: Option<String>,
     pub(super) group: Option<Value>,
     pub(super) created: Option<String>,
     pub(super) group_scroll: ScrollHandle,
@@ -52,7 +54,7 @@ impl Canvas {
             }
             cx.notify();
             let value = input.read(cx).value().trim().to_owned();
-            if value.is_empty() || value == old || this.read_only {
+            if (value.is_empty() && panel != Panel::Frame) || value == old || this.read_only {
                 return;
             }
             match panel {
@@ -159,11 +161,8 @@ impl Canvas {
         if !shown.is_empty() {
             if !self.auto && frame["locked"] != true {
                 body = body.child(button::outline("tidy-frame", t("canvas.frames.tidy")).small().icon("tidy").on_click(cx.listener({
-                    let shown = shown.clone();
-                    move |this, _, _, cx| {
-                        this.select(shown.clone(), cx);
-                        this.tidy("all", cx);
-                    }
+                    let id = id.clone();
+                    move |this, _, _, cx| this.tidy_frame(&id, cx)
                 })));
             }
             body = body.child(
@@ -191,7 +190,7 @@ impl Canvas {
             move |this, _, _, cx| {
                 this.panel = None;
                 this.anchor = None;
-                this.send(Method::DELETE, this.endpoint(&format!("frames/{id}")), Value::Null, cx);
+                this.remove_frame(&id, cx);
             },
         )))
     }

@@ -325,7 +325,11 @@ def patch_nodes(data, body):
         for patch in body.get(field, []):
             item = find(data[field], patch['key'])
             if item is None:
-                return 404, {}
+                return (409 if any(k.startswith('expect') for k in patch) else 404), {}
+            if field == 'nodes' and patch.get('frame') and not find(data['frames'], patch['frame']):
+                return (409 if 'expectFrame' in patch else 404), {}
+            if 'expectPosition' in patch and data['board']['mode'] != 'free':
+                return 409, {}
             if any(item.get(k) != v for k, v in patch.get('expect', {}).items()):
                 return 409, {}
             for before, field_name in [('expectScript', 'script'), ('expectScene', 'scene'), ('expectText', 'text'), ('expectName', 'name'), ('expectFrame', 'frame')]:
@@ -495,12 +499,19 @@ def board_request(method, part, body, db, data):
         return 201, group
     if part == 'frames':
         frame = dict(body)
-        for key in frame.pop('members', []):
-            find(nodes, key)['frame'] = frame['key']
+        members = [find(nodes, key) for key in frame.pop('members', [])]
+        if any(member is None for member in members):
+            return 404, {}
+        if find(data['frames'], frame['key']):
+            return 409, {}
+        for member in members:
+            member['frame'] = frame['key']
         data['frames'].append(frame)
         return 201, frame
     if part.startswith('frames/') and method == 'DELETE':
         key = part.split('/')[1]
+        if not find(data['frames'], key):
+            return 404, {}
         data['frames'] = [f for f in data['frames'] if f['key'] != key]
         for item in nodes:
             if item.get('frame') == key:

@@ -383,41 +383,11 @@ impl Canvas {
         }
     }
 
-    pub(super) fn move_to_frame(&mut self, frame: &str, cx: &mut Context<Self>) {
-        self.panel = None;
-        let nodes: Vec<_> = self
-            .selected
-            .iter()
-            .filter_map(|id| self.node(id))
-            .filter_map(|n| {
-                let old = n["frame"].as_str().unwrap_or_default();
-                (old != frame).then(|| json!({"key":key(n),"frame":frame,"expectFrame":old}))
-            })
-            .collect();
-        if !nodes.is_empty() {
-            self.change(json!({"nodes":nodes}), cx);
-        }
-    }
-
-    pub(super) fn frame(&mut self, cx: &mut Context<Self>) {
-        if !self.realtime() {
-            return;
-        }
-        let rect = self.extent(true).map(Rect::around).unwrap_or_else(|| {
-            let (x, y) = self.center();
-            let (x, y) = self.world(x, y);
-            Rect { x: x - 320., y: y - 200., w: 640., h: 400. }
-        });
-        let title = t_with("canvas.frames.defaultTitle", &[("number", (self.frames.len() + 1).to_string())]);
-        let body = json!({"key":new_key(),"members":self.selected,"x":rect.x,"y":rect.y,"w":rect.w,"h":rect.h,"title":title,"color":self.frames.len()%7,"collapsed":false,"locked":false});
-        self.send(Method::POST, self.endpoint("frames"), body, cx);
-    }
-
     pub(super) fn mode_request(&self) -> Value {
         let mut body = json!({"layoutVersion":LAYOUT_VERSION,"expectMode":if self.auto {"auto"} else {"free"}});
         if self.auto {
             let visible = layout::visible(&self.nodes, &self.groups, &[], self.manage.solo.as_deref(), self.manage.hide_ungrouped);
-            let boxes = layout::arrange(&self.nodes, &visible, None);
+            let (boxes, rects) = layout::arrange_frames(&self.nodes, &visible, &self.frames, true);
             body["mode"] = json!("free");
             body["positions"] = json!({});
             for (id, r) in &boxes {
@@ -426,14 +396,9 @@ impl Canvas {
             if self.realtime() {
                 let mut frames = Vec::new();
                 for f in &self.frames {
-                    let Some(outer) =
-                        visible.iter().filter(|n| n["frame"] == f["key"]).filter_map(|n| boxes.get(key(n))).copied().reduce(Rect::union)
-                    else {
-                        continue;
-                    };
-                    let r = outer.around();
-                    frames.push(json!({"key":key(f),"x":r.x.round(),"y":r.y.round(),"w":r.w,"h":r.h,
-                        "expect":{"x":f["x"],"y":f["y"],"w":f["w"],"h":f["h"]}}));
+                    let Some(r) = rects.get(key(f)) else { continue };
+                    let rect = Rect { x: r.x.round(), y: r.y.round(), ..*r };
+                    frames.push(manage::frames::geometry(f, Some(rect)));
                 }
                 body["frames"] = Value::Array(frames);
             }
@@ -463,6 +428,9 @@ impl Canvas {
             self.fit(false);
             self.viewport_changed(cx);
             return;
+        }
+        if how == "all" && self.selected.is_empty() && self.realtime() && !self.frames.is_empty() {
+            return self.tidy_frames(cx);
         }
         let mut changes = Vec::new();
         let mut visible = self.visible_nodes();

@@ -23,6 +23,7 @@ pub(super) struct Command {
 #[derive(Clone)]
 enum Guard {
     Group { id: String, name: String, hidden: bool },
+    Frame(manage::frames::Guard),
 }
 
 impl Guard {
@@ -32,6 +33,7 @@ impl Guard {
 
     fn matches(&self, content: &Content) -> bool {
         match self {
+            Self::Frame(guard) => guard.matches(content),
             Self::Group { id, name, hidden } => {
                 content.groups.iter().any(|g| key(g) == id && g["name"] == *name && (g["hidden"] == true) == *hidden)
             }
@@ -55,6 +57,11 @@ pub(super) enum Direction {
 }
 
 impl Command {
+    fn frame(path: String, guard: manage::frames::Guard) -> Self {
+        let (method, path, body) = guard.request(path);
+        Self::new(method, path, body).guarded(Guard::Frame(guard))
+    }
+
     fn new(method: Method, path: String, body: Value) -> Self {
         Self { method, path, body, guard: None, on_success: None }
     }
@@ -508,6 +515,14 @@ impl Canvas {
         self.run_next(cx);
     }
 
+    pub(super) fn send_frame(&mut self, guard: manage::frames::Guard, cx: &mut Context<Self>) {
+        if self.read_only || !self.realtime() || self.board.is_empty() {
+            return;
+        }
+        self.writes.push_back((Command::frame(self.endpoint("frames"), guard), Direction::Normal));
+        self.run_next(cx);
+    }
+
     pub(super) fn send_edit(&mut self, id: EntityId, patch: Value, cx: &mut Context<Self>) {
         let body = json!({"nodes":[patch], "layoutVersion":LAYOUT_VERSION});
         let command = Command::new(Method::PATCH, self.endpoint("nodes"), body);
@@ -579,6 +594,17 @@ impl Canvas {
                 }
                 if let Some(guard) = request.guard.as_deref() {
                     let snapshot = client.canvas_snapshot(&id, &slug, team.as_deref()).await?;
+                    if matches!(guard, Guard::Frame(_))
+                        && (!client.has_session()
+                            || snapshot.content.at == 0
+                            || if client.is_canvas_guest() {
+                                snapshot.content.access.as_deref() != Some("edit")
+                            } else {
+                                snapshot.content.access.as_deref().is_some_and(|s| !s.is_empty() && s != "own")
+                            })
+                    {
+                        return Err(Error::Status { status: 403, message: String::new() });
+                    }
                     if key(&snapshot.board) != board || !guard.matches(&snapshot.content) {
                         return Err(Error::Status { status: 409, message: String::new() });
                     }
@@ -594,7 +620,13 @@ impl Canvas {
                     return client.canvas_write(&id, Method::PATCH, &request.path, &json!({"name": request.body["name"]})).await;
                 }
                 if realtime {
-                    client.canvas_write(&id, request.method.clone(), &request.path, &request.body).await
+                    let reply = client.canvas_write(&id, request.method.clone(), &request.path, &request.body).await?;
+                    if let Some(Guard::Frame(guard)) = request.guard.as_deref()
+                        && let Some(body) = guard.restore()
+                    {
+                        client.canvas_write(&id, Method::PATCH, &format!("/api/canvas/boards/{board}/nodes"), &body).await?;
+                    }
+                    Ok(reply)
                 } else {
                     client.snapshot_write(&id, &slug, request.method.clone(), &request.path, &request.body).await
                 }
@@ -703,6 +735,9 @@ impl Canvas {
             }
         }
         let path = &command.path;
+        if let Some(Guard::Frame(guard)) = command.guard.as_deref() {
+            self.frame_saved(guard, reply, direction == Direction::Normal);
+        }
         if path == &self.endpoint("groups") || path.starts_with("/api/canvas/groups/") {
             if command.method == Method::POST && direction == Direction::Normal && !key(reply).is_empty() {
                 self.manage.created = Some(key(reply).to_owned());
@@ -867,14 +902,8 @@ impl Canvas {
             let expected = self.removal_state(nodes.iter(), array(&reply["changed"]), false);
             Some(Command::new(Method::POST, self.endpoint("removals"), json!({"nodes":ids,"subtree":false,"expect":expected})))
         };
-        if cmd.method == Method::POST && path == &self.endpoint("frames") && !key(reply).is_empty() {
-            return Some(Command::new(Method::DELETE, format!("{path}/{}", key(reply)), Value::Null));
-        }
-        if cmd.method == Method::DELETE && path.starts_with(&self.endpoint("frames/")) {
-            let id = path.rsplit('/').next()?;
-            let mut frame = self.frames.iter().find(|f| key(f) == id)?.clone();
-            frame["members"] = json!(self.nodes.iter().filter(|n| n["frame"] == id).map(key).collect::<Vec<_>>());
-            return Some(Command::new(Method::POST, self.endpoint("frames"), frame));
+        if let Some(Guard::Frame(guard)) = cmd.guard.as_deref() {
+            return Some(Command::frame(self.endpoint("frames"), guard.reversed(reply)));
         }
         if cmd.method == Method::POST && path == &self.endpoint("groups") && !key(reply).is_empty() {
             let members = reply["members"].as_array()?;
@@ -920,6 +949,11 @@ impl Canvas {
                 "auto" => {
                     back["positions"] = body["expectPositions"].clone();
                     back["expectPositions"] = json!({});
+                    if self.realtime() && !self.frames.is_empty() {
+                        back["frames"] = Value::Array(
+                            self.frames.iter().map(|f| manage::frames::geometry(f, Some(manage::frames::bounds(f)))).collect(),
+                        );
+                    }
                 }
                 _ => return None,
             }
@@ -959,6 +993,13 @@ impl Canvas {
             if let Some(scene) = change.get("scene") {
                 patch["expectScene"] = scene.clone();
             }
+            // 仅移动时核对归属，仅改变归属时也核对当时的位置
+            if let Some(frame) = change.get("expectFrame").filter(|_| change.get("frame").is_none()) {
+                patch["expectFrame"] = frame.clone();
+            }
+            if let Some(position) = change.get("expectPosition").filter(|_| !layout::positioned(change) && change["unplaced"] != true) {
+                patch["expectPosition"] = position.clone();
+            }
             if layout::positioned(change) || change["unplaced"] == true {
                 patch["expectPosition"] = json!({"x":change["x"],"y":change["y"]});
                 if layout::positioned(node) {
@@ -986,7 +1027,7 @@ impl Canvas {
         let mut frames = vec![];
         for change in array(&body["frames"]) {
             let current = self.frames.iter().find(|f| key(f) == key(change))?;
-            let mut patch = json!({"key":key(change)});
+            let mut patch = json!({"key":key(change),"expect":change["expect"]});
             for field in change.as_object()?.keys().filter(|field| !matches!(field.as_str(), "key" | "expect")) {
                 patch[field] = current[field].clone();
                 patch["expect"][field] = change[field].clone();

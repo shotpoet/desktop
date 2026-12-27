@@ -80,7 +80,8 @@ enum Panel {
 
 enum Drag {
     Pan { start: XY, origin: XY },
-    Move { start: XY, copy: bool, original: HashMap<String, Rect>, frame: Option<(String, Rect)> },
+    Move { start: XY, copy: bool, original: HashMap<String, Rect> },
+    Frame(manage::frames::FrameDrag),
     Select { start: XY, end: XY, keep: Vec<String> },
     Wire { source: String, end: XY, left: bool },
 }
@@ -329,21 +330,20 @@ impl Canvas {
         }
         let visible = layout::visible(&self.nodes, &self.groups, &self.frames, self.manage.solo.as_deref(), self.manage.hide_ungrouped);
         self.loose = !self.auto && visible.iter().any(|n| !layout::positioned(n));
-        let center = (!self.auto).then(|| self.world(self.size.0 / 2., self.size.1 / 2.));
-        self.boxes = layout::arrange(&self.nodes, &visible, center);
-        self.frame_boxes.clear();
-        for f in &self.frames {
-            let mut r = Rect { x: num(&f["x"]), y: num(&f["y"]), w: num(&f["w"]), h: num(&f["h"]) };
-            if f["collapsed"] == true {
-                r.w = 350.;
-                r.h = 96.;
-            } else if self.auto
-                && let Some(outer) =
-                    visible.iter().filter(|n| n["frame"] == f["key"]).filter_map(|n| self.boxes.get(key(n))).copied().reduce(Rect::union)
-            {
-                r = outer.around();
+        if self.auto {
+            (self.boxes, self.frame_boxes) = layout::arrange_frames(&self.nodes, &visible, &self.frames, false);
+        } else {
+            let center = self.world(self.size.0 / 2., self.size.1 / 2.);
+            self.boxes = layout::arrange(&self.nodes, &visible, Some(center));
+            self.frame_boxes.clear();
+            for frame in &self.frames {
+                let mut r = manage::frames::bounds(frame);
+                if frame["collapsed"] == true {
+                    r.w = 350.;
+                    r.h = 96.;
+                }
+                self.frame_boxes.insert(key(frame).to_owned(), r);
             }
-            self.frame_boxes.insert(key(f).to_owned(), r);
         }
         self.selected.retain(|k| self.boxes.contains_key(k));
     }
@@ -633,6 +633,7 @@ impl Render for Canvas {
         }
         self.finish_import(window, cx);
         self.sync_group_panel(window, cx);
+        self.edit_created_frame(window, cx);
         self.resume_edits(window, cx);
         if self.loose {
             self.place_loose(cx);

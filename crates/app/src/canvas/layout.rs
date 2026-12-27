@@ -1,5 +1,8 @@
 //! 画布版式。节点坐标取画面左上角，名称行在画面上方
 
+mod framed;
+
+pub(super) use framed::{arrange_frames, frame_members};
 use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
@@ -177,7 +180,11 @@ pub(super) fn visible<'a>(
 
 /// 沿主输入查找最近的可见祖先，跳过折叠画框、隐藏编组与已删除的中间节点
 pub(super) fn visible_parents<'a>(all: &'a [Value], visible: &[&'a Value]) -> HashMap<&'a str, &'a str> {
-    let hidden: HashMap<_, _> = all.iter().filter_map(|n| Some((key(n), parent(n)?))).collect();
+    parents_of(all, visible)
+}
+
+fn parents_of<'a>(all: impl IntoIterator<Item = &'a Value>, visible: &[&'a Value]) -> HashMap<&'a str, &'a str> {
+    let hidden: HashMap<_, _> = all.into_iter().filter_map(|n| Some((key(n), parent(n)?))).collect();
     let shown: HashSet<_> = visible.iter().map(|n| key(n)).collect();
     let mut parents = HashMap::new();
     for node in visible {
@@ -202,14 +209,18 @@ pub(super) fn visible_parents<'a>(all: &'a [Value], visible: &[&'a Value]) -> Ha
 pub(super) fn free_spot(mut r: Rect, occupied: impl Iterator<Item = Rect>) -> Rect {
     r.x = snap(r.x);
     r.y = snap(r.y);
+    clear_column(r, occupied, HEAD)
+}
+
+pub(super) fn clear_column(mut r: Rect, occupied: impl Iterator<Item = Rect>, head: f32) -> Rect {
     let mut column: Vec<_> = occupied.filter(|v| v.x < r.x + r.w + 16. && v.x + v.w + 16. > r.x).collect();
     column.sort_by(|a, b| a.y.total_cmp(&b.y));
     for v in column {
-        if v.y >= r.y + r.h + HEAD + 16. {
+        if v.y >= r.y + r.h + head + 16. {
             break;
         }
-        if v.y + v.h + HEAD + 16. > r.y {
-            r.y = ((v.y + v.h + HEAD + 16.) / 8.).ceil() * 8.;
+        if v.y + v.h + head + 16. > r.y {
+            r.y = ((v.y + v.h + head + 16.) / 8.).ceil() * 8.;
         }
     }
     r
@@ -222,16 +233,9 @@ pub(super) fn arrange(all: &[Value], nodes: &[&Value], free_center: Option<XY>) 
         return rects;
     }
     let parents = visible_parents(all, nodes);
-    let mut roots = vec![];
-    let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
-    for n in nodes {
-        if let Some(&p) = parents.get(key(n)) {
-            children.entry(p).or_default().push(key(n));
-        } else {
-            roots.push(key(n));
-        }
-    }
+    let forest = Forest::new(nodes.iter().map(|n| key(n)), &parents);
     if let Some(center) = free_center {
+        let Forest { roots, children } = forest;
         let mut placed: Vec<_> =
             all.iter().filter(|n| positioned(n)).map(|n| rects.get(key(n)).copied().unwrap_or_else(|| Rect::from_node(n))).collect();
         let loose: HashSet<_> = nodes.iter().filter(|n| !positioned(n)).map(|n| key(n)).collect();
@@ -255,51 +259,78 @@ pub(super) fn arrange(all: &[Value], nodes: &[&Value], free_center: Option<XY>) 
         }
         return rects;
     }
-    let mut widths: Vec<f32> = vec![];
-    let mut order: Vec<_> = roots.iter().map(|&k| (k, 0usize)).collect();
-    let mut i = 0;
-    while i < order.len() {
-        let (id, d) = order[i];
-        if d == widths.len() {
-            widths.push(0.)
-        }
-        widths[d] = widths[d].max(rects[id].w);
-        if let Some(kids) = children.get(id) {
-            order.extend(kids.iter().map(|&k| (k, d + 1)));
-        }
-        i += 1;
-    }
-    let mut x = 0.;
-    for w in &mut widths {
-        let left = x;
-        x += *w + 160.;
-        *w = left;
-    }
-    let mut heights: HashMap<&str, (f32, f32)> = HashMap::new();
-    for &(id, _) in order.iter().rev() {
-        let kids = children.get(id).map_or(0., |kids| kids.iter().map(|k| heights[k].0 + 72.).sum::<f32>() - 72.);
-        heights.insert(id, ((rects[id].h + HEAD).max(kids), kids));
-    }
-    let mut tops = HashMap::new();
-    let mut y = 0.;
-    for root in roots {
-        tops.insert(root, y);
-        y += heights[root].0 + 240.;
-    }
-    for (id, d) in order {
-        let (total, kids) = heights[id];
-        let top = tops[id];
-        if let Some(r) = rects.get_mut(id) {
-            r.x = widths[d];
-            r.y = top + HEAD + (total - r.h - HEAD) * 0.5;
-        }
-        if let Some(keys) = children.get(id) {
-            let mut child_top = top + (total - kids) * 0.5;
-            for k in keys {
-                tops.insert(*k, child_top);
-                child_top += heights[k].0 + 72.;
+    forest.layout(rects, 240.)
+}
+
+type Boxes = HashMap<String, Rect>;
+
+struct Forest<'a> {
+    roots: Vec<&'a str>,
+    children: HashMap<&'a str, Vec<&'a str>>,
+}
+
+impl<'a> Forest<'a> {
+    fn new(ids: impl IntoIterator<Item = &'a str>, parents: &HashMap<&'a str, &'a str>) -> Self {
+        let mut roots = vec![];
+        let mut children: HashMap<_, Vec<_>> = HashMap::new();
+        for id in ids {
+            if let Some(&p) = parents.get(id) {
+                children.entry(p).or_default().push(id);
+            } else {
+                roots.push(id);
             }
         }
+        Self { roots, children }
     }
-    rects
+
+    fn layout(self, mut rects: Boxes, gap: f32) -> Boxes {
+        let Self { roots, children } = self;
+        let mut widths: Vec<f32> = vec![];
+        let mut order: Vec<_> = roots.iter().map(|&k| (k, 0usize)).collect();
+        let mut i = 0;
+        while i < order.len() {
+            let (id, d) = order[i];
+            if d == widths.len() {
+                widths.push(0.)
+            }
+            widths[d] = widths[d].max(rects[id].w);
+            if let Some(kids) = children.get(id) {
+                order.extend(kids.iter().map(|&k| (k, d + 1)));
+            }
+            i += 1;
+        }
+        let mut x = 0.;
+        for w in &mut widths {
+            let left = x;
+            x += *w + 160.;
+            *w = left;
+        }
+        let mut heights: HashMap<&str, (f32, f32)> = HashMap::new();
+        for &(id, _) in order.iter().rev() {
+            let kids = children.get(id).map_or(0., |kids| kids.iter().map(|k| heights[k].0 + 72.).sum::<f32>() - 72.);
+            heights.insert(id, ((rects[id].h + HEAD).max(kids), kids));
+        }
+        let mut tops = HashMap::new();
+        let mut y = 0.;
+        for root in roots {
+            tops.insert(root, y);
+            y += heights[root].0 + gap;
+        }
+        for (id, d) in order {
+            let (total, kids) = heights[id];
+            let top = tops[id];
+            if let Some(r) = rects.get_mut(id) {
+                r.x = widths[d];
+                r.y = top + HEAD + (total - r.h - HEAD) * 0.5;
+            }
+            if let Some(keys) = children.get(id) {
+                let mut child_top = top + (total - kids) * 0.5;
+                for k in keys {
+                    tops.insert(*k, child_top);
+                    child_top += heights[k].0 + 72.;
+                }
+            }
+        }
+        rects
+    }
 }

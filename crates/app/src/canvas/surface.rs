@@ -94,7 +94,7 @@ impl Canvas {
                         .filter(|k| self.node(k).is_some_and(|n| !self.locked(n)))
                         .filter_map(|k| Some((k.clone(), *self.boxes.get(k)?)))
                         .collect();
-                    self.drag = Some(Drag::Move { start: world, original, copy: event.modifiers.alt, frame: None });
+                    self.drag = Some(Drag::Move { start: world, original, copy: event.modifiers.alt });
                 } else if self.selected.len() == 1 {
                     self.bring_into_view();
                 }
@@ -160,13 +160,11 @@ impl Canvas {
                     }
                 }
             }
-            Some(Drag::Move { start, original, frame, .. }) => {
+            Some(Drag::Frame(drag)) => drag.update(pos, self.scale, &mut self.frame_boxes, &mut self.boxes),
+            Some(Drag::Move { start, original, .. }) => {
                 let (dx, dy) = (snap(world.0 - start.0), snap(world.1 - start.1));
                 for (id, r) in original {
                     self.boxes.insert(id.clone(), Rect { x: r.x + dx, y: r.y + dy, ..*r });
-                }
-                if let Some((k, r)) = frame {
-                    self.frame_boxes.insert(k.clone(), Rect { x: r.x + dx, y: r.y + dy, ..*r });
                 }
             }
         }
@@ -199,49 +197,10 @@ impl Canvas {
                     self.duplicate(Some(shift), cx);
                 }
             }
-            Some(Drag::Move { original, frame, .. }) => {
-                let mut changes = vec![];
-                let mut frames = vec![];
-                for (id, r) in original {
-                    let Some(moved) = self.boxes.get(&id) else { continue };
-                    if moved.x != r.x || moved.y != r.y {
-                        let mut patch = json!({"key":id,"x":moved.x,"y":moved.y});
-                        if let Some(n) = self.node(&id) {
-                            patch["expectPosition"] = json!({"x":n["x"],"y":n["y"]});
-                            if frame.is_none() {
-                                let previous = n["frame"].as_str().unwrap_or_default();
-                                let current = self.frame_at(*moved).unwrap_or_default();
-                                if current != previous {
-                                    patch["frame"] = json!(current);
-                                    patch["expectFrame"] = json!(previous);
-                                }
-                            }
-                        }
-                        changes.push(patch);
-                    }
-                }
-                if let Some((id, old)) = frame
-                    && let Some(r) = self.frame_boxes.get(&id)
-                    && (old.x != r.x || old.y != r.y)
-                    && let Some(f) = self.frames.iter().find(|f| key(f) == id)
-                {
-                    for node in self.nodes.iter().filter(|n| n["frame"] == id && !self.boxes.contains_key(key(n))) {
-                        if node["x"].is_number() && node["y"].is_number() {
-                            changes.push(json!({
-                                "key":key(node),"x":num(&node["x"])+r.x-old.x,"y":num(&node["y"])+r.y-old.y,
-                                "expectPosition":{"x":node["x"],"y":node["y"]}
-                            }));
-                        }
-                    }
-                    frames.push(
-                        json!({"key":id,"x":r.x,"y":r.y,"w":f["w"],"h":f["h"],"expect":{"x":f["x"],"y":f["y"],"w":f["w"],"h":f["h"]}}),
-                    );
-                }
-                if !changes.is_empty() || !frames.is_empty() {
-                    self.change(json!({"nodes":changes,"frames":frames}), cx);
-                } else if !self.selected.is_empty() {
-                    self.bring_into_view();
-                }
+            Some(Drag::Move { original, .. }) => self.finish_node_move(original, cx),
+            Some(Drag::Frame(mut drag)) => {
+                drag.update(pos, self.scale, &mut self.frame_boxes, &mut self.boxes);
+                drag.finish(self, cx);
             }
         }
         if self.refresh_pending {
@@ -415,116 +374,6 @@ impl Canvas {
         Some(el.into_any_element())
     }
 
-    fn frame_surface(&self, f: &Value, p: Palette, cx: &Context<Self>) -> AnyElement {
-        let id = key(f).to_owned();
-        let r = self.frame_boxes[&id];
-        let (x, y) = self.screen(r.x, r.y);
-        let locked = f["locked"] == true;
-        let color = live::group_color(f["color"].as_u64().unwrap_or_default() as usize, p);
-        let mut header = div()
-            .id(SharedString::from(format!("frame-{id}")))
-            .absolute()
-            .left_0()
-            .top(px(if f["collapsed"] == true { 0. } else { -32. }))
-            .min_w(px(156.))
-            .rounded(px(10.))
-            .bg(p.surface)
-            .h_flex()
-            .items_center()
-            .gap(px(4.))
-            .w_full()
-            .h(px(32.))
-            .px(px(6.))
-            .t_caption_strong()
-            .child(div().size(px(8.)).rounded_full().bg(color))
-            .child(div().flex_1().truncate().child(f["title"].as_str().unwrap_or_default().to_owned()));
-        let fid = id.clone();
-        header = header.cursor(CursorStyle::OpenHand).on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                cx.stop_propagation();
-                this.focus.focus(window, cx);
-                let members: Vec<_> =
-                    this.nodes.iter().filter(|n| n["frame"] == fid && this.boxes.contains_key(key(n))).map(|n| key(n).to_owned()).collect();
-                this.select(members, cx);
-                if !locked && !this.auto && !this.read_only {
-                    let pos = this.local(event.position);
-                    let original = this.selected.iter().map(|k| (k.clone(), this.boxes[k])).collect();
-                    this.drag = Some(Drag::Move {
-                        start: this.world(pos.0, pos.1),
-                        original,
-                        copy: event.modifiers.alt,
-                        frame: Some((fid.clone(), r)),
-                    });
-                }
-            }),
-        );
-        if !self.read_only {
-            let target = id.clone();
-            header = header.on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    this.focus.focus(window, cx);
-                    this.manage.frame = target.clone();
-                    this.panel = Some(Panel::Frame);
-                    this.anchor = Some(this.local(event.position));
-                    cx.notify();
-                }),
-            );
-            let target = id.clone();
-            let label = t_with("canvas.frames.menu", &[("name", f["title"].as_str().unwrap_or_default().to_owned())]);
-            header = header.child(
-                named_tool(SharedString::from(format!("frame-more-{id}")), "more", label, false, p)
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                        if this.manage.frame != target {
-                            this.panel = None;
-                        }
-                        this.manage.frame = target.clone();
-                        this.open_panel(Panel::Frame, window, cx);
-                        this.anchor = this.panel.map(|_| this.local(event.position()));
-                    })),
-            );
-            for (field, name, tip) in [
-                (
-                    "collapsed",
-                    if f["collapsed"] == true { "chevron-right" } else { "chevron-down" },
-                    if f["collapsed"] == true { "canvas.frames.expand" } else { "canvas.frames.collapse" },
-                ),
-                ("locked", if locked { "lock" } else { "unlock" }, if locked { "canvas.frames.unlock" } else { "canvas.frames.lock" }),
-                ("delete", "close", "canvas.frames.remove"),
-            ] {
-                let id = id.clone();
-                let next = f[field] != true;
-                header = header.child(
-                    tool(SharedString::from(format!("frame-{field}-{id}")), name, tip, false, p)
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if field == "delete" {
-                                this.send(Method::DELETE, this.endpoint(&format!("frames/{id}")), Value::Null, cx);
-                            } else {
-                                this.change(json!({"frames":[{"key":id,(field):next,"expect":{(field):!next}}]}), cx);
-                            }
-                        })),
-                );
-            }
-        }
-        div()
-            .absolute()
-            .left(px(x))
-            .top(px(y))
-            .w(px(r.w * self.scale))
-            .h(px(r.h * self.scale))
-            .rounded(px(12.))
-            .border_1()
-            .border_color(color)
-            .bg(p.alpha1)
-            .text_color(p.secondary)
-            .child(header)
-            .into_any_element()
-    }
-
     fn view_media(&mut self, id: String, cx: &mut Context<Self>) {
         let Some(n) = self.node(&id) else {
             return;
@@ -605,7 +454,7 @@ impl Canvas {
                 .on_mouse_up_out(button, cx.listener(|this, e, window, cx| this.release(e, window, cx)));
         }
         for frame in &self.frames {
-            stage = stage.child(self.frame_surface(frame, p, cx));
+            stage = stage.children(self.frame_backdrop(frame, p));
         }
         stage = stage.children(labels);
         let mut tags: HashMap<&str, Vec<&Value>> = HashMap::new();
@@ -614,8 +463,15 @@ impl Canvas {
                 tags.entry(id).or_default().push(group);
             }
         }
+        let mut counts = HashMap::new();
         for n in &self.nodes {
             stage = stage.children(self.card(n, tags.get(key(n)).map_or(&[], Vec::as_slice), p, cx));
+            if let Some(id) = n["frame"].as_str() {
+                *counts.entry(id).or_default() += 1;
+            }
+        }
+        for frame in &self.frames {
+            stage = stage.children(self.frame_surface(frame, counts.get(key(frame)).copied().unwrap_or(0), p, cx));
         }
         if let Some(Drag::Select { start, end, .. }) = &self.drag {
             let area = Rect::between(self.screen(start.0, start.1), self.screen(end.0, end.1));
