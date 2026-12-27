@@ -34,7 +34,8 @@ pub(super) struct Command {
 
 #[derive(Clone)]
 enum Guard {
-    Group { id: String, name: String, hidden: bool },
+    Group(Value),
+    Members(manage::groups::Changes),
     Frame(manage::frames::Guard),
     Tidy(edit::Tidy),
     Placement { frames: Vec<Value>, auto: bool, source: Option<String>, import: bool },
@@ -46,10 +47,6 @@ enum Guard {
 }
 
 impl Guard {
-    fn group(g: &Value) -> Self {
-        Self::Group { id: key(g).to_owned(), name: g["name"].as_str().unwrap_or_default().to_owned(), hidden: g["hidden"] == true }
-    }
-
     fn matches(&self, snapshot: &Snapshot) -> bool {
         let content = &snapshot.content;
         match self {
@@ -74,9 +71,8 @@ impl Guard {
             Self::Choice(choice) => choice.matches(content),
             Self::Launch(review) => review.matches(&content.nodes),
             Self::Expansion(expansion) => expansion.matches(content),
-            Self::Group { id, name, hidden } => {
-                content.groups.iter().any(|g| key(g) == id && g["name"] == *name && (g["hidden"] == true) == *hidden)
-            }
+            Self::Group(group) => content.groups.iter().any(|g| manage::groups::same_group(group, g)),
+            Self::Members(changes) => changes.matches(content),
         }
     }
 }
@@ -99,6 +95,10 @@ pub(super) enum Direction {
 }
 
 impl Command {
+    fn members(path: String, changes: manage::groups::Changes) -> Self {
+        Self::new(Method::PUT, path, Value::Null).guarded(Guard::Members(changes))
+    }
+
     fn choice(choice: results::Choice) -> Self {
         let (path, body) = choice.request();
         Self::new(Method::PATCH, path, body).guarded(Guard::Choice(choice))
@@ -638,15 +638,24 @@ impl Canvas {
             return;
         }
         let mut command = Command::new(method, path, body);
-        if command.method == Method::PUT
-            && command.body["members"].as_array().is_some_and(Vec::is_empty)
-            && let Some(id) = command.path.strip_prefix("/api/canvas/groups/").and_then(|p| p.strip_suffix("/members"))
+        if command.method == Method::PATCH
+            && command.body["hidden"].is_boolean()
+            && let Some(id) = command.path.strip_prefix("/api/canvas/groups/")
         {
             let Some(group) = self.groups.iter().find(|g| key(g) == id) else {
                 return toast::error(cx, t("canvas.history.changed"));
             };
-            command = command.guarded(Guard::group(group));
+            command = command.guarded(Guard::Group(group.clone()));
         }
+        self.writes.push_back((command, Direction::Normal));
+        self.run_next(cx);
+    }
+
+    pub(super) fn send_group_changes(&mut self, changes: manage::groups::Changes, cx: &mut Context<Self>) {
+        if self.read_only || self.board.is_empty() {
+            return;
+        }
+        let command = Command::members(self.endpoint("groups"), changes);
         self.writes.push_back((command, Direction::Normal));
         self.run_next(cx);
     }
@@ -812,7 +821,7 @@ impl Canvas {
                     let frame = matches!(guard, Guard::Frame(_) | Guard::Placement { .. } | Guard::Expansion(_));
                     let owner = matches!(guard, Guard::Launch(_) | Guard::Derive(_) | Guard::Director(_) | Guard::Expansion(_));
                     if (owner && client.is_canvas_guest())
-                        || (frame || owner || matches!(guard, Guard::Choice(_) | Guard::Tidy(_)))
+                        || (frame || owner || matches!(guard, Guard::Choice(_) | Guard::Tidy(_) | Guard::Group(_) | Guard::Members(_)))
                             && (!editable(&client, &snapshot.content) || (frame && snapshot.content.at == 0))
                     {
                         return Err(Error::Status { status: 403, message: String::new() });
@@ -833,6 +842,9 @@ impl Canvas {
                 }
                 if let Some(Guard::Choice(choice)) = request.guard.as_deref() {
                     return choice.write(&client, &id, &board, &slug, team.as_deref()).await;
+                }
+                if let Some(Guard::Members(changes)) = request.guard.as_deref() {
+                    return changes.write(&client, &id, &request.path).await;
                 }
                 if realtime {
                     let mut reply = client.canvas_write(&id, request.method.clone(), &request.path, &request.body).await?;
@@ -871,6 +883,27 @@ impl Canvas {
                             this.run_next(cx);
                         }
                     }
+                    Err(err)
+                        if matches!(command.guard.as_deref(), Some(Guard::Group(_) | Guard::Members(_)))
+                            && !matches!(err, Error::Unauthorized | Error::WorkspaceGone | Error::Status { status: 403, .. }) =>
+                    {
+                        this.cancel_close();
+                        let history = matches!(direction, Direction::Undo | Direction::Redo);
+                        let conflict = matches!(err, Error::Status { status: 404 | 409, .. });
+                        if history && !conflict {
+                            let stack = if direction == Direction::Undo { &mut this.undo } else { &mut this.redo };
+                            stack.push(std::sync::Arc::unwrap_or_clone(command));
+                        }
+                        let message = if conflict {
+                            t(if history { "canvas.history.conflict" } else { "canvas.history.changed" })
+                        } else {
+                            t("canvasGroups.unconfirmed")
+                        };
+                        toast::error(cx, message);
+                        this.refresh_pending = true;
+                        this.full_pending = true;
+                        this.run_next(cx);
+                    }
                     Err(err) => {
                         if this.legacy_layout && command.body["upgrade"] == true {
                             this.failed = true;
@@ -889,6 +922,8 @@ impl Canvas {
                         this.cancel_close();
                         let conflict = matches!(err, Error::Status { status: 409, .. });
                         let project_conflict = conflict && command.path.starts_with("/api/canvas/projects/");
+                        let group_denied = matches!(err, Error::Status { status: 403, .. })
+                            && (command.path.starts_with("/api/canvas/groups/") || command.path == this.endpoint("groups"));
                         let launch_conflict = conflict && matches!(command.guard.as_deref(), Some(Guard::Launch(_)));
                         let derived = matches!(command.guard.as_deref(), Some(Guard::Derive(_) | Guard::Director(_)))
                             && command.body["nodes"][0]["kind"] == "asset";
@@ -916,7 +951,9 @@ impl Canvas {
                         if matches!(err, Error::Unauthorized) {
                             this.store.update(cx, |_, cx| cx.emit(SessionExpired));
                         }
-                        let message = if project_conflict {
+                        let message = if group_denied {
+                            t(if this.guest { "canvasCollab.shareChanged" } else { "errors.http.forbidden" })
+                        } else if project_conflict {
                             t("canvasCollab.projectChanged")
                         } else if derived && !matches!(err, Error::Unauthorized | Error::WorkspaceGone) {
                             t("canvas.extract.detached")
@@ -974,7 +1011,19 @@ impl Canvas {
             self.relayout();
             self.sync_media(cx);
         }
-        if path == &self.endpoint("groups") || path.starts_with("/api/canvas/groups/") {
+        if let Some(Guard::Members(changes)) = command.guard.as_deref() {
+            changes.apply(&mut self.groups, reply);
+            if let Some(rest) = changes.remaining(reply) {
+                if matches!(direction, Direction::Undo | Direction::Redo) {
+                    let stack = if direction == Direction::Undo { &mut self.undo } else { &mut self.redo };
+                    stack.push(Command::members(path.clone(), rest));
+                }
+                self.cancel_close();
+                self.full_pending = true;
+                toast::error(cx, t_with("canvasGroups.partial", &[("count", array(reply).len().to_string())]));
+            }
+            self.relayout();
+        } else if path == &self.endpoint("groups") || path.starts_with("/api/canvas/groups/") {
             if command.method == Method::POST && direction == Direction::Normal && !key(reply).is_empty() {
                 self.manage.created = Some(key(reply).to_owned());
             }
@@ -982,11 +1031,6 @@ impl Canvas {
                 self.groups.retain(|g| g["key"] != reply["key"]);
                 self.groups.push(reply.clone());
                 self.groups.sort_by_key(|g| g["sort"].as_i64());
-            } else if command.method == Method::PUT
-                && array(&command.body["members"]).is_empty()
-                && let Some(id) = path.split('/').nth(4)
-            {
-                self.groups.retain(|g| key(g) != id);
             }
             self.relayout();
         }
@@ -1162,12 +1206,12 @@ impl Canvas {
         if let Some(Guard::Choice(choice)) = cmd.guard.as_deref() {
             return choice.reverse().map(Command::choice);
         }
-        if cmd.method == Method::POST && path == &self.endpoint("groups") && !key(reply).is_empty() {
-            let members = reply["members"].as_array()?;
-            return Some(
-                Command::new(Method::PUT, format!("/api/canvas/groups/{}/members", key(reply)), json!({"members":[],"expect":members}))
-                    .guarded(Guard::group(reply)),
-            );
+        if let Some(Guard::Members(changes)) = cmd.guard.as_deref() {
+            return Some(Command::members(path.clone(), changes.inverse(reply)));
+        }
+        if cmd.method == Method::POST && path == &self.endpoint("groups") && !key(reply).is_empty() && !array(&reply["members"]).is_empty()
+        {
+            return Some(Command::members(path.clone(), manage::groups::Changes::dissolve(reply)));
         }
         if path.starts_with("/api/canvas/groups/") {
             let id = path.split('/').nth(4)?;
@@ -1177,12 +1221,8 @@ impl Canvas {
                     Some(Command::new(Method::PATCH, path.clone(), json!({"name":group["name"],"expectName":body["name"]})))
                 }
                 Method::PATCH if body["hidden"].is_boolean() && !key(reply).is_empty() => {
-                    Some(Command::new(Method::PATCH, path.clone(), json!({"hidden":group["hidden"]})).guarded(Guard::group(reply)))
+                    Some(Command::new(Method::PATCH, path.clone(), json!({"hidden":group["hidden"]})).guarded(Guard::Group(reply.clone())))
                 }
-                Method::PUT if path.ends_with("/members") && !array(&body["members"]).is_empty() => {
-                    Some(Command::new(Method::PUT, path.clone(), json!({"members":group["members"],"expect":body["members"]})))
-                }
-                Method::PUT if path.ends_with("/members") => Some(Command::new(Method::POST, self.endpoint("groups"), group.clone())),
                 _ => None,
             };
         }

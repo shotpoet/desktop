@@ -1,4 +1,4 @@
-//! 节点、连线、批量编辑、编组与画框
+//! 节点、连线、批量编辑与画框
 
 mod placement;
 mod tidy;
@@ -337,35 +337,6 @@ impl Canvas {
         }
         self.flush_inspector(cx);
         self.change(json!({"nodes":changes}), cx);
-    }
-
-    pub(super) fn group(&mut self, ungroup: bool, cx: &mut Context<Self>) {
-        if self.read_only {
-            return;
-        }
-        if ungroup {
-            let mut any = false;
-            for g in self.groups.clone() {
-                let all = array(&g["members"]);
-                let keep: Vec<_> = all.iter().filter(|m| !self.selected.iter().any(|id| *m == id)).collect();
-                if keep.len() != all.len() {
-                    any = true;
-                    self.send(Method::PUT, format!("/api/canvas/groups/{}/members", key(&g)), json!({"members":keep,"expect":all}), cx);
-                }
-            }
-            if !any {
-                toast::error(cx, t("canvas.groups.noneGrouped"));
-            }
-        } else {
-            let members: Vec<_> = self.selected.iter().filter(|k| self.node(k).is_some_and(|n| n["kind"] != "draft")).collect();
-            if members.is_empty() {
-                toast::error(cx, t("canvas.groups.needNode"));
-                return;
-            }
-            self.send(Method::POST, self.endpoint("groups"), json!({"name":"","members":members}), cx);
-            self.anchor = None;
-            self.panel = Some(Panel::Groups);
-        }
     }
 
     pub(super) fn mode_request(&self) -> Value {

@@ -1,7 +1,11 @@
 //! 编组的可见性、成员选择与节点标签菜单
 
+mod members;
+mod menu;
 use super::*;
 use crate::canvas::{panels::row, surface::named_tool};
+pub(in crate::canvas) use members::{Changes, same_group};
+pub(in crate::canvas) use menu::Menu;
 
 fn changed_members(group: &Value, selected: &[&str], adding: bool) -> Option<Value> {
     let before = array(&group["members"]);
@@ -73,7 +77,7 @@ impl Canvas {
     pub(in crate::canvas) fn sync_group_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.panel != Some(Panel::Group) {
             self.manage.group = None;
-        } else if !self.manage.group.as_ref().is_some_and(|g| self.groups.contains(g)) {
+        } else if !self.group_menu_valid() {
             self.manage.group = None;
             self.panel = None;
             self.anchor = None;
@@ -99,7 +103,12 @@ impl Canvas {
     }
 
     pub(in crate::canvas) fn show_group_actions(&mut self, id: &str, pos: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(group) = self.groups.iter().find(|g| key(g) == id).cloned() else { return };
+        let group = if id == "ungrouped" {
+            Menu::Ungrouped
+        } else {
+            let Some(group) = self.groups.iter().find(|g| key(g) == id).cloned() else { return };
+            Menu::One(group)
+        };
         if self.commenting() {
             self.choose_pointer(false, cx);
         }
@@ -126,6 +135,9 @@ impl Canvas {
         if self.read_only {
             return;
         }
+        if !self.groups.contains(group) {
+            return toast::error(cx, t("canvas.history.changed"));
+        }
         let hidden = self.shown(group);
         self.manage.solo = None;
         self.relayout();
@@ -143,33 +155,53 @@ impl Canvas {
         cx.notify();
     }
 
-    fn change_group(&mut self, id: &str, body: &Value, cx: &mut Context<Self>) {
-        self.send(Method::PUT, format!("/api/canvas/groups/{id}/members"), body.clone(), cx);
-    }
-
     pub(in crate::canvas) fn group_actions(&self, cx: &Context<Self>) -> Div {
         let p = cx.theme();
-        let Some(g) = self.manage.group.as_ref() else { return div() };
+        let ungrouped;
+        let g = match self.manage.group.as_ref() {
+            Some(Menu::One(g)) => g,
+            Some(Menu::Add(_)) => return self.group_picker(cx),
+            Some(Menu::Ungrouped) => {
+                ungrouped = json!({"key":"ungrouped", "members":self.ungrouped_members(), "hidden":self.manage.hide_ungrouped});
+                &ungrouped
+            }
+            None => return div(),
+        };
         let id = key(g).to_owned();
+        let virtual_group = id == "ungrouped";
         let members = self.visible_members(g);
         let solo = self.manage.solo.as_deref() == Some(id.as_str());
         let mut items = div().v_flex().flex_none().gap(px(2.)).child(
-            row("tag-solo", "zoom-focus", t(if solo { "canvas.groups.showEverything" } else { "canvas.groups.onlyThis" }), p).on_click(
-                cx.listener({
-                    let id = id.clone();
-                    move |this, _, _, cx| {
-                        this.panel = None;
-                        this.solo_group(&id, cx);
-                    }
+            row(
+                "tag-solo",
+                "zoom-focus",
+                t(if solo {
+                    "canvas.groups.showEverything"
+                } else if virtual_group {
+                    "canvas.groups.onlyUngrouped"
+                } else {
+                    "canvas.groups.onlyThis"
                 }),
-            ),
+                p,
+            )
+            .on_click(cx.listener({
+                let id = id.clone();
+                move |this, _, _, cx| {
+                    this.panel = None;
+                    this.solo_group(&id, cx);
+                }
+            })),
         );
-        if !self.read_only {
+        if !self.read_only || virtual_group {
             let (icon, label) = if self.shown(g) { ("eye-off", "canvas.groups.hide") } else { ("eye", "canvas.groups.show") };
             let g = g.clone();
             items = items.child(row("tag-hide", icon, t(label), p).on_click(cx.listener(move |this, _, _, cx| {
                 this.panel = None;
-                this.toggle_group(&g, cx);
+                if virtual_group {
+                    this.toggle_ungrouped(cx);
+                } else {
+                    this.toggle_group(&g, cx);
+                }
             })));
         }
         items = items.child(
@@ -177,7 +209,7 @@ impl Canvas {
                 .when(members.is_empty(), |r| r.opacity(0.45).cursor_default())
                 .when(!members.is_empty(), |r| r.on_click(cx.listener(move |this, _, _, cx| this.select(members.clone(), cx)))),
         );
-        if self.read_only {
+        if self.read_only || virtual_group {
             return items;
         }
         items = items.child(div().h(px(1.)).bg(p.border).my(px(3.)));
@@ -185,15 +217,16 @@ impl Canvas {
         for add in [true, false] {
             if let Some(body) = changed_members(g, &selection, add) {
                 let (glyph, label) = member_label(&body, add);
-                let id = id.clone();
+                let group = g.clone();
                 items = items.child(row(glyph, glyph, label, p).on_click(cx.listener(move |this, _, _, cx| {
                     this.panel = None;
-                    this.change_group(&id, &body, cx);
+                    this.change_group(&group, &body, cx);
                 })));
             }
         }
         let name = g["name"].as_str().unwrap_or_default().to_owned();
         let clear = json!({"members":[],"expect":g["members"]});
+        let group = g.clone();
         items
             .child(row("tag-rename", "edit", t("canvas.groups.rename"), p).on_click(cx.listener({
                 let id = id.clone();
@@ -205,7 +238,7 @@ impl Canvas {
             })))
             .child(row("tag-delete", "close", t("canvas.groups.delete"), p).on_click(cx.listener(move |this, _, _, cx| {
                 this.panel = None;
-                this.change_group(&id, &clear, cx);
+                this.change_group(&group, &clear, cx);
             })))
     }
 
@@ -327,40 +360,64 @@ impl Canvas {
             for add in [true, false] {
                 if let Some(body) = changed_members(g, &selection, add) {
                     let (glyph, label) = member_label(&body, add);
-                    let id = id.clone();
+                    let group = g.clone();
                     line = line.child(
                         named_tool((glyph, i), glyph, label, false, p)
-                            .on_click(cx.listener(move |this, _, _, cx| this.change_group(&id, &body, cx))),
+                            .on_click(cx.listener(move |this, _, _, cx| this.change_group(&group, &body, cx))),
                     );
                 }
             }
             let clear = json!({"members":[],"expect":g["members"]});
-            let remove_id = id.clone();
+            let group = g.clone();
             list = list.child(
                 line.child(tool(("rename-group", i), "edit", "canvas.groups.rename", false, p).on_click(
                     cx.listener(move |this, _, window, cx| this.start_rename(Panel::Groups, id.clone(), name.clone(), window, cx)),
                 ))
                 .child(
                     tool(("delete-group", i), "close", "canvas.groups.delete", false, p)
-                        .on_click(cx.listener(move |this, _, _, cx| this.change_group(&remove_id, &clear, cx))),
+                        .on_click(cx.listener(move |this, _, _, cx| this.change_group(&group, &clear, cx))),
                 ),
             );
         }
         let solo = self.manage.solo.as_deref() == Some("ungrouped");
         let hidden = self.manage.solo.as_ref().map_or(self.manage.hide_ungrouped, |_| !solo);
+        let all = self.ungrouped_members();
+        let count = all.len();
+        let visible: Vec<_> = all.into_iter().filter(|id| self.boxes.contains_key(id)).collect();
         list.child(
             div()
                 .h_flex()
                 .items_center()
-                .child(tool("show-ungrouped", if hidden { "eye-off" } else { "eye" }, "canvas.groups.ungrouped", false, p).on_click(
-                    cx.listener(move |this, _, _, cx| {
-                        this.manage.solo = None;
-                        this.manage.hide_ungrouped = !hidden;
-                        this.relayout();
-                        cx.notify();
-                    }),
-                ))
-                .child(div().flex_1().t_body().child(t("canvas.groups.ungrouped")))
+                .child(
+                    tool("show-ungrouped", if hidden { "eye-off" } else { "eye" }, "canvas.groups.ungrouped", false, p)
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_ungrouped(cx))),
+                )
+                .child(
+                    div()
+                        .id("ungrouped-members")
+                        .flex_1()
+                        .min_w_0()
+                        .mx(px(6.))
+                        .h_flex()
+                        .t_body()
+                        .items_center()
+                        .child(div().flex_1().min_w_0().truncate().child(t("canvas.groups.ungrouped")))
+                        .child(div().t_small().text_color(p.tertiary).child(count.to_string()))
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                                this.show_group_actions("ungrouped", event.position, window, cx);
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .when(!visible.is_empty(), |row| {
+                            row.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                                this.select(visible.clone(), cx);
+                                this.fit(true);
+                                this.viewport_changed(cx);
+                            }))
+                        }),
+                )
                 .child(
                     tool(
                         "solo-ungrouped",

@@ -417,21 +417,7 @@ impl Canvas {
                         )
                     })
                     .child(div().h(px(1.)).bg(p.border).my(px(4.)));
-                if drafts.len() < self.selected.len() {
-                    body = body.child(item("group", "canvas.menu.group").on_click(cx.listener(|this, _, _, cx| this.group(false, cx))));
-                    if !self.groups.is_empty() {
-                        body = body.child(
-                            item("plus", "canvas.menu.addToGroup")
-                                .on_click(cx.listener(|this, _, window, cx| this.open_panel(Panel::Groups, window, cx))),
-                        );
-                    }
-                    if self.groups.iter().any(|g| array(&g["members"]).iter().any(|m| self.selected.iter().any(|id| id == m))) {
-                        body = body.child(item("minus", "canvas.menu.removeFromGroups").on_click(cx.listener(|this, _, _, cx| {
-                            this.panel = None;
-                            this.group(true, cx)
-                        })));
-                    }
-                }
+                body = self.group_selection_menu(body, cx);
                 if self.realtime() {
                     body = body.child(item("layers", "canvas.menu.frame").on_click(cx.listener(|this, _, _, cx| {
                         this.panel = None;
@@ -584,7 +570,7 @@ impl Canvas {
         let label = if panel == Panel::Nodes && !self.manage.list.quick {
             format!("{}  {node_count}", t("canvas.list.title"))
         } else if panel == Panel::Group {
-            self.manage.group.as_ref().and_then(|g| g["name"].as_str()).unwrap_or_default().to_owned()
+            self.group_menu_title()
         } else if panel == Panel::Frame {
             let title = self.frames.iter().find(|f| key(f) == self.manage.frame).and_then(|f| f["title"].as_str()).unwrap_or_default();
             t_with(label, &[("name", title.to_owned())])

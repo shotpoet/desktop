@@ -1,0 +1,8 @@
+{
+  "partial": {
+    "one": "Updated {count} group. Other changes are unconfirmed. Check the members before retrying.",
+    "other": "Updated {count} groups. Other changes are unconfirmed. Check the members before retrying."
+  },
+  "unconfirmed": "Group changes are unconfirmed. Check the members before retrying.",
+  "removeAll": "Remove selection from all groups"
+}

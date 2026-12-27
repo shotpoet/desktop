@@ -1,7 +1,7 @@
 //! 编组、画框、模板的名称与成员管理
 
 pub(super) mod frames;
-mod groups;
+pub(super) mod groups;
 pub(super) mod templates;
 
 use super::surface::tool;
@@ -13,7 +13,7 @@ pub(super) struct Manage {
     templates: templates::Templates,
     pub(super) frame: String,
     created_frame: Option<String>,
-    pub(super) group: Option<Value>,
+    pub(super) group: Option<groups::Menu>,
     pub(super) created: Option<String>,
     pub(super) group_scroll: ScrollHandle,
     pub(super) solo: Option<String>,
