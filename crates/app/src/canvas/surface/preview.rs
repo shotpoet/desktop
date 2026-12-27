@@ -1,0 +1,69 @@
+//! 未选中且不显示名称的草稿，直接绘制卡片、文字与端口。点击与拖线共用画布的命中逻辑
+
+use super::*;
+
+fn port(bounds: Bounds<Pixels>, right: bool) -> Bounds<Pixels> {
+    let side = px(if right { 20. } else { 10. });
+    let edge = if right { bounds.right() } else { bounds.left() };
+    Bounds::new(point(edge - side * 0.5, bounds.center().y - side * 0.5), size(side, side))
+}
+
+pub(super) fn draft(rect: Rect, text: String, scale: f32, ports: bool, auto: bool, p: Palette) -> AnyElement {
+    canvas(
+        move |bounds, window, _| {
+            let body = (!auto).then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal));
+            let ends = ports.then(|| {
+                [false, true].map(|right| {
+                    let area = port(bounds, right);
+                    let hit = (right || !auto).then(|| window.insert_hitbox(area, HitboxBehavior::Normal));
+                    (area, hit)
+                })
+            });
+            (body, ends)
+        },
+        move |bounds, (body, ends), window, cx| {
+            if let Some(body) = body {
+                window.set_cursor_style(CursorStyle::OpenHand, &body);
+            }
+            window.paint_drop_shadows(bounds, px(5.).into(), &p.tile());
+            window.paint_quad(fill(bounds, p.surface).corner_radii(px(5.)).border_widths(px(2.)).border_color(p.border));
+            let area = bounds.inset(px(2. + 24. * scale));
+            let mut run = window.text_style().to_run(text.len());
+            run.color = p.secondary.into();
+            let lines = (f32::from(area.size.height) / 7.).ceil().max(1.) as usize;
+            if let Ok(text) = window.text_system().shape_text(text.into(), px(5.), &[run], Some(area.size.width), Some(lines)) {
+                window.with_content_mask(Some(ContentMask { bounds: bounds.inset(px(2.)) }), |window| {
+                    let mut pos = area.origin;
+                    for line in text {
+                        let _ = line.paint(pos, px(7.), TextAlign::Left, Some(area), window, cx);
+                        pos.y += line.size(px(7.)).height;
+                        if pos.y >= area.bottom() {
+                            break;
+                        }
+                    }
+                });
+            }
+            if let Some(ends) = ends {
+                let center = ends[1].0.center();
+                for (rect, hit) in ends {
+                    if let Some(hit) = hit {
+                        window.set_cursor_style(CursorStyle::PointingHand, &hit);
+                    }
+                    window.paint_quad(
+                        fill(rect, p.surface).corner_radii(rect.size.width * 0.5).border_widths(px(1.)).border_color(p.border_strong),
+                    );
+                }
+                for (w, h) in [(1., 9.), (9., 1.)] {
+                    let pos = center - point(px(w * 0.5), px(h * 0.5));
+                    window.paint_quad(fill(Bounds::new(pos, size(px(w), px(h))), p.secondary));
+                }
+            }
+        },
+    )
+    .absolute()
+    .left(px(rect.x))
+    .top(px(rect.y))
+    .w(px(rect.w))
+    .h(px(rect.h))
+    .into_any_element()
+}

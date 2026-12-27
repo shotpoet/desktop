@@ -16,13 +16,16 @@ pub(super) struct Projection {
 }
 
 impl Projection {
+    fn bounds(&self, r: Rect) -> Bounds<Pixels> {
+        Bounds::new(
+            point(px(self.x + r.x * self.scale), px(self.y + r.y * self.scale)),
+            size(px((r.w * self.scale).max(2.)), px((r.h * self.scale).max(2.))),
+        )
+    }
+
     fn rect(&self, r: Rect) -> Div {
-        div()
-            .absolute()
-            .left(px(self.x + r.x * self.scale))
-            .top(px(self.y + r.y * self.scale))
-            .w(px((r.w * self.scale).max(2.)))
-            .h(px((r.h * self.scale).max(2.)))
+        let b = self.bounds(r);
+        div().absolute().left(b.origin.x).top(b.origin.y).w(b.size.width).h(b.size.height)
     }
 
     pub(super) fn point(&self, (x, y): XY) -> Option<XY> {
@@ -109,6 +112,7 @@ impl Canvas {
                 );
             }
         }
+        let mut marks = Vec::with_capacity(self.boxes.len());
         for node in &self.nodes {
             let id = key(node);
             if let Some(&r) = self.boxes.get(id) {
@@ -119,9 +123,22 @@ impl Canvas {
                 } else {
                     p.tertiary
                 };
-                map = map.child(projection.rect(r).rounded(px(1.)).bg(color));
+                marks.push((projection.bounds(r), color));
             }
         }
+        map = map.child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
+                    for (mut rect, color) in marks {
+                        rect.origin += bounds.origin;
+                        window.paint_quad(fill(rect, color).corner_radii(px(1.)));
+                    }
+                },
+            )
+            .absolute()
+            .size_full(),
+        );
         Some(
             map.child(projection.rect(view).bg(p.alpha1).border_1().border_color(p.secondary))
                 .children(self.map_peers(projection, p, cx))

@@ -79,7 +79,21 @@ impl Line {
     pub(super) fn paint(&self, origin: Point<Pixels>, p: Palette, window: &mut Window) {
         let at = |(x, y)| origin + point(px(x), px(y));
         let color = if self.active { p.accent } else { p.border_strong };
-        let mut path = PathBuilder::stroke(px(if self.active { 2. } else { 1.5 }));
+        let stroke = if self.active { 2. } else { 1.5 };
+        let [a, c, d, b] = self.start;
+        let (left, right) = (a.0.min(b.0), a.0.max(b.0));
+        if self.end.is_none() && !self.skipped && a.1 == b.1 && (left..=right).contains(&c.0) && (left..=right).contains(&d.0) {
+            window.paint_quad(fill(Bounds::new(at((left, a.1 - stroke * 0.5)), size(px(right - left), px(stroke))), color));
+        } else {
+            self.paint_curve(origin, color, stroke, window);
+        }
+        let (x, y) = self.end.unwrap_or(self.start)[3];
+        window.paint_quad(fill(Bounds::new(at((x - 3., y - 3.)), size(px(6.), px(6.))), color).corner_radii(px(3.)));
+    }
+
+    fn paint_curve(&self, origin: Point<Pixels>, color: Rgba, stroke: f32, window: &mut Window) {
+        let at = |(x, y)| origin + point(px(x), px(y));
+        let mut path = PathBuilder::stroke(px(stroke));
         path.move_to(at(self.start[0]));
         for curve in std::iter::once(self.start).chain(self.end) {
             let [a, c, d, b] = curve;
@@ -96,8 +110,6 @@ impl Line {
         if let Ok(line) = path.build() {
             window.paint_path(line, color);
         }
-        let (x, y) = self.end.unwrap_or(self.start)[3];
-        window.paint_quad(fill(Bounds::new(at((x - 3., y - 3.)), size(px(6.), px(6.))), color).corner_radii(px(3.)));
     }
 }
 
@@ -184,8 +196,11 @@ impl Canvas {
             Rect { x, y, w: r.w * self.scale, h: r.h * self.scale }
         };
         let mut grid = Grid { cells: HashMap::new(), view: Rect { x: 0., y: 0., w: self.size.0, h: self.size.1 } };
-        for r in self.boxes.values().copied().map(screen) {
-            grid.insert(Rect { y: r.y - HEAD, h: r.h + HEAD, ..r });
+        for node in &self.nodes {
+            let Some(&rect) = self.boxes.get(key(node)) else { continue };
+            let head = if self.card_header(node, rect) { HEAD } else { 0. };
+            let r = screen(rect);
+            grid.insert(Rect { y: r.y - head, h: r.h + head, ..r });
         }
         let parents: HashMap<_, _> = self
             .nodes

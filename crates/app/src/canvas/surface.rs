@@ -1,5 +1,7 @@
 //! 视口、节点、连接端口与画框。鼠标位置统一换算成画布坐标再做命中测试
 
+mod preview;
+
 use super::*;
 
 pub(super) fn tool(id: impl Into<ElementId>, glyph: &str, label: &str, on: bool, p: Palette) -> Stateful<Div> {
@@ -54,12 +56,7 @@ impl Canvas {
                 }
                 self.panel = Some(Panel::Selection);
                 self.anchor = Some(pos);
-            } else if !self.read_only
-                && self.scale > 0.12
-                && self.node(&id).is_some_and(|n| n["kind"] != "tool")
-                && ((world.0 - (r.x + r.w)).abs() * self.scale <= 12. || (!self.auto && (world.0 - r.x).abs() * self.scale <= 12.))
-                && (world.1 - (r.y + r.h / 2.)).abs() * self.scale <= 13.
-            {
+            } else if self.node(&id).is_some_and(|node| self.hit_port(node, r, world)) {
                 self.flush_inspector(cx);
                 let left = !self.auto && world.0 < r.x + r.w * 0.5;
                 self.drag = Some(Drag::Wire { source: id, start: pos, end: world, left, inward: left });
@@ -122,17 +119,31 @@ impl Canvas {
         cx.notify();
     }
 
+    pub(super) fn card_header(&self, node: &Value, r: Rect) -> bool {
+        r.w * self.scale > 52.
+            && node["frame"].as_str().and_then(|id| self.frame_boxes.get(id)).is_none_or(|frame| (r.y - frame.y) * self.scale >= HEAD)
+    }
+
+    fn card_ports(&self, node: &Value) -> bool {
+        !self.read_only && self.scale > 0.12 && node["kind"] != "tool"
+    }
+
+    fn hit_port(&self, node: &Value, r: Rect, (x, y): XY) -> bool {
+        self.card_ports(node)
+            && (y - (r.y + r.h / 2.)).abs() * self.scale <= 13.
+            && ((x - (r.x + r.w)).abs() * self.scale <= 12. || (!self.auto && (x - r.x).abs() * self.scale <= 12.))
+    }
+
     pub(super) fn hit(&self, point: XY, with_head: bool) -> Option<String> {
-        self.nodes.iter().rev().find_map(|n| {
-            let mut r = *self.boxes.get(key(n))?;
-            r.x -= 14. / self.scale;
-            r.w += 28. / self.scale;
-            if with_head {
-                let h = HEAD / self.scale;
-                r.y -= h;
-                r.h += h;
-            }
-            r.contains(point).then(|| key(n).to_owned())
+        self.nodes.iter().rev().find_map(|node| {
+            let r = *self.boxes.get(key(node))?;
+            let header = with_head
+                && point.1 < r.y
+                && point.1 >= r.y - HEAD / self.scale
+                && point.0 >= r.x
+                && point.0 <= r.x + r.w
+                && self.card_header(node, r);
+            (r.contains(point) || header || self.hit_port(node, r, point)).then(|| key(node).to_owned())
         })
     }
 
@@ -314,26 +325,35 @@ impl Canvas {
             cover("retry", "canvas.list.status.failed", p).into_any_element()
         } else if matches!(out["status"].as_str(), Some("pending" | "running" | "queued")) {
             cover("progress-ring", self.generation_stage(n, out), p).into_any_element()
-        } else if !prompt(n).is_empty() {
-            div()
-                .size_full()
-                .p(px(24. * self.scale))
-                .text_size(px((16. * self.scale).max(5.)))
-                .line_height(px((24. * self.scale).max(7.)))
-                .text_color(if n["kind"] == "draft" { p.secondary } else { p.primary })
-                .child(prompt(n))
-                .into_any_element()
         } else {
-            cover(
-                glyph,
-                match media {
-                    "audio" => "common.audio",
-                    "video" if out["status"] == "succeeded" => "common.video",
-                    _ => "canvas.node.waiting",
-                },
-                p,
-            )
-            .into_any_element()
+            let text = prompt(n);
+            if n["kind"] == "draft" && (w < 90. || h < 68.) && text.trim().is_empty() {
+                let width = if self.card_ports(n) { w - 20. } else { w };
+                let side = (width.min(h) * 0.65).clamp(4., 28.) as u32;
+                div().size_full().flex().items_center().justify_center().child(icon(glyph, side, p.tertiary)).into_any_element()
+            } else if text.is_empty() {
+                cover(
+                    glyph,
+                    match media {
+                        "audio" => "common.audio",
+                        "video" if out["status"] == "succeeded" => "common.video",
+                        _ => "canvas.node.waiting",
+                    },
+                    p,
+                )
+                .into_any_element()
+            } else if !selected && w <= 52. && w.min(h) >= 12. && self.scale < 0.15 && n["kind"] == "draft" && n["bypass"] != true {
+                return Some(preview::draft(Rect { x, y, w, h }, text, self.scale, self.card_ports(n), self.auto, p));
+            } else {
+                div()
+                    .size_full()
+                    .p(px(24. * self.scale))
+                    .text_size(px((16. * self.scale).max(5.)))
+                    .line_height(px((24. * self.scale).max(7.)))
+                    .text_color(if n["kind"] == "draft" { p.secondary } else { p.primary })
+                    .child(text)
+                    .into_any_element()
+            }
         };
         let mut el = div()
             .id(SharedString::from(format!("node-{id}")))
@@ -359,8 +379,7 @@ impl Canvas {
                     .children(self.result_pager(n, (w, h), p, cx))
                     .children(self.stale_badge(n, (w, h), selected, p, cx)),
             );
-        let frame = n["frame"].as_str().and_then(|id| self.frame_boxes.get(id));
-        if w > 52. && frame.is_none_or(|frame| (r.y - frame.y) * self.scale >= HEAD) {
+        if self.card_header(n, *r) {
             let count = array(&n["versions"]).len();
             el = el.child(
                 div()
@@ -383,7 +402,7 @@ impl Canvas {
                     .when(n["bypass"] == true, |d| d.child(t("canvas.node.bypassed"))),
             );
         }
-        if !self.read_only && self.scale > 0.12 && n["kind"] != "tool" {
+        if self.card_ports(n) {
             for right in [false, true] {
                 let plus = right || (!self.auto && selected);
                 let width = if plus { 20. } else { 10. };
