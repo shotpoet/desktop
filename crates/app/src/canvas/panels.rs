@@ -4,7 +4,6 @@ mod nodes;
 use super::surface::tool;
 use super::*;
 pub(super) use nodes::List;
-use shotpoet_core::api::library::UploadFile;
 
 fn row(id: impl Into<ElementId>, glyph: &str, label: String, p: Palette) -> Stateful<Div> {
     div()
@@ -26,7 +25,7 @@ fn row(id: impl Into<ElementId>, glyph: &str, label: String, p: Palette) -> Stat
 
 impl Canvas {
     pub(super) fn open_panel(&mut self, panel: Panel, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(panel, Panel::Library | Panel::Templates | Panel::Replace) && !self.owner() {
+        if matches!(panel, Panel::Library | Panel::Templates | Panel::Replace | Panel::Inputs) && !self.owner() {
             return;
         }
         if self.commenting() {
@@ -45,7 +44,7 @@ impl Canvas {
         if self.panel == Some(Panel::Nodes) {
             self.manage.list.quick = false;
             self.filter.update(cx, |s, cx| s.set_value("", window, cx));
-        } else if matches!(self.panel, Some(Panel::Library | Panel::Templates | Panel::Replace)) {
+        } else if matches!(self.panel, Some(Panel::Library | Panel::Templates | Panel::Replace | Panel::Inputs)) {
             self.fetch_items(panel, cx);
         }
         cx.notify();
@@ -68,7 +67,7 @@ impl Canvas {
                     for (index, out) in array(&g["outputs"]).iter().enumerate() {
                         if out["status"] == "succeeded" && out["deletedAt"].is_null() {
                             let entry = json!({"kind":"generation","generation":g["key"],"chosen":index});
-                            items.push(json!({"entry":entry,"image":out["image"],"title":g["title"],"id":out["id"],"media":g["kind"]}));
+                            items.push(json!({"entry":entry,"image":out["image"],"title":g["title"],"id":out["id"],"media":g["kind"],"width":out["width"],"height":out["height"]}));
                         }
                     }
                 }
@@ -76,7 +75,7 @@ impl Canvas {
                     let out = &up["output"];
                     if !out["deletedAt"].is_null() || out["pending"]==true {continue;}
                     let entry = json!({"kind":"asset","asset":out["id"]});
-                    items.push(json!({"entry":entry,"image":out["image"],"title":up["title"],"id":out["id"],"media":out["kind"].as_str().or_else(||up["kind"].as_str()).unwrap_or("image")}));
+                    items.push(json!({"entry":entry,"image":out["image"],"title":up["title"],"id":out["id"],"width":out["width"],"height":out["height"],"media":out["kind"].as_str().or_else(||up["kind"].as_str()).unwrap_or("image")}));
                 }
                 Ok(items)
             })
@@ -106,62 +105,6 @@ impl Canvas {
         .detach();
     }
 
-    fn pick_files(&mut self, cx: &mut Context<Self>) {
-        if !self.owner() {
-            return;
-        }
-        self.panel = None;
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: Some(t("common.upload").into()),
-        });
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = picked.await {
-                let _ = this.update(cx, |this, cx| this.upload(paths, cx));
-            }
-        })
-        .detach();
-    }
-
-    pub(super) fn upload(&mut self, paths: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
-        self.upload_files(paths.into_iter().map(UploadFile::path).collect(), cx);
-    }
-
-    pub(super) fn upload_files(&mut self, files: Vec<UploadFile>, cx: &mut Context<Self>) {
-        if self.fetching || !self.owner() {
-            return;
-        }
-        self.fetching = true;
-        cx.notify();
-        let client = self.client(cx);
-        cx.spawn(async move |this, cx| {
-            for file in files {
-                let client = client.clone();
-                let result = shotpoet_core::spawn(async move { client.upload(&file).await }).await;
-                if this
-                    .update(cx, |this, cx| match result {
-                        Ok(Ok(item)) => this.place(json!({"kind":"asset","asset":item.output.id}), cx),
-                        Ok(Err(e)) => toast::error(cx, translate_server(&e.to_string())),
-                        Err(_) => toast::error(cx, t("canvas.addTo.failed")),
-                    })
-                    .is_err()
-                {
-                    return;
-                }
-            }
-            let _ = this.update(cx, |this, cx| {
-                this.fetching = false;
-                if this.closing {
-                    this.close(cx);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     pub(super) fn panel_view(&self, panel: Panel, window: &Window, cx: &Context<Self>) -> AnyElement {
         let p = cx.theme();
         let label = match panel {
@@ -170,6 +113,7 @@ impl Canvas {
             Panel::Nodes => "canvas.find.title",
             Panel::Groups => "canvas.groups.title",
             Panel::Frame => "canvas.frames.menu",
+            Panel::Inputs => "canvas.wire.addInput",
             Panel::Library => "canvas.add.library",
             Panel::Replace => "canvas.node.replace",
             Panel::Help => "canvas.shortcuts.title",
@@ -260,7 +204,7 @@ impl Canvas {
                     if self.owner() {
                         body = body
                             .child(div().h(px(1.)).bg(p.border).my(px(4.)))
-                            .child(item("upload", "canvas.add.upload").on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))))
+                            .child(item("upload", "canvas.add.upload").on_click(cx.listener(|this, _, _, cx| this.pick_files(false, cx))))
                             .child(
                                 item("nav-library", "canvas.menu.addFromLibrary")
                                     .on_click(cx.listener(|this, _, window, cx| this.open_panel(Panel::Library, window, cx))),
@@ -635,11 +579,15 @@ impl Canvas {
                 }
             }
             Panel::Templates => body = body.child(self.template_panel(window, cx)),
-            Panel::Library | Panel::Replace => {
+            Panel::Library | Panel::Replace | Panel::Inputs => {
                 let replacing = panel == Panel::Replace;
                 let kind = self.replace_target().map(media).unwrap_or_default();
                 if replacing {
                     body = body.child(item("upload", "canvas.add.upload").on_click(cx.listener(|this, _, _, cx| this.replace_file(cx))));
+                }
+                if panel == Panel::Inputs {
+                    body =
+                        body.child(item("upload", "canvas.add.upload").on_click(cx.listener(|this, _, _, cx| this.pick_files(true, cx))));
                 }
                 let mut entries = self.library.iter().filter(|entry| !replacing || entry["media"] == kind).peekable();
                 if entries.peek().is_none() {
@@ -675,8 +623,10 @@ impl Canvas {
                                     .children(image.map(|im| img(im).size_full().object_fit(ObjectFit::Cover))),
                             )
                             .child(div().truncate().t_body().child(name))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                if replacing { this.choose_replacement(&value, window, cx) } else { this.place(value["entry"].clone(), cx) }
+                            .on_click(cx.listener(move |this, _, window, cx| match panel {
+                                Panel::Replace => this.choose_replacement(&value, window, cx),
+                                Panel::Inputs => this.add_library_input(&value, cx),
+                                _ => this.place(value["entry"].clone(), cx),
                             })),
                     );
                 }

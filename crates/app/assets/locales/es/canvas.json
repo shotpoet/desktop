@@ -166,6 +166,7 @@
     "newSource": "Nueva versión con otra fuente"
   },
   "wire": {
+    "detached": "El destino o la selección cambió. El material sigue en el lienzo. Vuelve a conectarlo.",
     "refused": "Este nodo no admite esa entrada. Arrastra a un espacio vacío para crear otro nodo.",
     "addInput": "Añadir entrada",
     "loop": "Esta conexión formaría un bucle",

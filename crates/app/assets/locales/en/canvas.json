@@ -166,6 +166,7 @@
     "newSource": "New version from another source"
   },
   "wire": {
+    "detached": "The target or selection changed. The media is on the canvas. Connect it again.",
     "refused": "This node cannot take that input. Drag to empty space to create a node.",
     "addInput": "Add input",
     "loop": "This connection would form a loop",

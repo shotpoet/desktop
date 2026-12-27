@@ -1,6 +1,6 @@
 //! 草稿的连线随内容保存，生成节点的连线在发起新版本时提交
 
-use super::super::{edit::input, layout::media};
+use super::super::layout::media;
 use super::sources::matches_role;
 use super::*;
 
@@ -83,7 +83,7 @@ impl Canvas {
         false
     }
 
-    pub(in crate::canvas) fn connect(&mut self, sources: &[String], target: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::canvas) fn connect(&mut self, sources: &[Value], target: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(node) = self.node(target).cloned() else { return };
         if !self.accepts_inputs(&node) {
             toast::error(cx, t("canvas.wire.refused"));
@@ -108,15 +108,18 @@ impl Canvas {
             return;
         }
         let mut value = edit.value.clone();
-        for source in sources {
-            if array(&value["inputs"]).iter().any(|link| link["node"] == *source) {
+        for link in sources {
+            let source = string(&link["node"]);
+            if array(&value["inputs"]).iter().any(|existing| {
+                existing["node"] == source && existing["index"].as_u64().unwrap_or(0) == link["index"].as_u64().unwrap_or(0)
+            }) {
                 continue;
             }
             if self.creates_cycle(source, target) {
                 toast::error(cx, t("canvas.wire.loop"));
                 return;
             }
-            if let Err(message) = self.append_source(&mut value, source, edit.kind == "draft", cx) {
+            if let Err(message) = self.append_source(&mut value, link.clone(), edit.kind == "draft", cx) {
                 toast::error(cx, message);
                 return;
             }
@@ -129,9 +132,8 @@ impl Canvas {
         self.flush_inspector(cx);
     }
 
-    fn append_source(&self, value: &mut Value, source: &str, is_draft: bool, cx: &App) -> Result<(), String> {
+    fn append_source(&self, value: &mut Value, mut link: Value, is_draft: bool, cx: &App) -> Result<(), String> {
         let unavailable = || t("canvas.run.blocked.source");
-        let mut link = input(self.node(source).ok_or_else(unavailable)?);
         let (from, result) = self.input_source(&link).ok_or_else(unavailable)?;
         let role = match media(from) {
             "text" | "script" if is_draft => "prompt",

@@ -7,7 +7,13 @@ pub(super) struct Command {
     method: Method,
     path: String,
     body: Value,
-    submission: Option<(EntityId, Value)>,
+    on_success: Option<Box<Completion>>,
+}
+
+#[derive(Clone)]
+enum Completion {
+    Version(EntityId, Value),
+    Attach(imports::Attachment),
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -21,7 +27,7 @@ pub(super) enum Direction {
 
 impl Command {
     fn new(method: Method, path: String, body: Value) -> Self {
-        Self { method, path, body, submission: None }
+        Self { method, path, body, on_success: None }
     }
 }
 
@@ -69,6 +75,7 @@ impl Canvas {
     }
 
     fn reset_editors(&mut self) {
+        self.imports = imports::Imports::default();
         self.director = None;
         self.director_job = None;
         self.director_thumbs.borrow_mut().clear();
@@ -462,7 +469,15 @@ impl Canvas {
 
     pub(super) fn send_version(&mut self, path: String, body: Value, submission: (EntityId, Value), cx: &mut Context<Self>) {
         let mut command = Command::new(Method::POST, path, body);
-        command.submission = Some(submission);
+        command.on_success = Some(Box::new(Completion::Version(submission.0, submission.1)));
+        self.writes.push_back((command, Direction::Normal));
+        self.run_next(cx);
+    }
+
+    pub(super) fn send_import(&mut self, nodes: Vec<Value>, attachment: Option<imports::Attachment>, cx: &mut Context<Self>) {
+        let body = json!({"nodes":nodes,"frames":[],"layoutVersion":LAYOUT_VERSION});
+        let mut command = Command::new(Method::POST, self.endpoint("nodes/batch"), body);
+        command.on_success = attachment.map(|link| Box::new(Completion::Attach(link)));
         self.writes.push_back((command, Direction::Normal));
         self.run_next(cx);
     }
@@ -583,7 +598,7 @@ impl Canvas {
     }
 
     fn complete(&mut self, command: &Command, direction: Direction, code: u16, reply: &Value, cx: &mut Context<Self>) {
-        if let Some((id, value)) = &command.submission {
+        if let Some(Completion::Version(id, value)) = command.on_success.as_deref() {
             self.submitted_version(*id, value);
         }
         // 另存和命名作为一次撤销，删除副本时也要核对名称
@@ -690,13 +705,21 @@ impl Canvas {
         } else if path.ends_with("/removals") {
             self.selected.clear();
         } else if path.ends_with("/nodes/batch") || path.ends_with("/restore") || path.ends_with("/expand") {
-            self.selected = array(&reply["nodes"]).iter().map(|n| key(n).to_owned()).collect();
+            let attaching = if let Some(Completion::Attach(link)) = command.on_success.as_deref() {
+                self.imports.ready = Some(link.clone());
+                true
+            } else {
+                self.selected = array(&reply["nodes"]).iter().map(|n| key(n).to_owned()).collect();
+                false
+            };
             if path.ends_with("/nodes/batch") {
                 self.frames.extend_from_slice(array(&command.body["frames"]));
                 self.nodes.extend_from_slice(array(&reply["nodes"]));
                 self.finish_fork(cx);
                 self.relayout();
-                self.bring_into_view();
+                if !attaching {
+                    self.bring_into_view();
+                }
                 if self.reshoot_pending.first().is_some_and(|id| id == key(&command.body["nodes"][0])) {
                     self.reshoot_pending.clear();
                     self.close_photo(true, cx);

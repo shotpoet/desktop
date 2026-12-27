@@ -372,6 +372,15 @@ impl Canvas {
             .items_center()
             .child(div().t_body_strong().flex_1().truncate().child(title))
             .when(edit.kind == "draft", |b| b.child(label(t("canvas.labels.draft"), p)))
+            .when(self.owner() && self.accepts_inputs(&node), |b| {
+                b.child(
+                    button::outline("append-input", t("canvas.wire.addInput"))
+                        .small()
+                        .icon("plus")
+                        .disabled(self.fetching || edit.save_error.is_some())
+                        .on_click(cx.listener(|this, _, window, cx| this.open_inputs(window, cx))),
+                )
+            })
             .child(
                 div()
                     .id("canvas-inspector-close")
@@ -520,6 +529,9 @@ impl Canvas {
         let popup = self.inspector_popup(window, cx);
         div()
             .id("canvas-inspector")
+            .when(self.owner() && self.accepts_inputs(&node), |d| {
+                d.on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| this.drop_files(paths, window, cx)))
+            })
             .w(px(310.))
             .h_full()
             .v_flex()

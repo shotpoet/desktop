@@ -30,6 +30,7 @@ use std::{
 mod assistant;
 mod edges;
 mod edit;
+mod imports;
 mod inspector;
 mod layout;
 mod library;
@@ -66,6 +67,7 @@ enum Panel {
     Groups,
     Frame,
     Library,
+    Inputs,
     Replace,
     Help,
     Remove,
@@ -133,6 +135,7 @@ pub struct Canvas {
     minimap: bool,
     filter: Entity<InputState>,
     library: Vec<Value>,
+    imports: imports::Imports,
     templates: Vec<Value>,
     fetching: bool,
     chat_open: bool,
@@ -225,6 +228,7 @@ impl Canvas {
             minimap: false,
             filter,
             library: vec![],
+            imports: imports::Imports::default(),
             templates: vec![],
             fetching: false,
             chat_open: false,
@@ -634,6 +638,7 @@ impl Render for Canvas {
         if self.panel != Some(Panel::Mode) {
             self.mode_change = None;
         }
+        self.finish_import(window, cx);
         if self.loose {
             self.place_loose(cx);
         }
@@ -696,6 +701,7 @@ impl Render for Canvas {
                 area = area.child(div().absolute().top_0().bottom_0().right_0().w(px(310.)).occlude().child(self.inspector(window, cx)));
             }
             area = area.children(self.recovery_notice(cx));
+            area = area.children(self.upload_progress(p));
             if let Some(panel) = self.panel {
                 area = area.child(self.panel_view(panel, window, cx));
             }

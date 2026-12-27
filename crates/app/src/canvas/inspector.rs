@@ -44,7 +44,7 @@ pub(super) struct Inspector {
     timer: Option<Task<()>>,
     pub(super) menu: Option<(Bounds<Pixels>, Entity<MenuView>, Subscription)>,
     held: Vec<Edit>,
-    pub(super) pending_wire: Option<(EntityId, Vec<String>, Value)>,
+    pub(super) pending_wire: Option<(EntityId, Vec<Value>, Value)>,
     authors: HashMap<String, Option<String>>,
     pub(super) fork: Option<(EntityId, String)>,
     audio: Option<Vec<Value>>,

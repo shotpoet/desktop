@@ -116,7 +116,7 @@ impl Canvas {
         cx.notify();
     }
 
-    fn hit(&self, point: XY, with_head: bool) -> Option<String> {
+    pub(super) fn hit(&self, point: XY, with_head: bool) -> Option<String> {
         self.nodes.iter().rev().find_map(|n| {
             let mut r = *self.boxes.get(key(n))?;
             r.x -= 14. / self.scale;
@@ -182,7 +182,9 @@ impl Canvas {
             Some(Drag::Select { .. }) => {}
             Some(Drag::Wire { source, .. }) => {
                 if let Some(target) = self.hit(world, false).filter(|id| id != &source) {
-                    self.connect(&[source], &target, window, cx);
+                    if let Some(link) = self.node(&source).map(edit::input) {
+                        self.connect(&[link], &target, window, cx);
+                    }
                 } else {
                     let mut sources = if self.selected.contains(&source) { self.selected.clone() } else { vec![] };
                     sources.retain(|id| id != &source);
@@ -590,7 +592,7 @@ impl Canvas {
                 }
                 cx.stop_propagation();
             }))
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.upload(paths.paths().to_vec(), cx)))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| this.drop_files(paths, window, cx)))
             .child(self.backdrop(p, lines));
         for button in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
             stage = stage

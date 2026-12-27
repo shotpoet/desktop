@@ -310,7 +310,7 @@ impl Original {
 }
 
 impl Canvas {
-    fn save_uploaded(&self, upload: &Upload, cx: &App) {
+    pub(super) fn save_uploaded(&self, upload: &Upload, cx: &App) {
         use shotpoet_core::api::library::MediaKind;
         if !self.owner() {
             return;
