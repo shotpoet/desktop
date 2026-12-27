@@ -40,6 +40,7 @@ fn cover(glyph: &str, label: &str, p: Palette) -> Div {
 impl Canvas {
     fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
+        self.inspector.pending_reveal = None;
         self.panel = None;
         self.anchor = None;
         let pos = self.local(event.position);
@@ -76,10 +77,17 @@ impl Canvas {
                 if !self.selected.contains(&id) {
                     self.select(vec![id.clone()], cx);
                 }
+                if event.click_count == 1 && !event.modifiers.alt {
+                    self.defer_text_reveal(pos.0, cx);
+                }
                 if event.click_count >= 2 && self.node(&id).is_some_and(|n| n["kind"] == "tool") {
                     self.open_director(id, cx);
-                } else if event.click_count >= 2 && !self.read_only && self.node(&id).is_some_and(|n| n["script"].is_object()) {
-                    self.open_script(window, cx);
+                } else if event.click_count >= 2 && self.node(&id).is_some_and(|n| matches!(media(n), "text" | "script")) {
+                    if self.selected.len() > 1 {
+                        self.select(vec![id], cx);
+                    }
+                    window.prevent_default();
+                    self.focus_inspector(window, cx);
                 } else if event.click_count >= 2
                     && let Some(node) = self.node(&id)
                     && !output(node).is_null()
@@ -95,7 +103,7 @@ impl Canvas {
                         .filter_map(|k| Some((k.clone(), *self.boxes.get(k)?)))
                         .collect();
                     self.drag = Some(Drag::Move { start: world, original, copy: event.modifiers.alt });
-                } else if self.selected.len() == 1 {
+                } else if self.selected.len() == 1 && self.inspector.pending_reveal.is_none() {
                     self.bring_into_view();
                 }
             }
@@ -164,6 +172,9 @@ impl Canvas {
             Some(Drag::Frame(drag)) => drag.update(pos, self.scale, &mut self.frame_boxes, &mut self.boxes),
             Some(Drag::Move { start, original, .. }) => {
                 let (dx, dy) = (snap(world.0 - start.0), snap(world.1 - start.1));
+                if dx != 0. || dy != 0. {
+                    self.inspector.pending_reveal = None;
+                }
                 for (id, r) in original {
                     self.boxes.insert(id.clone(), Rect { x: r.x + dx, y: r.y + dy, ..*r });
                 }
@@ -289,7 +300,9 @@ impl Canvas {
             "audio" => "music",
             _ => "type-image",
         };
-        let content = if media == "tool"
+        let content = if matches!(media, "text" | "script") {
+            self.text_face(n, h, selected, p, cx)
+        } else if media == "tool"
             && let Some(image) = self.director_thumbnail(n)
         {
             img(image).object_fit(ObjectFit::Contain).size_full().into_any_element()
@@ -314,8 +327,6 @@ impl Canvas {
             cover(
                 glyph,
                 match media {
-                    "text" => "canvas.text.empty",
-                    "script" => "canvas.script.empty",
                     "audio" => "common.audio",
                     "video" if out["status"] == "succeeded" => "common.video",
                     _ => "canvas.node.waiting",

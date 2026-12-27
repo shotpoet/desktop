@@ -167,7 +167,7 @@ impl Canvas {
         if !nodes.is_empty() {
             let frames = self.frames.iter().filter(|f| involved.contains(key(f))).map(|f| geometry(f, None)).collect::<Vec<_>>();
             self.change(json!({"nodes":nodes,"frames":frames}), cx);
-        } else if !self.selected.is_empty() {
+        } else if !self.selected.is_empty() && self.inspector.pending_reveal.is_none() {
             self.bring_into_view();
         }
     }

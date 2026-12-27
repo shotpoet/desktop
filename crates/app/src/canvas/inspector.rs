@@ -26,6 +26,7 @@ pub(super) mod enhance;
 mod fixed;
 mod history;
 mod info;
+mod inline;
 mod launch;
 mod motion;
 mod panel;
@@ -47,6 +48,8 @@ fn string(value: &Value) -> &str {
 #[derive(Default)]
 pub(super) struct Inspector {
     active: Option<Edit>,
+    inline: Option<EntityId>,
+    pub(super) pending_reveal: Option<(bool, Task<()>)>,
     enhance: enhance::Enhancement,
     motion_new: Option<String>,
     motion: Option<motion::Studio>,
@@ -250,6 +253,9 @@ impl Canvas {
         let Some(node) = self.node(&self.selected[0]).cloned() else { return };
         self.bind_editor(&node, window, cx);
         let Some(edit) = &self.inspector.active else { return };
+        if matches!(edit.kind.as_str(), "text" | "script") {
+            return self.begin_inline(&node, window, cx);
+        }
         if edit.kind == "asset" || tool(&node) || (edit.kind == "generation" && !self.owner()) {
             edit.name.update(cx, |s, cx| s.focus(window, cx));
         } else {
@@ -274,6 +280,7 @@ impl Canvas {
         };
         let switched = self.inspector.active.as_ref().is_none_or(|e| !e.matches(node));
         if switched {
+            self.inspector.inline = None;
             if let Some(old) = self.inspector.active.take().filter(Edit::keep) {
                 self.inspector.held.push(old);
             }
@@ -325,6 +332,7 @@ impl Canvas {
         name.update(cx, |input, cx| input.set_value(string(&value["name"]).to_owned(), window, cx));
         let placeholder = match kind {
             "text" => "canvas.text.placeholder",
+            "script" if self.script_video(node) => "canvas.script.notesPlaceholder",
             "script" => "canvas.script.placeholder",
             _ => "canvas.composer.placeholder",
         };
@@ -358,7 +366,14 @@ impl Canvas {
         })
         .detach();
         for input in [&editor, &audio_input] {
-            cx.subscribe_in(input, window, |this, input, event: &InputEvent, _, cx| {
+            cx.subscribe_in(input, window, |this, input, event: &InputEvent, window, cx| {
+                let inline = this.inspector.inline == Some(input.entity_id());
+                if inline && matches!(event, InputEvent::Blur) {
+                    if !input.read(cx).focus_handle(cx).is_focused(window) {
+                        this.finish_inline(window, cx);
+                    }
+                    return;
+                }
                 let Some(edit) = this.inspector.active.as_mut().filter(|edit| edit.editor == *input || edit.audio_input == *input) else {
                     return;
                 };
@@ -374,7 +389,7 @@ impl Canvas {
                         }
                         this.schedule_save(cx);
                     }
-                    InputEvent::PressEnter { secondary: true, .. } if edit.kind == "script" && !edit.composing(cx) => {
+                    InputEvent::PressEnter { secondary: true, .. } if !inline && edit.kind == "script" && !edit.composing(cx) => {
                         this.generate_selected(cx)
                     }
                     InputEvent::Blur => this.schedule_save(cx),
@@ -403,7 +418,10 @@ impl Canvas {
 
     fn schedule_save(&mut self, cx: &mut Context<Self>) {
         cx.notify();
-        if self.read_only || !self.inspector.active.as_ref().is_some_and(|e| e.dirty() && e.save_error.is_none()) {
+        if self.read_only
+            || self.inspector.inline.is_some()
+            || !self.inspector.active.as_ref().is_some_and(|e| e.dirty() && e.save_error.is_none())
+        {
             return;
         }
         let pause = if self.inspector.sheet.is_some() { 800 } else { 500 };
@@ -441,6 +459,7 @@ impl Canvas {
         if self.read_only
             || edit.rename.is_some()
             || !edit.dirty()
+            || edit.too_long()
             || edit.save_error.is_some()
             || edit.composing(cx)
             || self.inspector.sheet.as_ref().is_some_and(|s| s.composing(cx))
@@ -454,7 +473,7 @@ impl Canvas {
 
     pub(super) fn save_and_send(&mut self, method: Method, action: &str, body: Value, cx: &mut Context<Self>) {
         let Some(edit) = self.inspector.active.as_ref() else { return };
-        if self.busy || !self.owner() || edit.save_error.is_some() {
+        if self.busy || !self.owner() || edit.save_error.is_some() || edit.too_long() {
             return;
         }
         let path = format!("/api/canvas/nodes/{}/{action}", edit.key);
@@ -478,7 +497,7 @@ impl Canvas {
             return;
         };
         if edit.kind == "script" {
-            if string(&edit.value["text"]).trim().is_empty() && array(&node["inputs"]).is_empty() {
+            if edit.too_long() || (string(&edit.value["text"]).trim().is_empty() && array(&node["inputs"]).is_empty()) {
                 return;
             }
             if self.script_video(node) {

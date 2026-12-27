@@ -423,6 +423,7 @@ impl Canvas {
     fn select(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
         if self.selected != ids {
             self.dismiss_node_info(cx);
+            self.inspector.pending_reveal = None;
             self.flush_inspector(cx);
             self.inspector.pending_wire = None;
             self.selected = ids;
@@ -653,6 +654,7 @@ impl Render for Canvas {
         self.sync_group_panel(window, cx);
         self.edit_created_frame(window, cx);
         self.check_node_name(window, cx);
+        self.check_inline(window, cx);
         self.resume_edits(window, cx);
         if self.loose {
             self.place_loose(cx);
@@ -718,7 +720,10 @@ impl Render for Canvas {
                     ),
                 );
             }
-            if self.inspector_width() > 0. && !matches!(self.drag, Some(Drag::Select { .. })) {
+            if self.inspector_width() > 0.
+                && !matches!(self.drag, Some(Drag::Select { .. }))
+                && !matches!(self.inspector.pending_reveal, Some((true, _)))
+            {
                 area = area.child(div().absolute().top_0().bottom_0().right_0().w(px(310.)).occlude().child(self.inspector(window, cx)));
             }
             area = area.children(self.recovery_notice(cx));

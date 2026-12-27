@@ -63,17 +63,23 @@ pub(super) fn input(node: &Value) -> Value {
 }
 
 impl Canvas {
+    pub(super) fn selection_camera(&self) -> Option<XY> {
+        let r = self.extent(true)?;
+        let (x, y) = self.screen(r.x, r.y);
+        if x >= 74.
+            && x + r.w * self.scale <= self.size.0 - self.inspector_width() - 20.
+            && y >= 42.
+            && y + r.h * self.scale <= self.size.1 - 56.
+        {
+            return None;
+        }
+        let center = self.center();
+        Some((center.0 - (r.x + r.w / 2.) * self.scale, center.1 - (r.y + r.h / 2.) * self.scale))
+    }
+
     pub(super) fn bring_into_view(&mut self) {
-        if let Some(r) = self.extent(true) {
-            let (x, y) = self.screen(r.x, r.y);
-            if x < 74.
-                || x + r.w * self.scale > self.size.0 - self.inspector_width() - 20.
-                || y < 42.
-                || y + r.h * self.scale > self.size.1 - 56.
-            {
-                let center = self.center();
-                self.camera = (center.0 - (r.x + r.w / 2.) * self.scale, center.1 - (r.y + r.h / 2.) * self.scale);
-            }
+        if let Some(camera) = self.selection_camera() {
+            self.camera = camera;
         }
     }
 

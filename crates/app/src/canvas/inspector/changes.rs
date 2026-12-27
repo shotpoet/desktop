@@ -290,7 +290,12 @@ impl Canvas {
         let inspector = &mut self.inspector;
         let mut pending = vec![];
         for edit in inspector.active.iter_mut().chain(&mut inspector.held) {
-            if edit.save_error != Some(SaveError::Retrying) || edit.saving > 0 || edit.composing(cx) {
+            if edit.save_error != Some(SaveError::Retrying)
+                || inspector.inline == Some(edit.editor.entity_id())
+                || edit.saving > 0
+                || edit.composing(cx)
+                || edit.too_long()
+            {
                 continue;
             }
             let Some(node) = self.nodes.iter().find(|n| edit.matches(n)) else {

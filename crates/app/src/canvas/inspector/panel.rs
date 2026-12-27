@@ -203,7 +203,7 @@ impl Canvas {
 
     fn text_actions(&self, node: &Value, edit: &Edit, cx: &Context<Self>) -> Div {
         let blank = string(&edit.value["text"]).trim().is_empty();
-        let disabled = self.busy || edit.save_error.is_some();
+        let disabled = self.busy || edit.save_error.is_some() || edit.too_long();
         if edit.kind == "script" {
             let video = self.script_video(node);
             let script = &edit.value["script"];
@@ -404,6 +404,9 @@ impl Canvas {
             );
         }
         let locked = self.in_run(&edit.key);
+        if textual && edit.too_long() {
+            body = body.child(div().t_small().text_color(p.warning).child(t("canvasText.tooLong")));
+        }
         if let Some(status) = self.member_status(&edit.key) {
             body = body.child(label(status, p));
         }
@@ -473,7 +476,11 @@ impl Canvas {
             if generation && matches!(kind, "audio" | "video") && (edit.kind == "draft" || fixed) {
                 body = body.children(self.operation_control(edit, cx));
             }
-            if (textual || generation) && draft["audio"]["operation"] != "separate" && self.video_prompt_enabled(draft) {
+            if (textual || generation)
+                && self.inspector.inline.is_none()
+                && draft["audio"]["operation"] != "separate"
+                && self.video_prompt_enabled(draft)
+            {
                 let label_text = if edit.kind == "script" && self.script_video(&node) {
                     "canvas.script.notes"
                 } else if edit.kind == "script" {
