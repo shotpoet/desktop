@@ -184,11 +184,14 @@ fn rate_changes_speed() {
 
     player.set_rate(2.0);
     player.play();
+    let start = Instant::now();
+    let origin = player.position();
     thread::sleep(Duration::from_millis(600));
 
-    let position = player.position();
+    let progress = player.position() - origin;
+    let elapsed = start.elapsed().as_secs_f64();
 
-    assert!((0.95..=1.5).contains(&position), "2 倍速播放 0.6 秒后位置 {position}");
+    assert!((progress - elapsed * 2.0).abs() < 0.1, "2 倍速播放 {elapsed} 秒后前进了 {progress} 秒");
     assert_eq!(player.rate(), 2.0);
 }
 
