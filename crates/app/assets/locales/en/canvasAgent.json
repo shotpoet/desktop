@@ -70,5 +70,16 @@
     "noModel": "The Agent model isn't configured",
     "continue": "Continue"
   },
-  "leaveUnsaved": "Leaving the canvas discards unsent messages, attachments, answers and queued messages in Agent conversations."
+  "leaveUnsaved": "Leaving the canvas discards unsent messages, attachments, answers and queued messages in Agent conversations.",
+  "recovery": {
+    "count": {
+      "one": "Review {count} local draft",
+      "other": "Review {count} local drafts"
+    },
+    "note": "Drafts remain on this device while this canvas is open. Restoring creates a new chat and turns card replies into text. Send queued messages manually.",
+    "restore": "Restore in new chat",
+    "discard": "Delete local draft",
+    "confirm": "Delete the local draft for \"{name}\", including attachments and queued messages?",
+    "paused": "Queue paused. Review and send each message manually."
+  }
 }

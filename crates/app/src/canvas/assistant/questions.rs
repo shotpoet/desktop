@@ -37,6 +37,10 @@ pub(super) struct Questions {
 }
 
 impl Questions {
+    pub(super) fn replies(&self, cx: &App) -> Vec<String> {
+        self.choices.values().filter(|choice| !choice.preset).flat_map(|choice| choice.values(cx)).collect()
+    }
+
     pub(super) fn changed(&self, cx: &App) -> bool {
         self.choices.values().any(|choice| !choice.preset && !choice.values(cx).is_empty())
     }

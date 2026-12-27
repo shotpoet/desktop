@@ -7,19 +7,32 @@ impl Canvas {
         if !self.owner() || self.board.is_empty() || self.client(cx).workspace_gone() {
             return;
         }
-        if let ChatAction::Send(input, ..) = &mut action {
-            self.collect_answers(input, None, cx);
+        let restore = if let ChatAction::Restore(key) = &action {
+            if self.assistant.loading || self.assistant.failed || !self.assistant.saved.contains_key(key) {
+                return;
+            }
+            Some(key.clone())
+        } else {
+            None
+        };
+        if let ChatAction::Send(input, _, queued) = &mut action {
+            if queued.is_none() {
+                self.collect_answers(input, None, cx);
+            }
             self.flush_inspector(cx);
         }
         let path = self.endpoint("sessions");
         let client = self.client(cx);
         let chat = &mut self.assistant;
-        if chat.saving || (chat.current.is_empty() && (chat.loading || !matches!(action, ChatAction::Create | ChatAction::Send(..)))) {
+        if chat.saving
+            || (chat.current.is_empty()
+                && (chat.loading || !matches!(action, ChatAction::Create | ChatAction::Restore(_) | ChatAction::Send(..))))
+        {
             return;
         }
         let session = chat.current.clone();
         let fallback = match &action {
-            ChatAction::Create => "agent.chat.createFailed",
+            ChatAction::Create | ChatAction::Restore(_) => "agent.chat.createFailed",
             ChatAction::Send(..) | ChatAction::Continue => "agent.composer.sendFailed",
             ChatAction::Stop => "agent.chat.stopFailed",
             ChatAction::Rename(_) => "agent.chat.renameFailed",
@@ -36,6 +49,11 @@ impl Canvas {
         let answered = matches!(&action,ChatAction::Send(input,..) if !input.answers.is_empty());
         let queued = if let ChatAction::Send(_, _, id) = &action { *id } else { None };
         let resume = t("canvasAgent.end.continue");
+        let paused = chat.composer.paused;
+        if matches!(action, ChatAction::Stop) {
+            chat.composer.pause_queue();
+        }
+        chat.queue_ready = false;
         chat.saving = true;
         chat.loading = false;
         chat.older = false;
@@ -75,7 +93,7 @@ impl Canvas {
             let response = shotpoet_core::spawn(async move {
                 let create = || async { client.post::<_, Session>(&path, &json!({"title":""})).await };
                 Ok::<_, Error>(match action {
-                    ChatAction::Create => ChatReply::Session(create().await?),
+                    ChatAction::Create | ChatAction::Restore(_) => ChatReply::Session(create().await?),
                     ChatAction::Rename(title) => ChatReply::Session(client.rename_session(&session, &title).await?),
                     ChatAction::Send(input, files, _) => {
                         let attachments = files
@@ -126,12 +144,22 @@ impl Canvas {
                     Ok(Ok(ChatReply::Session(session))) => {
                         let id = session.key.clone();
                         let rewound = chat.session().is_some_and(|s| s.key == id && s.rewinds != session.rewinds);
+                        if let Some(key) = restore {
+                            if id.is_empty() || chat.sessions.iter().any(|s| s.key == id) {
+                                this.closing = false;
+                                toast::error(cx, t("agent.chat.createFailed"));
+                                cx.notify();
+                                return;
+                            }
+                            chat.restore_draft(&key, id.clone(), window, cx);
+                        }
                         chat.sessions.retain(|s| s.key != id);
                         chat.sessions.insert(0, session);
                         if id != chat.current {
                             this.choose_conversation(id, cx);
                         } else {
                             if rewound {
+                                chat.composer.pause_queue();
                                 chat.reset_history();
                                 this.refresh(cx);
                             }
@@ -147,7 +175,7 @@ impl Canvas {
                             Ok(message) => {
                                 if let Some(id) = queued {
                                     chat.composer.queue.retain(|q| q.id != id);
-                                    chat.composer.paused = false;
+                                    chat.composer.paused = paused && !chat.composer.queue.is_empty();
                                 }
                                 if let Some((text, files)) = submitted {
                                     chat.composer.files.retain(|file| !files.contains(&file.id));
@@ -179,6 +207,9 @@ impl Canvas {
                         this.poll_assistant(false, cx);
                     }
                     Ok(Ok(ChatReply::Deleted)) => {
+                        if let Some(session) = chat.session() {
+                            chat.keep_draft(&session.key.clone(), session_title(session), cx);
+                        }
                         chat.sessions.retain(|s| s.key != chat.current);
                         let id = chat.sessions.first().map(|s| s.key.clone()).unwrap_or_default();
                         this.choose_conversation(id, cx);
@@ -264,7 +295,7 @@ impl Canvas {
 
     pub(super) fn conversations(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = cx.theme();
-        let mut list = div().id("canvas-sessions").flex_1().min_h_0().overflow_y_scroll().px(px(10.));
+        let mut list = div().id("canvas-sessions").flex_1().min_h_0().overflow_y_scroll().px(px(10.)).children(self.saved_drafts(cx));
         for (i, session) in self.assistant.sessions.iter().enumerate() {
             let id = session.key.clone();
             let selected = id == self.assistant.current;

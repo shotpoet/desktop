@@ -231,7 +231,7 @@ impl Canvas {
     fn assistant_queue(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let composer = &self.assistant.composer;
         let can_edit = composer.empty(cx) && !composer.reading;
-        let hint = if composer.paused { "agent.composer.sendFailed" } else { "agent.composer.queued" };
+        let hint = if composer.paused { "canvasAgent.recovery.paused" } else { "agent.composer.queued" };
         div()
             .id("assistant-queue")
             .max_h(px(104.))

@@ -70,5 +70,16 @@
     "noModel": "El modelo del agente no está configurado",
     "continue": "Continuar"
   },
-  "leaveUnsaved": "Si sales del lienzo, se perderán los mensajes, archivos adjuntos, respuestas y mensajes en cola pendientes de envío en los chats de Agent."
+  "leaveUnsaved": "Si sales del lienzo, se perderán los mensajes, archivos adjuntos, respuestas y mensajes en cola pendientes de envío en los chats de Agent.",
+  "recovery": {
+    "count": {
+      "one": "Ver {count} borrador local",
+      "other": "Ver {count} borradores locales"
+    },
+    "note": "Los borradores solo se conservan en este dispositivo mientras el lienzo siga abierto. Al restaurar se crea un chat y las respuestas de las tarjetas pasan a texto. Envía manualmente los mensajes en cola.",
+    "restore": "Restaurar en otro chat",
+    "discard": "Eliminar borrador local",
+    "confirm": "¿Eliminar el texto local, los archivos y los mensajes en cola de «{name}»?",
+    "paused": "Cola en pausa. Revisa y envía cada mensaje manualmente."
+  }
 }

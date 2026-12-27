@@ -4,6 +4,7 @@ mod attachments;
 mod cards;
 mod composer;
 mod questions;
+mod recovery;
 mod references;
 mod sessions;
 mod timeline;
@@ -39,6 +40,8 @@ pub(super) struct Assistant {
     messages: Vec<Message>,
     composer: composer::Composer,
     drafts: BTreeMap<String, composer::Composer>,
+    saved: BTreeMap<String, recovery::Saved>,
+    queue_ready: bool,
     rename: Option<Entity<InputState>>,
     scroll: ScrollHandle,
     reading: bool,
@@ -83,6 +86,7 @@ impl Assistant {
         self.scroll = ScrollHandle::new();
         self.reading = false;
         self.read_next.clear();
+        self.queue_ready = false;
     }
 
     fn request_id(&self) -> (u64, Option<EntityId>) {
@@ -96,7 +100,9 @@ impl Canvas {
     }
 
     pub(super) fn unsent_assistant(&self, cx: &App) -> bool {
-        self.assistant.composer.unsent(cx) || self.assistant.drafts.values().any(|draft| draft.unsent(cx))
+        !self.assistant.saved.is_empty()
+            || self.assistant.composer.unsent(cx)
+            || self.assistant.drafts.values().any(|draft| draft.unsent(cx))
     }
 
     fn init_assistant(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -146,11 +152,14 @@ impl Canvas {
                 if this
                     .update_in(cx, |this, window, cx| {
                         let chat = &this.assistant;
-                        if !this.owner() || this.closing || chat.saving || chat.loading {
+                        if !this.can_import(cx) || chat.saving || chat.loading {
                             return;
                         }
-                        if !chat.composer.paused
+                        if chat.queue_ready
+                            && !chat.composer.paused
                             && !chat.failed
+                            && !this.busy
+                            && this.writes.is_empty()
                             && chat.after > 0
                             && chat.session().is_some_and(|s| s.status == "idle" && !s.pending)
                             && let Some(first) = chat.composer.queue.first()
@@ -189,8 +198,10 @@ impl Canvas {
                     chat.composer.reading = false;
                     chat.drafts.insert(chat.current.clone(), std::mem::take(&mut chat.composer));
                 }
-                chat.composer = chat.drafts.remove(&id).unwrap_or_default();
+            } else if chat.composer.unsent(cx) {
+                chat.keep_draft("", t("agent.chat.newSession"), cx);
             }
+            chat.composer = chat.drafts.remove(&id).unwrap_or_default();
             chat.current = id;
             chat.reset_history();
         }
@@ -199,13 +210,12 @@ impl Canvas {
     }
 
     fn assistant_error(&mut self, error: Option<&Error>, session_request: bool, cx: &mut Context<Self>) {
+        self.assistant.pause_queues();
         match error {
             Some(Error::Unauthorized) => self.store.update(cx, |_, cx| cx.emit(SessionExpired)),
             Some(Error::Status { status: 403 | 404, .. }) => {
                 if session_request {
-                    let chat = &mut self.assistant;
-                    chat.sessions.retain(|s| s.key != chat.current);
-                    self.choose_conversation(String::new(), cx);
+                    self.assistant.failed = true;
                     self.read_conversations(cx);
                 }
                 self.load(true, cx);
@@ -223,6 +233,7 @@ impl Canvas {
         let path = self.endpoint("sessions");
         let chat = &mut self.assistant;
         chat.epoch += 1;
+        chat.queue_ready = false;
         chat.loading = true;
         chat.older = false;
         let request = chat.request_id();
@@ -240,18 +251,25 @@ impl Canvas {
                     return;
                 };
                 let rewinds = chat.session().map(|s| s.rewinds);
-                chat.sessions = sessions;
-                chat.drafts.retain(|id, _| chat.sessions.iter().any(|s| s.key == *id));
+                let retry = chat.failed;
+                chat.reconcile(sessions, cx);
                 chat.failed = false;
                 if let Some(current) = chat.session() {
-                    if rewinds != Some(current.rewinds) {
+                    let rewound = rewinds != Some(current.rewinds);
+                    if rewound {
+                        chat.composer.pause_queue();
                         chat.reset_history();
-                        this.poll_assistant(false, cx);
                         this.refresh(cx);
                     }
-                } else if !chat.current.is_empty() || !chat.sessions.is_empty() {
+                    // 会话列表与消息页的可见性可能暂时不同，失败后等下次轮询
+                    if rewound || !retry {
+                        this.poll_assistant(false, cx);
+                    }
+                } else if !chat.current.is_empty() || (!chat.sessions.is_empty() && !chat.composer.unsent(cx)) {
+                    let menu = chat.menu;
                     let key = chat.sessions.first().map(|s| s.key.clone()).unwrap_or_default();
                     this.choose_conversation(key, cx);
+                    this.assistant.menu = menu;
                 }
                 cx.notify();
             });
@@ -280,6 +298,7 @@ impl Canvas {
             .collect();
         let client = self.store.read(cx).client.clone();
         let request = state.request_id();
+        state.queue_ready = false;
         state.loading = true;
         state.older = older;
         cx.spawn(async move |this, cx| {
@@ -305,6 +324,9 @@ impl Canvas {
                 };
                 chat.failed = false;
                 if page.session.key != chat.current {
+                    chat.failed = true;
+                    chat.pause_queues();
+                    cx.notify();
                     return;
                 }
                 if page.session.status != "running" || chat.session().is_none_or(|s| s.step != page.session.step) {
@@ -313,6 +335,9 @@ impl Canvas {
                 let rewound = chat.session().is_some_and(|s| s.rewinds != page.session.rewinds);
                 if let Some(record) = chat.sessions.iter_mut().find(|item| item.key == page.session.key) {
                     *record = page.session;
+                }
+                if rewound {
+                    chat.composer.pause_queue();
                 }
                 if rewound && !chat.messages.is_empty() {
                     chat.reset_history();
@@ -326,6 +351,10 @@ impl Canvas {
                     chat.more = page.has_more;
                 }
                 if !older {
+                    if page.messages.iter().any(|m| m.seq > after && m.role == "event" && m.text() == Some("The user stopped the agent")) {
+                        chat.composer.pause_queue();
+                    }
+                    chat.queue_ready = true;
                     chat.after = page.messages.iter().map(|m| m.seq).max().unwrap_or(after).max(after);
                 }
                 merge_messages(&mut chat.messages, page.messages);
@@ -423,6 +452,7 @@ impl Canvas {
         if state.menu {
             return panel.child(self.conversations(cx)).into_any_element();
         }
+        panel = panel.children(self.saved_drafts(cx));
         let running = state.busy();
         if !state.reading {
             state.scroll.scroll_to_bottom();
@@ -503,6 +533,7 @@ fn session_title(session: &Session) -> String {
 
 enum ChatAction {
     Create,
+    Restore(String),
     Send(Box<MessageInput>, Vec<crate::store::chat::Attached>, Option<u64>),
     Continue,
     Stop,
