@@ -214,29 +214,43 @@ impl Canvas {
 
     pub(super) fn tidy_frame(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(frame) = self.frames.iter().find(|f| key(f) == id) else { return };
-        if self.read_only || !self.realtime() || self.auto || frame["locked"] == true || frame["collapsed"] == true {
+        if self.read_only
+            || self.busy
+            || self.closing
+            || !self.realtime()
+            || self.auto
+            || frame["locked"] == true
+            || frame["collapsed"] == true
+        {
             return;
         }
         let members: Vec<_> = self.visible_nodes().into_iter().filter(|n| n["frame"] == id).collect();
+        if members.iter().any(|n| self.in_run(key(n))) {
+            return toast::error(cx, t("canvas.run.locked"));
+        }
         let all: Vec<_> = self.nodes.iter().filter(|n| n["frame"] == id).collect();
         let positions = layout::frame_members(&all, &members, &mut layout::NodeSizes::new(&self.nodes));
         let Some(outer) = positions.values().copied().reduce(Rect::union).map(Rect::around) else { return };
         let current = bounds(frame);
         let mut nodes = vec![];
+        let mut changed = false;
         for item in members {
             let r = positions[key(item)];
             let (x, y) = ((current.x + r.x - outer.x).round(), (current.y + r.y - outer.y).round());
+            let mut node = json!({"key":key(item),"expectPosition":placed(item),"expectFrame":id});
             if !layout::positioned(item) || num(&item["x"]) != x || num(&item["y"]) != y {
-                nodes.push(json!({"key":key(item),"x":x,"y":y,"expectPosition":placed(item),"expectFrame":id}));
+                node["x"] = json!(x);
+                node["y"] = json!(y);
+                changed = true;
             }
+            nodes.push(node);
         }
         let next = (current.w != outer.w || current.h != outer.h).then_some(Rect { w: outer.w, h: outer.h, ..current });
         let patch = geometry(frame, next);
         self.panel = None;
         self.anchor = None;
-        if !nodes.is_empty() || next.is_some() {
-            self.flush_inspector(cx);
-            self.change(json!({"nodes":nodes,"frames":[patch]}), cx);
+        if changed || next.is_some() {
+            self.apply_tidy(json!({"nodes":nodes,"frames":[patch]}), edit::TidyScope::Frame(id.to_owned()), cx);
         }
     }
 
@@ -277,8 +291,15 @@ impl Canvas {
     }
 
     pub(in crate::canvas) fn tidy_frames(&mut self, cx: &mut Context<Self>) {
-        let frames: Vec<_> = self.frames.iter().filter(|f| f["collapsed"] != true && f["locked"] != true).cloned().collect();
-        let visible: Vec<_> = self.visible_nodes().into_iter().filter(|n| !self.locked(n)).collect();
+        let running: HashSet<_> =
+            self.nodes.iter().filter(|n| self.in_run(key(n))).filter_map(|n| n["frame"].as_str().filter(|id| !id.is_empty())).collect();
+        let frames: Vec<_> =
+            self.frames.iter().filter(|f| f["collapsed"] != true && f["locked"] != true && !running.contains(key(f))).cloned().collect();
+        let visible: Vec<_> = self
+            .visible_nodes()
+            .into_iter()
+            .filter(|n| !self.locked(n) && n["frame"].as_str().is_none_or(|f| !running.contains(f)))
+            .collect();
         let (mut positions, mut rects) = layout::arrange_frames(&self.nodes, &visible, &frames, false);
         let old = visible.iter().filter_map(|n| self.boxes.get(key(n)).copied()).chain(frames.iter().map(bounds)).reduce(Rect::union);
         let new = positions.values().chain(rects.values()).copied().reduce(Rect::union);
@@ -289,29 +310,31 @@ impl Canvas {
         }
         self.avoid_fixed(&visible, &mut positions, &mut rects);
         let mut nodes = vec![];
-        let mut touched = HashSet::new();
+        let mut changed = false;
         for node in visible {
             let Some(&moved) = positions.get(key(node)) else { continue };
-            if layout::positioned(node) && moved.x == num(&node["x"]) && moved.y == num(&node["y"]) {
-                continue;
-            }
             let frame = node["frame"].as_str().unwrap_or_default();
-            touched.insert(frame);
-            nodes.push(json!({"key":key(node),"x":moved.x,"y":moved.y,"expectFrame":frame,"expectPosition":placed(node)}));
+            let mut patch = json!({"key":key(node),"expectFrame":frame,"expectPosition":placed(node)});
+            if !layout::positioned(node) || moved.x != num(&node["x"]) || moved.y != num(&node["y"]) {
+                changed = true;
+                patch["x"] = json!(moved.x);
+                patch["y"] = json!(moved.y);
+            }
+            nodes.push(patch);
         }
         let mut patches = vec![];
         for frame in &frames {
             let Some(&next) = rects.get(key(frame)) else { continue };
             let old = bounds(frame);
             if old.x != next.x || old.y != next.y || old.w != next.w || old.h != next.h {
+                changed = true;
                 patches.push(geometry(frame, Some(next)));
-            } else if touched.contains(key(frame)) {
+            } else {
                 patches.push(geometry(frame, None));
             }
         }
-        if !nodes.is_empty() || !patches.is_empty() {
-            self.flush_inspector(cx);
-            self.change(json!({"nodes":nodes,"frames":patches}), cx);
+        if changed {
+            self.apply_tidy(json!({"nodes":nodes,"frames":patches}), edit::TidyScope::All, cx);
         }
     }
 }

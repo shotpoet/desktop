@@ -1,8 +1,10 @@
 //! 节点、连线、批量编辑、编组与画框
 
 mod placement;
+mod tidy;
 mod watch;
 pub(super) use placement::Landing;
+pub(super) use tidy::{Scope as TidyScope, Tidy};
 pub(super) use watch::Watch;
 
 use super::inspector::sources::{matches_role, primary_input};
@@ -406,38 +408,6 @@ impl Canvas {
         self.send(Method::PUT, self.endpoint("layout"), body, cx);
     }
 
-    pub(super) fn tidy(&mut self, cx: &mut Context<Self>) {
-        if self.read_only || self.busy || self.closing {
-            return;
-        }
-        if self.auto {
-            self.fit(false);
-            self.viewport_changed(cx);
-            return;
-        }
-        if self.selected.is_empty() && self.realtime() && !self.frames.is_empty() {
-            return self.tidy_frames(cx);
-        }
-        let mut changes = Vec::new();
-        let mut visible = self.visible_nodes();
-        let selected: HashSet<_> = self.selected.iter().map(String::as_str).collect();
-        visible.retain(|n| (selected.is_empty() || selected.contains(key(n))) && !self.locked(n));
-        let extent = visible.iter().filter_map(|n| self.boxes.get(key(n))).copied().reduce(Rect::union);
-        let Some(rect) = extent else {
-            return;
-        };
-        let layout = layout::arrange(&self.nodes, &visible, None);
-        for node in visible {
-            let id = key(node);
-            let (x, y) = (rect.x + layout[id].x, rect.y + layout[id].y - HEAD);
-            changes.push((node, x.round() as f64, y.round() as f64));
-        }
-        if let Some(body) = self.placement_changes(changes) {
-            self.flush_inspector(cx);
-            self.change(body, cx);
-        }
-    }
-
     /// 对齐只移动坐标。实时画布同时核对未移动的基准节点、各节点所属画框和画框锁定状态
     pub(super) fn placement_changes(&self, targets: Vec<(&Value, f64, f64)>) -> Option<Value> {
         let mut changed = false;
@@ -480,13 +450,14 @@ impl Canvas {
     }
 
     pub(super) fn fit_tree(&mut self) {
-        let Some(id) = self
-            .selected
-            .last()
-            .cloned()
-            .or_else(|| self.nodes.iter().rev().find(|n| self.boxes.contains_key(key(n))).map(|n| key(n).to_owned()))
-        else {
-            return;
+        let Some(id) = self.selected.last().cloned().or_else(|| {
+            self.nodes
+                .iter()
+                .filter(|n| n["kind"] == "generation" && self.boxes.contains_key(key(n)))
+                .max_by_key(|n| n["createdAt"].as_i64())
+                .map(|n| key(n).to_owned())
+        }) else {
+            return self.fit(false);
         };
         let mut seen = HashSet::new();
         let mut current = id.as_str();

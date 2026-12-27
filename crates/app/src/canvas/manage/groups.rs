@@ -209,6 +209,18 @@ impl Canvas {
             })))
     }
 
+    pub(in crate::canvas) fn show_all_groups(&mut self, cx: &mut Context<Self>) {
+        self.manage.solo = None;
+        self.manage.hide_ungrouped = false;
+        self.relayout();
+        if !self.read_only {
+            for g in self.groups.clone().iter().filter(|g| g["hidden"] == true) {
+                self.send(Method::PATCH, format!("/api/canvas/groups/{}", key(g)), json!({"hidden":false}), cx);
+            }
+        }
+        cx.notify();
+    }
+
     pub(in crate::canvas) fn group_panel(&self, window: &Window, cx: &Context<Self>) -> Div {
         let p = cx.theme();
         let mut list = div().v_flex().gap(px(4.)).flex_none().child(
@@ -224,15 +236,7 @@ impl Canvas {
                     )
                 })
                 .child(button::outline("show-all-groups", t("canvas.groups.showAll")).small().on_click(cx.listener(|this, _, _, cx| {
-                    this.manage.solo = None;
-                    this.manage.hide_ungrouped = false;
-                    this.relayout();
-                    if !this.read_only {
-                        for g in this.groups.clone().iter().filter(|g| g["hidden"] == true) {
-                            this.send(Method::PATCH, format!("/api/canvas/groups/{}", key(g)), json!({"hidden":false}), cx);
-                        }
-                    }
-                    cx.notify();
+                    this.show_all_groups(cx);
                 }))),
         );
         if self.groups.is_empty() && !self.read_only {

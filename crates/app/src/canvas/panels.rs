@@ -434,9 +434,16 @@ impl Canvas {
                     })));
                 }
                 if !self.auto {
-                    body = body.child(item("tidy", "canvas.header.tidy").on_click(cx.listener(|this, _, _, cx| {
+                    let label = if single { "canvas.menu.tidyTree" } else { "canvas.header.tidy" };
+                    body = body.child(item("tidy", label).on_click(cx.listener(move |this, _, _, cx| {
                         this.panel = None;
-                        this.tidy(cx);
+                        this.anchor = None;
+                        if single {
+                            this.tidy(cx);
+                        } else {
+                            this.tidy_selection(cx);
+                        }
+                        cx.notify();
                     })));
                 }
                 if self.selected.len() > 1 && !self.auto {
@@ -513,6 +520,29 @@ impl Canvas {
                 .child(item("zoom-in", "canvas.menu.actualSize").on_click(cx.listener(|this, _, _, cx| {
                     this.panel = None;
                     this.zoom(this.center(), 1., cx);
+                })))
+                .when(!self.auto && !self.read_only, |d| {
+                    d.child(item("tidy", "canvas.menu.tidyAll").on_click(cx.listener(|this, _, _, cx| {
+                        this.panel = None;
+                        this.anchor = None;
+                        this.tidy_trees(true, cx);
+                        cx.notify();
+                    })))
+                })
+                .when(
+                    self.manage.solo.is_some()
+                        || self.manage.hide_ungrouped
+                        || (!self.read_only && self.groups.iter().any(|g| g["hidden"] == true)),
+                    |d| {
+                        d.child(item("eye", "canvas.menu.showAllGroups").on_click(cx.listener(|this, _, _, cx| {
+                            this.panel = None;
+                            this.anchor = None;
+                            this.show_all_groups(cx);
+                        })))
+                    },
+                )
+                .child(item("layers", "canvas.menu.showPanel").on_click(cx.listener(|this, _, window, cx| {
+                    this.open_panel(Panel::Groups, window, cx);
                 })))
                 .child(
                     item(

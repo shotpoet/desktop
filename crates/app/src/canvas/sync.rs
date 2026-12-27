@@ -36,6 +36,7 @@ pub(super) struct Command {
 enum Guard {
     Group { id: String, name: String, hidden: bool },
     Frame(manage::frames::Guard),
+    Tidy(edit::Tidy),
     Placement { frames: Vec<Value>, auto: bool, source: Option<String>, import: bool },
     Derive(media::Derivative),
     Director(director::output::Source),
@@ -53,6 +54,7 @@ impl Guard {
         let content = &snapshot.content;
         match self {
             Self::Frame(guard) => guard.matches(content),
+            Self::Tidy(guard) => guard.matches(snapshot),
             Self::Placement { frames, auto, source, .. } => {
                 *auto == (snapshot.board["mode"] == "auto")
                     && frames.iter().all(|frame| {
@@ -630,6 +632,15 @@ impl Canvas {
         self.run_next(cx);
     }
 
+    pub(super) fn send_tidy(&mut self, body: Value, guard: edit::Tidy, cx: &mut Context<Self>) {
+        if self.read_only || self.board.is_empty() {
+            return;
+        }
+        let command = Command::new(Method::PATCH, self.endpoint("nodes"), body).guarded(Guard::Tidy(guard));
+        self.writes.push_back((command, Direction::Normal));
+        self.run_next(cx);
+    }
+
     pub(super) fn send_framed_node(&mut self, node: Value, frame: Value, source: Option<String>, cx: &mut Context<Self>) {
         let body = json!({"nodes":[node],"frames":[],"layoutVersion":LAYOUT_VERSION});
         let command = Command::new(Method::POST, self.endpoint("nodes/batch"), body).guarded(Guard::Placement {
@@ -782,7 +793,7 @@ impl Canvas {
                     let frame = matches!(guard, Guard::Frame(_) | Guard::Placement { .. } | Guard::Expansion(_));
                     let owner = matches!(guard, Guard::Launch(_) | Guard::Derive(_) | Guard::Director(_) | Guard::Expansion(_));
                     if (owner && client.is_canvas_guest())
-                        || (frame || owner || matches!(guard, Guard::Choice(_)))
+                        || (frame || owner || matches!(guard, Guard::Choice(_) | Guard::Tidy(_)))
                             && (!editable(&client, &snapshot.content) || (frame && snapshot.content.at == 0))
                     {
                         return Err(Error::Status { status: 403, message: String::new() });
@@ -1281,6 +1292,10 @@ impl Canvas {
         }
         back["frames"] = Value::Array(frames);
         back["nodes"] = Value::Array(changes);
-        Some(Command::new(Method::PATCH, self.endpoint("nodes"), back))
+        let mut inverse = Command::new(Method::PATCH, self.endpoint("nodes"), back);
+        if let Some(Guard::Tidy(guard)) = cmd.guard.as_deref() {
+            inverse = inverse.guarded(Guard::Tidy(guard.clone()));
+        }
+        Some(inverse)
     }
 }

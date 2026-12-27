@@ -388,6 +388,42 @@ pub(super) fn arrange(all: &[Value], nodes: &[&Value], free_center: Option<XY>) 
 
 type Boxes = HashMap<String, Rect>;
 
+/// 按可见的主来源逐树计算列宽，每棵树以当前显示的根节点为原点
+pub(super) fn tidy_trees<'a>(all: &'a [Value], visible: &[&'a Value], shown: &Boxes, member: Option<&str>) -> HashMap<&'a str, (f64, f64)> {
+    let parents = visible_parents(all, visible);
+    let forest = Forest::new(visible.iter().map(|n| key(n)), &parents);
+    let mut positions = HashMap::new();
+    let mut rects = shown.clone();
+    let nodes: HashMap<_, _> = visible.iter().map(|&n| (key(n), n)).collect();
+    if !nodes.keys().all(|id| shown.contains_key(*id)) {
+        return positions;
+    }
+    let mut root = member;
+    for _ in 0..visible.len() {
+        let Some(parent) = root.and_then(|id| parents.get(id)) else { break };
+        root = Some(*parent);
+    }
+    for &id in &forest.roots {
+        if root.is_some_and(|r| r != id) || !forest.children.contains_key(id) {
+            continue;
+        }
+        let tree = forest.place(&[id], &mut rects, 0.);
+        let origin = rects[id];
+        let x = nodes[id]["x"].as_f64().unwrap_or_else(|| f64::from(shown[id].x));
+        let y = nodes[id]["y"].as_f64().unwrap_or_else(|| f64::from(shown[id].y));
+        for (node, _) in tree {
+            let r = rects[node];
+            let place = if node == id {
+                (x, y)
+            } else {
+                ((x + f64::from(r.x - origin.x) + 0.5).floor(), (y + f64::from(r.y - origin.y) + 0.5).floor())
+            };
+            positions.insert(node, place);
+        }
+    }
+    positions
+}
+
 struct Forest<'a> {
     roots: Vec<&'a str>,
     children: HashMap<&'a str, Vec<&'a str>>,
@@ -408,7 +444,12 @@ impl<'a> Forest<'a> {
     }
 
     fn layout(self, mut rects: Boxes, gap: f32) -> Boxes {
-        let Self { roots, children } = self;
+        self.place(&self.roots, &mut rects, gap);
+        rects
+    }
+
+    fn place(&self, roots: &[&'a str], rects: &mut Boxes, gap: f32) -> Vec<(&'a str, usize)> {
+        let children = &self.children;
         let mut widths: Vec<f32> = vec![];
         let mut order: Vec<_> = roots.iter().map(|&k| (k, 0usize)).collect();
         let mut i = 0;
@@ -436,11 +477,11 @@ impl<'a> Forest<'a> {
         }
         let mut tops = HashMap::new();
         let mut y = 0.;
-        for root in roots {
+        for &root in roots {
             tops.insert(root, y);
             y += heights[root].0 + gap;
         }
-        for (id, d) in order {
+        for &(id, d) in &order {
             let (total, kids) = heights[id];
             let top = tops[id];
             if let Some(r) = rects.get_mut(id) {
@@ -455,6 +496,6 @@ impl<'a> Forest<'a> {
                 }
             }
         }
-        rects
+        order
     }
 }
