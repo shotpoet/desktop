@@ -36,7 +36,10 @@
     "tooMany": "一則訊息最多帶 {count} 個檔案",
     "clarify": "補充說明後繼續",
     "tooManyMentions": "一則訊息最多引用 {count} 個項目",
-    "notSaved": "引用的節點有未儲存的修改，請儲存後再傳送",
+    "notSaved": "畫布有未儲存的節點修改，請儲存後再傳送",
+    "changed": "節點內容已變更，請核對後再傳送",
+    "queueChanged": "引用的節點或輸入已變更，請編輯佇列訊息，核對後再傳送",
+    "verifyFailed": "無法核對畫布或對話狀態，訊息未傳送，請稍後重試",
     "placeholder": "輸入「@」引用節點、圖片或影片",
     "skipped": {
       "other": "未加入 {count} 個檔案"

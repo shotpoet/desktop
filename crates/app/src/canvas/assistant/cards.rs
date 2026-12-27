@@ -1,6 +1,17 @@
 use super::*;
 
 impl Canvas {
+    pub(in crate::canvas) fn current_run_card(&self, expected: &Value) -> bool {
+        let chat = &self.assistant;
+        chat.session().is_some()
+            && !chat.failed
+            && !chat.saving
+            && chat
+                .messages
+                .iter()
+                .any(|m| m.kind == "confirmation" && m.content["target"] == "run" && pending(m) && m.content == *expected)
+    }
+
     fn decline_card(&mut self, key: String, run: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.assistant.saving || !self.owner() {
             return;
@@ -90,11 +101,12 @@ impl Canvas {
                             .on_click(cx.listener(move |this, _, window, cx| this.reveal(id.clone(), window, cx))),
                     );
                 }
+                let expected = data.clone();
                 actions = actions.child(
                     button::primary(("chat-run", m.seq as usize), t("canvas.chat.run.review"))
                         .small()
                         .disabled(self.assistant.saving || self.busy)
-                        .on_click(cx.listener(move |this, _, _, cx| this.request_agent_run(members.clone(), key.clone(), cx))),
+                        .on_click(cx.listener(move |this, _, _, cx| this.request_agent_run(members.clone(), expected.clone(), cx))),
                 );
             }
         } else if data["target"] == "refine" {

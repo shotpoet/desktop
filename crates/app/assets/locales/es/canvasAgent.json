@@ -45,7 +45,10 @@
     "tooMany": "Un mensaje admite hasta {count} archivos",
     "clarify": "Añade detalles y continúa",
     "tooManyMentions": "Un mensaje admite hasta {count} menciones",
-    "notSaved": "Un nodo de referencia tiene cambios sin guardar. Guárdalos y vuelve a enviar el mensaje.",
+    "notSaved": "Guarda los cambios en los nodos del lienzo antes de enviar.",
+    "changed": "Los nodos han cambiado. Revisa el lienzo antes de volver a enviar.",
+    "queueChanged": "Ha cambiado un nodo o una entrada. Edita el mensaje en cola y revisa las referencias antes de enviarlo.",
+    "verifyFailed": "No se pudo verificar el lienzo o la conversación. No se envió nada. Inténtalo de nuevo más tarde.",
     "placeholder": "Usa @ para citar nodos o archivos",
     "skipped": {
       "one": "Se omitió {count} archivo",

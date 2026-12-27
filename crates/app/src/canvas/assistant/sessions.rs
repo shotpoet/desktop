@@ -4,7 +4,7 @@ use super::*;
 
 impl Canvas {
     pub(super) fn assistant_action(&mut self, mut action: ChatAction, window: &Window, cx: &mut Context<Self>) {
-        if !self.owner() || self.board.is_empty() || self.client(cx).workspace_gone() {
+        if !self.can_import(cx) || self.board.is_empty() || self.assistant.saving {
             return;
         }
         let restore = if let ChatAction::Restore(key) = &action {
@@ -15,18 +15,21 @@ impl Canvas {
         } else {
             None
         };
-        if let ChatAction::Send(input, _, queued) = &mut action {
-            if queued.is_none() {
-                self.collect_answers(input, None, cx);
-            }
+        if let ChatAction::Send(input, _, None) = &mut action {
+            self.collect_answers(input, None, cx);
+        }
+        let check = context::Check::prepare(self, &action, cx);
+        if check.is_none() && matches!(action, ChatAction::Send(..)) {
+            return;
+        }
+        if check.is_some() {
             self.flush_inspector(cx);
         }
         let path = self.endpoint("sessions");
         let client = self.client(cx);
         let chat = &mut self.assistant;
-        if chat.saving
-            || (chat.current.is_empty()
-                && (chat.loading || !matches!(action, ChatAction::Create | ChatAction::Restore(_) | ChatAction::Send(..))))
+        if chat.current.is_empty()
+            && (chat.loading || !matches!(action, ChatAction::Create | ChatAction::Restore(_) | ChatAction::Send(..)))
         {
             return;
         }
@@ -66,33 +69,54 @@ impl Canvas {
         let request = chat.request_id();
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
-            if let ChatAction::Send(input, ..) = &action {
-                loop {
+            if let Some(check) = check {
+                let since = loop {
                     let ready = this.update(cx, |this, cx| {
                         if !this.owner() || this.assistant.request_id() != request {
-                            this.closing = false;
                             return None;
                         }
                         if this.busy || !this.writes.is_empty() {
-                            return Some(false);
+                            return Some(None);
                         }
-                        if let Some(error) = this.context_error(input) {
-                            this.assistant.saving = false;
-                            this.closing = false;
-                            if queued.is_some() {
-                                this.assistant.composer.paused = true;
-                            }
-                            toast::error(cx, t(error));
-                            cx.notify();
+                        if let Some(issue) = check.issue(this, &action, cx) {
+                            this.cancel_prompt(issue, cx);
                             return None;
                         }
-                        Some(true)
+                        Some(Some(this.at))
                     });
                     match ready {
-                        Ok(Some(true)) => break,
-                        Ok(Some(false)) => cx.background_executor().timer(Duration::from_millis(60)).await,
+                        Ok(Some(Some(at))) => break at,
+                        Ok(Some(None)) => cx.background_executor().timer(Duration::from_millis(60)).await,
                         _ => return,
                     }
+                };
+                let read_client = client.clone();
+                let result = shotpoet_core::spawn(async move {
+                    let result = check.read(&read_client, since).await;
+                    (check, result)
+                })
+                .await;
+                let ready = this.update(cx, |this, cx| {
+                    if !this.owner() || this.assistant.request_id() != request {
+                        return false;
+                    }
+                    let Ok((check, Ok(checked))) = result else {
+                        let error = result.ok().and_then(|(_, r)| r.err());
+                        this.assistant.activity.failed(error.as_ref());
+                        this.cancel_prompt("canvasAgent.composer.verifyFailed", cx);
+                        this.assistant_error(error.as_ref(), true, cx);
+                        return false;
+                    };
+                    if let Some(issue) = check.issue(this, &action, cx).or_else(|| check.accept(this, &checked, cx)) {
+                        this.cancel_prompt(issue, cx);
+                        this.poll_assistant(false, cx);
+                        this.refresh(cx);
+                        return false;
+                    }
+                    true
+                });
+                if !matches!(ready, Ok(true)) {
+                    return;
                 }
             }
             let response = shotpoet_core::spawn(async move {
@@ -267,25 +291,6 @@ impl Canvas {
             });
         })
         .detach();
-    }
-
-    fn context_error(&self, input: &MessageInput) -> Option<&'static str> {
-        if let Some(issue) = self.mention_issue(&input.mentions) {
-            return Some(issue);
-        }
-        for key in input.mentions.iter().filter_map(|m| m.node.as_deref()) {
-            let Some(node) = self.node(key) else { return Some("canvas.chat.nodesGone") };
-            let saved = super::super::inspector::fields(node);
-            let local = self.copy_fields(node);
-            if saved["name"] != local["name"]
-                || saved["text"] != local["text"]
-                || saved["script"] != local["script"]
-                || (node["kind"] == "draft" && saved != local)
-            {
-                return Some("canvasAgent.composer.notSaved");
-            }
-        }
-        None
     }
 
     fn rename_conversation(&mut self, window: &mut Window, cx: &mut Context<Self>) {

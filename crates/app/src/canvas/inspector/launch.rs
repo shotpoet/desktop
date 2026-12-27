@@ -7,8 +7,16 @@ use super::*;
 pub(in crate::canvas) struct Launch(HashMap<String, Value>);
 
 impl Launch {
-    pub(super) fn capture<'a>(canvas: &'a Canvas, ids: impl IntoIterator<Item = &'a str>) -> Self {
+    pub(in crate::canvas) fn capture<'a>(canvas: &'a Canvas, ids: impl IntoIterator<Item = &'a str>) -> Self {
         Self::collect(canvas, ids.into_iter().filter_map(|id| canvas.node(id)))
+    }
+
+    pub(in crate::canvas) fn includes(&self, id: &str) -> bool {
+        self.0.contains_key(id)
+    }
+
+    pub(in crate::canvas) fn same_content(node: &Value, other: &Value) -> bool {
+        string(&node["name"]) == string(&other["name"]) && state(node, node) == state(other, other)
     }
 
     pub(in crate::canvas) fn new_node(canvas: &Canvas, node: &Value) -> Self {
@@ -57,6 +65,23 @@ impl Launch {
             }
         }
         found == self.0.len() && found != 0
+    }
+}
+
+impl Canvas {
+    pub(in crate::canvas) fn unsaved_agent_input(&self, references: Option<&Launch>) -> Option<&'static str> {
+        for edit in self.inspector.active.iter().chain(&self.inspector.held) {
+            if !self.node(&edit.key).is_some_and(|n| edit.matches(n)) {
+                continue;
+            }
+            if edit.save_error.is_some() || edit.dirty() || edit.saving > 0 || edit.rename.is_some() {
+                return Some("canvasAgent.composer.notSaved");
+            }
+            if edit.modified() && references.is_some_and(|r| r.includes(&edit.key)) {
+                return Some("canvas.run.unsentVersion");
+            }
+        }
+        None
     }
 }
 

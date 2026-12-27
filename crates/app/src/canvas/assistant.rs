@@ -4,6 +4,7 @@ mod activity;
 mod attachments;
 mod cards;
 mod composer;
+mod context;
 mod questions;
 mod recovery;
 mod references;

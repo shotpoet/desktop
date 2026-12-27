@@ -1,10 +1,17 @@
 //! 输入区的画布引用与本机会话草稿
 
 use super::*;
-use crate::store::chat::{Attached, Draft, Queued};
+use crate::store::chat::{Attached, Draft};
 use gpui_kit::component::input::InlineToken;
 
 const MENTIONS: usize = 20;
+
+pub(super) struct Queued {
+    pub(super) id: u64,
+    input: MessageInput,
+    draft: Draft,
+    pub(super) references: context::References,
+}
 
 #[derive(Default)]
 pub(super) struct Composer {
@@ -174,9 +181,10 @@ impl Canvas {
             return;
         }
         let Some((input, draft)) = self.compose(cx) else { return };
+        let references = context::References::capture(self, &input);
         let composer = &mut self.assistant.composer;
         composer.next += 1;
-        composer.queue.push(Queued { id: composer.next, input, draft });
+        composer.queue.push(Queued { id: composer.next, input, draft, references });
         composer.files.clear();
         composer.file_issues.clear();
         if let Some(editor) = &composer.input {

@@ -45,7 +45,10 @@
     "tooMany": "A message can have up to {count} files",
     "clarify": "Add details, then continue",
     "tooManyMentions": "A message can mention up to {count} items",
-    "notSaved": "A referenced node has unsaved changes. Save it and send again.",
+    "notSaved": "Save the changes to your canvas nodes before sending.",
+    "changed": "Node content changed. Review the canvas before sending again.",
+    "queueChanged": "A referenced node or input changed. Edit the queued message to review its references before sending.",
+    "verifyFailed": "Could not check the canvas or chat. Nothing was sent. Try again later.",
     "placeholder": "Type @ for nodes, images or videos",
     "skipped": {
       "one": "{count} file skipped",

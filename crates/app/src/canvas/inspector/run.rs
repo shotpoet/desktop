@@ -17,7 +17,7 @@ pub(super) struct RunState {
 
 struct Plan {
     ids: Vec<String>,
-    path: String,
+    card: Option<Value>,
     review: Launch,
 }
 
@@ -227,20 +227,24 @@ impl Canvas {
     }
 
     pub(in crate::canvas) fn plan_nodes(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
-        self.confirm_run(ids, self.endpoint("runs"), cx);
+        self.confirm_run(ids, None, cx);
     }
 
-    pub(in crate::canvas) fn request_agent_run(&mut self, ids: Vec<String>, card: String, cx: &mut Context<Self>) {
-        self.confirm_run(ids, format!("/api/agent/runs/{card}/start"), cx);
+    pub(in crate::canvas) fn request_agent_run(&mut self, ids: Vec<String>, card: Value, cx: &mut Context<Self>) {
+        if !self.current_run_card(&card) {
+            toast::error(cx, t("canvasAgent.activity.changed"));
+            return;
+        }
+        self.confirm_run(ids, Some(card), cx);
     }
 
-    fn confirm_run(&mut self, ids: Vec<String>, path: String, cx: &mut Context<Self>) {
+    fn confirm_run(&mut self, ids: Vec<String>, card: Option<Value>, cx: &mut Context<Self>) {
         if !self.owner() || ids.is_empty() {
             return;
         }
         self.panel = None;
         let review = Launch::capture(self, ids.iter().map(String::as_str));
-        self.inspector.run.planning = Some(Plan { ids, path, review });
+        self.inspector.run.planning = Some(Plan { ids, card, review });
         self.store.update(cx, |s, cx| s.load_profile(cx));
         cx.notify();
     }
@@ -352,6 +356,9 @@ impl Canvas {
     }
 
     fn plan_issue(&self, rows: &[PlanRow], cx: &App) -> Option<String> {
+        if self.inspector.run.planning.as_ref().and_then(|p| p.card.as_ref()).is_some_and(|card| !self.current_run_card(card)) {
+            return Some(t("canvasAgent.activity.changed"));
+        }
         let ready = rows.iter().filter(|row| row.blocked.is_none());
         if self.inspector.run.latest["status"] == "running" {
             return Some(t("canvas.run.active"));
@@ -363,7 +370,7 @@ impl Canvas {
     }
 
     fn start_plan(&mut self, shown: &[PlanRow], cx: &mut Context<Self>) {
-        let Some(Plan { ids, path, review }) = &self.inspector.run.planning else { return };
+        let Some(Plan { ids, card, review }) = &self.inspector.run.planning else { return };
         if !self.owner() || self.busy || self.loading {
             return;
         }
@@ -376,7 +383,7 @@ impl Canvas {
         let ready = rows.iter().filter(|row| row.blocked.is_none());
         let members: Vec<_> = ready.clone().map(|row| json!({"node":row.id,"maxUnitCredits":row.unit})).collect();
         if !members.is_empty() {
-            let path = path.clone();
+            let path = card.as_ref().map_or_else(|| self.endpoint("runs"), |c| format!("/api/agent/runs/{}/start", key(c)));
             let review = Launch::capture(self, ready.map(|row| row.id.as_str()));
             self.dismiss_run(cx);
             self.flush_inspector(cx);

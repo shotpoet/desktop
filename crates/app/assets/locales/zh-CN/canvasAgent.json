@@ -36,7 +36,10 @@
     "tooMany": "一条消息最多带 {count} 个文件",
     "clarify": "补充说明后继续",
     "tooManyMentions": "一条消息最多引用 {count} 个对象",
-    "notSaved": "引用的节点有未保存的修改，请保存后再发送",
+    "notSaved": "画布有未保存的节点修改，请保存后再发送",
+    "changed": "节点内容已变更，请核对后再发送",
+    "queueChanged": "引用的节点或输入已变更，请编辑排队消息，核对后再发送",
+    "verifyFailed": "无法核对画布或对话状态，消息未发送，请稍后重试",
     "placeholder": "输入「@」引用节点、图片或视频",
     "skipped": {
       "other": "未加入 {count} 个文件"
