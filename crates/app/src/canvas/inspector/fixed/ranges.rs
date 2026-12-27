@@ -1,4 +1,4 @@
-//! 每个视频输出单独记录探测到的时长。单节点和连续生成共用同一套取源和校验规则
+//! 每个音视频输出单独记录探测到的时长。单节点和连续生成共用同一套取源和校验规则
 
 use super::*;
 use crate::stages::storyboard::player::render_image;
@@ -6,7 +6,7 @@ use crate::ui::popup::BoundsCell;
 use shotpoet_player::{Decoder, Size, Source};
 use std::sync::Arc;
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) struct Movie {
     id: String,
     pub(super) file: String,
@@ -15,7 +15,7 @@ pub(super) struct Movie {
 #[derive(Default)]
 pub(in crate::canvas::inspector) struct Ranges {
     pub(super) preferred: HashMap<String, String>,
-    lengths: HashMap<String, Option<f64>>,
+    lengths: HashMap<Movie, Option<f64>>,
     probing: Option<Task<()>>,
     pub(super) current: Option<Strip>,
 }
@@ -59,7 +59,8 @@ impl Strip {
 }
 
 pub(super) fn input(value: &Value) -> Option<&Value> {
-    array(&value["inputs"]).iter().find(|i| i["role"] == "video")
+    let role = if value["draft"]["audio"]["operation"] == "separate" { "audio" } else { "video" };
+    array(&value["inputs"]).iter().find(|i| i["role"] == role)
 }
 
 impl Canvas {
@@ -72,23 +73,24 @@ impl Canvas {
         if !out["deletedAt"].is_null() || (out["status"].is_string() && out["status"] != "succeeded") {
             return None;
         }
-        let file = [&out["video"], &out["file"]].into_iter().filter_map(Value::as_str).find(|s| s.starts_with("/api/"))?;
+        let file = [&out["video"], &out["file"], &out["audio"]].into_iter().filter_map(Value::as_str).find(|s| s.starts_with("/api/"))?;
         let id = out["id"].as_str().filter(|s| !s.is_empty())?;
         Some(Movie { id: id.to_owned(), file: file.to_owned() })
     }
 
     pub(super) fn awaiting_length(&self, value: &Value) -> bool {
-        self.movie(value).is_some_and(|m| !self.inspector.ranges.lengths.contains_key(&m.id))
+        self.movie(value).is_some_and(|m| !self.inspector.ranges.lengths.contains_key(&m))
     }
 
-    pub(super) fn video_length(&self, value: &Value) -> Option<f64> {
+    pub(super) fn media_length(&self, value: &Value) -> Option<f64> {
         let input = input(value)?;
         let (source, out) = self.input_source(input)?;
-        let cached = self.inspector.ranges.lengths.get(string(&out["id"])).copied().flatten();
+        let cached = self.movie(value).and_then(|m| self.inspector.ranges.lengths.get(&m).copied().flatten());
         if cached.is_some() {
             return cached;
         }
-        if out["id"] == super::super::super::layout::output(source)["id"]
+        if input["role"] == "video"
+            && out["id"] == super::super::super::layout::output(source)["id"]
             && let Some(poster) = self.video_posters.get(source).filter(|p| p.seconds > 0.)
         {
             return Some(poster.seconds);
@@ -109,38 +111,58 @@ impl Canvas {
         }
     }
 
-    pub(in crate::canvas::inspector) fn probe_run_videos(&mut self, ids: &[String], cx: &mut Context<Self>) {
-        let state = &self.inspector.ranges;
-        if !self.owner() || state.probing.is_some() {
+    pub(in crate::canvas::inspector) fn probe_run_media(&mut self, ids: &[String], cx: &mut Context<Self>) {
+        if !self.owner() || self.inspector.ranges.probing.is_some() {
             return;
         }
         let Some(movie) = ids.iter().find_map(|key| {
             let node = self.node(key)?;
-            if !node["draft"]["videoEdit"].is_object() && !node["generation"]["videoEdit"].is_object() {
+            let draft = if node["kind"] == "generation" { &node["generation"] } else { &node["draft"] };
+            if !draft["audio"].is_object() && !draft["videoEdit"].is_object() {
                 return None;
             }
             let value = self.run_fields(node);
-            if self.video_length(&value).is_some() {
-                return None;
-            }
-            let movie = self.movie(&value)?;
-            (!state.lengths.contains_key(&movie.id) && state.current.as_ref().is_none_or(|s| s.movie != movie)).then_some(movie)
+            self.needs_probe(&value)
         }) else {
             return;
         };
+        self.probe_media(movie, cx);
+    }
+
+    fn needs_probe(&self, value: &Value) -> Option<Movie> {
+        let draft = &value["draft"];
+        if !draft["videoEdit"].is_object() && !matches!(string(&draft["audio"]["operation"]), "dub" | "separate") {
+            return None;
+        }
+        let state = &self.inspector.ranges;
+        let movie = self.movie(value)?;
+        (!state.lengths.contains_key(&movie)
+            && state.current.as_ref().is_none_or(|s| s.movie != movie)
+            && self.media_length(value).is_none())
+        .then_some(movie)
+    }
+
+    fn probe_media(&mut self, movie: Movie, cx: &mut Context<Self>) {
         let source = self.movie_source(&movie, cx);
         self.inspector.ranges.probing = Some(cx.spawn(async move |this, cx| {
             let length =
                 shotpoet_player::probe_async(source.await).await.ok().map(|info| info.duration).filter(|n| n.is_finite() && *n > 0.);
             let _ = this.update(cx, |this, cx| {
                 this.inspector.ranges.probing = None;
-                this.inspector.ranges.lengths.entry(movie.id).or_insert(length);
+                this.inspector.ranges.lengths.entry(movie).or_insert(length);
                 cx.notify();
             });
         }));
     }
 
     pub(in crate::canvas::inspector) fn bind_video_ranges(&mut self, cx: &mut Context<Self>) {
+        if self.owner()
+            && self.inspector.ranges.probing.is_none()
+            && let Some(edit) = self.inspector.active.as_ref().filter(|e| e.value["draft"]["audio"].is_object())
+            && let Some(movie) = self.needs_probe(&self.launch_fields(edit))
+        {
+            self.probe_media(movie, cx);
+        }
         let Some(edit) = self.inspector.active.as_ref().filter(|e| self.can_edit_ranges(e) && e.value["draft"]["videoEdit"].is_object())
         else {
             self.inspector.ranges.current = None;
@@ -183,7 +205,7 @@ impl Canvas {
                 let Some(view) = ranges.current.as_mut().filter(|s| s.editor == editor && s.movie == expected) else { return };
                 view.loading = None;
                 view.decoder = decoder;
-                let key = view.movie.id.clone();
+                let key = view.movie.clone();
                 if length.is_some() || !ranges.lengths.contains_key(&key) {
                     ranges.lengths.insert(key, length);
                 }

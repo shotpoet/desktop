@@ -113,6 +113,12 @@ impl Canvas {
     }
 
     pub(super) fn prompt_text(&self, value: &Value) -> String {
+        let draft = &value["draft"];
+        let fixed = draft["audio"].is_object() || draft["videoEdit"].is_object();
+        // 音频和视频编辑的生成记录已包含连线带入的文字
+        if fixed && value["kind"] == "generation" {
+            return array(&draft["prompt"]).iter().filter_map(Value::as_str).collect::<String>().trim().to_owned();
+        }
         let inputs: Vec<_> = array(&value["inputs"])
             .iter()
             .filter(|i| i["role"] == "prompt")
@@ -128,7 +134,7 @@ impl Canvas {
                 inserted.insert(index as usize);
             } else if let Some(s) = part.as_str() {
                 text.push_str(s);
-            } else if part.is_object() {
+            } else if !fixed && part.is_object() {
                 text.push('@');
                 text.push_str(string(&part["name"]));
             }

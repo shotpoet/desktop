@@ -109,7 +109,7 @@ impl Canvas {
                 return Some(t_with("canvasRanges.added", &[("min", min.to_string()), ("max", max.to_string())]));
             }
         }
-        let Some(length) = self.video_length(value) else {
+        let Some(length) = self.media_length(value) else {
             let (source, _) = self.input_source(video)?;
             if members.iter().any(|id| source["key"] == *id) {
                 return None;

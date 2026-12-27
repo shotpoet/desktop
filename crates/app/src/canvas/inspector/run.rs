@@ -406,7 +406,7 @@ impl Canvas {
         if !self.focus.is_focused(window) {
             self.focus.focus(window, cx);
         }
-        self.probe_run_videos(&ids, cx);
+        self.probe_run_media(&ids, cx);
         let rows = self.plan_rows(&ids, cx);
         for (kind, needs) in [("audio", self.inspector.audio.is_none()), ("videoEdit", self.inspector.video.is_none())] {
             if needs && rows.iter().any(|row| row.value["draft"][kind].is_object()) {
@@ -418,6 +418,15 @@ impl Canvas {
         let balance = self.store.read(cx).generation_balance();
         let size = window.viewport_size();
         let mut list = div().id("run-rows").max_h(px((f32::from(size.height) - 284.).max(72.))).min_h_0().overflow_y_scroll().v_flex();
+        for field in ["audio", "videoEdit"] {
+            let mut drafts = rows.iter().map(|row| &row.value["draft"]).filter(|draft| draft[field].is_object()).peekable();
+            if drafts.peek().is_some() {
+                let missing = drafts.any(|draft| self.fixed_missing(draft));
+                if let Some(retry) = self.fixed_retry(field == "audio", missing, cx) {
+                    list = list.child(div().v_flex().flex_none().pb(px(6.)).child(retry));
+                }
+            }
+        }
         let mut total = Some(0i64);
         let mut count = 0;
         for (idx, row) in rows.iter().enumerate() {
@@ -473,7 +482,7 @@ impl Canvas {
             list = list.child(div().t_body().text_color(p.secondary).child(t("canvas.run.removedNode")));
         }
         let issue = self.plan_issue(&rows, cx);
-        let disabled = issue.is_some() || self.busy || self.loading || self.inspector.fetching;
+        let disabled = issue.is_some() || self.busy || self.loading || self.inspector.catalog.pending.is_some();
         let panel = div()
             .v_flex()
             .w(px(560f32.min(f32::from(size.width) - 32.)))

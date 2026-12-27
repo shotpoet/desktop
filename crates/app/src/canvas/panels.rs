@@ -135,6 +135,12 @@ impl Canvas {
                             ));
                         }
                     }
+                    if self.realtime() && !operations.is_empty() {
+                        body = body.children(self.fixed_retry(true, false, cx));
+                        if category == "video" {
+                            body = body.children(self.fixed_retry(false, false, cx));
+                        }
+                    }
                     if self.owner()
                         && main["kind"] == "text"
                         && !self.copy_fields(main)["text"].as_str().unwrap_or_default().trim().is_empty()
@@ -155,6 +161,9 @@ impl Canvas {
                         if self.realtime() || matches!(kind, "image" | "video") {
                             body = body.child(item(glyph, name).on_click(cx.listener(move |this, _, _, cx| this.create(kind, None, cx))));
                         }
+                    }
+                    if self.realtime() {
+                        body = body.children(self.fixed_retry(true, false, cx));
                     }
                     if self.owner() {
                         body = body

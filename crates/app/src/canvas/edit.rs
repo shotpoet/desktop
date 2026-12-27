@@ -169,6 +169,7 @@ impl Canvas {
             if kind == "audio" || role.is_some_and(|op| matches!(op, "extend" | "motion" | "swap" | "edit")) {
                 let field = if kind == "audio" { "audio" } else { "videoEdit" };
                 let operation = role.unwrap_or("speech");
+                draft["model"] = json!("");
                 draft[field] = json!({"operation":operation});
                 inputs.sort_by_key(|i| i["role"] != "video");
             } else {

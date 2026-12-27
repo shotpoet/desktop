@@ -1,11 +1,15 @@
 //! 音频和视频编辑的型号与计价独立于图片和视频生成目录
 
+mod audio;
+mod catalog;
 mod picker;
 mod quote;
 mod ranges;
 mod segments;
 mod voices;
 
+pub(super) use audio::oversized;
+pub(super) use catalog::Catalog;
 pub(super) use ranges::Ranges;
 pub(super) use voices::Voices;
 
@@ -19,6 +23,11 @@ fn offers(models: &[Value], draft: &Value) -> Vec<(String, Value)> {
 
 fn choose<'a>(items: &'a [Value], key: &str, value: &Value) -> Option<&'a Value> {
     items.iter().find(|item| item[key] == *value).or_else(|| items.first())
+}
+
+fn audio_text(block: Div, edit: &Edit, cx: &App) -> Div {
+    let key = audio_key(&edit.value);
+    block.child(label(t(&format!("canvas.audio.{key}")), cx.theme())).child(Textarea::new(&edit.audio_input).h(px(78.)))
 }
 
 fn bounded(value: &Value, default: i64, min: &Value, max: &Value) -> Value {
@@ -40,7 +49,7 @@ impl Canvas {
 
     pub(super) fn fit_video_model(&self, value: &mut Value) {
         let Some(model) = self.video_edit_model(&value["draft"]) else { return };
-        let duration = self.video_length(value).unwrap_or(f64::INFINITY);
+        let duration = self.media_length(value).unwrap_or(f64::INFINITY);
         let spec = &mut value["draft"]["videoEdit"];
         if let Some(parts) = segments::read(spec).filter(|v| !v.is_empty()) {
             spec["segments"] = json!(segments::Limits::of(model).adjusted(&parts, duration));
@@ -61,56 +70,30 @@ impl Canvas {
         models.as_ref().is_some_and(|items| items.iter().any(|m| m["operation"] == op))
     }
 
-    pub(in crate::canvas) fn fetch_fixed_models(&mut self, cx: &mut Context<Self>) {
-        if self.inspector.fetching || self.inspector.audio.is_some() {
-            return;
-        }
-        let client = self.client(cx);
-        self.inspector.fetching = true;
-        cx.spawn(async move |this, cx| {
-            let (audio, video) = shotpoet_core::spawn(async move {
-                let (audio, video) =
-                    tokio::join!(client.get::<Vec<Value>>("/api/audio-models"), client.get::<Vec<Value>>("/api/video-edit-models"),);
-                (audio.unwrap_or_default(), video.unwrap_or_default())
-            })
-            .await
-            .unwrap_or_default();
-            let _ = this.update(cx, |this, cx| {
-                this.inspector.fetching = false;
-                this.inspector.audio = Some(audio);
-                this.inspector.video = Some(video);
-                if let Some(edit) =
-                    this.inspector.active.as_ref().filter(|edit| edit.kind == "draft" && string(&edit.value["draft"]["model"]).is_empty())
-                {
-                    let mut value = edit.value.clone();
-                    this.normalize_draft(&mut value, cx);
-                    this.inspector.active.as_mut().unwrap().value = value;
-                    this.schedule_save(cx);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     pub(in crate::canvas) fn normalize_draft(&self, value: &mut Value, cx: &App) {
         let inputs = value["inputs"].clone();
         let draft = &mut value["draft"];
         if draft["audio"].is_object() {
             let models = self.inspector.audio.as_deref().unwrap_or_default();
-            let operation = string(&draft["audio"]["operation"]).to_owned();
-            let Some(model) = models
-                .iter()
-                .find(|m| m["id"] == draft["model"] && m["operation"] == operation)
-                .or_else(|| models.iter().find(|m| m["operation"] == operation))
-                .or_else(|| models.first())
-            else {
+            let operation = string(&draft["audio"]["operation"]);
+            let blank = string(&draft["model"]).is_empty();
+            let Some(model) = models.iter().find(|m| m["operation"] == operation && (blank || m["id"] == draft["model"])) else {
                 return;
             };
             draft["model"] = model["id"].clone();
-            draft["audio"]["operation"] = model["operation"].clone();
-            voices::fit(draft, model);
-            if matches!(string(&model["operation"]), "effect" | "music") && model["maxSeconds"].is_number() {
+            if blank {
+                if string(&draft["audio"]["voice"]).is_empty()
+                    && let Some(voice) = array(&model["voices"]).first()
+                {
+                    draft["audio"]["voice"] = voice["id"].clone();
+                }
+            } else {
+                voices::fit(draft, model);
+            }
+            if matches!(string(&model["operation"]), "effect" | "music")
+                && model["maxSeconds"].as_u64().is_some_and(|n| n > 0)
+                && (!blank || draft["duration"].as_i64().is_none_or(|n| n <= 0))
+            {
                 draft["duration"] = bounded(
                     &draft["duration"],
                     if model["operation"] == "music" { 30 } else { 5 },
@@ -123,14 +106,12 @@ impl Canvas {
             let operation = string(&draft["videoEdit"]["operation"]);
             let preferred = self.inspector.ranges.preferred.get(operation);
             let mut choices = models.iter().filter(|m| m["operation"] == operation);
-            let Some(model) = choices
-                .clone()
-                .find(|m| m["id"] == draft["model"])
-                .or_else(|| choices.clone().find(|m| preferred.is_some_and(|id| m["id"] == *id)))
-                .or_else(|| choices.next())
-            else {
-                return;
+            let model = if string(&draft["model"]).is_empty() {
+                choices.clone().find(|m| preferred.is_some_and(|id| m["id"] == *id)).or_else(|| choices.next())
+            } else {
+                choices.find(|m| m["id"] == draft["model"])
             };
+            let Some(model) = model else { return };
             params::video_edit_fields(draft);
             draft["model"] = model["id"].clone();
             let spec = &mut draft["videoEdit"];
@@ -174,7 +155,7 @@ impl Canvas {
     pub(super) fn price_of(&self, value: &Value, cx: &App) -> Option<i64> {
         let draft = &value["draft"];
         if draft["audio"].is_object() {
-            let model = self.inspector.audio.as_ref()?.iter().find(|m| m["id"] == draft["model"])?;
+            let model = self.audio_model(draft)?;
             return model["credits"].as_i64();
         }
         if draft["videoEdit"].is_object() {
@@ -193,7 +174,7 @@ impl Canvas {
         }
         let draft = &value["draft"];
         if draft["audio"].is_object() {
-            let model = self.inspector.audio.as_ref()?.iter().find(|m| m["id"] == draft["model"])?;
+            let model = self.audio_model(draft)?;
             return Some(t_with(&format!("canvas.audio.price.{}", string(&model["unit"])), &[("credits", unit.to_string())]));
         }
         if draft["videoEdit"].is_object() {
@@ -206,16 +187,14 @@ impl Canvas {
         let unit = self.price_of(value, cx)?;
         let draft = &value["draft"];
         let inputs = &value["inputs"];
-        let media_seconds =
-            || array(inputs).iter().find(|i| matches!(string(&i["role"]), "audio" | "video")).and_then(|input| self.source_seconds(input));
         let whole = |n: f64| ((n - 1e-6).ceil() as i64).max(1);
         if draft["audio"].is_object() {
-            let model = self.inspector.audio.as_ref()?.iter().find(|m| m["id"] == draft["model"])?;
+            let model = self.audio_model(draft)?;
             let quantity = match string(&model["unit"]) {
                 "call" => 1.,
                 "minute" => {
                     let secs = if matches!(string(&model["operation"]), "separate" | "dub") {
-                        media_seconds()?
+                        self.media_length(value)?
                     } else {
                         draft["duration"].as_f64()?
                     };
@@ -232,7 +211,7 @@ impl Canvas {
         }
         let spec = &draft["videoEdit"];
         if spec.is_object() {
-            return quote::video_cost(self.video_edit_model(draft)?, spec, self.video_length(value));
+            return quote::video_cost(self.video_edit_model(draft)?, spec, self.media_length(value));
         }
         let model = self.store.read(cx).model(string(&draft["model"]))?;
         let mut duration = 1;
@@ -254,8 +233,9 @@ impl Canvas {
     pub(super) fn operation_control(&self, edit: &Edit, cx: &Context<Self>) -> Option<AnyElement> {
         let draft = &edit.value["draft"];
         let audio = draft["kind"] == "audio";
-        let models = if audio { self.inspector.audio.as_ref() } else { self.inspector.video.as_ref() }?;
-        if models.is_empty() {
+        let models = if audio { self.inspector.audio.as_deref() } else { self.inspector.video.as_deref() }.unwrap_or_default();
+        let value = draft[if audio { "audio" } else { "videoEdit" }].get("operation").cloned().unwrap_or(json!("normal"));
+        if models.is_empty() && value == "normal" {
             return None;
         }
         let ops: &[&str] = if audio { &["speech", "effect", "music", "dub", "separate"] } else { &["edit", "extend", "swap", "motion"] };
@@ -265,12 +245,11 @@ impl Canvas {
             choices.push((t("common.video"), json!("normal")));
         }
         for &op in ops {
-            if !models.iter().any(|m| m["operation"] == op) {
+            if value != op && !models.iter().any(|m| m["operation"] == op) {
                 continue;
             }
             choices.push((t(&format!("canvasInspector.{group}.{op}")), json!(op)));
         }
-        let value = draft[if audio { "audio" } else { "videoEdit" }].get("operation").cloned().unwrap_or(json!("normal"));
         if edit.kind == "generation" {
             choices.retain(|(_, v)| *v == value);
         }
@@ -282,8 +261,11 @@ impl Canvas {
         let audio = draft["kind"] == "audio";
         let models = if audio { self.inspector.audio.as_deref() } else { self.inspector.video.as_deref() }.unwrap_or_default();
         let mut block = section().child(self.pick("model", t("common.model"), &draft["model"], offers(models, draft), cx));
-        let Some(model) = models.iter().find(|m| m["id"] == draft["model"] && (audio || m["operation"] == draft["videoEdit"]["operation"]))
-        else {
+        let model = if audio { self.audio_model(draft) } else { self.video_edit_model(draft) };
+        let Some(model) = model else {
+            if audio && !string(&draft["audio"][audio_key(&edit.value)]).is_empty() && draft["audio"]["instrumental"] != true {
+                block = audio_text(block, edit, cx);
+            }
             return block;
         };
         if audio {
@@ -309,9 +291,7 @@ impl Canvas {
                 }
             }
             if model["style"] == true || (model["maxLyrics"].as_i64().is_some_and(|n| n > 0) && spec["instrumental"] != true) {
-                let key = audio_key(&edit.value);
-                block =
-                    block.child(label(t(&format!("canvas.audio.{key}")), cx.theme())).child(Textarea::new(&edit.audio_input).h(px(78.)));
+                block = audio_text(block, edit, cx);
             }
             if matches!(string(&spec["operation"]), "music" | "effect")
                 && let Some(upper) = model["maxSeconds"].as_i64()
@@ -366,7 +346,7 @@ impl Canvas {
                     cx,
                 ));
             }
-            if let Some(sum) = quote::sum(model, spec, self.video_length(&self.launch_fields(edit))) {
+            if let Some(sum) = quote::sum(model, spec, self.media_length(&self.launch_fields(edit))) {
                 block = block.child(label(sum, cx.theme()));
             }
             if matches!(string(&spec["operation"]), "swap" | "motion") {

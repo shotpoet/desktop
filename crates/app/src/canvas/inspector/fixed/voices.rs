@@ -187,7 +187,7 @@ impl Canvas {
     pub(in crate::canvas::inspector) fn open_voices(&mut self, target: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(edit) = &self.inspector.active else { return };
         let draft = &edit.value["draft"];
-        let Some(model) = self.inspector.audio.as_deref().and_then(|models| models.iter().find(|m| m["id"] == draft["model"])) else {
+        let Some(model) = self.audio_model(draft) else {
             return;
         };
         let query = cx.new(|cx| InputState::new(window, cx).placeholder(t("canvas.audio.searchVoices")));

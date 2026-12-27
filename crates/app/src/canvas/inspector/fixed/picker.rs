@@ -44,7 +44,7 @@ impl Canvas {
         let limits = Limits::of(model);
         let mut spec = draft["videoEdit"].clone();
         let extend = spec["operation"] == "extend";
-        let duration = self.video_length(&self.launch_fields(edit)).unwrap_or_default();
+        let duration = self.media_length(&self.launch_fields(edit)).unwrap_or_default();
         let point = limits.extend(spec["direction"] == "before", duration);
         let mut parts = segments::read(&spec).unwrap_or_default();
         let mut preview = None;
@@ -111,7 +111,7 @@ impl Canvas {
         let Some(view) = self.inspector.ranges.current.as_ref() else { return };
         let Some(drag) = view.drag else { return };
         let Some(edit) = self.inspector.active.as_ref() else { return };
-        let Some(duration) = self.video_length(&self.launch_fields(edit)) else { return };
+        let Some(duration) = self.media_length(&self.launch_fields(edit)) else { return };
         self.range_action(Action::Adjust(drag, view.time_at(x, duration)), window, cx);
     }
 
@@ -337,7 +337,7 @@ impl Canvas {
         let at = spec["at"].as_f64().filter(|t| *t > 0.);
         let selected = if extend { at.is_some() } else { !array(&spec["segments"]).is_empty() };
         let view = self.inspector.ranges.current.as_ref();
-        let duration = self.video_length(&self.launch_fields(edit)).unwrap_or_default();
+        let duration = self.media_length(&self.launch_fields(edit)).unwrap_or_default();
         let limits = Limits::of(model);
         let eligible = if extend {
             limits.extend(spec["direction"] == "before", duration).is_some()

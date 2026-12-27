@@ -234,7 +234,8 @@ impl Canvas {
         self.bind_editor(&node, window, cx);
         self.reconcile_voices(cx);
         self.bind_video_ranges(cx);
-        if !self.inspector.fetching
+        if self.inspector.audio.is_some()
+            && self.inspector.catalog.pending.is_none()
             && let Some((id, sources, before)) = self.inspector.pending_wire.take()
             && let Some(edit) = self.inspector.active.as_ref().filter(|edit| edit.editor.entity_id() == id)
         {
@@ -325,6 +326,9 @@ impl Canvas {
             );
         }
         let locked = self.in_run(&edit.key);
+        if self.guest && generation && edit.too_long() {
+            body = body.child(div().t_small().text_color(p.warning).child(t("canvasFixed.tooLong")));
+        }
         if textual && edit.too_long() {
             body = body.child(div().t_small().text_color(p.warning).child(t("canvasText.tooLong")));
         }
@@ -393,7 +397,11 @@ impl Canvas {
                 body = body.child(self.inputs_panel(edit, cx));
             }
             if generation && matches!(kind, "audio" | "video") && (edit.kind == "draft" || fixed) {
-                body = body.children(self.operation_control(edit, cx));
+                body = body.children(self.operation_control(edit, cx)).children(self.fixed_retry(
+                    kind == "audio",
+                    self.fixed_missing(draft),
+                    cx,
+                ));
             }
             if (textual || generation)
                 && self.inspector.inline.is_none()

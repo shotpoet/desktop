@@ -1,0 +1,14 @@
+{
+  "audioFailed": "音声モデルの読み込みを再試行",
+  "videoFailed": "動画編集モデルの読み込みを再試行",
+  "refreshAudio": "音声モデルを更新",
+  "refreshVideo": "動画編集モデルを更新",
+  "loading": "モデルを読み込み中",
+  "style": "口調 {length} / {max} 文字",
+  "lyrics": "歌詞 {length} / {max} 文字",
+  "voice": "利用可能な声を選択してください",
+  "speed": "対応する話速を選択してください",
+  "duration": "{min}～{max} 秒の長さを指定してください",
+  "dubFormat": "MP4 または MOV で短辺 1088 px 以下、長辺 2580 px 以下の動画を指定してください",
+  "tooLong": "下書きは未保存です。口調と歌詞はそれぞれ 5000 文字以内で入力してください。"
+}

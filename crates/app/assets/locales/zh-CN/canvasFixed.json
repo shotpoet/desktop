@@ -1,0 +1,14 @@
+{
+  "audioFailed": "音频型号加载失败，重试",
+  "videoFailed": "视频编辑型号加载失败，重试",
+  "refreshAudio": "刷新音频型号",
+  "refreshVideo": "刷新视频编辑型号",
+  "loading": "正在加载型号",
+  "style": "语气 {length} / {max} 个字符",
+  "lyrics": "歌词 {length} / {max} 个字符",
+  "voice": "当前音色不可用，请重新选择",
+  "speed": "请选择该型号支持的语速",
+  "duration": "请选择 {min} 到 {max} 秒的时长",
+  "dubFormat": "配音视频须为 MP4 或 MOV，短边不超过 1088 像素，长边不超过 2580 像素",
+  "tooLong": "草稿未保存，语气和歌词各限 5000 个字符"
+}

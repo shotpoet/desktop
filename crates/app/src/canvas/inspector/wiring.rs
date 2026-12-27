@@ -98,6 +98,10 @@ impl Canvas {
             return;
         }
         if edit.value["draft"]["audio"].is_object() && self.inspector.audio.is_none() {
+            if self.inspector.catalog.audio_failed {
+                toast::error(cx, t("canvasFixed.audioFailed"));
+                return;
+            }
             let id = edit.editor.entity_id();
             if let Some((_, links, _)) = self.inspector.pending_wire.as_mut().filter(|(old, _, _)| *old == id) {
                 links.extend_from_slice(sources);

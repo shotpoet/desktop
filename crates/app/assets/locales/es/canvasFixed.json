@@ -1,0 +1,14 @@
+{
+  "audioFailed": "Reintentar cargar modelos de audio",
+  "videoFailed": "Reintentar cargar modelos de edición",
+  "refreshAudio": "Actualizar modelos de audio",
+  "refreshVideo": "Actualizar modelos de edición",
+  "loading": "Cargando modelos",
+  "style": "Tono {length} / {max} caracteres",
+  "lyrics": "Letra {length} / {max} caracteres",
+  "voice": "Elige una voz disponible",
+  "speed": "Elige una velocidad de voz admitida",
+  "duration": "Elige una duración de {min} a {max} segundos",
+  "dubFormat": "Usa MP4 o MOV con el lado corto de hasta 1088 px y el largo de hasta 2580 px",
+  "tooLong": "Borrador sin guardar. El tono y la letra admiten 5000 caracteres cada uno."
+}

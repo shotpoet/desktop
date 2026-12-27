@@ -1,0 +1,14 @@
+{
+  "audioFailed": "Retry loading audio models",
+  "videoFailed": "Retry loading video editing models",
+  "refreshAudio": "Refresh audio models",
+  "refreshVideo": "Refresh video editing models",
+  "loading": "Loading models",
+  "style": "Delivery {length} / {max} characters",
+  "lyrics": "Lyrics {length} / {max} characters",
+  "voice": "Select an available voice",
+  "speed": "Select a supported speech speed",
+  "duration": "Choose a duration of {min} to {max} seconds",
+  "dubFormat": "Use MP4 or MOV with a short side up to 1088 px and a long side up to 2580 px",
+  "tooLong": "Draft unsaved. Delivery and lyrics are limited to 5000 characters each."
+}

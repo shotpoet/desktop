@@ -77,7 +77,7 @@ pub(super) struct Inspector {
     ranges: fixed::Ranges,
     history: history::History,
     info: info::Info,
-    fetching: bool,
+    catalog: fixed::Catalog,
     run: run::RunState,
 }
 
@@ -111,6 +111,7 @@ pub(super) fn fields(node: &Value) -> Value {
         value["script"] = node["script"].clone();
     }
     if node["kind"] == "generation" {
+        value["kind"] = node["kind"].clone();
         value["draft"] = params::from_record(&node["generation"]);
     } else if node["kind"] == "draft" {
         value["draft"] = node["draft"].clone();
@@ -286,13 +287,6 @@ impl Canvas {
         let kind = string(&node["kind"]);
         let version = version_key(node);
         let base = fields(node);
-        let normal = if kind == "draft" && string(&base["draft"]["model"]).is_empty() {
-            let mut value = base.clone();
-            self.normalize_draft(&mut value, cx);
-            Some(value)
-        } else {
-            None
-        };
         let switched = self.inspector.active.as_ref().is_none_or(|e| !e.matches(node));
         if switched {
             self.inspector.inline = None;
@@ -308,18 +302,33 @@ impl Canvas {
             }
         }
         self.check_portrait();
+        let normal = self
+            .inspector
+            .active
+            .as_ref()
+            .filter(|edit| {
+                kind == "draft"
+                    && !self.read_only
+                    && !self.failed
+                    && !self.loading
+                    && edit.base == base
+                    && edit.saving == 0
+                    && edit.save_error.is_none()
+                    && string(&edit.value["draft"]["model"]).is_empty()
+                    && !edit.composing(cx)
+            })
+            .and_then(|edit| {
+                let mut value = edit.value.clone();
+                self.normalize_draft(&mut value, cx);
+                (!string(&value["draft"]["model"]).is_empty()).then_some(value)
+            });
         if let Some(edit) = self.inspector.active.as_mut() {
             if edit.version.is_empty() && !version.is_empty() {
                 edit.version = version.to_owned();
             }
-            if edit.base == base
-                && string(&edit.value["draft"]["model"]).is_empty()
-                && let Some(normal) = normal
-                && !string(&normal["draft"]["model"]).is_empty()
-            {
-                let prompt = edit.value["draft"]["prompt"].clone();
-                edit.value["draft"] = normal["draft"].clone();
-                edit.value["draft"]["prompt"] = prompt;
+            let initialized = normal.is_some();
+            if let Some(normal) = normal {
+                edit.value = normal;
             }
             if edit.saving > 0
                 || self.loading
@@ -335,7 +344,7 @@ impl Canvas {
             }
             if edit.save_error.is_some() {
                 self.inspector.timer = None;
-            } else if (switched || changed) && edit.dirty() && self.inspector.timer.is_none() && !self.read_only {
+            } else if (switched || changed || initialized) && edit.dirty() && self.inspector.timer.is_none() && !self.read_only {
                 self.schedule_save(cx);
             }
             return;
@@ -583,9 +592,19 @@ impl Canvas {
     fn blocked_draft(&self, value: &Value, members: &[String], cx: &App) -> Option<String> {
         let draft = &value["draft"];
         let inputs = array(&value["inputs"]);
-        let audio = string(&draft["audio"]["operation"]);
         let video_edit = string(&draft["videoEdit"]["operation"]);
+        if draft["audio"].is_object() && fixed::oversized(&draft["audio"]) {
+            return Some(t("canvasFixed.tooLong"));
+        }
         if string(&draft["model"]).is_empty() || self.price_of(value, cx).is_none() {
+            if draft["audio"].is_object() || draft["videoEdit"].is_object() {
+                let loading = if draft["audio"].is_object() { self.inspector.audio.is_none() } else { self.inspector.video.is_none() };
+                return Some(t(if loading && self.inspector.catalog.pending.is_some() {
+                    "canvasFixed.loading"
+                } else {
+                    "errors.generation.modelUnavailable"
+                }));
+            }
             return Some(t("composer.references.unavailable"));
         }
         if !video_edit.is_empty()
@@ -599,14 +618,13 @@ impl Canvas {
         if matches!(video_edit, "motion" | "swap") && !inputs.iter().any(|i| i["role"] == "ref") {
             return Some(t("canvas.videoEdit.needsPerson"));
         }
-        if (!video_edit.is_empty() || audio == "dub") && !inputs.iter().any(|i| i["role"] == "video") {
+        if draft["audio"].is_object() {
+            return self.source_issue(inputs, members).or_else(|| self.audio_issue(value, members));
+        }
+        if !video_edit.is_empty() && !inputs.iter().any(|i| i["role"] == "video") {
             return Some(t("canvas.audio.needsVideo"));
         }
-        if audio == "separate" && !inputs.iter().any(|i| i["role"] == "audio") {
-            return Some(t("canvas.audio.needsAudio"));
-        }
-        if audio != "separate"
-            && self.video_prompt_enabled(draft)
+        if self.video_prompt_enabled(draft)
             && !matches!(video_edit, "swap" | "motion")
             && !inputs.iter().any(|i| i["role"] == "prompt")
             && !array(&draft["prompt"]).iter().any(|p| !string(p).trim().is_empty() || p.is_object())
@@ -619,7 +637,7 @@ impl Canvas {
         if let Some(problem) = self.source_issue(inputs, members) {
             return Some(problem);
         }
-        if audio.is_empty() && video_edit.is_empty() {
+        if video_edit.is_empty() {
             return self.visual_issue(value, cx);
         }
         None

@@ -28,7 +28,7 @@ impl Edit {
     pub(super) fn too_long(&self) -> bool {
         const MAX_TEXT: usize = 32_000;
         let text = string(&self.value["text"]);
-        text.len() > MAX_TEXT && text.chars().nth(MAX_TEXT).is_some()
+        (text.len() > MAX_TEXT && text.chars().nth(MAX_TEXT).is_some()) || fixed::oversized(&self.value["draft"]["audio"])
     }
 }
 
