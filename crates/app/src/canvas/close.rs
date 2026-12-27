@@ -51,7 +51,7 @@ impl Guard {
         Self { pending: None, prompt: None, _keys: keys }
     }
 
-    fn confirming(&self, cx: &App) -> bool {
+    pub(super) fn confirming(&self, cx: &App) -> bool {
         self.prompt.as_ref().is_some_and(|prompt| ui::dialog::current(cx).is_some_and(|active| prompt.ptr_eq(&Rc::downgrade(&active))))
     }
 }
@@ -130,6 +130,9 @@ impl Canvas {
             return;
         }
         self.flush_inspector(cx);
+        if discard.is_none() {
+            self.flush_director(cx);
+        }
         self.save_viewport(cx);
         if self.wait_for_cut(&destination, cx) {
             return;

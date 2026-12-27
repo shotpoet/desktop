@@ -993,7 +993,7 @@ impl Canvas {
                         let derived = matches!(command.guard.as_deref(), Some(Guard::Derive(_) | Guard::Director(_)))
                             && command.body["nodes"][0]["kind"] == "asset";
                         let retry = this.retry_inspector(&err, cx);
-                        this.director_error(&err, cx);
+                        this.director_error(&err, array(&command.body["nodes"]), cx);
                         if matches!(command.on_success.as_deref(), Some(Completion::MarkedStill)) {
                             this.finish_marked_still(&[], cx);
                         }

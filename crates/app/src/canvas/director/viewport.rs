@@ -328,7 +328,8 @@ impl Canvas {
         d.last_frame = None;
         d.hovered = None;
         self.director_sync(cx);
-        if !self.read_only && self.director.as_ref().is_some_and(|d| !d.saving && !d.failed && !merge::same(&d.scene, &d.original)) {
+        if !self.read_only && self.director.as_ref().is_some_and(|d| !d.saving && d.issue.is_none() && !merge::same(&d.scene, &d.original))
+        {
             self.plan_save(cx);
         }
         cx.notify();

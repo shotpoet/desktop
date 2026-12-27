@@ -62,6 +62,18 @@ fn combine(field: &str, base: &Value, local: &Value, remote: &Value) -> Option<V
             }
             (0..n).map(|i| combine("entry", &base[i], &local[i], &remote[i])).collect::<Option<Vec<_>>>().map(Value::Array)
         }
+        "position" | "rotation" | "scale" | "target" | "joint" => {
+            if [base, local, remote].iter().any(|v| array(v).len() != 3 || !array(v).iter().all(Value::is_number)) {
+                return None;
+            }
+            (0..3).map(|i| combine("axis", &base[i], &local[i], &remote[i])).collect::<Option<Vec<_>>>().map(Value::Array)
+        }
+        name if scene::JOINTS.contains(&name) => {
+            // 未指定的关节角度为零，撤销第一次调整时也要保留队友修改的轴
+            let zero = json!([0, 0, 0]);
+            let [a, b, c] = [base, local, remote].map(|v| if v.is_null() { &zero } else { v });
+            combine("joint", a, b, c)
+        }
         "entry" if !(base.is_object() && local.is_object() && remote.is_object()) => None,
         "scene" | "entry" | "pose" => {
             let mut result = json!({});
@@ -126,6 +138,14 @@ impl Studio {
         }
         if self.scene["active"] != next["active"] {
             self.shot = 0;
+        } else {
+            // 关键帧没有独立标识，增删时优先保留内容相同且最近的帧
+            let keys = array(&active(&next)["keys"]);
+            if keys.len() != array(&active(&self.scene)["keys"]).len()
+                && let Some(i) = (0..keys.len()).filter(|&i| same(&keys[i], self.current())).min_by_key(|i| i.abs_diff(self.shot))
+            {
+                self.shot = i;
+            }
         }
         let old = std::mem::replace(&mut self.scene, next);
         let current = self.item.map(|i| &self.scene["items"][i]).unwrap_or_else(|| active(&self.scene));
@@ -141,6 +161,7 @@ impl Studio {
     }
 
     pub(super) fn sync(&mut self, remote: Value, read_only: bool) {
+        let submitted = self.submitted.take();
         let next = if read_only {
             let mut updated = remote.clone();
             if self.scene["active"] != self.original["active"] && !by_id(&remote["cameras"], &self.scene["active"]).is_null() {
@@ -148,8 +169,19 @@ impl Studio {
             }
             updated
         } else {
+            // 回执中断后，提交的改动全部包含在团队场景中时，按保存成功处理
+            // 再以已提交版本为基准，合并等待期间的本地撤销和队友的后续修改
+            if let Some(sent) = submitted {
+                if same(&sent, &remote) {
+                    self.saved(remote);
+                    return;
+                }
+                if scene(&self.original, &sent, &remote).is_some_and(|merged| same(&merged, &remote)) {
+                    self.saved(sent);
+                }
+            }
             let Some(merged) = scene(&self.original, &self.scene, &remote) else {
-                self.failed = true;
+                self.issue = Some(Issue::Conflict);
                 self.finish = None;
                 return;
             };
@@ -158,7 +190,7 @@ impl Studio {
             merged
         };
         self.original = remote;
-        self.failed = false;
+        self.issue = None;
         self.replace_scene(next);
     }
 }

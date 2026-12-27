@@ -74,7 +74,7 @@ impl Capture {
         let camera = active(&studio.scene);
         let i = array(&studio.scene["items"]).iter().position(|v| v["id"] == self.item["id"])?;
         let item = &studio.scene["items"][i];
-        (!studio.failed
+        (studio.issue.is_none()
             && studio.finish.is_none()
             && !studio.forking
             && merge::same_fields(camera, &self.camera, &["id", "seconds", "fov"])
@@ -108,7 +108,7 @@ impl Canvas {
     pub(super) fn open_pose(&mut self, cx: &mut Context<Self>) {
         let Some(d) = &mut self.director else { return };
         let Some(i) = d.item else { return };
-        if self.read_only || d.finish.is_some() || d.failed || d.forking || d.scene["items"][i]["kind"] != "figure" {
+        if self.read_only || d.finish.is_some() || d.issue.is_some() || d.forking || d.scene["items"][i]["kind"] != "figure" {
             return;
         }
         d.playing = None;

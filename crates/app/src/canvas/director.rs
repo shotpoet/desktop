@@ -37,6 +37,12 @@ enum Mode {
     Joint,
 }
 
+#[derive(PartialEq)]
+enum Issue {
+    SaveFailed,
+    Conflict,
+}
+
 pub(super) struct Studio {
     id: String,
     original: Value,
@@ -63,9 +69,10 @@ pub(super) struct Studio {
     drag: Option<Movement>,
     playing: Option<(Instant, Arc<Value>)>,
     saving: bool,
+    submitted: Option<Value>,
     forking: bool,
     finish: Option<bool>,
-    failed: bool,
+    issue: Option<Issue>,
     failures: u8,
     retry: Option<Task<()>>,
     timer: Option<Task<()>>,
@@ -121,9 +128,10 @@ impl Studio {
             drag: None,
             playing: None,
             saving: false,
+            submitted: None,
             forking: false,
             finish: None,
-            failed: false,
+            issue: None,
             failures: 0,
             retry: None,
             timer: None,
@@ -202,9 +210,32 @@ impl Studio {
             to.push(old);
         }
     }
+
+    fn saved(&mut self, scene: Value) {
+        self.original = scene;
+        self.saving = false;
+        self.submitted = None;
+        self.issue = None;
+        self.failures = 0;
+        self.retry = None;
+    }
 }
 
 impl Canvas {
+    pub(super) fn unsaved_director(&self) -> bool {
+        !self.read_only && self.director.as_ref().is_some_and(|d| d.saving || d.submitted.is_some() || !merge::same(&d.original, &d.scene))
+    }
+
+    pub(super) fn flush_director(&mut self, cx: &mut Context<Self>) {
+        if let Some(d) = &mut self.director
+            && d.finish.is_none()
+            && d.issue.is_none()
+        {
+            d.timer = None;
+            self.save_director(None, cx);
+        }
+    }
+
     pub(super) fn new_director(&mut self, cx: &mut Context<Self>) {
         if !self.read_only && self.realtime() {
             self.place(json!({"kind":"tool","scene":scene::initial(),"inputs":[]}), cx);
@@ -264,7 +295,7 @@ impl Canvas {
         let old = d.scene.clone();
         edit(d);
         d.checkpoint(old);
-        if d.failed {
+        if d.issue.is_some() {
             self.director_sync(cx);
         }
         self.plan_save(cx);
@@ -272,22 +303,23 @@ impl Canvas {
 
     fn save_director(&mut self, finish: Option<bool>, cx: &mut Context<Self>) {
         let editable = !self.read_only;
-        if self.director.as_ref().is_some_and(|d| d.failed && self.node(&d.id).is_none_or(|n| !merge::same(&d.original, &n["scene"]))) {
-            return;
-        }
         let Some(d) = self.director.as_mut() else { return };
-        if d.forking || d.retry.is_some() {
+        if d.forking || d.retry.is_some() || d.issue == Some(Issue::Conflict) {
             return;
         }
         if finish.is_some() {
             d.finish = finish;
         }
-        if d.saving || d.drag.is_some() || d.slider.is_some() || (d.failed && finish.is_none()) {
+        if d.saving || d.drag.is_some() || d.slider.is_some() || (d.issue.is_some() && finish.is_none()) {
             return;
         }
         if editable && !merge::same(&d.original, &d.scene) {
+            // 网络恢复或冲突解除时，先等待用户处理离开确认
+            if self.close_guard.confirming(cx) {
+                return self.plan_save(cx);
+            }
             d.saving = true;
-            d.failed = false;
+            d.issue = None;
             let patch = json!({"nodes":[{"key":d.id,"scene":d.scene,"expectScene":d.original}]});
             self.change(patch, cx);
         } else if let Some(export) = d.finish {
@@ -305,14 +337,12 @@ impl Canvas {
             && change["key"] == d.id
             && change["scene"].is_object()
         {
-            d.original = change["scene"].clone();
-            d.saving = false;
-            d.failures = 0;
+            d.saved(change["scene"].clone());
             self.save_director(None, cx);
         }
     }
 
-    pub(super) fn director_error(&mut self, error: &Error, cx: &mut Context<Self>) {
+    pub(super) fn director_error(&mut self, error: &Error, sent: &[Value], cx: &mut Context<Self>) {
         let Some(d) = &mut self.director else { return };
         if d.forking {
             d.forking = false;
@@ -323,8 +353,16 @@ impl Canvas {
         }
         d.saving = false;
         d.finish = None;
-        d.failed = true;
+        d.issue = Some(Issue::SaveFailed);
         d.timer = None;
+        // 只有实际发出的请求可能丢失回执，排队中被取消的保存不参与合并
+        d.submitted = if matches!(error, Error::Network(_) | Error::Decode(_) | Error::Status { status: 408 | 500..=599, .. }) {
+            sent.iter()
+                .find(|item| key(item) == d.id && item["scene"].is_object() && item["expectScene"].is_object())
+                .map(|item| item["scene"].clone())
+        } else {
+            None
+        };
         let Some(delay) = super::sync::save_retry_delay(error, d.failures) else {
             d.failures = 0;
             return;
@@ -343,7 +381,7 @@ impl Canvas {
 
     fn fork_director(&mut self, cx: &mut Context<Self>) {
         let Some(d) = &mut self.director else { return };
-        if self.read_only || d.forking || d.saving || self.busy || !d.failed {
+        if self.read_only || d.forking || d.saving || self.busy || d.issue.is_none() {
             return;
         }
         d.forking = true;
@@ -361,8 +399,9 @@ impl Canvas {
         let Some(node) = self.node(&d.id).filter(|n| n["kind"] == "tool") else {
             if !self.read_only && !merge::same(&d.scene, &d.original) {
                 let d = self.director.as_mut().unwrap();
-                d.failed = true;
+                d.issue = Some(Issue::Conflict);
                 d.saving = false;
+                d.submitted = None;
                 d.failures = 0;
                 d.retry = None;
                 d.finish = None;
@@ -376,7 +415,7 @@ impl Canvas {
             return;
         }
         let update = !merge::same(&d.original, scene);
-        let resume = d.failures > 0 && d.retry.is_none() && !self.failed && !self.loading;
+        let resume = (d.failures > 0 || d.issue == Some(Issue::Conflict)) && d.retry.is_none() && !self.failed && !self.loading;
         if !update && !resume {
             return;
         }
@@ -384,18 +423,20 @@ impl Canvas {
         let d = self.director.as_mut().unwrap();
         if let Some(scene) = next {
             d.sync(scene, self.read_only);
-            if d.failed {
+            if d.issue.is_some() {
                 d.failures = 0;
                 d.retry = None;
                 return;
             }
+        } else {
+            d.submitted = None;
         }
         if self.read_only || merge::same(&d.scene, &d.original) {
-            d.failed = false;
+            d.issue = None;
             d.failures = 0;
             d.retry = None;
         } else if resume {
-            d.failed = false;
+            d.issue = None;
             self.save_director(None, cx);
         } else {
             self.plan_save(cx);

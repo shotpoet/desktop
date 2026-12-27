@@ -186,7 +186,7 @@ impl Canvas {
             d.normalize();
         }
         d.last_number = Some((target.clone(), Instant::now()));
-        if d.failed {
+        if d.issue.is_some() {
             self.director_sync(cx);
         }
         self.plan_save(cx);

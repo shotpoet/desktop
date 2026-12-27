@@ -119,6 +119,9 @@ impl Canvas {
             let input = cx.new(|cx| InputState::new(window, cx).default_value(name).validate(|s, _| s.chars().count() <= 40));
             d.naming = Some((id.clone(), input.clone()));
             cx.subscribe_in(&input, window, move |this, input, event: &InputEvent, window, cx| {
+                if this.director.as_ref().and_then(|d| d.naming.as_ref()).is_none_or(|(_, current)| current != input) {
+                    return;
+                }
                 if matches!(event, InputEvent::PressEnter { .. }) {
                     this.focus.focus(window, cx);
                 }
@@ -411,7 +414,7 @@ impl Canvas {
                             .icon("type-video")
                             .small()
                             .fill()
-                            .disabled(d.finish.is_some() || d.forking || d.failed)
+                            .disabled(d.finish.is_some() || d.forking || d.issue.is_some())
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.focus.focus(window, cx);
                                 this.open_pose(cx);
@@ -583,8 +586,8 @@ impl Canvas {
             })))
             .child(div().t_body_strong().child(title("label")))
             .child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag));
-        let conflict = d.failed && self.node(&d.id).is_none_or(|node| !merge::same(&node["scene"], &d.original));
-        if (d.failed || d.failures > 0) && editable {
+        let conflict = d.issue == Some(Issue::Conflict);
+        if (d.issue.is_some() || d.failures > 0) && editable {
             let message =
                 if d.failures > 0 { t("canvasInspector.retrying") } else { title(if conflict { "conflict" } else { "saveFailed" }) };
             header = header
@@ -612,9 +615,12 @@ impl Canvas {
             header = header.child(tool(glyph, glyph, label, false, p).on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(d) = &mut this.director
                     && !d.forking
+                    && d.finish.is_none()
+                    && d.drag.is_none()
+                    && d.slider.is_none()
                 {
                     d.step(undo);
-                    if d.failed {
+                    if d.issue.is_some() {
                         this.director_sync(cx);
                     }
                     this.plan_save(cx);
@@ -804,7 +810,7 @@ impl Canvas {
             .when(owner, |side| {
                 side.child(choices).child(
                     button::primary("d-render", t_with("canvas.director.renderCount", &[("count", d.outputs.len().to_string())]))
-                        .disabled(d.outputs.is_empty() || d.finish.is_some() || self.fetching || d.failed || d.failures > 0)
+                        .disabled(d.outputs.is_empty() || d.finish.is_some() || self.fetching || d.issue.is_some() || d.failures > 0)
                         .fill()
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.focus.focus(window, cx);
@@ -858,7 +864,7 @@ impl Canvas {
                     _ if this.read_only => return,
                     (true, "z") => {
                         d.step(!key.modifiers.shift);
-                        if d.failed {
+                        if d.issue.is_some() {
                             this.director_sync(cx);
                         }
                         this.plan_save(cx);
