@@ -190,7 +190,7 @@ fn chain<'a>(parents: &HashMap<&'a str, &'a str>, selection: &'a [String]) -> Ha
     lit
 }
 impl Canvas {
-    pub(super) fn edges(&self, p: Palette, cx: &Context<Self>) -> (Vec<Line>, Vec<AnyElement>) {
+    pub(super) fn edges(&self, preview: Option<Rect>, p: Palette, cx: &Context<Self>) -> (Vec<Line>, Vec<AnyElement>) {
         let screen = |r: Rect| {
             let (x, y) = self.screen(r.x, r.y);
             Rect { x, y, w: r.w * self.scale, h: r.h * self.scale }
@@ -314,11 +314,13 @@ impl Canvas {
                 lines.push(line);
             }
         }
-        if let Some(Drag::Wire { source, end, left, .. }) = &self.drag
+        if let Some(Drag::Wire { source, end, port: origin, left: toward_left, .. }) = &self.drag
             && let Some(r) = self.boxes.get(source)
         {
-            let a = port(screen(*r), *left);
-            lines.push(Line::new(a, self.screen(end.0, end.1), if *left { -1. } else { 1. }, self.scale, true, false));
+            let left = *origin == surface::Port::Input;
+            let a = port(screen(*r), left);
+            let b = preview.map_or_else(|| self.screen(end.0, end.1), |r| port(screen(r), !toward_left));
+            lines.push(Line::new(a, b, if left { -1. } else { 1. }, self.scale, true, true));
         }
         (lines, labels)
     }

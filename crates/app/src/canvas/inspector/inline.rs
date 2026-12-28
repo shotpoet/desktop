@@ -33,17 +33,22 @@ impl Edit {
 }
 
 impl Canvas {
+    pub(in crate::canvas) fn can_duplicate_from_inspector(&self, window: &Window, cx: &App) -> bool {
+        let Some(edit) = &self.inspector.active else { return false };
+        self.inspector.inline.is_none()
+            && self.inspector.menu.is_none()
+            && self.inspector.voices.is_none()
+            && !self.prompt_picker_active(cx)
+            && self.selected == [edit.key.as_str()]
+            && self.node(&edit.key).is_some_and(|node| edit.matches(node) && node["generation"]["sending"] != true)
+            && !edit.composing(cx)
+            && edit.save_error.is_none()
+            && [&edit.editor, &edit.audio_input].iter().any(|e| e.read(cx).focus_handle(cx).is_focused(window))
+    }
+
     // 双击期间，单击引起的居中或侧栏展开不能改变指针下的节点
     pub(in crate::canvas) fn defer_node_reveal(&mut self, x: f32, cx: &mut Context<Self>) {
         let [key] = self.selected.as_slice() else { return };
-        if !self.node(key).is_some_and(|node| match layout::media(node) {
-            "text" | "script" => !self.read_only,
-            "tool" => true,
-            "image" | "video" | "audio" => !layout::output(node).is_null(),
-            _ => false,
-        }) {
-            return;
-        }
         let covered = x >= self.size.0 - self.inspector_width();
         if !covered && self.selection_camera().is_none_or(|camera| camera == self.camera) {
             return;
@@ -51,7 +56,7 @@ impl Canvas {
         let key = key.clone();
         let from = (self.camera, self.scale);
         let task = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(330)).await;
+            cx.background_executor().timer(Duration::from_millis(500)).await;
             let _ = this.update(cx, |this, cx| {
                 this.inspector.pending_reveal = None;
                 if this.selected.len() == 1

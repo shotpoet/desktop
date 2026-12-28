@@ -86,10 +86,10 @@ enum Panel {
 }
 
 enum Drag {
-    Pan { start: XY, origin: XY },
+    Pan { last: XY, moved: bool, clear_on_click: bool },
     Move { start: XY, node: String, offset: Option<XY>, original: HashMap<String, Rect> },
     Frame(manage::frames::FrameDrag),
-    Select { start: XY, end: XY, keep: Vec<String> },
+    Select { start: XY, end: Option<XY> },
     Wire { source: String, start: XY, end: XY, left: bool, port: surface::Port },
 }
 
@@ -132,6 +132,7 @@ pub struct Canvas {
     frame_boxes: HashMap<String, Rect>,
     camera: XY,
     scale: f32,
+    focus_glide: Option<surface::Glide>,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     size: XY,
     focus: FocusHandle,
@@ -141,6 +142,7 @@ pub struct Canvas {
     hand: bool,
     space: bool,
     drag: Option<Drag>,
+    card_press: Option<(String, XY)>,
     panel: Option<Panel>,
     removal: Option<edit::Removal>,
     breakdown: edit::Watch,
@@ -149,6 +151,7 @@ pub struct Canvas {
     manage: manage::Manage,
     anchor: Option<XY>,
     wire_drop: Option<edit::Landing>,
+    wire_preview: Option<surface::WirePreview>,
     sources: Vec<String>,
     filter: Entity<InputState>,
     library: panels::Library,
@@ -250,6 +253,7 @@ impl Canvas {
             frame_boxes: HashMap::new(),
             camera: (0., 0.),
             scale: 1.,
+            focus_glide: None,
             bounds: Rc::new(Cell::default()),
             size: (viewport.width.into(), f32::from(viewport.height) - chrome::TITLE_BAR),
             focus,
@@ -259,6 +263,7 @@ impl Canvas {
             hand: false,
             space: false,
             drag: None,
+            card_press: None,
             panel: None,
             removal: None,
             breakdown: Default::default(),
@@ -267,6 +272,7 @@ impl Canvas {
             manage: Default::default(),
             anchor: None,
             wire_drop: None,
+            wire_preview: None,
             sources: vec![],
             filter,
             library: Default::default(),
@@ -432,8 +438,10 @@ impl Canvas {
         self.viewport_changed(cx);
     }
 
-    fn select(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
+    fn select(&mut self, mut ids: Vec<String>, cx: &mut Context<Self>) {
+        ids.retain(|id| self.node(id).is_none_or(|n| n["upload"]["output"]["pending"] != true));
         if self.selected != ids {
+            self.focus_glide = None;
             self.dismiss_node_info(cx);
             self.inspector.pending_reveal = None;
             self.flush_inspector(cx);

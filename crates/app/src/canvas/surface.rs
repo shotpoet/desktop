@@ -4,8 +4,38 @@ mod ports;
 mod preview;
 
 pub(super) use ports::Port;
+pub(super) use preview::WirePreview;
 
 use super::*;
+use std::time::Instant;
+
+pub(super) struct Glide {
+    start: Instant,
+    from: (XY, f32),
+    pub(super) to: (XY, f32),
+}
+
+impl Glide {
+    pub(super) fn new(from: (XY, f32), to: (XY, f32)) -> Self {
+        Self { start: Instant::now(), from, to }
+    }
+
+    // 镜头按倍数缩放，位置按缩放进度插值，画面始终围绕同一点缩放
+    pub(super) fn frame(&self, duration: Duration, window: &mut Window) -> Option<(XY, f32)> {
+        let progress = self.start.elapsed().as_secs_f32() / duration.as_secs_f32();
+        if progress >= 1. {
+            return None;
+        }
+        let eased = 1. - (1. - progress).powi(4);
+        let ((x, y), initial) = self.from;
+        let ((u, v), target) = self.to;
+        let ratio = target / initial;
+        let scale = initial * ratio.powf(eased);
+        let amount = if (ratio - 1.).abs() > 0.001 { (scale - initial) / (target - initial) } else { eased };
+        window.request_animation_frame();
+        Some(((x + (u - x) * amount, y + (v - y) * amount), scale))
+    }
+}
 
 pub(super) fn tool(id: impl Into<ElementId>, glyph: &str, label: &str, on: bool, p: Palette) -> Stateful<Div> {
     named_tool(id, glyph, t(label), on, p)
@@ -45,6 +75,45 @@ impl Canvas {
         !self.read_only && !self.auto && self.node(id).is_some_and(|n| !self.locked(n) && n["upload"]["output"]["pending"] != true)
     }
 
+    fn open_card(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.inspector.pending_reveal = None;
+        window.prevent_default();
+        let editable = !self.read_only && !self.in_run(&id);
+        let Some(node) = self.node(&id) else { return };
+        if editable && node["kind"] == "tool" {
+            self.open_director(id, cx);
+        } else if editable && matches!(node["kind"].as_str(), Some("text" | "script")) {
+            self.focus_inspector(window, cx);
+        } else if let Some(rect) = self.boxes.get(&id).copied() {
+            self.focus_card(rect, cx);
+        }
+    }
+
+    // 选中后出现的播放按钮和端口不能截走原处的第二次按下
+    fn capture_card_click(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((id, start)) = self.card_press.take() else { return };
+        if event.button != MouseButton::Left
+            || event.click_count < 2
+            || self.hand
+            || self.space
+            || self.drag.is_some()
+            || event.modifiers.shift
+            || event.modifiers.platform
+            || event.modifiers.control
+        {
+            return;
+        }
+        let pos = self.local(event.position);
+        if (pos.0 - start.0).hypot(pos.1 - start.1) <= 4.
+            && self.selected.len() == 1
+            && self.selected[0] == id
+            && self.hit(self.world(pos.0, pos.1), true).as_ref() == Some(&id)
+        {
+            cx.stop_propagation();
+            self.open_card(id, window, cx);
+        }
+    }
+
     fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
         self.inspector.pending_reveal = None;
@@ -54,7 +123,10 @@ impl Canvas {
         let world = self.world(pos.0, pos.1);
         let multi = event.modifiers.shift || event.modifiers.platform || event.modifiers.control;
         if event.button == MouseButton::Middle || ((self.space || self.hand) && event.button == MouseButton::Left) {
-            self.drag = Some(Drag::Pan { start: pos, origin: self.camera });
+            let clear_on_click = event.button == MouseButton::Left
+                && self.hit(world, true).is_none()
+                && !self.frame_boxes.values().any(|r| r.contains(world));
+            self.drag = Some(Drag::Pan { last: pos, moved: false, clear_on_click });
         } else if let Some(id) = self.hit(world, true) {
             let r = self.boxes[&id];
             if event.button == MouseButton::Right {
@@ -65,12 +137,13 @@ impl Canvas {
                 self.anchor = Some(pos);
             } else if let Some(port) = self.node(&id).and_then(|node| self.hit_port(node, r, world)) {
                 self.flush_inspector(cx);
+                self.wire_preview =
+                    if !self.auto && port == Port::Output { self.preview_wire(&self.wire_sources(&id, port), world, cx) } else { None };
                 self.drag = Some(Drag::Wire { source: id, start: pos, end: world, left: port == Port::Input, port });
             } else if multi {
                 let mut next = self.selected.clone();
-                if next.contains(&id) {
-                    next.retain(|k| k != &id);
-                } else {
+                next.retain(|k| k != &id);
+                if event.modifiers.shift || next.len() == self.selected.len() {
                     next.push(id);
                 }
                 self.select(next, cx);
@@ -80,20 +153,11 @@ impl Canvas {
                     self.select(vec![id.clone()], cx);
                 }
                 if event.click_count == 1 && !event.modifiers.alt {
+                    self.card_press = Some((id.clone(), pos));
                     self.defer_node_reveal(pos.0, cx);
                 }
-                if event.click_count >= 2 && self.node(&id).is_some_and(|n| n["kind"] == "tool") {
-                    self.open_director(id, cx);
-                } else if event.click_count >= 2 && self.node(&id).is_some_and(|n| matches!(media(n), "text" | "script")) {
-                    window.prevent_default();
-                    self.focus_inspector(window, cx);
-                } else if event.click_count >= 2
-                    && let Some(node) = self.node(&id)
-                    && !output(node).is_null()
-                {
-                    self.view_media(id, cx);
-                } else if event.click_count >= 2 {
-                    self.focus_inspector(window, cx);
+                if event.click_count >= 2 {
+                    self.open_card(id, window, cx);
                 } else if can_drag {
                     let original =
                         self.selected.iter().filter(|k| self.movable(k)).filter_map(|k| Some((k.clone(), *self.boxes.get(k)?))).collect();
@@ -112,9 +176,10 @@ impl Canvas {
                 self.add_menu(vec![], Some(pos), cx);
             }
         } else {
-            let keep = if multi { self.selected.clone() } else { vec![] };
-            self.select(keep.clone(), cx);
-            self.drag = Some(Drag::Select { start: world, end: world, keep });
+            if !multi {
+                self.select(vec![], cx);
+            }
+            self.drag = Some(Drag::Select { start: pos, end: None });
         }
         cx.notify();
     }
@@ -126,6 +191,9 @@ impl Canvas {
 
     pub(super) fn hit(&self, point: XY, with_head: bool) -> Option<String> {
         self.nodes.iter().rev().find_map(|node| {
+            if node["upload"]["output"]["pending"] == true {
+                return None;
+            }
             let r = *self.boxes.get(key(node))?;
             let header = with_head
                 && point.1 < r.y
@@ -144,17 +212,21 @@ impl Canvas {
         self.scrub(event, cx);
         match &mut self.drag {
             None => return,
-            Some(Drag::Pan { start, origin }) => self.camera = (origin.0 + pos.0 - start.0, origin.1 + pos.1 - start.1),
-            Some(Drag::Select { start, end, keep }) => {
-                *end = world;
-                let rect = Rect::between(*start, world);
-                self.selected = keep.clone();
-                self.selected.extend(
-                    self.nodes
-                        .iter()
-                        .filter(|n| self.boxes.get(key(n)).is_some_and(|r| r.overlaps(rect)) && !keep.iter().any(|id| id == key(n)))
-                        .map(|n| key(n).to_owned()),
-                );
+            Some(Drag::Pan { last, moved, .. }) => {
+                let (dx, dy) = (pos.0 - last.0, pos.1 - last.1);
+                if !*moved && dx.hypot(dy) <= 4. {
+                    return;
+                }
+                self.camera.0 += dx;
+                self.camera.1 += dy;
+                *last = pos;
+                *moved = true;
+            }
+            Some(Drag::Select { start, end }) => {
+                if end.is_none() && (pos.0 - start.0).hypot(pos.1 - start.1) <= 4. {
+                    return;
+                }
+                *end = Some(pos);
             }
             Some(Drag::Wire { source, end, left, .. }) => {
                 *end = world;
@@ -178,6 +250,7 @@ impl Canvas {
                 let Some(base) = original.get(node) else { return };
                 let (dx, dy) = (snap(base.x + x / self.scale) - base.x, snap(base.y + y / self.scale) - base.y);
                 *offset = Some((dx, dy));
+                self.card_press = None;
                 self.inspector.pending_reveal = None;
                 for (id, r) in original {
                     self.boxes.insert(id.clone(), Rect { x: r.x + dx, y: r.y + dy, ..*r });
@@ -187,17 +260,30 @@ impl Canvas {
         cx.notify();
     }
 
-    fn wire_target(&self, source: &str, port: Port, point: XY) -> Option<String> {
-        let id = self.hit(point, false).filter(|id| id != source)?;
-        if self.auto {
-            let node = self.node(&id)?;
-            if port == Port::Input {
-                self.version_role(self.node(source)?, &edit::input(node))?;
-            } else if !edit::can_feed(node) {
-                return None;
-            }
+    fn wire_sources(&self, source: &str, port: Port) -> Vec<String> {
+        if port == Port::Output && self.selected.iter().any(|id| id == source) {
+            self.selected.iter().filter(|id| self.node(id).is_some_and(edit::can_feed)).cloned().collect()
+        } else {
+            vec![source.to_owned()]
         }
-        Some(id)
+    }
+
+    fn accepts_wire(&self, source: &str, port: Port, target: &str) -> bool {
+        let (Some(from), Some(to)) = (self.node(source), self.node(target)) else { return false };
+        if self.read_only || source == target {
+            return false;
+        }
+        if port == Port::Input {
+            return if from["kind"] == "generation" {
+                self.version_role(from, &edit::input(to)).is_some()
+            } else {
+                self.accepts_inputs(from) && edit::can_feed(to)
+            };
+        }
+        if to["kind"] == "draft" {
+            return self.accepts_inputs(to);
+        }
+        (self.auto || from["kind"] == "draft") && edit::can_feed(to)
     }
 
     fn release(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -206,44 +292,64 @@ impl Canvas {
         let world = self.world(pos.0, pos.1);
         match self.drag.take() {
             None => return,
-            Some(Drag::Pan { .. }) => self.viewport_changed(cx),
-            Some(Drag::Select { .. }) => {}
+            Some(Drag::Pan { moved, clear_on_click, .. }) => {
+                if moved {
+                    self.viewport_changed(cx);
+                } else if clear_on_click {
+                    self.select(vec![], cx);
+                }
+            }
+            Some(Drag::Select { start, end: Some(end) }) => {
+                // 拖动时仅在本机高亮，松手才广播选区，框中的节点按画布顺序排在已有选择之后
+                let rect = Rect::between(self.world(start.0, start.1), self.world(end.0, end.1));
+                let hits: Vec<_> = self.nodes.iter().map(key).filter(|id| self.boxes.get(*id).is_some_and(|r| r.overlaps(rect))).collect();
+                let marked: HashSet<_> = hits.iter().copied().collect();
+                let kept = self.selected.iter().map(String::as_str).filter(|id| !marked.contains(id));
+                self.select(kept.chain(hits).map(str::to_owned).collect(), cx);
+            }
+            Some(Drag::Select { end: None, .. }) => {}
             Some(Drag::Wire { source, start, left, port, .. }) => {
                 let inward = port == Port::Input;
+                let version = inward && self.node(&source).is_some_and(|n| self.can_fork_version(n));
                 let moved = (start.0 - pos.0).hypot(start.1 - pos.1) > 4.;
-                let target = if moved { self.wire_target(&source, port, world) } else { None };
-                let mut sources = if port == Port::Output && self.selected.contains(&source) { self.selected.clone() } else { vec![] };
-                sources.retain(|id| id != &source && self.node(id).is_some_and(edit::can_feed));
-                sources.push(source.clone());
+                let hit = moved.then(|| self.hit(world, false)).flatten();
+                let target = hit.as_ref().filter(|id| self.accepts_wire(&source, port, id));
+                let mut sources = self.wire_sources(&source, port);
                 if let Some(target) = target {
                     let reverse = self.node(&source).is_some_and(|n| n["kind"] == "draft")
-                        && !self.node(&target).is_some_and(|n| n["kind"] == "draft");
-                    if inward && self.auto {
-                        if let Some(link) = self.node(&target).map(edit::input) {
+                        && !self.node(target).is_some_and(|n| n["kind"] == "draft");
+                    if version {
+                        if let Some(link) = self.node(target).map(edit::input) {
                             self.version_from(&source, link, cx);
                         }
                     } else if inward || reverse {
-                        if let Some(link) = self.node(&target).map(edit::input) {
+                        if let Some(link) = self.node(target).map(edit::input) {
                             self.connect(&[link], &source, window, cx);
                         }
-                    } else if self.auto && self.node(&target).is_some_and(|n| n["kind"] != "draft") {
-                        if !sources.contains(&target) {
-                            sources.insert(0, target);
+                    } else if self.auto && self.node(target).is_some_and(|n| n["kind"] != "draft") {
+                        if !sources.contains(target) {
+                            sources.insert(0, target.clone());
                         }
                         self.continue_keys(sources, false, cx);
                     } else {
                         let links: Vec<_> =
-                            sources.iter().filter(|id| **id != target).filter_map(|id| self.node(id).map(edit::input)).collect();
-                        self.connect(&links, &target, window, cx);
+                            sources.iter().filter(|id| *id != target).filter_map(|id| self.node(id).map(edit::input)).collect();
+                        self.connect(&links, target, window, cx);
+                    }
+                } else if !self.auto
+                    && let Some(id) = hit
+                {
+                    if id != source {
+                        toast::error(cx, t("canvas.wire.refused"));
                     }
                 } else if inward {
                     if self.owner()
-                        && self.node(&source).is_some_and(|n| if self.auto { self.can_fork_version(n) } else { self.accepts_inputs(n) })
+                        && (version || self.node(&source).is_some_and(|n| n["kind"] == "draft" && self.accepts_inputs(n)))
                         && let Some(rect) = self.boxes.get(&source)
                     {
                         let point = if moved { world } else { (rect.x - 160., rect.y + rect.h / 2.) };
                         self.select(vec![source], cx);
-                        self.open_inputs(self.auto, window, cx);
+                        self.open_inputs(version, window, cx);
                         self.wire_drop = (!self.auto).then_some(edit::Landing { point, left });
                     } else {
                         toast::error(cx, t(if self.owner() { "canvas.wire.refused" } else { "canvas.share.ownerOnly" }));
@@ -253,6 +359,9 @@ impl Canvas {
                 } else {
                     self.add_menu(sources, Some(pos), cx);
                     self.wire_drop = Some(edit::Landing { point: world, left });
+                    if let Some(preview) = &mut self.wire_preview {
+                        preview.landing = edit::Landing { point: world, left };
+                    }
                 }
             }
             Some(Drag::Move { node, offset: None, .. }) => {
@@ -325,6 +434,8 @@ impl Canvas {
             return None;
         }
         let selected = self.selected.iter().any(|s| s == id);
+        let marked = matches!(self.drag, Some(Drag::Select { start, end: Some(end) })
+            if Rect::between(start, end).overlaps(Rect {x, y, w, h}) && n["upload"]["output"]["pending"] != true);
         let media = media(n);
         let out = output(n);
         let glyph = match media {
@@ -369,6 +480,7 @@ impl Canvas {
                 )
                 .into_any_element()
             } else if !selected
+                && !marked
                 && !drop_target
                 && (!self.auto || !self.card_ports(n))
                 && w <= 52.
@@ -407,7 +519,7 @@ impl Canvas {
                     .bg(p.surface)
                     .shadow(p.tile())
                     .border_2()
-                    .border_color(if selected || drop_target { p.accent } else { p.border })
+                    .border_color(if selected || marked || drop_target { p.accent } else { p.border })
                     .when(n["bypass"] == true, |d| d.opacity(0.45))
                     .child(content)
                     .children(self.node_playback(n, (w, h), selected, p, cx))
@@ -443,19 +555,13 @@ impl Canvas {
         Some(el.into_any_element())
     }
 
-    fn view_media(&mut self, id: String, cx: &mut Context<Self>) {
-        let Some(n) = self.node(&id) else {
-            return;
-        };
-        if self.owner() && output(n)["video"].is_string() {
-            self.show_extractor(id, false, cx);
-            return;
-        }
-        self.preview_results(&id, cx);
-    }
-
     pub(super) fn surface(&mut self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
-        let (lines, labels) = self.edges(p, cx);
+        let hit = match &self.drag {
+            Some(Drag::Wire { end, .. }) => self.hit(*end, false),
+            _ => None,
+        };
+        let preview = self.placed_wire_preview(hit.is_none());
+        let (lines, labels) = self.edges(preview.map(|(rect, _)| rect), p, cx);
         let mut stage = div()
             .id("board-surface")
             .relative()
@@ -463,6 +569,7 @@ impl Canvas {
             .overflow_hidden()
             .bg(p.background)
             .when(self.space || self.hand, |d| d.cursor(CursorStyle::OpenHand))
+            .capture_any_mouse_down(cx.listener(|this, e, window, cx| this.capture_card_click(e, window, cx)))
             .on_hover(cx.listener(|this, over: &bool, _, _| {
                 if !*over {
                     this.presence(None);
@@ -476,11 +583,18 @@ impl Canvas {
             .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                 let pos = this.local(event.position);
                 let delta = event.delta.pixel_delta(window.line_height());
-                if event.modifiers.control || event.modifiers.platform || matches!(event.delta, ScrollDelta::Lines(_)) {
-                    this.zoom(pos, this.scale * (f32::from(delta.y) * 0.006).exp(), cx);
+                if event.modifiers.control || event.modifiers.platform {
+                    let steps = if let ScrollDelta::Lines(lines) = event.delta { lines.y * 0.05 } else { f32::from(delta.y) * 0.002 };
+                    let factor = if cfg!(target_os = "macos") && event.modifiers.control { 10. } else { 1. };
+                    this.zoom(pos, this.scale * (steps * factor).exp2(), cx);
                 } else {
-                    this.camera.0 += f32::from(delta.x);
-                    this.camera.1 += f32::from(delta.y);
+                    let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
+                    if event.modifiers.shift && dx == 0. {
+                        this.camera.0 += dy;
+                    } else {
+                        this.camera.0 += dx;
+                        this.camera.1 += dy;
+                    }
                     this.viewport_changed(cx);
                 }
                 cx.stop_propagation();
@@ -505,7 +619,7 @@ impl Canvas {
         }
         let mut counts = HashMap::new();
         let target = match &self.drag {
-            Some(Drag::Wire { source, port, end, .. }) => self.wire_target(source, *port, *end),
+            Some(Drag::Wire { source, port, .. }) => hit.filter(|id| self.accepts_wire(source, *port, id)),
             _ => None,
         };
         for n in &self.nodes {
@@ -517,8 +631,11 @@ impl Canvas {
         for frame in &self.frames {
             stage = stage.children(self.frame_surface(frame, counts.get(key(frame)).copied().unwrap_or(0), p, cx));
         }
-        if let Some(Drag::Select { start, end, .. }) = &self.drag {
-            let area = Rect::between(self.screen(start.0, start.1), self.screen(end.0, end.1));
+        if let Some((rect, glyph)) = preview {
+            stage = stage.child(self.wire_card(rect, glyph, p));
+        }
+        if let Some(Drag::Select { start, end: Some(end) }) = self.drag {
+            let area = Rect::between(start, end);
             stage = stage.child(
                 div()
                     .absolute()

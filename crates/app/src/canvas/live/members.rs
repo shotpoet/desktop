@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::canvas::minimap;
+use crate::canvas::surface::Glide;
 use crate::i18n::t_with;
 use crate::ui;
 use crate::ui::popup::{self, Align, BoundsCell, Place, Side};
@@ -126,12 +127,6 @@ impl Members {
     }
 }
 
-struct Glide {
-    start: Instant,
-    from: (XY, f32),
-    to: (XY, f32),
-}
-
 fn interpolate(from: XY, to: XY, ratio: f32) -> XY {
     (from.0 + (to.0 - from.0) * ratio, from.1 + (to.1 - from.1) * ratio)
 }
@@ -144,6 +139,7 @@ impl Canvas {
     }
 
     pub(in crate::canvas) fn stop_following(&mut self, cx: &mut Context<Self>) {
+        self.focus_glide = None;
         if self.room.members.following.take().is_some() {
             self.room.members.glide = None;
             self.announce(false);
@@ -234,7 +230,18 @@ impl Canvas {
         if self.room.members.open && self.other_members().next().is_none() {
             self.room.members.open = false;
         }
-        let Some(follow) = &mut self.room.members.following else { return };
+        let Some(follow) = &mut self.room.members.following else {
+            if let Some(step) = &self.focus_glide {
+                if let Some(frame) = step.frame(Duration::from_millis(400), window) {
+                    (self.camera, self.scale) = frame;
+                } else {
+                    (self.camera, self.scale) = step.to;
+                    self.focus_glide = None;
+                }
+            }
+            return;
+        };
+        self.focus_glide = None;
         if follow.user == self.room.member_tag {
             self.room.members.following = None;
             self.room.members.glide = None;
@@ -277,20 +284,13 @@ impl Canvas {
         if glide.as_ref().is_some_and(|current| current.to != to) {
             *glide = None;
         }
-        let step = glide.get_or_insert_with(|| Glide { start: Instant::now(), from, to });
-        let progress = step.start.elapsed().as_secs_f32() / PRESENCE_GAP.as_secs_f32();
-        if progress >= 1. {
+        let step = glide.get_or_insert_with(|| Glide::new(from, to));
+        if let Some(frame) = step.frame(PRESENCE_GAP, window) {
+            (self.camera, self.scale) = frame;
+        } else {
             (self.camera, self.scale) = to;
             *glide = None;
-            return;
         }
-        let eased = 1. - (1. - progress).powi(4);
-        let (origin, initial) = step.from;
-        let ratio = scale / initial;
-        self.scale = initial * ratio.powf(eased);
-        let amount = if (ratio - 1.).abs() > 0.001 { (self.scale - initial) / (scale - initial) } else { eased };
-        self.camera = interpolate(origin, camera, amount);
-        window.request_animation_frame();
     }
 
     pub(super) fn member_button(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {

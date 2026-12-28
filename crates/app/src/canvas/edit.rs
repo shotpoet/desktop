@@ -111,13 +111,22 @@ impl Canvas {
     pub(super) fn continue_keys(&mut self, sources: Vec<String>, first: bool, cx: &mut Context<Self>) {
         self.sources = sources.into_iter().filter(|id| self.node(id).is_some_and(can_feed)).collect();
         self.anchor = None;
-        let Some(source) = self.main_source() else { return };
-        let video = media(source) == "video" || self.sources.iter().any(|id| self.node(id).is_some_and(|n| media(n) == "audio"));
-        self.create_node(if video { "video" } else { "image" }, None, first, cx);
+        let Some(kind) = self.continuation_kind(&self.sources) else { return };
+        self.create_node(kind, None, first, cx);
+    }
+
+    pub(super) fn continuation_kind(&self, sources: &[String]) -> Option<&'static str> {
+        let source = self.primary_source(sources)?;
+        let video = media(source) == "video" || sources.iter().any(|id| self.node(id).is_some_and(|n| media(n) == "audio"));
+        Some(if video { "video" } else { "image" })
     }
 
     pub(super) fn main_source(&self) -> Option<&Value> {
-        self.sources.iter().filter_map(|id| self.node(id)).filter(|n| media(n) != "tool").max_by_key(|n| match media(n) {
+        self.primary_source(&self.sources)
+    }
+
+    fn primary_source(&self, sources: &[String]) -> Option<&Value> {
+        sources.iter().filter_map(|id| self.node(id)).filter(|n| media(n) != "tool").max_by_key(|n| match media(n) {
             "image" | "video" => 3,
             "audio" => 2,
             _ => 1,
@@ -132,11 +141,10 @@ impl Canvas {
         if self.read_only || (!self.realtime() && !matches!(kind, "image" | "video")) {
             return;
         }
-        let mut inputs: Vec<_> = self.sources.iter().filter_map(|id| self.node(id)).filter(|n| media(n) != "tool").map(input).collect();
-        let main = self.main_source();
-        let mut body = json!({});
         if matches!(kind, "text" | "script") {
-            if let Some(source) = main {
+            let mut body = json!({});
+            let mut inputs = vec![];
+            if let Some(source) = self.main_source() {
                 if !self.owner() {
                     return;
                 }
@@ -148,7 +156,7 @@ impl Canvas {
                 if media(source) == "video" && source["kind"] != "asset" {
                     link["role"] = json!("ref")
                 }
-                inputs = vec![link];
+                inputs.push(link);
             }
             body["kind"] = json!(kind);
             body["key"] = json!(new_key());
@@ -172,79 +180,81 @@ impl Canvas {
                 self.place(body, cx);
             }
             return;
+        }
+        let body = self.continuation_draft(&self.sources, kind, role, cx);
+        self.place_branch(body, if first && self.auto { Placement::First } else { Placement::Append }, cx);
+    }
+
+    pub(super) fn continuation_draft(&self, sources: &[String], kind: &str, role: Option<&str>, cx: &App) -> Value {
+        let mut inputs: Vec<_> = sources.iter().filter_map(|id| self.node(id)).filter(|n| media(n) != "tool").map(input).collect();
+        let main = self.primary_source(sources);
+        let mut draft = self.default_draft(kind, cx);
+        if kind == "audio" || role.is_some_and(|op| matches!(op, "extend" | "motion" | "swap" | "edit")) {
+            let field = if kind == "audio" { "audio" } else { "videoEdit" };
+            let operation = role.unwrap_or("speech");
+            draft["model"] = json!("");
+            draft[field] = json!({"operation":operation});
+            inputs.sort_by_key(|i| i["role"] != "video");
         } else {
-            body["kind"] = json!("draft");
-            let mut draft = self.default_draft(kind, cx);
-            if kind == "audio" || role.is_some_and(|op| matches!(op, "extend" | "motion" | "swap" | "edit")) {
-                let field = if kind == "audio" { "audio" } else { "videoEdit" };
-                let operation = role.unwrap_or("speech");
-                draft["model"] = json!("");
-                draft[field] = json!({"operation":operation});
-                inputs.sort_by_key(|i| i["role"] != "video");
-            } else {
-                let main_key = main.map(key).unwrap_or_default();
-                inputs.sort_by_key(|i| match i["role"].as_str() {
-                    Some("prompt") => 3,
-                    Some("audio") => 2,
-                    _ if i["node"] == main_key => 0,
-                    _ => 1,
-                });
-                if let Some(node) = main.filter(|n| media(n) == kind && !inspector::tool(n)) {
-                    let record = self.copy_fields(node);
-                    if record["draft"].is_object() && !record["draft"]["videoEdit"].is_object() {
-                        draft = record["draft"].clone();
-                        draft["prompt"] = json!([]);
-                        draft.as_object_mut().unwrap().remove("subjects");
-                    }
-                }
-                for (index, item) in inputs.iter_mut().enumerate() {
-                    if item["role"] == "prompt" || item["role"] == "audio" {
-                        continue;
-                    }
-                    let Some((source, result)) = self.input_source(item) else { continue };
-                    let default = if !matches_role(source, "ref", result) {
-                        "video"
-                    } else if index == 0 && kind == "video" {
-                        "start"
-                    } else {
-                        "ref"
-                    };
-                    item["role"] = json!(if index == 0 { role.unwrap_or(default) } else { default });
-                }
-                if kind == "video" {
-                    if inputs.iter().all(|i| i["role"] != "start")
-                        && let Some(index) = inputs.iter().position(|i| i["role"] == "ref")
-                    {
-                        inputs[index]["role"] = json!("start");
-                        inputs[..=index].rotate_right(1);
-                    }
-                    let models = &self.store.read(cx).acct.models;
-                    if let Some(best) = models
-                        .iter()
-                        .filter(|m| m.kind == Kind::Video)
-                        .filter(|model| {
-                            let clip = model.capabilities_of(Some(InputMode::Video));
-                            inputs.iter().all(|i| match i["role"].as_str() {
-                                Some("end") => model.capabilities_by_input.contains_key(&InputMode::Frames) || model.capabilities.end_frame,
-                                Some("video") => clip.max_videos > 0,
-                                Some("audio") => clip.max_audios > 0,
-                                _ => true,
-                            })
-                        })
-                        .max_by_key(|m| (m.id == draft["model"], m.is_default))
-                    {
-                        draft["model"] = json!(best.id);
-                    }
+            let main_key = main.map(key).unwrap_or_default();
+            inputs.sort_by_key(|i| match i["role"].as_str() {
+                Some("prompt") => 3,
+                Some("audio") => 2,
+                _ if i["node"] == main_key => 0,
+                _ => 1,
+            });
+            if let Some(node) = main.filter(|n| media(n) == kind && !inspector::tool(n)) {
+                let record = self.copy_fields(node);
+                if record["draft"].is_object() && !record["draft"]["videoEdit"].is_object() {
+                    draft = record["draft"].clone();
+                    draft["prompt"] = json!([]);
+                    draft.as_object_mut().unwrap().remove("subjects");
                 }
             }
-            body["draft"] = draft;
+            for (index, item) in inputs.iter_mut().enumerate() {
+                if item["role"] == "prompt" || item["role"] == "audio" {
+                    continue;
+                }
+                let Some((source, result)) = self.input_source(item) else { continue };
+                let default = if !matches_role(source, "ref", result) {
+                    "video"
+                } else if index == 0 && kind == "video" {
+                    "start"
+                } else {
+                    "ref"
+                };
+                item["role"] = json!(if index == 0 { role.unwrap_or(default) } else { default });
+            }
+            if kind == "video" {
+                if inputs.iter().all(|i| i["role"] != "start")
+                    && let Some(index) = inputs.iter().position(|i| i["role"] == "ref")
+                {
+                    inputs[index]["role"] = json!("start");
+                    inputs[..=index].rotate_right(1);
+                }
+                let models = &self.store.read(cx).acct.models;
+                if let Some(best) = models
+                    .iter()
+                    .filter(|m| m.kind == Kind::Video)
+                    .filter(|model| {
+                        let clip = model.capabilities_of(Some(InputMode::Video));
+                        inputs.iter().all(|i| match i["role"].as_str() {
+                            Some("end") => model.capabilities_by_input.contains_key(&InputMode::Frames) || model.capabilities.end_frame,
+                            Some("video") => clip.max_videos > 0,
+                            Some("audio") => clip.max_audios > 0,
+                            _ => true,
+                        })
+                    })
+                    .max_by_key(|m| (m.id == draft["model"], m.is_default))
+                {
+                    draft["model"] = json!(best.id);
+                }
+            }
         }
-        body["inputs"] = json!(inputs);
-        if body["kind"] == "draft" {
-            inspector::wiring::filter_inputs(&mut body);
-            self.normalize_draft(&mut body, cx);
-        }
-        self.place_branch(body, if first && self.auto { Placement::First } else { Placement::Append }, cx);
+        let mut body = json!({"kind":"draft", "draft":draft, "inputs":inputs});
+        inspector::wiring::filter_inputs(&mut body);
+        self.normalize_draft(&mut body, cx);
+        body
     }
 
     pub(super) fn change(&mut self, mut body: Value, cx: &mut Context<Self>) {
@@ -460,7 +470,14 @@ impl Canvas {
             cx.stop_propagation();
             return;
         }
-        if !self.focus.is_focused(window) || self.inspector_focused(window, cx) || (self.drag.is_some() && k != "escape") {
+        let duplicate_in_panel = k == "d"
+            && !mods.shift
+            && (if cfg!(target_os = "macos") { mods.platform } else { mods.control })
+            && self.panel.is_none()
+            && self.can_duplicate_from_inspector(window, cx);
+        if (!duplicate_in_panel && (!self.focus.is_focused(window) || self.inspector_focused(window, cx)))
+            || (self.drag.is_some() && k != "escape")
+        {
             return;
         }
         if event.is_held && !matches!(k, "left" | "right" | "up" | "down" | "space") && !(command && matches!(k, "z" | "y")) {
@@ -471,7 +488,7 @@ impl Canvas {
         {
             return;
         }
-        if mods.shift && !matches!((command, k), (true, "g" | "z") | (false, "?" | "/" | "f")) {
+        if mods.shift && !matches!((command, k), (true, "g" | "z") | (false, "?" | "/" | "f" | "escape")) {
             return;
         }
         match (command, k) {
@@ -479,9 +496,9 @@ impl Canvas {
                 if self.dismiss_live(cx) {
                     return;
                 }
-                self.drag = None;
+                let selecting = matches!(self.drag.take(), Some(Drag::Select { .. }));
                 self.relayout();
-                if self.panel.take().is_none() {
+                if self.panel.take().is_none() && !selecting {
                     self.select(vec![], cx);
                 }
                 if self.refresh_pending {

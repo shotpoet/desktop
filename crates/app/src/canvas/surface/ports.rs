@@ -24,6 +24,9 @@ impl Port {
 
     fn bounds(self, w: f32, h: f32, offset: f32) -> Rect {
         let (x, y) = self.center(w, h, offset);
+        if offset == 0. {
+            return Rect { x: x - 10., y: y - 10., w: 20., h: 20. };
+        }
         let gap = (offset - 12.).max(0.);
         let mut rect = Rect { x: x - 12., y: y - 12., w: 24., h: 24. };
         match self {
@@ -44,19 +47,28 @@ impl Port {
 
 impl Canvas {
     pub(super) fn card_ports(&self, node: &Value) -> bool {
-        !self.read_only && self.scale > 0.12 && node["kind"] != "tool"
+        !self.read_only && self.scale > 0.12 && node["kind"] != "tool" && node["upload"]["output"]["pending"] != true
     }
 
-    fn port_offset(&self, node: &Value, port: Port) -> Option<f32> {
+    fn port_count(&self, node: &Value) -> usize {
+        if self.selected.len() > 1 && self.selected.last().is_some_and(|id| id == key(node)) { self.usable_selection() } else { 0 }
+    }
+
+    fn port_offset(&self, node: &Value, port: Port, count: usize) -> Option<f32> {
         let around = self.auto && node["kind"] == "generation";
         match port {
-            Port::Input if self.can_fork_version(node) || (!self.auto && self.accepts_inputs(node)) => {}
+            Port::Input if self.can_fork_version(node) || (!self.auto && node["kind"] == "draft" && self.accepts_inputs(node)) => {}
             Port::Output if edit::can_feed(node) => {}
             Port::First | Port::Last if around && edit::can_feed(node) => {}
             _ => return None,
         }
-        // 相邻节点的纵向间距随缩放变化
-        Some(if self.auto { (self.scale * 32.).clamp(10., 24.) } else { 0. })
+        Some(if self.auto {
+            (self.scale * 32.).clamp(10., 24.)
+        } else if port == Port::Output && count > 1 {
+            24.
+        } else {
+            0.
+        })
     }
 
     pub(super) fn hit_port(&self, node: &Value, r: Rect, (x, y): XY) -> Option<Port> {
@@ -67,25 +79,21 @@ impl Canvas {
         if x < -36. || x > w + 36. || y < -36. || y > h + 36. {
             return None;
         }
-        Port::ALL.into_iter().find(|&port| self.port_offset(node, port).is_some_and(|offset| port.bounds(w, h, offset).contains((x, y))))
+        let count = self.port_count(node);
+        Port::ALL
+            .into_iter()
+            .find(|&port| self.port_offset(node, port, count).is_some_and(|offset| port.bounds(w, h, offset).contains((x, y))))
     }
 
     pub(super) fn draw_ports(&self, node: &Value, w: f32, h: f32, selected: bool, p: Palette) -> impl IntoIterator<Item = Div> {
-        let count =
-            if self.selected.len() > 1 && self.selected.last().is_some_and(|id| id == key(node)) { self.usable_selection() } else { 0 };
+        let count = self.port_count(node);
         Port::ALL.into_iter().filter_map(move |port| {
-            let offset = self.port_offset(node, port)?;
+            let offset = self.port_offset(node, port, count)?;
             let (x, y) = port.center(w, h, offset);
             let hit = port.bounds(w, h, offset);
             let badge = port == Port::Output && count > 1;
-            let plus = self.auto || port == Port::Output || selected;
-            let size = if self.auto || badge {
-                24.
-            } else if plus {
-                20.
-            } else {
-                10.
-            };
+            let plus = self.auto || badge;
+            let size = if plus { 24. } else { 12. };
             let button = div()
                 .absolute()
                 .top(px(y - hit.y - size / 2.))
@@ -121,7 +129,7 @@ impl Canvas {
                     .w(px(hit.w))
                     .h(px(hit.h))
                     .cursor_pointer()
-                    .when(self.auto && !selected, |d| d.opacity(0.).group_hover("canvas-card", |d| d.opacity(1.)).hover(|d| d.opacity(1.)))
+                    .when(!selected, |d| d.opacity(0.).group_hover("canvas-card", |d| d.opacity(1.)).hover(|d| d.opacity(1.)))
                     .child(button),
             )
         })

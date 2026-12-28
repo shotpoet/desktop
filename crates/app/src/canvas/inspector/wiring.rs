@@ -53,7 +53,7 @@ fn set_inputs(value: &mut Value, inputs: Vec<Value>) {
 
 impl Canvas {
     pub(in crate::canvas) fn can_fork_version(&self, node: &Value) -> bool {
-        self.auto && self.owner() && node["kind"] == "generation" && node["generation"]["sending"] != true && !tool(node)
+        self.owner() && node["kind"] == "generation" && node["generation"]["sending"] != true && !tool(node)
     }
 
     pub(in crate::canvas) fn version_role(&self, original: &Value, link: &Value) -> Option<&'static str> {
