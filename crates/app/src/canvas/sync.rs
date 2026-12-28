@@ -2,6 +2,7 @@
 
 mod batch;
 mod document;
+mod movement;
 
 use super::*;
 
@@ -30,6 +31,7 @@ pub(super) struct Command {
     body: Value,
     guard: Option<Box<Guard>>,
     on_success: Option<Box<Completion>>,
+    move_attempt: Option<u8>,
 }
 
 #[derive(Clone)]
@@ -139,7 +141,7 @@ impl Command {
     }
 
     fn new(method: Method, path: String, body: Value) -> Self {
-        Self { method, path, body, guard: None, on_success: None }
+        Self { method, path, body, guard: None, on_success: None, move_attempt: None }
     }
 
     fn guarded(mut self, guard: Guard) -> Self {
@@ -939,6 +941,15 @@ impl Canvas {
         cx.spawn(async move |this, cx| {
             let request = command.clone();
             let result = shotpoet_core::spawn(async move {
+                if request.move_attempt.is_some_and(|attempt| attempt > 0) {
+                    let snapshot = client.canvas_snapshot(&id, &slug, team.as_deref()).await?;
+                    if !editable(&client, &snapshot.content) || snapshot.content.at == 0 {
+                        return Err(Error::Status { status: 403, message: String::new() });
+                    }
+                    if request.move_confirmed(&snapshot, &board)? {
+                        return Ok((200, Value::Null));
+                    }
+                }
                 if manage::templates::is_template(&request.path) {
                     return manage::templates::write(&client, &id, request.method.clone(), &request.path, &request.body).await;
                 }
@@ -1008,6 +1019,11 @@ impl Canvas {
                 if this.denied || this.access_epoch != epoch {
                     return;
                 }
+                if let Err(err) = &result
+                    && this.retry_move(&command, err, cx)
+                {
+                    return;
+                }
                 this.busy = false;
                 this.active_write = None;
                 match result {
@@ -1017,6 +1033,9 @@ impl Canvas {
                         }
                         this.complete(&command, direction, code, &reply, cx);
                         this.run_next(cx);
+                    }
+                    Err(Error::Status { status: 409, .. }) if command.move_attempt.is_some() => {
+                        this.move_conflict(&command, cx);
                     }
                     Err(err) if manage::templates::is_template(&command.path) => {
                         this.cancel_close();

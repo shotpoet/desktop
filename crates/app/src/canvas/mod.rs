@@ -397,6 +397,7 @@ impl Canvas {
         } else {
             let center = self.world(self.size.0 / 2., self.size.1 / 2.);
             self.boxes = layout::arrange(&self.nodes, &visible, Some(center));
+            self.apply_pending_moves();
             self.frame_boxes.clear();
             for frame in &self.frames {
                 let mut r = manage::frames::bounds(frame);

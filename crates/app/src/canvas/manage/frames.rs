@@ -159,9 +159,10 @@ impl Canvas {
                 continue;
             }
             let Some(node) = self.node(&id) else { continue };
-            let mut patch = json!({"key":id,"x":moved.x,"y":moved.y,"expectPosition":placed(node)});
+            let prior = self.pending_move(&id).unwrap_or(node);
+            let mut patch = json!({"key":id,"x":moved.x,"y":moved.y,"expectPosition":placed(prior)});
             if self.realtime() {
-                let previous = node["frame"].as_str().unwrap_or_default();
+                let previous = prior["frame"].as_str().or_else(|| prior["expectFrame"].as_str()).unwrap_or_default();
                 let target = self.frame_at(*moved).unwrap_or_default();
                 patch["expectFrame"] = json!(previous);
                 if target != previous {
@@ -173,7 +174,7 @@ impl Canvas {
         }
         if !nodes.is_empty() {
             let frames = self.frames.iter().filter(|f| involved.contains(key(f))).map(|f| geometry(f, None)).collect::<Vec<_>>();
-            self.change(json!({"nodes":nodes,"frames":frames}), cx);
+            self.send_move(nodes, frames, cx);
         } else if !self.selected.is_empty() && self.inspector.pending_reveal.is_none() {
             self.bring_into_view();
         }
