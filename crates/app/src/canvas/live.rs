@@ -22,6 +22,8 @@ mod members;
 mod share;
 
 const PRESENCE_GAP: Duration = Duration::from_millis(120);
+const DISCONNECT_GRACE: Duration = Duration::from_secs(10);
+const REJOIN_GRACE: Duration = Duration::from_secs(5);
 
 #[derive(Default, PartialEq)]
 struct Cursor {
@@ -36,6 +38,7 @@ pub(super) struct Room {
     connection: Option<Connection>,
     stream: Option<Task<()>>,
     heartbeat: Option<Task<()>>,
+    peer_expiry: Option<Task<()>>,
     pull: Option<Task<()>>,
     placement: Option<Task<()>>,
     offline_poll: bool,
@@ -132,6 +135,7 @@ impl Canvas {
         }
         // 服务端在订阅时决定是否接收成员与评论事件，权限变化后重新加入
         self.room.online = None;
+        self.room.peer_expiry = None;
         self.room.peers.clear();
         self.room.members = Default::default();
         let mut events = connection.events();
@@ -235,19 +239,44 @@ impl Canvas {
         self.pull_live(Duration::from_secs(delay), full, cx);
     }
 
+    /// 短暂断线保留成员，重连后只清理没有重新报到的窗口
+    fn expire_peers_after(&mut self, delay: Duration, cx: &mut Context<Self>) {
+        self.room.peer_expiry = None;
+        if self.room.peers.is_empty() {
+            return;
+        }
+        let since = Instant::now();
+        self.room.peer_expiry = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |this, cx| {
+                this.room.peer_expiry = None;
+                let before = this.room.peers.len();
+                this.room.peers.retain(|_, peer| peer.seen >= since);
+                if this.room.peers.len() != before {
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
     fn hear(&mut self, signal: Signal, cx: &mut Context<Self>) {
         let join = matches!(signal, Signal::Join { .. });
         match signal {
             Signal::Connected | Signal::Sync => {
+                if self.room.online == Some(false) {
+                    self.expire_peers_after(REJOIN_GRACE, cx);
+                }
                 self.room.online = Some(true);
                 self.catch_up(cx);
                 self.reload_comments(cx);
                 self.announce(true);
             }
             Signal::Disconnected => {
+                if self.room.online != Some(false) {
+                    self.expire_peers_after(DISCONNECT_GRACE, cx);
+                    self.room.members.disconnected(cx);
+                }
                 self.room.online = Some(false);
-                self.room.peers.clear();
-                self.room.members.disconnected(cx);
                 self.pull_live(PRESENCE_GAP, false, cx);
             }
             Signal::Denied => self.deny_access(cx),
@@ -255,17 +284,23 @@ impl Canvas {
             Signal::Change => return self.pull_live(PRESENCE_GAP, false, cx),
             Signal::Comments => return self.reload_comments(cx),
             Signal::Join { client, presence } | Signal::Presence { client, presence } => {
-                if self.read_only || client == self.client_key || presence.user.is_empty() {
+                if self.read_only || client.is_empty() || client == self.client_key || presence.user.is_empty() {
                     return;
                 }
-                let peer = members::Participant::received(presence, &client, &self.room.peers);
+                self.room.members.resume(&client, &presence);
+                let peer = members::Participant::received(presence, &client, &self.room.peers, join);
                 self.room.peers.insert(client, peer);
                 if join {
                     self.announce(true);
                 }
             }
             Signal::Leave { client } => {
-                self.room.peers.remove(&client);
+                if let Some(left) = self.room.peers.remove(&client)
+                    && self.room.members.is_following(&client)
+                    && !self.room.peers.values().any(|other| other.peer.user == left.peer.user && other.view().is_some())
+                {
+                    self.room.members.disconnected(cx);
+                }
             }
             Signal::Workspace => {
                 self.deny_access(cx);

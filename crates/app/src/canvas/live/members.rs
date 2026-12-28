@@ -20,9 +20,20 @@ struct Badge {
 }
 
 impl Participant {
-    pub(super) fn received(peer: Peer, client: &str, peers: &BTreeMap<String, Self>) -> Self {
+    pub(super) fn received(mut peer: Peer, client: &str, peers: &BTreeMap<String, Self>, join: bool) -> Self {
         let seen = Instant::now();
         let previous = peers.get(client).filter(|p| p.peer.user == peer.user);
+        // 重连的加入事件可能只带身份，后续在场消息才代表最新选区和视角
+        if join && let Some(old) = previous {
+            if peer.x.is_none() && peer.y.is_none() {
+                peer.x = old.peer.x;
+                peer.y = old.peer.y;
+            }
+            if peer.nodes.is_empty() {
+                peer.nodes.clone_from(&old.peer.nodes);
+            }
+            peer.view = peer.view.or(old.peer.view);
+        }
         let start = previous.and_then(|old| old.point(seen)).filter(|&point| peer.x.zip(peer.y) != Some(point));
         let badge = previous
             .filter(|p| p.peer.name == peer.name)
@@ -64,7 +75,7 @@ impl Participant {
         Some(interpolate(start, end, progress))
     }
 
-    fn view(&self) -> Option<RoomView> {
+    pub(super) fn view(&self) -> Option<RoomView> {
         self.peer.view.filter(|view| view.width > 0. && view.height > 0.)
     }
 }
@@ -101,6 +112,17 @@ impl Members {
 
     pub(super) fn is_following(&self, client: &str) -> bool {
         self.following.as_ref().is_some_and(|follow| follow.client == client && follow.interrupted.is_none())
+    }
+
+    pub(super) fn resume(&mut self, client: &str, presence: &Peer) {
+        if let Some(follow) = &mut self.following
+            && follow.interrupted.is_some()
+            && follow.user == presence.user
+            && presence.view.is_some_and(|view| view.width > 0. && view.height > 0.)
+        {
+            follow.client = client.to_owned();
+            follow.interrupted = None;
+        }
     }
 }
 
@@ -218,6 +240,9 @@ impl Canvas {
             self.room.members.glide = None;
             return;
         }
+        if follow.interrupted.is_some() {
+            return;
+        }
         // 同账号多个窗口优先跟随原窗口，关闭后再接续同一成员最近共享的视角
         let next = self
             .room
@@ -227,17 +252,13 @@ impl Canvas {
             .filter_map(|(client, peer)| peer.view().map(|view| (client, peer, view)))
             .max_by_key(|(client, peer, _)| (*client == &follow.client, peer.seen));
         let Some((client, peer, view)) = next else {
-            if follow.interrupted.is_some() {
-                return;
-            }
             self.room.members.following = None;
             self.room.members.glide = None;
             return;
         };
-        if follow.client != *client || follow.interrupted.is_some() || follow.badge.label != peer.badge.label {
+        if follow.client != *client || follow.badge.label != peer.badge.label || follow.badge.slot != peer.badge.slot {
             follow.client.clone_from(client);
             follow.badge.clone_from(&peer.badge);
-            follow.interrupted = None;
         }
         let (width, height) = self.visible_size();
         let scale = (width / view.width).min(height / view.height).clamp(0.05, 8.);
@@ -353,7 +374,7 @@ impl Canvas {
                 let client = client.to_owned();
                 let user = member.peer.user.clone();
                 let name = member.label().to_owned();
-                let enabled = member.view().is_some();
+                let enabled = self.room.online == Some(true) && member.view().is_some();
                 let selected = member.peer.nodes.iter().filter(|id| self.boxes.contains_key(*id)).collect::<Vec<_>>();
                 let mut info = div().flex_1().min_w_0().v_flex().child(div().t_body().truncate().child(name.clone()));
                 let mut jump = None;
@@ -397,6 +418,9 @@ impl Canvas {
                                 .hover(move |el| el.bg(p.surface_hover))
                                 .child(div().t_caption().text_color(p.secondary).child(t("canvas.room.follow")))
                                 .on_click(cx.listener(move |this, _, window, cx| {
+                                    if this.room.online != Some(true) {
+                                        return;
+                                    }
                                     let Some(peer) = this.room.peers.get(&client).filter(|m| m.peer.user == user && m.view().is_some())
                                     else {
                                         return;
