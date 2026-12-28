@@ -162,7 +162,7 @@ impl Canvas {
             Some(Menu::One(g)) => g,
             Some(Menu::Add(_)) => return self.group_picker(cx),
             Some(Menu::Ungrouped) => {
-                ungrouped = json!({"key":"ungrouped", "members":self.ungrouped_members(), "hidden":self.manage.hide_ungrouped});
+                ungrouped = json!({"key":"ungrouped", "members":self.group_members().1, "hidden":self.manage.hide_ungrouped});
                 &ungrouped
             }
             None => return div(),
@@ -256,6 +256,9 @@ impl Canvas {
 
     pub(in crate::canvas) fn group_panel(&self, window: &Window, cx: &Context<Self>) -> Div {
         let p = cx.theme();
+        let filtering = self.manage.solo.is_some()
+            || self.manage.hide_ungrouped
+            || (!self.read_only && self.groups.iter().any(|g| g["hidden"] == true));
         let mut list = div().v_flex().gap(px(4.)).flex_none().child(
             div()
                 .h_flex()
@@ -268,9 +271,13 @@ impl Canvas {
                             .on_click(cx.listener(|this, _, _, cx| this.group(false, cx))),
                     )
                 })
-                .child(button::outline("show-all-groups", t("canvas.groups.showAll")).small().on_click(cx.listener(|this, _, _, cx| {
-                    this.show_all_groups(cx);
-                }))),
+                .when(filtering, |line| {
+                    line.child(button::outline("show-all-groups", t("canvas.groups.showAll")).small().on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.show_all_groups(cx);
+                        },
+                    )))
+                }),
         );
         if self.groups.is_empty() && !self.read_only {
             list = list.child(
@@ -283,16 +290,19 @@ impl Canvas {
             );
         }
         let selection = self.group_selection();
-        for (i, g) in self.groups.iter().enumerate() {
+        let (members, loose) = self.group_members();
+        for g in &self.groups {
             let id = key(g).to_owned();
+            let tool_id = |action: &str| SharedString::from(format!("group-{}-{action}", key(g)));
             let name = g["name"].as_str().unwrap_or_default().to_owned();
             let visible = self.visible_members(g);
+            let count = array(&g["members"]).iter().filter_map(Value::as_str).filter(|id| members.contains(*id)).count();
             let shown = self.shown(g);
             let solo = self.manage.solo.as_deref() == Some(&id);
             let mut line = div().h_flex().items_center().flex_none().when(!self.read_only, |line| {
                 line.child(
                     tool(
-                        ("visible-group", i),
+                        tool_id("visible"),
                         if shown { "eye" } else { "eye-off" },
                         if shown { "canvas.groups.hide" } else { "canvas.groups.show" },
                         shown,
@@ -309,18 +319,25 @@ impl Canvas {
                 continue;
             }
             line = line
-                .child(div().size(px(8.)).rounded_full().bg(live::group_color(g["color"].as_u64().unwrap_or_default() as usize, p)))
                 .child(
                     div()
-                        .id(("group-members", i))
+                        .size(px(8.))
+                        .rounded_full()
+                        .bg(live::group_color(g["color"].as_u64().unwrap_or_default() as usize, p))
+                        .when(!shown, |d| d.opacity(0.35)),
+                )
+                .child(
+                    div()
+                        .id(tool_id("members"))
                         .flex_1()
                         .min_w_0()
                         .mx(px(6.))
                         .h_flex()
                         .gap(px(4.))
                         .items_center()
+                        .when(!shown, |d| d.text_color(p.tertiary))
                         .child(div().flex_1().min_w_0().t_body().truncate().child(name.clone()))
-                        .child(div().t_small().text_color(p.tertiary).child(array(&g["members"]).len().to_string()))
+                        .child(div().t_small().text_color(p.tertiary).child(count.to_string()))
                         .tooltip(ui::tooltip::text(name.clone()))
                         .on_mouse_down(
                             MouseButton::Right,
@@ -332,17 +349,28 @@ impl Canvas {
                                 }
                             }),
                         )
-                        .when(!visible.is_empty(), |row| {
-                            row.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
-                                this.select(visible.clone(), cx);
-                                this.fit(true);
-                                this.viewport_changed(cx);
+                        .when(!self.read_only || !visible.is_empty(), |row| {
+                            row.cursor_pointer().on_click(cx.listener({
+                                let id = id.clone();
+                                let name = name.clone();
+                                move |this, event: &ClickEvent, window, cx| {
+                                    if event.click_count() >= 2 && !this.read_only {
+                                        this.start_rename(Panel::Groups, id.clone(), name.clone(), window, cx);
+                                    } else if !visible.is_empty() {
+                                        let anchor = this.anchor;
+                                        this.select(visible.clone(), cx);
+                                        this.panel = Some(Panel::Groups);
+                                        this.anchor = anchor;
+                                        this.fit(true);
+                                        this.viewport_changed(cx);
+                                    }
+                                }
                             }))
                         }),
                 )
                 .child(
                     tool(
-                        ("group-solo", i),
+                        tool_id("solo"),
                         "zoom-focus",
                         if solo { "canvas.groups.showEverything" } else { "canvas.groups.onlyThis" },
                         solo,
@@ -362,7 +390,7 @@ impl Canvas {
                     let (glyph, label) = member_label(&body, add);
                     let group = g.clone();
                     line = line.child(
-                        named_tool((glyph, i), glyph, label, false, p)
+                        named_tool(tool_id(glyph), glyph, label, false, p)
                             .on_click(cx.listener(move |this, _, _, cx| this.change_group(&group, &body, cx))),
                     );
                 }
@@ -370,20 +398,22 @@ impl Canvas {
             let clear = json!({"members":[],"expect":g["members"]});
             let group = g.clone();
             list = list.child(
-                line.child(tool(("rename-group", i), "edit", "canvas.groups.rename", false, p).on_click(
+                line.child(tool(tool_id("rename"), "edit", "canvas.groups.rename", false, p).on_click(
                     cx.listener(move |this, _, window, cx| this.start_rename(Panel::Groups, id.clone(), name.clone(), window, cx)),
                 ))
                 .child(
-                    tool(("delete-group", i), "close", "canvas.groups.delete", false, p)
+                    tool(tool_id("delete"), "close", "canvas.groups.delete", false, p)
                         .on_click(cx.listener(move |this, _, _, cx| this.change_group(&group, &clear, cx))),
                 ),
             );
         }
         let solo = self.manage.solo.as_deref() == Some("ungrouped");
         let hidden = self.manage.solo.as_ref().map_or(self.manage.hide_ungrouped, |_| !solo);
-        let all = self.ungrouped_members();
-        let count = all.len();
-        let visible: Vec<_> = all.into_iter().filter(|id| self.boxes.contains_key(id)).collect();
+        if loose.is_empty() && !self.manage.hide_ungrouped && !solo {
+            return list;
+        }
+        let count = loose.len();
+        let visible: Vec<_> = loose.into_iter().filter(|id| self.boxes.contains_key(id)).collect();
         list.child(
             div()
                 .h_flex()

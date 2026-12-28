@@ -37,6 +37,7 @@ enum Guard {
     Group(Value),
     Members(manage::groups::Changes),
     Frame(manage::frames::Guard),
+    FrameDrag(manage::frames::DragGuard),
     Tidy(edit::Tidy),
     Placement { frames: Vec<Value>, auto: bool, source: Option<String>, inputs: Option<inspector::Launch>, import: bool },
     Derive(media::Derivative),
@@ -54,6 +55,7 @@ impl Guard {
         let content = &snapshot.content;
         match self {
             Self::Frame(guard) => guard.matches(content),
+            Self::FrameDrag(guard) => guard.matches(snapshot),
             Self::Tidy(guard) => guard.matches(snapshot),
             Self::Placement { frames, auto, source, inputs, .. } => {
                 *auto == (snapshot.board["mode"] == "auto")
@@ -747,6 +749,15 @@ impl Canvas {
         self.run_next(cx);
     }
 
+    pub(super) fn send_frame_drag(&mut self, body: Value, guard: manage::frames::DragGuard, cx: &mut Context<Self>) {
+        if self.read_only || !self.realtime() || self.board.is_empty() {
+            return;
+        }
+        let command = Command::new(Method::PATCH, self.endpoint("nodes"), body).guarded(Guard::FrameDrag(guard));
+        self.writes.push_back((command, Direction::Normal));
+        self.run_next(cx);
+    }
+
     pub(super) fn send_edit(&mut self, id: EntityId, patch: Value, cx: &mut Context<Self>) {
         let session = self.script_session(id, &patch);
         let body = json!({"nodes":[patch], "layoutVersion":LAYOUT_VERSION});
@@ -902,8 +913,15 @@ impl Canvas {
                 }
                 if let Some(guard) = request.guard.as_deref() {
                     let snapshot = client.canvas_snapshot(&id, &slug, team.as_deref()).await?;
-                    let live =
-                        matches!(guard, Guard::Frame(_) | Guard::Placement { .. } | Guard::Batch(_) | Guard::Bypass(_) | Guard::Removal(_));
+                    let live = matches!(
+                        guard,
+                        Guard::Frame(_)
+                            | Guard::FrameDrag(_)
+                            | Guard::Placement { .. }
+                            | Guard::Batch(_)
+                            | Guard::Bypass(_)
+                            | Guard::Removal(_)
+                    );
                     let owner = matches!(guard, Guard::Launch(_) | Guard::Derive(_) | Guard::Director(_) | Guard::Replacement(_))
                         || matches!(guard, Guard::Batch(batch) if batch.owner_only());
                     if (owner && client.is_canvas_guest())
@@ -1476,6 +1494,8 @@ impl Canvas {
         let mut inverse = Command::new(Method::PATCH, self.endpoint("nodes"), back);
         if let Some(Guard::Tidy(guard)) = cmd.guard.as_deref() {
             inverse = inverse.guarded(Guard::Tidy(guard.clone()));
+        } else if let Some(Guard::FrameDrag(guard)) = cmd.guard.as_deref() {
+            inverse = inverse.guarded(Guard::FrameDrag(guard.reversed()));
         } else if let Some(Guard::Bypass(guard)) = cmd.guard.as_deref() {
             inverse = inverse.guarded(Guard::Bypass(guard.reversed()));
         }

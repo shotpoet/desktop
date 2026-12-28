@@ -579,6 +579,8 @@ impl Canvas {
         }
         let label = if panel == Panel::Nodes && !self.manage.list.quick {
             format!("{}  {node_count}", t("canvas.list.title"))
+        } else if panel == Panel::Groups {
+            format!("{}  {}", t(label), self.groups.len())
         } else if panel == Panel::Group {
             self.group_menu_title()
         } else if panel == Panel::Frame {

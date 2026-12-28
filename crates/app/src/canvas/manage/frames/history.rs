@@ -13,6 +13,69 @@ fn position(node: &Value) -> Option<(f64, f64)> {
     node["x"].as_f64().zip(node["y"].as_f64())
 }
 
+/// 拖动整框前核对全部成员，包括折叠或筛选后不可见的节点
+#[derive(Clone)]
+pub(in crate::canvas) struct DragGuard {
+    frame: String,
+    members: HashSet<String>,
+    resize: Option<Resize>,
+}
+
+#[derive(Clone)]
+struct Resize {
+    area: Rect,
+    changed: HashSet<String>,
+    undo: bool,
+}
+
+impl DragGuard {
+    pub(super) fn new(frame: &str, members: HashSet<String>, area: Option<Rect>, patches: &[Value]) -> Self {
+        let resize = area.map(|area| Resize { area, changed: patches.iter().map(|n| key(n).to_owned()).collect(), undo: false });
+        Self { frame: frame.to_owned(), members, resize }
+    }
+
+    pub(in crate::canvas) fn matches(&self, snapshot: &Snapshot) -> bool {
+        if snapshot.board["mode"] != "free" {
+            return false;
+        }
+        let nodes = &snapshot.content.nodes;
+        let mut sizes = layout::NodeSizes::new(nodes);
+        let mut members = 0;
+        let mut changed = 0;
+        let resize = self.resize.as_ref().filter(|resize| !resize.undo);
+        for node in nodes {
+            let frame = node["frame"].as_str().unwrap_or_default();
+            let member = frame == self.frame;
+            if member != self.members.contains(key(node)) {
+                return false;
+            }
+            members += usize::from(member);
+            // 缩放只处理中心跨过边界的节点。撤销按原归属恢复，不按旧边界重新归框
+            if let Some(resize) = resize {
+                let crossing = (member || frame.is_empty()) && layout::positioned(node) && belongs(resize.area, sizes.rect(node)) != member;
+                if crossing != resize.changed.contains(key(node)) {
+                    return false;
+                }
+                changed += usize::from(crossing);
+            }
+        }
+        members == self.members.len() && resize.is_none_or(|resize| changed == resize.changed.len())
+    }
+
+    pub(in crate::canvas) fn reversed(&self) -> Self {
+        let mut back = self.clone();
+        if let Some(resize) = &mut back.resize {
+            resize.undo = !resize.undo;
+            for id in &resize.changed {
+                if !back.members.remove(id) {
+                    back.members.insert(id.clone());
+                }
+            }
+        }
+        back
+    }
+}
+
 #[derive(Clone)]
 pub(in crate::canvas) struct Guard {
     frame: Value,
@@ -150,6 +213,22 @@ impl Canvas {
     }
 
     pub(in crate::canvas) fn edit_created_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let missing = |id: &str| !self.frames.iter().any(|frame| key(frame) == id);
+        let menu_gone = self.panel == Some(Panel::Frame) && missing(&self.manage.frame);
+        let editor_gone = matches!(&self.manage.rename, Some((Panel::Frame, id, _)) if missing(id));
+        if menu_gone {
+            self.panel = None;
+            self.anchor = None;
+        }
+        if editor_gone
+            && let Some((_, _, input)) = self.manage.rename.take()
+            && input.read(cx).focus_handle(cx).is_focused(window)
+        {
+            self.focus.focus(window, cx);
+        }
+        if menu_gone || editor_gone {
+            toast::error(cx, t("canvas.history.changed"));
+        }
         if let Some(id) = self.manage.created_frame.take()
             && self.panel.is_none()
             && self.manage.rename.is_none()

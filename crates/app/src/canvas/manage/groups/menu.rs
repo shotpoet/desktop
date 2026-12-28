@@ -109,13 +109,19 @@ impl Canvas {
         })))
     }
 
-    pub(super) fn ungrouped_members(&self) -> Vec<String> {
+    /// 编组计数包含筛选隐藏和折叠画框中的成员，排除已删除的素材与结果
+    pub(super) fn group_members(&self) -> (HashSet<&str>, Vec<String>) {
         let grouped: HashSet<_> = self.groups.iter().flat_map(|g| array(&g["members"])).filter_map(Value::as_str).collect();
-        layout::visible(&self.nodes, &[], &[], None, false)
-            .into_iter()
-            .filter(|n| n["kind"] != "draft" && !grouped.contains(key(n)))
-            .map(|n| key(n).to_owned())
-            .collect()
+        let mut members = HashSet::new();
+        let mut loose = Vec::new();
+        for node in layout::visible(&self.nodes, &[], &[], None, false) {
+            if grouped.contains(key(node)) {
+                members.insert(key(node));
+            } else if node["kind"] != "draft" {
+                loose.push(key(node).to_owned());
+            }
+        }
+        (members, loose)
     }
 
     pub(super) fn toggle_ungrouped(&mut self, cx: &mut Context<Self>) {

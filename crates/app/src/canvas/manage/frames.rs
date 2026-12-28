@@ -4,7 +4,7 @@ mod history;
 mod view;
 
 use super::*;
-pub(in crate::canvas) use history::Guard;
+pub(in crate::canvas) use history::{DragGuard, Guard};
 
 pub(in crate::canvas) fn bounds(f: &Value) -> Rect {
     Rect { x: num(&f["x"]), y: num(&f["y"]), w: num(&f["w"]), h: num(&f["h"]) }
@@ -50,6 +50,7 @@ pub(in crate::canvas) struct FrameDrag {
     preview: Rect,
     resize: bool,
     moved: bool,
+    members: HashSet<String>,
     nodes: Vec<Origin>,
 }
 
@@ -57,11 +58,15 @@ impl FrameDrag {
     fn new(canvas: &Canvas, frame: &Value, start: XY, resize: bool) -> Self {
         let initial = canvas.frame_boxes[key(frame)];
         let mut sizes = layout::NodeSizes::new(&canvas.nodes);
+        let mut members = HashSet::new();
         let nodes = canvas
             .nodes
             .iter()
             .filter_map(|node| {
                 let member = node["frame"] == frame["key"];
+                if member {
+                    members.insert(key(node).to_owned());
+                }
                 if resize {
                     // 缩放不能从其他画框抢走成员，也不改变尚未放置的节点
                     if !layout::positioned(node) || (!member && !node["frame"].as_str().unwrap_or_default().is_empty()) {
@@ -74,7 +79,7 @@ impl FrameDrag {
                 Some(Origin { key: key(node).to_owned(), rect, position: placed(node), member })
             })
             .collect();
-        Self { start, frame: frame.clone(), initial, preview: initial, resize, moved: false, nodes }
+        Self { start, frame: frame.clone(), initial, preview: initial, resize, moved: false, members, nodes }
     }
 
     pub(in crate::canvas) fn update(&mut self, pos: XY, scale: f32, frames: &mut HashMap<String, Rect>, boxes: &mut HashMap<String, Rect>) {
@@ -131,8 +136,10 @@ impl FrameDrag {
         }
         // 折叠时只平移，实际保存的宽高仍是展开时的宽高
         let next = if self.resize { r } else { Rect { x: r.x, y: r.y, ..bounds(frame) } };
+        let guard = DragGuard::new(id, self.members, self.resize.then_some(r), &nodes);
         canvas.flush_inspector(cx);
-        canvas.change(json!({"nodes":nodes,"frames":[geometry(frame,Some(next))]}), cx);
+        let body = json!({"nodes":nodes,"frames":[geometry(frame,Some(next))],"layoutVersion":LAYOUT_VERSION});
+        canvas.send_frame_drag(body, guard, cx);
     }
 }
 
