@@ -294,7 +294,7 @@ impl Canvas {
                         .small()
                         .icon("plus")
                         .disabled(self.fetching || edit.save_error.is_some())
-                        .on_click(cx.listener(|this, _, window, cx| this.open_inputs(window, cx))),
+                        .on_click(cx.listener(|this, _, window, cx| this.open_inputs(false, window, cx))),
                 )
             })
             .child(

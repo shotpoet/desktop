@@ -42,6 +42,18 @@ pub(super) fn title(n: &Value) -> String {
     if n["kind"] == "draft" { format!("{} · {}", label, t("canvas.labels.draft")) } else { label }
 }
 
+pub(super) fn can_feed(node: &Value) -> bool {
+    match node["kind"].as_str() {
+        Some("text" | "script" | "draft") => true,
+        Some("asset") => {
+            let out = output(node);
+            out["deletedAt"].is_null() && out["file"].as_str().is_some_and(|file| !file.is_empty())
+        }
+        Some("generation") => array(&node["generation"]["outputs"]).iter().any(|out| out["deletedAt"].is_null()),
+        _ => false,
+    }
+}
+
 pub(super) fn input(node: &Value) -> Value {
     let role = match media(node) {
         "text" | "script" => "prompt",
@@ -89,15 +101,19 @@ impl Canvas {
     }
 
     pub(super) fn continue_from(&mut self, cx: &mut Context<Self>) {
-        self.continue_keys(self.selected.clone(), cx);
+        self.continue_keys(self.selected.clone(), false, cx);
     }
 
-    pub(super) fn continue_keys(&mut self, sources: Vec<String>, cx: &mut Context<Self>) {
-        self.sources = sources;
+    pub(super) fn usable_selection(&self) -> usize {
+        self.selected.iter().filter(|id| self.node(id).is_some_and(can_feed)).count()
+    }
+
+    pub(super) fn continue_keys(&mut self, sources: Vec<String>, first: bool, cx: &mut Context<Self>) {
+        self.sources = sources.into_iter().filter(|id| self.node(id).is_some_and(can_feed)).collect();
         self.anchor = None;
         let Some(source) = self.main_source() else { return };
         let video = media(source) == "video" || self.sources.iter().any(|id| self.node(id).is_some_and(|n| media(n) == "audio"));
-        self.create(if video { "video" } else { "image" }, None, cx);
+        self.create_node(if video { "video" } else { "image" }, None, first, cx);
     }
 
     pub(super) fn main_source(&self) -> Option<&Value> {
@@ -109,6 +125,10 @@ impl Canvas {
     }
 
     pub(super) fn create(&mut self, kind: &str, role: Option<&str>, cx: &mut Context<Self>) {
+        self.create_node(kind, role, false, cx);
+    }
+
+    fn create_node(&mut self, kind: &str, role: Option<&str>, first: bool, cx: &mut Context<Self>) {
         if self.read_only || (!self.realtime() && !matches!(kind, "image" | "video")) {
             return;
         }
@@ -224,7 +244,7 @@ impl Canvas {
             inspector::wiring::filter_inputs(&mut body);
             self.normalize_draft(&mut body, cx);
         }
-        self.place(body, cx);
+        self.place_branch(body, if first && self.auto { Placement::First } else { Placement::Append }, cx);
     }
 
     pub(super) fn change(&mut self, mut body: Value, cx: &mut Context<Self>) {
@@ -454,14 +474,6 @@ impl Canvas {
         if mods.shift && !matches!((command, k), (true, "g" | "z") | (false, "?" | "/" | "f")) {
             return;
         }
-        if !command
-            && k == "enter"
-            && let [id] = self.selected.as_slice()
-            && self.node(id).is_some_and(|n| n["kind"] == "tool")
-        {
-            self.open_director(id.clone(), cx);
-            return;
-        }
         match (command, k) {
             (_, "escape") => {
                 if self.dismiss_live(cx) {
@@ -492,7 +504,24 @@ impl Canvas {
                 self.viewport_changed(cx);
             }
             (true, "1") => self.zoom(self.center(), 1., cx),
-            (false, "enter") => self.focus_inspector(window, cx),
+            (false, "enter") => {
+                let Some(id) = self.selected.last().cloned() else { return };
+                let Some(node) = self.node(&id) else { return };
+                let director = node["kind"] == "tool";
+                if self.selected.len() > 1 {
+                    let version = self.owner() && node["kind"] == "generation" && node["generation"]["sending"] != true;
+                    if !director && !version && !matches!(media(node), "text" | "script") {
+                        return;
+                    }
+                    self.select(vec![id.clone()], cx);
+                    self.bring_into_view();
+                }
+                if director {
+                    self.open_director(id, cx);
+                } else {
+                    self.focus_inspector(window, cx);
+                }
+            }
             (true, "enter")
                 if self.owner()
                     && self.selected.last().and_then(|id| self.node(id)).is_some_and(|n| n["kind"] == "draft" && n["bypass"] != true) =>

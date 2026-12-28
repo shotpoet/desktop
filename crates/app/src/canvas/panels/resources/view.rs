@@ -114,6 +114,7 @@ impl Canvas {
             let label = match picking {
                 Some(Pick::Look) => "canvasLibrary.addLook",
                 Some(Pick::Sample) => "canvasLibrary.chooseSample",
+                None if panel == Panel::Inputs && self.choosing_version_source() => "canvas.plus.newSource",
                 None if panel == Panel::Inputs => "canvas.wire.addInput",
                 _ => "canvas.node.replace",
             };

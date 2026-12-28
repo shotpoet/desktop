@@ -38,6 +38,7 @@ struct Progress {
 struct Target {
     key: String,
     state: Value,
+    version: bool,
 }
 
 #[derive(Clone)]
@@ -128,7 +129,12 @@ impl Canvas {
     }
 
     fn import_target(&self, id: &str) -> Option<Target> {
-        let node = self.node(id).filter(|node| self.owner() && self.accepts_inputs(node))?;
+        self.input_target(id, false)
+    }
+
+    fn input_target(&self, id: &str, version: bool) -> Option<Target> {
+        let node =
+            self.node(id).filter(|node| if version { self.can_fork_version(node) } else { self.owner() && self.accepts_inputs(node) })?;
         let fields = self.copy_fields(node);
         let draft = &fields["draft"];
         let state = json!([
@@ -140,12 +146,16 @@ impl Canvas {
             draft["audio"]["operation"],
             draft["videoEdit"]["operation"]
         ]);
-        Some(Target { key: id.to_owned(), state })
+        Some(Target { key: id.to_owned(), state, version })
     }
 
-    pub(super) fn open_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn choosing_version_source(&self) -> bool {
+        self.imports.picker.as_ref().is_some_and(|target| target.version)
+    }
+
+    pub(super) fn open_inputs(&mut self, version: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.wire_drop = None;
-        let Some(target) = self.selected.first().and_then(|id| self.import_target(id)) else { return };
+        let Some(target) = self.selected.first().and_then(|id| self.input_target(id, version)) else { return };
         self.imports.picker = Some(target);
         self.open_panel(Panel::Inputs, window, cx);
         if self.panel == Some(Panel::Inputs) {
@@ -158,13 +168,20 @@ impl Canvas {
             self.imports.picker = None;
         }
         let Some(Attachment { target, links, mention }) = self.imports.ready.take() else { return };
-        if self.selected != [target.key.as_str()] || self.import_target(&target.key).as_ref() != Some(&target) || self.closing {
+        if self.selected != [target.key.as_str()]
+            || self.input_target(&target.key, target.version).as_ref() != Some(&target)
+            || self.closing
+        {
             toast::error(cx, t("canvas.wire.detached"));
             return;
         }
         if let Some(pending) = mention {
             let Some(link) = links.first() else { return toast::error(cx, t("canvas.wire.detached")) };
             self.finish_prompt_link(*pending, link, window, cx);
+        } else if target.version {
+            if let Some(link) = links.into_iter().next() {
+                self.version_from(&target.key, link, cx);
+            }
         } else {
             self.connect(&links, &target.key, window, cx);
         }
@@ -187,7 +204,7 @@ impl Canvas {
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
-            multiple: true,
+            multiple: !target.as_ref().is_some_and(|t| t.version),
             prompt: Some(t("common.upload").into()),
         });
         cx.spawn(async move |this, cx| {
@@ -339,7 +356,7 @@ impl Canvas {
         let Some(target) = self.imports.picker.take() else { return };
         self.panel = None;
         self.anchor = None;
-        if self.import_target(&target.key).as_ref() != Some(&target) {
+        if self.input_target(&target.key, target.version).as_ref() != Some(&target) {
             toast::error(cx, t("canvas.history.changed"));
             return;
         }

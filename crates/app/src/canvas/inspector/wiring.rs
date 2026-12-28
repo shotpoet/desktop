@@ -52,6 +52,79 @@ fn set_inputs(value: &mut Value, inputs: Vec<Value>) {
 }
 
 impl Canvas {
+    pub(in crate::canvas) fn can_fork_version(&self, node: &Value) -> bool {
+        self.auto && self.owner() && node["kind"] == "generation" && node["generation"]["sending"] != true && !tool(node)
+    }
+
+    pub(in crate::canvas) fn version_role(&self, original: &Value, link: &Value) -> Option<&'static str> {
+        let (source, result) = self.input_source(link)?;
+        if !self.can_fork_version(original) || !super::super::edit::can_feed(source) || !result["deletedAt"].is_null() {
+            return None;
+        }
+        let record = &original["generation"];
+        if record["audio"].is_object() || record["videoEdit"].is_object() {
+            let role = match media(source) {
+                "text" | "script" => "prompt",
+                "audio" => "audio",
+                "video" => "video",
+                _ => "ref",
+            };
+            let allowed =
+                if record["audio"].is_object() { audio_roles(string(&record["audio"]["operation"])) } else { &["prompt", "ref", "video"] };
+            return allowed.contains(&role).then_some(role);
+        }
+        match media(source) {
+            "image" | "video" if matches_role(source, "ref", result) => Some("ref"),
+            "video" => Some("video"),
+            _ => None,
+        }
+    }
+
+    pub(in crate::canvas) fn version_from(&mut self, id: &str, mut link: Value, cx: &mut Context<Self>) {
+        let Some(original) = self.node(id) else { return };
+        let Some(role) = self.version_role(original, &link) else { return toast::error(cx, t("canvas.wire.refused")) };
+        let (mut draft, inputs) = copied_draft("generation", &self.copy_fields(original));
+        let mut before = array(&inputs).to_vec();
+        let mut next = before.clone();
+        if draft["audio"].is_object() || draft["videoEdit"].is_object() {
+            next.retain(|old| old["role"] != role);
+            if role == "prompt" {
+                draft["prompt"] = json!([]);
+            }
+            link["role"] = json!(role);
+        } else {
+            let main = before.first_mut();
+            let chosen = main.as_ref().map(|old| string(&old["role"]));
+            link["role"] = match (role, chosen) {
+                ("video", _) => json!("video"),
+                (_, Some("start" | "end" | "ref")) => json!(chosen),
+                _ if draft["kind"] == "video" => json!("start"),
+                _ => json!("ref"),
+            };
+            if let Some(main) = main {
+                main["node"] = link["node"].clone();
+                main["index"] = link["index"].clone();
+                next.remove(0);
+            }
+            next.retain(|old| old["node"] != link["node"] || old["index"].as_u64().unwrap_or(0) != link["index"].as_u64().unwrap_or(0));
+            if role == "video" && draft["kind"] != "video" {
+                let prompt = draft["prompt"].take();
+                draft = self.default_draft("video", cx);
+                draft["prompt"] = prompt;
+            }
+        }
+        next.insert(0, link);
+        prompt::remap(&mut draft["prompt"], &before, &next);
+        let mut body = json!({"kind":"draft","draft":draft,"inputs":next});
+        filter_inputs(&mut body);
+        self.normalize_draft(&mut body, cx);
+        if let Some(problem) = self.input_limit(&body, cx) {
+            return toast::error(cx, problem);
+        }
+        self.anchor = None;
+        self.place_branch(body, super::super::Placement::Version(id.to_owned()), cx);
+    }
+
     pub(in crate::canvas) fn accepts_inputs(&self, node: &Value) -> bool {
         if self.read_only || self.in_run(string(&node["key"])) {
             return false;

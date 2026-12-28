@@ -36,22 +36,26 @@ impl Canvas {
     }
 
     pub(in crate::canvas) fn place(&mut self, body: Value, cx: &mut Context<Self>) {
+        self.place_branch(body, Placement::Append, cx);
+    }
+
+    pub(in crate::canvas) fn place_branch(&mut self, body: Value, placement: Placement, cx: &mut Context<Self>) {
         let size = layout::NodeSizes::new(&self.nodes).rect(&body);
-        self.place_node(body, size, None, cx);
+        self.place_node(body, size, None, placement, cx);
     }
 
     pub(in crate::canvas) fn place_resource(&mut self, body: Value, kind: &str, result: &Value, cx: &mut Context<Self>) {
         let size = Rect::from_node(&json!({"kind":"asset","upload":{"kind":kind,"output":result}}));
-        self.place_node(body, size, None, cx);
+        self.place_node(body, size, None, Placement::Append, cx);
     }
 
     pub(in crate::canvas) fn place_refinement(&mut self, generation: &Value, source: &str, cx: &mut Context<Self>) {
         let size = Rect::from_node(&json!({"kind":"generation","generation":generation}));
         self.anchor = None;
-        self.place_node(json!({"kind":"generation","generation":generation["key"]}), size, Some(source), cx);
+        self.place_node(json!({"kind":"generation","generation":generation["key"]}), size, Some(source), Placement::Append, cx);
     }
 
-    fn place_node(&mut self, mut body: Value, size: Rect, after: Option<&str>, cx: &mut Context<Self>) {
+    fn place_node(&mut self, mut body: Value, size: Rect, after: Option<&str>, placement: Placement, cx: &mut Context<Self>) {
         if self.read_only || self.denied || self.board.is_empty() {
             return;
         }
@@ -94,6 +98,6 @@ impl Canvas {
         } else {
             body["layoutVersion"] = json!(LAYOUT_VERSION);
         }
-        self.send_placed_node(body, target, source, cx);
+        self.send_placed_node(body, target, source, placement, cx);
     }
 }

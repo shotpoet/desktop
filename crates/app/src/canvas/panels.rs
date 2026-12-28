@@ -353,7 +353,8 @@ impl Canvas {
                 let drafts: Vec<_> = self.selected.iter().filter_map(|id| self.node(id)).filter(|n| n["kind"] == "draft").collect();
                 let runs = drafts.iter().filter(|n| n["bypass"] != true).count();
                 let single = self.selected.len() == 1;
-                if self.selected.iter().any(|id| self.node(id).is_some_and(|n| n["kind"] != "tool")) {
+                let usable = self.usable_selection();
+                if usable > 0 {
                     body = body.child(
                         row(
                             "continue-inputs",
@@ -361,7 +362,7 @@ impl Canvas {
                             if single {
                                 t("canvas.menu.continue")
                             } else {
-                                t_with("canvas.menu.continueWith", &[("count", self.selected.len().to_string())])
+                                t_with("canvas.menu.continueWith", &[("count", usable.to_string())])
                             },
                             p,
                         )

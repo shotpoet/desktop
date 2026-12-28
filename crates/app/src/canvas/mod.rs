@@ -52,7 +52,7 @@ mod title;
 mod toolbar;
 mod transfer;
 use layout::{HEAD, Rect, XY, array, key, media, num, output, preview, prompt, snap};
-use sync::{Command, Direction};
+use sync::{Command, Direction, Placement};
 
 actions!(canvas_edit, [ContinueFrom]);
 
@@ -90,7 +90,7 @@ enum Drag {
     Move { start: XY, node: String, offset: Option<XY>, original: HashMap<String, Rect> },
     Frame(manage::frames::FrameDrag),
     Select { start: XY, end: XY, keep: Vec<String> },
-    Wire { source: String, start: XY, end: XY, left: bool, inward: bool },
+    Wire { source: String, start: XY, end: XY, left: bool, port: surface::Port },
 }
 
 pub struct Canvas {

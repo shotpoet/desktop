@@ -88,11 +88,11 @@ impl Launch {
         Self::collect(canvas, std::iter::once(node))
     }
 
-    pub(in crate::canvas) fn inputs(canvas: &Canvas, node: &Value) -> Option<Self> {
+    pub(in crate::canvas) fn inputs(canvas: &Canvas, node: &Value, template: Option<&Value>) -> Option<Self> {
         if array(&node["inputs"]).is_empty() {
             return None;
         }
-        let mut review = Self::new_node(canvas, node);
+        let mut review = Self::collect(canvas, std::iter::once(node).chain(template));
         review.0.remove(key(node));
         Some(review)
     }

@@ -33,13 +33,29 @@ pub(super) struct Command {
 }
 
 #[derive(Clone)]
+pub(super) enum Placement {
+    Append,
+    First,
+    Version(String),
+    Import,
+}
+
+fn order_first_branch(node: &mut Value, nodes: &[Value]) {
+    let Some(id) = layout::parent(node) else { return };
+    let order = nodes.iter().filter(|n| layout::parent(n) == Some(id)).filter_map(|n| n["order"].as_i64()).min();
+    if let Some(order) = order {
+        node["order"] = json!(order.saturating_sub(1));
+    }
+}
+
+#[derive(Clone)]
 enum Guard {
     Group(Value),
     Members(manage::groups::Changes),
     Frame(manage::frames::Guard),
     FrameDrag(manage::frames::DragGuard),
     Tidy(edit::Tidy),
-    Placement { frames: Vec<Value>, auto: bool, source: Option<String>, inputs: Option<inspector::Launch>, import: bool },
+    Placement { frames: Vec<Value>, auto: bool, source: Option<String>, inputs: Option<inspector::Launch>, placement: Placement },
     Derive(media::Derivative),
     Replacement(media::Replacement),
     Director(director::output::Source),
@@ -69,7 +85,10 @@ impl Guard {
                         })
                     })
                     && source.as_deref().is_none_or(|id| {
-                        content.nodes.iter().any(|n| key(n) == id && (!*auto || frames.iter().any(|f| n["frame"] == f["key"])))
+                        let Some(node) = content.nodes.iter().find(|n| key(n) == id) else { return false };
+                        let frame =
+                            content.frames.iter().find(|f| node["frame"] == f["key"] && f["locked"] != true && f["collapsed"] != true);
+                        !*auto || frame.map(key) == frames.first().map(key)
                     })
             }
             Self::Derive(source) => source.matches(snapshot),
@@ -712,22 +731,33 @@ impl Canvas {
         self.run_next(cx);
     }
 
-    pub(super) fn send_placed_node(&mut self, node: Value, frame: Option<Value>, source: Option<String>, cx: &mut Context<Self>) {
-        let inputs = inspector::Launch::inputs(self, &node);
+    pub(super) fn send_placed_node(
+        &mut self,
+        mut node: Value,
+        frame: Option<Value>,
+        source: Option<String>,
+        placement: Placement,
+        cx: &mut Context<Self>,
+    ) {
+        let template = if let Placement::Version(id) = &placement { self.node(id) } else { None };
+        let inputs = inspector::Launch::inputs(self, &node, template);
         if frame.is_none() && (inputs.is_none() || !self.realtime()) {
+            if matches!(placement, Placement::First) {
+                order_first_branch(&mut node, &self.nodes);
+            }
             return self.send(Method::POST, self.endpoint("nodes"), node, cx);
         }
-        let (path, body, source) = if frame.is_some() {
-            (self.endpoint("nodes/batch"), json!({"nodes":[node],"frames":[],"layoutVersion":LAYOUT_VERSION}), source)
+        let (path, body) = if frame.is_some() {
+            (self.endpoint("nodes/batch"), json!({"nodes":[node],"frames":[],"layoutVersion":LAYOUT_VERSION}))
         } else {
-            (self.endpoint("nodes"), node, None)
+            (self.endpoint("nodes"), node)
         };
         let command = Command::new(Method::POST, path, body).guarded(Guard::Placement {
             frames: frame.into_iter().collect(),
             auto: self.auto,
             source,
             inputs,
-            import: false,
+            placement,
         });
         self.writes.push_back((command, Direction::Normal));
         self.run_next(cx);
@@ -837,7 +867,8 @@ impl Canvas {
                 }
                 return toast::error(cx, t("canvas.history.changed"));
             }
-            command = command.guarded(Guard::Placement { frames, auto: self.auto, source: None, inputs: None, import: true });
+            command =
+                command.guarded(Guard::Placement { frames, auto: self.auto, source: None, inputs: None, placement: Placement::Import });
         }
         command.on_success = completion.map(Box::new);
         self.writes.push_back((command, Direction::Normal));
@@ -932,6 +963,12 @@ impl Canvas {
                     }
                     if key(&snapshot.board) != board || !guard.matches(&snapshot) {
                         return Err(Error::Status { status: 409, message: String::new() });
+                    }
+                    if let Guard::Placement { placement: Placement::First, .. } = guard {
+                        let mut body = request.body.clone();
+                        let node = if body["nodes"].is_array() { &mut body["nodes"][0] } else { &mut body };
+                        order_first_branch(node, &snapshot.content.nodes);
+                        return client.canvas_write(&id, request.method.clone(), &request.path, &body).await;
                     }
                 }
                 if request.method == Method::PATCH
@@ -1235,7 +1272,10 @@ impl Canvas {
         }
         let added = if command.method == Method::POST && path.ends_with("/nodes") {
             Some((&command.body, reply))
-        } else if matches!(command.guard.as_deref(), Some(Guard::Placement { import: false, .. })) {
+        } else if matches!(
+            command.guard.as_deref(),
+            Some(Guard::Placement { placement: Placement::Append | Placement::First | Placement::Version(_), .. })
+        ) {
             Some((&command.body["nodes"][0], &reply["nodes"][0]))
         } else {
             None

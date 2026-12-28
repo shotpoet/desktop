@@ -1,6 +1,9 @@
 //! 视口、节点、连接端口与画框。鼠标位置统一换算成画布坐标再做命中测试
 
+mod ports;
 mod preview;
+
+pub(super) use ports::Port;
 
 use super::*;
 
@@ -60,10 +63,9 @@ impl Canvas {
                 }
                 self.panel = Some(Panel::Selection);
                 self.anchor = Some(pos);
-            } else if self.node(&id).is_some_and(|node| self.hit_port(node, r, world)) {
+            } else if let Some(port) = self.node(&id).and_then(|node| self.hit_port(node, r, world)) {
                 self.flush_inspector(cx);
-                let left = !self.auto && world.0 < r.x + r.w * 0.5;
-                self.drag = Some(Drag::Wire { source: id, start: pos, end: world, left, inward: left });
+                self.drag = Some(Drag::Wire { source: id, start: pos, end: world, left: port == Port::Input, port });
             } else if multi {
                 let mut next = self.selected.clone();
                 if next.contains(&id) {
@@ -122,16 +124,6 @@ impl Canvas {
             && node["frame"].as_str().and_then(|id| self.frame_boxes.get(id)).is_none_or(|frame| (r.y - frame.y) * self.scale >= HEAD)
     }
 
-    fn card_ports(&self, node: &Value) -> bool {
-        !self.read_only && self.scale > 0.12 && node["kind"] != "tool"
-    }
-
-    fn hit_port(&self, node: &Value, r: Rect, (x, y): XY) -> bool {
-        self.card_ports(node)
-            && (y - (r.y + r.h / 2.)).abs() * self.scale <= 13.
-            && ((x - (r.x + r.w)).abs() * self.scale <= 12. || (!self.auto && (x - r.x).abs() * self.scale <= 12.))
-    }
-
     pub(super) fn hit(&self, point: XY, with_head: bool) -> Option<String> {
         self.nodes.iter().rev().find_map(|node| {
             let r = *self.boxes.get(key(node))?;
@@ -141,7 +133,7 @@ impl Canvas {
                 && point.0 >= r.x
                 && point.0 <= r.x + r.w
                 && self.card_header(node, r);
-            (r.contains(point) || header || self.hit_port(node, r, point)).then(|| key(node).to_owned())
+            (r.contains(point) || header || self.hit_port(node, r, point).is_some()).then(|| key(node).to_owned())
         })
     }
 
@@ -195,6 +187,19 @@ impl Canvas {
         cx.notify();
     }
 
+    fn wire_target(&self, source: &str, port: Port, point: XY) -> Option<String> {
+        let id = self.hit(point, false).filter(|id| id != source)?;
+        if self.auto {
+            let node = self.node(&id)?;
+            if port == Port::Input {
+                self.version_role(self.node(source)?, &edit::input(node))?;
+            } else if !edit::can_feed(node) {
+                return None;
+            }
+        }
+        Some(id)
+    }
+
     fn release(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.end_scrub(event, window, cx);
         let pos = self.local(event.position);
@@ -203,19 +208,29 @@ impl Canvas {
             None => return,
             Some(Drag::Pan { .. }) => self.viewport_changed(cx),
             Some(Drag::Select { .. }) => {}
-            Some(Drag::Wire { source, start, left, inward, .. }) => {
+            Some(Drag::Wire { source, start, left, port, .. }) => {
+                let inward = port == Port::Input;
                 let moved = (start.0 - pos.0).hypot(start.1 - pos.1) > 4.;
-                let target = self.hit(world, false).filter(|id| moved && id != &source);
-                let mut sources = if self.selected.contains(&source) { self.selected.clone() } else { vec![] };
-                sources.retain(|id| id != &source);
+                let target = if moved { self.wire_target(&source, port, world) } else { None };
+                let mut sources = if port == Port::Output && self.selected.contains(&source) { self.selected.clone() } else { vec![] };
+                sources.retain(|id| id != &source && self.node(id).is_some_and(edit::can_feed));
                 sources.push(source.clone());
                 if let Some(target) = target {
                     let reverse = self.node(&source).is_some_and(|n| n["kind"] == "draft")
                         && !self.node(&target).is_some_and(|n| n["kind"] == "draft");
-                    if inward || reverse {
+                    if inward && self.auto {
+                        if let Some(link) = self.node(&target).map(edit::input) {
+                            self.version_from(&source, link, cx);
+                        }
+                    } else if inward || reverse {
                         if let Some(link) = self.node(&target).map(edit::input) {
                             self.connect(&[link], &source, window, cx);
                         }
+                    } else if self.auto && self.node(&target).is_some_and(|n| n["kind"] != "draft") {
+                        if !sources.contains(&target) {
+                            sources.insert(0, target);
+                        }
+                        self.continue_keys(sources, false, cx);
                     } else {
                         let links: Vec<_> =
                             sources.iter().filter(|id| **id != target).filter_map(|id| self.node(id).map(edit::input)).collect();
@@ -223,18 +238,18 @@ impl Canvas {
                     }
                 } else if inward {
                     if self.owner()
-                        && self.node(&source).is_some_and(|n| self.accepts_inputs(n))
+                        && self.node(&source).is_some_and(|n| if self.auto { self.can_fork_version(n) } else { self.accepts_inputs(n) })
                         && let Some(rect) = self.boxes.get(&source)
                     {
                         let point = if moved { world } else { (rect.x - 160., rect.y + rect.h / 2.) };
                         self.select(vec![source], cx);
-                        self.open_inputs(window, cx);
-                        self.wire_drop = Some(edit::Landing { point, left });
+                        self.open_inputs(self.auto, window, cx);
+                        self.wire_drop = (!self.auto).then_some(edit::Landing { point, left });
                     } else {
                         toast::error(cx, t(if self.owner() { "canvas.wire.refused" } else { "canvas.share.ownerOnly" }));
                     }
-                } else if !moved {
-                    self.continue_keys(sources, cx);
+                } else if self.auto || !moved {
+                    self.continue_keys(sources, port == Port::First, cx);
                 } else {
                     self.add_menu(sources, Some(pos), cx);
                     self.wire_drop = Some(edit::Landing { point: world, left });
@@ -301,7 +316,7 @@ impl Canvas {
         .size_full()
     }
 
-    fn card(&self, n: &Value, groups: &[&Value], p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
+    fn card(&self, n: &Value, groups: &[&Value], drop_target: bool, p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
         let id = key(n);
         let r = self.boxes.get(id)?;
         let (x, y) = self.screen(r.x, r.y);
@@ -353,7 +368,15 @@ impl Canvas {
                     p,
                 )
                 .into_any_element()
-            } else if !selected && w <= 52. && w.min(h) >= 12. && self.scale < 0.15 && n["kind"] == "draft" && n["bypass"] != true {
+            } else if !selected
+                && !drop_target
+                && (!self.auto || !self.card_ports(n))
+                && w <= 52.
+                && w.min(h) >= 12.
+                && self.scale < 0.15
+                && n["kind"] == "draft"
+                && n["bypass"] != true
+            {
                 return Some(preview::draft(Rect { x, y, w, h }, text, self.scale, self.card_ports(n), self.auto, p));
             } else {
                 div()
@@ -368,6 +391,7 @@ impl Canvas {
         };
         let mut el = div()
             .id(SharedString::from(format!("node-{id}")))
+            .group("canvas-card")
             .absolute()
             .left(px(x))
             .top(px(y))
@@ -383,7 +407,7 @@ impl Canvas {
                     .bg(p.surface)
                     .shadow(p.tile())
                     .border_2()
-                    .border_color(if selected { p.accent } else { p.border })
+                    .border_color(if selected || drop_target { p.accent } else { p.border })
                     .when(n["bypass"] == true, |d| d.opacity(0.45))
                     .child(content)
                     .children(self.node_playback(n, (w, h), selected, p, cx))
@@ -414,26 +438,7 @@ impl Canvas {
             );
         }
         if self.card_ports(n) {
-            for right in [false, true] {
-                let plus = right || (!self.auto && selected);
-                let width = if plus { 20. } else { 10. };
-                el = el.child(
-                    div()
-                        .absolute()
-                        .top(px((h - width) / 2.))
-                        .left(px(if right { w - width / 2. } else { -width / 2. }))
-                        .size(px(width))
-                        .rounded_full()
-                        .bg(p.surface)
-                        .border_1()
-                        .border_color(if selected { p.accent } else { p.border_strong })
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .when(right || !self.auto, |d| d.cursor_pointer())
-                        .when(plus, |d| d.child(icon("plus", 13, p.secondary))),
-                );
-            }
+            el = el.children(self.draw_ports(n, w, h, selected, p));
         }
         Some(el.into_any_element())
     }
@@ -499,8 +504,12 @@ impl Canvas {
             }
         }
         let mut counts = HashMap::new();
+        let target = match &self.drag {
+            Some(Drag::Wire { source, port, end, .. }) => self.wire_target(source, *port, *end),
+            _ => None,
+        };
         for n in &self.nodes {
-            stage = stage.children(self.card(n, tags.get(key(n)).map_or(&[], Vec::as_slice), p, cx));
+            stage = stage.children(self.card(n, tags.get(key(n)).map_or(&[], Vec::as_slice), target.as_deref() == Some(key(n)), p, cx));
             if let Some(id) = n["frame"].as_str() {
                 *counts.entry(id).or_default() += 1;
             }
