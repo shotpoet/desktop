@@ -1,8 +1,18 @@
-//! 上传视频没有封面时，按视口逐个从原件读取首帧和时长
+//! 上传视频没有封面时，按视口逐个从原件读取封面和时长
 
 use super::*;
 use crate::stages::storyboard::player::render_image;
-use shotpoet_player::Decoder;
+use shotpoet_player::{Decoder, Frame};
+
+fn plain(frame: &Frame) -> bool {
+    let Some(raw) = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(frame.width, frame.height, frame.rgba()) else { return false };
+    let sample = image::imageops::thumbnail(&raw, 32, 18);
+    (0..3).all(|channel| {
+        let (low, high) =
+            sample.pixels().map(|pixel| pixel[channel]).fold((u8::MAX, u8::MIN), |(low, high), value| (low.min(value), high.max(value)));
+        high - low < 24
+    })
+}
 
 pub(super) struct Poster {
     pub image: std::sync::Arc<RenderImage>,
@@ -82,8 +92,17 @@ impl Canvas {
                 let source = input.resolve(asset.clone()).await;
                 shotpoet_player::spawn(move || {
                     let decoder = Decoder::open(source)?;
-                    let image = render_image(&decoder.frame_at(0., 640)?);
-                    Ok(Poster { image, seconds: decoder.info().duration })
+                    let seconds = decoder.info().duration;
+                    let mut frame = decoder.frame_at(0., 640)?;
+                    for time in [1., 2., 4.] {
+                        if time >= seconds || !plain(&frame) {
+                            break;
+                        }
+                        if let Ok(later) = decoder.frame_at(time, 640) {
+                            frame = later;
+                        }
+                    }
+                    Ok(Poster { image: render_image(&frame), seconds })
                 })
                 .await
                 .ok()

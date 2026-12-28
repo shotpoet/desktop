@@ -251,11 +251,14 @@ impl Canvas {
         let project = choices
             .iter()
             .filter(|item| image && owner && item.id.starts_with("asset:") && linked.is_some() && linked == picker.catalog.project);
-        let looks = choices.iter().filter(|item| image && owner && item.id.starts_with("look:"));
-        let others = named.iter().chain(project).chain(&other).chain(looks).filter(|item| files.insert(item.file.clone()));
+        let others = named.iter().chain(project).chain(&other).filter(|item| files.insert(item.file.clone()));
+        // 角色造型按名称单列，已引用的造型图可复用当前输入
+        let looks =
+            choices.iter().filter(|item| owner && item.id.starts_with("look:") && (image || prior.iter().any(|old| old.file == item.file)));
         prior
             .iter()
             .chain(others)
+            .chain(looks)
             .filter(|item| {
                 query.is_empty()
                     || item.label.to_lowercase().contains(query)

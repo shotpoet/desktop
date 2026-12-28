@@ -45,6 +45,10 @@ pub(in crate::canvas) struct Pending {
 }
 
 impl Pending {
+    pub(in crate::canvas) fn existing_input(&self, canvas: &Canvas) -> Option<&Value> {
+        array(&self.state["inputs"]).iter().find(|link| canvas.input_source(link).is_some_and(|(_, output)| output["id"] == self.item.file))
+    }
+
     fn valid(&self, canvas: &Canvas, cx: &App) -> bool {
         let Some(edit) = &canvas.inspector.active else { return false };
         canvas.inspector.mentions.open
@@ -200,15 +204,6 @@ impl Canvas {
         }
         if !self.can_import(cx) {
             return;
-        }
-        let mut trial = edit.value.clone();
-        let role = match string(&item.entry["media"]) {
-            "video" => "video",
-            "audio" => "audio",
-            _ => "ref",
-        };
-        if let Err(message) = self.append_role(&mut trial, json!({}), role, role == "ref", cx) {
-            return toast::error(cx, message);
         }
         let key = edit.key.clone();
         if item.id.starts_with("file:") {

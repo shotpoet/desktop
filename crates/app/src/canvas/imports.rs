@@ -368,6 +368,11 @@ impl Canvas {
 
     pub(super) fn import_prompt_item(&mut self, key: &str, value: &Value, mention: Pending, cx: &mut Context<Self>) {
         let Some(target) = self.import_target(key) else { return toast::error(cx, t("canvas.wire.detached")) };
+        if let Some(link) = mention.existing_input(self) {
+            self.imports.ready = Some(Attachment { target, links: vec![link.clone()], mention: Some(Box::new(mention)) });
+            cx.notify();
+            return;
+        }
         let (x, y) = self.center();
         self.import_media(vec![value.clone()], self.world(x, y), Some(target), None, Some(Box::new(mention)), cx);
         cx.notify();
@@ -387,7 +392,7 @@ impl Canvas {
         }
         let parent = target.as_ref().and_then(|t| self.boxes.get(&t.key)).copied();
         let mut occupied = self.occupied_nodes();
-        let mut order = self.nodes.iter().filter_map(|n| n["order"].as_i64()).max().unwrap_or_default();
+        let mut order = self.nodes.iter().chain(self.pending_nodes()).filter_map(|n| n["order"].as_i64()).max().unwrap_or_default();
         let mut nodes = vec![];
         let mut links = vec![];
         let mut seen = HashSet::new();
