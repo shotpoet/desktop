@@ -6,7 +6,7 @@ use crate::ui::dialog;
 #[derive(Clone, PartialEq)]
 enum Expected {
     New,
-    Parent { text: String, resolved: bool },
+    Parent(ReplyTarget),
     Body(String),
     Position(Spot),
     Discussion { text: String, replies: Vec<(String, String)>, resolved: bool },
@@ -22,7 +22,7 @@ impl Expected {
             Discussion::Post(..) => Some(Self::New),
             Discussion::Reply(key, _) => {
                 let root = items.iter().find(|item| item.key == *key)?;
-                Some(Self::Parent { text: root.text.clone(), resolved: root.resolved })
+                Some(Self::Parent(ReplyTarget::new(root)))
             }
             Discussion::Edit(key, _) => {
                 let item = entry(items, key)?;
@@ -151,7 +151,13 @@ impl Canvas {
         }
     }
 
-    pub(super) fn submit_comment(&mut self, input: &Entity<TextareaState>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn submit_comment(
+        &mut self,
+        input: &Entity<TextareaState>,
+        reviewed: Option<&ReplyTarget>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.comment_saving() || self.read_only {
             return;
         }
@@ -177,6 +183,12 @@ impl Canvas {
         } else if input != &thread.input {
             return;
         } else if let Some(key) = &thread.parent {
+            let Some(root) = state.items.iter().find(|item| item.key == *key) else { return };
+            if reviewed.map_or_else(|| state.reply_changed(thread, root), |review| !review.matches(root)) {
+                thread.scroll.scroll_to_top_of_item(0);
+                cx.notify();
+                return;
+            }
             Discussion::Reply(key.clone(), text)
         } else {
             Discussion::Post(thread.spot.clone(), text)
@@ -194,7 +206,7 @@ impl Canvas {
         edit.base = current.to_owned();
         let input = edit.input.clone();
         state.remember(&input, cx);
-        self.submit_comment(&input, window, cx);
+        self.submit_comment(&input, None, window, cx);
     }
 
     pub(super) fn change_comment(&mut self, change: Discussion, window: &Window, cx: &mut Context<Self>) {

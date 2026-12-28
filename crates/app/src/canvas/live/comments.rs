@@ -1,6 +1,10 @@
 //! 评论标记与讨论。附着节点时使用节点内的比例，平移和缩放只改变标记的位置
 
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::Cell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 use gpui_kit::base::SelectableText;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
@@ -15,7 +19,7 @@ mod drafts;
 mod list;
 mod mutations;
 
-use drafts::{Draft, Edit};
+use drafts::{Draft, Edit, ReplyTarget};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Tab {
@@ -31,12 +35,14 @@ pub(super) struct Comments {
     pub(super) listing: Option<Tab>,
     target: BoundsCell,
     items: Vec<Comment>,
+    known: Option<HashSet<String>>,
+    unread: HashMap<String, HashSet<String>>,
     reading: Option<Task<()>>,
     pending: bool,
     read_failed: bool,
     saving: Option<Task<()>>,
     sending: Option<EntityId>,
-    unconfirmed: std::collections::HashMap<EntityId, mutations::Receipt>,
+    unconfirmed: HashMap<EntityId, mutations::Receipt>,
     check_receipts: bool,
     drafts: Vec<Draft>,
     relocate: Option<EntityId>,
@@ -58,7 +64,6 @@ pub(super) struct Thread {
     editing: Option<Edit>,
     input: Entity<TextareaState>,
     scroll: ScrollHandle,
-    unseen: bool,
     sent_reply: bool,
     height: Rc<Cell<f32>>,
 }
@@ -69,13 +74,48 @@ impl Thread {
             || self.editing.as_ref().is_some_and(|edit| edit.input.read(cx).focus_handle(cx).is_focused(window))
     }
 
-    fn latest(&mut self) {
-        self.unseen = false;
-        self.scroll.scroll_to_bottom();
-    }
-
     fn near_bottom(&self) -> bool {
         self.scroll.max_offset().y + self.scroll.offset().y < px(32.)
+    }
+}
+
+impl Comments {
+    /// 当前画布第一次读取的讨论视为已读，重连时按评论标识识别队友的新发言
+    fn receive(&mut self, items: Vec<Comment>) {
+        let initial = self.known.is_none();
+        let known = self.known.get_or_insert_with(HashSet::new);
+        let previous = std::mem::take(&mut self.unread);
+        for item in &items {
+            let pending = previous.get(&item.key);
+            let mut unread = HashSet::new();
+            let mut incoming = false;
+            for entry in std::iter::once(item).chain(&item.replies) {
+                let new = !known.contains(&entry.key);
+                if new {
+                    known.insert(entry.key.clone());
+                }
+                if entry.mine || initial {
+                    continue;
+                }
+                if new || pending.is_some_and(|ids| ids.contains(&entry.key)) {
+                    unread.insert(entry.key.clone());
+                    incoming |= new;
+                }
+            }
+            if let Some(thread) = &mut self.thread
+                && thread.parent.as_ref() == Some(&item.key)
+            {
+                thread.spot = item.spot.clone();
+                if std::mem::take(&mut thread.sent_reply) || (incoming && thread.editing.is_none() && thread.near_bottom()) {
+                    thread.scroll.scroll_to_bottom();
+                    unread.clear();
+                }
+            }
+            if !unread.is_empty() {
+                self.unread.insert(item.key.clone(), unread);
+            }
+        }
+        self.items = items;
     }
 }
 
@@ -160,25 +200,7 @@ impl Canvas {
                 {
                     state.pin = None;
                 }
-                if let Some(thread) = &mut state.thread
-                    && let Some(key) = &thread.parent
-                    && let Some(item) = items.iter().find(|item| item.key == *key)
-                {
-                    thread.spot = item.spot.clone();
-                    let previous = state.items.iter().find(|entry| entry.key == *key);
-                    if std::mem::take(&mut thread.sent_reply) {
-                        thread.latest();
-                    } else if let Some(last) = item.replies.last()
-                        && previous.is_none_or(|old| !old.replies.iter().any(|reply| reply.key == last.key))
-                    {
-                        if thread.near_bottom() && thread.editing.is_none() {
-                            thread.latest();
-                        } else {
-                            thread.unseen = true;
-                        }
-                    }
-                }
-                state.items = items;
+                state.receive(items);
                 state.check_receipts = !state.unconfirmed.is_empty();
                 if pending {
                     this.reload_comments(cx);
@@ -264,7 +286,7 @@ impl Canvas {
             editor.focus(window, cx);
         });
         cx.subscribe_in(&input, window, |this, input, event: &InputEvent, window, cx| match event {
-            InputEvent::PressEnter { shift: false, .. } => this.submit_comment(input, window, cx),
+            InputEvent::PressEnter { shift: false, .. } => this.submit_comment(input, None, window, cx),
             InputEvent::Change => {
                 this.room.comments.remember(input, cx);
                 cx.notify();
@@ -337,6 +359,8 @@ impl Canvas {
                 );
             }
         }
+        let raised = state.pin.as_ref().map(|pin| &pin.key).or_else(|| state.thread.as_ref()?.parent.as_ref());
+        let mut front = None;
         for item in &state.items {
             let active = state.thread.as_ref().and_then(|thread| thread.parent.as_ref()) == Some(&item.key);
             if item.resolved && !state.active && !active {
@@ -350,47 +374,51 @@ impl Canvas {
             let key = item.key.clone();
             let spot = item.spot.clone();
             let name = author(item);
-            layer = layer.child(
-                div()
-                    .id(SharedString::from(format!("comment-pin-{key}")))
-                    .absolute()
-                    .left(px(x))
-                    .top(px(y - 32.))
-                    .size(px(32.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .rounded_bl(px(4.))
-                    .bg(p.surface)
-                    .shadow(p.popover())
-                    .occlude()
-                    .cursor_pointer()
-                    .when(item.resolved, |el| el.opacity(0.6))
-                    .when(active, |el| el.border_1().border_color(p.accent))
-                    .child(initial(&name, user_color(&item.author, p), p))
-                    .tooltip(tooltip::text(t_with("canvas.comments.open", &[("name", name)])))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                            cx.stop_propagation();
-                            this.stop_following(cx);
-                            this.focus.focus(window, cx);
-                            let start = this.local(event.position);
-                            this.room.comments.pin = Some(Pin {
-                                key: key.clone(),
-                                original: spot.clone(),
-                                start,
-                                offset: (start.0 - x, start.1 - y),
-                                current: None,
-                                opened: active,
-                            });
-                            cx.notify();
-                        }),
-                    ),
-            );
+            let marker = div()
+                .id(SharedString::from(format!("comment-pin-{key}")))
+                .absolute()
+                .left(px(x))
+                .top(px(y - 32.))
+                .size(px(32.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .rounded_bl(px(4.))
+                .bg(p.surface)
+                .shadow(p.popover())
+                .occlude()
+                .cursor_pointer()
+                .when(item.resolved, |el| el.opacity(0.6))
+                .when(active, |el| el.border_1().border_color(p.accent))
+                .child(initial(&name, user_color(&item.author, p), p))
+                .when(state.unread.contains_key(&item.key), |el| el.child(unread_dot(p).right(px(-1.)).top(px(-1.))))
+                .tooltip(tooltip::text(t_with("canvas.comments.open", &[("name", name)])))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.stop_following(cx);
+                        this.focus.focus(window, cx);
+                        let start = this.local(event.position);
+                        this.room.comments.pin = Some(Pin {
+                            key: key.clone(),
+                            original: spot.clone(),
+                            start,
+                            offset: (start.0 - x, start.1 - y),
+                            current: None,
+                            opened: active,
+                        });
+                        cx.notify();
+                    }),
+                );
+            if raised == Some(&item.key) {
+                front = Some(marker);
+            } else {
+                layer = layer.child(marker);
+            }
         }
-        layer
+        layer.children(front)
     }
 
     pub(in crate::canvas) fn comment_popovers(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -556,11 +584,15 @@ impl Canvas {
                         .when(!item.spot.node.is_empty() && !self.boxes.contains_key(&item.spot.node), |el| {
                             el.child(div().t_caption().text_color(p.tertiary).truncate().child(t("canvas.comments.hidden")))
                         })
-                        .when(thread.unseen, |el| {
+                        .when(self.room.comments.unread.contains_key(&item.key), |el| {
                             el.child(button::outline("comment-latest", t("canvasComments.latest")).small().on_click(cx.listener(
                                 |this, _, _, cx| {
-                                    if let Some(thread) = &mut this.room.comments.thread {
-                                        thread.latest();
+                                    let state = &mut this.room.comments;
+                                    if let Some(thread) = &state.thread
+                                        && let Some(key) = &thread.parent
+                                    {
+                                        thread.scroll.scroll_to_bottom();
+                                        state.unread.remove(key);
                                         cx.notify();
                                     }
                                 },
@@ -588,23 +620,52 @@ impl Canvas {
                         .gap(px(16.))
                         .children(std::iter::once(item).chain(&item.replies).map(|entry| self.comment_message(entry, thread, p, cx)))
                         .on_scroll(cx.listener(|this, _, _, cx| {
-                            if let Some(thread) = &mut this.room.comments.thread
-                                && thread.unseen
+                            let state = &mut this.room.comments;
+                            if let Some(thread) = &state.thread
+                                && let Some(key) = &thread.parent
                                 && thread.near_bottom()
+                                && state.unread.remove(key).is_some()
                             {
-                                thread.unseen = false;
                                 cx.notify();
                             }
                         })),
                 );
         }
+        let changed = root.filter(|item| self.room.comments.reply_changed(thread, item));
         panel.when(self.room.comments.read_failed, |el| el.child(self.comment_retry(cx))).child(
-            div().flex_none().p(px(12.)).when(root.is_some(), |el| el.border_t_1().border_color(p.border)).child(self.comment_composer(
-                &thread.input,
-                false,
-                false,
-                cx,
-            )),
+            div()
+                .v_flex()
+                .flex_none()
+                .p(px(12.))
+                .gap(px(6.))
+                .when(root.is_some(), |el| el.border_t_1().border_color(p.border))
+                .when_some(changed, |el, item| el.child(self.reply_review(&thread.input, item, cx)))
+                .child(self.comment_composer(&thread.input, false, changed.is_some(), cx)),
+        )
+    }
+
+    fn reply_review(&self, input: &Entity<TextareaState>, item: &Comment, cx: &Context<Self>) -> Div {
+        let reviewed = ReplyTarget::new(item);
+        let label = if item.resolved { "canvasComments.reopenReply" } else { "canvasComments.replyAnyway" };
+        let valid = (1..=2000).contains(&input.read(cx).value().trim().chars().count());
+        let input = input.clone();
+        div().v_flex().gap(px(4.)).child(div().t_caption().text_color(cx.theme().warning).child(t("canvasComments.replyChanged"))).child(
+            div()
+                .h_flex()
+                .flex_wrap()
+                .gap(px(4.))
+                .child(button::outline("comment-review", t("canvasComments.review")).small().on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(thread) = &this.room.comments.thread {
+                        thread.scroll.scroll_to_top_of_item(0);
+                        cx.notify();
+                    }
+                })))
+                .child(
+                    button::dark("comment-reply-anyway", t(label))
+                        .small()
+                        .disabled(self.comment_saving() || !valid)
+                        .on_click(cx.listener(move |this, _, window, cx| this.submit_comment(&input, Some(&reviewed), window, cx))),
+                ),
         )
     }
 
@@ -652,7 +713,7 @@ impl Canvas {
                     .tooltip(tooltip::text(t("canvas.comments.send")))
                     .when(!ready, |el| el.opacity(0.3))
                     .when(ready, |el| {
-                        el.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| this.submit_comment(&input, window, cx)))
+                        el.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| this.submit_comment(&input, None, window, cx)))
                     }),
             )
     }
@@ -735,6 +796,10 @@ impl Canvas {
             .child(initial(&name, user_color(&item.author, p), p))
             .child(div().v_flex().flex_1().min_w_0().child(heading).child(body))
     }
+}
+
+fn unread_dot(p: Palette) -> Div {
+    div().absolute().size(px(9.)).rounded_full().border_1().border_color(p.surface).bg(p.accent)
 }
 
 fn comment_time(item: &Comment) -> String {

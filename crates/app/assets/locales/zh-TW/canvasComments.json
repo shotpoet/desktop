@@ -1,4 +1,10 @@
 {
+  "replyChanged": "原留言或討論狀態已更新。請確認後再回覆。",
+  "review": "查看原留言",
+  "reopenReply": "回覆並重新開啟",
+  "replyAnyway": "仍要回覆",
+  "unread": "未讀",
+  "nextUnread": "開啟下一則未讀討論",
   "saved": "留言已儲存",
   "loadFailed": "無法讀取最新討論",
   "unconfirmed": "暫時無法確認留言是否已儲存，請查看最新討論後再試。",

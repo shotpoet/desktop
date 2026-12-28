@@ -8,11 +8,28 @@ pub(super) struct Edit {
     pub input: Entity<TextareaState>,
 }
 
+#[derive(Clone, PartialEq)]
+pub(super) struct ReplyTarget {
+    text: String,
+    resolved: bool,
+}
+
+impl ReplyTarget {
+    pub(super) fn new(root: &Comment) -> Self {
+        Self { text: root.text.clone(), resolved: root.resolved }
+    }
+
+    pub(super) fn matches(&self, root: &Comment) -> bool {
+        self.text == root.text && self.resolved == root.resolved
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct Draft {
     spot: Spot,
     parent: Option<String>,
     original: Option<(String, String)>,
+    reply_to: Option<ReplyTarget>,
     input: Entity<TextareaState>,
 }
 
@@ -36,6 +53,10 @@ impl Draft {
 }
 
 impl Comments {
+    pub(super) fn reply_changed(&self, thread: &Thread, root: &Comment) -> bool {
+        self.drafts.iter().any(|draft| draft.input == thread.input && draft.reply_to.as_ref().is_some_and(|base| !base.matches(root)))
+    }
+
     pub(super) fn forget(&mut self, id: EntityId) {
         self.unconfirmed.remove(&id);
         self.drafts.retain(|draft| draft.input.entity_id() != id);
@@ -55,13 +76,22 @@ impl Comments {
             self.forget(input.entity_id());
             return;
         }
+        // 续写和切换讨论时保留开始回复时的正文与解决状态
+        let existing = self.drafts.iter().position(|entry| entry.input == *input).map(|index| self.drafts.remove(index));
+        let reply_to = if let Some(key) = &thread.parent
+            && edit.is_none()
+        {
+            existing.and_then(|draft| draft.reply_to).or_else(|| self.items.iter().find(|item| item.key == *key).map(ReplyTarget::new))
+        } else {
+            None
+        };
         let draft = Draft {
             spot: thread.spot.clone(),
             parent: thread.parent.clone(),
             original: edit.map(|edit| (edit.key.clone(), edit.base.clone())),
+            reply_to,
             input: input.clone(),
         };
-        self.drafts.retain(|entry| entry.input != *input);
         self.drafts.push(draft);
     }
 
@@ -112,9 +142,12 @@ impl Canvas {
         let scroll = ScrollHandle::new();
         if edit.is_none() {
             scroll.scroll_to_bottom();
+            if let Some(key) = &parent {
+                state.unread.remove(key);
+            }
         }
         let height = Rc::new(Cell::new(if parent.is_some() { 180. } else { 72. }));
-        state.thread = Some(Thread { spot, parent, editing: None, input: input.clone(), scroll, unseen: false, sent_reply: false, height });
+        state.thread = Some(Thread { spot, parent, editing: None, input: input.clone(), scroll, sent_reply: false, height });
         if relocate.is_some() {
             state.remember(&input, cx);
         }

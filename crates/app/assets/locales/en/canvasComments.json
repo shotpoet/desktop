@@ -1,4 +1,10 @@
 {
+  "replyChanged": "The original comment or discussion status changed. Review it before replying.",
+  "review": "View comment",
+  "reopenReply": "Reply and reopen",
+  "replyAnyway": "Reply anyway",
+  "unread": "Unread",
+  "nextUnread": "Open next unread discussion",
   "saved": "Comment saved",
   "loadFailed": "Couldn’t load the latest comments",
   "unconfirmed": "Couldn’t confirm the comment was saved. Check the latest discussion before retrying.",

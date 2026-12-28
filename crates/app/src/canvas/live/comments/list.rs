@@ -15,10 +15,18 @@ impl Canvas {
         })
     }
 
+    fn show_discussion(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let spot = self.discussions().find(|item| item.key == key).map(|item| item.spot.clone());
+        let Some(spot) = spot else { return };
+        self.center_comment(&spot, cx);
+        self.open_thread(spot, Some(key.to_owned()), None, window, cx);
+    }
+
     pub(in crate::canvas::live) fn comment_button(&self, cx: &Context<Self>) -> AnyElement {
         let state = &self.room.comments;
         let count = self.discussions().filter(|item| !item.resolved).count();
         let empty = self.discussions().next().is_none();
+        let unread = !state.unread.is_empty() && self.discussions().any(|item| state.unread.contains_key(&item.key));
         let add = state.active || (state.listing.is_none() && empty && state.drafts.is_empty() && !state.read_failed);
         let (glyph, label) = if add { ("chat-plus", "canvas.comments.add") } else { ("feedback", "canvas.comments.list") };
         let p = cx.theme();
@@ -26,6 +34,7 @@ impl Canvas {
             .relative()
             .child(state.target.track())
             .when(state.active || state.listing.is_some(), |el| el.bg(p.surface_pressed))
+            .when(unread, |el| el.child(unread_dot(p).top(px(-1.)).left(px(-1.))))
             .when(count > 0, |el| {
                 el.child(
                     div()
@@ -71,6 +80,7 @@ impl Canvas {
     pub(super) fn comment_list(&self, tab: Tab, cx: &mut Context<Self>) -> AnyElement {
         let p = cx.theme();
         let state = &self.room.comments;
+        let unread = self.discussions().filter(|item| state.unread.contains_key(&item.key)).max_by_key(|item| latest(item).created_at);
         let mut items: Vec<_> = self.discussions().filter(|item| item.resolved == (tab == Tab::Resolved)).collect();
         items.sort_by_key(|item| std::cmp::Reverse(latest(item).created_at));
         let count = if tab == Tab::Drafts { state.drafts.len() } else { items.len() };
@@ -131,6 +141,13 @@ impl Canvas {
                     .pl(px(10.))
                     .h(px(38.))
                     .child(div().flex_1().min_w_0().t_body_strong().truncate().child(format!("{} · {}", t("canvas.comments.list"), count)))
+                    .when_some(unread, |el, item| {
+                        let key = item.key.clone();
+                        el.child(
+                            action("comment-next-unread", "bell", "canvasComments.nextUnread", p)
+                                .on_click(cx.listener(move |this, _, window, cx| this.show_discussion(&key, window, cx))),
+                        )
+                    })
                     .child(action("comment-add", "chat-plus", "canvas.comments.add", p).on_click(cx.listener(|this, _, window, cx| {
                         this.focus.focus(window, cx);
                         this.toggle_comments(cx);
@@ -171,7 +188,7 @@ impl Canvas {
         let hidden = !item.spot.node.is_empty() && !self.boxes.contains_key(&item.spot.node);
         let name = author(item);
         let key = item.key.clone();
-        let spot = item.spot.clone();
+        let unread = self.room.comments.unread.contains_key(&key);
         div()
             .id(SharedString::from(format!("comment-row-{key}")))
             .h_flex()
@@ -182,10 +199,7 @@ impl Canvas {
             .rounded(px(12.))
             .cursor_pointer()
             .hover(move |el| el.bg(p.surface_hover))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.center_comment(&spot, cx);
-                this.open_thread(spot.clone(), Some(key.clone()), None, window, cx);
-            }))
+            .on_click(cx.listener(move |this, _, window, cx| this.show_discussion(&key, window, cx)))
             .child(initial(&name, user_color(&item.author, p), p))
             .child(
                 div()
@@ -200,6 +214,7 @@ impl Canvas {
                             .items_center()
                             .gap(px(6.))
                             .child(div().flex_1().min_w_0().t_body_strong().truncate().child(name))
+                            .when(unread, |el| el.child(div().flex_none().t_label().text_color(p.accent).child(t("canvasComments.unread"))))
                             .when(hidden, |el| {
                                 el.child(
                                     div()
