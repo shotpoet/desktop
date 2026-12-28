@@ -38,6 +38,10 @@ fn cover(glyph: &str, label: &str, p: Palette) -> Div {
 }
 
 impl Canvas {
+    fn movable(&self, id: &str) -> bool {
+        !self.read_only && !self.auto && self.node(id).is_some_and(|n| !self.locked(n) && n["upload"]["output"]["pending"] != true)
+    }
+
     fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
         self.inspector.pending_reveal = None;
@@ -69,7 +73,8 @@ impl Canvas {
                 }
                 self.select(next, cx);
             } else {
-                if !self.selected.contains(&id) {
+                let can_drag = event.click_count == 1 && self.movable(&id);
+                if !self.selected.contains(&id) || (!can_drag && self.selected.len() > 1) {
                     self.select(vec![id.clone()], cx);
                 }
                 if event.click_count == 1 && !event.modifiers.alt {
@@ -78,9 +83,6 @@ impl Canvas {
                 if event.click_count >= 2 && self.node(&id).is_some_and(|n| n["kind"] == "tool") {
                     self.open_director(id, cx);
                 } else if event.click_count >= 2 && self.node(&id).is_some_and(|n| matches!(media(n), "text" | "script")) {
-                    if self.selected.len() > 1 {
-                        self.select(vec![id], cx);
-                    }
                     window.prevent_default();
                     self.focus_inspector(window, cx);
                 } else if event.click_count >= 2
@@ -90,14 +92,10 @@ impl Canvas {
                     self.view_media(id, cx);
                 } else if event.click_count >= 2 {
                     self.focus_inspector(window, cx);
-                } else if !self.read_only && !self.auto {
-                    let original = self
-                        .selected
-                        .iter()
-                        .filter(|k| self.node(k).is_some_and(|n| !self.locked(n)))
-                        .filter_map(|k| Some((k.clone(), *self.boxes.get(k)?)))
-                        .collect();
-                    self.drag = Some(Drag::Move { start: world, original, copy: event.modifiers.alt });
+                } else if can_drag {
+                    let original =
+                        self.selected.iter().filter(|k| self.movable(k)).filter_map(|k| Some((k.clone(), *self.boxes.get(k)?))).collect();
+                    self.drag = Some(Drag::Move { start: pos, node: id, offset: None, original });
                 } else if self.selected.len() == 1 && self.inspector.pending_reveal.is_none() {
                     self.bring_into_view();
                 }
@@ -179,11 +177,16 @@ impl Canvas {
                 }
             }
             Some(Drag::Frame(drag)) => drag.update(pos, self.scale, &mut self.frame_boxes, &mut self.boxes),
-            Some(Drag::Move { start, original, .. }) => {
-                let (dx, dy) = (snap(world.0 - start.0), snap(world.1 - start.1));
-                if dx != 0. || dy != 0. {
-                    self.inspector.pending_reveal = None;
+            Some(Drag::Move { start, node, offset, original }) => {
+                let (x, y) = (pos.0 - start.0, pos.1 - start.1);
+                // 移动超过 4 个屏幕像素后才开始拖动，按下的节点负责吸附网格
+                if offset.is_none() && x.hypot(y) <= 4. {
+                    return;
                 }
+                let Some(base) = original.get(node) else { return };
+                let (dx, dy) = (snap(base.x + x / self.scale) - base.x, snap(base.y + y / self.scale) - base.y);
+                *offset = Some((dx, dy));
+                self.inspector.pending_reveal = None;
                 for (id, r) in original {
                     self.boxes.insert(id.clone(), Rect { x: r.x + dx, y: r.y + dy, ..*r });
                 }
@@ -237,11 +240,19 @@ impl Canvas {
                     self.wire_drop = Some(edit::Landing { point: world, left });
                 }
             }
-            Some(Drag::Move { start, copy: true, .. }) => {
+            Some(Drag::Move { node, offset: None, .. }) => {
+                if self.selected.len() > 1 && self.selected.contains(&node) {
+                    self.select(vec![node], cx);
+                    self.defer_node_reveal(pos.0, cx);
+                }
+                if self.selected.len() == 1 && self.inspector.pending_reveal.is_none() {
+                    self.bring_into_view();
+                }
+            }
+            Some(Drag::Move { offset: Some(shift), original, .. }) if event.modifiers.alt => {
                 self.relayout();
-                let shift = (snap(world.0 - start.0), snap(world.1 - start.1));
                 if shift != (0., 0.) {
-                    self.duplicate(Some(shift), cx);
+                    self.duplicate(Some((shift, &original)), cx);
                 }
             }
             Some(Drag::Move { original, .. }) => self.finish_node_move(original, cx),

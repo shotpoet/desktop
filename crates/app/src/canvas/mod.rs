@@ -87,7 +87,7 @@ enum Panel {
 
 enum Drag {
     Pan { start: XY, origin: XY },
-    Move { start: XY, copy: bool, original: HashMap<String, Rect> },
+    Move { start: XY, node: String, offset: Option<XY>, original: HashMap<String, Rect> },
     Frame(manage::frames::FrameDrag),
     Select { start: XY, end: XY, keep: Vec<String> },
     Wire { source: String, start: XY, end: XY, left: bool, inward: bool },

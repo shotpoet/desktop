@@ -94,12 +94,16 @@ fn remap(piece: &mut Value, targets: &HashMap<String, String>, external: &HashSe
 }
 
 impl Canvas {
-    fn pieces(&self, template: bool, framed: Option<&str>) -> Value {
+    fn pieces(&self, template: bool, framed: Option<&str>, dragged: Option<&HashMap<String, Rect>>) -> Value {
         let mut pieces = vec![];
         let mut members: Vec<_> = self
             .nodes
             .iter()
-            .filter(|node| framed.map_or_else(|| self.selected.iter().any(|k| k == key(node)), |id| node["frame"] == id))
+            .filter(|node| match (framed, dragged) {
+                (Some(frame), _) => node["frame"] == frame,
+                (_, Some(nodes)) => nodes.contains_key(key(node)),
+                _ => self.selected.iter().any(|k| k == key(node)),
+            })
             .collect();
         members.sort_by_key(|n| (n["order"].as_i64(), n["createdAt"].as_i64(), key(n)));
         // 完整画框按原选区判定，模板中的引用仅保留实际保存的节点
@@ -179,7 +183,7 @@ impl Canvas {
         if !self.owner() {
             return;
         }
-        let content = self.pieces(true, frame);
+        let content = self.pieces(true, frame, None);
         if array(&content["nodes"]).is_empty() {
             toast::error(cx, t("canvas.templates.empty"));
             return;
@@ -200,7 +204,7 @@ impl Canvas {
     }
 
     pub(super) fn copy_pieces(&mut self, frame: Option<&str>, cx: &mut Context<Self>) {
-        let clip = self.pieces(false, frame);
+        let clip = self.pieces(false, frame, None);
         if array(&clip["nodes"]).is_empty() {
             return;
         }
@@ -231,10 +235,10 @@ impl Canvas {
         }
     }
 
-    pub(super) fn duplicate(&mut self, offset: Option<XY>, cx: &mut Context<Self>) {
-        let clip = self.pieces(false, None);
+    pub(super) fn duplicate(&mut self, drag: Option<(XY, &HashMap<String, Rect>)>, cx: &mut Context<Self>) {
+        let clip = self.pieces(false, None, drag.map(|(_, nodes)| nodes));
         if !array(&clip["nodes"]).is_empty() {
-            self.insert_as(&clip, offset.map_or(Placement::Below, Placement::Drag), cx);
+            self.insert_as(&clip, drag.map_or(Placement::Below, |(offset, _)| Placement::Drag(offset)), cx);
         }
     }
 
