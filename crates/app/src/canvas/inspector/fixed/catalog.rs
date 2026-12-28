@@ -106,7 +106,7 @@ impl Canvas {
                             this.deny_access(cx);
                             return this.store.update(cx, |_, cx| cx.emit(SessionExpired));
                         }
-                        Some(Err(Error::WorkspaceGone)) => return this.deny_access(cx),
+                        Some(Err(Error::WorkspaceGone)) if !guest => return this.deny_access(cx),
                         _ => {}
                     }
                 }

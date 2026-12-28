@@ -19,6 +19,12 @@ impl Default for Scope {
     }
 }
 
+impl Scope {
+    fn suspended(&self) -> bool {
+        *self.gone.borrow()
+    }
+}
+
 /// 直接按会话归属创建数据的接口，没有项目或节点标识可校验工作区
 fn creates(request: &Request) -> bool {
     request.method() == Method::POST
@@ -51,8 +57,9 @@ impl Client {
         self.scope.gone.subscribe()
     }
 
+    /// 访客画布和它的文件由分享链接授权，登录会话与工作区目录仍受主窗口管理
     pub fn workspace_gone(&self) -> bool {
-        *self.scope.gone.borrow()
+        !self.is_canvas_guest() && self.scope.suspended()
     }
 
     pub fn suspend_workspace(&self) {
@@ -85,14 +92,14 @@ impl Client {
     async fn dispatch(&self, http: &reqwest::Client, request: Request) -> Result<Response, Error> {
         let cookie = request.headers().get(header::COOKIE).cloned();
         let scoped = cookie.is_some() && self.shared.as_ref().is_none_or(|prefix| !request.url().path().starts_with(prefix));
-        if scoped && self.workspace_gone() {
+        if scoped && self.scope.suspended() {
             return Err(Error::WorkspaceGone);
         }
         if cookie.is_some() && !self.has_session() {
             return Err(Error::Unauthorized);
         }
         let response = http.execute(request).await?;
-        if scoped && self.workspace_gone() {
+        if scoped && self.scope.suspended() {
             return Err(Error::WorkspaceGone);
         }
         let gone =
