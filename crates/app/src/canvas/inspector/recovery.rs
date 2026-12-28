@@ -27,20 +27,33 @@ impl Canvas {
         cx.notify();
     }
 
+    pub(in crate::canvas) fn begin_fork(&mut self, id: EntityId, target: String) {
+        let edit = self.inspector.active.iter().chain(&self.inspector.held).find(|e| e.editor.entity_id() == id);
+        self.inspector.fork = edit.map(|e| (id, target, e.value.clone()));
+    }
+
     pub(in crate::canvas) fn finish_fork(&mut self, cx: &mut Context<Self>) {
-        let Some((id, target)) = self.inspector.fork.as_ref() else { return };
+        let Some((id, target, submitted)) = self.inspector.fork.as_ref() else { return };
         let Some(node) = self.node(target) else { return };
         let id = *id;
+        // 只清除已另存的内容，请求发出后继续输入的内容仍属于原节点
+        let unchanged = self
+            .inspector
+            .active
+            .iter()
+            .chain(&self.inspector.held)
+            .any(|edit| edit.editor.entity_id() == id && edit.saving == 0 && &edit.value == submitted);
         if !self.read_only
             && string(&node["name"]).is_empty()
-            && let Some(edit) = self.inspector.active.iter().chain(&self.inspector.held).find(|e| e.editor.entity_id() == id)
-            && let name = string(&edit.value["name"]).trim()
+            && let name = string(&submitted["name"]).trim()
             && !name.is_empty()
         {
             self.name_fork(target.clone(), available_name(&self.nodes, name), cx);
         }
         self.inspector.fork = None;
-        self.discard_edit(id, cx);
+        if unchanged {
+            self.discard_edit(id, cx);
+        }
     }
 
     pub(super) fn fork_edit(&mut self, id: EntityId, window: &mut Window, cx: &mut Context<Self>) {

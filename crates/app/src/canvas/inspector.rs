@@ -71,7 +71,7 @@ pub(super) struct Inspector {
     authors: HashMap<String, Option<String>>,
     cancellable: HashSet<String>,
     cancelling: Option<String>,
-    pub(super) fork: Option<(EntityId, String)>,
+    fork: Option<(EntityId, String, Value)>,
     audio: Option<Vec<Value>>,
     voices: Option<fixed::Voices>,
     video: Option<Vec<Value>>,
@@ -99,6 +99,7 @@ struct Edit {
     audio_input: Entity<TextareaState>,
     base: Value,
     value: Value,
+    sent: Option<Value>,
     save_error: Option<SaveError>,
     saving: usize,
     selected_parts: Option<HashSet<String>>,
@@ -441,6 +442,7 @@ impl Canvas {
             audio_input,
             base,
             value,
+            sent: None,
             save_error: None,
             saving: 0,
             selected_parts: None,
@@ -480,9 +482,16 @@ impl Canvas {
 
     pub(super) fn collect_guest_edits(&self, notes: &mut super::guest::Notes) {
         for edit in self.inspector.active.iter().chain(&self.inspector.held).filter(|edit| edit.keep()) {
-            // 写入期间的编辑基准已包含提交值，仍以最后一次收到的节点为准
-            let received = self.node(&edit.key).filter(|node| edit.saving > 0 && edit.matches(node)).map(fields);
-            notes.node(received.as_ref().unwrap_or(&edit.base), &edit.value);
+            // 权限变更时，分别核对最后收到的内容和已提交但尚未确认的内容
+            notes.node(&edit.base, &edit.value);
+            if edit.saving > 0
+                && let Some(node) = self.node(&edit.key).filter(|node| edit.matches(node))
+            {
+                notes.node(&fields(node), &edit.value);
+            }
+            if let Some(sent) = &edit.sent {
+                notes.node(&edit.submitted(sent), &edit.value);
+            }
         }
     }
 

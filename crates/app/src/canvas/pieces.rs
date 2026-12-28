@@ -394,7 +394,7 @@ impl Canvas {
             toast::show(cx, t("canvas.batch.modelReplaced"), false);
         }
         if let Placement::Fork(id) = placement {
-            self.inspector.fork = Some((id, key(&batch[0]).to_owned()));
+            self.begin_fork(id, key(&batch[0]).to_owned());
         }
         self.send_pieces(batch, inserts, cx);
     }

@@ -143,16 +143,15 @@ impl Edit {
         self.name.read(cx).is_composing() || self.editor.read(cx).is_composing() || self.audio_input.read(cx).is_composing()
     }
 
-    fn combine(&mut self, remote: &Value, theirs: bool) -> bool {
-        let (old, mine) = (&mut self.base, &mut self.value);
+    fn combine(kind: &str, old: &mut Value, mine: &mut Value, remote: &Value, theirs: bool) -> bool {
         let mut conflict = false;
         for field in ["name", "text"] {
             conflict |= merge(&mut old[field], &mut mine[field], &remote[field], theirs);
         }
-        if self.kind == "script" && old["script"] != remote["script"] {
+        if kind == "script" && old["script"] != remote["script"] {
             conflict |= merge_script(&mut old["script"], &mut mine["script"], &remote["script"], theirs);
         }
-        if matches!(self.kind.as_str(), "draft" | "generation") && (old["draft"] != remote["draft"] || old["inputs"] != remote["inputs"]) {
+        if matches!(kind, "draft" | "generation") && (old["draft"] != remote["draft"] || old["inputs"] != remote["inputs"]) {
             let same_inputs = old["inputs"] == mine["inputs"] && old["inputs"] == remote["inputs"];
             let same_model =
                 ["kind", "model"].iter().all(|&k| old["draft"][k] == mine["draft"][k] && old["draft"][k] == remote["draft"][k]);
@@ -176,11 +175,21 @@ impl Edit {
             } else {
                 conflict = true;
             }
-        } else if !matches!(self.kind.as_str(), "draft" | "generation") {
-            self.value["inputs"] = remote["inputs"].clone();
-            self.base["inputs"] = remote["inputs"].clone();
+        } else if !matches!(kind, "draft" | "generation") {
+            mine["inputs"] = remote["inputs"].clone();
+            old["inputs"] = remote["inputs"].clone();
         }
         conflict
+    }
+
+    pub(super) fn submitted(&self, patch: &Value) -> Value {
+        let mut submitted = self.base.clone();
+        for field in ["name", "text", "script", "draft", "inputs"] {
+            if let Some(value) = patch.get(field) {
+                submitted[field] = value.clone();
+            }
+        }
+        submitted
     }
 
     pub(super) fn reconcile(
@@ -191,9 +200,33 @@ impl Edit {
         window: &mut Window,
         cx: &mut Context<Canvas>,
     ) {
+        if !theirs && self.sent.is_some() && self.save_error == Some(SaveError::Retrying) {
+            return;
+        }
+        if let Some(sent) = self.sent.take() {
+            // 回执丢失时先合并队友改动的其他单元格或参数，再核对已提交的字段
+            let mut merged = self.submitted(&sent);
+            Self::combine(&self.kind, &mut self.base.clone(), &mut merged, remote, false);
+            for fields in [&["name"][..], &["text"], &["script"], &["draft", "inputs"]] {
+                if sent.get(fields[0]).is_none() || fields.iter().all(|&k| remote[k] == self.base[k]) {
+                    continue;
+                }
+                // 提交后改回原值也属于本地修改
+                if fields.iter().all(|&k| remote[k] == merged[k]) || fields.iter().all(|&k| self.value[k] == self.base[k]) {
+                    for &k in fields {
+                        self.base[k] = sent[k].clone();
+                    }
+                }
+            }
+        }
         let previous =
             sheet.filter(|s| s.matches(self) && self.base["script"] != remote["script"]).map(|s| (s, self.value["script"].clone()));
-        let conflict = self.combine(remote, theirs);
+        // 输入控件可能已经收到了按键，变更事件尚未写回编辑记录
+        let sync_name = theirs || self.name.read(cx).value().as_ref() == string(&self.value["name"]);
+        let sync_prompt = theirs || self.editor.read(cx).content() == display_prompt(&self.value);
+        let sync_audio =
+            theirs || self.audio_input.read(cx).value().as_ref() == string(&self.value["draft"]["audio"][audio_key(&self.value)]);
+        let conflict = Self::combine(&self.kind, &mut self.base, &mut self.value, remote, theirs);
         if let Some((sheet, previous)) = previous {
             sheet.reconcile(&previous, &self.value["script"]);
         }
@@ -205,15 +238,15 @@ impl Edit {
             None
         };
         let name = string(&self.value["name"]);
-        if self.name.read(cx).value().as_ref() != name {
+        if sync_name && self.name.read(cx).value().as_ref() != name {
             self.name.update(cx, |s, cx| s.set_value(name.to_owned(), window, cx));
         }
         let prompt = display_prompt(&self.value);
-        if self.editor.read(cx).content() != prompt {
+        if sync_prompt && self.editor.read(cx).content() != prompt {
             self.editor.update(cx, |s, cx| s.set_value(prompt, window, cx));
         }
         let audio = string(&self.value["draft"]["audio"][audio_key(&self.value)]);
-        if self.audio_input.read(cx).value().as_ref() != audio {
+        if sync_audio && self.audio_input.read(cx).value().as_ref() != audio {
             self.audio_input.update(cx, |s, cx| s.set_value(audio.to_owned(), window, cx));
         }
     }
@@ -229,7 +262,7 @@ impl Edit {
             self.base["inputs"] = expected["inputs"].clone();
             self.base["draft"] = expected["draft"].clone();
         }
-        self.save_error = self.dirty().then_some(if retry { SaveError::Retrying } else { SaveError::Failed });
+        self.save_error = (self.dirty() || self.sent.is_some()).then_some(if retry { SaveError::Retrying } else { SaveError::Failed });
     }
 }
 
@@ -267,10 +300,21 @@ impl Canvas {
         inspector.held.retain(Edit::keep);
     }
 
-    pub(in crate::canvas) fn retry_inspector(&mut self, error: &shotpoet_core::api::Error, cx: &mut Context<Self>) -> bool {
+    pub(in crate::canvas) fn retry_inspector(
+        &mut self,
+        error: &shotpoet_core::api::Error,
+        sent: Option<(EntityId, &Value)>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(delay) = super::super::sync::save_retry_delay(error, self.inspector.failures) else { return false };
         if !self.inspector.active.iter().chain(&self.inspector.held).any(|edit| edit.saving > 0) {
             return false;
+        }
+        if let Some((id, patch)) = sent
+            && !matches!(error, shotpoet_core::api::Error::RateLimited { .. })
+            && let Some(edit) = self.inspector.active.iter_mut().chain(&mut self.inspector.held).find(|e| e.editor.entity_id() == id)
+        {
+            edit.sent = Some(patch.clone());
         }
         self.inspector.failures = self.inspector.failures.saturating_add(1);
         self.inspector.retry = Some(cx.spawn(async move |this, cx| {
@@ -295,6 +339,7 @@ impl Canvas {
         for edit in inspector.active.iter_mut().chain(&mut inspector.held) {
             if edit.save_error != Some(SaveError::Retrying)
                 || inspector.inline == Some(edit.editor.entity_id())
+                || edit.rename.is_some()
                 || edit.saving > 0
                 || edit.composing(cx)
                 || edit.too_long()

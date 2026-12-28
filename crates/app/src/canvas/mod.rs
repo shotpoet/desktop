@@ -52,7 +52,7 @@ mod title;
 mod toolbar;
 mod transfer;
 use layout::{HEAD, Rect, XY, array, key, media, num, output, preview, prompt, snap};
-use sync::{Command, Direction, Placement};
+use sync::{Command, Placement, Queued};
 
 actions!(canvas_edit, [ContinueFrom]);
 
@@ -122,7 +122,7 @@ pub struct Canvas {
     loose: bool,
     revision: u64,
     active_write: Option<std::sync::Arc<Command>>,
-    writes: VecDeque<(Command, Direction)>,
+    writes: VecDeque<Queued>,
     undo: Vec<Command>,
     redo: Vec<Command>,
     closing: bool,
@@ -822,10 +822,10 @@ impl Render for Canvas {
                             el.on_action(cx.listener(|this, _: &input::Copy, _, cx| this.copy_selection(cx)))
                         })
                         .on_action(cx.listener(|this, _: &input::Paste, _, cx| this.paste(cx)))
-                        .when(!self.busy && !self.undo.is_empty(), |el| {
+                        .when(self.busy || !self.undo.is_empty() || self.unsaved_edits(), |el| {
                             el.on_action(cx.listener(|this, _: &input::Undo, _, cx| this.history(true, cx)))
                         })
-                        .when(!self.busy && !self.redo.is_empty(), |el| {
+                        .when(self.busy || !self.redo.is_empty(), |el| {
                             el.on_action(cx.listener(|this, _: &input::Redo, _, cx| this.history(false, cx)))
                         })
                 })

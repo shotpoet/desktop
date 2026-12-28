@@ -27,7 +27,7 @@ impl Command {
             inverse.on_success = self.on_success.clone();
         }
         stack.push(inverse);
-        if stack.len() > 100 {
+        if stack.len() > 200 {
             stack.remove(0);
         }
     }

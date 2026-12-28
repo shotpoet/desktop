@@ -32,14 +32,14 @@ impl Canvas {
         self.writes
             .iter()
             .rev()
-            .map(|(cmd, _)| cmd)
+            .filter_map(Queued::command)
             .chain(self.active_write.as_deref())
             .flat_map(Command::moves)
             .find(|patch| key(patch) == id)
     }
 
     pub(in crate::canvas) fn apply_pending_moves(&mut self) {
-        let commands = self.active_write.as_deref().into_iter().chain(self.writes.iter().map(|(cmd, _)| cmd));
+        let commands = self.active_write.as_deref().into_iter().chain(self.writes.iter().filter_map(Queued::command));
         for patch in commands.flat_map(Command::moves) {
             if let Some(rect) = self.boxes.get_mut(key(patch)) {
                 rect.x = num(&patch["x"]);
@@ -57,11 +57,10 @@ impl Canvas {
         if self.realtime() {
             command.move_attempt = Some(0);
         }
-        self.writes.push_back((command, Direction::Normal));
-        self.run_next(cx);
+        self.enqueue(command, Direction::Normal, cx);
     }
 
-    pub(super) fn retry_move(&self, command: &Command, error: &Error, cx: &mut Context<Self>) -> bool {
+    pub(super) fn retry_move(&self, command: &Command, direction: Direction, error: &Error, cx: &mut Context<Self>) -> bool {
         let Some(attempt) = command.move_attempt.filter(|n| *n < 2) else { return false };
         let Some(delay) = save_retry_delay(error, attempt).filter(|d| *d <= Duration::from_secs(30)) else { return false };
         if attempt == 0 {
@@ -78,7 +77,7 @@ impl Canvas {
                 let mut command = std::sync::Arc::unwrap_or_clone(active);
                 command.move_attempt = Some(attempt + 1);
                 this.busy = false;
-                this.writes.push_front((command, Direction::Normal));
+                this.writes.push_front(Queued::Write(command, direction));
                 this.run_next(cx);
             });
         })
@@ -86,10 +85,11 @@ impl Canvas {
         true
     }
 
-    pub(super) fn move_conflict(&mut self, command: &Command, cx: &mut Context<Self>) {
+    pub(super) fn move_conflict(&mut self, command: &Command, direction: Direction, cx: &mut Context<Self>) {
         // 同批节点的后续拖动依赖这次落点，其他节点的操作仍可提交
         let mut affected: HashSet<_> = command.moves().iter().map(|n| key(n).to_owned()).collect();
-        self.writes.retain(|(pending, _)| {
+        self.writes.retain(|entry| {
+            let Some(pending) = entry.command() else { return false };
             if pending.moves().iter().any(|n| affected.contains(key(n))) {
                 affected.extend(pending.moves().iter().map(|n| key(n).to_owned()));
                 return false;
@@ -99,7 +99,7 @@ impl Canvas {
         self.cancel_close();
         self.full_pending = true;
         self.refresh_pending = true;
-        toast::error(cx, t("canvas.history.changed"));
+        toast::error(cx, t(if direction == Direction::Normal { "canvas.history.changed" } else { "canvas.history.conflict" }));
         self.run_next(cx);
     }
 }

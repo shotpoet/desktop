@@ -34,6 +34,20 @@ pub(super) struct Command {
     move_attempt: Option<u8>,
 }
 
+pub(super) enum Queued {
+    Write(Command, Direction),
+    History { undo: bool },
+}
+
+impl Queued {
+    fn command(&self) -> Option<&Command> {
+        match self {
+            Self::Write(cmd, _) => Some(cmd),
+            Self::History { .. } => None,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(super) enum Placement {
     Append,
@@ -432,8 +446,7 @@ impl Canvas {
             if viewport.is_object() && self.member_view.is_none() && !self.guest {
                 body["viewport"] = self.viewport();
             }
-            self.writes.push_back((Command::new(Method::PUT, self.endpoint("layout"), body), Direction::Normal));
-            self.run_next(cx);
+            self.enqueue(Command::new(Method::PUT, self.endpoint("layout"), body), Direction::Normal, cx);
         }
         if first {
             if let Some(asset) = self.requested_asset.take()
@@ -693,8 +706,7 @@ impl Canvas {
             };
             command = command.guarded(Guard::Group(group.clone()));
         }
-        self.writes.push_back((command, Direction::Normal));
-        self.run_next(cx);
+        self.enqueue(command, Direction::Normal, cx);
     }
 
     pub(super) fn send_replacement(&mut self, node: &str, asset: String, expected: media::Replacement, cx: &mut Context<Self>) {
@@ -703,8 +715,7 @@ impl Canvas {
         }
         let path = format!("/api/canvas/nodes/{node}/content");
         let command = Command::new(Method::PUT, path, json!({"asset":asset})).guarded(Guard::Replacement(expected));
-        self.writes.push_back((command, Direction::Normal));
-        self.run_next(cx);
+        self.enqueue(command, Direction::Normal, cx);
     }
 
     pub(super) fn send_group_changes(&mut self, changes: manage::groups::Changes, cx: &mut Context<Self>) {
@@ -712,8 +723,7 @@ impl Canvas {
             return;
         }
         let command = Command::members(self.endpoint("groups"), changes);
-        self.writes.push_back((command, Direction::Normal));
-        self.run_next(cx);
+        self.enqueue(command, Direction::Normal, cx);
     }
 
     pub(super) fn send_removal(&mut self, body: Value, members: edit::Members, cx: &mut Context<Self>) {
@@ -724,16 +734,14 @@ impl Canvas {
         if self.realtime() {
             command = command.guarded(Guard::Removal(members));
         }
-        self.writes.push_back((command, Direction::Normal));
-        self.run_next(cx);
+        self.enqueue(command, Direction::Normal, cx);
     }
 
     pub(super) fn send_bypass(&mut self, changes: Vec<Value>, cx: &mut Context<Self>) {
         let guard = inspector::Bypass::capture(self, &changes);
         let body = json!({"nodes":changes,"layoutVersion":LAYOUT_VERSION});
         let command = Command::new(Method::PATCH, self.endpoint("nodes"), body).guarded(Guard::Bypass(guard));
-        self.writes.push_back((command, Direction::Normal));
-        self.run_next(cx);
+        self.enqueue(command, Direction::Normal, cx);
     }
 
     pub(super) fn send_tidy(&mut self, body: Value, guard: edit::Tidy, cx: &mut Context<Self>) {
@@ -741,8 +749,7 @@ impl Canvas {
             return;
         }
         let command = Command::new(Method::PATCH, self.endpoint("nodes"), body).guarded(Guard::Tidy(guard));
-        self.writes.push_back((command, Direction::Normal));
-        self.run_next(cx);
+        self.enqueue(command, Direction::Normal, cx);
     }
 
     pub(super) fn send_placed_node(
@@ -773,24 +780,21 @@ impl Canvas {
             inputs,
             placement,
         });
-        self.writes.push_back((command, Direction::Normal));
-        self.run_next(cx);
+        self.enqueue(command, Direction::Normal, cx);
     }
 
     pub(super) fn send_choice(&mut self, choice: results::Choice, cx: &mut Context<Self>) {
         if self.read_only || self.board.is_empty() {
             return;
         }
-        self.writes.push_back((Command::choice(choice), Direction::Normal));
-        self.run_next(cx);
+        self.enqueue(Command::choice(choice), Direction::Normal, cx);
     }
 
     pub(super) fn send_frame(&mut self, guard: manage::frames::Guard, cx: &mut Context<Self>) {
         if self.read_only || !self.realtime() || self.board.is_empty() {
             return;
         }
-        self.writes.push_back((Command::frame(self.endpoint("frames"), guard), Direction::Normal));
-        self.run_next(cx);
+        self.enqueue(Command::frame(self.endpoint("frames"), guard), Direction::Normal, cx);
     }
 
     pub(super) fn send_frame_drag(&mut self, body: Value, guard: manage::frames::DragGuard, cx: &mut Context<Self>) {
@@ -798,8 +802,7 @@ impl Canvas {
             return;
         }
         let command = Command::new(Method::PATCH, self.endpoint("nodes"), body).guarded(Guard::FrameDrag(guard));
-        self.writes.push_back((command, Direction::Normal));
-        self.run_next(cx);
+        self.enqueue(command, Direction::Normal, cx);
     }
 
     pub(super) fn send_edit(&mut self, id: EntityId, patch: Value, cx: &mut Context<Self>) {
@@ -807,8 +810,7 @@ impl Canvas {
         let body = json!({"nodes":[patch], "layoutVersion":LAYOUT_VERSION});
         let mut command = Command::new(Method::PATCH, self.endpoint("nodes"), body);
         command.on_success = session.map(|s| Box::new(Completion::Script(s)));
-        self.writes.push_back((command, Direction::Inspector(id)));
-        self.run_next(cx);
+        self.enqueue(command, Direction::Inspector(id), cx);
     }
 
     pub(super) fn send_launch(
@@ -824,13 +826,12 @@ impl Canvas {
         }
         let mut command = Command::new(Method::POST, path, body).guarded(Guard::Launch(review));
         command.on_success = completion.map(Box::new);
-        self.writes.push_back((command, Direction::Normal));
-        self.run_next(cx);
+        self.enqueue(command, Direction::Normal, cx);
     }
 
     /// 连续添加时，排队中和等待回执的节点也占据画布位置
     pub(super) fn pending_nodes(&self) -> impl Iterator<Item = &Value> {
-        self.active_write.as_deref().into_iter().chain(self.writes.iter().map(|(command, _)| command)).flat_map(|command| {
+        self.active_write.as_deref().into_iter().chain(self.writes.iter().filter_map(Queued::command)).flat_map(|command| {
             if command.method == Method::POST && command.path.ends_with("/nodes/batch") {
                 array(&command.body["nodes"])
             } else if command.method == Method::POST && command.path.ends_with("/nodes") {
@@ -885,24 +886,35 @@ impl Canvas {
                 command.guarded(Guard::Placement { frames, auto: self.auto, source: None, inputs: None, placement: Placement::Import });
         }
         command.on_success = completion.map(Box::new);
-        self.writes.push_back((command, Direction::Normal));
-        self.run_next(cx);
+        self.enqueue(command, Direction::Normal, cx);
     }
 
     pub(super) fn name_fork(&mut self, key: String, name: String, cx: &mut Context<Self>) {
         let body = json!({"nodes":[{"key":key,"name":name,"expectName":""}],"layoutVersion":LAYOUT_VERSION});
         let command = Command::new(Method::PATCH, self.endpoint("nodes"), body);
-        self.writes.push_front((command, Direction::ForkName));
+        self.writes.push_front(Queued::Write(command, Direction::ForkName));
+        self.run_next(cx);
+    }
+
+    fn enqueue(&mut self, command: Command, direction: Direction, cx: &mut Context<Self>) {
+        self.writes.push_back(Queued::Write(command, direction));
         self.run_next(cx);
     }
 
     pub(super) fn history(&mut self, undo: bool, cx: &mut Context<Self>) {
-        if self.busy || self.read_only {
+        if self.read_only || self.closing || self.denied || self.board.is_empty() {
             return;
         }
+        self.flush_inspector(cx);
+        self.writes.push_back(Queued::History { undo });
+        self.run_next(cx);
+    }
+
+    // 之前的写入成功后才有对应的逆操作
+    fn history_command(&mut self, undo: bool, cx: &mut Context<Self>) -> Option<(Command, Direction)> {
         let Some(command) = (if undo { self.undo.pop() } else { self.redo.pop() }) else {
             toast::error(cx, t(if undo { "canvas.history.noUndo" } else { "canvas.history.noRedo" }));
-            return;
+            return None;
         };
         let queued = match command.guard.as_deref() {
             Some(Guard::Choice(choice)) => choice.queued(self),
@@ -911,7 +923,8 @@ impl Canvas {
         };
         if queued {
             (if undo { &mut self.undo } else { &mut self.redo }).push(command);
-            return toast::error(cx, t("canvas.run.locked"));
+            toast::error(cx, t("canvas.run.locked"));
+            return None;
         }
         let pending = match command.guard.as_deref() {
             Some(Guard::Batch(group)) => group.pending(self),
@@ -920,17 +933,35 @@ impl Canvas {
         };
         if pending {
             (if undo { &mut self.undo } else { &mut self.redo }).push(command);
-            return toast::error(cx, t("canvas.history.changed"));
+            toast::error(cx, t("canvas.history.changed"));
+            return None;
         }
-        self.writes.push_back((command, if undo { Direction::Undo } else { Direction::Redo }));
-        self.run_next(cx);
+        Some((command, if undo { Direction::Undo } else { Direction::Redo }))
+    }
+
+    fn next_write(&mut self, cx: &mut Context<Self>) -> Option<(Command, Direction)> {
+        while let Some(entry) = self.writes.pop_front() {
+            match entry {
+                Queued::Write(command, direction) => return Some((command, direction)),
+                Queued::History { undo } => {
+                    if let Some(next) = self.history_command(undo, cx) {
+                        return Some(next);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn cancel_pending_history(&mut self) {
+        self.writes.retain(|entry| matches!(entry, Queued::Write(..)));
     }
 
     fn run_next(&mut self, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
-        let Some((command, direction)) = self.writes.pop_front() else {
+        let Some((command, direction)) = self.next_write(cx) else {
             if self.closing && !self.fetching {
                 self.close(cx);
             } else if self.refresh_pending {
@@ -1031,10 +1062,12 @@ impl Canvas {
                 if this.denied || this.access_epoch != epoch {
                     return;
                 }
-                if let Err(err) = &result
-                    && this.retry_move(&command, err, cx)
-                {
-                    return;
+                if let Err(err) = &result {
+                    if this.retry_move(&command, direction, err, cx) {
+                        return;
+                    }
+                    // 保存失败后，排队的撤销不能落到更早的编辑上
+                    this.cancel_pending_history();
                 }
                 this.busy = false;
                 this.active_write = None;
@@ -1047,7 +1080,7 @@ impl Canvas {
                         this.run_next(cx);
                     }
                     Err(Error::Status { status: 409, .. }) if command.move_attempt.is_some() => {
-                        this.move_conflict(&command, cx);
+                        this.move_conflict(&command, direction, cx);
                     }
                     Err(Error::Status { status: 409, .. })
                         if direction == Direction::Normal
@@ -1121,12 +1154,22 @@ impl Canvas {
                         };
                         let derived = matches!(command.guard.as_deref(), Some(Guard::Derive(_) | Guard::Director(_)))
                             && command.body["nodes"][0]["kind"] == "asset";
-                        let retry = this.retry_inspector(&err, cx);
+                        let sent = match direction {
+                            Direction::Inspector(id) => Some((id, &command.body["nodes"][0])),
+                            _ => None,
+                        };
+                        let retry = this.retry_inspector(&err, sent, cx);
                         this.director_error(&err, array(&command.body["nodes"]), cx);
                         if matches!(command.on_success.as_deref(), Some(Completion::MarkedStill)) {
                             this.finish_marked_still(&[], cx);
                         }
-                        while let Some((pending, origin)) = this.writes.pop_back() {
+                        let keep_moves = conflict && matches!(direction, Direction::Inspector(_));
+                        for queued in std::mem::take(&mut this.writes).into_iter().rev() {
+                            let Queued::Write(pending, origin) = queued else { continue };
+                            if keep_moves && pending.move_attempt.is_some() {
+                                this.writes.push_front(Queued::Write(pending, origin));
+                                continue;
+                            }
                             if matches!(pending.on_success.as_deref(), Some(Completion::MarkedStill)) {
                                 this.finish_marked_still(&[], cx);
                             }
@@ -1171,7 +1214,13 @@ impl Canvas {
                             return;
                         }
                         toast::error(cx, message);
-                        this.load(true, cx);
+                        if this.writes.is_empty() {
+                            this.load(true, cx);
+                        } else {
+                            this.refresh_pending = true;
+                            this.full_pending = true;
+                            this.run_next(cx);
+                        }
                     }
                 }
                 cx.notify();
@@ -1216,6 +1265,7 @@ impl Canvas {
         if let Some(Guard::Members(changes)) = command.guard.as_deref() {
             changes.apply(&mut self.groups, reply);
             if let Some(rest) = changes.remaining(reply) {
+                self.cancel_pending_history();
                 if matches!(direction, Direction::Undo | Direction::Redo) {
                     let stack = if direction == Direction::Undo { &mut self.undo } else { &mut self.redo };
                     stack.push(Command::members(path.clone(), rest));
@@ -1573,6 +1623,9 @@ impl Canvas {
         back["frames"] = Value::Array(frames);
         back["nodes"] = Value::Array(changes);
         let mut inverse = Command::new(Method::PATCH, self.endpoint("nodes"), back);
+        if cmd.move_attempt.is_some() && array(&inverse.body["nodes"]).iter().all(layout::positioned) {
+            inverse.move_attempt = Some(0);
+        }
         if let Some(Guard::Tidy(guard)) = cmd.guard.as_deref() {
             inverse = inverse.guarded(Guard::Tidy(guard.clone()));
         } else if let Some(Guard::FrameDrag(guard)) = cmd.guard.as_deref() {
