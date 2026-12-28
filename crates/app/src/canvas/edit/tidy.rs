@@ -6,7 +6,7 @@ use super::*;
 pub(in crate::canvas) enum Scope {
     All,
     Frame(String),
-    Tree(HashSet<String>),
+    Trees { keys: HashSet<String>, space: Vec<Rect> },
     Selection(HashSet<String>),
 }
 
@@ -16,6 +16,7 @@ struct Member {
     parent: Option<String>,
     frame: Option<String>,
     size: XY,
+    obstacle: Option<XY>,
 }
 
 /// 位置与画框几何由批量接口核对，提交前再核对参与排版的节点、顺序、来源和尺寸
@@ -37,17 +38,25 @@ impl Scope {
                 let id = key(n);
                 let parent = parents.get(id).copied();
                 let frame = n["frame"].as_str().filter(|id| !id.is_empty());
-                let include = match self {
-                    Scope::All => true,
-                    Scope::Frame(target) => frame == Some(target.as_str()),
-                    Scope::Tree(tree) => tree.contains(id) || parent.is_some_and(|p| tree.contains(p)),
-                    Scope::Selection(selected) => selected.contains(id),
-                };
-                if !include {
-                    return None;
-                }
                 let r = sizes.rect(n);
-                Some(Member { id: id.to_owned(), parent: parent.map(str::to_owned), frame: frame.map(str::to_owned), size: (r.w, r.h) })
+                let obstacle = match self {
+                    Scope::Frame(target) if frame != Some(target.as_str()) => return None,
+                    Scope::Selection(selected) if !selected.contains(id) => return None,
+                    Scope::Trees { keys, space } if !keys.contains(id) && !parent.is_some_and(|p| keys.contains(p)) => {
+                        if !layout::positioned(n) || !space.iter().any(|area| area.overlaps(r)) {
+                            return None;
+                        }
+                        Some((r.x, r.y))
+                    }
+                    _ => None,
+                };
+                Some(Member {
+                    id: id.to_owned(),
+                    parent: parent.map(str::to_owned),
+                    frame: frame.map(str::to_owned),
+                    size: (r.w, r.h),
+                    obstacle,
+                })
             })
             .collect()
     }
@@ -78,10 +87,7 @@ impl Canvas {
     }
 
     pub(in crate::canvas) fn tidy(&mut self, cx: &mut Context<Self>) {
-        if self.selected.is_empty() {
-            return toast::error(cx, t("canvas.tidy.select"));
-        }
-        self.tidy_trees(false, cx);
+        self.tidy_trees(self.selected.is_empty(), cx);
     }
 
     pub(in crate::canvas) fn tidy_trees(&mut self, all: bool, cx: &mut Context<Self>) {
@@ -92,20 +98,35 @@ impl Canvas {
             return self.tidy_frames(cx);
         }
         let visible = self.visible_nodes();
-        let member = if all { None } else { self.selected.last().map(String::as_str) };
-        let positions = layout::tidy_trees(&self.nodes, &visible, &self.boxes, member);
+        let fixed = visible.iter().filter(|n| self.locked(n)).map(|n| key(n)).collect();
+        let occupied = self
+            .frames
+            .iter()
+            .filter(|f| f["locked"] == true || f["collapsed"] == true)
+            .filter_map(|f| self.frame_boxes.get(key(f)).copied())
+            .collect();
+        let selection = (!all).then_some(self.selected.as_slice());
+        let positions = layout::tidy_trees(&self.nodes, &visible, &self.boxes, selection, &fixed, occupied);
         let changes = visible
             .into_iter()
             .filter_map(|n| {
                 let &(x, y) = positions.get(key(n))?;
-                if self.locked(n) {
-                    return Some((n, n["x"].as_f64()?, n["y"].as_f64()?));
-                }
                 Some((n, x, y))
             })
             .collect();
         if let Some(body) = self.placement_changes(changes) {
-            let scope = if all { Scope::All } else { Scope::Tree(positions.keys().copied().map(str::to_owned).collect()) };
+            let scope = if all {
+                Scope::All
+            } else {
+                // 正向整理和撤销均核对落点，远处无关的节点仍能独立编辑
+                let mut space = Vec::with_capacity(2 * positions.len());
+                for (&id, &(x, y)) in &positions {
+                    let from = self.boxes[id];
+                    space.push(from);
+                    space.push(Rect { x: x as f32, y: y as f32, ..from });
+                }
+                Scope::Trees { keys: positions.keys().copied().map(str::to_owned).collect(), space }
+            };
             self.apply_tidy(body, scope, cx);
         }
     }

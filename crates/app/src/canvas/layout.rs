@@ -388,8 +388,30 @@ pub(super) fn arrange(all: &[Value], nodes: &[&Value], free_center: Option<XY>) 
 
 type Boxes = HashMap<String, Rect>;
 
-/// 按可见的主来源逐树计算列宽，每棵树以当前显示的根节点为原点
-pub(super) fn tidy_trees<'a>(all: &'a [Value], visible: &[&'a Value], shown: &Boxes, member: Option<&str>) -> HashMap<&'a str, (f64, f64)> {
+/// 连同名称行保留水平和纵向间距，整棵树共用满足所有成员的最小下移量
+fn clear_shift(occupied: &[Rect], tree: impl Iterator<Item = Rect>) -> f32 {
+    let mut blocked = Vec::new();
+    for item in tree {
+        for other in occupied {
+            if item.x < other.x + other.w + 16. && item.x + item.w + 16. > other.x {
+                let gap = HEAD + 48.;
+                blocked.push((other.y - item.y - item.h - gap, other.y + other.h + gap - item.y));
+            }
+        }
+    }
+    blocked.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    blocked.into_iter().fold(0., |shift, (from, to)| if shift > from && shift < to { to.ceil() } else { shift })
+}
+
+/// 按主来源找出选区涉及的可见树，各自保留根节点的位置，再按从上到下的顺序避开其他节点
+pub(super) fn tidy_trees<'a>(
+    all: &'a [Value],
+    visible: &[&'a Value],
+    shown: &Boxes,
+    selection: Option<&[String]>,
+    fixed: &HashSet<&str>,
+    mut occupied: Vec<Rect>,
+) -> HashMap<&'a str, (f64, f64)> {
     let parents = visible_parents(all, visible);
     let forest = Forest::new(visible.iter().map(|n| key(n)), &parents);
     let mut positions = HashMap::new();
@@ -398,29 +420,60 @@ pub(super) fn tidy_trees<'a>(all: &'a [Value], visible: &[&'a Value], shown: &Bo
     if !nodes.keys().all(|id| shown.contains_key(*id)) {
         return positions;
     }
-    let mut root = member;
-    for _ in 0..visible.len() {
-        let Some(parent) = root.and_then(|id| parents.get(id)) else { break };
-        root = Some(*parent);
+    let mut paths = HashSet::new();
+    for member in selection.unwrap_or_default() {
+        let mut id = member.as_str();
+        while paths.insert(id) {
+            let Some(parent) = parents.get(id) else { break };
+            id = parent;
+        }
     }
+    let mut trees = Vec::new();
+    let mut anchors = Vec::new();
     for &id in &forest.roots {
-        if root.is_some_and(|r| r != id) || !forest.children.contains_key(id) {
+        if selection.is_some() && !paths.contains(id) {
             continue;
         }
         let tree = forest.place(&[id], &mut rects, 0.);
         let origin = rects[id];
         let x = nodes[id]["x"].as_f64().unwrap_or_else(|| f64::from(shown[id].x));
         let y = nodes[id]["y"].as_f64().unwrap_or_else(|| f64::from(shown[id].y));
+        let mut top = f32::INFINITY;
+        let mut moving = Vec::new();
         for (node, _) in tree {
             let r = rects[node];
-            let place = if node == id {
+            if fixed.contains(node) {
+                if let Some(position) = nodes[node]["x"].as_f64().zip(nodes[node]["y"].as_f64()) {
+                    anchors.push((node, position));
+                }
+                continue;
+            }
+            let (left, y) = if node == id {
                 (x, y)
             } else {
                 ((x + f64::from(r.x - origin.x) + 0.5).floor(), (y + f64::from(r.y - origin.y) + 0.5).floor())
             };
-            positions.insert(node, place);
+            top = top.min(y as f32);
+            positions.insert(node, (left, y));
+            moving.push((node, Rect { x: left as f32, y: y as f32, ..r }));
+        }
+        if !moving.is_empty() {
+            trees.push((top, moving));
         }
     }
+    occupied.extend(shown.iter().filter_map(|(id, r)| (!positions.contains_key(id.as_str())).then_some(*r)));
+    trees.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (_, tree) in trees {
+        let shift = clear_shift(&occupied, tree.iter().map(|(_, rect)| *rect));
+        for (id, rect) in tree {
+            if let Some(pos) = positions.get_mut(id) {
+                pos.1 += f64::from(shift);
+            }
+            occupied.push(Rect { y: rect.y + shift, ..rect });
+        }
+    }
+    // 不可移动的成员仍参与位置与归框校验
+    positions.extend(anchors);
     positions
 }
 
