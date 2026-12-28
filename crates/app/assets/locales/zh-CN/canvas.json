@@ -118,6 +118,7 @@
     "use": "使用第 {number} 个结果"
   },
   "history": {
+    "renameConflict": "队友已改名。重新打开名称输入框可查看草稿，按回车保存",
     "author": "发起人",
     "changed": "画布内容已变化，操作未生效。请确认最新内容后重试",
     "title": "版本历史",
@@ -317,6 +318,7 @@
     "close": "隐藏面板",
     "empty": "选择节点后按 {keys}。一个节点可以属于多个编组。",
     "ungrouped": "未编组",
+    "defaultName": "编组 {number}",
     "name": "编组名称",
     "only": "仅此",
     "onlyName": "只显示 {name}",

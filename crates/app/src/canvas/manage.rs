@@ -19,6 +19,7 @@ pub(super) struct Manage {
     pub(super) solo: Option<String>,
     pub(super) hide_ungrouped: bool,
     pub(super) rename: Option<(Panel, String, Entity<InputState>)>,
+    rename_drafts: HashMap<(Panel, String), String>,
 }
 
 impl Canvas {
@@ -37,10 +38,18 @@ impl Canvas {
         layout::visible(&self.nodes, &self.groups, &self.frames, self.manage.solo.as_deref(), self.manage.hide_ungrouped)
     }
 
+    pub(super) fn keep_rename(&mut self, panel: Panel, id: String, value: String, cx: &mut Context<Self>) {
+        self.manage.rename_drafts.insert((panel, id), value);
+        toast::error(cx, t("canvas.history.renameConflict"));
+    }
+
     fn start_rename(&mut self, panel: Panel, id: String, old: String, window: &mut Window, cx: &mut Context<Self>) {
         let limit = if panel == Panel::Groups { 40 } else { 60 };
+        let target = (panel, id.clone());
+        let restored = self.manage.rename_drafts.get(&target).cloned();
+        let initial = restored.clone().unwrap_or_else(|| old.clone());
         let input =
-            cx.new(|cx| InputState::new(window, cx).default_value(old.clone()).validate(move |value, _| value.chars().count() <= limit));
+            cx.new(|cx| InputState::new(window, cx).default_value(initial).validate(move |value, _| value.chars().count() <= limit));
         self.manage.rename = Some((panel, id.clone(), input.clone()));
         cx.subscribe_in(&input, window, move |this, input, event: &InputEvent, window, cx| {
             if !matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur)
@@ -49,13 +58,29 @@ impl Canvas {
                 return;
             }
             this.manage.rename = None;
-            if matches!(event, InputEvent::PressEnter { .. }) {
+            let submit = matches!(event, InputEvent::PressEnter { .. });
+            if submit {
                 this.focus.focus(window, cx);
             }
             cx.notify();
             let value = input.read(cx).value().trim().to_owned();
+            if !submit && restored.as_ref() == Some(&value) {
+                return;
+            }
+            this.manage.rename_drafts.remove(&target);
             if (value.is_empty() && panel != Panel::Frame) || value == old || this.read_only {
                 return;
+            }
+            if matches!(panel, Panel::Groups | Panel::Frame) {
+                let (items, field) = if panel == Panel::Frame { (&this.frames, "title") } else { (&this.groups, "name") };
+                let Some(item) = items.iter().find(|item| key(item) == id) else { return };
+                let latest = item[field].as_str().unwrap_or_default();
+                if latest == value {
+                    return;
+                }
+                if latest != old {
+                    return this.keep_rename(panel, id.clone(), value, cx);
+                }
             }
             match panel {
                 Panel::Groups => this.send(Method::PATCH, format!("/api/canvas/groups/{id}"), json!({"name":value,"expectName":old}), cx),

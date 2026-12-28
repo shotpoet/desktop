@@ -143,7 +143,9 @@ impl Canvas {
             if members.is_empty() {
                 return toast::error(cx, t("canvas.groups.needNode"));
             }
-            self.send(Method::POST, self.endpoint("groups"), json!({"name":"","members":members}), cx);
+            let sort = self.groups.iter().filter_map(|g| g["sort"].as_i64()).max().unwrap_or(-1);
+            let name = t_with("canvas.groups.defaultName", &[("number", sort.saturating_add(2).to_string())]);
+            self.send(Method::POST, self.endpoint("groups"), json!({"name":name,"members":members}), cx);
             self.anchor = None;
             self.panel = Some(Panel::Groups);
         }

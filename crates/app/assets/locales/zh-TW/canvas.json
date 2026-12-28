@@ -118,6 +118,7 @@
     "use": "使用第 {number} 個結果"
   },
   "history": {
+    "renameConflict": "隊友已重新命名。重新開啟名稱欄位可查看草稿，按 Enter 儲存",
     "author": "發起人",
     "changed": "畫布內容已變更，操作未生效。請確認最新內容後重試",
     "title": "版本記錄",
@@ -317,6 +318,7 @@
     "close": "隱藏面板",
     "empty": "選取節點後按 {keys}。一個節點可以屬於多個群組。",
     "ungrouped": "未分組",
+    "defaultName": "群組 {number}",
     "name": "群組名稱",
     "only": "僅此",
     "onlyName": "只顯示 {name}",

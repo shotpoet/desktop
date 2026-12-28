@@ -126,6 +126,18 @@ pub(super) enum Direction {
 }
 
 impl Command {
+    fn rename_draft(&self) -> Option<(Panel, String, String)> {
+        if self.method != Method::PATCH {
+            return None;
+        }
+        if let Some(id) = self.path.strip_prefix("/api/canvas/groups/") {
+            return Some((Panel::Groups, id.to_owned(), self.body["name"].as_str()?.to_owned()));
+        }
+        let [frame] = array(&self.body["frames"]) else { return None };
+        frame["expect"]["title"].as_str()?;
+        Some((Panel::Frame, key(frame).to_owned(), frame["title"].as_str()?.to_owned()))
+    }
+
     fn members(path: String, changes: manage::groups::Changes) -> Self {
         Self::new(Method::PUT, path, Value::Null).guarded(Guard::Members(changes))
     }
@@ -1036,6 +1048,16 @@ impl Canvas {
                     }
                     Err(Error::Status { status: 409, .. }) if command.move_attempt.is_some() => {
                         this.move_conflict(&command, cx);
+                    }
+                    Err(Error::Status { status: 409, .. })
+                        if direction == Direction::Normal
+                            && let Some((panel, id, value)) = command.rename_draft() =>
+                    {
+                        this.keep_rename(panel, id, value, cx);
+                        this.cancel_close();
+                        this.full_pending = true;
+                        this.refresh_pending = true;
+                        this.run_next(cx);
                     }
                     Err(err) if manage::templates::is_template(&command.path) => {
                         this.cancel_close();

@@ -66,7 +66,7 @@ impl EventEmitter<SignInForCanvas> for Canvas {}
 pub struct CloseCanvas(pub Option<String>);
 impl EventEmitter<CloseCanvas> for Canvas {}
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Panel {
     Add,
     Selection,

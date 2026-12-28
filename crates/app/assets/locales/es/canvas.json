@@ -121,6 +121,7 @@
     "use": "Usar el resultado {number}"
   },
   "history": {
+    "renameConflict": "Otra persona ha cambiado el nombre. Vuelve a abrir el campo para revisar tu borrador y pulsa Intro para guardarlo.",
     "author": "Generado por",
     "changed": "El lienzo ha cambiado. Revisa los cambios y vuelve a intentarlo.",
     "title": "Historial de versiones",
@@ -326,6 +327,7 @@
     "close": "Ocultar panel",
     "empty": "Selecciona nodos y pulsa {keys}. Un nodo puede estar en varios grupos.",
     "ungrouped": "Sin grupo",
+    "defaultName": "Grupo {number}",
     "name": "Nombre del grupo",
     "only": "Solo",
     "onlyName": "Mostrar solo {name}",
