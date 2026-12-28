@@ -190,9 +190,9 @@ Use the packaging script for [macOS](packaging/macos/build.sh), [Windows](packag
 
 1. Set `workspace.package.version` in `Cargo.toml` and run `cargo check -p shotpoet` to update `Cargo.lock`.
 2. Use [v0.7.0](packaging/notes/v0.7.0.md) as a template for `packaging/notes/v<version>.md`. Write the notes in Chinese and group user-visible changes, fixes, and installation notes by feature. Start each item with a hyphen and a space. GitHub displays the file as the release description.
-3. Commit and push the changes, tag that commit `v<version>`, and push the tag. The [release workflow](https://github.com/shotpoet/desktop/actions/workflows/release.yml) creates or reuses a draft in [desktop-releases](https://github.com/shotpoet/desktop-releases/releases). It verifies nine packages and two manifests before publishing. Published versions cannot be overwritten.
+3. Commit and push the changes, tag that commit `v<version>`, and push the tag. The [release workflow](https://github.com/shotpoet/desktop/actions/workflows/release.yml) builds nine packages and two manifests, then verifies the uploaded files before publishing. The client checks [ShotPoet desktop releases](https://github.com/shotpoet/desktop/releases/latest) for updates. Published versions cannot be overwritten.
 
-Manual runs default to `build_only`. GitHub Actions retains the packages and manifests for 14 days. Clear `build_only` to publish the version from the selected commit. Publishing requires a `RELEASES_TOKEN` repository secret with read and write access to `Contents` in `shotpoet/desktop-releases`.
+Manual runs default to `build_only`. GitHub Actions retains the packages and manifests for 14 days. Clear `build_only` to publish the selected commit. Only the publishing job has `contents: write` access through `GITHUB_TOKEN`.
 
 ## License
 

@@ -40,8 +40,8 @@ fn release() -> serde_json::Value {
     let asset = |name: &str| json!({ "name": name, "browser_download_url": format!("https://example.test/dl/{name}"), "size": 100, "content_type": "application/octet-stream", "state": "uploaded" });
 
     json!({
-        "url": "https://api.github.com/repos/shotpoet/desktop-releases/releases/1",
-        "html_url": "https://github.com/shotpoet/desktop-releases/releases/tag/v1.4.0",
+        "url": "https://api.github.com/repos/shotpoet/desktop/releases/1",
+        "html_url": "https://github.com/shotpoet/desktop/releases/tag/v1.4.0",
         "tag_name": "v1.4.0", "name": "ShotPoet 1.4.0", "draft": false, "prerelease": false, "published_at": "2026-12-01T08:00:00Z",
         "body": "- New editor",
         "assets": [
@@ -55,12 +55,12 @@ fn release() -> serde_json::Value {
 #[tokio::test]
 async fn reads_latest_release() {
     let mock = Mock::start(|request| {
-        assert_eq!(request.route(), "/repos/shotpoet/desktop-releases/releases/latest");
+        assert_eq!(request.route(), "/repos/shotpoet/desktop/releases/latest");
         assert!(request.header("cookie").is_none());
         Canned::ok(release())
     })
     .await;
-    let updater = Updater::with_api(mock.url(), "shotpoet/desktop-releases");
+    let updater = Updater::with_api(mock.url(), shotpoet_core::update::REPOSITORY);
 
     match updater.check("1.3.9").await.unwrap() {
         Outcome::Available(release) => {

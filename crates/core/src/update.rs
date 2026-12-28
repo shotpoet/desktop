@@ -1,5 +1,5 @@
-//! 更新检查：读取 GitHub Releases 上最新的桌面客户端版本，比较语义化版本并按平台列出安装包地址；
-//! 只做读取，不下载也不安装。旧客户端用 electron-updater 读取同一个公开仓库（`electron-builder.yml` 的 `publish`），不带登录会话
+//! 从公开仓库读取最新的桌面客户端版本，按平台匹配安装包
+//! 请求不携带站点登录会话
 
 use std::cmp::Ordering;
 
@@ -8,7 +8,7 @@ use serde::Deserialize;
 use url::Url;
 
 /// 发布桌面客户端安装包的公开仓库
-pub const REPOSITORY: &str = "shotpoet/desktop-releases";
+pub const REPOSITORY: &str = "shotpoet/desktop";
 
 /// GitHub 接口的默认地址
 pub const GITHUB_API: &str = "https://api.github.com";

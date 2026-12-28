@@ -21,7 +21,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: '0'
-  GH_REPO: shotpoet/desktop-releases
+  GH_REPO: ${{ github.repository }}
 
 jobs:
   prepare:
@@ -60,31 +60,6 @@ jobs:
             exit 1
           fi
 
-      - name: Create or update draft release
-        if: ${{ !inputs.build_only }}
-        env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
-          TAG: ${{ steps.version.outputs.tag }}
-        run: |
-          if [[ -z "$GH_TOKEN" ]]; then
-            echo "::error::请配置对 $GH_REPO 有内容写入权限的 RELEASES_TOKEN"
-            exit 1
-          fi
-          notes="$RUNNER_TEMP/release-notes.md"
-          cp "packaging/notes/$TAG.md" "$notes"
-          repo_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
-          printf '\n\n[浏览源码](%s/tree/%s) · [下载源码](%s/archive/%s.tar.gz) · [AGPL-3.0-only](%s/blob/%s/LICENSE)\n' \
-            "$repo_url" "$GITHUB_SHA" "$repo_url" "$GITHUB_SHA" "$repo_url" "$GITHUB_SHA" >> "$notes"
-          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
-            if [[ "$draft" != true ]]; then
-              echo "::error::$TAG 已经发布"
-              exit 1
-            fi
-            gh release edit "$TAG" --notes-file "$notes"
-          else
-            gh release create "$TAG" --target master --title "$TAG" --notes-file "$notes" --draft
-          fi
-
   build:
     name: Build ${{ matrix.name }}
     needs: prepare
@@ -95,12 +70,12 @@ jobs:
       matrix:
         include:
           - name: macOS arm64
-            runner: macos-15
+            runner: macos-26
             platform: macos
             arch: arm64
             ffmpeg: macos-arm64
           - name: macOS x64
-            runner: macos-15-intel
+            runner: macos-26-intel
             platform: macos
             arch: x64
             ffmpeg: macos-x64
@@ -153,7 +128,15 @@ jobs:
             libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libxcb-xkb-dev
       - name: Install build dependencies (macOS)
         if: matrix.platform == 'macos'
-        run: brew install pkg-config nasm
+        run: |
+          command -v pkg-config || brew install pkgconf
+          if [[ "$(uname -m)" == x86_64 && ! -f packaging/ffmpeg/out/macos-x64/.ready ]]; then
+            cd "$RUNNER_TEMP"
+            curl -fsSL --retry 3 -o nasm.zip https://www.nasm.us/pub/nasm/releasebuilds/3.01/macosx/nasm-3.01-macosx.zip
+            echo '400b797db8fc7cb7046db0dda996fbae779f388869db39896f82cfac0534e94c  nasm.zip' | shasum -a 256 -c -
+            unzip -q nasm.zip nasm-3.01/nasm
+            echo "$RUNNER_TEMP/nasm-3.01" >> "$GITHUB_PATH"
+          fi
       - name: Install build dependencies (Windows)
         if: matrix.platform == 'windows'
         shell: pwsh
@@ -220,10 +203,18 @@ jobs:
   publish:
     name: Verify packages and publish release
     needs: [prepare, build]
+    permissions:
+      contents: write
     runs-on: ubuntu-24.04
     env:
       TAG: ${{ needs.prepare.outputs.tag }}
     steps:
+      - name: Check out release notes
+        if: ${{ !inputs.build_only }}
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: packaging/notes
       - name: Download packages
         uses: actions/download-artifact@v8.0.2
         with:
@@ -272,11 +263,30 @@ jobs:
             packages/latest.json
           if-no-files-found: error
           retention-days: 14
+      - name: Create or update draft release
+        if: ${{ !inputs.build_only }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="$RUNNER_TEMP/release-notes.md"
+          cp "packaging/notes/$TAG.md" "$notes"
+          repo_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          printf '\n\n[浏览源码](%s/tree/%s) · [下载源码](%s/archive/%s.tar.gz) · [AGPL-3.0-only](%s/blob/%s/LICENSE)\n' \
+            "$repo_url" "$GITHUB_SHA" "$repo_url" "$GITHUB_SHA" "$repo_url" "$GITHUB_SHA" >> "$notes"
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [[ "$draft" != true ]]; then
+              echo "::error::$TAG 已经发布"
+              exit 1
+            fi
+            gh release edit "$TAG" --notes-file "$notes"
+          else
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes-file "$notes" --draft
+          fi
       - name: Upload and verify release assets
         if: ${{ !inputs.build_only }}
         working-directory: packages
         env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == true ]]
           gh release upload "$TAG" ./* --clobber
@@ -287,5 +297,5 @@ jobs:
       - name: Publish release
         if: ${{ !inputs.build_only }}
         env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: gh release edit "$TAG" --draft=false --latest
