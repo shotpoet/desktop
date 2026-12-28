@@ -93,6 +93,7 @@ pub struct Comment {
     pub replies: Vec<Comment>,
 }
 
+#[derive(Clone, PartialEq)]
 pub enum Discussion {
     Post(Spot, String),
     Reply(String, String),
@@ -236,6 +237,7 @@ impl Room {
     }
 
     pub async fn discuss(&self, action: Discussion) -> Result<(), Error> {
+        let creates = matches!(action, Discussion::Post(..) | Discussion::Reply(..));
         let one = |method: Method, key: String| -> Result<RequestBuilder, Error> {
             Ok(self.client.request(method, &format!("/api/canvas/comments/{key}"))?.header("X-Canvas-Client", &self.key))
         };
@@ -251,7 +253,18 @@ impl Room {
             Discussion::Resolve(key, resolved) => one(Method::PATCH, key)?.json(&json!({"resolved": resolved})),
             Discussion::Delete(key) => one(Method::DELETE, key)?,
         };
-        self.client.json::<serde::de::IgnoredAny>(request.timeout(Duration::from_secs(30))).await?;
+        let request = request.timeout(Duration::from_secs(30));
+        if creates {
+            #[derive(Deserialize)]
+            struct Created {
+                key: String,
+            }
+            if self.client.json::<Created>(request).await?.key.trim().is_empty() {
+                return Err(Error::Server(String::new()));
+            }
+        } else {
+            self.client.json::<serde::de::IgnoredAny>(request).await?;
+        }
         Ok(())
     }
 

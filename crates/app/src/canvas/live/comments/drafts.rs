@@ -17,6 +17,19 @@ pub(super) struct Draft {
 }
 
 impl Draft {
+    pub(super) fn matches_submission(&self, id: EntityId, change: &Discussion, cx: &App) -> bool {
+        if self.input.entity_id() != id || self.input.read(cx).is_composing() {
+            return false;
+        }
+        let text = self.input.read(cx).value();
+        match change {
+            Discussion::Post(spot, body) => self.parent.is_none() && self.spot == *spot && text.trim() == body,
+            Discussion::Reply(key, body) => self.original.is_none() && self.parent.as_ref() == Some(key) && text.trim() == body,
+            Discussion::Edit(key, body) => self.original.as_ref().is_some_and(|(target, _)| key == target) && text.trim() == body,
+            _ => false,
+        }
+    }
+
     pub(super) fn belongs_to(&self, thread: &Thread, include_reply: bool) -> bool {
         (include_reply && self.input == thread.input) || thread.editing.as_ref().is_some_and(|edit| edit.input == self.input)
     }
@@ -24,6 +37,7 @@ impl Draft {
 
 impl Comments {
     pub(super) fn forget(&mut self, id: EntityId) {
+        self.unconfirmed.remove(&id);
         self.drafts.retain(|draft| draft.input.entity_id() != id);
         if self.drafts.is_empty() && self.listing == Some(Tab::Drafts) {
             self.listing = Some(Tab::Open);

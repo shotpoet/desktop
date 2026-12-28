@@ -1,4 +1,7 @@
 {
+  "saved": "Comentario guardado",
+  "loadFailed": "No se pudieron cargar los últimos comentarios",
+  "unconfirmed": "No se pudo confirmar si se guardó el comentario. Revisa la conversación antes de volver a intentarlo.",
   "drafts": "Borradores",
   "relocate": "Elegir otro lugar para el comentario",
   "place": "Haz clic en el lienzo para elegir otro lugar para este comentario",

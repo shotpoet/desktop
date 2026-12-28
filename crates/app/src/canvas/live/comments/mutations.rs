@@ -6,6 +6,7 @@ use crate::ui::dialog;
 #[derive(Clone, PartialEq)]
 enum Expected {
     New,
+    Parent { text: String, resolved: bool },
     Body(String),
     Position(Spot),
     Discussion { text: String, replies: Vec<(String, String)>, resolved: bool },
@@ -18,7 +19,11 @@ fn entry<'a>(items: &'a [Comment], key: &str) -> Option<&'a Comment> {
 impl Expected {
     fn from_items(change: &Discussion, items: &[Comment]) -> Option<Self> {
         match change {
-            Discussion::Post(..) | Discussion::Reply(..) => Some(Self::New),
+            Discussion::Post(..) => Some(Self::New),
+            Discussion::Reply(key, _) => {
+                let root = items.iter().find(|item| item.key == *key)?;
+                Some(Self::Parent { text: root.text.clone(), resolved: root.resolved })
+            }
             Discussion::Edit(key, _) => {
                 let item = entry(items, key)?;
                 (item.mine && item.deletable).then(|| Self::Body(item.text.clone()))
@@ -39,7 +44,113 @@ impl Expected {
     }
 }
 
+/// 只把提交后新增、由本人在同一处发布的内容视为本次结果
+#[derive(Clone)]
+pub(super) struct Receipt {
+    change: Discussion,
+    previous: Vec<String>,
+}
+
+impl Receipt {
+    fn new(change: Discussion, before: &[Comment]) -> Self {
+        let items = match &change {
+            Discussion::Post(..) => before,
+            Discussion::Reply(id, _) => entry(before, id).map_or(&[][..], |root| root.replies.as_slice()),
+            _ => &[],
+        };
+        let previous = items.iter().filter(|item| item.mine).map(|item| item.key.clone()).collect();
+        Self { change, previous }
+    }
+
+    fn saved(&self, items: &[Comment]) -> bool {
+        let added = |item: &Comment| item.mine && !item.key.is_empty() && !self.previous.contains(&item.key);
+        match &self.change {
+            Discussion::Post(spot, text) => items.iter().any(|item| item.spot == *spot && item.text == *text && added(item)),
+            Discussion::Reply(id, text) => {
+                entry(items, id).is_some_and(|root| root.replies.iter().any(|item| item.text == *text && added(item)))
+            }
+            Discussion::Edit(id, text) => entry(items, id).is_some_and(|item| item.mine && item.text == *text),
+            Discussion::Move(id, spot) => entry(items, id).is_some_and(|item| item.spot == *spot),
+            Discussion::Resolve(id, resolved) => entry(items, id).is_some_and(|item| item.resolved == *resolved),
+            Discussion::Delete(id) => entry(items, id).is_none(),
+        }
+    }
+}
+
+enum Outcome {
+    Saved,
+    Changed,
+    Unconfirmed(Receipt, Option<Error>),
+}
+
+async fn submit(connection: Connection, change: Discussion, expected: Expected, previous: Option<Receipt>) -> Result<Outcome, Error> {
+    let items = connection.comments().await?;
+    if previous.is_some_and(|prior| prior.change == change && prior.saved(&items)) {
+        return Ok(Outcome::Saved);
+    }
+    if Expected::from_items(&change, &items).as_ref() != Some(&expected) {
+        return Ok(Outcome::Changed);
+    }
+    let receipt = Receipt::new(change, &items);
+    match connection.discuss(receipt.change.clone()).await {
+        Ok(()) => Ok(Outcome::Saved),
+        Err(Error::Network(_) | Error::Decode(_) | Error::Server(_) | Error::Status { status: 408 | 500.., .. }) => {
+            let latest = connection.comments().await;
+            if latest.as_ref().is_ok_and(|items| receipt.saved(items)) {
+                Ok(Outcome::Saved)
+            } else {
+                Ok(Outcome::Unconfirmed(receipt, latest.err()))
+            }
+        }
+        Err(error) => Err(error),
+    }
+}
+
 impl Canvas {
+    pub(super) fn recover_comments(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let state = &mut self.room.comments;
+        let mut delivered = Vec::new();
+        state.unconfirmed.retain(|id, receipt| {
+            if Some(*id) == state.sending || !receipt.saved(&state.items) {
+                return true;
+            }
+            if state.drafts.iter().any(|draft| draft.matches_submission(*id, &receipt.change, cx)) {
+                delivered.push(*id);
+            }
+            false
+        });
+        if !delivered.is_empty() {
+            toast::show(cx, t("canvasComments.saved"), true);
+        }
+        for id in delivered {
+            self.finish_comment(Some(id), None, window, cx);
+        }
+    }
+
+    fn finish_comment(&mut self, sent: Option<EntityId>, close: Option<EntityId>, window: &mut Window, cx: &mut Context<Self>) {
+        let state = &mut self.room.comments;
+        if let Some(id) = sent {
+            state.forget(id);
+        }
+        let Some(thread) = &mut state.thread else { return };
+        let input = Some(thread.input.entity_id());
+        let posted = input == sent && thread.parent.is_none();
+        if posted || input == close {
+            if posted {
+                state.active = false;
+            }
+            if thread.focused(window, cx) {
+                self.focus.focus(window, cx);
+            }
+            state.thread = None;
+        } else if thread.editing.as_ref().is_some_and(|edit| Some(edit.input.entity_id()) == sent) {
+            state.finish_edit(window, cx);
+        } else if input == sent {
+            thread.input.update(cx, |editor, cx| editor.set_value(String::new(), window, cx));
+            thread.sent_reply = true;
+        }
+    }
+
     pub(super) fn submit_comment(&mut self, input: &Entity<TextareaState>, window: &mut Window, cx: &mut Context<Self>) {
         if self.comment_saving() || self.read_only {
             return;
@@ -121,30 +232,21 @@ impl Canvas {
         }
         let opened = state.thread.as_ref().map(|thread| thread.input.entity_id());
         let close = match &change {
-            Discussion::Post(_, _) | Discussion::Resolve(_, true) => true,
-            Discussion::Delete(key) => state.thread.as_ref().and_then(|it| it.parent.as_ref()) == Some(key),
-            _ => false,
+            Discussion::Resolve(key, true) | Discussion::Delete(key)
+                if state.thread.as_ref().and_then(|it| it.parent.as_ref()) == Some(key) =>
+            {
+                opened
+            }
+            _ => None,
         };
-        let posted = matches!(change, Discussion::Post(..));
-        let editing = matches!(change, Discussion::Edit(..));
         state.sending = match &change {
             Discussion::Post(..) | Discussion::Reply(..) => opened,
             Discussion::Edit(..) => state.thread.as_ref().and_then(|thread| thread.editing.as_ref()).map(|edit| edit.input.entity_id()),
             _ => None,
         };
+        let previous = state.sending.and_then(|id| state.unconfirmed.get(&id)).cloned();
         state.saving = Some(cx.spawn_in(window, async move |this, cx| {
-            let result = shotpoet_core::spawn(async move {
-                // 确认框打开期间或实时连接断开时，其他成员仍可能修改同一条讨论
-                if expected != Expected::New {
-                    let latest = connection.comments().await?;
-                    if Expected::from_items(&change, &latest).as_ref() != Some(&expected) {
-                        return Ok::<_, Error>(false);
-                    }
-                }
-                connection.discuss(change).await?;
-                Ok(true)
-            })
-            .await;
+            let result = shotpoet_core::spawn(submit(connection, change, expected, previous)).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 let state = &mut this.room.comments;
                 state.saving = None;
@@ -152,32 +254,28 @@ impl Canvas {
                 if this.read_only {
                     return;
                 }
-                if let Ok(Ok(true)) = result {
-                    if let Some(id) = sent {
-                        state.forget(id);
-                    }
-                    if let Some(thread) = &mut state.thread {
-                        if close && Some(thread.input.entity_id()) == opened {
-                            if posted {
-                                state.active = false;
-                            }
-                            if thread.focused(window, cx) {
-                                this.focus.focus(window, cx);
-                            }
-                            state.thread = None;
-                        } else if editing && thread.editing.as_ref().is_some_and(|edit| Some(edit.input.entity_id()) == sent) {
-                            state.finish_edit(window, cx);
-                        } else if Some(thread.input.entity_id()) == sent {
-                            thread.input.update(cx, |editor, cx| editor.set_value(String::new(), window, cx));
-                            thread.sent_reply = true;
-                        }
-                    }
+                if let Ok(Ok(Outcome::Saved)) = result {
+                    this.finish_comment(sent, close, window, cx);
                 } else {
                     this.cancel_close();
-                    if let Ok(Err(ref error)) = result {
-                        this.check_room_access(error, cx);
-                    }
-                    toast::error(cx, t(if matches!(result, Ok(Ok(false))) { "canvasComments.changed" } else { "canvas.comments.failed" }));
+                    let message = match result {
+                        Ok(Ok(Outcome::Changed)) => "canvasComments.changed",
+                        Ok(Ok(Outcome::Unconfirmed(receipt, error))) => {
+                            if let Some(id) = sent {
+                                this.room.comments.unconfirmed.insert(id, receipt);
+                            }
+                            if let Some(error) = error {
+                                this.check_room_access(&error, cx);
+                            }
+                            "canvasComments.unconfirmed"
+                        }
+                        Ok(Err(error)) => {
+                            this.check_room_access(&error, cx);
+                            "canvas.comments.failed"
+                        }
+                        _ => "canvas.comments.failed",
+                    };
+                    toast::error(cx, t(message));
                 }
                 // 忽略写入前发出的读取，新的完整快照包含保存期间收到的增量
                 this.room.comments.reading = None;

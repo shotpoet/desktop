@@ -36,6 +36,8 @@ pub(super) struct Comments {
     read_failed: bool,
     saving: Option<Task<()>>,
     sending: Option<EntityId>,
+    unconfirmed: std::collections::HashMap<EntityId, mutations::Receipt>,
+    check_receipts: bool,
     drafts: Vec<Draft>,
     relocate: Option<EntityId>,
     pin: Option<Pin>,
@@ -177,6 +179,7 @@ impl Canvas {
                     }
                 }
                 state.items = items;
+                state.check_receipts = !state.unconfirmed.is_empty();
                 if pending {
                     this.reload_comments(cx);
                 }
@@ -304,6 +307,9 @@ impl Canvas {
     }
 
     pub(super) fn comment_layer(&mut self, mut layer: Div, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        if std::mem::take(&mut self.room.comments.check_receipts) {
+            self.recover_comments(window, cx);
+        }
         self.check_thread(window, cx);
         let state = &self.room.comments;
         let p = cx.theme();
@@ -609,7 +615,7 @@ impl Canvas {
             .px(px(10.))
             .items_center()
             .gap(px(8.))
-            .child(div().flex_1().min_w_0().t_caption().truncate().text_color(cx.theme().warning).child(t("canvas.comments.failed")))
+            .child(div().flex_1().min_w_0().t_caption().truncate().text_color(cx.theme().warning).child(t("canvasComments.loadFailed")))
             .child(button::outline("comment-retry", t("common.retry")).small().disabled(self.room.comments.reading.is_some()).on_click(
                 cx.listener(|this, _, _, cx| {
                     this.reload_comments(cx);

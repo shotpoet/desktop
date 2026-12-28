@@ -1,4 +1,7 @@
 {
+  "saved": "Comment saved",
+  "loadFailed": "Couldn’t load the latest comments",
+  "unconfirmed": "Couldn’t confirm the comment was saved. Check the latest discussion before retrying.",
   "drafts": "Drafts",
   "relocate": "Pick a new spot for this comment",
   "place": "Click the canvas to choose a new spot for this comment",
