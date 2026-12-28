@@ -11,7 +11,7 @@ use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use shotpoet_core::api::canvas_live::{Comment, Discussion, Spot};
 
 use super::*;
-use crate::canvas::Rect;
+use crate::canvas::{Rect, sync::save_retry_delay};
 use crate::i18n::{local_short_time, t_with};
 use crate::ui::{button, popup::BoundsCell, toast};
 
@@ -165,6 +165,10 @@ impl Canvas {
     }
 
     pub(super) fn reload_comments(&mut self, cx: &mut Context<Self>) {
+        self.read_comments(0, cx);
+    }
+
+    fn read_comments(&mut self, attempt: u8, cx: &mut Context<Self>) {
         if self.read_only {
             return;
         }
@@ -187,7 +191,20 @@ impl Canvas {
                 let Ok(Ok(items)) = result else {
                     state.read_failed = true;
                     cx.notify();
-                    if let Ok(Err(err @ (Error::Unauthorized | Error::Status { status: 403 | 404, .. }))) = result {
+                    if let Ok(Err(err)) = &result
+                        && (attempt < 3 || matches!(err, Error::RateLimited { .. }))
+                        && let Some(delay) = save_retry_delay(err, attempt)
+                    {
+                        // 等待期间的通知由下一次完整读取覆盖，评论写入不会自动重发
+                        state.reading = Some(cx.spawn(async move |this, cx| {
+                            cx.background_executor().timer(delay).await;
+                            let _ = this.update(cx, |this, cx| {
+                                this.room.comments.reading = None;
+                                this.room.comments.pending = false;
+                                this.read_comments(attempt.saturating_add(1), cx);
+                            });
+                        }));
+                    } else if let Ok(Err(err @ (Error::Unauthorized | Error::Status { status: 403 | 404, .. }))) = result {
                         this.check_room_access(&err, cx);
                     } else if pending {
                         this.reload_comments(cx);
@@ -598,6 +615,12 @@ impl Canvas {
                                 },
                             )))
                         })
+                        .when(self.locate_comment(&item.spot).is_some(), |el| {
+                            el.child(
+                                action("comment-locate", "zoom-focus", "canvasComments.locate", p)
+                                    .on_click(cx.listener(|this, _, _, cx| this.locate_thread(false, cx))),
+                            )
+                        })
                         .when(!self.comment_saving(), |el| {
                             el.child(action("comment-resolve", name, label, p).on_click(cx.listener(move |this, _, window, cx| {
                                 this.change_comment(Discussion::Resolve(key.clone(), !done), window, cx);
@@ -631,7 +654,7 @@ impl Canvas {
                         })),
                 );
         }
-        let changed = root.filter(|item| self.room.comments.reply_changed(thread, item));
+        let changed = root.and_then(|item| self.room.comments.reply_changed(thread, item).map(|base| (item, base.spot != item.spot)));
         panel.when(self.room.comments.read_failed, |el| el.child(self.comment_retry(cx))).child(
             div()
                 .v_flex()
@@ -639,26 +662,24 @@ impl Canvas {
                 .p(px(12.))
                 .gap(px(6.))
                 .when(root.is_some(), |el| el.border_t_1().border_color(p.border))
-                .when_some(changed, |el, item| el.child(self.reply_review(&thread.input, item, cx)))
+                .when_some(changed, |el, (item, moved)| el.child(self.reply_review(&thread.input, item, moved, cx)))
                 .child(self.comment_composer(&thread.input, false, changed.is_some(), cx)),
         )
     }
 
-    fn reply_review(&self, input: &Entity<TextareaState>, item: &Comment, cx: &Context<Self>) -> Div {
+    fn reply_review(&self, input: &Entity<TextareaState>, item: &Comment, moved: bool, cx: &Context<Self>) -> Div {
         let reviewed = ReplyTarget::new(item);
+        let warning = if moved { "canvasComments.replyMoved" } else { "canvasComments.replyChanged" };
         let label = if item.resolved { "canvasComments.reopenReply" } else { "canvasComments.replyAnyway" };
         let valid = (1..=2000).contains(&input.read(cx).value().trim().chars().count());
         let input = input.clone();
-        div().v_flex().gap(px(4.)).child(div().t_caption().text_color(cx.theme().warning).child(t("canvasComments.replyChanged"))).child(
+        div().v_flex().gap(px(4.)).child(div().t_caption().text_color(cx.theme().warning).child(t(warning))).child(
             div()
                 .h_flex()
                 .flex_wrap()
                 .gap(px(4.))
                 .child(button::outline("comment-review", t("canvasComments.review")).small().on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(thread) = &this.room.comments.thread {
-                        thread.scroll.scroll_to_top_of_item(0);
-                        cx.notify();
-                    }
+                    this.locate_thread(true, cx);
                 })))
                 .child(
                     button::dark("comment-reply-anyway", t(label))
@@ -670,6 +691,7 @@ impl Canvas {
     }
 
     fn comment_retry(&self, cx: &Context<Self>) -> Div {
+        let reading = self.room.comments.reading.is_some();
         div()
             .h_flex()
             .h(px(36.))
@@ -677,12 +699,15 @@ impl Canvas {
             .items_center()
             .gap(px(8.))
             .child(div().flex_1().min_w_0().t_caption().truncate().text_color(cx.theme().warning).child(t("canvasComments.loadFailed")))
-            .child(button::outline("comment-retry", t("common.retry")).small().disabled(self.room.comments.reading.is_some()).on_click(
-                cx.listener(|this, _, _, cx| {
-                    this.reload_comments(cx);
-                    cx.notify();
-                }),
-            ))
+            .child(
+                button::outline("comment-retry", t(if reading { "canvasGeneration.retrying" } else { "common.retry" }))
+                    .small()
+                    .disabled(reading)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.reload_comments(cx);
+                        cx.notify();
+                    })),
+            )
     }
 
     fn comment_composer(&self, input: &Entity<TextareaState>, edit: bool, conflict: bool, cx: &Context<Self>) -> Div {

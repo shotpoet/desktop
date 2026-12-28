@@ -1,5 +1,7 @@
 {
   "replyChanged": "El comentario original o el estado de la conversación cambió. Revísalo antes de responder.",
+  "replyMoved": "El marcador del comentario se ha movido. Revisa su nueva ubicación antes de responder.",
+  "locate": "Ir al marcador del comentario",
   "review": "Ver comentario",
   "reopenReply": "Responder y reabrir",
   "replyAnyway": "Responder de todos modos",

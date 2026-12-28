@@ -9,7 +9,7 @@ enum Expected {
     Parent(ReplyTarget),
     Body(String),
     Position(Spot),
-    Discussion { text: String, replies: Vec<(String, String)>, resolved: bool },
+    Discussion { target: ReplyTarget, replies: Vec<(String, String)> },
 }
 
 fn entry<'a>(items: &'a [Comment], key: &str) -> Option<&'a Comment> {
@@ -35,9 +35,8 @@ impl Expected {
                     return None;
                 }
                 Some(Self::Discussion {
-                    text: item.text.clone(),
+                    target: ReplyTarget::new(item),
                     replies: item.replies.iter().map(|reply| (reply.key.clone(), reply.text.clone())).collect(),
-                    resolved: item.resolved,
                 })
             }
         }
@@ -184,7 +183,7 @@ impl Canvas {
             return;
         } else if let Some(key) = &thread.parent {
             let Some(root) = state.items.iter().find(|item| item.key == *key) else { return };
-            if reviewed.map_or_else(|| state.reply_changed(thread, root), |review| !review.matches(root)) {
+            if reviewed.map_or_else(|| state.reply_changed(thread, root).is_some(), |review| !review.matches(root)) {
                 thread.scroll.scroll_to_top_of_item(0);
                 cx.notify();
                 return;

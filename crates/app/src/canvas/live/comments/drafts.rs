@@ -10,17 +10,18 @@ pub(super) struct Edit {
 
 #[derive(Clone, PartialEq)]
 pub(super) struct ReplyTarget {
+    pub(super) spot: Spot,
     text: String,
     resolved: bool,
 }
 
 impl ReplyTarget {
     pub(super) fn new(root: &Comment) -> Self {
-        Self { text: root.text.clone(), resolved: root.resolved }
+        Self { spot: root.spot.clone(), text: root.text.clone(), resolved: root.resolved }
     }
 
     pub(super) fn matches(&self, root: &Comment) -> bool {
-        self.text == root.text && self.resolved == root.resolved
+        self.spot == root.spot && self.text == root.text && self.resolved == root.resolved
     }
 }
 
@@ -53,8 +54,8 @@ impl Draft {
 }
 
 impl Comments {
-    pub(super) fn reply_changed(&self, thread: &Thread, root: &Comment) -> bool {
-        self.drafts.iter().any(|draft| draft.input == thread.input && draft.reply_to.as_ref().is_some_and(|base| !base.matches(root)))
+    pub(super) fn reply_changed(&self, thread: &Thread, root: &Comment) -> Option<&ReplyTarget> {
+        self.drafts.iter().find(|draft| draft.input == thread.input)?.reply_to.as_ref().filter(|base| !base.matches(root))
     }
 
     pub(super) fn forget(&mut self, id: EntityId) {
@@ -76,7 +77,7 @@ impl Comments {
             self.forget(input.entity_id());
             return;
         }
-        // 续写和切换讨论时保留开始回复时的正文与解决状态
+        // 续写和切换讨论时保留开始回复时的位置、正文与解决状态
         let existing = self.drafts.iter().position(|entry| entry.input == *input).map(|index| self.drafts.remove(index));
         let reply_to = if let Some(key) = &thread.parent
             && edit.is_none()
@@ -188,6 +189,16 @@ impl Canvas {
             self.camera.1 += center.1 - y;
             self.viewport_changed(cx);
         }
+    }
+
+    pub(super) fn locate_thread(&mut self, review: bool, cx: &mut Context<Self>) {
+        let Some(thread) = &self.room.comments.thread else { return };
+        let spot = thread.spot.clone();
+        if review {
+            thread.scroll.scroll_to_top_of_item(0);
+        }
+        self.center_comment(&spot, cx);
+        cx.notify();
     }
 
     fn draft_spot(&self, draft: &Draft) -> Option<Spot> {

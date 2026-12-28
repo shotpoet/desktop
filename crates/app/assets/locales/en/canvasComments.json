@@ -1,5 +1,7 @@
 {
   "replyChanged": "The original comment or discussion status changed. Review it before replying.",
+  "replyMoved": "The comment pin moved. Check its new location before replying.",
+  "locate": "Go to comment pin",
   "review": "View comment",
   "reopenReply": "Reply and reopen",
   "replyAnyway": "Reply anyway",
