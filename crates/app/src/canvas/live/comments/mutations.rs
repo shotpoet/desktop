@@ -6,9 +6,8 @@ use crate::ui::dialog;
 #[derive(Clone, PartialEq)]
 enum Expected {
     New,
-    Parent(ReplyTarget),
+    Root(ReplyTarget),
     Body(String),
-    Position(Spot),
     Discussion { target: ReplyTarget, replies: Vec<(String, String)> },
 }
 
@@ -20,15 +19,14 @@ impl Expected {
     fn from_items(change: &Discussion, items: &[Comment]) -> Option<Self> {
         match change {
             Discussion::Post(..) => Some(Self::New),
-            Discussion::Reply(key, _) => {
+            Discussion::Reply(key, _) | Discussion::Move(key, _) => {
                 let root = items.iter().find(|item| item.key == *key)?;
-                Some(Self::Parent(ReplyTarget::new(root)))
+                Some(Self::Root(ReplyTarget::new(root)))
             }
             Discussion::Edit(key, _) => {
                 let item = entry(items, key)?;
                 (item.mine && item.deletable).then(|| Self::Body(item.text.clone()))
             }
-            Discussion::Move(key, _) => Some(Self::Position(entry(items, key)?.spot.clone())),
             Discussion::Delete(key) | Discussion::Resolve(key, _) => {
                 let item = entry(items, key)?;
                 if matches!(change, Discussion::Delete(_)) && !item.deletable {

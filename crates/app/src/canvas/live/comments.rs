@@ -51,7 +51,7 @@ pub(super) struct Comments {
 
 struct Pin {
     key: String,
-    original: Spot,
+    original: ReplyTarget,
     start: XY,
     offset: XY,
     current: Option<XY>,
@@ -59,6 +59,7 @@ struct Pin {
 }
 
 pub(super) struct Thread {
+    window: AnyWindowHandle,
     spot: Spot,
     parent: Option<String>,
     editing: Option<Edit>,
@@ -81,7 +82,7 @@ impl Thread {
 
 impl Comments {
     /// 当前画布第一次读取的讨论视为已读，重连时按评论标识识别队友的新发言
-    fn receive(&mut self, items: Vec<Comment>) {
+    fn receive(&mut self, items: Vec<Comment>, cx: &mut App) {
         let initial = self.known.is_none();
         let known = self.known.get_or_insert_with(HashSet::new);
         let previous = std::mem::take(&mut self.unread);
@@ -106,9 +107,13 @@ impl Comments {
                 && thread.parent.as_ref() == Some(&item.key)
             {
                 thread.spot = item.spot.clone();
-                if std::mem::take(&mut thread.sent_reply) || (incoming && thread.editing.is_none() && thread.near_bottom()) {
+                let active = thread.window.update(cx, |_, window, _| window.is_window_active()).unwrap_or(false);
+                let follow = active && incoming && pending.is_none() && thread.editing.is_none() && thread.near_bottom();
+                if std::mem::take(&mut thread.sent_reply) || follow {
                     thread.scroll.scroll_to_bottom();
-                    unread.clear();
+                    if active {
+                        unread.clear();
+                    }
                 }
             }
             if !unread.is_empty() {
@@ -213,11 +218,14 @@ impl Canvas {
                 };
                 state.read_failed = false;
                 if let Some(pin) = &state.pin
-                    && !items.iter().any(|item| item.key == pin.key && item.spot == pin.original)
+                    && !items.iter().any(|item| item.key == pin.key && pin.original.matches(item))
                 {
+                    if pin.current.is_some() {
+                        toast::error(cx, t("canvasComments.changed"));
+                    }
                     state.pin = None;
                 }
-                state.receive(items);
+                state.receive(items, cx);
                 state.check_receipts = !state.unconfirmed.is_empty();
                 if pending {
                     this.reload_comments(cx);
@@ -276,10 +284,17 @@ impl Canvas {
     fn release_pin(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.drag_pin(event.position, cx);
         let Some(pin) = self.room.comments.pin.take() else { return };
+        if self.comment_position(&pin.original.spot).is_none() {
+            if pin.current.is_some() {
+                toast::error(cx, t("canvasComments.changed"));
+            }
+            cx.notify();
+            return;
+        }
         if let Some((x, y)) = pin.current {
             if x >= 0. && x < self.size.0 - self.inspector_width() && y >= 0. && y <= self.size.1 {
                 let spot = self.spot_at((x, y));
-                if spot != pin.original {
+                if spot != pin.original.spot {
                     self.change_comment(Discussion::Move(pin.key, spot), window, cx);
                 }
             }
@@ -287,7 +302,7 @@ impl Canvas {
             self.room.comments.thread = None;
             self.focus.focus(window, cx);
         } else {
-            self.open_thread(pin.original, Some(pin.key), None, window, cx);
+            self.open_thread(pin.original.spot, Some(pin.key), None, window, cx);
         }
         cx.notify();
     }
@@ -319,8 +334,7 @@ impl Canvas {
         let Some(thread) = &state.thread else { return };
         let node = &thread.spot.node;
         let root = thread.parent.as_ref().and_then(|key| state.items.iter().find(|item| item.key == *key));
-        let gone = thread.parent.is_some() && root.is_none()
-            || (!node.is_empty() && self.node(node).is_none_or(|_| thread.parent.is_none() && !self.boxes.contains_key(node)));
+        let gone = thread.parent.is_some() && root.is_none() || (!node.is_empty() && self.node(node).is_none());
         let lost_edit = thread.editing.as_ref().is_some_and(|edit| {
             root.is_none_or(|item| {
                 !std::iter::once(item).chain(&item.replies).any(|entry| entry.key == edit.key && entry.mine && entry.deletable)
@@ -415,12 +429,16 @@ impl Canvas {
                     MouseButton::Left,
                     cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
+                        let Some(item) = this.room.comments.items.iter().find(|item| item.key == key && item.spot == spot) else {
+                            return;
+                        };
+                        let original = ReplyTarget::new(item);
                         this.stop_following(cx);
                         this.focus.focus(window, cx);
                         let start = this.local(event.position);
                         this.room.comments.pin = Some(Pin {
                             key: key.clone(),
-                            original: spot.clone(),
+                            original,
                             start,
                             offset: (start.0 - x, start.1 - y),
                             current: None,
@@ -452,7 +470,7 @@ impl Canvas {
             let at = self.locate_comment(&thread.spot);
             let root = thread.parent.as_ref().and_then(|key| state.items.iter().find(|item| item.key == *key));
             if root.is_none()
-                && let Some((x, y)) = at
+                && let Some((x, y)) = self.comment_position(&thread.spot)
             {
                 layer = layer.child(
                     div()
@@ -662,6 +680,9 @@ impl Canvas {
                 .p(px(12.))
                 .gap(px(6.))
                 .when(root.is_some(), |el| el.border_t_1().border_color(p.border))
+                .when(root.is_none() && self.comment_position(&thread.spot).is_none(), |el| {
+                    el.child(div().t_caption().text_color(p.secondary).child(t("canvasComments.hiddenDraft")))
+                })
                 .when_some(changed, |el, (item, moved)| el.child(self.reply_review(&thread.input, item, moved, cx)))
                 .child(self.comment_composer(&thread.input, false, changed.is_some(), cx)),
         )

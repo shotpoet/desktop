@@ -11,6 +11,7 @@
   "loadFailed": "Couldn’t load the latest comments",
   "unconfirmed": "Couldn’t confirm the comment was saved. Check the latest discussion before retrying.",
   "drafts": "Drafts",
+  "hiddenDraft": "The node is hidden. Your comment will stay at its original spot.",
   "relocate": "Pick a new spot for this comment",
   "place": "Click the canvas to choose a new spot for this comment",
   "detached": "The discussion or node is unavailable. Your unsent text is in comment drafts.",

@@ -148,7 +148,16 @@ impl Canvas {
             }
         }
         let height = Rc::new(Cell::new(if parent.is_some() { 180. } else { 72. }));
-        state.thread = Some(Thread { spot, parent, editing: None, input: input.clone(), scroll, sent_reply: false, height });
+        state.thread = Some(Thread {
+            window: window.window_handle(),
+            spot,
+            parent,
+            editing: None,
+            input: input.clone(),
+            scroll,
+            sent_reply: false,
+            height,
+        });
         if relocate.is_some() {
             state.remember(&input, cx);
         }
@@ -203,7 +212,7 @@ impl Canvas {
 
     fn draft_spot(&self, draft: &Draft) -> Option<Spot> {
         let Some(parent) = &draft.parent else {
-            return self.comment_position(&draft.spot).map(|_| draft.spot.clone());
+            return (draft.spot.node.is_empty() || self.node(&draft.spot.node).is_some()).then(|| draft.spot.clone());
         };
         let root = self.discussions().find(|item| item.key == *parent)?;
         if let Some((key, _)) = &draft.original
@@ -214,12 +223,12 @@ impl Canvas {
         Some(root.spot.clone())
     }
 
-    fn resume_comment(&mut self, id: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+    fn resume_comment(&mut self, id: EntityId, relocate: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.read_only || self.room.comments.sending == Some(id) {
             return;
         }
         let Some(draft) = self.room.comments.drafts.iter().find(|draft| draft.input.entity_id() == id).cloned() else { return };
-        let Some(spot) = self.draft_spot(&draft) else {
+        let Some(spot) = self.draft_spot(&draft).filter(|_| !relocate) else {
             self.toggle_comments(cx);
             self.room.comments.relocate = Some(id);
             self.focus.focus(window, cx);
@@ -234,7 +243,10 @@ impl Canvas {
 
     pub(super) fn draft_row(&self, draft: &Draft, p: Palette, cx: &Context<Self>) -> AnyElement {
         let id = draft.input.entity_id();
-        let label = if self.draft_spot(draft).is_none() {
+        let spot = self.draft_spot(draft);
+        let hidden = spot.as_ref().is_some_and(|spot| !spot.node.is_empty() && !self.boxes.contains_key(&spot.node));
+        let can_move = draft.parent.is_none() && spot.is_some() && !self.room.comments.unconfirmed.contains_key(&id);
+        let label = if spot.is_none() {
             "canvasComments.relocate"
         } else if draft.original.is_some() {
             "canvas.comments.edit"
@@ -264,12 +276,32 @@ impl Canvas {
                         |el| {
                             el.cursor_pointer()
                                 .tooltip(tooltip::text(t("canvasInspector.resume")))
-                                .on_click(cx.listener(move |this, _, window, cx| this.resume_comment(id, window, cx)))
+                                .on_click(cx.listener(move |this, _, window, cx| this.resume_comment(id, false, window, cx)))
                         },
                     )
-                    .child(div().t_caption().truncate().text_color(p.secondary).child(t(label)))
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .child(div().t_caption().truncate().text_color(p.secondary).child(t(label)))
+                            .when(hidden, |el| {
+                                el.child(
+                                    div()
+                                        .id(("comment-draft-hidden", id))
+                                        .tooltip(tooltip::text(t("canvas.comments.hidden")))
+                                        .child(icon("eye-off", 16, p.tertiary)),
+                                )
+                            }),
+                    )
                     .child(div().t_body().truncate().child(draft.input.read(cx).value().trim().to_owned())),
             )
+            .when(can_move && self.room.comments.sending != Some(id), |el| {
+                el.child(
+                    action(("comment-relocate", id), "cursor", "canvasComments.relocate", p)
+                        .on_click(cx.listener(move |this, _, window, cx| this.resume_comment(id, true, window, cx))),
+                )
+            })
             .when(self.room.comments.sending != Some(id), |el| {
                 el.child(action(("comment-discard", id), "delete", "canvas.composer.discard", p).on_click(cx.listener(
                     move |this, _, _, cx| {
