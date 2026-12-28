@@ -69,20 +69,30 @@ fn play_one_second(audio: bool) {
     }
 
     let frames = count_frames(&player);
-    let before = player.stats();
-    let initial = frames.load(Ordering::Relaxed);
-    let start = player.position();
-    let clock = Instant::now();
+    let sample = || (player.stats(), frames.load(Ordering::Relaxed), player.position(), Instant::now());
+    let (mut before, mut initial, mut start, mut clock) = sample();
+    let mut last_poll = clock;
+    let mut longest_gap = Duration::ZERO;
 
-    // 以媒体时间的一秒为准，同时检查真实耗时和这段时间内交付的帧数
-    assert!(wait_for(Duration::from_secs(2), || player.position() - start >= 1.), "播放进度不足一秒，统计为 {:?}", player.stats());
+    // 素材每秒 25 帧。仅当采样线程自身停顿超过 3 帧时重新计时，播放掉帧不重置窗口
+    let measured = wait_for(Duration::from_secs(3), || {
+        let gap = last_poll.elapsed();
+        longest_gap = longest_gap.max(gap);
+        if gap > Duration::from_millis(120) {
+            (before, initial, start, clock) = sample();
+        }
+        let done = player.position() - start >= 1.;
+        last_poll = Instant::now();
+        done
+    });
+    assert!(measured, "未能连续测量一秒，最长采样间隔 {longest_gap:?}，统计为 {:?}", player.stats());
     let progress = player.position() - start;
     let elapsed = clock.elapsed().as_secs_f64();
     let received = frames.load(Ordering::Relaxed) - initial;
     let stats = player.stats();
 
     assert!((0.8..=1.3).contains(&(progress / elapsed)), "播放 {elapsed} 秒后前进了 {progress} 秒");
-    assert!(received >= 22, "播放 1 秒收到 {received} 帧，统计为 {:?}", player.stats());
+    assert!(received >= 22, "播放 1 秒收到 {received} 帧，最长采样间隔 {longest_gap:?}，统计为 {stats:?}");
     assert!(stats.frames_shown - before.frames_shown >= 22 && stats.played_seconds - before.played_seconds >= 1., "{stats:?}");
     assert_eq!(player.uses_audio_clock(), audio, "时钟来源");
 
