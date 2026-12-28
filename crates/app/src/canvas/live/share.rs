@@ -19,7 +19,7 @@ pub(super) struct Sharing {
     pub(super) open: bool,
     opening: u64,
     target: BoundsCell,
-    busy: bool,
+    pending: Option<(u64, Request)>,
     failed: bool,
     link: Option<Share>,
     access: Access,
@@ -59,8 +59,9 @@ impl Request {
             Self::Copy | Self::Refresh => return Ok((current, Outcome::Done)),
         };
         let latest = match room.link(action).await {
+            Ok(None) if matches!(action, Link::Save(_)) => room.link(Link::Read).await?,
             Ok(value) => value,
-            // 断网时请求可能已生效，仅重新读取，避免重复创建或撤销
+            // 写入超时或响应异常时只读取一次实际权限，不重复写入
             Err(Error::Network(_) | Error::Decode(_) | Error::Status { status: 408 | 500.., .. }) => room.link(Link::Read).await?,
             Err(error) => return Err(error),
         };
@@ -81,12 +82,19 @@ impl Request {
 impl Canvas {
     fn request_link(&mut self, action: Request, cx: &mut Context<Self>) {
         let Some(room) = self.room.connection.clone() else { return };
-        if !self.owner() || !self.room.sharing.open || self.room.sharing.busy {
+        if !self.owner() || !self.room.sharing.open {
             return;
         }
+        let epoch = self.access_epoch;
         let panel = &mut self.room.sharing;
         let opening = panel.opening;
-        panel.busy = true;
+        // 重新打开时可以替换旧读取，修改和撤销需等上次写入结束
+        if let Some((id, pending)) = panel.pending
+            && (id == opening || matches!(pending, Request::Save(_) | Request::Revoke))
+        {
+            return;
+        }
+        panel.pending = Some((opening, action));
         panel.failed = false;
         if matches!(action, Request::Refresh) {
             panel.link = None;
@@ -97,11 +105,20 @@ impl Canvas {
         cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(action.run(room, expected)).await;
             let _ = this.update(cx, |this, cx| {
-                if !this.owner() {
+                if !this.owner() || this.access_epoch != epoch {
                     return;
                 }
+                if let Ok(Err(error)) = &result {
+                    this.check_room_access(error, cx);
+                }
                 let panel = &mut this.room.sharing;
-                panel.busy = false;
+                if panel.pending.is_none_or(|(id, _)| id != opening) {
+                    return;
+                }
+                panel.pending = None;
+                if panel.opening != opening {
+                    return this.request_link(Request::Refresh, cx);
+                }
                 match result {
                     Ok(Ok((link, outcome))) => {
                         panel.access = link.as_ref().map_or(Access::View, |share| share.access);
@@ -110,7 +127,7 @@ impl Canvas {
                             Outcome::Changed => toast::error(cx, t("canvasCollab.shareChanged")),
                             Outcome::Failed => toast::error(cx, t("share.failed")),
                             Outcome::Done if matches!(action, Request::Revoke) => toast::show(cx, t("share.revoked"), true),
-                            Outcome::Done if matches!(action, Request::Copy) && panel.open && panel.opening == opening => {
+                            Outcome::Done if matches!(action, Request::Copy) && panel.open => {
                                 if let Some(share) = &panel.link {
                                     let mut url = this.store.read(cx).client.site().clone();
                                     url.set_path(&format!("/c/{}", share.token));
@@ -121,14 +138,11 @@ impl Canvas {
                             Outcome::Done => {}
                         }
                     }
-                    failure => {
+                    _ => {
                         panel.link = None;
                         panel.failed = true;
                         if !matches!(action, Request::Refresh) {
                             toast::error(cx, t("canvasCollab.shareUnknown"));
-                        }
-                        if let Ok(Err(err)) = failure {
-                            this.check_room_access(&err, cx);
                         }
                     }
                 }
@@ -152,7 +166,16 @@ impl Canvas {
             }),
         );
         if panel.open {
-            let content = self.share_panel(cx);
+            let size = window.viewport_size();
+            let content = div()
+                .id("canvas-share-content")
+                .w(px(360.).min(size.width - px(32.)))
+                .max_h((size.height - panel.target.get().bottom() - px(28.)).max(px(72.)))
+                .overflow_y_scroll()
+                .rounded(px(16.))
+                .bg(p.surface)
+                .shadow(p.popover())
+                .child(self.share_panel(cx));
             let this = cx.weak_entity();
             let popup = popup::popup(window, cx, panel.target.get(), Place::new(Side::Below, Align::End, 12.), content, move |_, cx| {
                 let _ = this.update(cx, |this, cx| {
@@ -169,14 +192,12 @@ impl Canvas {
         let p = cx.theme();
         let panel = &self.room.sharing;
         let mut body = div()
-            .w(px(360.))
+            .w_full()
             .v_flex()
+            .flex_none()
             .p(px(16.))
             .gap(px(12.))
-            .rounded(px(16.))
-            .bg(p.surface)
             .text_color(p.primary)
-            .shadow(p.popover())
             .child(div().t_body_strong().child(t("canvas.share.title")));
         let store = self.store.read(cx);
         if let Some(team) = &store.account.workspace {
@@ -185,7 +206,7 @@ impl Canvas {
             url.query_pairs_mut().clear().append_pair("team", &team.key);
             body = body
                 .child(div().t_caption().text_color(p.tertiary).child(t_with("canvasLink.teamShared", &[("team", team.name.clone())])))
-                .child(button::outline("canvas-members", t("account.team.membership")).icon("group").fill().on_click(cx.listener(
+                .child(button::outline("canvas-share-members", t("account.team.membership")).icon("group").fill().on_click(cx.listener(
                     |this, _, _, cx| {
                         this.room.sharing.open = false;
                         this.open_team(cx);
@@ -199,6 +220,9 @@ impl Canvas {
                 return body.into_any_element();
             }
             body = body.child(div().border_t_1().border_color(p.border).pt(px(12.)).t_body_strong().child(t("canvasLink.guestLink")));
+        }
+        if panel.pending.is_some_and(|(id, action)| id != panel.opening || matches!(action, Request::Refresh)) {
+            return body.child(div().t_caption().text_color(p.secondary).child(t("canvas.addTo.loading"))).into_any_element();
         }
         if panel.failed {
             return body
@@ -220,7 +244,7 @@ impl Canvas {
             move |wanted, _, cx| {
                 let _ = this.update(cx, |this, cx| {
                     let state = &mut this.room.sharing;
-                    if !state.busy && state.access != wanted {
+                    if state.pending.is_none() && state.access != wanted {
                         if state.link.is_some() {
                             this.request_link(Request::Save(wanted), cx);
                         } else {
@@ -255,7 +279,7 @@ impl Canvas {
                         .child(div().min_w_0().flex_1().t_body().truncate().child(link))
                         .child(
                             button::primary("canvas-share-copy", t("share.copy"))
-                                .disabled(panel.busy)
+                                .disabled(panel.pending.is_some())
                                 .on_click(cx.listener(|this, _, _, cx| this.request_link(Request::Copy, cx))),
                         ),
                 )
@@ -263,15 +287,15 @@ impl Canvas {
                     div().child(
                         button::outline("canvas-share-revoke", t("canvas.share.revoke"))
                             .small()
-                            .busy(panel.busy)
+                            .busy(panel.pending.is_some())
                             .on_click(cx.listener(|this, _, _, cx| this.request_link(Request::Revoke, cx))),
                     ),
                 );
         } else {
             body = body.child(
-                button::primary("canvas-share-create", t("canvas.share.create"))
+                button::primary("canvas-share-create", t(if panel.pending.is_some() { "share.creating" } else { "canvas.share.create" }))
                     .fill()
-                    .busy(panel.busy)
+                    .busy(panel.pending.is_some())
                     .on_click(cx.listener(|this, _, _, cx| this.request_link(Request::Save(this.room.sharing.access), cx))),
             );
         }

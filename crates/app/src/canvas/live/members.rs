@@ -341,7 +341,7 @@ impl Canvas {
             let mut menu = div()
                 .id("canvas-members-list")
                 .w(px(288.))
-                .max_h(px(360.))
+                .max_h((window.viewport_size().height - self.room.members.target.get().bottom() - px(28.)).clamp(px(72.), px(360.)))
                 .overflow_y_scroll()
                 .v_flex()
                 .p(px(6.))

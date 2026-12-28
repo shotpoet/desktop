@@ -274,6 +274,6 @@ impl Room {
             Link::Save(access) => self.request(Method::PUT, "share")?.json(&json!({"access": access})),
             Link::Revoke => self.request(Method::DELETE, "share")?,
         };
-        self.client.json(request).await
+        self.client.json(request.timeout(Duration::from_secs(20))).await
     }
 }

@@ -159,8 +159,11 @@ impl Canvas {
                     (current.point, current.nodes.clone(), current.view)
                 };
                 let room = connection.clone();
+                let started = Instant::now();
                 let reply = shotpoet_core::spawn(async move { room.presence_with_view(point, &nodes, view).await }).await;
                 let gap = match reply {
+                    // 位置更新按发送时间间隔合并，等待响应的时间计入本次间隔
+                    Ok(Ok(())) => PRESENCE_GAP.saturating_sub(started.elapsed()),
                     Ok(Err(err @ (Error::Unauthorized | Error::Status { status: 403 | 404, .. }))) => {
                         let _ = this.update(cx, |this, cx| this.check_room_access(&err, cx));
                         Duration::from_secs(4)
@@ -168,7 +171,9 @@ impl Canvas {
                     Ok(Err(Error::RateLimited { retry_after, .. })) => Duration::from_secs(retry_after.unwrap_or(60).max(1)),
                     _ => PRESENCE_GAP,
                 };
-                cx.background_executor().timer(gap).await;
+                if !gap.is_zero() {
+                    cx.background_executor().timer(gap).await;
+                }
             }
         }));
     }
