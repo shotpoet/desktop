@@ -131,11 +131,8 @@ jobs:
         run: |
           command -v pkg-config || brew install pkgconf
           if [[ "$(uname -m)" == x86_64 && ! -f packaging/ffmpeg/out/macos-x64/.ready ]]; then
-            cd "$RUNNER_TEMP"
-            curl -fsSL --retry 3 -o nasm.zip https://www.nasm.us/pub/nasm/releasebuilds/3.01/macosx/nasm-3.01-macosx.zip
-            echo '400b797db8fc7cb7046db0dda996fbae779f388869db39896f82cfac0534e94c  nasm.zip' | shasum -a 256 -c -
-            unzip -q nasm.zip nasm-3.01/nasm
-            echo "$RUNNER_TEMP/nasm-3.01" >> "$GITHUB_PATH"
+            packaging/ffmpeg/prepare-nasm.sh "$RUNNER_TEMP/asm"
+            echo "$RUNNER_TEMP/asm" >> "$GITHUB_PATH"
           fi
       - name: Install build dependencies (Windows)
         if: matrix.platform == 'windows'
