@@ -10,7 +10,7 @@ use shotpoet_core::agent::{Asset, AssetQuote, MediaSource};
 
 use super::cover::{ImageOptions, asset_image, episode_tags, generating_cover, progress_bar, ring_spinner};
 use super::kit::{Kind, alpha, ring};
-use super::{AssetsStage, picker};
+use super::{AssetsStage, Picker, picker};
 use crate::i18n::{t, t_with, translate_server};
 use crate::store::{
     AppStore,
@@ -156,7 +156,9 @@ impl AssetsStage {
             ));
         }
 
-        cards.push(self.new_card(p, source.assets.creating, card_width, &this, source));
+        if source.asset_project().is_some() {
+            cards.push(self.new_card(p, source.assets.creating, card_width, &this, source, cx));
+        }
 
         if animating {
             window.request_animation_frame();
@@ -426,11 +428,13 @@ impl AssetsStage {
     }
 
     /// 新建卡：虚线描边，`新建` 空资产并打开详情窗的 AI 修改，`资源库` 选一张图作为第 1 版
-    fn new_card(&self, p: Palette, busy: bool, width: f32, this: &Entity<Self>, source: &AppStore) -> AnyElement {
+    fn new_card(&self, p: Palette, busy: bool, width: f32, this: &Entity<Self>, source: &AppStore, cx: &App) -> AnyElement {
         let kind = self.kind;
         let label = t(kind.new_key());
         let store = self.store.clone();
-        let picking = self.picking == Some(kind);
+        let picking = self.picking == Some(Picker::Library);
+        let roles = self.picking == Some(Picker::Characters);
+        let available = source.assets.characters.items.iter().any(|role| role.cover().is_some());
         let button = |id: &'static str| {
             div()
                 .id(id)
@@ -480,7 +484,7 @@ impl AssetsStage {
                                 move |_, window, cx| {
                                     this.update(cx, |this, cx| {
                                         if !busy && !this.recently_dismissed() {
-                                            this.picking = if this.picking == Some(kind) { None } else { Some(kind) };
+                                            this.picking = Some(Picker::Library);
                                             window.focus(&this.focus, cx);
                                             this.store.update(cx, |store, cx| store.load_library(cx));
                                             cx.notify();
@@ -495,15 +499,17 @@ impl AssetsStage {
 
                         wrapper.child(picker::picker(
                             p,
-                            source,
-                            picker::Side::Below,
-                            5,
+                            &self.store,
+                            cx,
+                            false,
                             move |_, _, cx| outside.update(cx, |this, cx| this.dismiss(cx)),
                             move |image, _, cx| {
                                 let source = MediaSource::Library(image.id.clone());
 
                                 this.update(cx, |this, cx| {
-                                    this.picking = None;
+                                    if this.picking.take() != Some(Picker::Library) || this.kind != kind {
+                                        return;
+                                    }
                                     this.store.update(cx, |store, cx| store.asset_create(kind.id(), Some(source), cx));
                                     cx.notify();
                                 });
@@ -511,6 +517,51 @@ impl AssetsStage {
                         ))
                     }),
             )
+            .when(kind == Kind::Character && (available || roles), |card| {
+                let open = this.clone();
+                let close = this.clone();
+                let select = this.clone();
+                card.child(
+                    div()
+                        .relative()
+                        .child(
+                            button("new-from-characters")
+                                .when(roles, |button| button.bg(p.alpha1))
+                                .child(icon("asset-character", 20, p.primary))
+                                .child(t("canvasLibrary.title"))
+                                .on_click(move |_, window, cx| {
+                                    open.update(cx, |this, cx| {
+                                        if !busy && !this.recently_dismissed() {
+                                            this.picking = Some(Picker::Characters);
+                                            window.focus(&this.focus, cx);
+                                            this.store.update(cx, |store, cx| store.open_characters(false, cx));
+                                            cx.notify();
+                                        }
+                                    })
+                                }),
+                        )
+                        .when(roles, |wrapper| {
+                            wrapper.child(picker::characters(
+                                p,
+                                &self.store,
+                                cx,
+                                None,
+                                move |_, _, cx| close.update(cx, |this, cx| this.dismiss(cx)),
+                                move |role, _, cx| {
+                                    select.update(cx, |this, cx| {
+                                        if this.picking.take() != Some(Picker::Characters) || this.kind != Kind::Character {
+                                            return;
+                                        }
+                                        if let Some(key) = role {
+                                            this.store.update(cx, |store, cx| store.import_character(&key, cx));
+                                        }
+                                        cx.notify();
+                                    })
+                                },
+                            ))
+                        }),
+                )
+            })
             .when(busy, |card| card.child(div().absolute().top(px(12.)).right(px(12.)).child(ring_spinner(p, 20.0, 1.0))))
             .with_animation(
                 SharedString::from(format!("fade-new-{}", kind.id())),

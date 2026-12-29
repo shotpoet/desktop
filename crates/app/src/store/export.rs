@@ -596,6 +596,7 @@ fn downloads() -> Option<PathBuf> {
 mod canvas;
 #[derive(Clone)]
 pub struct CanvasFilm {
+    pub edit: Option<String>,
     pub upload: String,
     pub name: String,
 }
@@ -972,7 +973,7 @@ impl AppStore {
                 self.notify_export(t_with("agent.editing.exportUploadFailed", &[("name", name.clone())]), false, cx);
             }
             if let Some(upload) = record.upload {
-                cx.emit(CanvasFilm { upload, name });
+                cx.emit(CanvasFilm { edit: record.edit, upload, name });
             }
             cx.notify();
             return;

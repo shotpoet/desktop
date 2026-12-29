@@ -10,13 +10,19 @@ use shotpoet_editor::Edit;
 
 use super::widgets::{Tip as _, inset_ring, pill};
 use super::{Choice, Dialog, EditingStage, Menu, PickCallback};
-use crate::i18n::{t, t_with};
+use crate::i18n::{Language, language, t, t_with};
 use crate::store::editing::edit_id;
 use crate::theme::{Palette, Typography};
 use crate::ui::icon;
 
 fn episode_tag(number: i64) -> String {
     format!("EP {number:02}")
+}
+
+fn cut_time(timestamp: i64) -> Option<String> {
+    let time = chrono::DateTime::from_timestamp_millis(timestamp)?.with_timezone(&chrono::Local);
+    let format = if language() == Language::Es { "%-d/%-m %H:%M" } else { "%-m/%-d %H:%M" };
+    Some(time.format(format).to_string())
 }
 
 /// 菜单里的一行：高 36、圆角 12，选中项 `surface-hover` 底
@@ -85,6 +91,11 @@ impl EditingStage {
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.menu = Some(Menu::Cuts);
                     this.renaming = None;
+                    this.store.update(cx, |store, cx| {
+                        if store.canvas_board.is_some() && store.account.workspace.is_some() && !store.editing.playing {
+                            store.refresh_canvas_cuts(cx);
+                        }
+                    });
                     cx.notify();
                 }))
         });
@@ -205,22 +216,23 @@ impl EditingStage {
             let explicit = matches!(event, Some(InputEvent::PressEnter { .. }));
             let name = self.name_input.read(cx).value().trim().to_owned();
             self.store.update(cx, |store, cx| {
-                let Some(edit) = store.current_edit().filter(|edit| edit_id(edit) == target.id) else {
+                let Some(edit) = store.scope_edits().into_iter().find(|edit| store.cut_matches(edit, &target.id)) else {
                     store.notify_editing(t("canvasCuts.review"), false, cx);
                     return;
                 };
-                store.editing.cut_name_drafts.remove(&target.id);
+                let id = edit_id(&edit);
+                store.editing.cut_name_drafts.remove(&id);
                 if name.is_empty() || name == target.original || name == edit.name {
                     return;
                 }
-                if store.canvas_board.is_some() && (edit.name != target.original || (target.restored && !explicit)) {
-                    store.editing.cut_name_drafts.insert(target.id, name);
+                if edit.name != target.original || (target.restored && !explicit) {
+                    store.editing.cut_name_drafts.insert(id, name);
                     if edit.name != target.original {
                         store.notify_editing(t("canvas.history.renameConflict"), false, cx);
                     }
                     return;
                 }
-                store.rename_cut(name, cx);
+                store.rename_cut(edit, name, cx);
             });
         }
 
@@ -231,10 +243,16 @@ impl EditingStage {
     /// 弹出的菜单：锚在触发的胶囊下方，点击遮罩关闭
     pub(super) fn render_menu(&mut self, p: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu = self.menu.clone()?;
+        let compare = matches!(menu, Menu::Compare);
+        if compare && self.store.read(cx).rough_comparison().is_none() {
+            self.menu = None;
+            return None;
+        }
         let anchor = match &menu {
             Menu::Scope => "pill:scope".to_owned(),
             Menu::Cuts => "pill:cuts".to_owned(),
             Menu::Updates => "pill:updates".to_owned(),
+            Menu::Compare => "pill:compare".to_owned(),
             Menu::Choice(choice) => choice.anchor.clone(),
         };
         let bounds = self.bounds_of(&anchor)?;
@@ -242,8 +260,9 @@ impl EditingStage {
 
         let (width, body) = match menu {
             Menu::Scope => (256., self.scope_menu(p, cx)),
-            Menu::Cuts => (288., self.cuts_menu(p, cx)),
+            Menu::Cuts => (320., self.cuts_menu(p, cx)),
             Menu::Updates => (320., self.updates_menu(p, cx)),
+            Menu::Compare => (360., self.comparison_menu(p, cx)),
             Menu::Choice(choice) => (f32::from(bounds.size.width).max(120.), self.choice_menu(choice, p, cx)),
         };
 
@@ -254,6 +273,24 @@ impl EditingStage {
             .max_h(px(420.))
             .overflow_y_scroll()
             .p_2()
+            .when(compare, |panel| {
+                panel
+                    .w(px(width).min(self.last_size.width - px(32.)))
+                    .max_h(px(480.).min(self.last_size.height - px(32.)))
+                    .p_3()
+                    .gap_3()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            this.focus.focus(window, cx);
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                        this.menu = None;
+                        cx.notify();
+                    }))
+            })
             .rounded(px(20.))
             .bg(p.surface)
             .shadow(p.popover())
@@ -338,7 +375,7 @@ impl EditingStage {
         for edit in &edits {
             let selected = current.as_ref().is_some_and(|current| edit_id(current) == edit_id(edit));
 
-            if selected && self.renaming.as_ref().is_some_and(|target| target.id == edit_id(edit)) {
+            if self.renaming.as_ref().is_some_and(|target| store.cut_matches(edit, &target.id)) {
                 rows.push(
                     div()
                         .h_flex()
@@ -358,15 +395,48 @@ impl EditingStage {
             }
 
             let id = edit_id(edit);
+            let target = id.clone();
+            let original = edit.name.clone();
+            let rename = div()
+                .id(SharedString::from(format!("cut-rename-{id}")))
+                .flex_none()
+                .flex()
+                .size(px(28.))
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .hover(|style| style.bg(p.surface_pressed))
+                .tip(t("agent.editing.renameCut"))
+                .child(icon("edit", 16, p.secondary))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    let draft = this.store.read(cx).editing.cut_name_drafts.get(&target).cloned();
+                    this.renaming = Some(super::CutRename { id: target.clone(), original: original.clone(), restored: draft.is_some() });
+                    let value = draft.unwrap_or_else(|| original.clone());
+                    this.name_input.update(cx, |input, cx| {
+                        input.set_value(value, window, cx);
+                        input.focus(window, cx);
+                    });
+                    window.dispatch_action(Box::new(gpui_kit::component::input::SelectAll), cx);
+                    cx.notify();
+                }));
 
             rows.push(
                 menu_row(SharedString::from(format!("cut-{id}")), selected, p)
                     .child(div().flex_1().min_w_0().truncate().px_1().child(edit.name.clone()))
                     .when(selected, |row| row.child(icon("check", 16, p.accent)))
+                    .when_some(edit.created_at.filter(|ms| *ms > 0).and_then(cut_time), |row, time| {
+                        row.child(div().flex_none().t_caption().text_color(p.tertiary).child(time))
+                    })
+                    .child(rename)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.menu = None;
-                        this.scroll = point(0., 0.);
-                        this.store.update(cx, |store, cx| store.choose_edit(&id, cx));
+                        if !selected {
+                            this.scroll = point(0., 0.);
+                            this.store.update(cx, |store, cx| store.choose_edit(&id, cx));
+                        }
+                        cx.notify();
                     }))
                     .into_any_element(),
             );
@@ -397,25 +467,6 @@ impl EditingStage {
                         let name = this.store.read(cx).cut_copy_name(&duplicate);
                         let timeline = duplicate.timeline.clone();
                         this.store.update(cx, |store, cx| store.create_cut(Some(name), Some(timeline), cx));
-                    }))
-                    .into_any_element(),
-            );
-
-            let name = edit.name.clone();
-            let id = edit_id(&edit);
-
-            rows.push(
-                action("cut-rename", "edit", t("agent.editing.renameCut"), p)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let draft = this.store.read(cx).editing.cut_name_drafts.get(&id).cloned();
-                        this.renaming = Some(super::CutRename { id: id.clone(), original: name.clone(), restored: draft.is_some() });
-                        let value = draft.unwrap_or_else(|| name.clone());
-                        this.name_input.update(cx, |input, cx| {
-                            input.set_value(value, window, cx);
-                            input.focus(window, cx);
-                        });
-                        window.dispatch_action(Box::new(gpui_kit::component::input::SelectAll), cx);
-                        cx.notify();
                     }))
                     .into_any_element(),
             );

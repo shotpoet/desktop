@@ -16,6 +16,8 @@ use crate::store::{AppStore, SessionExpired};
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
 
+mod compare;
+
 const TARGETS: [u32; 5] = [0, 15, 30, 60, 90];
 
 pub(in crate::stages) struct RoughDialog {
@@ -36,12 +38,18 @@ struct Close;
 impl EventEmitter<Close> for RoughDialog {}
 
 impl EditingStage {
+    pub(super) fn compact_cut_tools(&self) -> bool {
+        self.bounds_of("body").map_or(self.last_size.width, |bounds| bounds.size.width) < px(1120.)
+    }
+
     pub(super) fn rough_button(&self, p: Palette, cx: &Context<Self>) -> AnyElement {
         let store = self.store.read(cx);
         let busy = store.editing.roughing;
         let disabled = busy || store.rough_footage().0 == 0;
         let label = t(if busy { "canvas.cut.roughBusy" } else { "canvas.cut.rough" });
         pill("cut-rough", self.rough.is_some(), p)
+            .role(Role::Button)
+            .aria_label(label.clone())
             .tip(label.clone())
             .when(busy, |button| {
                 button.child(icon("progress-ring", 16, p.accent).with_animation(
@@ -51,7 +59,8 @@ impl EditingStage {
                 ))
             })
             .when(!busy, |button| button.child(icon("enhance", 16, p.secondary)))
-            .child(div().min_w_0().truncate().child(label))
+            .when(self.compact_cut_tools(), |button| button.px(px(8.)).flex_none())
+            .when(!self.compact_cut_tools(), |button| button.child(div().min_w_0().truncate().child(label)))
             .when(disabled, |button| button.opacity(0.48).cursor_default())
             .when(!disabled, |button| {
                 button.on_click(cx.listener(|this, _, window, cx| {
@@ -92,8 +101,11 @@ impl EditingStage {
                         dialog.quote(cx);
                         dialog
                     });
-                    cx.subscribe(&dialog, |this, _, _: &Close, cx| {
+                    cx.subscribe_in(&dialog, window, |this, _, _: &Close, window, cx| {
                         this.rough = None;
+                        if this.cut_view != super::CutView::Closed {
+                            this.focus.focus(window, cx);
+                        }
                         cx.notify();
                     })
                     .detach();

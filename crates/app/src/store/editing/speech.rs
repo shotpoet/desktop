@@ -156,13 +156,7 @@ impl AppStore {
             .iter()
             .flat_map(|track| &track.items)
             .map(|item| {
-                let title = self
-                    .board
-                    .as_ref()
-                    .and_then(|board| board.upload_title(item))
-                    .or(item.upload.as_deref())
-                    .or(item.media.as_deref())
-                    .unwrap_or(&item.key);
+                let title = self.clip_title(item).or(item.upload.as_deref()).or(item.media.as_deref()).unwrap_or(&item.key);
                 (item.key.clone(), title.to_owned())
             })
             .collect();

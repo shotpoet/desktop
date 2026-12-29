@@ -27,8 +27,8 @@ pub(super) enum Drag {
 }
 
 pub(super) struct Strip {
-    movie: Movie,
-    editor: EntityId,
+    pub(super) movie: Movie,
+    pub(super) editor: EntityId,
     model: Value,
     spec: Value,
     loading: Option<Task<()>>,
@@ -37,6 +37,9 @@ pub(super) struct Strip {
     frame_task: Option<Task<()>>,
     pub(super) frames: Vec<Arc<RenderImage>>,
     pub(super) preview: Option<Arc<RenderImage>>,
+    pub(super) preview_aspect: f32,
+    pub(super) preview_failed: bool,
+    pub(super) keep: bool,
     pub(super) preview_time: f64,
     pub(super) bounds: BoundsCell,
     pub(super) handles: Vec<FocusHandle>,
@@ -174,16 +177,45 @@ impl Canvas {
         };
         let editor = edit.editor.entity_id();
         let spec = &edit.value["draft"]["videoEdit"];
+        // 队友切换了原片版本时，未保存的点位只属于此前显示的首帧
+        if spec["operation"] == "erase"
+            && !array(&spec["points"]).is_empty()
+            && spec["points"] != edit.base["draft"]["videoEdit"]["points"]
+            && edit.save_error.is_none()
+            && self
+                .inspector
+                .ranges
+                .current
+                .as_ref()
+                .is_some_and(|view| view.editor == editor && view.movie.id != movie.id && view.spec["points"] == spec["points"])
+        {
+            self.inspector.ranges.current = None;
+            if let Some(edit) = self.inspector.active.as_mut() {
+                remove(&mut edit.value["draft"]["videoEdit"], "points");
+            }
+            self.schedule_save(cx);
+            return;
+        }
         let model = &edit.value["draft"]["model"];
         let first = spec["at"].as_f64().or_else(|| spec["segments"][0]["start"].as_f64());
         if let Some(view) = self.inspector.ranges.current.as_mut().filter(|v| v.movie == movie && v.editor == editor) {
             let moved = view.spec["segments"] != spec["segments"] || view.spec["at"] != spec["at"];
+            if view.spec["operation"] != spec["operation"] {
+                view.frame_task = None;
+                view.preview = None;
+                view.preview_failed = false;
+                view.keep = false;
+            }
             if view.model != *model || view.spec != *spec || edit.save_error.is_some() {
                 view.drag = None;
                 view.spec = spec.clone();
                 view.model = model.clone();
             }
-            if let Some(time) = first
+            if spec["operation"] == "erase" {
+                if view.decoder.is_some() && view.frame_task.is_none() && view.preview.is_none() && !view.preview_failed {
+                    self.preview_range(0.001, cx);
+                }
+            } else if let Some(time) = first
                 && view.decoder.is_some()
                 && view.strip_task.is_none()
                 && view.frames.is_empty()
@@ -223,6 +255,9 @@ impl Canvas {
             frame_task: None,
             frames: vec![],
             preview: None,
+            preview_aspect: 16. / 9.,
+            preview_failed: false,
+            keep: false,
             preview_time: first.unwrap_or(0.),
             bounds: BoundsCell::default(),
             handles: (0..segments::LIMIT * 2).map(|_| cx.focus_handle().tab_stop(true)).collect(),
@@ -254,17 +289,26 @@ impl Canvas {
         view.preview_time = time;
         let Some(decoder) = view.decoder.as_ref() else { return };
         let end = (decoder.info().duration - 0.001).max(0.);
-        let frame = decoder.request(time.min(end), Size::MaxEdge(320));
+        let editor = view.editor;
+        let movie = view.movie.clone();
+        let edge = if view.spec["operation"] == "erase" { 640 } else { 320 };
+        let frame = decoder.request(time.min(end), Size::MaxEdge(edge));
         view.frame_task = Some(cx.spawn(async move |this, cx| {
-            if let Ok(frame) = frame.await {
-                let image = render_image(&frame);
-                let _ = this.update(cx, |this, cx| {
-                    if let Some(view) = this.inspector.ranges.current.as_mut().filter(|v| v.preview_time == time) {
-                        view.preview = Some(image);
-                        cx.notify();
-                    }
-                });
-            }
+            let preview = frame.await.ok().map(|frame| (frame.width.max(1) as f32 / frame.height.max(1) as f32, render_image(&frame)));
+            let _ = this.update(cx, |this, cx| {
+                let Some(view) =
+                    this.inspector.ranges.current.as_mut().filter(|v| v.editor == editor && v.movie == movie && v.preview_time == time)
+                else {
+                    return;
+                };
+                view.frame_task = None;
+                view.preview_failed = preview.is_none();
+                if let Some((aspect, image)) = preview {
+                    view.preview_aspect = aspect;
+                    view.preview = Some(image);
+                }
+                cx.notify();
+            });
         }));
     }
 

@@ -7,6 +7,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use shotpoet_core::api::account::Team;
 
+use crate::canvas::Canvas;
 use crate::i18n::{self, Language, t};
 use crate::store::AppStore;
 use crate::theme::{self, Palette, Preference, ThemeExt, Typography};
@@ -37,6 +38,17 @@ enum Request {
 }
 
 pub(crate) struct SwitchWorkspace(pub String);
+
+pub(crate) struct OpenCanvasAccount(pub BoundsCell);
+impl EventEmitter<OpenCanvasAccount> for AppStore {}
+
+fn leave_for_account(canvas: Option<&WeakEntity<Canvas>>, next: Rc<dyn Fn(&mut App)>, cx: &mut App) {
+    if let Some(canvas) = canvas {
+        let _ = canvas.update(cx, |this, cx| this.leave_for_account(next, cx));
+    } else {
+        next(cx);
+    }
+}
 
 impl EventEmitter<SwitchWorkspace> for AppStore {}
 
@@ -73,7 +85,7 @@ pub struct Footer {
     loading_teams: Option<Task<()>>,
     /// 当前页面是项目的工作台：积分入口打开项目的积分抽屉，否则打开账户的用量
     in_project: bool,
-    dialog_only: bool,
+    canvas: Option<WeakEntity<Canvas>>,
     account_cell: BoundsCell,
     pill_cell: BoundsCell,
     menu: Option<(Entity<MenuView>, Subscription)>,
@@ -85,6 +97,13 @@ pub struct Footer {
 impl Footer {
     pub fn new(store: Entity<AppStore>, sign_out: Rc<dyn Fn(&mut App)>, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&store, |this, _, open: &OpenCanvasAccount, cx| {
+            if this.canvas.is_some() {
+                this.account_cell = open.0.clone();
+                this.toggle_menu(cx);
+            }
+        })
+        .detach();
         cx.subscribe(&store, |this, _, _: &crate::store::OpenLibrary, cx| this.request(Request::Dialog(Tab::Folder), cx)).detach();
         cx.subscribe(&store, |this, _, _: &crate::store::OpenTeam, cx| this.request(Request::Dialog(Tab::Team), cx)).detach();
         cx.subscribe(&store, |this, _, _: &crate::store::TeamsChanged, cx| this.load_teams(cx)).detach();
@@ -98,7 +117,7 @@ impl Footer {
             teams: Vec::new(),
             loading_teams: None,
             in_project: false,
-            dialog_only: false,
+            canvas: None,
             account_cell: BoundsCell::default(),
             pill_cell: BoundsCell::default(),
             menu: None,
@@ -118,9 +137,10 @@ impl Footer {
         }
     }
 
-    /// 画布占满窗口时，账户区域仅承载磁盘资源库等弹窗
-    pub fn set_dialog_only(&mut self, active: bool, cx: &mut Context<Self>) {
-        self.dialog_only = active;
+    /// 画布使用右上角的账户菜单与共用账户弹窗
+    pub fn set_canvas(&mut self, canvas: Option<WeakEntity<Canvas>>, cx: &mut Context<Self>) {
+        self.canvas = canvas;
+        self.account_cell = BoundsCell::default();
         self.dialog = None;
         self.request = None;
         #[cfg(target_os = "macos")]
@@ -140,7 +160,7 @@ impl Footer {
 
     #[cfg(target_os = "macos")]
     pub(crate) fn has_sidebar(&self) -> bool {
-        !self.dialog_only
+        self.canvas.is_none()
     }
 
     #[cfg(target_os = "macos")]
@@ -210,11 +230,18 @@ impl Footer {
             let checked = current.map_or("", |workspace| workspace.key.as_str()) == key;
             let store = self.store.clone();
             let key = key.to_owned();
+            let canvas = self.canvas.clone();
 
             Entry::Item(
                 Item::new(name, move |_, cx| {
                     if !checked {
-                        store.update(cx, |_, cx| cx.emit(SwitchWorkspace(key.clone())));
+                        let store = store.clone();
+                        let key = key.clone();
+                        leave_for_account(
+                            canvas.as_ref(),
+                            Rc::new(move |cx| store.update(cx, |_, cx| cx.emit(SwitchWorkspace(key.clone())))),
+                            cx,
+                        );
                     }
                 })
                 .icon(icon)
@@ -399,7 +426,9 @@ impl Footer {
         support_entries.push(Entry::Item(Item::new(t("nav.support.terms"), page("/terms.html")).icon("terms")));
         support_entries.push(Entry::Item(Item::new(t("nav.support.privacy"), page("/privacy.html")).icon("privacy")));
 
-        let sign_out = self.sign_out.clone();
+        let canvas = self.canvas.clone();
+        let logout = self.sign_out.clone();
+        let sign_out = Rc::new(move |cx: &mut App| leave_for_account(canvas.as_ref(), logout.clone(), cx));
 
         let mut entries = vec![header, credit, Entry::Item(Item::new(t("nav.manageAccount"), open_tab(Tab::Profile)).icon("account"))];
         entries.extend(self.workspace_menu(cx));
@@ -459,7 +488,7 @@ impl Footer {
             Some((dialog, _)) => dialog.update(cx, |dialog, cx| dialog.select(tab, cx)),
             None => {
                 let store = self.store.clone();
-                let dialog = cx.new(|cx| AccountDialog::new(store, tab, self.dialog_only, window, cx));
+                let dialog = cx.new(|cx| AccountDialog::new(store, tab, self.canvas.is_some(), window, cx));
                 let subscription = cx.subscribe(&dialog, |this, _, _: &DialogEvent, cx| this.dismiss_dialog(cx));
 
                 self.dialog = Some((dialog, subscription));
@@ -528,7 +557,8 @@ impl Render for Footer {
         let menu = self.menu.as_ref().map(|(view, _)| {
             let me = cx.entity().downgrade();
 
-            popup(window, cx, self.account_cell.get(), Place::new(Side::Right, Align::End, 8.).menu(), view.clone(), move |_, cx| {
+            let side = if self.canvas.is_some() { Side::Below } else { Side::Right };
+            popup(window, cx, self.account_cell.get(), Place::new(side, Align::End, 8.).menu(), view.clone(), move |_, cx| {
                 let _ = me.update(cx, |footer, cx| footer.close_menu(cx));
             })
         });
@@ -551,8 +581,8 @@ impl Render for Footer {
             })
         });
 
-        if self.dialog_only {
-            return div().absolute().children(dialog);
+        if self.canvas.is_some() {
+            return div().absolute().children(menu).children(dialog);
         }
 
         div()

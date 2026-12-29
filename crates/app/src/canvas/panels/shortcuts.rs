@@ -6,6 +6,7 @@ use crate::ui::segmented::segmented;
 fn label(name: &str) -> String {
     match name {
         "comment" => t("canvas.comments.add"),
+        "cut" => t("canvas.cut.title"),
         _ => t(&format!("canvas.shortcuts.{name}")),
     }
 }
@@ -138,6 +139,7 @@ impl Canvas {
                     ("duplicate", &["cmd", "D"], true),
                     ("dragCopy", &["alt", "drag"], !self.auto),
                     ("link", &["cmd", "L"], true),
+                    ("disconnect", &["Delete"], true),
                     ("bypass", &["B"], live),
                 ],
                 p,
@@ -205,6 +207,19 @@ impl Canvas {
         } else {
             vec![vec![select(), general()], vec![canvas()]]
         };
+        if self.owner() {
+            columns.last_mut().unwrap().push(section(
+                "cut",
+                &[
+                    ("play", &["space"], true),
+                    ("split", &["S"], true),
+                    ("frameStep", &["←", "→"], true),
+                    ("secondStep", &["shift", "←", "→"], true),
+                    ("ends", &["Home", "End"], true),
+                ],
+                p,
+            ));
+        }
         if w < 546. {
             columns = vec![columns.into_iter().flatten().collect()];
         }

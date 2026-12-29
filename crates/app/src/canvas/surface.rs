@@ -131,7 +131,13 @@ impl Canvas {
         window.prevent_default();
         let editable = !self.read_only && !self.in_run(&id);
         let Some(node) = self.node(&id) else { return };
-        if editable && node["kind"] == "tool" {
+        if node["cut"].is_object() {
+            if self.owner() {
+                self.open_cut_node(&id, window, cx);
+            } else if let Some(rect) = self.boxes.get(&id).copied() {
+                self.focus_card(rect, cx);
+            }
+        } else if editable && node["kind"] == "tool" {
             self.open_director(id, cx);
         } else if editable && matches!(node["kind"].as_str(), Some("text" | "script")) {
             self.focus_inspector(window, cx);
@@ -165,13 +171,13 @@ impl Canvas {
         }
     }
 
-    fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn press(&mut self, event: &MouseDownEvent, lines: &[edges::Line], window: &mut Window, cx: &mut Context<Self>) {
         if self.drag.is_some() {
             return;
         }
         self.focus.focus(window, cx);
         self.inspector.pending_reveal = None;
-        self.panel = None;
+        let dismiss_groups = self.panel.take().is_none() && self.groups_open() && !self.comment_list_open();
         self.anchor = None;
         let pos = self.local(event.position);
         let world = self.world(pos.0, pos.1);
@@ -180,7 +186,7 @@ impl Canvas {
             let clear_on_click = event.button == MouseButton::Left
                 && self.hit(world, true).is_none()
                 && !self.frame_boxes.values().any(|r| r.contains(world));
-            self.drag = Some(Drag::Pan { last: pos, moved: false, clear_on_click });
+            self.drag = Some(Drag::Pan { last: pos, moved: false, clear_on_click, dismiss_groups });
         } else if let Some(id) = self.hit(world, true) {
             let r = self.boxes[&id];
             if event.button == MouseButton::Right {
@@ -220,6 +226,8 @@ impl Canvas {
                     self.bring_into_view();
                 }
             }
+        } else if self.can_edit_edges() && self.press_edge(lines, event, window, cx) {
+            cx.stop_propagation();
         } else if event.button == MouseButton::Right || event.click_count >= 2 {
             self.select(vec![], cx);
             if self.read_only {
@@ -233,7 +241,7 @@ impl Canvas {
             if !multi {
                 self.select(vec![], cx);
             }
-            self.drag = Some(Drag::Select { start: pos, end: None });
+            self.drag = Some(Drag::Select { start: pos, end: None, dismiss_groups: dismiss_groups && !multi });
         }
         cx.notify();
     }
@@ -291,7 +299,7 @@ impl Canvas {
                 *last = pos;
                 *moved = true;
             }
-            Some(Drag::Select { start, end }) => {
+            Some(Drag::Select { start, end, .. }) => {
                 if end.is_none() && (pos.0 - start.0).hypot(pos.1 - start.1) <= 4. {
                     return;
                 }
@@ -375,14 +383,17 @@ impl Canvas {
         let world = self.world(pos.0, pos.1);
         match self.drag.take() {
             None => return,
-            Some(Drag::Pan { moved, clear_on_click, .. }) => {
+            Some(Drag::Pan { moved, clear_on_click, dismiss_groups, .. }) => {
                 if moved {
                     self.viewport_changed(cx);
                 } else if clear_on_click {
+                    if dismiss_groups {
+                        self.dismiss_groups();
+                    }
                     self.select(vec![], cx);
                 }
             }
-            Some(Drag::Select { start, end: Some(end) }) => {
+            Some(Drag::Select { start, end: Some(end), .. }) => {
                 // 松手时将命中的节点按排版顺序追加到选区，最后一个是主选节点
                 let rect = Rect::between(self.world(start.0, start.1), self.world(end.0, end.1));
                 let hit = |id: &str| self.boxes.get(id).is_some_and(|r| r.overlaps(rect));
@@ -395,7 +406,11 @@ impl Canvas {
                 }
                 self.select(selected, cx);
             }
-            Some(Drag::Select { end: None, .. }) => {}
+            Some(Drag::Select { end: None, dismiss_groups, .. }) => {
+                if dismiss_groups {
+                    self.dismiss_groups();
+                }
+            }
             Some(Drag::Wire { source, mut sources, start, moved, left, port, .. }) => {
                 let inward = port == Port::Input;
                 let version = inward && self.node(&source).is_some_and(|n| self.can_fork_version(n));
@@ -494,7 +509,7 @@ impl Canvas {
         cx.notify();
     }
 
-    fn backdrop(&self, p: Palette, lines: Vec<edges::Line>) -> impl IntoElement {
+    fn backdrop(&self, p: Palette, lines: Rc<Vec<edges::Line>>) -> impl IntoElement {
         let pan = self.camera;
         let mut step = 24. * self.scale;
         while step < 14. {
@@ -519,7 +534,7 @@ impl Canvas {
                     }
                     y += step;
                 }
-                for line in lines {
+                for line in lines.iter() {
                     line.paint(bounds.origin, p, window);
                 }
             },
@@ -537,28 +552,30 @@ impl Canvas {
             return None;
         }
         let selected = self.selected.iter().any(|s| s == id);
-        let marked = matches!(self.drag, Some(Drag::Select { start, end: Some(end) })
+        let marked = matches!(self.drag, Some(Drag::Select { start, end: Some(end), .. })
             if Rect::between(start, end).overlaps(Rect {x, y, w, h}) && n["upload"]["output"]["pending"] != true);
         let media = media(n);
         let out = output(n);
         let glyph = match media {
             "text" => "text",
             "script" => "agent-script",
+            "tool" if n["cut"].is_object() => "agent-editing",
             "tool" => "cube",
             "video" => "type-video",
             "audio" => "music",
             _ => "type-image",
         };
+        let fit = if n["cut"].is_object() { ObjectFit::Cover } else { ObjectFit::Contain };
         let content = if matches!(media, "text" | "script") {
             self.text_face(n, h, selected, p, cx)
-        } else if media == "tool"
+        } else if n["scene"].is_object()
             && let Some(image) = self.director_thumbnail(n)
         {
             img(image).object_fit(ObjectFit::Contain).size_full().into_any_element()
         } else if let Some(image) = preview(n).and_then(|path| self.store.read(cx).image(path)) {
-            img(image).object_fit(ObjectFit::Contain).size_full().into_any_element()
+            img(image).object_fit(fit).size_full().into_any_element()
         } else if let Some(poster) = self.video_posters.get(n) {
-            img(poster.image.clone()).object_fit(ObjectFit::Contain).size_full().into_any_element()
+            img(poster.image.clone()).object_fit(fit).size_full().into_any_element()
         } else if out["status"] == "failed" && out["error"] == "Cancelled by the user" {
             cover("close", "errors.agent.assetCancelled", p).into_any_element()
         } else if out["status"] == "failed" {
@@ -575,6 +592,7 @@ impl Canvas {
                 cover(
                     glyph,
                     match media {
+                        "tool" if n["cut"].is_object() => "canvas.labels.cut",
                         "audio" => "common.audio",
                         "video" if out["status"] == "succeeded" => "common.video",
                         _ => "canvas.node.waiting",
@@ -666,6 +684,8 @@ impl Canvas {
         };
         let preview = self.placed_wire_preview(hit.is_none());
         let (lines, labels) = self.edges(preview.map(|(rect, _)| rect), p, cx);
+        let lines = Rc::new(lines);
+        let hover_lines = lines.clone();
         let mut stage = div()
             .id("board-surface")
             .relative()
@@ -674,12 +694,20 @@ impl Canvas {
             .bg(p.background)
             .when(self.space || self.hand, |d| d.cursor(CursorStyle::OpenHand))
             .capture_any_mouse_down(cx.listener(|this, e, window, cx| this.capture_card_click(e, window, cx)))
-            .on_hover(cx.listener(|this, over: &bool, _, _| {
+            .on_hover(cx.listener(|this, over: &bool, _, cx| {
                 if !*over {
                     this.presence(None);
+                    this.leave_edge(cx);
                 }
             }))
-            .on_mouse_move(cx.listener(|this, e, _, cx| this.motion(e, cx)))
+            .on_mouse_move(cx.listener(move |this, e, _, cx| {
+                this.motion(e, cx);
+                if e.pressed_button.is_none() && this.can_edit_edges() {
+                    this.hover_edge(&hover_lines, this.local(e.position), cx);
+                } else {
+                    this.leave_edge(cx);
+                }
+            }))
             .on_pinch(cx.listener(|this, event: &PinchEvent, _, cx| {
                 this.zoom(this.local(event.position), this.scale * (1. + event.delta), cx);
                 cx.stop_propagation();
@@ -704,10 +732,11 @@ impl Canvas {
                 cx.stop_propagation();
             }))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| this.drop_files(paths, window, cx)))
-            .child(self.backdrop(p, lines));
+            .child(self.backdrop(p, lines.clone()));
         for button in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
+            let lines = lines.clone();
             stage = stage
-                .on_mouse_down(button, cx.listener(|this, e, window, cx| this.press(e, window, cx)))
+                .on_mouse_down(button, cx.listener(move |this, e, window, cx| this.press(e, &lines, window, cx)))
                 .on_mouse_up(button, cx.listener(|this, e, window, cx| this.release(e, window, cx)))
                 .on_mouse_up_out(
                     button,
@@ -721,8 +750,9 @@ impl Canvas {
                     }),
                 );
         }
+        let leaving = self.leaving_frames();
         for frame in &self.frames {
-            stage = stage.children(self.frame_backdrop(frame, p));
+            stage = stage.children(self.frame_backdrop(frame, leaving.contains(key(frame)), p));
         }
         stage = stage.children(labels);
         let mut tags: HashMap<&str, Vec<&Value>> = HashMap::new();
@@ -764,7 +794,7 @@ impl Canvas {
         if let Some((rect, glyph)) = preview {
             stage = stage.child(self.wire_card(rect, glyph, p));
         }
-        if let Some(Drag::Select { start, end: Some(end) }) = self.drag {
+        if let Some(Drag::Select { start, end: Some(end), .. }) = self.drag {
             let area = Rect::between(start, end);
             stage = stage.child(
                 div()

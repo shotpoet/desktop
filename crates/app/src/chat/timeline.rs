@@ -352,13 +352,7 @@ impl ChatPanel {
         };
 
         if kind == "script" {
-            let body = self
-                .store
-                .read(cx)
-                .board
-                .as_ref()
-                .and_then(|board| board.script.as_ref().map(|script| script.body.clone()))
-                .unwrap_or_default();
+            let body = self.store.read(cx).board.as_ref().map(crate::stages::script::preview_body).unwrap_or_default();
             let title = script_preview(&body).title;
             let title = if title.is_empty() { t("agent.script.title") } else { title };
             let delta = content.delta.filter(|delta| *delta != 0).map(|delta| {

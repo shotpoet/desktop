@@ -20,7 +20,7 @@ use smallvec::smallvec;
 
 use super::preview_overlay::{overlays, prepare_timeline};
 use crate::i18n::t;
-use crate::store::{AppStore, PreviewEvent, PreviewState};
+use crate::store::{AppStore, Material, PreviewEvent, PreviewState, material_of};
 use crate::theme::{ThemeExt, Typography};
 use crate::ui::icon;
 
@@ -216,6 +216,8 @@ pub struct PreviewView {
     ratio: f64,
     resolution: String,
     engine: Option<Engine>,
+    sources_revision: u64,
+    sources: Vec<Option<Material>>,
     loading: bool,
     serial: u64,
     image: Option<Arc<RenderImage>>,
@@ -251,6 +253,8 @@ impl PreviewView {
             ratio: 16.0 / 9.0,
             resolution: "1080p".to_owned(),
             engine: None,
+            sources_revision: 0,
+            sources: Vec::new(),
             loading: false,
             serial: 0,
             image: None,
@@ -341,10 +345,27 @@ impl PreviewView {
         }
     }
 
-    fn on_store(&mut self, cx: &mut Context<Self>) {
-        let ready = self.store.read(cx).board.is_some();
+    fn timeline_sources(&self, store: &AppStore) -> Vec<Option<Material>> {
+        let Some(board) = store.board.as_ref() else { return Vec::new() };
+        self.timeline
+            .tracks
+            .iter()
+            .flat_map(|track| &track.items)
+            .filter(|item| item.has_source())
+            .map(|item| material_of(board, item))
+            .collect()
+    }
 
-        if ready && self.engine.is_none() && !self.loading && !self.timeline.tracks.is_empty() {
+    fn on_store(&mut self, cx: &mut Context<Self>) {
+        let store = self.store.read(cx);
+        if store.board.is_none() || self.timeline.tracks.is_empty() {
+            return;
+        }
+
+        // 时间线可能先于素材到达，只在当前片段引用的原件变化时重建预览
+        let changed = self.sources_revision != store.sources_revision && self.sources != self.timeline_sources(store);
+        self.sources_revision = store.sources_revision;
+        if changed || (self.engine.is_none() && !self.loading) {
             self.reload(cx);
         }
     }
@@ -387,7 +408,10 @@ impl PreviewView {
             engine.player.pause();
         }
 
-        let Some(materials) = self.store.read(cx).materials() else {
+        let store = self.store.read(cx);
+        self.sources_revision = store.sources_revision;
+        self.sources = self.timeline_sources(store);
+        let Some(materials) = store.materials() else {
             self.loading = false;
             cx.notify();
 

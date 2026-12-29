@@ -22,7 +22,7 @@
   "workspace": {
     "assets": "資產",
     "storyboard": "故事板",
-    "editing": "剪輯",
+    "editing": "剪輯台",
     "fullscreen": "全螢幕",
     "export": "匯出",
     "credits": "點數",
@@ -97,9 +97,15 @@
     "rewindFailed": "無法回退",
     "ago": {
       "now": "現在",
-      "minutes": { "other": "{count}分鐘前" },
-      "hours": { "other": "{count}小時前" },
-      "days": { "other": "{count}天前" }
+      "minutes": {
+        "other": "{count}分鐘前"
+      },
+      "hours": {
+        "other": "{count}小時前"
+      },
+      "days": {
+        "other": "{count}天前"
+      }
     }
   },
   "composer": {
@@ -125,7 +131,9 @@
     "queued": "Agent 本輪結束後依次發送",
     "sendNow": "立即發送",
     "edit": "編輯",
-    "unqueue": "移除"
+    "unqueue": "移除",
+    "context": "上下文已用 {percent}%",
+    "contextNote": "用滿後，較早的訊息會整理成摘要。"
   },
   "steps": {
     "thinking": "思考中",
@@ -250,7 +258,74 @@
       "undo": "復原",
       "redo": "重做"
     },
-    "download": "下載劇本"
+    "download": "下載劇本",
+    "overview": "總覽與設定",
+    "screenplay": "分場劇本",
+    "dialogue": "台詞本",
+    "dialogueHint": "唯讀 · 自動擷取自劇本，點擊台詞可跳轉編輯",
+    "backToScript": "返回劇本",
+    "noDialogue": "分場劇本裡還沒有台詞",
+    "allRoles": "全部角色",
+    "narration": "旁白",
+    "downloadDialogue": "下載台詞本",
+    "downloadRole": "下載{name}的台詞",
+    "screenplayPlaceholder": "每場先寫場次標題，再寫動作與台詞。",
+    "noEpisodes": "還沒有分集",
+    "scenes": {
+      "other": "{count} 場"
+    },
+    "lines": {
+      "other": "{count} 句台詞"
+    },
+    "estimate": "約 {duration}",
+    "target": "目標 {duration}",
+    "setTarget": "設定目標",
+    "fit": {
+      "short": "比目標短 {percent}%",
+      "long": "比目標長 {percent}%"
+    },
+    "targetTitle": "目標時長",
+    "targetPlaceholder": "秒數，或 1:30",
+    "clearTarget": "清除",
+    "saveTarget": "儲存",
+    "targetFailed": "目標時長儲存失敗",
+    "speakerLines": {
+      "other": "{name} · {count} 句"
+    },
+    "allLines": "全部台詞",
+    "voiceOver": {
+      "other": "畫外音 {count} 句"
+    },
+    "changes": {
+      "show": "顯示與已確認版本相比的改動",
+      "hide": "隱藏改動",
+      "none": "還沒有確認過的版本",
+      "empty": "沒有改動",
+      "count": {
+        "other": "改動 {count} 處"
+      },
+      "position": "改動 {index}/{count}",
+      "previous": "上一處改動",
+      "next": "下一處改動"
+    },
+    "issues": {
+      "preamble": "第一個場次標題之前有正文",
+      "longLine": "台詞過長，一句宜一口氣說完",
+      "speaker": "「{name}」不是角色資產",
+      "run": "連續 {count} 句以上台詞之間沒有動作",
+      "quoted": "動作裡夾著帶引號的話，宜寫成對白",
+      "noAction": "這一場沒有動作",
+      "duplicate": "場次編號 {scene} 重複"
+    },
+    "issueCount": {
+      "other": "{count} 處待看"
+    },
+    "sceneSegments": {
+      "other": "{count} 段 · {duration}"
+    },
+    "sceneStale": "待同步",
+    "sceneStaleTip": "這一場在段落寫好後改過",
+    "uncovered": "這句台詞不在任何段落裡"
   },
   "assets": {
     "character": "角色",
@@ -411,7 +486,7 @@
     "versionFailed": "失敗",
     "versionUnavailable": "無法使用",
     "adopt": "採用",
-    "adoptHint": "採用後可在剪輯中使用",
+    "adoptHint": "採用後可在剪輯台使用",
     "adoptFailed": "無法採用這個版本",
     "download": "下載",
     "more": "段落選項",
@@ -425,7 +500,12 @@
     "deleteSegmentText": "將移除這個段落，之後的段落依序重新編號。它的生成結果和上傳檔案仍保留在資源庫中。",
     "deleteSegmentFailed": "無法刪除段落",
     "failed": "生成失敗",
-    "fileRemoved": "檔案已移除"
+    "fileRemoved": "檔案已移除",
+    "reloadQuote": "重新讀取報價",
+    "quoteFailed": "無法讀取報價",
+    "layoutFrame": "站位圖",
+    "layoutVersions": "站位圖版本",
+    "firstFrame": "首幀"
   },
   "editing": {
     "noExport": "尚未匯出",
@@ -863,5 +943,20 @@
     "relocateFailed": "指定檔案失敗，請再試一次",
     "reveal": "在資料夾中顯示",
     "referenceMissing": "找不到引用的本機檔案，請先重新指定位置"
+  },
+  "notes": {
+    "title": "批註",
+    "add": "批註",
+    "heading": "批註 · {count}",
+    "empty": "在劇本裡選取文字即可新增批註",
+    "placeholder": "修改意見",
+    "save": "新增批註",
+    "addFailed": "批註新增失敗",
+    "remove": "刪除",
+    "removeFailed": "批註刪除失敗",
+    "send": "按批註修改",
+    "sendFailed": "批註傳送失敗",
+    "message": "請按以下批註修改劇本：",
+    "messageItem": "{index}. {place}「{quote}」：{note}"
   }
 }

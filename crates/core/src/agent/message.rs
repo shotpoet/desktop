@@ -27,6 +27,9 @@ pub struct Session {
     /// 对话被回退（含编辑与重试）的次数，消息缓存据此判断对话是否在别处回退过
     #[serde(default)]
     pub rewinds: i64,
+    /// 最近一步上下文占压缩上限的百分比
+    #[serde(default)]
+    pub context: u8,
 }
 
 impl Session {
@@ -84,7 +87,7 @@ pub struct Page {
     pub has_more: bool,
 }
 
-/// 消息里引用的对象：资产、镜头、导出、资源库文件或画布节点，只填一项
+/// 消息里引用的对象：资产、镜头、导出、资源库文件、画布节点或模型，只填一项
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Mention {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -97,6 +100,8 @@ pub struct Mention {
     pub file: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// 要发送的用户消息：`files` 为已在资源库里的文件名（重新发出一条消息时沿用它的附件，只在没有本机附件时随 JSON 发送），

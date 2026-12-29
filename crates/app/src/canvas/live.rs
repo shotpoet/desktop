@@ -59,6 +59,10 @@ impl Canvas {
         !self.room.peers.is_empty()
     }
 
+    pub(super) fn comment_list_open(&self) -> bool {
+        self.room.comments.listing.is_some()
+    }
+
     /// 同一批无坐标节点由在线成员错峰提交，已摆放的节点由服务端拒绝覆盖
     pub(super) fn place_loose(&mut self, cx: &mut Context<Self>) {
         if self.room.placement.is_some()
@@ -116,17 +120,7 @@ impl Canvas {
             loop {
                 cx.background_executor().timer(Duration::from_secs(25)).await;
                 let result = this.update(cx, |this, cx| {
-                    let before = this.room.peers.len();
-                    let mut lost_target = false;
-                    this.room.peers.retain(|client, peer| {
-                        let alive = peer.seen.elapsed() < Duration::from_secs(70);
-                        lost_target |= !alive && this.room.members.is_following(client);
-                        alive
-                    });
-                    if lost_target {
-                        this.room.members.disconnected(false, cx);
-                    }
-                    if before != this.room.peers.len() {
+                    if this.room.expire_peers(cx) {
                         cx.notify();
                     }
                     if !this.room.peers.is_empty() {
@@ -263,7 +257,7 @@ impl Canvas {
     }
 
     /// 重连时立即补齐中断期间的变更，限流期间沿用服务端指定的等候时间
-    fn catch_up(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn catch_up(&mut self, cx: &mut Context<Self>) {
         let retry = self.room.retry_full.take();
         if retry.is_some() || self.room.offline_poll {
             self.room.pull = None;
@@ -309,8 +303,8 @@ impl Canvas {
         match signal {
             Signal::Connected | Signal::Sync => {
                 if self.room.online == Some(false) {
+                    self.wake_inspector_retry();
                     self.expire_peers_after(REJOIN_GRACE, cx);
-                    self.room.members.wait_for_window(cx);
                 }
                 self.room.online = Some(true);
                 self.catch_up(cx);
@@ -320,7 +314,7 @@ impl Canvas {
             Signal::Disconnected => {
                 if self.room.online != Some(false) {
                     self.expire_peers_after(DISCONNECT_GRACE, cx);
-                    self.room.members.disconnected(true, cx);
+                    self.room.members.disconnected(cx);
                 }
                 self.room.online = Some(false);
                 self.pull_live(PRESENCE_GAP, false, cx);
@@ -333,6 +327,7 @@ impl Canvas {
                 if self.read_only || client.is_empty() || client == self.client_key || presence.user.is_empty() {
                     return;
                 }
+                self.room.expire_peers(cx);
                 let stopped_sharing = !join && self.room.members.stopped_sharing(&client, &presence);
                 let peer = members::Participant::received(presence, &client, &self.room.peers, join);
                 self.room.peers.insert(client, peer);
@@ -347,7 +342,7 @@ impl Canvas {
             }
             Signal::Leave { client } => {
                 if self.room.peers.remove(&client).is_some() && self.room.members.is_following(&client) {
-                    self.room.members.disconnected(false, cx);
+                    self.room.members.disconnected(cx);
                 }
             }
             Signal::Workspace => {

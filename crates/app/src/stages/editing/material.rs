@@ -124,7 +124,7 @@ impl EditingStage {
         let ids: std::collections::HashSet<_> = clips.iter().filter_map(|m| m.item.upload.clone()).collect();
         clips.extend(self.store.read(cx).editing.audios.iter().filter(|u| !ids.contains(&u.output.id)).map(|upload| MaterialView {
             key: upload.output.id.clone(),
-            label: if upload.title.is_empty() { upload.output.id.clone() } else { upload.title.clone() },
+            label: upload.display_name().to_owned(),
             badge: None,
             version: None,
             kind: MaterialKind::Audio,
@@ -345,10 +345,8 @@ impl EditingStage {
     /// 资源库里的视频与图片：列成菜单，选中后加入时间线
     fn show_library(&mut self, cx: &mut Context<Self>) {
         let items = self.store.read(cx).editing.library_media.clone();
-        let options: Vec<(String, String)> = items
-            .iter()
-            .map(|upload| (if upload.title.is_empty() { upload.output.id.clone() } else { upload.title.clone() }, upload.output.id.clone()))
-            .collect();
+        let options: Vec<(String, String)> =
+            items.iter().map(|upload| (upload.display_name().to_owned(), upload.output.id.clone())).collect();
 
         if options.is_empty() {
             return;

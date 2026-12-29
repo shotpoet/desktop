@@ -1,5 +1,6 @@
 //! 生成参数、来源角色与引用
 
+use super::super::edges::Wire;
 use super::super::layout::{Rect, media};
 use super::super::results::Source;
 use super::*;
@@ -32,11 +33,13 @@ pub(super) fn quality_label(value: &str) -> String {
     }
 }
 
-pub(super) fn source_name(source: &Value, index: usize) -> String {
-    [&source["name"], &source["upload"]["title"], &source["generation"]["title"], &source["text"]]
-        .into_iter()
-        .map(string)
-        .find(|s| !s.trim().is_empty())
+pub(super) fn source_name(source: &Value, output: Option<&Value>, index: usize) -> String {
+    source["name"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| output.and_then(crate::canvas::edit::display_name))
+        .or_else(|| crate::canvas::edit::custom_title(source))
+        .or_else(|| source["text"].as_str().filter(|s| !s.trim().is_empty()))
         .map(|s| s.chars().take(26).collect::<String>())
         .unwrap_or_else(|| {
             let kind = match media(source) {
@@ -173,6 +176,16 @@ impl Canvas {
             })
             .collect();
         let menu = cx.new(|_| MenuView::new(entries, 248.).max_height(320.));
+        self.show_inspector_menu(at, menu, window, cx);
+    }
+
+    pub(in crate::canvas) fn show_inspector_menu(
+        &mut self,
+        at: Bounds<Pixels>,
+        menu: Entity<MenuView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let sub = cx.subscribe_in(&menu, window, |this, source, _, window, cx| {
             if !this.inspector.menu.as_ref().is_some_and(|(_, open, _)| open == source) {
                 return;
@@ -197,6 +210,43 @@ impl Canvas {
         array(&node["inputs"])
     }
 
+    pub(in crate::canvas) fn can_edit_edges(&self) -> bool {
+        !self.read_only
+            && !self.closing
+            && !self.hand
+            && !self.space
+            && !self.commenting()
+            && self.drag.is_none()
+            && self.inspector.inline.is_none()
+            && self.inspector.menu.is_none()
+    }
+
+    // 按来源、角色和结果序号重新定位，队友调整输入顺序后仍然剪断选中的那一项
+    pub(in crate::canvas) fn cut_edge_input(&mut self, wire: &Wire, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_edit_edges() {
+            return;
+        }
+        if self.in_run(&wire.target) {
+            return toast::error(cx, t("canvas.run.locked"));
+        }
+        let Some(node) =
+            self.node(&wire.target).filter(|n| n["kind"] == "draft" && self.edge_inputs(n).iter().any(|i| wire.matches(i))).cloned()
+        else {
+            return toast::error(cx, t("canvas.draft.conflict"));
+        };
+        self.flush_inspector(cx);
+        self.focus.focus(window, cx);
+        self.bind_editor(&node, window, cx);
+        let Some(edit) = self.inspector.active.as_ref().filter(|e| e.matches(&node) && e.save_error.is_none() && !e.composing(cx)) else {
+            return toast::error(cx, t("canvas.draft.conflict"));
+        };
+        let Some(index) = array(&edit.value["inputs"]).iter().position(|item| wire.matches(item)) else {
+            return toast::error(cx, t("canvas.draft.conflict"));
+        };
+        self.choose_parameter(&format!("input-{index}"), json!("remove"), window, cx);
+        self.flush_inspector(cx);
+    }
+
     pub(in crate::canvas) fn edit_edge(
         &mut self,
         target: &str,
@@ -206,10 +256,10 @@ impl Canvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.read_only || self.in_run(target) || self.hand || self.space || self.drag.is_some() {
+        if !self.can_edit_edges() || self.in_run(target) {
             return;
         }
-        let Some(node) = self.node(target).filter(|n| self.accepts_inputs(n)).cloned() else { return };
+        let Some(node) = self.node(target).filter(|n| n["kind"] == "draft").cloned() else { return };
         self.select(vec![target.to_owned()], cx);
         self.focus.focus(window, cx);
         self.bind_editor(&node, window, cx);
@@ -320,9 +370,11 @@ impl Canvas {
         } else {
             value["draft"][id] = choice;
         }
-        if id == "model" && value["draft"]["videoEdit"].is_object() && edit.value["draft"]["model"] != value["draft"]["model"] {
-            self.fit_video_model(&mut value);
-            self.remember_video_model(&value["draft"]);
+        if id == "model" && edit.value["draft"]["model"] != value["draft"]["model"] {
+            if value["draft"]["videoEdit"].is_object() {
+                self.fit_video_model(&mut value);
+            }
+            self.remember_fixed_model(&value["draft"]);
         }
         reset_extra |= id == "model" && value["draft"]["audio"].is_object();
         if id != "outputs" {
@@ -440,7 +492,7 @@ impl Canvas {
         let mut block = section().child(label(t("canvas.audio.sources"), p));
         for (i, input) in inputs.iter().enumerate() {
             let Some(source) = self.node(string(&input["node"])) else { continue };
-            let name = source_name(source, i);
+            let name = source_name(source, self.input_source(input).map(|(_, out)| out), i);
             if self.boxes.contains_key(string(&input["node"])) {
                 let id = string(&input["node"]).to_owned();
                 block = block.child(

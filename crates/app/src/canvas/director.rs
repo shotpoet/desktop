@@ -226,8 +226,14 @@ impl Canvas {
         !self.read_only && self.director.as_ref().is_some_and(|d| d.saving || d.submitted.is_some() || !merge::same(&d.original, &d.scene))
     }
 
-    pub(super) fn collect_guest_scene_names(&self, notes: &mut guest::Notes) {
+    pub(super) fn collect_guest_scene_names(&self, notes: &mut guest::Notes, cx: &App) {
         let Some(d) = &self.director else { return };
+        if let Some((id, input)) = &d.naming
+            && input.read(cx).is_composing()
+        {
+            let object = array(&d.scene["items"]).iter().any(|item| item["id"] == id.as_str());
+            notes.add(if object { "canvas.director.objects" } else { "canvas.director.cameras" }, &input.read(cx).value());
+        }
         let latest = self.node(&d.id).map(|node| &node["scene"]).unwrap_or(&Value::Null);
         for (group, label) in [("items", "canvas.director.objects"), ("cameras", "canvas.director.cameras")] {
             for entry in array(&d.scene[group]) {

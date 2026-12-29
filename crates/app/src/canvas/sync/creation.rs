@@ -68,6 +68,19 @@ impl Command {
         if !lost && (occupied.is_none() || !matches!(result, Ok((201, _)))) {
             return;
         }
+        // 剪辑节点由方案唯一确定。同伴也可能同时放置，回执不明时只定位
+        if lost && self.placing_cut() {
+            if let Some(edit) = self.path.strip_prefix("/api/canvas/edits/").and_then(|s| s.strip_suffix("/node"))
+                && let Ok(Ok(delta)) = timeout(Duration::from_secs(6), client.canvas_delta(id, board, since)).await
+                && delta.content.at >= since
+                && editable(client, &delta.content)
+                && let Some(node) = delta.content.nodes.iter().find(|n| n["cut"]["edit"] == edit)
+                && !delta.removed.iter().any(|id| id == key(node))
+            {
+                *result = Ok((200, node.clone()));
+            }
+            return;
+        }
         let batch = self.path.ends_with("/nodes/batch")
             && matches!(
                 self.guard.as_deref(),

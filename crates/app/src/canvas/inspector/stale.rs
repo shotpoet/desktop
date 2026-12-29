@@ -8,6 +8,10 @@ use super::*;
 use crate::ui::tooltip;
 use std::borrow::Cow;
 
+fn story_edited(node: &Value) -> bool {
+    node["kind"] == "script" && node["script"].is_object() && node["broken"].as_str().is_some_and(|text| text != string(&node["text"]))
+}
+
 impl Canvas {
     pub(super) fn launch_fields<'a>(&self, edit: &'a Edit) -> Cow<'a, Value> {
         let draft = &edit.value["draft"];
@@ -114,8 +118,19 @@ impl Canvas {
         if !self.owner() || w < 70. || h < 44. || self.hand || self.space || self.commenting() {
             return None;
         }
+        let story = story_edited(node);
         let stale = self.stale_sources(node);
-        if stale.is_empty() {
+        if !story && stale.is_empty() {
+            return None;
+        }
+        if story
+            && (self.breaking_down(key(node))
+                || self
+                    .inspector
+                    .active
+                    .as_ref()
+                    .is_some_and(|edit| edit.matches(node) && self.inspector.inline == Some(edit.editor.entity_id())))
+        {
             return None;
         }
         let raised = media(node) == "audio" || (selected && media(node) == "video");
@@ -125,15 +140,26 @@ impl Canvas {
             return None;
         }
         let id = key(node).to_owned();
-        let value = self.refresh_fields(node, &stale);
-        let fixed = (value["draft"]["videoEdit"].is_object() && self.inspector.video.is_none())
-            || (value["draft"]["audio"].is_object() && self.inspector.audio.is_none());
-        let issue = if self.in_run(&id) {
-            Some(t("canvas.run.locked"))
-        } else if fixed {
-            None
+        let (label_key, label_tip, tip, blocked) = if story {
+            let action = if self.script_video(node) { "canvas.script.fromVideoAgain" } else { "canvas.script.breakdownAgain" };
+            ("canvas.script.edited", t("canvas.script.edited"), t(action), false)
         } else {
-            self.run_blocked(node, &value, &[], cx).or_else(|| self.credit_issue(std::iter::once(&value), cx))
+            let value = self.refresh_fields(node, &stale);
+            let fixed = (value["draft"]["videoEdit"].is_object() && self.inspector.video.is_none())
+                || (value["draft"]["audio"].is_object() && self.inspector.audio.is_none());
+            let issue = if self.in_run(&id) {
+                Some(t("canvas.run.locked"))
+            } else if fixed {
+                None
+            } else {
+                self.run_blocked(node, &value, &[], cx).or_else(|| self.credit_issue(std::iter::once(&value), cx))
+            };
+            let blocked = issue.is_some();
+            let tip = issue.unwrap_or_else(|| {
+                let action = t("canvas.stale.refresh");
+                self.quote_label(&value, cx).map(|price| format!("{action} · {price}")).unwrap_or(action)
+            });
+            ("canvas.stale.label", self.stale_label(&stale), tip, blocked)
         };
         let pending = self
             .inspector
@@ -141,11 +167,7 @@ impl Canvas {
             .iter()
             .chain(&self.inspector.held)
             .any(|edit| edit.matches(node) && (edit.modified() || edit.save_error.is_some()));
-        let enabled = !self.busy && !self.loading && !self.in_run(&id) && (issue.is_none() || pending);
-        let tip = issue.unwrap_or_else(|| {
-            let action = t("canvas.stale.refresh");
-            self.quote_label(&value, cx).map(|price| format!("{action} · {price}")).unwrap_or(action)
-        });
+        let enabled = !self.busy && !self.loading && !self.in_run(&id) && (!blocked || pending);
         let button = div()
             .id("stale-refresh")
             .size(px(28.))
@@ -158,7 +180,13 @@ impl Canvas {
             .when(!enabled, |s| s.opacity(0.48))
             .when(enabled, |s| {
                 s.cursor_pointer().hover(|s| s.bg(p.on_image.opacity(0.16))).on_click(cx.listener(move |this, _, window, cx| {
-                    if pending {
+                    if story {
+                        if let Some(node) = this.node(&id).filter(|node| story_edited(node)).cloned() {
+                            this.select(vec![id.clone()], cx);
+                            this.bind_editor(&node, window, cx);
+                            this.generate_selected(cx);
+                        }
+                    } else if pending {
                         this.reveal(id.clone(), window, cx);
                     } else {
                         this.plan_nodes(vec![id.clone()], cx);
@@ -173,9 +201,9 @@ impl Canvas {
             .h_flex()
             .gap(px(6.))
             .items_center()
-            .tooltip(tooltip::text(self.stale_label(&stale)))
+            .tooltip(tooltip::text(label_tip))
             .child(div().size(px(7.)).rounded_full().flex_none().bg(rgb(0xf8be4a)))
-            .when(w >= 200., |s| s.child(div().max_w(px(w - 82.)).truncate().t_caption().child(t("canvas.stale.label"))));
+            .when(w >= 200., |s| s.child(div().max_w(px(w - 82.)).truncate().t_caption().child(t(label_key))));
         Some(
             div()
                 .absolute()

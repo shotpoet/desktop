@@ -15,6 +15,8 @@ use shotpoet_local::FileKind;
 use super::*;
 use crate::i18n::{t, translate_server};
 
+pub mod characters;
+
 /// 生成请求返回后等待生成中的版本出现的最长时间
 const LAUNCH_WAIT: Duration = Duration::from_secs(10);
 
@@ -43,8 +45,11 @@ pub struct OpenRequest {
 #[derive(Default)]
 pub struct Library {
     pub images: Vec<LibraryImage>,
-    pub loaded: bool,
     pub loading: bool,
+    pub failed: bool,
+    pub count: usize,
+    pub scroll: ScrollHandle,
+    request: u64,
 }
 
 /// 资产卡生成状态的逐帧记录：生成中的版本、刚完成时停在 100% 的片刻与占位淡出
@@ -93,6 +98,7 @@ pub struct AssetsState {
     toast_id: u64,
     pub open: Option<OpenRequest>,
     pub library: Library,
+    pub characters: characters::Characters,
     /// 新建资产进行中
     pub creating: bool,
     /// 添加版本进行中的资产
@@ -106,9 +112,13 @@ pub struct AssetsState {
     pub saving_prompt: HashSet<String>,
 }
 
-/// 站内文件地址的缩略图地址：长边为 `edge` 的 WebP；本机键与带查询串的地址原样返回
+/// 站内缩略图按长边向上取服务端支持的尺寸，本机键与带查询串的地址原样返回
 pub fn thumb(url: &str, edge: u32) -> String {
-    if url.starts_with("/api/files/") && !url.contains('?') { format!("{url}?w={edge}&format=webp") } else { url.to_owned() }
+    if url.contains('?') || !(url.starts_with("/api/files/") || url.starts_with("/api/canvas/shared/")) {
+        return url.to_owned();
+    }
+    let edge = [320, 640, 1024, 2048].into_iter().find(|size| *size >= edge).unwrap_or(2048);
+    format!("{url}?w={edge}&format=webp")
 }
 
 /// 版本对应的文件：产物与是否缺失；`local_copy` 为真表示原文件在云端、本机有保存的副本
@@ -571,6 +581,20 @@ impl AppStore {
         self.board.as_ref()?.assets.iter().find(|asset| asset.key == key)
     }
 
+    fn asset_response<T>(&mut self, epoch: u64, result: &Result<T, Error>, cx: &mut Context<Self>) -> bool {
+        if matches!(result, Err(Error::Unauthorized)) {
+            cx.emit(SessionExpired);
+            return false;
+        }
+        if self.epoch != epoch || self.asset_project().is_none() {
+            return false;
+        }
+        if matches!(result, Err(Error::Status { status: 403 | 404, .. })) {
+            self.recheck_agent_access(cx);
+        }
+        true
+    }
+
     /// 不经计划卡直接生成资产图：成功后切到写入生成块的对话并重新读取工作台，等生成中的版本出现；失败时提示原因；结束后重新报价
     pub fn asset_generate(&mut self, key: &str, expected: i64, cx: &mut Context<Self>) {
         if !self.assets.launching.insert(key.to_owned()) {
@@ -661,7 +685,11 @@ impl AppStore {
 
     /// 新建资产并打开详情窗：空资产直接展开 AI 修改，带来源的作为第 1 版
     pub fn asset_create(&mut self, kind: &str, source: Option<MediaSource>, cx: &mut Context<Self>) {
-        let Some(project) = self.project.clone() else { return };
+        self.create_named_asset(kind, source, String::new(), String::new(), cx);
+    }
+
+    fn create_named_asset(&mut self, kind: &str, source: Option<MediaSource>, name: String, description: String, cx: &mut Context<Self>) {
+        let Some(project) = self.asset_project().map(str::to_owned) else { return };
 
         if self.assets.creating {
             return;
@@ -671,14 +699,35 @@ impl AppStore {
         cx.notify();
 
         let client = self.client.clone();
+        let epoch = self.epoch;
         let kind = kind.to_owned();
         let empty = source.is_none();
 
-        run(cx, async move { client.create_asset(&project, &kind, "", source.as_ref()).await }, move |this, result, cx| {
+        let create = async move {
+            let mut asset = client.create_asset(&project, &kind, &name, source.as_ref()).await?;
+            let mut warning = None;
+            if !description.is_empty() {
+                let patch = AssetPatch { description: Some(description.clone()), ..Default::default() };
+                match client.update_asset(&asset.key, &patch).await {
+                    Ok(()) => asset.description = description,
+                    Err(error) => warning = Some(error),
+                }
+            }
+            Ok((asset, warning))
+        };
+        run(cx, create, move |this, result, cx| {
             this.assets.creating = false;
+            cx.notify();
+            if let Ok((_, Some(Error::Unauthorized))) = &result {
+                cx.emit(SessionExpired);
+                return;
+            }
+            if !this.asset_response(epoch, &result, cx) {
+                return;
+            }
 
             match result {
-                Ok(asset) => {
+                Ok((asset, warning)) => {
                     let key = asset.key.clone();
 
                     if let Some(board) = this.board.as_mut()
@@ -689,11 +738,14 @@ impl AppStore {
 
                     this.refresh_board(cx, |_, _| {});
                     this.assets.open = Some(OpenRequest { key, version: None, edit: empty });
+                    if warning.is_some() {
+                        this.assets_toast(t("canvasLibrary.descriptionFailed"), false, cx);
+                    }
                 }
-                Err(error) => this.assets_toast(failure_text(&error, &t("agent.assets.createFailed")), false, cx),
+                Err(error) => {
+                    this.assets_toast(failure_text(&error, &t("agent.assets.createFailed")), false, cx);
+                }
             }
-
-            cx.notify();
         });
     }
 
@@ -781,7 +833,7 @@ impl AppStore {
 
     /// 加一个版本并设为当前：上传文件或从资源库选图；读取失败时先把版本写进本地
     pub fn asset_add_version(&mut self, key: &str, source: MediaSource, cx: &mut Context<Self>) {
-        if !self.assets.adding.insert(key.to_owned()) {
+        if self.asset_project().is_none() || self.asset(key).is_none() || !self.assets.adding.insert(key.to_owned()) {
             return;
         }
 
@@ -790,9 +842,14 @@ impl AppStore {
         let client = self.client.clone();
         let asset = key.to_owned();
         let target = key.to_owned();
+        let epoch = self.epoch;
 
         run(cx, async move { client.add_asset_version(&target, &source).await }, move |this, result, cx| {
             this.assets.adding.remove(&asset);
+            if !this.asset_response(epoch, &result, cx) || this.asset(&asset).is_none() {
+                cx.notify();
+                return;
+            }
 
             match result {
                 Ok(version) => {
@@ -976,30 +1033,51 @@ impl AppStore {
         });
     }
 
-    /// 读取资源库的图片：打开选图弹层时读取，已读到的不再读取
+    /// 打开选图弹层时读取当前工作区的图片
     pub fn load_library(&mut self, cx: &mut Context<Self>) {
-        if self.assets.library.loading || self.assets.library.loaded {
+        if self.asset_project().is_none() {
             return;
         }
-
-        self.assets.library.loading = true;
+        let request = self.assets.library.request + 1;
+        self.assets.library = Library { loading: true, request, ..Default::default() };
         let client = self.client.clone();
+        let epoch = self.epoch;
+        cx.notify();
 
         run(cx, async move { client.library_images().await }, move |this, result, cx| {
-            this.assets.library.loading = false;
-
-            if let Ok(images) = result {
-                this.assets.library.loaded = true;
-
-                for image in images.iter().take(80) {
-                    let preview = thumb(image.preview.as_deref().unwrap_or(&image.url), 320);
-
-                    this.load_image(&preview, cx);
-                }
-
-                this.assets.library.images = images;
+            if this.assets.library.request != request {
+                return;
             }
+            this.assets.library.loading = false;
             cx.notify();
+            if !this.asset_response(epoch, &result, cx) {
+                this.assets.library.failed = true;
+                return;
+            }
+            match result {
+                Ok(images) => {
+                    this.assets.library.images = images;
+                    this.next_library_page(cx);
+                }
+                Err(_) => {
+                    this.assets.library.failed = true;
+                }
+            }
         });
+    }
+
+    pub fn next_library_page(&mut self, cx: &mut Context<Self>) {
+        let library = &mut self.assets.library;
+        let start = library.count;
+        if start >= library.images.len() || library.scroll.max_offset().y + library.scroll.offset().y >= px(240.) {
+            return;
+        }
+        library.count = (start + 40).min(library.images.len());
+        let previews: Vec<_> =
+            library.images[start..library.count].iter().map(|image| thumb(image.preview.as_deref().unwrap_or(&image.url), 320)).collect();
+        for preview in previews {
+            self.load_image(&preview, cx);
+        }
+        cx.notify();
     }
 }

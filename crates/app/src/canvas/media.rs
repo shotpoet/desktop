@@ -12,7 +12,7 @@ mod video;
 
 pub(super) use asset::Asset;
 pub(super) use extract::{Derivative, Placement};
-pub(super) use replacement::Replacement;
+pub(super) use replacement::{Redirect, Replacement};
 pub(super) use tasks::{Scope, member_limit};
 pub(super) use video::erase::EraseState;
 
@@ -23,6 +23,11 @@ fn ready(node: &Value) -> bool {
 
 fn replaceable(node: &Value) -> bool {
     match node["kind"].as_str() {
+        Some("draft") => {
+            matches!(node["draft"]["kind"].as_str(), Some("image" | "video"))
+                && node["draft"]["videoEdit"].is_null()
+                && node["draft"]["audio"].is_null()
+        }
         Some("asset") => output(node)["pending"] != true && ready(node),
         Some("generation") => !key(&node["generation"]).is_empty() && node["generation"]["sending"] != true && !inspector::running(node),
         _ => false,
@@ -31,7 +36,7 @@ fn replaceable(node: &Value) -> bool {
 
 fn basename(node: &Value) -> String {
     let out = output(node);
-    let name = out["title"].as_str().filter(|title| !title.is_empty()).map(str::to_owned).unwrap_or_else(|| edit::title(node));
+    let name = out["title"].as_str().filter(|title| !title.is_empty()).unwrap_or_else(|| out["id"].as_str().unwrap_or_default());
     let name = name.replace(['/', '\\', ':'], " ");
     let name = name
         .rsplit_once('.')
@@ -43,66 +48,49 @@ fn basename(node: &Value) -> String {
 }
 
 impl Canvas {
-    pub(super) fn media_tools(&self, node: &Value, p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
+    pub(super) fn existing_label(&self, node: &Value, cx: &App) -> Option<&'static str> {
+        if node["kind"] != "draft" || !self.realtime() || !self.can_import(cx) || !replaceable(node) {
+            return None;
+        }
+        Some(if media(node) == "video" { "canvas.draft.existing.video" } else { "canvas.draft.existing.image" })
+    }
+
+    pub(super) fn media_tools(&self, node: &Value, window: &Window, p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
+        if let Some(label) = self.existing_label(node, cx) {
+            return Some(
+                div()
+                    .px(px(16.))
+                    .pb(px(6.))
+                    .flex_none()
+                    .child(
+                        button::outline("draft-existing", t(label))
+                            .small()
+                            .icon("replace")
+                            .busy(self.fetching)
+                            .disabled(self.busy || self.in_run(key(node)))
+                            .on_click(cx.listener(|this, _, window, cx| this.start_replace(window, cx))),
+                    )
+                    .into_any_element(),
+            );
+        }
         if !self.owner() || !matches!(node["kind"].as_str(), Some("asset" | "generation")) {
             return None;
         }
-        let mut tools = div().h_flex().flex_none().items_center().gap(px(6.)).px(px(16.)).pb(px(6.));
-        let out = output(node);
-        let video = ready(node) && out["video"].is_string();
-        let replace = self.can_import(cx) && self.replace_target().is_some_and(|target| key(target) == key(node));
-        if !ready(node) && !replace {
-            return None;
-        }
-        if video {
-            tools = tools.child(
-                button::outline("video-extract", t("canvas.extract.title"))
-                    .icon("agent-editing")
-                    .small()
-                    .on_click(cx.listener(|this, _, _, cx| this.open_extractor(false, cx))),
-            );
-        }
-        if replace {
-            tools = tools.child(
-                tool(
-                    SharedString::from(format!("media-replace-{}-{}-{}", key(node), key(&node["generation"]), output(node)["id"])),
-                    "replace",
-                    "canvas.node.replace",
-                    false,
-                    p,
-                )
-                .on_click(cx.listener(|this, _, window, cx| this.start_replace(window, cx))),
-            );
-        }
         if let Some(asset) = Asset::selected(self).filter(|asset| asset.node == key(node)) {
-            let favorite = out["favorite"] == true;
-            tools = tools.child(
-                tool(
-                    "media-star",
-                    if favorite { "card-like-solid" } else { "card-like" },
-                    if favorite { "detail.removeFavorite" } else { "common.favorite" },
-                    favorite,
-                    p,
-                )
-                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                    if event.click_count() <= 1 {
-                        this.favorite_output(asset.clone(), !favorite, cx);
-                    }
-                })),
-            );
+            return Some(self.output_tools(node, asset, window, cx));
         }
-        if ready(node) {
-            tools = tools.child(
-                tool("media-save", "download", "common.download", false, p).on_click(cx.listener(|this, _, _, cx| this.download_media(cx))),
-            );
+        if !self.can_import(cx) || !self.replace_target().is_some_and(|target| key(target) == key(node)) {
+            return None;
         }
         Some(
             div()
-                .v_flex()
+                .px(px(16.))
+                .pb(px(6.))
                 .flex_none()
-                .children(self.sample_button(node, cx))
-                .children(self.erase_tools(node, cx))
-                .child(tools)
+                .child(
+                    tool("media-replace", "replace", "canvas.node.replace", false, p)
+                        .on_click(cx.listener(|this, _, window, cx| this.start_replace(window, cx))),
+                )
                 .into_any_element(),
         )
     }
@@ -112,7 +100,8 @@ impl Canvas {
             return None;
         }
         let node = self.node(&self.selected[0])?;
-        (replaceable(node) && self.boxes.contains_key(key(node)) && !self.in_run(key(node))).then_some(node)
+        (replaceable(node) && (node["kind"] != "draft" || self.realtime()) && self.boxes.contains_key(key(node)) && !self.in_run(key(node)))
+            .then_some(node)
     }
 }
 

@@ -9,7 +9,7 @@ use shotpoet_player::Source;
 
 use super::block::{BlockMenu, SegmentBlock};
 use super::header::pill;
-use super::kit::{MenuRow, Tip, blob, credit_button, dropdown, menu_group, menu_separator, popup_box, progress_ring};
+use super::kit::{MenuRow, Tip, blob, credit_button, dropdown, menu_group, menu_separator, popup_box, progress_ring, quote_hint};
 use super::logic::*;
 use super::player::ShotPlayer;
 use crate::i18n::{t, t_with, translate_server};
@@ -19,7 +19,7 @@ use crate::ui::icon;
 use crate::ui::model_icon::model_icon;
 
 impl SegmentBlock {
-    fn version_status(&self, board: &shotpoet_core::agent::Workspace, media: &Media, paths: &LocalPaths) -> Option<String> {
+    pub(super) fn version_status(&self, board: &shotpoet_core::agent::Workspace, media: &Media, paths: &LocalPaths) -> Option<String> {
         if media.status == "pending" {
             return Some(t("agent.storyboard.versionGenerating"));
         }
@@ -48,7 +48,7 @@ impl SegmentBlock {
 
     pub(super) fn render_video(&mut self, shot: &Shot, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = cx.theme();
-        let (board, index, models, quote, quotes_known, launching, uploading, images, paths) = {
+        let (board, index, models, quote, quote_failed, adopting, launching, uploading, images, paths) = {
             let store = self.store.read(cx);
             let Some(full) = store.board.as_ref() else { return div().into_any_element() };
             let model_id = shot_model(full, shot);
@@ -58,7 +58,8 @@ impl SegmentBlock {
                 VideoIndex::build(&store.messages),
                 slim_models(&store.storyboard.models, &model_id),
                 store.storyboard.quotes.as_ref().and_then(|list| list.get(&shot.key)).cloned(),
-                store.storyboard.quotes.is_some(),
+                store.storyboard.quote_failed,
+                store.storyboard.adopting.contains(&shot.key),
                 store.storyboard.launching.contains(&shot.key),
                 store.storyboard.uploading.contains(&shot.key),
                 store.images.clone(),
@@ -66,7 +67,6 @@ impl SegmentBlock {
             )
         };
         let project: &ProjectDetail = &board.project;
-        let credits = board.member_left.map_or(board.credits, |left| left.min(board.credits));
         let ratio = episode_ratio(&board, &shot.episode);
         let resolution = shot_resolution(&board, shot);
         let model_id = shot_model(&board, shot);
@@ -111,10 +111,8 @@ impl SegmentBlock {
         }
         let reason = if let Some(error) = quote.as_ref().and_then(|quote| quote.error.clone()).filter(|error| !error.is_empty()) {
             Some(translate_server(&error))
-        } else if quote.as_ref().is_some_and(|quote| credits < quote.credits) {
-            Some(t("agent.storyboard.notEnoughCredits"))
         } else {
-            None
+            quote_credits(quote.as_ref()).and_then(|cost| credit_short(&board, cost)).map(t)
         };
         let model: Option<&Model> = if !is_auto_model(&model_id) {
             models.iter().find(|item| item.id == model_id)
@@ -123,6 +121,8 @@ impl SegmentBlock {
         };
         let model_name = model.map(|model| model.name.clone()).unwrap_or_else(|| t("agent.storyboard.auto"));
         let locked = project.segment_locked;
+        let width = self.panel_width();
+        let compact = width < 380.;
         let box_size = self.video_measure.fit(ratio_value(&ratio));
         let entity = cx.entity_id();
 
@@ -276,6 +276,7 @@ impl SegmentBlock {
 
         // 版本下拉
         let version_menu = (!videos.is_empty()).then(|| {
+            let version = t_with("agent.storyboard.version", &[("number", current_version.to_string())]);
             let rows: Vec<AnyElement> = videos
                 .iter()
                 .map(|media| {
@@ -315,13 +316,25 @@ impl SegmentBlock {
                         .pr(px(6.))
                         .gap(px(4.))
                         .text_color(p.secondary)
-                        .when(self.menu != Some(BlockMenu::Versions), |el| el.tip(t("agent.storyboard.versions"), p))
-                        .child(t_with("agent.storyboard.version", &[("number", current_version.to_string())]))
+                        .when(self.menu != Some(BlockMenu::Versions), |el| {
+                            el.tip(format!("{} · {}", t("agent.storyboard.versions"), version), p)
+                        })
+                        .child(div().max_w(px(if compact { 48. } else { 118. })).truncate().child(if compact {
+                            format!("v{current_version}")
+                        } else {
+                            version
+                        }))
                         .child(icon("chevron-down", 16, p.secondary))
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(BlockMenu::Versions, cx))),
                 )
                 .when(self.menu == Some(BlockMenu::Versions), |el| {
-                    el.child(dropdown(false, false, 32., close, popup_box(p).w(px(224.)).max_h(px(360.)).overflow_hidden().children(rows)))
+                    el.child(dropdown(
+                        false,
+                        false,
+                        32.,
+                        close,
+                        popup_box(p).id("video-version-list").w(px(224.)).max_h(px(360.)).overflow_y_scroll().children(rows),
+                    ))
                 })
         });
 
@@ -331,7 +344,6 @@ impl SegmentBlock {
             div()
                 .id("adopt")
                 .h(px(32.))
-                .px(px(12.))
                 .flex_none()
                 .flex()
                 .items_center()
@@ -343,8 +355,9 @@ impl SegmentBlock {
                 .whitespace_nowrap()
                 .cursor_pointer()
                 .hover(|el| el.opacity(0.92))
-                .tip(t("agent.storyboard.adoptHint"), p)
-                .child(t("agent.storyboard.adopt"))
+                .tooltip(crate::ui::tooltip::detail(t("agent.storyboard.adopt"), t("agent.storyboard.adoptHint")))
+                .when(compact, |el| el.w(px(32.)).justify_center().child(icon("check", 16, p.inverse)))
+                .when(!compact, |el| el.px(px(12.)).child(t("agent.storyboard.adopt")))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let key = key.clone();
                     let shot_key = shot_key.clone();
@@ -354,13 +367,19 @@ impl SegmentBlock {
         });
 
         let download_view = adopted_view.clone();
-        let download = button_class("download", "download", adopted_view.is_some()).tip(t("agent.storyboard.download"), p).on_click(
-            cx.listener(move |this, _, _, cx| {
+        let mut download_label = t("agent.storyboard.download");
+        if let Some(view) = &adopted_view
+            && !view.name.is_empty()
+        {
+            download_label.push_str(&format!(" · {}", view.name));
+        }
+        let download = button_class("download", "download", adopted_view.is_some()).tip(download_label, p).on_click(cx.listener(
+            move |this, _, _, cx| {
                 if let Some(view) = download_view.clone() {
-                    this.store.update(cx, |store, cx| store.download_file(view.src, view.name, view.local, cx));
+                    this.store.update(cx, |store, cx| store.download_file(view.src, view.download_name, view.local, cx));
                 }
-            }),
-        );
+            },
+        ));
 
         // 更多菜单：上传视频、从资源库选择、在文件夹中显示、删除段落
         let reveal_path = view.as_ref().filter(|view| view.local).map(|view| view.src.clone());
@@ -451,44 +470,42 @@ impl SegmentBlock {
             .children(library_picker_slot);
 
         // 底部：模型与参数
-        let (ratios_options, resolutions_options) = segment_options(&models, &model_id);
-        let model_menu_open = self.menu == Some(BlockMenu::Model);
-        let params_menu_open = self.menu == Some(BlockMenu::Params);
-        let footer_left: AnyElement = if locked {
-            div()
-                .h_flex()
-                .items_center()
-                .gap(px(12.))
-                .min_w_0()
-                .child(
-                    div()
-                        .h_flex()
-                        .min_w_0()
-                        .items_center()
-                        .gap(px(6.))
-                        .t_body()
-                        .text_color(p.primary)
-                        .opacity(0.45)
-                        .child(match model {
-                            Some(model) => model_icon(model, &images, p).into_any_element(),
-                            None => icon("sliders", 20, p.primary).into_any_element(),
-                        })
-                        .child(div().truncate().child(model_name.clone())),
-                )
-                .child(
-                    div()
-                        .h_flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(px(6.))
-                        .t_body()
-                        .text_color(p.primary)
-                        .opacity(0.45)
-                        .child(icon("sliders", 20, p.primary))
-                        .child(format!("{} · {}", ratio, resolution)),
-                )
-                .into_any_element()
-        } else {
+        let budget = width - 16. - if silent_model { 40. } else { 4. };
+        let generate_limit = (budget - 68.).clamp(112., if silent && !silent_model { 240. } else { 184. });
+        // 两个 32 的图标按钮加间距共 68，带文字时内边距和间距共多占 24
+        let text_limit = ((budget - generate_limit - 92.) / 2.).clamp(0., 160.);
+        let setting = |id: &'static str, menu: BlockMenu, hint: &str, label: String, leading: AnyElement| {
+            let open = !locked && self.menu == Some(menu);
+            let button = if locked {
+                div().id(id).h_flex().items_center().flex_none().t_body().text_color(p.primary).opacity(0.45)
+            } else {
+                pill(id, open, p).on_click(cx.listener(move |this, _, _, cx| this.toggle_menu(menu, cx)))
+            };
+            let tip = format!("{} · {}", t(hint), label);
+            button
+                .h(px(32.))
+                .when(!open, |el| el.tip(tip, p))
+                .child(leading)
+                .when(text_limit < 36., |el| el.w(px(32.)).justify_center())
+                .when(text_limit >= 36., |el| {
+                    el.gap(px(6.)).pl(px(8.)).pr(px(10.)).child(div().max_w(px(text_limit)).truncate().child(label))
+                })
+        };
+        let model_leading = match model {
+            Some(model) if text_limit >= 36. => model_icon(model, &images, p),
+            _ => icon("cube", 20, p.primary).into_any_element(),
+        };
+        let model_button = setting("seg-model-pill", BlockMenu::Model, "agent.storyboard.model", model_name, model_leading);
+        let params_button = setting(
+            "seg-params-pill",
+            BlockMenu::Params,
+            "agent.storyboard.settings",
+            format!("{ratio} · {resolution}"),
+            icon("sliders", 20, p.primary).into_any_element(),
+        );
+        let mut model_slot = div().relative().flex_none().child(model_button);
+        let mut params_slot = div().relative().flex_none().child(params_button);
+        if !locked && self.menu == Some(BlockMenu::Model) {
             let model_rows: Vec<AnyElement> = {
                 let mut rows = vec![
                     MenuRow::new("seg-model-auto", t("agent.storyboard.auto"))
@@ -516,6 +533,11 @@ impl SegmentBlock {
 
                 rows
             };
+            let close = self.action(cx, |this, cx| this.close_menu(cx));
+            let list = popup_box(p).id("segment-model-list").w(px(288.)).max_h(px(440.)).overflow_y_scroll().children(model_rows);
+            model_slot = model_slot.child(dropdown(true, false, 32., close, list));
+        } else if !locked && self.menu == Some(BlockMenu::Params) {
+            let (_, resolutions_options) = segment_options(&models, &model_id);
             let resolution_rows: Vec<AnyElement> = std::iter::once(menu_group(t("agent.storyboard.resolution"), p).into_any_element())
                 .chain(resolutions_options.iter().map(|item| {
                     let value = item.clone();
@@ -535,75 +557,11 @@ impl SegmentBlock {
                         .into_any_element()
                 }))
                 .collect();
-            let _ = ratios_options;
-            let model_close = self.action(cx, |this, cx| this.close_menu(cx));
-            let params_close = self.action(cx, |this, cx| this.close_menu(cx));
-
-            div()
-                .h_flex()
-                .min_w_0()
-                .items_center()
-                .gap(px(4.))
-                .ml(px(-8.))
-                .child(
-                    div()
-                        .relative()
-                        .min_w_0()
-                        .child(
-                            pill("seg-model-pill", model_menu_open, p)
-                                .h(px(32.))
-                                .min_w_0()
-                                .gap(px(6.))
-                                .pl(px(8.))
-                                .pr(px(10.))
-                                .when(!model_menu_open, |el| el.tip(t("agent.storyboard.model"), p))
-                                .child(match model {
-                                    Some(model) => model_icon(model, &images, p).into_any_element(),
-                                    None => icon("sliders", 20, p.primary).into_any_element(),
-                                })
-                                .child(div().truncate().child(model_name.clone()))
-                                .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(BlockMenu::Model, cx))),
-                        )
-                        .when(model_menu_open, |el| {
-                            el.child(dropdown(
-                                true,
-                                false,
-                                32.,
-                                model_close,
-                                popup_box(p).w(px(288.)).max_h(px(440.)).overflow_hidden().children(model_rows),
-                            ))
-                        }),
-                )
-                .child(
-                    div()
-                        .relative()
-                        .flex_none()
-                        .child(
-                            pill("seg-params-pill", params_menu_open, p)
-                                .h(px(32.))
-                                .gap(px(6.))
-                                .pl(px(8.))
-                                .pr(px(10.))
-                                .when(!params_menu_open, |el| el.tip(t("agent.storyboard.settings"), p))
-                                .child(icon("sliders", 20, p.primary))
-                                .child(ratio.clone())
-                                .child(div().text_color(p.tertiary).child("·"))
-                                .child(resolution.clone())
-                                .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(BlockMenu::Params, cx))),
-                        )
-                        .when(params_menu_open, |el| {
-                            el.child(dropdown(
-                                true,
-                                false,
-                                32.,
-                                params_close,
-                                popup_box(p).w(px(224.)).max_h(px(400.)).overflow_hidden().children(resolution_rows),
-                            ))
-                        }),
-                )
-                .into_any_element()
-        };
-
+            let close = self.action(cx, |this, cx| this.close_menu(cx));
+            let list = popup_box(p).id("segment-params-list").w(px(224.)).max_h(px(400.)).overflow_y_scroll().children(resolution_rows);
+            params_slot = params_slot.child(dropdown(true, false, 32., close, list));
+        }
+        let footer_left = div().h_flex().flex_none().items_center().gap(px(4.)).child(model_slot).child(params_slot);
         let label = if videos.is_empty() {
             t("agent.storyboard.generate")
         } else if silent && !silent_model {
@@ -611,23 +569,29 @@ impl SegmentBlock {
         } else {
             t("agent.storyboard.regenerate")
         };
-        let disabled = generating || shot.status == "skipped" || reason.is_some() || (quotes_known && quote.is_none());
-        let credits_shown = quote.as_ref().filter(|quote| quote.error.as_deref().is_none_or(str::is_empty)).map(|quote| quote.credits);
-        let generate_button = {
-            let button = credit_button("segment-generate", label, credits_shown, false, disabled, p);
-            let expected = quote.as_ref().map_or(0, |quote| quote.credits);
+        let cost = quote_credits(quote.as_ref());
+        let disabled = generating
+            || adopting
+            || uploading
+            || self.prompt.unsaved.is_some()
+            || shot.status == "skipped"
+            || reason.is_some()
+            || cost.is_none();
+        let generate_button = if quote_failed && !generating {
+            super::kit::retry_quote(self.store.clone(), false, generate_limit, p)
+        } else {
+            let button = credit_button("segment-generate", label.clone(), cost, false, disabled, generate_limit, p);
+            let hint = quote_hint(label, cost);
             let key = shot.key.clone();
-            let button = if disabled {
-                button.on_click(|_, _, _| {})
-            } else {
+            let button = button.when_some(cost.filter(|_| !disabled), |button, expected| {
                 button.on_click(cx.listener(move |this, _, _, cx| {
                     this.store.update(cx, |store, cx| store.generate_segments(vec![key.clone()], expected, cx))
                 }))
-            };
+            });
 
-            match reason.clone().filter(|_| !generating) {
-                Some(reason) => div().id("segment-generate-tip").flex_none().tip(reason, p).child(button).into_any_element(),
-                None => button.into_any_element(),
+            match reason.filter(|_| !generating) {
+                Some(reason) => button.tooltip(crate::ui::tooltip::detail(hint, reason)).into_any_element(),
+                None => button.tip(hint, p).into_any_element(),
             }
         };
 
@@ -685,9 +649,9 @@ impl SegmentBlock {
                     .mt_auto()
                     .h_flex()
                     .items_center()
-                    .gap(px(12.))
+                    .gap(px(4.))
                     .pr(px(8.))
-                    .pl(px(16.))
+                    .pl(px(8.))
                     .child(footer_left)
                     .children(silent_model.then(|| silent_badge(p)))
                     .child(div().ml_auto().flex_none().child(generate_button)),
@@ -799,7 +763,6 @@ pub fn silent_icon(size: u32, color: Rgba, _p: Palette) -> impl IntoElement {
 fn silent_badge(p: Palette) -> impl IntoElement {
     div()
         .id("silent-model")
-        .ml(px(-8.))
         .w(px(32.))
         .h(px(32.))
         .flex_none()

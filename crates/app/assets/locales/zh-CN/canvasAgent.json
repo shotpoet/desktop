@@ -31,7 +31,13 @@
     "updatedFrames": {
       "other": "更新 {count} 个画框"
     },
-    "insertedTemplate": "已插入模板"
+    "insertedTemplate": "已插入模板",
+    "addedCuts": {
+      "other": "新增 {count} 套剪辑方案"
+    },
+    "updatedCuts": {
+      "other": "修改 {count} 套剪辑方案"
+    }
   },
   "composer": {
     "tooMany": "一条消息最多带 {count} 个文件",
@@ -41,7 +47,7 @@
     "changed": "节点内容已变更，请核对后再发送",
     "queueChanged": "引用的节点或输入已变更，请编辑排队消息，核对后再发送",
     "verifyFailed": "无法核对画布或对话状态，消息未发送，请稍后重试",
-    "placeholder": "输入「@」引用节点、图片或视频",
+    "placeholder": "描述要搭建的内容，输入「@」引用节点或模型",
     "skipped": {
       "other": "未加入 {count} 个文件"
     },

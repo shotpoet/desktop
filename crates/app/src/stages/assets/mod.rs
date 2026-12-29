@@ -25,6 +25,12 @@ use dialog::{AssetDialog, DialogEvent};
 use kit::{Kind, head_button, layer};
 use viewer::ViewedImage;
 
+#[derive(Clone, Copy, PartialEq)]
+enum Picker {
+    Library,
+    Characters,
+}
+
 pub struct AssetsStage {
     store: Entity<AppStore>,
     kind: Kind,
@@ -34,8 +40,7 @@ pub struct AssetsStage {
     pending_open: Option<OpenRequest>,
     viewer: Option<ViewedImage>,
     history: bool,
-    /// 新建卡的资源库选图弹层所属的类别
-    picking: Option<Kind>,
+    picking: Option<Picker>,
     /// 「问 Agent」弹层所属的资产
     asking: Option<String>,
     ask_input: Option<Entity<gpui_kit::component::input::InputState>>,
@@ -142,6 +147,9 @@ impl AssetsStage {
         if self.kind != kind {
             self.kind = kind;
             self.picking = None;
+            if kind == Kind::Character {
+                self.store.update(cx, |store, cx| store.load_characters(cx));
+            }
             self.scroll.set_offset(point(px(0.), px(0.)));
             cx.notify();
         }
@@ -255,6 +263,15 @@ impl AssetsStage {
 
 impl Render for AssetsStage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.kind == Kind::Character && self.store.read(cx).characters_needed() {
+            self.store.update(cx, |store, cx| store.load_characters(cx));
+        }
+        if self.picking == Some(Picker::Characters) {
+            let roles = &self.store.read(cx).assets.characters;
+            if !roles.loading && !roles.failed && roles.listed().next().is_none() {
+                self.picking = None;
+            }
+        }
         if let Some(request) = self.pending_open.take() {
             self.open_asset(request, window, cx);
         }

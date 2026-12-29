@@ -1,8 +1,10 @@
 //! 节点正文与侧栏共用输入状态。就地编辑在失焦或按下 `Esc` 时保存
 
 use super::*;
-use crate::canvas::layout;
+use crate::{canvas::layout, ui::tooltip};
 use gpui_kit::component::input::RopeExt as _;
+
+const MAX_TEXT: usize = 32_000;
 
 #[derive(IntoElement)]
 struct SelectedText(Div);
@@ -25,17 +27,52 @@ impl RenderOnce for SelectedText {
 }
 
 impl Edit {
+    pub(super) fn showing_prefill(&self, cx: &App) -> bool {
+        self.story_prefill.as_ref().is_some_and(|text| self.editor.read(cx).value().as_ref() == text)
+    }
+
+    // 分镜整理出的初稿只在改动后或明确要求拆解时写入故事
+    pub(super) fn capture_text(&mut self, cx: &App) {
+        if !matches!(self.kind.as_str(), "text" | "script") {
+            return;
+        }
+        let input = self.editor.read(cx).value();
+        let text = if self.story_prefill.as_deref() == Some(input.as_ref()) { "" } else { input.as_ref() };
+        if self.value["text"] != text {
+            self.value["text"] = json!(text);
+        }
+    }
+
     pub(super) fn too_long(&self) -> bool {
-        const MAX_TEXT: usize = 32_000;
         let text = string(&self.value["text"]);
         (text.len() > MAX_TEXT && text.chars().nth(MAX_TEXT).is_some()) || fixed::oversized(&self.value["draft"]["audio"])
     }
 }
 
 impl Canvas {
-    pub(in crate::canvas) fn can_duplicate_from_inspector(&self, window: &Window, cx: &App) -> bool {
+    pub(super) fn prefill_story(&mut self, node: &Value, window: &mut Window, cx: &mut Context<Self>) {
+        if node["kind"] != "script"
+            || !node["script"].is_object()
+            || !string(&node["text"]).is_empty()
+            || array(&node["inputs"]).iter().any(|link| self.node(string(&link["node"])).is_some())
+        {
+            return;
+        }
+        let Some(edit) = self.inspector.active.as_mut().filter(|edit| edit.matches(node)) else { return };
+        if edit.keep() || edit.composing(cx) || !edit.editor.read(cx).value().is_empty() {
+            return;
+        }
+        if let Some(text) = sources::source_text(node) {
+            let initial = text.chars().take(MAX_TEXT).collect::<String>();
+            edit.editor.update(cx, |state, cx| state.set_value(initial.clone(), window, cx));
+            edit.story_prefill = Some(initial);
+        }
+    }
+
+    pub(in crate::canvas) fn composer_shortcuts(&self, window: &Window, cx: &App) -> bool {
         let Some(edit) = &self.inspector.active else { return false };
         self.inspector.inline.is_none()
+            && self.panel.is_none()
             && self.inspector.menu.is_none()
             && self.inspector.voices.is_none()
             && !self.prompt_picker_active(cx)
@@ -78,12 +115,18 @@ impl Canvas {
     }
 
     pub(super) fn begin_inline(&mut self, node: &Value, window: &mut Window, cx: &mut Context<Self>) {
-        if self.denied || self.closing || self.commenting() || !self.boxes.contains_key(layout::key(node)) {
+        if self.denied
+            || self.closing
+            || self.commenting()
+            || self.breaking_down(layout::key(node))
+            || !self.boxes.contains_key(layout::key(node))
+        {
             return;
         }
         self.stop_following(cx);
         self.inspector.pending_reveal = None;
         self.finish_node_name(false, window, cx);
+        self.prefill_story(node, window, cx);
         let Some(edit) = self.inspector.active.as_ref().filter(|e| e.matches(node)) else { return };
         self.inspector.inline = Some(edit.editor.entity_id());
         self.inspector.timer = None;
@@ -112,16 +155,53 @@ impl Canvas {
         if self.read_only || self.denied {
             return;
         }
+        edit.capture_text(cx);
         if edit.saving == 0
             && !edit.composing(cx)
             && let Some(node) = self.nodes.iter().find(|n| edit.matches(n))
         {
-            edit.reconcile(&fields(node), false, None, window, cx);
+            edit.reconcile(&fields(node), false, None, &self.store, window, cx);
         }
         self.flush_inspector(cx);
     }
 
     pub(in crate::canvas) fn check_inline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // 失去节点时先取出尚未收到变更事件的正文，保留在原编辑记录里供另存
+        if let Some(edit) = &self.inspector.active
+            && matches!(edit.kind.as_str(), "text" | "script" | "draft" | "generation")
+            && self.node(&edit.key).is_none()
+        {
+            let mut edit = self.inspector.active.take().unwrap();
+            edit.capture_text(cx);
+            let focused = edit.editor.read(cx).focus_handle(cx).is_focused(window);
+            let audio = edit.audio_input.read(cx).focus_handle(cx).is_focused(window);
+            if focused && edit.value["draft"]["prompt"].is_array() {
+                let content = edit.editor.read(cx).content();
+                if content != display_prompt(&edit.value) {
+                    edit.value["draft"]["prompt"] = prompt::parts(&content);
+                }
+            }
+            if audio && edit.value["draft"]["audio"].is_object() {
+                let key = audio_key(&edit.value);
+                edit.value["draft"]["audio"][key] = json!(edit.audio_input.read(cx).value().to_string());
+            }
+            let inline = self.inspector.inline.take().is_some();
+            let sheet = self.inspector.sheet.take().is_some();
+            self.inspector.timer = None;
+            self.inspector.menu = None;
+            self.inspector.voices = None;
+            if inline || sheet || focused || audio {
+                self.focus.focus(window, cx);
+            }
+            if inline || sheet || focused || audio || edit.dirty() || edit.modified() {
+                toast::error(cx, t("canvas.draft.taken"));
+            }
+            if edit.keep() {
+                self.inspector.held.push(edit);
+            }
+            cx.notify();
+            return;
+        }
         let Some(id) = self.inspector.inline else { return };
         let active = self.inspector.active.as_ref().filter(|edit| edit.editor.entity_id() == id);
         if active.is_none_or(|edit| {
@@ -143,11 +223,155 @@ impl Canvas {
         }
     }
 
+    fn story_sources(&self, node: &Value, p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
+        let mut seen = HashSet::new();
+        let mut row = div()
+            .id("story-sources")
+            .h_flex()
+            .flex_none()
+            .h(px(42. * self.scale))
+            .items_center()
+            .gap(px(6. * self.scale))
+            .px(px(8. * self.scale))
+            .text_size(px(13. * self.scale))
+            .text_color(p.tertiary)
+            .overflow_x_scroll()
+            .child(div().flex_none().child(t("canvas.script.storyFrom")));
+        for (i, input) in array(&node["inputs"]).iter().enumerate() {
+            let id = string(&input["node"]);
+            let Some(source) = self.node(id).filter(|_| input["role"] == "prompt" && seen.insert(id)) else { continue };
+            let name = [&source["name"], &source["script"]["title"], &source["text"]]
+                .into_iter()
+                .map(|value| string(value).trim())
+                .find(|value| !value.is_empty())
+                .and_then(|value| value.lines().next())
+                .map(|value| {
+                    if !string(&source["name"]).trim().is_empty() || value.chars().nth(16).is_none() {
+                        value.to_owned()
+                    } else {
+                        format!("{}…", value.chars().take(16).collect::<String>())
+                    }
+                })
+                .unwrap_or_else(|| t(if source["kind"] == "script" { "canvas.labels.script" } else { "canvas.labels.text" }));
+            let id = id.to_owned();
+            row = row.child(
+                div()
+                    .id(("story-source", i))
+                    .flex_none()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(6. * self.scale))
+                    .max_w(px(208. * self.scale))
+                    .py(px(6. * self.scale))
+                    .px(px(10. * self.scale))
+                    .rounded_full()
+                    .text_color(p.secondary)
+                    .bg(p.surface_hover)
+                    .tooltip(tooltip::text(name.clone()))
+                    .child(icon("text-node", (16. * self.scale).round() as u32, p.secondary))
+                    .child(div().min_w_0().truncate().child(name))
+                    .when(self.boxes.contains_key(&id), |d| {
+                        d.cursor_pointer().hover(|d| d.text_color(p.primary)).on_click(cx.listener(move |this, _, window, cx| {
+                            if this.boxes.contains_key(&id) && this.node(&id).is_some() {
+                                this.finish_inline(window, cx);
+                                this.reveal(id.clone(), window, cx);
+                            }
+                        }))
+                    }),
+            );
+        }
+        (!seen.is_empty()).then(|| row.into_any_element())
+    }
+
+    pub(super) fn story_action(&self, node: &Value) -> &'static str {
+        match (self.script_video(node), node["script"].is_object()) {
+            (true, true) => "canvas.script.fromVideoAgain",
+            (true, false) => "canvas.script.fromVideo",
+            (false, true) => "canvas.script.saveAgain",
+            (false, false) => "canvas.script.saveBreakdown",
+        }
+    }
+
+    pub(super) fn story_blocked(&self, node: &Value, edit: &Edit, cx: &App) -> bool {
+        self.busy
+            || self.failed
+            || self.closing
+            || edit.too_long()
+            || edit.save_error.is_some()
+            || edit.composing(cx)
+            || edit.rename.is_some()
+            || (edit.editor.read(cx).value().trim().is_empty() && array(&node["inputs"]).is_empty())
+    }
+
+    fn story_controls(&self, node: &Value, edit: &Edit, p: Palette, cx: &Context<Self>) -> Div {
+        let mut row = div()
+            .h_flex()
+            .flex_none()
+            .h(px(48. * self.scale))
+            .items_center()
+            .justify_end()
+            .px(px(8. * self.scale))
+            .gap(px(8. * self.scale))
+            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            });
+        let id = edit.editor.entity_id();
+        for breakdown in [false, true] {
+            if breakdown && !self.owner() {
+                break;
+            }
+            let label = t(if breakdown { self.story_action(node) } else { "canvas.script.save" });
+            let disabled = if breakdown { self.story_blocked(node, edit, cx) } else { edit.too_long() || edit.save_error.is_some() };
+            row = row.child(
+                div()
+                    .id(if breakdown { "story-breakdown" } else { "story-save" })
+                    .rounded_full()
+                    .px(px(13. * self.scale))
+                    .py(px(8. * self.scale))
+                    .t_body_strong()
+                    .text_size(px(13. * self.scale))
+                    .line_height(px(18. * self.scale))
+                    .bg(if breakdown { p.primary } else { p.surface_hover })
+                    .text_color(if breakdown { p.inverse } else { p.primary })
+                    .truncate()
+                    .tooltip(tooltip::text(label.clone()))
+                    .child(label)
+                    .when(disabled, |d| d.opacity(0.48))
+                    .when(!disabled, |d| {
+                        d.cursor_pointer().hover(|d| d.opacity(0.88)).on_click(cx.listener(move |this, _, window, cx| {
+                            if this.inspector.inline != Some(id) || this.inspector.active.as_ref().is_none_or(|e| e.composing(cx)) {
+                                return;
+                            }
+                            if breakdown {
+                                this.generate_selected(cx);
+                            }
+                            this.finish_inline(window, cx);
+                            this.focus.focus(window, cx);
+                        }))
+                    }),
+            );
+        }
+        row
+    }
+
     pub(in crate::canvas) fn text_face(&self, node: &Value, h: f32, selected: bool, p: Palette, cx: &Context<Self>) -> AnyElement {
         let active = self.inspector.active.as_ref().filter(|edit| edit.matches(node));
         let pad = 24. * self.scale;
         let font = px((16. * self.scale).max(5.));
         let line = px((24. * self.scale).max(7.));
+        if self.breaking_down(layout::key(node)) {
+            let label = if self.script_video(node) { "canvas.script.watching" } else { "canvas.script.running" };
+            return div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(font)
+                .text_color(p.tertiary)
+                .child(t(label))
+                .into_any_element();
+        }
         if let Some(edit) = active.filter(|edit| self.inspector.inline == Some(edit.editor.entity_id())) {
             let label = if self.script_video(node) {
                 "canvas.script.notes"
@@ -157,17 +381,21 @@ impl Canvas {
                 "canvas.text.edit"
             };
             let (x, y) = ((pad - 10.).max(0.), (pad - 8.).max(0.));
+            let script = edit.kind == "script";
+            let sources = if script { self.story_sources(node, p, cx) } else { None };
+            let controls = if script { (48. + if sources.is_some() { 42. } else { 0. }) * self.scale } else { 0. };
             let input = Textarea::new(&edit.editor)
                 .appearance(false)
                 .bordered(false)
                 .aria_label(t(label))
-                .h(px((h - 2. * y - 4.).max(1.)))
+                .h(px((h - 2. * y - controls - 4.).max(1.)))
                 .text_size(font)
                 .line_height(line);
             let editor = edit.editor.clone();
             let before = std::cell::Cell::new(editor.read(cx).scroll_offset());
             return div()
                 .size_full()
+                .v_flex()
                 .cursor_text()
                 .px(px(x))
                 .py(px(y))
@@ -188,7 +416,9 @@ impl Canvas {
                         }
                     }
                 }))
+                .children(sources)
                 .child(input)
+                .when(script, |d| d.child(self.story_controls(node, edit, p, cx)))
                 .into_any_element();
         }
 

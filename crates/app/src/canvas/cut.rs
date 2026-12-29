@@ -1,16 +1,27 @@
 //! 画布与剪辑台共享资源库和登录会话，方案、播放头和历史记录归当前画布所有
 
 use super::*;
+
+mod node;
 use crate::stages::editing::{CutView, EditingStage};
-use crate::store::CanvasFilm;
+use crate::store::{CanvasFilm, PreviewEvent};
+use crate::workspace::layout::{CUT_DEFAULT_HEIGHT, CUT_MAX_HEIGHT, CUT_MIN_HEIGHT, Layout};
 use shotpoet_core::agent::{Output, Upload};
 use shotpoet_editor::{Item, Material, MaterialKind};
+
+pub(super) fn label(count: usize) -> String {
+    if count > 1 { t_with("canvas.menu.toCutCount", &[("count", count.to_string())]) } else { t("canvas.menu.toCut") }
+}
 
 #[derive(Default)]
 pub(super) struct Cut {
     stage: Option<Entity<EditingStage>>,
     store: Option<Entity<AppStore>>,
     queue: Vec<Material>,
+    versions: HashMap<String, i64>,
+    pending_refresh: bool,
+    preview_playing: bool,
+    requested: Option<String>,
     view: CutView,
     height: Option<f32>,
     resize: Option<(f32, f32)>,
@@ -25,6 +36,14 @@ impl Cut {
     }
     pub(super) fn full(&self) -> bool {
         self.view == CutView::Full
+    }
+
+    fn interacting(&self, cx: &App) -> bool {
+        self.open()
+            && self.stage.as_ref().is_some_and(|stage| {
+                let stage = stage.read(cx);
+                stage.renaming.is_some() || stage.gesture.is_some() || stage.dialog.is_some() || stage.store.read(cx).editing.playing
+            })
     }
 }
 
@@ -56,7 +75,7 @@ fn clip(node: &Value, posters: &super::posters::Posters) -> Option<Material> {
     if file.is_none() && (node["kind"] == "asset" || alternate.is_none_or(str::is_empty)) {
         return None;
     }
-    let index = array(&node["generation"]["outputs"]).iter().position(|o| o["id"] == id).unwrap_or(0);
+    let index = layout::output_index(node);
     let generation = &node["generation"];
     let version = array(&node["versions"]).iter().position(|v| v == &generation["key"] || v == &generation["id"]).unwrap_or(0) + 1;
     let image = kind == MaterialKind::Image;
@@ -73,8 +92,8 @@ fn clip(node: &Value, posters: &super::posters::Posters) -> Option<Material> {
         0.
     } else {
         layout::output_seconds(out)
-            .or_else(|| posters.get(node).map(|v| v.seconds))
-            .or_else(|| node["generation"]["duration"].as_f64())
+            .or_else(|| posters.get(node).map(|v| v.seconds).filter(|s| *s > 0.))
+            .or_else(|| layout::output_seconds(generation))
             .unwrap_or_default()
     };
     Some(Material { kind, item, seconds })
@@ -89,9 +108,7 @@ fn uploads(record: &Value, outputs: &[Value]) -> impl Iterator<Item = Upload> {
         if out.kind.is_empty() {
             out.kind = record["kind"].as_str()?.to_owned();
         }
-        if out.duration <= 0. {
-            out.duration = record["duration"].as_f64().unwrap_or_default();
-        }
+        out.duration = layout::output_seconds(o).or_else(|| layout::output_seconds(record)).unwrap_or_default();
         let file = out.file.take().filter(|s| !s.is_empty());
         out.file = match out.kind.as_str() {
             "video" => out.video.clone().filter(|s| !s.is_empty()).or(file),
@@ -101,17 +118,38 @@ fn uploads(record: &Value, outputs: &[Value]) -> impl Iterator<Item = Upload> {
         if out.file.as_deref().is_none_or(str::is_empty) {
             return None;
         }
-        Some(Upload { title: record["title"].as_str().unwrap_or_default().to_owned(), output: out })
+        let title = if out.title.is_empty() { record["title"].as_str().unwrap_or_default().to_owned() } else { out.title.clone() };
+        Some(Upload { title, output: out })
     })
 }
 
 fn merge_sources(store: &mut AppStore, items: impl Iterator<Item = Upload>, current: bool, cx: &mut Context<AppStore>) {
     let Some(board) = store.board.as_mut() else { return };
     let mut indices: HashMap<_, _> = board.uploads.iter().enumerate().map(|(i, u)| (u.output.id.clone(), i)).collect();
-    for item in items {
+    for mut item in items {
         if let Some(&i) = indices.get(&item.output.id) {
+            let saved = &mut board.uploads[i];
             if current {
-                board.uploads[i] = item;
+                if item.output.label.is_empty() {
+                    item.output.label.clone_from(&saved.output.label);
+                }
+                if item.output.title.is_empty() {
+                    item.output.title.clone_from(&saved.output.title);
+                }
+                if item.output.duration <= 0. {
+                    item.output.duration = saved.output.duration;
+                }
+                *saved = item;
+            } else {
+                if saved.output.label.is_empty() {
+                    saved.output.label = item.output.label;
+                }
+                if saved.output.title.is_empty() {
+                    saved.output.title = item.output.title;
+                }
+                if saved.output.duration <= 0. {
+                    saved.output.duration = item.output.duration;
+                }
             }
         } else {
             indices.insert(item.output.id.clone(), board.uploads.len());
@@ -126,6 +164,14 @@ fn merge_sources(store: &mut AppStore, items: impl Iterator<Item = Upload>, curr
 }
 
 impl AppStore {
+    pub(crate) fn clip_title(&self, item: &Item) -> Option<&str> {
+        item.board_node
+            .as_ref()
+            .and_then(|key| self.canvas_clip_titles.get(key))
+            .map(String::as_str)
+            .or_else(|| self.board.as_ref()?.upload_title(item))
+    }
+
     pub(crate) fn merge_cut_records(&mut self, records: &Value, cx: &mut Context<Self>) {
         merge_sources(self, array(records).iter().flat_map(|g| uploads(g, array(&g["outputs"]))), false, cx);
     }
@@ -225,8 +271,19 @@ impl Canvas {
         }
     }
 
-    pub(super) fn refresh_cuts(&self, cx: &mut Context<Self>) {
-        if let Some(store) = &self.cut.store {
+    /// 合并拖动、重命名、播放期间的更新。已知方案变化时，变化之前发起的读取不能作为最终结果
+    pub(super) fn refresh_cuts(&mut self, cx: &mut Context<Self>) {
+        let Some(store) = &self.cut.store else { return };
+        if self.denied || self.closing || !self.owner() || !same_account(self.store.read(cx), store.read(cx)) {
+            return;
+        }
+        if self.cut.interacting(cx) {
+            self.cut.pending_refresh = true;
+            return;
+        }
+        if std::mem::take(&mut self.cut.pending_refresh) {
+            store.update(cx, AppStore::edit_reload_board);
+        } else {
             store.update(cx, AppStore::refresh_canvas_cuts);
         }
     }
@@ -239,24 +296,42 @@ impl Canvas {
             self.cut = Cut::default();
             return;
         }
+        if self.cut.sync_versions(&self.nodes, cx) {
+            self.cut.pending_refresh = true;
+            self.refresh_cuts(cx);
+        }
         let Some(store) = &self.cut.store else { return };
         let mut assets = Vec::new();
         let mut missing = HashSet::new();
+        let mut clips = Vec::new();
+        let mut titles = HashMap::new();
         for n in &self.nodes {
+            if let Some(material) = clip(n, &self.video_posters) {
+                if let Some(title) = edit::custom_title(n).or_else(|| edit::display_name(output(n))).or(material.item.upload.as_deref()) {
+                    titles.insert(key(n).to_owned(), title.to_owned());
+                }
+                clips.push(material);
+            }
             let record = if n["kind"] == "asset" { &n["upload"] } else { &n["generation"] };
             let outputs = if n["kind"] == "asset" { std::slice::from_ref(output(n)) } else { array(&record["outputs"]) };
             missing.extend(
                 outputs.iter().filter(|out| !out["deletedAt"].is_null() || out["pending"] == true).filter_map(|out| out["id"].as_str()),
             );
             for mut upload in uploads(record, outputs) {
-                if upload.title.is_empty() {
-                    upload.title = edit::title(n);
+                if upload.output.kind == "video"
+                    && output(n)["id"] == upload.output.id
+                    && layout::output_seconds(output(n)).is_none()
+                    && let Some(poster) = self.video_posters.get(n)
+                    && poster.seconds > 0.
+                {
+                    upload.output.duration = poster.seconds;
                 }
                 assets.push(upload);
             }
         }
         store.update(cx, |store, cx| {
-            store.canvas_clips = self.nodes.iter().filter_map(|n| clip(n, &self.video_posters)).collect();
+            store.canvas_clips = clips;
+            store.canvas_clip_titles = titles;
             if let Some(board) = store.board.as_mut() {
                 board.project.name = self.name.clone();
                 board.uploads.retain(|u| !missing.contains(u.output.id.as_str()));
@@ -272,6 +347,27 @@ impl Canvas {
         }
         let store = cx.new(|_| session);
         let stage = cx.new(|cx| EditingStage::new(store.clone(), window, cx));
+        cx.observe(&stage, |this, stage, cx| {
+            if this.cut.pending_refresh && !this.cut.preview_playing && this.cut.stage.as_ref() == Some(&stage) {
+                this.refresh_cuts(cx);
+            }
+        })
+        .detach();
+        // 播放头按帧上报，画布仅在播放状态切换时重新检查节点的悬停预览
+        cx.subscribe(&store, |this, store, event: &PreviewEvent, cx| {
+            if !matches!(event, PreviewEvent::Changed) || this.cut.store.as_ref() != Some(&store) {
+                return;
+            }
+            let playing = store.read(cx).export.preview.playing;
+            if this.cut.preview_playing != playing {
+                this.cut.preview_playing = playing;
+                if !playing && this.cut.pending_refresh {
+                    this.refresh_cuts(cx);
+                }
+                cx.notify();
+            }
+        })
+        .detach();
         cx.subscribe_in(&stage, window, |this, _, event: &CutView, window, cx| {
             this.set_cut_view(*event, cx);
             if !this.cut.open() {
@@ -286,14 +382,28 @@ impl Canvas {
             }
         })
         .detach();
-        cx.subscribe(&store, |this, sender, film: &CanvasFilm, cx| {
-            if !this.owner() || this.cut.store.as_ref() != Some(&sender) {
+        cx.subscribe_in(&store, window, |this, sender, event: &crate::store::ShowCut, window, cx| {
+            if this.owner() && this.cut.store.as_ref() == Some(sender) && same_account(this.store.read(cx), sender.read(cx)) {
+                this.show_cut_node(&event.0, window, cx);
+            }
+        })
+        .detach();
+        cx.subscribe_in(&store, window, |this, sender, film: &CanvasFilm, window, cx| {
+            if !this.owner()
+                || this.denied
+                || this.cut.store.as_ref() != Some(sender)
+                || !same_account(this.store.read(cx), sender.read(cx))
+            {
                 return;
             }
-            this.set_cut_view(CutView::Dock, cx);
+            this.dock_for_node(window, cx);
             this.cut.published = Some(film.clone());
             this.anchor = None;
-            this.place(json!({"kind":"asset","asset":film.upload}), cx);
+            let mut body = json!({"kind":"asset","asset":film.upload});
+            if let Some(source) = film.edit.as_deref().and_then(|edit| this.cut_node(edit)) {
+                body["inputs"] = json!([{"node":source,"role":"ref","index":0}]);
+            }
+            this.place(body, cx);
         })
         .detach();
         cx.observe(&store, |this, store, cx| {
@@ -323,12 +433,14 @@ impl Canvas {
         });
     }
 
-    pub(super) fn published(&mut self, id: &Value, cx: &mut Context<Self>) {
+    pub(super) fn published(&mut self, id: &Value, cx: &mut Context<Self>) -> bool {
         if self.cut.published.as_ref().is_some_and(|film| id == &film.upload)
             && let Some(film) = self.cut.published.take()
         {
             toast::show(cx, t_with("canvas.cut.exported", &[("name", film.name)]), true);
+            return true;
         }
+        false
     }
 
     pub(super) fn toggle_cut(&mut self, insert: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -336,7 +448,7 @@ impl Canvas {
     }
 
     pub(super) fn open_cut(&mut self, insert: Option<Vec<Material>>, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.owner() {
+        if !self.owner() || self.denied || self.closing || insert.as_ref().is_some_and(Vec::is_empty) {
             return;
         }
         self.panel = None;
@@ -382,29 +494,16 @@ impl Canvas {
             });
         }
         if view == CutView::Closed {
+            self.cut.resize = None;
+            self.cut.height = None;
             self.cut.sync = None;
             self.pause_cut(cx);
         } else if self.cut.sync.is_none() && self.realtime() && self.store.read(cx).account.workspace.is_some() {
-            // 剪辑方案的保存不会触发画布节点变更通知
+            // 未放置节点的方案也需要同步新建、改名和删除
             self.cut.sync = Some(cx.spawn(async move |this, cx| {
                 loop {
                     cx.background_executor().timer(Duration::from_secs(15)).await;
-                    if this
-                        .update(cx, |this, cx| {
-                            if let Some(stage) = &this.cut.stage {
-                                let stage = stage.read(cx);
-                                if stage.renaming.is_some()
-                                    || stage.gesture.is_some()
-                                    || stage.dialog.is_some()
-                                    || stage.store.read(cx).editing.playing
-                                {
-                                    return;
-                                }
-                            }
-                            this.refresh_cuts(cx);
-                        })
-                        .is_err()
-                    {
+                    if this.update(cx, |this, cx| this.refresh_cuts(cx)).is_err() {
                         break;
                     }
                 }
@@ -457,37 +556,83 @@ impl Canvas {
         false
     }
 
+    fn dock_for_node(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.set_cut_view(CutView::Dock, cx);
+        self.sync_dock_area(window, cx);
+    }
+
+    /// 展开剪辑台时画布不参与布局，返回画布后用本轮停靠高度定位方案和成片
+    pub(super) fn sync_dock_area(&mut self, window: &Window, cx: &App) {
+        if self.cut.view == CutView::Dock {
+            let available = f32::from(window.viewport_size().height);
+            self.size.1 = (available - chrome::TITLE_BAR - self.dock_height(available, cx)).max(1.);
+        }
+    }
+
+    fn dock_height(&self, available: f32, cx: &App) -> f32 {
+        let limit = (available - chrome::TITLE_BAR - 160.).clamp(CUT_MIN_HEIGHT, CUT_MAX_HEIGHT);
+        self.cut.height.unwrap_or_else(|| Layout::get(cx).cut_height).clamp(CUT_MIN_HEIGHT, limit)
+    }
+
     pub(super) fn cut_view(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
         if !self.cut.open() {
             return None;
         }
         let stage = self.cut.stage.as_ref()?.clone();
         let p = cx.theme();
-        let max = (f32::from(window.viewport_size().height) - chrome::TITLE_BAR - 160.).max(240.);
-        let height = self.cut.height.unwrap_or(320.).clamp(240., max);
-        let mut dock = div().id("canvas-cut").v_flex().relative().w_full().bg(p.surface).occlude();
-        if self.cut.full() {
-            dock = dock.flex_1().min_h_0();
-        } else {
-            dock = dock.h(px(height)).flex_none().child(
-                div()
-                    .id("resize-cut")
-                    .h(px(6.))
-                    .w_full()
-                    .flex_none()
-                    .bg(p.alpha1)
-                    .cursor_row_resize()
-                    .hover(|d| d.bg(p.accent))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-                            this.cut.resize = Some((e.position.y.into(), height));
-                            cx.notify();
-                        }),
-                    ),
+        let available = f32::from(window.viewport_size().height);
+        let full = self.cut.full();
+        let height = if full { available } else { self.dock_height(available, cx) };
+        let grip = div()
+            .id("resize-cut")
+            .group("cut-grip")
+            .h(px(10.))
+            .w_full()
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_row_resize()
+            .child(div().w(px(40.)).h(px(4.)).rounded_full().bg(p.border).group_hover("cut-grip", |d| d.bg(p.tertiary)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    if e.click_count == 2 {
+                        this.cut.resize = None;
+                        this.cut.height = None;
+                        if full {
+                            Layout::set_cut_height(CUT_DEFAULT_HEIGHT, cx);
+                        }
+                        this.set_cut_view(if full { CutView::Dock } else { CutView::Full }, cx);
+                        if let Some(stage) = &this.cut.stage {
+                            let focus = stage.read(cx).focus.clone();
+                            focus.focus(window, cx);
+                        }
+                    } else {
+                        this.cut.resize = Some((e.position.y.into(), height));
+                        cx.notify();
+                    }
+                }),
             );
+        let dock = div()
+            .id("canvas-cut")
+            .v_flex()
+            .relative()
+            .w_full()
+            .bg(p.surface)
+            .occlude()
+            .when(full, |d| d.flex_1().min_h_0())
+            .when(!full, |d| d.h(px(height)).flex_none());
+        Some(dock.child(grip).child(div().flex_1().min_h_0().relative().child(stage)).into_any_element())
+    }
+
+    fn finish_cut_resize(&mut self, cx: &mut Context<Self>) {
+        self.cut.resize = None;
+        if let Some(height) = self.cut.height.take() {
+            Layout::set_cut_height(height, cx);
         }
-        Some(dock.child(div().flex_1().min_h_0().relative().child(stage)).into_any_element())
+        cx.notify();
     }
 
     pub(super) fn resize_cut(&self, cx: &Context<Self>) -> Option<AnyElement> {
@@ -499,22 +644,28 @@ impl Canvas {
                 .inset_0()
                 .occlude()
                 .cursor_row_resize()
-                .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
-                    this.cut.height = Some(height + y - f32::from(e.position.y));
+                .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, window, cx| {
+                    let dy = f32::from(e.position.y) - y;
+                    if this.cut.full() {
+                        if dy < 8. {
+                            return;
+                        }
+                        this.set_cut_view(CutView::Dock, cx);
+                    }
+                    let limit = (f32::from(window.viewport_size().height) - chrome::TITLE_BAR - 160.).clamp(CUT_MIN_HEIGHT, CUT_MAX_HEIGHT);
+                    this.cut.height = Some((height - dy).round().clamp(CUT_MIN_HEIGHT, limit));
                     cx.notify();
                 }))
                 .on_mouse_up(
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
-                        this.cut.resize = None;
-                        cx.notify();
+                        this.finish_cut_resize(cx);
                     }),
                 )
                 .on_mouse_up_out(
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
-                        this.cut.resize = None;
-                        cx.notify();
+                        this.finish_cut_resize(cx);
                     }),
                 )
                 .into_any_element(),

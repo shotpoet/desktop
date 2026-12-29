@@ -648,7 +648,7 @@ impl EditingStage {
             };
         }
 
-        match store.board.as_ref().and_then(|board| board.upload_title(item)) {
+        match store.clip_title(item) {
             Some(title) => title.to_owned(),
             None => t("agent.editing.library"),
         }

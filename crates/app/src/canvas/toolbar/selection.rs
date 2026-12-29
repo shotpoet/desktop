@@ -130,10 +130,10 @@ impl Canvas {
         });
         if self.owner() {
             let clips = self.clips().len();
-            let label = t_with("canvas.menu.toTimeline", &[("count", clips.to_string())]);
-            let cut = surface::named_tool("selection-cut", "agent-editing", label, false, p);
+            let label = crate::canvas::cut::label(clips);
+            let (cut, cut_width) = action(window, "selection-cut", "agent-editing", label, p);
             let save = tool("selection-download", "download", "canvas.menu.downloadSelected", false, p);
-            width += 83.;
+            width += 47. + cut_width;
             row = row
                 .child(div().flex_none().w(px(1.)).h(px(20.)).mx(px(4.)).bg(p.border))
                 .child(if clips > 0 {

@@ -51,14 +51,16 @@ impl Review {
             return Some(t("canvasWatch.unreadable"));
         };
         if media.duration > MAX_SECONDS as f64 {
-            return Some(t_with("canvasWatch.tooLong", &[("count", (MAX_SECONDS / 60).to_string())]));
+            let seconds = media.duration.ceil() as u64;
+            let duration = format!("{}:{:02}", seconds / 60, seconds % 60);
+            return Some(t_with("errors.generation.breakdownLong", &[("duration", duration), ("count", (MAX_SECONDS / 60).to_string())]));
         }
         None
     }
 }
 
 impl Canvas {
-    fn watch_output(&self, link: &Value) -> Option<(&Value, &Value)> {
+    pub(in crate::canvas) fn watch_output(&self, link: &Value) -> Option<(&Value, &Value)> {
         let source = self.node(link["node"].as_str()?)?;
         let index = link["index"].as_u64().unwrap_or(0) as usize;
         let out = match source["kind"].as_str()? {

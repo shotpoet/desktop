@@ -116,6 +116,39 @@ impl Canvas {
             .into_any_element()
     }
 
+    fn run_outputs(&self, m: &Message, p: Palette, cx: &mut Context<Self>) -> Option<Div> {
+        let mut outputs = div().h_flex().flex_wrap().gap(px(6.));
+        let mut shown = false;
+        for (index, id) in array(&m.content["outputs"]).iter().filter_map(Value::as_str).enumerate() {
+            let Some(node) = self.node(id).filter(|node| node["upload"]["output"]["pending"] != true) else { continue };
+            let target = Target::Output(id.to_owned());
+            let session = self.assistant.current.clone();
+            outputs = outputs.child(
+                div()
+                    .id(SharedString::from(format!("chat-output-{}-{index}", m.seq)))
+                    .size(px(48.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(8.))
+                    .overflow_hidden()
+                    .bg(p.surface_hover)
+                    .cursor_pointer()
+                    .hover(|s| s.opacity(0.9))
+                    .tooltip(tooltip::text(self.assistant_node_name(id)))
+                    .child(self.chat_thumbnail(node, true, p, cx))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.assistant.current == session {
+                            this.locate_targets(vec![target.clone()], cx);
+                        }
+                    })),
+            );
+            shown = true;
+        }
+        shown.then_some(outputs)
+    }
+
     pub(super) fn assistant_card(&self, m: &Message, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let data = &m.content;
         let key = data["key"].as_str().unwrap_or_default().to_owned();
@@ -146,7 +179,19 @@ impl Canvas {
                 if data["status"] == "done" || data["results"].is_object() {
                     let counts =
                         ["succeeded", "failed", "skipped"].map(|k| (k, data["results"][k].as_u64().unwrap_or_default().to_string()));
-                    card = card.child(div().t_caption().text_color(p.secondary).child(t_with("agent.cards.summaryCounts", &counts)));
+                    let credits = &data["credits"];
+                    let summary = credits["charged"]
+                        .as_i64()
+                        .filter(|n| *n >= 0)
+                        .map(|charged| Self::credit_summary(charged, credits["refunded"].as_i64().unwrap_or_default()));
+                    card = card.children(self.run_outputs(m, p, cx)).child(
+                        div()
+                            .v_flex()
+                            .gap(px(4.))
+                            .text_color(p.secondary)
+                            .child(t_with("agent.cards.summaryCounts", &counts))
+                            .children(summary.map(|line| div().t_caption().child(line))),
+                    );
                 }
                 return card.into_any_element();
             }

@@ -16,6 +16,21 @@ mod snapshot_writes;
 
 pub const LAYOUT_VERSION: u8 = 2;
 
+#[derive(Deserialize)]
+pub struct CreditUse {
+    pub count: i64,
+    pub credits: i64,
+}
+
+#[derive(Deserialize)]
+pub struct BoardCredits {
+    pub spent: i64,
+    pub images: CreditUse,
+    pub videos: CreditUse,
+    pub audios: CreditUse,
+    pub speech: CreditUse,
+}
+
 pub fn new_key() -> String {
     const LETTERS: &[u8] = b"abcdefghijklmnopqrstuvwxyz234567";
     (0..12).map(|_| LETTERS[rand::random::<u8>() as usize % LETTERS.len()] as char).collect()
@@ -78,6 +93,10 @@ impl MemberView {
 }
 
 impl Client {
+    pub async fn canvas_credits(&self, board: &str) -> Result<BoardCredits, Error> {
+        self.get(&format!("/api/canvas/boards/{board}/credits")).await
+    }
+
     pub async fn canvas_snapshot(&self, client: &str, slug: &str, team: Option<&str>) -> Result<Snapshot, Error> {
         self.canvas_snapshot_for(client, slug, team, "").await
     }

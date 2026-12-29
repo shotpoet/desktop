@@ -18,7 +18,8 @@
     "edit": "修改画面",
     "extend": "续写",
     "swap": "替换人物",
-    "motion": "动作迁移"
+    "motion": "动作迁移",
+    "erase": "擦除物体"
   },
   "audioUse": "用途",
   "removeVersion": "生成记录保留在资源库中。",

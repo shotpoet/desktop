@@ -72,11 +72,12 @@ pub struct EditCreate {
 pub struct EditApi<'a> {
     pub(super) client: &'a Client,
     pub(super) base: &'static str,
+    seconds: Option<f64>,
 }
 
 impl Client {
     pub fn edit_api(&self, canvas: bool) -> EditApi<'_> {
-        EditApi { client: self, base: if canvas { "/api/canvas" } else { "/api/agent" } }
+        EditApi { client: self, base: if canvas { "/api/canvas" } else { "/api/agent" }, seconds: None }
     }
 
     pub async fn canvas_edits(&self, board: &str) -> Result<Vec<EditPlan>, Error> {
@@ -91,6 +92,7 @@ impl Client {
         client_key: &str,
         name: &str,
         timeline: &Timeline,
+        seconds: Option<f64>,
     ) -> Result<EditPlan, SaveEditError> {
         if client_key.is_empty() {
             return Err(Error::Status { status: 409, message: String::new() }.into());
@@ -108,17 +110,31 @@ impl Client {
         if plan.edit.revision != Some(0) {
             return Err(SaveEditError::Conflict { message: String::new(), edit: Box::new(plan) });
         }
-        match self.edit_api(true).save_edit(&plan.edit.key, timeline, Some(0)).await {
+        match self.edit_api(true).with_seconds(seconds).save_edit(&plan.edit.key, timeline, Some(0)).await {
             Err(SaveEditError::Conflict { edit, .. }) if edit.edit.timeline == *timeline => Ok(*edit),
             result => result,
         }
     }
 
-    pub async fn rough_cut(&self, edit: &str, name: &str, prompt: &str, seconds: u32, dialogue: bool) -> Result<EditPlan, Error> {
+    pub async fn rough_cut(
+        &self,
+        edit: &str,
+        name: &str,
+        prompt: &str,
+        seconds: u32,
+        dialogue: bool,
+    ) -> Result<(EditPlan, Vec<String>), Error> {
+        #[derive(Deserialize)]
+        struct RoughCut {
+            #[serde(flatten)]
+            plan: EditPlan,
+            origins: Option<Vec<String>>,
+        }
         let path = format!("/api/canvas/edits/{edit}/roughcut");
         let body = json!({ "name": name, "prompt": prompt, "seconds": seconds, "dialogue": dialogue });
         let (_, result) = self.canvas_write(&crate::api::canvas::new_key(), reqwest::Method::POST, &path, &body).await?;
-        Ok(serde_json::from_value::<EditPlan>(result)?.normalized())
+        let result = serde_json::from_value::<RoughCut>(result)?;
+        Ok((result.plan.normalized(), result.origins.unwrap_or_default()))
     }
 
     pub async fn create_edit(&self, project: &str, input: &EditCreate) -> Result<EditPlan, Error> {
@@ -139,6 +155,12 @@ impl Client {
 }
 
 impl EditApi<'_> {
+    /// 本次写入画布剪辑方案的时间线总时长
+    pub fn with_seconds(mut self, seconds: Option<f64>) -> Self {
+        self.seconds = seconds.filter(|value| self.base == "/api/canvas" && value.is_finite() && *value >= 0.);
+        self
+    }
+
     /// 新建剪辑方案
     pub async fn create_edit(&self, project: &str, input: &EditCreate) -> Result<EditPlan, Error> {
         #[derive(Serialize)]
@@ -149,6 +171,8 @@ impl EditApi<'_> {
             name: &'a str,
             #[serde(skip_serializing_if = "Option::is_none")]
             timeline: Option<&'a Timeline>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            seconds: Option<f64>,
             #[serde(rename = "clientKey", skip_serializing_if = "str::is_empty")]
             client_key: &'a str,
             client: String,
@@ -161,6 +185,7 @@ impl EditApi<'_> {
             episode: &input.episode,
             name: &input.name,
             timeline: input.timeline.as_ref(),
+            seconds: input.timeline.as_ref().and(self.seconds),
             client_key: &input.client_key,
             client,
             client_seq,
@@ -177,6 +202,9 @@ impl EditApi<'_> {
         let mut body = json!({ "timeline": timeline, "client": client, "clientSeq": client_seq });
         if let Some(revision) = revision {
             body["revision"] = json!(revision);
+        }
+        if let Some(seconds) = self.seconds {
+            body["seconds"] = json!(seconds);
         }
 
         let reply =

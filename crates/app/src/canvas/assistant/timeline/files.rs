@@ -142,6 +142,7 @@ impl Canvas {
 enum Reference<'a> {
     Node(&'a str),
     File(&'a str),
+    Model(&'a str),
 }
 
 impl Canvas {
@@ -159,13 +160,15 @@ impl Canvas {
                     .as_str()
                     .filter(|id| !id.is_empty())
                     .map(Reference::File)
-                    .or_else(|| item["node"].as_str().filter(|id| !id.is_empty()).map(Reference::Node))?;
+                    .or_else(|| item["node"].as_str().filter(|id| !id.is_empty()).map(Reference::Node))
+                    .or_else(|| item["model"].as_str().filter(|id| !id.is_empty()).map(Reference::Model))?;
                 if !seen.insert(target) {
                     return None;
                 }
                 let name = match target {
                     Reference::Node(id) => self.assistant_node_name(id),
                     Reference::File(id) => self.file_name(id),
+                    Reference::Model(id) => self.store.read(cx).model(id).map_or_else(|| id.to_owned(), |model| model.name.clone()),
                 };
                 Some((target, format!("@{name}")))
             })
@@ -254,6 +257,7 @@ impl Canvas {
                 Reference::File(id) if !shown.contains(id) => {
                     bubble = bubble.child(row.child(self.file_thumb(id, 20., p, cx)).child(label));
                 }
+                Reference::Model(_) => bubble = bubble.child(row.child(icon("cube", 16, p.accent)).child(label)),
                 Reference::Node(id) => {
                     let id = id.to_owned();
                     bubble = bubble.child(

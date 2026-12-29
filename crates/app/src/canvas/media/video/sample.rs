@@ -111,59 +111,45 @@ impl Sample {
 }
 
 impl Canvas {
-    pub(in crate::canvas::media) fn sample_button(&self, node: &Value, cx: &Context<Self>) -> Option<AnyElement> {
-        let sample = Sample::from(node)?;
-        if !self.owner() || self.in_run(key(node)) || sample.expires <= Utc::now() {
-            return None;
+    pub(in crate::canvas) fn can_finalize(&self, node: &Value) -> bool {
+        self.owner() && !self.in_run(key(node)) && Sample::from(node).is_some_and(|sample| sample.expires > Utc::now())
+    }
+
+    pub(in crate::canvas) fn confirm_sample(&mut self, cx: &mut Context<Self>) {
+        let Some(node) = self.selected.first().and_then(|id| self.node(id)) else { return };
+        let Some(sample) = Sample::from(node).filter(|sample| sample.selected(self) && sample.expires > Utc::now()) else { return };
+        let Some(price) =
+            node["generation"]["model"].as_str().and_then(|id| self.store.read(cx).model(id)).and_then(|m| Price::quote(node, m))
+        else {
+            self.store.update(cx, |s, cx| s.load_models(cx));
+            return toast::error(cx, t("errors.generation.finalizeUnavailable"));
+        };
+        let mut text = t_with(
+            "canvasSample.confirm",
+            &[("name", edit::title(node)), ("seconds", price.seconds.to_string()), ("credits", integer(price.total))],
+        );
+        if price.extra {
+            text.push('\n');
+            text.push_str(&t_with("canvasSample.extra", &[("unit", integer(price.unit))]));
         }
-        let price = self.store.read(cx).model(node["generation"]["model"].as_str()?).and_then(|m| Price::quote(node, m));
-        let title = t("create.finalize");
-        let tip = t_with("canvasSample.expires", &[("time", sample.expires.with_timezone(&Local).format("%Y-%m-%d %H:%M").to_string())]);
+        text.push('\n');
+        text.push_str(&t_with(
+            "canvasSample.expires",
+            &[("time", sample.expires.with_timezone(&Local).format("%Y-%m-%d %H:%M").to_string())],
+        ));
         let target = cx.weak_entity();
-        let name = edit::title(node);
-        Some(
-            div()
-                .px(px(16.))
-                .pb(px(6.))
-                .flex_none()
-                .child(
-                    button::outline("finalize-sample", title.clone())
-                        .icon("finalize")
-                        .small()
-                        .disabled(self.busy || self.fetching || self.loading || self.closing)
-                        .on_click(move |_, _, cx| {
-                            let Some(price) = price.clone() else {
-                                let _ = target.update(cx, |canvas, cx| canvas.store.update(cx, |s, cx| s.load_models(cx)));
-                                return toast::error(cx, t("errors.generation.finalizeUnavailable"));
-                            };
-                            let mut text = t_with(
-                                "canvasSample.confirm",
-                                &[("name", name.clone()), ("seconds", price.seconds.to_string()), ("credits", integer(price.total))],
-                            );
-                            if price.extra {
-                                text.push('\n');
-                                text.push_str(&t_with("canvasSample.extra", &[("unit", integer(price.unit))]));
-                            }
-                            text.push('\n');
-                            text.push_str(&tip);
-                            let target = target.clone();
-                            let sample = sample.clone();
-                            dialog::confirm(
-                                cx,
-                                dialog::Confirm {
-                                    title: title.clone().into(),
-                                    text: text.into(),
-                                    ok: t("common.finalize").into(),
-                                    danger: false,
-                                    on_ok: Rc::new(move |_, cx| {
-                                        let _ = target.update(cx, |this, cx| this.start_sample(sample.clone(), price.clone(), cx));
-                                    }),
-                                },
-                            );
-                        }),
-                )
-                .into_any_element(),
-        )
+        dialog::confirm(
+            cx,
+            dialog::Confirm {
+                title: t("create.finalize").into(),
+                text: text.into(),
+                ok: t("common.finalize").into(),
+                danger: false,
+                on_ok: Rc::new(move |_, cx| {
+                    let _ = target.update(cx, |this, cx| this.start_sample(sample.clone(), price.clone(), cx));
+                }),
+            },
+        );
     }
 
     fn start_sample(&mut self, sample: Sample, price: Price, cx: &mut Context<Self>) {

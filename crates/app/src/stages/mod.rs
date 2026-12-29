@@ -99,6 +99,8 @@ impl Stage {
 pub enum StageEvent {
     /// 打开导出中心
     OpenExportCenter,
+    /// 定位剧本场次对应的故事板段落
+    LocateShot(String),
     /// 打开资产详情窗：资产标识、先显示的版本、是否直接展开 AI Edit
     OpenAsset { key: String, version: Option<i64>, edit: bool },
 }

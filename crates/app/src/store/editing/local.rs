@@ -119,6 +119,7 @@ impl LocalFile {
             } else if previous.is_some() {
                 return Err(conflict().into());
             } else {
+                edit.created_at = Some(chrono::Utc::now().timestamp_millis());
                 edits.push(edit.clone());
             }
             Ok(plan(edit))

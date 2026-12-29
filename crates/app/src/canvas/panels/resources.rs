@@ -84,7 +84,7 @@ impl Item {
         {
             return None;
         }
-        let name = [&output["title"], &owner["title"]].into_iter().map(text).find(|s| !s.is_empty()).unwrap_or(id);
+        let name = edit::display_name(output).or_else(|| owner["title"].as_str().filter(|s| !s.is_empty())).unwrap_or(id);
         let prompt = array(&owner["prompt"]).iter().map(|piece| piece.as_str().unwrap_or(text(&piece["text"]))).collect::<String>();
         let created = chrono::DateTime::parse_from_rfc3339(text(&owner["createdAt"]))
             .ok()
@@ -97,7 +97,8 @@ impl Item {
             chosen: index,
             kind: kind.to_owned(),
             name: name.to_owned(),
-            search: format!("{name} {id} {} {prompt} {}", text(&owner["title"]), text(&owner["model"])).to_lowercase(),
+            search: format!("{name} {id} {} {} {prompt} {}", text(&output["title"]), text(&owner["title"]), text(&owner["model"]))
+                .to_lowercase(),
             agent: key(&owner["agent"]).to_owned(),
             created,
         };
@@ -125,6 +126,7 @@ pub(in crate::canvas) struct Library {
     project: HashSet<String>,
     failed: Vec<Source>,
     reading: Option<Task<()>>,
+    favorite_writes: HashMap<String, bool>,
     source: Source,
     catalog: collections::Catalog,
     kind: &'static str,
@@ -293,7 +295,9 @@ impl Canvas {
         if !self.can_import(cx) || self.library.reading.is_some() {
             return;
         }
-        let client = self.client(cx);
+        self.library.favorite_writes.clear();
+        let scope = media::Scope::new(self, cx);
+        let client = scope.client.clone();
         let epoch = self.access_epoch;
         let link = self.title.linked.as_ref().filter(|_| self.agent_enabled(cx)).map(|p| p.key.clone());
         let path = link.as_ref().map(|_| self.endpoint("assets"));
@@ -313,7 +317,7 @@ impl Canvas {
                     return;
                 }
                 this.library.reading = None;
-                if !this.owner() || this.denied || this.client(cx).workspace_gone() {
+                if !scope.current(this, cx) {
                     return;
                 }
                 let linked = this.agent_enabled(cx) && link.is_some() && this.title.linked.as_ref().map(|p| &p.key) == link.as_ref();
@@ -352,6 +356,7 @@ impl Canvas {
                     lib.files.sort_by_key(|item| std::cmp::Reverse(item.created));
                     let mut ids = HashSet::new();
                     lib.files.retain(|item| ids.insert(item.id().to_owned()));
+                    this.sync_resource_metadata(cx);
                 } else {
                     lib.failed.extend([Source::Generated, Source::Uploaded]);
                 }

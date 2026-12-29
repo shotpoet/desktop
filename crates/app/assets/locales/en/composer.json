@@ -197,5 +197,62 @@
     "noScene": "No scene",
     "noCharacters": "None",
     "separator": ", "
+  },
+  "presets": {
+    "title": "Prompt presets",
+    "saved": "Saved",
+    "builtin": "Built-in",
+    "save": "Save prompt as preset",
+    "manage": "Manage presets",
+    "create": "New preset",
+    "edit": "Edit preset",
+    "name": "Name",
+    "text": "Prompt",
+    "blanks": "Text in [brackets] becomes a blank to fill in",
+    "empty": "No saved presets. Create one, then type \"/\" in a prompt to use it",
+    "delete": "Delete preset",
+    "deleteTitle": "Delete {name}?",
+    "deleteText": "This can't be undone. Prompts already written with it don't change.",
+    "done": "Preset saved",
+    "loadFailed": "Couldn't load the presets",
+    "saveFailed": "Couldn't save the preset",
+    "deleteFailed": "Couldn't delete the preset",
+    "items": {
+      "angles": {
+        "name": "Nine-angle grid",
+        "text": "A 3 × 3 grid of nine shots of [subject] in [scene], separated by thin white lines. Row 1: extreme wide shot, wide shot, full shot. Row 2: medium shot, medium close-up, close-up. Row 3: extreme close-up, low angle, high angle. The character, clothing, props and lighting stay the same in every shot. No text."
+      },
+      "turnaround": {
+        "name": "Character turnaround",
+        "text": "Character turnaround sheet of [character]: front, side and back views, full body, side by side at the same height on a plain light gray background. Neutral standing pose, even soft lighting. The face, hairstyle, clothing and proportions stay the same in all three views. No text."
+      },
+      "pushIn": {
+        "name": "Push in",
+        "text": "The camera slowly pushes in on [subject], from a wide shot to a close-up, at a steady speed."
+      },
+      "pullBack": {
+        "name": "Pull back",
+        "text": "The camera starts on a close-up of [subject] and steadily pulls back to reveal [scene]."
+      },
+      "orbit": {
+        "name": "Orbit",
+        "text": "The camera orbits [subject] in a smooth half circle at eye level, keeping it in the center of the frame."
+      },
+      "tracking": {
+        "name": "Tracking shot",
+        "text": "The camera moves alongside [subject] at the same speed and a constant distance while the background slides past."
+      },
+      "crane": {
+        "name": "Crane up",
+        "text": "The camera rises from ground level next to [subject] to a high angle, revealing [scene] below."
+      },
+      "pan": {
+        "name": "Pan",
+        "text": "The camera stays in place and slowly pans from [start] to [end]."
+      }
+    },
+    "changed": "This preset was changed or deleted. You can save your edits as a new preset.",
+    "saveAsNew": "Save as new",
+    "deleteChanged": "This preset changed. Refresh the list before deleting it."
   }
 }

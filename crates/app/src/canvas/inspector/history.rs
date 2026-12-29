@@ -3,7 +3,7 @@
 use super::*;
 use crate::i18n::local_short_time;
 use crate::store::{SessionExpired, assets::thumb};
-use crate::ui::dialog;
+use crate::ui::{dialog, popup};
 use futures::{StreamExt as _, stream};
 use shotpoet_core::api::Error;
 
@@ -11,6 +11,9 @@ use shotpoet_core::api::Error;
 pub(super) struct History {
     records: HashMap<String, Record>,
     open: Option<Review>,
+    toolbar: BoundsCell,
+    sidebar: BoundsCell,
+    pub(super) recovery: BoundsCell,
 }
 
 struct Review {
@@ -24,6 +27,7 @@ struct Review {
     links: Launch,
     failed: HashSet<String>,
     action: Action,
+    anchor: Option<BoundsCell>,
     focus: FocusHandle,
     loading: Option<Task<()>>,
 }
@@ -45,6 +49,7 @@ enum Action {
 struct Record {
     model: String,
     time: String,
+    credits: Option<(i64, i64)>,
     author: Option<String>,
     cover: Option<String>,
     icon: &'static str,
@@ -70,7 +75,7 @@ impl Record {
                 ready = true;
                 let image = output["image"].as_str().or_else(|| (output["kind"] == "image").then(|| string(&output["file"])));
                 if let Some(path) = image.filter(|path| path.starts_with("/api/files/")) {
-                    cover.get_or_insert_with(|| thumb(path, 240));
+                    cover.get_or_insert_with(|| path.to_owned());
                 }
             } else {
                 pending = true;
@@ -92,6 +97,7 @@ impl Record {
         Self {
             model: string(&generation["model"]).to_owned(),
             time,
+            credits: info::generation_credits(generation),
             author,
             cover,
             icon: match string(&generation["kind"]) {
@@ -106,12 +112,17 @@ impl Record {
 }
 
 impl Canvas {
+    pub(in crate::canvas) fn history_anchor(&self) -> BoundsCell {
+        self.inspector.history.toolbar.clone()
+    }
+
     pub(super) fn node_history_button(&self, node: &Value, cx: &Context<Self>) -> AnyElement {
         let p = cx.theme();
         let current = version_key(node);
         let position = array(&node["versions"]).iter().position(|id| id == current);
         let label = position.map(number).unwrap_or_else(|| "—".to_owned());
         let key = string(&node["key"]).to_owned();
+        let anchor = self.inspector.history.sidebar.clone();
         div()
             .h_flex()
             .w_full()
@@ -120,11 +131,13 @@ impl Canvas {
             .gap(px(8.))
             .child(div().flex_1().min_w_0().truncate().t_small().text_color(p.secondary).child(t("canvas.history.title")))
             .child(
-                button::outline("show-node-history", label)
-                    .icon("history")
-                    .small()
-                    .disabled(!self.owner() || position.is_none())
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_node_history(&key, cx))),
+                div().relative().flex_none().child(anchor.track()).child(
+                    button::outline("show-node-history", label)
+                        .icon("history")
+                        .small()
+                        .disabled(!self.owner() || position.is_none())
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_node_history(&key, anchor.clone(), cx))),
+                ),
             )
             .into_any_element()
     }
@@ -151,12 +164,29 @@ impl Canvas {
             links: Launch::version_links(&self.nodes, key),
             failed: HashSet::new(),
             action,
+            anchor: None,
             focus: cx.focus_handle(),
             loading: None,
         })
     }
 
-    pub(super) fn confirm_node_version_deletion(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::canvas) fn can_delete_node_version(&self, node: &Value, cx: &App) -> bool {
+        self.owner()
+            && !self.busy
+            && !self.failed
+            && !self.closing
+            && !self.in_run(string(&node["key"]))
+            && !running(node)
+            && node["generation"]["sending"] != true
+            && self.inspector.sheet.is_none()
+            && self
+                .inspector
+                .active
+                .as_ref()
+                .is_some_and(|edit| edit.matches(node) && !edit.modified() && edit.save_error.is_none() && !edit.composing(cx))
+    }
+
+    pub(in crate::canvas) fn confirm_node_version_deletion(&mut self, cx: &mut Context<Self>) {
         let Some(key) = self.selected.first() else { return };
         let Some(review) = self.version_review(key, Action::ConfirmDelete, cx) else { return };
         self.flush_inspector(cx);
@@ -164,8 +194,9 @@ impl Canvas {
         cx.notify();
     }
 
-    pub(super) fn open_node_history(&mut self, key: &str, cx: &mut Context<Self>) {
+    pub(in crate::canvas) fn open_node_history(&mut self, key: &str, anchor: BoundsCell, cx: &mut Context<Self>) {
         let Some(mut review) = self.version_review(key, Action::Browse, cx) else { return };
+        review.anchor = Some(anchor);
         if review.text.is_some() {
             self.flush_inspector(cx);
             self.inspector.history.open = Some(review);
@@ -177,11 +208,9 @@ impl Canvas {
         self.flush_inspector(cx);
         let history = &mut self.inspector.history;
         history.records.retain(|id, item| !item.pending && review.versions.contains(id));
-        let cover = record.cover.clone();
         history.records.insert(review.current.clone(), record);
-        if let Some(path) = cover {
-            self.store.update(cx, |s, cx| s.ensure_images(vec![path], cx));
-        }
+        let covers = history.records.values().filter_map(|record| record.cover.as_deref()).map(|path| thumb(path, 320)).collect();
+        self.store.update(cx, |s, cx| s.ensure_images(covers, cx));
         let mut ids = Vec::new();
         for id in review.versions.iter().rev() {
             if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')) {
@@ -214,7 +243,7 @@ impl Canvas {
                             Ok(Ok(reply)) if reply["generation"]["key"] == id && reply["generation"]["outputs"].is_array() => {
                                 let item = Record::read(&reply["generation"]);
                                 if let Some(path) = &item.cover {
-                                    this.store.update(cx, |s, cx| s.ensure_images(vec![path.clone()], cx));
+                                    this.store.update(cx, |s, cx| s.ensure_images(vec![thumb(path, 320)], cx));
                                 }
                                 if let Some(author) = &item.author {
                                     this.inspector.authors.insert(id.clone(), Some(author.clone()));
@@ -352,7 +381,7 @@ impl Canvas {
                 .into_any_element();
         }
         let retry = review.failed.contains(id);
-        let cover = item.and_then(|r| r.cover.as_ref()).and_then(|path| store.image(path));
+        let cover = item.and_then(|r| r.cover.as_ref()).and_then(|path| store.image(&thumb(path, 320)).or_else(|| store.image(path)));
         let author = store
             .account
             .workspace
@@ -394,13 +423,15 @@ impl Canvas {
             description.push(t(if retry { "canvas.addTo.loadFailed" } else { "canvas.addTo.loading" }));
         }
         let warning = retry || item.is_some_and(|r| r.failed);
+        let credits = item.filter(|record| self.owner() && !record.pending).and_then(|r| r.credits);
         let glyph = item.map_or("history", |r| r.icon);
         let target = id.clone();
         let key = review.key.clone();
+        let anchor = review.anchor.clone().unwrap_or_default();
         div()
             .id(("node-history-version", index))
             .h_flex()
-            .h(px(64.))
+            .h(px(if credits.is_some() { 80. } else { 64. }))
             .px(px(8.))
             .gap(px(12.))
             .flex_none()
@@ -448,14 +479,17 @@ impl Canvas {
                             .t_caption()
                             .text_color(if warning { p.warning } else { p.secondary })
                             .child(description.join(" · ")),
-                    ),
+                    )
+                    .children(credits.map(|(charged, refunded)| {
+                        div().t_caption().text_color(p.secondary).child(Self::credit_summary(charged, refunded))
+                    })),
             )
             .when(current, |row| row.child(icon("check", 16, p.accent)))
             .when(selected, |row| row.child(div().t_caption().text_color(p.secondary).child(t("canvasVersions.checking"))))
             .when(retry && matches!(review.action, Action::Browse), |row| {
                 row.child(button::outline(("retry-history", index), t("common.retry")).small().on_click(cx.listener(
                     move |this, _, _, cx| {
-                        this.open_node_history(&key, cx);
+                        this.open_node_history(&key, anchor.clone(), cx);
                     },
                 )))
             })
@@ -491,22 +525,28 @@ impl Canvas {
             }
             return None;
         }
-        if !review.focus.is_focused(window) {
-            review.focus.focus(window, cx);
-        }
         let p = cx.theme();
         let size = window.viewport_size();
+        let anchor = review.anchor.as_ref().map(BoundsCell::get).filter(|bounds| {
+            bounds.size.width > px(0.)
+                && bounds.size.height > px(0.)
+                && bounds.right() > px(0.)
+                && bounds.left() < size.width
+                && bounds.bottom() > px(0.)
+                && bounds.top() < size.height
+        });
+        let width = if anchor.is_some() { 336f32 } else { 440. };
         let panel = div()
             .id("node-history-dialog")
             .track_focus(&review.focus)
-            .w(px(440f32.min(f32::from(size.width) - 32.)))
+            .w(px(width.min(f32::from(size.width) - 32.)))
             .v_flex()
             .gap(px(10.))
             .p(px(16.))
             .rounded(px(20.))
             .bg(p.surface)
             .text_color(p.primary)
-            .shadow(p.dialog());
+            .shadow(if anchor.is_some() { p.popover() } else { p.dialog() });
         let panel = if matches!(review.action, Action::ConfirmDelete | Action::Delete) {
             let index = review.versions.iter().position(|v| v == &review.current)?;
             let title = t_with("canvasVersions.remove", &[("number", (index + 1).to_string())]);
@@ -542,13 +582,14 @@ impl Canvas {
                 )
         } else {
             panel
+                .when(anchor.is_some(), |d| d.p(px(8.)).gap(px(6.)).rounded(px(16.)))
                 .child(
                     div()
                         .h_flex()
                         .gap(px(8.))
                         .px(px(8.))
                         .items_center()
-                        .child(div().flex_1().t_title().child(t("canvas.history.title")))
+                        .child(div().flex_1().t_body_strong().child(t("canvas.history.title")))
                         .child(
                             button::outline("close-node-history", t("common.close"))
                                 .small()
@@ -558,7 +599,7 @@ impl Canvas {
                 .child(
                     div()
                         .id("node-history-list")
-                        .max_h(px(480f32.min(f32::from(size.height) - 116.)))
+                        .max_h(px(430f32.min(f32::from(size.height) - 116.)))
                         .v_flex()
                         .overflow_y_scroll()
                         .children((0..review.versions.len()).rev().map(|i| self.history_row(review, i, enabled, cx))),
@@ -571,8 +612,17 @@ impl Canvas {
             cx.stop_propagation();
         }));
         let target = cx.weak_entity();
-        Some(dialog::modal(window, p, panel, move |window, cx| {
+        let dismiss = move |window: &mut Window, cx: &mut App| {
             let _ = target.update(cx, |this, cx| this.close_node_history(window, cx));
-        }))
+        };
+        let view = if let Some(anchor) = anchor {
+            popup::popup(window, cx, anchor, Place::new(Side::Below, Align::End, 8.), panel, dismiss)
+        } else {
+            dialog::modal(window, p, panel, dismiss)
+        };
+        if !review.focus.is_focused(window) {
+            review.focus.focus(window, cx);
+        }
+        Some(view)
     }
 }

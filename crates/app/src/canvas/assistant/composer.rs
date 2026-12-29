@@ -155,7 +155,7 @@ impl Canvas {
     fn compose(&self, cx: &mut Context<Self>) -> Option<(MessageInput, Draft)> {
         let composer = &self.assistant.composer;
         let input = composer.input.as_ref()?.read(cx);
-        if self.assistant.saving || composer.reading || composer.empty(cx) || input.is_composing() || !self.can_import(cx) {
+        if self.assistant_saving() || composer.reading || composer.empty(cx) || input.is_composing() || !self.can_import(cx) {
             return None;
         }
         let draft = Draft {
@@ -172,6 +172,8 @@ impl Canvas {
         for token in draft.tokens.iter().map(|(_, id, _)| id.as_str()) {
             let item = if let Some(id) = token.strip_prefix("node:") {
                 Mention { node: Some(id.to_owned()), ..Default::default() }
+            } else if let Some(id) = token.strip_prefix("model:") {
+                Mention { model: Some(id.to_owned()), ..Default::default() }
             } else if let Some(id) = token.strip_prefix("file:") {
                 Mention { file: Some(id.to_owned()), ..Default::default() }
             } else {
@@ -195,7 +197,7 @@ impl Canvas {
             toast::error(cx, attachments::too_many());
             return None;
         }
-        if let Some(issue) = self.mention_issue(&mentions) {
+        if let Some(issue) = self.mention_issue(&mentions, cx) {
             toast::error(cx, t(issue));
             return None;
         }
@@ -372,7 +374,7 @@ impl Canvas {
             }
         }
         let locked = self.assistant.saving || composer.reading || (self.assistant.current.is_empty() && self.assistant.loading);
-        let send = !locked && !composer.empty(cx);
+        let send = !locked && !self.assistant.models.pending && !composer.empty(cx);
         let mut bar = div()
             .h_flex()
             .items_center()
@@ -382,6 +384,7 @@ impl Canvas {
                     .when(locked, |d| d.opacity(0.35))
                     .when(!locked, |d| d.on_click(cx.listener(|this, _, _, cx| this.attach_files(None, cx)))),
             )
+            .children(self.assistant_models_button(p, cx))
             .child(div().flex_1());
         if running {
             let turn = context::Turn::capture(&self.assistant);
@@ -403,6 +406,7 @@ impl Canvas {
                     )
                 });
         }
+        bar = bar.children(crate::chat::context_usage(self.assistant.session().map_or(0, |s| s.context), p));
         let paste_target = cx.entity().downgrade();
         let input = Textarea::new(editor)
             .disabled(self.assistant.saving)

@@ -91,8 +91,8 @@ impl Canvas {
         let editor = edit.editor.read(cx);
         let text = editor.value();
         let before = text.get(..editor.cursor())?;
-        let at = before.rfind('@')?;
-        let query = &before[at + 1..];
+        let (at, symbol) = before.rmatch_indices(['@', '＠']).next()?;
+        let query = &before[at + symbol.len()..];
         if !editor.selected_range().is_empty()
             || query.chars().count() > 40
             || query.contains(char::is_whitespace)
@@ -105,7 +105,7 @@ impl Canvas {
     }
 
     pub(super) fn prompt_picker_active(&self, cx: &App) -> bool {
-        self.inspector.mentions.open && self.prompt_query(cx).is_some()
+        self.preset_picker_active(cx) || (self.inspector.mentions.open && self.prompt_query(cx).is_some())
     }
 
     pub(super) fn update_prompt_picker(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -245,37 +245,10 @@ impl Canvas {
             return toast::error(cx, t("canvas.wire.detached"));
         }
         let Some(edit) = &self.inspector.active else { return };
-        if self.creates_cycle(string(&link["node"]), &edit.key) {
-            return toast::error(cx, t("canvas.wire.loop"));
-        }
         let mut value = edit.value.clone();
-        let video = pending.item.entry["media"] == "video"
-            || (pending.item.entry["role"] == "video" && self.node(string(&link["node"])).is_some_and(|source| source["kind"] == "asset"));
-        let same =
-            |other: &Value| other["node"] == link["node"] && other["index"].as_u64().unwrap_or(0) == link["index"].as_u64().unwrap_or(0);
-        if !array(&value["inputs"]).iter().any(same) {
-            // 视频按首图生成时，第一张参考图占用首帧，后加的图片不改变原有编号
-            if value["draft"]["kind"] == "video"
-                && value["draft"]["subjects"] != true
-                && !video
-                && pending.item.entry["role"] != "audio"
-                && pending.item.entry["media"] != "audio"
-                && !array(&value["inputs"]).iter().any(|input| input["role"] == "start")
-                && let Some(first) = value["inputs"].as_array_mut().and_then(|items| items.iter_mut().find(|input| input["role"] == "ref"))
-            {
-                first["role"] = json!("start");
-            }
-            if let Err(message) = self.append_source(&mut value, link.clone(), edit.kind == "draft", video, cx) {
-                return toast::error(cx, message);
-            }
-        }
-        let inputs = array(&value["inputs"]);
-        let Some(index) = inputs.iter().position(same) else { return toast::error(cx, t("canvas.wire.refused")) };
-        if let Some(issue) = self.source_issue(std::slice::from_ref(&inputs[index]), &[]) {
-            return toast::error(cx, issue);
-        }
-        let Some(part) = prompt::mention(inputs, index, &pending.item.name) else {
-            return toast::error(cx, t("canvas.wire.refused"));
+        let part = match self.prompt_reference(&mut value, link, &pending.item.entry, &pending.item.name, cx) {
+            Ok(part) => part,
+            Err(error) => return toast::error(cx, error),
         };
         let editor = edit.editor.clone();
         let content = editor.update(cx, |state, cx| {
@@ -288,5 +261,36 @@ impl Canvas {
         self.inspector.mentions = Picker::default();
         self.set_parameters(value, false, false, window, cx);
         self.flush_inspector(cx);
+    }
+
+    pub(super) fn prompt_reference(&self, value: &mut Value, link: &Value, entry: &Value, name: &str, cx: &App) -> Result<Value, String> {
+        let edit = self.inspector.active.as_ref().ok_or_else(|| t("canvas.history.changed"))?;
+        if self.creates_cycle(string(&link["node"]), &edit.key) {
+            return Err(t("canvas.wire.loop"));
+        }
+        let video = entry["media"] == "video"
+            || (entry["role"] == "video" && self.node(string(&link["node"])).is_some_and(|source| source["kind"] == "asset"));
+        let same =
+            |other: &Value| other["node"] == link["node"] && other["index"].as_u64().unwrap_or(0) == link["index"].as_u64().unwrap_or(0);
+        if !array(&value["inputs"]).iter().any(same) {
+            // 视频按首图生成时，第一张参考图占用首帧，后加的图片不改变原有编号
+            if value["draft"]["kind"] == "video"
+                && value["draft"]["subjects"] != true
+                && !video
+                && entry["role"] != "audio"
+                && entry["media"] != "audio"
+                && !array(&value["inputs"]).iter().any(|input| input["role"] == "start")
+                && let Some(first) = value["inputs"].as_array_mut().and_then(|items| items.iter_mut().find(|input| input["role"] == "ref"))
+            {
+                first["role"] = json!("start");
+            }
+            self.append_source(value, link.clone(), edit.kind == "draft", video, cx)?;
+        }
+        let inputs = array(&value["inputs"]);
+        let index = inputs.iter().position(same).ok_or_else(|| t("canvas.wire.refused"))?;
+        if let Some(issue) = self.source_issue(std::slice::from_ref(&inputs[index]), &[]) {
+            return Err(issue);
+        }
+        prompt::mention(inputs, index, name).ok_or_else(|| t("canvas.wire.refused"))
     }
 }

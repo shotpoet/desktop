@@ -7,6 +7,7 @@ use crate::root::NativeExit;
 pub(super) enum Destination {
     Back(Option<String>),
     SignIn,
+    Account(Rc<dyn Fn(&mut App)>),
     Native(NativeExit),
     RemoveDevices { sign_out: Rc<dyn Fn(&mut App)>, hold: Rc<()> },
 }
@@ -22,6 +23,14 @@ pub(super) struct Guard {
 impl Guard {
     pub(super) fn new(window: &Window, cx: &mut Context<Canvas>) -> Self {
         let handle = window.window_handle();
+        // 取消离开后，即使没有新的画布事件也要继续核对待保存的编辑
+        let dialogs = ui::dialog::host(cx);
+        cx.observe(&dialogs, |this, _, cx| {
+            if this.close_guard.prompt.is_some() && !this.close_guard.confirming(cx) {
+                cx.notify();
+            }
+        })
+        .detach();
         cx.on_release(|this, cx| {
             if this.close_guard.confirming(cx) {
                 ui::dialog::cancel(cx);
@@ -35,16 +44,30 @@ impl Guard {
                 return;
             }
             let key = event.keystroke.key.as_str();
+            let mods = event.keystroke.modifiers;
             let Some(canvas) = canvas.upgrade() else { return };
             let state = canvas.read(app);
             if state.close_guard.confirming(app) {
                 if key == "escape" {
                     ui::dialog::cancel(app);
-                    canvas.update(app, |this, _| this.cancel_close());
+                    canvas.update(app, |this, cx| {
+                        this.cancel_close();
+                        cx.notify();
+                    });
                 }
                 app.stop_propagation();
             } else if state.closing && key == "escape" {
-                canvas.update(app, |this, _| this.cancel_close());
+                canvas.update(app, |this, cx| {
+                    this.cancel_close();
+                    cx.notify();
+                });
+                app.stop_propagation();
+            } else if !state.closing
+                && matches!(key, "enter" | "escape" | "tab" | "up" | "down")
+                && (mods == Modifiers::default() || (key == "tab" && mods == Modifiers { shift: true, ..Default::default() }))
+                && ui::dialog::current(app).is_none()
+                && canvas.update(app, |this, cx| this.preset_key(key, mods.shift, window, cx))
+            {
                 app.stop_propagation();
             }
         });
@@ -72,6 +95,12 @@ impl Canvas {
         }
         let hold = store.agent_exit.clone();
         self.begin_exit(Destination::RemoveDevices { sign_out, hold }, cx);
+    }
+
+    pub(crate) fn leave_for_account(&mut self, next: Rc<dyn Fn(&mut App)>, cx: &mut Context<Self>) {
+        if !self.guest {
+            self.begin_exit(Destination::Account(next), cx);
+        }
     }
 
     fn begin_exit(&mut self, destination: Destination, cx: &mut Context<Self>) {
@@ -108,10 +137,15 @@ impl Canvas {
     }
 
     pub(super) fn request_close(&mut self, destination: Destination, discard: Option<&str>, cx: &mut Context<Self>) {
-        self.playback.clear(cx);
         self.cancel_close();
+        if self.block_preset_exit(cx) {
+            return;
+        }
+        self.playback.clear(cx);
         if self.studio.active() {
-            self.close_photo(false, cx);
+            if !self.confirm_preset_discard(cx) {
+                self.close_photo(false, cx);
+            }
             return;
         }
         if let Some(input) = self.rename_input().cloned() {
@@ -129,8 +163,8 @@ impl Canvas {
             });
             return;
         }
-        self.flush_inspector(cx);
         if discard.is_none() {
+            self.flush_inspector(cx);
             self.flush_director(cx);
         }
         self.save_viewport(cx);
@@ -181,6 +215,10 @@ impl Canvas {
         }
         match destination {
             Destination::Back(agent) => cx.emit(CloseCanvas(agent)),
+            Destination::Account(next) => {
+                cx.emit(CloseCanvas(None));
+                cx.defer(move |cx| next(cx));
+            }
             Destination::SignIn => {
                 if self.guest && self.sign_in && !self.denied {
                     cx.emit(SignInForCanvas);
@@ -214,7 +252,12 @@ impl Canvas {
                 });
             });
         });
+        self.show_close_prompt(title, text, ok, on_ok, cx);
+    }
+
+    pub(super) fn show_close_prompt(&mut self, title: String, text: String, ok: String, on_ok: ui::WindowCallback, cx: &mut Context<Self>) {
         self.close_guard.prompt = Some(Rc::downgrade(&on_ok));
         ui::dialog::confirm(cx, ui::dialog::Confirm { title: title.into(), text: text.into(), ok: ok.into(), danger: true, on_ok });
+        cx.notify();
     }
 }

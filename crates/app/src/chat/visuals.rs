@@ -91,21 +91,13 @@ pub fn visual(store: &AppStore, key: &str) -> Visual {
             None => Visual::icon(t("agent.chat.missing"), "type-image"),
         },
         "file" => {
-            let upload = board
-                .uploads
-                .iter()
-                .map(|upload| (&upload.output.id, upload.output.image.clone(), upload.output.kind.clone(), String::new()))
-                .find(|(id, ..)| id.as_str() == value);
             let library = store.chat.library.iter().find(|upload| upload.output.id == value);
 
             if let Some(upload) = library {
                 let audio = matches!(upload.output.kind, shotpoet_core::api::library::MediaKind::Audio);
                 let video = matches!(upload.output.kind, shotpoet_core::api::library::MediaKind::Video);
-                let name = if upload.output.title.is_empty() { upload.title.clone() } else { upload.output.title.clone() };
-                let name = if name.is_empty() { value.to_owned() } else { name };
-
                 return Visual {
-                    name,
+                    name: upload.display_name().to_owned(),
                     image: if audio { None } else { upload.output.image.clone().or_else(|| upload.output.file.clone()) },
                     icon: if audio {
                         "music"
@@ -117,12 +109,21 @@ pub fn visual(store: &AppStore, key: &str) -> Visual {
                 };
             }
 
-            match upload {
-                Some((id, image, kind, _)) => {
-                    Visual { name: id.clone(), image, icon: if kind == "audio" { "music" } else { "type-image" } }
-                }
-                None => Visual::icon(value.to_owned(), "type-image"),
-            }
+            let (output, name) = if let Some(upload) = board.uploads.iter().find(|upload| upload.output.id == value) {
+                (&upload.output, upload.display_name())
+            } else if let Some((generation, output)) =
+                board.generations.iter().find_map(|g| g.outputs.iter().find(|o| o.id == value && o.deleted_at.is_none()).map(|o| (g, o)))
+            {
+                (output, output.display_name().unwrap_or(if generation.title.is_empty() { value } else { &generation.title }))
+            } else {
+                return Visual::icon(value.to_owned(), "type-image");
+            };
+            let icon = match output.kind.as_str() {
+                "audio" => "music",
+                "video" => "type-video",
+                _ => "type-image",
+            };
+            Visual { name: name.to_owned(), image: output.image.clone(), icon }
         }
         _ => Visual::icon(t("agent.chat.missing"), "type-image"),
     }

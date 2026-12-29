@@ -136,6 +136,44 @@ fn node_choice(node: &Value, index: usize) -> Option<Choice> {
 }
 
 impl Canvas {
+    // 只有当前画布内名称唯一、输出可用且引用明确的节点可以从预设自动连线
+    pub(in crate::canvas::inspector) fn preset_sources(&self) -> HashMap<String, (String, Value)> {
+        let mut sources = HashMap::new();
+        let Some(edit) = &self.inspector.active else { return sources };
+        if self.studio.active()
+            || self.loading
+            || self.failed
+            || self.busy
+            || self.fetching
+            || params::counts(&edit.value["inputs"]).end_frame
+        {
+            return sources;
+        }
+        let mut seen = HashSet::new();
+        let inputs = array(&edit.value["inputs"]);
+        for (index, node) in self.nodes.iter().enumerate() {
+            let name = string(&node["name"]);
+            if name.trim().is_empty() || !matches!(layout::media(node), "image" | "video" | "audio") {
+                continue;
+            }
+            if !seen.insert(name) {
+                sources.remove(name);
+                continue;
+            }
+            let key = layout::key(node);
+            if key == edit.key || !self.boxes.contains_key(key) {
+                continue;
+            }
+            let mut prior = inputs.iter().filter(|link| link["node"] == key);
+            let Some(choice) = node_choice(node, index) else { continue };
+            let link = prior.next().unwrap_or(&choice.entry);
+            if prior.next().is_none() && self.input_source(link).is_some_and(|(_, out)| out["id"] == choice.file) {
+                sources.insert(name.to_owned(), (choice.file, link.clone()));
+            }
+        }
+        sources
+    }
+
     fn prior_input(&self, value: &Value, index: usize) -> Option<Choice> {
         let inputs = array(&value["inputs"]);
         let link = &inputs[index];
@@ -156,7 +194,7 @@ impl Canvas {
                 same.then_some(string(&old["name"])).filter(|name| !name.is_empty())
             })
             .or_else(|| node["name"].as_str().filter(|s| !s.is_empty()))
-            .or_else(|| output["title"].as_str().filter(|s| !s.is_empty()))
+            .or_else(|| edit::display_name(output))
             .or_else(|| edit::custom_title(node))
             .unwrap_or(&label)
             .to_owned();
@@ -262,9 +300,9 @@ impl Canvas {
             .filter(|item| {
                 query.is_empty()
                     || item.label.to_lowercase().contains(query)
-                    || item.entry["node"].as_str().and_then(|k| self.node(k)).is_some_and(|node| {
-                        let original = string(&layout::output(node)["title"]);
-                        original.to_lowercase().contains(query) || layout::prompt(node).to_lowercase().contains(query)
+                    || item.file.to_lowercase().contains(query)
+                    || self.input_source(&item.entry).is_some_and(|(node, output)| {
+                        edit::output_matches(output, query) || layout::prompt(node).to_lowercase().contains(query)
                     })
             })
             .skip(start)

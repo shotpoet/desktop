@@ -147,7 +147,7 @@ impl Check {
             return Some("errors.http.tooManyRequests");
         }
         if let ChatAction::Send(input, ..) = action {
-            if let Some(error) = canvas.mention_issue(&input.mentions) {
+            if let Some(error) = canvas.mention_issue(&input.mentions, cx) {
                 return Some(error);
             }
             if input.mentions.iter().filter_map(|m| m.node.as_deref()).any(|id| canvas.node(id).is_none()) {

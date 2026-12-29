@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Episode, nullable};
+use super::{Episode, ProjectNote, nullable};
 use crate::api::{Client, Error};
 
 /// 画面规格
@@ -198,7 +198,30 @@ pub struct EpisodeSettings {
     pub target_seconds: Option<i64>,
 }
 
+/// 剧本文档上的选区和意见，位置按编辑器文档中的 UTF-16 单元计
+#[derive(Clone, Debug, Serialize)]
+pub struct ScriptNoteInput {
+    pub doc: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub episode: Option<String>,
+    pub quote: String,
+    pub position: i64,
+    pub note: String,
+}
+
 impl Client {
+    pub async fn add_script_note(&self, project: &str, input: &ScriptNoteInput) -> Result<ProjectNote, Error> {
+        let path = format!("/api/agent/projects/{project}/notes");
+        let request = self.request(reqwest::Method::POST, &path)?.timeout(std::time::Duration::from_secs(25));
+        self.json(request.json(input)).await
+    }
+
+    pub async fn remove_script_notes(&self, project: &str, keys: &[String]) -> Result<(), Error> {
+        let path = format!("/api/agent/projects/{project}/notes/remove");
+        let request = self.request(reqwest::Method::POST, &path)?.timeout(std::time::Duration::from_secs(25));
+        self.json(request.json(&serde_json::json!({ "keys": keys }))).await
+    }
+
     /// 保存用户对剧本的改动；没有实际改动时不写新版本
     pub async fn save_script(&self, project: &str, patch: &ScriptPatch) -> Result<ScriptSaved, Error> {
         self.put(&format!("/api/agent/projects/{project}/script"), patch).await

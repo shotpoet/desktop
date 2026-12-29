@@ -7,7 +7,7 @@ impl Command {
     pub(super) fn edit_patch(&self, direction: Direction) -> Option<&Value> {
         if !matches!(direction, Direction::Inspector(_) | Direction::Undo | Direction::Redo)
             || self.method != Method::PATCH
-            || !self.path.ends_with("/nodes")
+            || (!self.path.ends_with("/nodes") && self.cut_edit().is_none())
             || self.guard.is_some()
             || !array(&self.body["frames"]).is_empty()
         {
@@ -26,6 +26,7 @@ impl Command {
         let Some(node) = nodes.iter().find(|n| key(n) == id) else { return false };
         ["name", "text", "script", "draft", "inputs"].iter().all(|&field| {
             patch.get(field).is_none_or(|value| match field {
+                "name" if node["cut"].is_object() => *value == node["cut"]["name"],
                 "name" | "text" => value.as_str().is_some_and(|s| s == node[field].as_str().unwrap_or_default()),
                 "inputs" => array(value) == array(&node[field]),
                 _ => *value == node[field],
@@ -33,12 +34,22 @@ impl Command {
         })
     }
 
-    pub(super) fn prepare_history(&mut self, canvas: &Canvas) -> bool {
+    pub(super) fn draft_queued(&self, canvas: &Canvas) -> bool {
+        self.path.ends_with("/nodes")
+            && self.method == Method::PATCH
+            && array(&self.body["nodes"])
+                .iter()
+                .any(|patch| (patch["draft"].is_object() || patch["inputs"].is_array()) && canvas.in_run(key(patch)))
+    }
+
+    pub(super) fn prepare_history(&mut self, canvas: &Canvas, cx: &App) -> bool {
         let (output, retried) = match self.on_success.as_deref() {
             Some(Completion::Script { output, retried, .. }) => (output, retried),
             Some(Completion::Draft { retried }) => {
                 let patch = &mut self.body["nodes"][0];
-                return canvas.node(key(patch)).is_some_and(|node| inspector::restore_draft(patch, node, *retried));
+                return canvas
+                    .node(key(patch))
+                    .is_some_and(|node| inspector::restore_draft(patch, node, *retried, &canvas.store.read(cx).acct.models));
             }
             _ => return true,
         };
@@ -112,7 +123,13 @@ impl Canvas {
                 if let Some(Completion::Script { retried, .. } | Completion::Draft { retried }) = command.on_success.as_deref_mut() {
                     *retried = true;
                 }
-                if !self.read_only && command.prepare_history(self) {
+                if !self.read_only && command.draft_queued(self) {
+                    let stack = if direction == Direction::Undo { &mut self.undo } else { &mut self.redo };
+                    stack.push(command);
+                    self.cancel_pending_history();
+                    self.cancel_close();
+                    toast::error(cx, t("canvas.run.locked"));
+                } else if !self.read_only && command.prepare_history(self, cx) {
                     self.writes.push_front(Queued::Write(command, direction));
                 } else {
                     self.cancel_pending_history();

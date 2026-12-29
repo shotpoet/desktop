@@ -29,15 +29,22 @@ impl Canvas {
         else {
             return;
         };
+        // 上传中的节点可以定位，等待上传结束后才能选中
+        let Some(node) = self.boxes.get(&id).copied() else { return };
+        self.close_storyboard();
         self.select(vec![id], cx);
         self.focus.focus(window, cx);
         if !quick {
             self.panel = Some(Panel::Nodes);
         }
-        let Some(node) = self.extent(true) else { return };
+        self.locate_node(node);
+        self.viewport_changed(cx);
+    }
+
+    pub(in crate::canvas) fn locate_node(&mut self, node: Rect) {
         let mut areas = vec![self.overlay_area()];
-        let list = (!quick).then(|| self.flyout_rect(Panel::Nodes));
-        for cover in [list, self.map_bounds(), self.floating_tools()].into_iter().flatten() {
+        let list = (self.panel == Some(Panel::Nodes)).then(|| self.flyout_rect(Panel::Nodes));
+        for cover in [list, self.map_bounds(), self.floating_tools(), self.group_cover()].into_iter().flatten() {
             let mut free = Vec::new();
             for area in areas {
                 if area.overlaps(cover) {
@@ -49,16 +56,14 @@ impl Canvas {
             areas = free;
         }
         let scale = |area: &Rect| ((area.w - 32.) / node.w).min((area.h - 32.) / (node.h + HEAD));
-        if let Some(area) = areas.iter().max_by(|a, b| scale(a).total_cmp(&scale(b))) {
-            self.scale = scale(area).clamp(0.05, 1.);
-            self.camera = (
-                area.x + area.w / 2. - (node.x + node.w / 2.) * self.scale,
-                area.y + area.h / 2. - (node.y + (node.h - HEAD) / 2.) * self.scale,
-            );
-        } else {
+        let area = areas.into_iter().max_by(|a, b| scale(a).total_cmp(&scale(b))).unwrap_or_else(|| {
             self.panel = None;
-            self.fit(true);
-        }
-        self.viewport_changed(cx);
+            self.overlay_area()
+        });
+        self.scale = scale(&area).clamp(0.05, 1.);
+        self.camera = (
+            area.x + area.w / 2. - (node.x + node.w / 2.) * self.scale,
+            area.y + area.h / 2. - (node.y + (node.h - HEAD) / 2.) * self.scale,
+        );
     }
 }

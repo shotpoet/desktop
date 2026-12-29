@@ -107,6 +107,7 @@ impl Canvas {
             .and_then(|node| array(&node["versions"]).iter().position(|id| id == &edit.version));
         let browsable = version.is_some() && self.selected.len() == 1 && self.selected[0] == key;
         let history_key = key.clone();
+        let anchor = self.inspector.history.recovery.clone();
         let p = cx.theme();
         let prompt = display_prompt(&edit.value);
         let name = string(&edit.value["name"]);
@@ -168,10 +169,12 @@ impl Canvas {
                     .flex_wrap()
                     .when(browsable, |row| {
                         row.child(
-                            button::outline("resume-version", t("canvas.history.title"))
-                                .small()
-                                .disabled(pending)
-                                .on_click(cx.listener(move |this, _, _, cx| this.open_node_history(&history_key, cx))),
+                            div().relative().flex_none().child(anchor.track()).child(
+                                button::outline("resume-version", t("canvas.history.title"))
+                                    .small()
+                                    .disabled(pending)
+                                    .on_click(cx.listener(move |this, _, _, cx| this.open_node_history(&history_key, anchor.clone(), cx))),
+                            ),
                         )
                     })
                     .child(

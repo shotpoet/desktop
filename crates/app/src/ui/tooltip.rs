@@ -31,3 +31,8 @@ pub fn text(label: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) ->
 
     move |_, cx| cx.new(|_| Tip { label: label.clone(), description: None }).into()
 }
+
+pub fn detail(label: impl Into<SharedString>, description: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let (label, description) = (label.into(), description.into());
+    move |_, cx| cx.new(|_| Tip { label: label.clone(), description: Some(description.clone()) }).into()
+}

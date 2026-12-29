@@ -2,6 +2,7 @@
 
 mod marks;
 mod refine;
+mod tools;
 
 use super::*;
 use crate::ui::{menu, popup::BoundsCell};
@@ -173,135 +174,6 @@ impl Canvas {
         self.studio.quote = quote;
     }
 
-    pub(super) fn photo_tools(&self, node: &Value, p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
-        let out = output(node);
-        if !self.owner()
-            || self.in_run(key(node))
-            || !matches!(media(node), "image" | "video")
-            || !out["id"].is_string()
-            || out["status"] != "succeeded"
-            || !out["deletedAt"].is_null()
-        {
-            return None;
-        }
-        let mut tools = div().h_flex().flex_none().gap(px(6.)).px(px(16.)).pb(px(6.));
-        {
-            let selected = key(node).to_owned();
-            let result = out["id"].clone();
-            tools = tools.child(tool("picture-marks", "editing", "canvas.tools.marks", false, p).on_click(cx.listener(
-                move |this, _, window, cx| {
-                    if this.selected.first() == Some(&selected) && this.node(&selected).is_some_and(|n| output(n)["id"] == result) {
-                        this.open_marks(window, cx);
-                    }
-                },
-            )));
-        }
-        if self.studio.quote_failed && self.studio.quoting.is_none() {
-            tools = tools.child(
-                tool("refine-retry-quote", "retry", "canvasRefine.retry", false, p)
-                    .on_click(cx.listener(|this, _, _, cx| this.fetch_refinement(cx))),
-            );
-        }
-        if media(node) == "video" {
-            if !Tool::Video.available(out, &self.studio.quote) {
-                return Some(tools.into_any_element());
-            }
-            let asset = out["id"].clone();
-            let id = key(node).to_owned();
-            return Some(
-                tools
-                    .child(button::outline("upscale-video", t(Tool::Video.title())).icon("enlarge").small().on_click(cx.listener(
-                        move |this, _, window, cx| {
-                            this.open_output_tool(&id, &asset, Tool::Video, window, cx);
-                        },
-                    )))
-                    .into_any_element(),
-            );
-        }
-        let camera = angle::can_reshoot(&self.store.read(cx).acct.models);
-        for (mode, glyph) in
-            [("inpaint", "inpaint"), ("erase", "eraser"), ("outpaint", "outpaint"), ("angle", "cube"), ("light", "theme-light")]
-        {
-            let enabled = if matches!(mode, "angle" | "light") { camera } else { repaint::can_edit(mode, out, &self.studio.quote) };
-            if !enabled {
-                continue;
-            }
-            tools = tools.child(
-                tool(mode, glyph, label(mode), false, p)
-                    .on_click(cx.listener(move |this, _, window, cx| this.open_photo(mode, None, window, cx))),
-            );
-        }
-        let anchor = BoundsCell::default();
-        let id = key(node).to_owned();
-        let asset = out["id"].clone();
-        Some(
-            tools
-                .child(tool("picture-more", "more", "common.more", false, p).child(anchor.track()).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        if !this.owner() || this.fetching {
-                            return;
-                        }
-                        let mut entries = vec![];
-                        let Some(item) = this.node(&id).filter(|node| output(node)["id"] == asset) else { return };
-                        for operation in [Tool::Cutout, Tool::Image, Tool::Layers] {
-                            if !operation.available(output(item), &this.studio.quote) {
-                                continue;
-                            }
-                            let target = cx.weak_entity();
-                            let id = id.clone();
-                            let asset = asset.clone();
-                            entries.push(menu::Entry::Item(menu::Item::new(t(operation.title()), move |window, cx| {
-                                let _ = target.update(cx, |this, cx| this.open_output_tool(&id, &asset, operation, window, cx));
-                            })));
-                        }
-                        if !entries.is_empty() {
-                            entries.push(menu::Entry::Separator);
-                        }
-                        for (op, action) in [
-                            ("crop", None),
-                            ("split", None),
-                            ("turnLeft", Some(Picture::Left)),
-                            ("turnRight", Some(Picture::Right)),
-                            ("flipHorizontal", Some(Picture::Horizontal)),
-                            ("flipVertical", Some(Picture::Vertical)),
-                        ] {
-                            if op == "turnLeft" {
-                                entries.push(menu::Entry::Separator);
-                            }
-                            let target = cx.entity().downgrade();
-                            let id = id.clone();
-                            let asset = asset.clone();
-                            entries.push(menu::Entry::Item(menu::Item::new(t(&format!("canvas.picture.{op}")), move |window, cx| {
-                                let _ = target.update(cx, |this, cx| {
-                                    let Some(node) = this.selected.first().filter(|key| **key == id).and_then(|key| this.node(key)) else {
-                                        return;
-                                    };
-                                    if !this.owner() || output(node)["id"] != asset {
-                                        toast::error(cx, t("canvas.history.conflict"));
-                                        return;
-                                    }
-                                    if let Some(action) = &action {
-                                        this.focus.focus(window, cx);
-                                        this.transform_picture(action.clone(), None, cx);
-                                    } else {
-                                        this.open_photo(op, None, window, cx);
-                                    }
-                                });
-                            })));
-                        }
-                        let menu = cx.new(|_| menu::MenuView::new(entries, 210.));
-                        let sub = cx.subscribe(&menu, |this, _, _, cx| {
-                            this.inspector.menu = None;
-                            cx.notify();
-                        });
-                        this.inspector.menu = Some((anchor.get(), menu, sub));
-                        cx.notify();
-                    },
-                )))
-                .into_any_element(),
-        )
-    }
-
     fn open_output_tool(&mut self, id: &str, asset: &Value, tool: Tool, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected.first().is_none_or(|key| key != id) || self.node(id).is_none_or(|node| &output(node)["id"] != asset) {
             toast::error(cx, t("canvas.history.changed"));
@@ -324,6 +196,7 @@ impl Canvas {
         let available = match tool {
             "inpaint" | "erase" | "outpaint" => media(node) == "image" && repaint::can_edit(tool, out, quote),
             "layers" => Tool::Layers.available(out, quote),
+            "depth" => Tool::Depth.available(out, quote),
             "cutout" => Tool::Cutout.available(out, quote),
             "upscale" => Tool::Image.available(out, quote) || Tool::Video.available(out, quote),
             _ => false,
@@ -338,6 +211,7 @@ impl Canvas {
         let mode = match tool {
             "cutout" => return self.open_refine_dialog(Tool::Cutout, index, window, cx),
             "layers" => return self.open_refine_dialog(Tool::Layers, index, window, cx),
+            "depth" => return self.open_refine_dialog(Tool::Depth, index, window, cx),
             "upscale" => {
                 let video = self.node(&self.selected[0]).is_some_and(|n| media(n) == "video");
                 return self.open_refine_dialog(if video { Tool::Video } else { Tool::Image }, index, window, cx);
@@ -505,6 +379,9 @@ impl Canvas {
 
     pub(super) fn sync_photo(&mut self, cx: &mut Context<Self>) {
         let owner = self.owner();
+        if owner && self.studio.active.as_ref().is_some_and(|target| self.node(&target.node).is_none()) {
+            toast::error(cx, t("canvas.draft.taken"));
+        }
         // 隐藏节点或切换主图时停止播放并退出编辑，草稿只随原素材或编辑权限失效而清除
         if !owner || self.studio.active.as_ref().is_some_and(|t| self.photo_output(t).is_none() || !self.boxes.contains_key(&t.node)) {
             self.exit_photo(false, cx);

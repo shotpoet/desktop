@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::ui::popup::BoundsCell;
+pub(super) mod arrange;
 mod selection;
 
 const EDGE: f32 = 16.;
@@ -11,9 +12,12 @@ const CROSS: f32 = 44.;
 
 pub(super) struct Toolbar {
     pub(super) minimap: bool,
+    pub(super) sound: bool,
     pub(super) enter_sends: bool,
     pub(super) enter_held: bool,
     pub(super) map_drag: Option<minimap::Projection>,
+    pub(super) node_tools: HashMap<&'static str, arrange::Order>,
+    arranging: Option<arrange::Dialog>,
     aligning: Option<selection::AlignmentMenu>,
     alignment_context: Option<Rc<Vec<selection::Target>>>,
     dock: &'static str,
@@ -32,7 +36,7 @@ impl Toolbar {
         let state: Value = std::fs::read(Self::file()).ok().and_then(|v| serde_json::from_slice(&v).ok()).unwrap_or_default();
         let dock = ["right", "top", "bottom"].into_iter().find(|v| state["dock"] == *v).unwrap_or("left");
         let at = serde_json::from_value::<XY>(state["at"].clone()).ok().filter(|(x, y)| x.is_finite() && y.is_finite());
-        let anchors = [Panel::Add, Panel::Nodes, Panel::Library, Panel::Templates, Panel::Groups, Panel::Help, Panel::Dock]
+        let anchors = [Panel::Add, Panel::Nodes, Panel::Library, Panel::Templates, Panel::Help, Panel::Dock]
             .into_iter()
             .map(|p| (p, BoundsCell::default()))
             .collect();
@@ -43,9 +47,12 @@ impl Toolbar {
             drag: None,
             bounds: BoundsCell::default(),
             minimap: state["minimap"] != false,
+            sound: state["sound"] != false,
             enter_sends: state["enterSends"] == true,
             enter_held: false,
             map_drag: None,
+            node_tools: arrange::load(&state["nodeTools"]),
+            arranging: None,
             aligning: None,
             alignment_context: None,
         }
@@ -56,7 +63,10 @@ impl Toolbar {
         if let Some(parent) = file.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let state = json!({"dock":self.dock,"at":self.at,"minimap":self.minimap,"enterSends": self.enter_sends});
+        let state = json!({
+            "dock":self.dock, "at":self.at, "minimap":self.minimap, "sound":self.sound,
+            "enterSends":self.enter_sends, "nodeTools":self.node_tools,
+        });
         let _ = std::fs::write(file, state.to_string());
     }
 
@@ -125,7 +135,7 @@ impl Canvas {
     }
 
     pub(super) fn place_overlay(&self, area: Rect, spot: Rect) -> Rect {
-        let panels = [self.map_bounds(), self.floating_tools()];
+        let panels = [self.map_bounds(), self.floating_tools(), self.group_cover()];
         let fits = |r: &Rect| {
             r.x >= area.x
                 && r.y >= area.y
@@ -279,8 +289,9 @@ impl Canvas {
             {
                 continue;
             }
+            let active = if panel == Panel::Groups { self.group_panel_rect().is_some() } else { self.panel == Some(panel) };
             items.push(
-                tool(id, glyph, label, self.panel == Some(panel), p)
+                tool(id, glyph, label, active, p)
                     .relative()
                     .children(self.tools.anchor(panel).map(BoundsCell::track))
                     .on_click(cx.listener(move |this, _, window, cx| this.open_panel(panel, window, cx))),
@@ -288,13 +299,13 @@ impl Canvas {
         }
         if !self.read_only && self.realtime() {
             items.push(
-                tool("board-create-frame", "group", "canvas.menu.newFrame", false, p)
+                tool("board-create-frame", "frame", "canvas.menu.newFrame", false, p)
                     .on_click(cx.listener(|this, _, _, cx| this.create_frame(None, cx))),
             );
         }
         if !self.read_only {
             items.push(
-                tool("board-group-selected", "layers", "canvas.header.group", false, p)
+                tool("board-group-selected", "group", "canvas.header.group", false, p)
                     .on_click(cx.listener(|this, _, _, cx| this.group(false, cx))),
             );
             items.push(
@@ -319,6 +330,10 @@ impl Canvas {
             this.fit_tree();
             this.viewport_changed(cx);
         })));
+        items.push(
+            tool("board-sound", if self.tools.sound { "sound" } else { "sound-off" }, "canvas.toolbar.sound", self.tools.sound, p)
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_canvas_sound(cx))),
+        );
         items.push(
             tool("board-help", "keyboard", "canvas.shortcuts.title", self.panel == Some(Panel::Help), p)
                 .relative()

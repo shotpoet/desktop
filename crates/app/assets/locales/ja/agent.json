@@ -97,9 +97,15 @@
     "rewindFailed": "戻れませんでした",
     "ago": {
       "now": "今",
-      "minutes": { "other": "{count}分前" },
-      "hours": { "other": "{count}時間前" },
-      "days": { "other": "{count}日前" }
+      "minutes": {
+        "other": "{count}分前"
+      },
+      "hours": {
+        "other": "{count}時間前"
+      },
+      "days": {
+        "other": "{count}日前"
+      }
     }
   },
   "composer": {
@@ -125,7 +131,9 @@
     "queued": "エージェントの完了後に順に送信します",
     "sendNow": "今すぐ送信",
     "edit": "編集",
-    "unqueue": "削除"
+    "unqueue": "削除",
+    "context": "コンテキスト使用量 {percent}%",
+    "contextNote": "上限に達すると、古いメッセージは要約にまとめられます。"
   },
   "steps": {
     "thinking": "考えています",
@@ -250,7 +258,74 @@
       "undo": "元に戻す",
       "redo": "やり直す"
     },
-    "download": "脚本をダウンロード"
+    "download": "脚本をダウンロード",
+    "overview": "概要と設定",
+    "screenplay": "シナリオ",
+    "dialogue": "セリフ",
+    "dialogueHint": "閲覧専用 · 脚本から自動抽出、クリックで該当行を編集",
+    "backToScript": "脚本に戻る",
+    "noDialogue": "シナリオにまだセリフがありません",
+    "allRoles": "全キャラクター",
+    "narration": "ナレーション",
+    "downloadDialogue": "セリフをダウンロード",
+    "downloadRole": "{name}のセリフをダウンロード",
+    "screenplayPlaceholder": "シーンごとに柱を立て、続けてト書きとセリフを書きましょう。",
+    "noEpisodes": "エピソードはまだありません",
+    "scenes": {
+      "other": "{count} シーン"
+    },
+    "lines": {
+      "other": "セリフ {count} 行"
+    },
+    "estimate": "約 {duration}",
+    "target": "目標 {duration}",
+    "setTarget": "目標を設定",
+    "fit": {
+      "short": "目標より {percent}% 短い",
+      "long": "目標より {percent}% 長い"
+    },
+    "targetTitle": "目標の長さ",
+    "targetPlaceholder": "秒数、または 1:30",
+    "clearTarget": "クリア",
+    "saveTarget": "保存",
+    "targetFailed": "目標の長さを保存できませんでした",
+    "speakerLines": {
+      "other": "{name} · {count} 行"
+    },
+    "allLines": "すべてのセリフ",
+    "voiceOver": {
+      "other": "ボイスオーバー {count} 行"
+    },
+    "changes": {
+      "show": "確定版からの変更を表示",
+      "hide": "変更を隠す",
+      "none": "確定した版はまだありません",
+      "empty": "変更なし",
+      "count": {
+        "other": "変更 {count} 箇所"
+      },
+      "position": "変更 {index}/{count}",
+      "previous": "前の変更",
+      "next": "次の変更"
+    },
+    "issues": {
+      "preamble": "最初の柱より前に本文があります",
+      "longLine": "セリフが長すぎます。ひと息で言える長さにしましょう",
+      "speaker": "「{name}」はキャラクターアセットにありません",
+      "run": "ト書きを挟まずにセリフが {count} 行を超えて続いています",
+      "quoted": "ト書きに引用符付きのセリフがあります。セリフとして書きましょう",
+      "noAction": "このシーンにはト書きがありません",
+      "duplicate": "シーン番号 {scene} が重複しています"
+    },
+    "issueCount": {
+      "other": "確認が必要な箇所 {count}"
+    },
+    "sceneSegments": {
+      "other": "{count} セグメント · {duration}"
+    },
+    "sceneStale": "要同期",
+    "sceneStaleTip": "セグメント作成後にこのシーンが変更されました",
+    "uncovered": "このセリフはどのセグメントにも入っていません"
   },
   "assets": {
     "character": "キャラクター",
@@ -425,7 +500,12 @@
     "deleteSegmentText": "このセグメントを削除し、以降のセグメントの番号を振り直します。生成結果とアップロードしたファイルはライブラリに残ります。",
     "deleteSegmentFailed": "セグメントを削除できませんでした",
     "failed": "生成に失敗しました",
-    "fileRemoved": "ファイルは削除されました"
+    "fileRemoved": "ファイルは削除されました",
+    "reloadQuote": "価格を再読み込み",
+    "quoteFailed": "価格を読み込めませんでした",
+    "layoutFrame": "立ち位置図",
+    "layoutVersions": "立ち位置図のバージョン",
+    "firstFrame": "最初のフレーム"
   },
   "editing": {
     "noExport": "まだ書き出していません",
@@ -863,5 +943,20 @@
     "relocateFailed": "ファイルを指定できませんでした。もう一度お試しください",
     "reveal": "フォルダで表示",
     "referenceMissing": "参照しているファイルがこのデバイスにありません。先にファイルを指定してください"
+  },
+  "notes": {
+    "title": "メモ",
+    "add": "メモ",
+    "heading": "メモ · {count}",
+    "empty": "脚本のテキストを選択してメモを追加できます",
+    "placeholder": "修正したい点",
+    "save": "メモを追加",
+    "addFailed": "メモを追加できませんでした",
+    "remove": "削除",
+    "removeFailed": "メモを削除できませんでした",
+    "send": "メモに沿って修正",
+    "sendFailed": "メモを送信できませんでした",
+    "message": "次のメモに沿って脚本を修正してください：",
+    "messageItem": "{index}. {place}「{quote}」：{note}"
   }
 }

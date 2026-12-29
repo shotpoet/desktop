@@ -100,11 +100,13 @@ impl Comments {
             let pending = previous.get(&item.key);
             let mut unread = HashSet::new();
             let mut incoming = false;
+            let mut own_reply = false;
             for entry in std::iter::once(item).chain(&item.replies) {
                 let new = !known.contains(&entry.key);
                 if new {
                     known.insert(entry.key.clone());
                 }
+                own_reply |= !initial && new && entry.mine && entry.key != item.key;
                 if entry.mine || initial {
                     continue;
                 }
@@ -123,7 +125,8 @@ impl Comments {
                 thread.read_when_active |= incoming;
                 if follow {
                     thread.reveal_unread(item, &unread);
-                } else if sent && unread.is_empty() && thread.editing.is_none() {
+                } else if (sent || (own_reply && thread.near_bottom())) && unread.is_empty() && thread.editing.is_none() {
+                    // 读到末尾时跟进本人从另一端发出的回复
                     thread.scroll.scroll_to_bottom();
                 }
             }
@@ -193,7 +196,7 @@ impl Canvas {
         cx.notify();
     }
 
-    pub(super) fn reload_comments(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::canvas) fn reload_comments(&mut self, cx: &mut Context<Self>) {
         self.read_comments(0, cx);
     }
 
@@ -284,7 +287,9 @@ impl Canvas {
                 return Spot { node: key.to_owned(), x: ((x - left) / w).clamp(0., 1.), y: ((y - top) / h).clamp(0., 1.) };
             }
         }
-        Spot { node: String::new(), x: x.round(), y: y.round() }
+        // 与网页的 `Math.round` 一致，负半整数向正方向取整
+        let snap = |value: f32| (f64::from(value) + 0.5).floor() as f32;
+        Spot { node: String::new(), x: snap(x), y: snap(y) }
     }
 
     fn comment_position(&self, spot: &Spot) -> Option<(f32, f32)> {
@@ -403,14 +408,13 @@ impl Canvas {
         let Some(key) = thread.parent.clone() else { return };
         let Some(shown) = state.unread.get(&key).cloned() else { return };
         let opened = thread.input.entity_id();
-        let active = window.is_window_active();
         cx.on_next_frame(window, move |this, window, cx| {
             let state = &mut this.room.comments;
             let Some(thread) = &mut state.thread else { return };
             if thread.input.entity_id() != opened || thread.parent.as_ref() != Some(&key) {
                 return;
             }
-            if thread.editing.is_some() || (active && !window.is_window_active()) {
+            if thread.editing.is_some() || !window.is_window_active() {
                 thread.read_when_active = true;
                 return;
             }

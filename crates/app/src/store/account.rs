@@ -60,6 +60,8 @@ pub struct AccountState {
     pub support: Option<SupportLinks>,
     pub update: Option<Release>,
     pub models: Vec<Model>,
+    pub(crate) models_loaded_at: i64,
+    pub(crate) models_loading: bool,
     pub lots: Load<CreditLots>,
     pub logs: Load<LogPage>,
     pub orders: Load<OrderPage>,
@@ -188,15 +190,33 @@ impl AppStore {
     }
 
     pub fn load_models(&mut self, cx: &mut Context<Self>) {
+        if self.acct.models_loading {
+            return;
+        }
+        self.acct.models_loading = true;
+        let started = chrono::Utc::now().timestamp_millis();
         let client = self.client.clone();
-
-        self.task(cx, async move { client.models().await }, |this, result, cx| {
+        let request = client.clone();
+        let user = self.account.email.clone();
+        let workspace = self.account.workspace.as_ref().map(|w| w.key.clone());
+        self.task(cx, async move { request.models().await }, move |this, result, cx| {
+            this.acct.models_loading = false;
+            cx.notify();
+            if !Arc::ptr_eq(&client, &this.client)
+                || client.workspace_gone()
+                || (!client.is_canvas_guest() && !client.has_session())
+                || this.account.email != user
+                || this.account.workspace.as_ref().map(|w| &w.key) != workspace.as_ref()
+            {
+                return;
+            }
             if let Ok(models) = result {
                 this.acct.models = models;
+                this.acct.models_loaded_at = started;
                 this.fetch_model_icons(cx);
-                cx.notify();
             }
         });
+        cx.notify();
     }
 
     /// 读取模型的厂商图标，只取站内地址的

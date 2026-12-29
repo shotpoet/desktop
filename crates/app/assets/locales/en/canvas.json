@@ -44,7 +44,10 @@
     "openLinked": "Open Agent project {name}"
   },
   "board": {
-    "loadFailed": "Couldn't load this project"
+    "loadFailed": "Couldn't load this project",
+    "title": "Storyboard",
+    "open": "Open storyboard",
+    "close": "Back to canvas"
   },
   "header": {
     "mode": "Layout mode",
@@ -71,7 +74,8 @@
     "zoomOut": "Zoom out",
     "zoomIn": "Zoom in",
     "fitTree": "Fit current tree",
-    "fitAll": "Fit all"
+    "fitAll": "Fit all",
+    "zoomLevel": "Zoom level"
   },
   "node": {
     "waiting": "Waiting for inputs",
@@ -97,7 +101,13 @@
       "video": "Choose an MP4 or WebM video",
       "audio": "Choose an MP3, WAV or OGG audio file"
     },
-    "bypassed": "Skipped"
+    "bypassed": "Skipped",
+    "replaceSource": "Replace the original",
+    "redirected": "Later drafts now use this one",
+    "redirectKept": {
+      "one": "Later drafts use this one. {count} generated node keeps the original",
+      "other": "Later drafts use this one. {count} generated nodes keep the original"
+    }
   },
   "tools": {
     "title": "Node tools",
@@ -107,7 +117,19 @@
     "fullscreen": "Full screen",
     "undo": "Undo",
     "redo": "Redo",
-    "more": "More tools"
+    "more": "More tools",
+    "upscaleImage": "Upscale",
+    "upscaleVideo": "Upscale",
+    "arrange": "Customize toolbar…",
+    "arrangeTitle": {
+      "image": "Image toolbar",
+      "video": "Video toolbar",
+      "audio": "Audio toolbar"
+    },
+    "arrangeNote": "Drag to reorder. Tools that are off move to More.",
+    "arrangeReset": "Reset",
+    "move": "Move {name}",
+    "arrangeDone": "Done"
   },
   "results": {
     "unavailable": "Unavailable",
@@ -139,7 +161,8 @@
     "upload": "Upload",
     "draft": "Draft",
     "text": "Text",
-    "script": "Script"
+    "script": "Script",
+    "cut": "Cut"
   },
   "edges": {
     "ref": "Ref {index}",
@@ -164,7 +187,9 @@
       "other": "Removed {count} inputs the model can't use"
     },
     "audio": "Audio",
-    "prompt": "Prompt"
+    "prompt": "Prompt",
+    "cut": "Disconnect",
+    "locked": "Inputs of finished results can't be changed"
   },
   "plus": {
     "continue": "Continue",
@@ -194,12 +219,12 @@
     }
   },
   "cut": {
-    "title": "Timeline",
-    "empty": "Select nodes on the canvas and choose Add to timeline",
-    "loadFailed": "Couldn't load the timeline",
+    "title": "Editing",
+    "empty": "Select nodes on the canvas and choose Send to editing",
+    "loadFailed": "Couldn't load editing",
     "expand": "Expand",
     "dock": "Dock below the canvas",
-    "close": "Close timeline",
+    "close": "Close editing",
     "ratio": "Aspect ratio",
     "ratioFollow": "Same as the first clip",
     "updated": "The source node has a new result",
@@ -220,9 +245,26 @@
     "roughDialogue": "Cuts avoid spoken lines. Clips without sound cost nothing, and credits are refunded if it fails.",
     "roughStart": "Start rough cut",
     "roughBusy": "Cutting…",
-    "roughName": "{name} rough cut",
+    "roughName": "{name} rough cut {number}",
     "roughDone": "Created “{name}”",
-    "roughFailed": "Couldn’t make the rough cut"
+    "roughFailed": "Couldn’t make the rough cut",
+    "changes": {
+      "title": "Compare cuts",
+      "before": "Original",
+      "after": "Rough cut",
+      "kept": "Kept",
+      "removed": "Left out",
+      "moved": "Reordered",
+      "from": "Was clip {number}"
+    },
+    "showNode": "Show on canvas",
+    "clips": {
+      "one": "{count} clip",
+      "other": "{count} clips"
+    },
+    "open": "Open in editing",
+    "gone": "This cut has been deleted",
+    "renameFailed": "Couldn't rename the cut"
   },
   "stale": {
     "label": "Source updated",
@@ -280,8 +322,11 @@
       "sourceSkipped": "Skipped: a source didn't generate",
       "sourceDraft": "Skipped: a source draft wasn't included",
       "stopped": "Stopped before it started",
-      "removed": "Skipped: the node was removed"
-    }
+      "removed": "Skipped: the node was removed",
+      "priceChanged": "The model’s unit price increased. Review the new price before retrying."
+    },
+    "refreshPrices": "Refresh model prices",
+    "refreshingPrices": "Refreshing model prices…"
   },
   "paste": {
     "unsupported": "Paste images, videos or audio files"
@@ -320,7 +365,13 @@
   },
   "draft": {
     "createFailed": "Couldn't create the draft",
-    "saveFailed": "Couldn't save the draft"
+    "saveFailed": "Couldn't save the draft",
+    "existing": {
+      "image": "Use an existing image",
+      "video": "Use an existing video"
+    },
+    "taken": "Someone else removed the node you were editing from the canvas",
+    "conflict": "Someone else just changed this draft. It now shows the latest content"
   },
   "groups": {
     "title": "Groups",
@@ -394,10 +445,6 @@
     "removeSelected": "Remove selected from group",
     "useAs": "Use as",
     "addFromLibrary": "Add from Library",
-    "toTimeline": {
-      "one": "Add to timeline",
-      "other": "Add {count} clips to timeline"
-    },
     "deleteVersion": "Delete this version",
     "downloadSelected": "Download selected",
     "alignLeft": "Align left",
@@ -425,7 +472,9 @@
       "one": "Generate {count} draft",
       "other": "Generate {count} drafts"
     },
-    "saveTemplate": "Save as template"
+    "saveTemplate": "Save as template",
+    "toCut": "Send to editing",
+    "toCutCount": "Send to editing ({count})"
   },
   "remove": {
     "title": {
@@ -512,7 +561,13 @@
     "frame": "Put selection in a frame",
     "minimap": "Show or hide minimap",
     "undo": "Undo",
-    "redo": "Redo"
+    "redo": "Redo",
+    "disconnect": "Remove selected line",
+    "play": "Play or pause",
+    "split": "Split at playhead",
+    "frameStep": "Move by one frame",
+    "secondStep": "Move by one second",
+    "ends": "Go to start or end"
   },
   "mention": {
     "thisCanvas": "This canvas",
@@ -536,7 +591,7 @@
   "alreadyAdded": "Already on {name}",
   "alreadyHere": "Already on this canvas",
   "chat": {
-    "placeholder": "Describe what to set up, \"@\" to point at a node",
+    "placeholder": "Describe what to set up, \"@\" to point at a node or model",
     "emptyTitle": "Build on this canvas",
     "emptyText": "The Agent reads this canvas, writes texts and scripts, adds drafts and connects their inputs. Selected nodes go with your message as references. You generate the drafts on the canvas, or ask the Agent to list the nodes for you to confirm.",
     "deleteText": "\"{name}\" and its messages will be deleted. What it added stays on the canvas.",
@@ -563,7 +618,9 @@
       },
       "finished": "Sequence finished",
       "stopped": "Sequence stopped",
-      "superseded": "Replaced by a newer generation request"
+      "superseded": "Replaced by a newer generation request",
+      "credits": "Charged {charged} credits",
+      "refunded": "refunded {refunded}"
     },
     "refine": {
       "upscale": "Upscale",
@@ -720,7 +777,7 @@
   "script": {
     "new": "New script",
     "edit": "Edit story",
-    "placeholder": "Write a story or paste a script…",
+    "placeholder": "Write the whole story or paste a script…",
     "empty": "Double-click to write a story",
     "breakdown": "Break down",
     "breakdownAgain": "Break down again",
@@ -766,7 +823,12 @@
         "one": "{count} shot",
         "other": "{count} shots"
       }
-    }
+    },
+    "storyFrom": "Story from",
+    "save": "Save",
+    "saveBreakdown": "Save and break down",
+    "saveAgain": "Save and break down again",
+    "edited": "Story changed"
   },
   "audio": {
     "new": "New audio",
@@ -813,7 +875,8 @@
       "edit": "Describe what to change",
       "extend": "Describe what happens next",
       "swap": "Describe the result (optional)",
-      "motion": "Describe the scene (optional)"
+      "motion": "Describe the scene (optional)",
+      "erase": "Object to erase, such as “red backpack” (optional)"
     },
     "consent": "I have permission to use this person's likeness",
     "direction": "Extend",
@@ -852,7 +915,20 @@
     "tiers": {
       "standard": "Standard",
       "pro": "Pro"
-    }
+    },
+    "needsObject": "Point at the object to erase or enter its name",
+    "object": {
+      "frame": "First frame of the video",
+      "mode": "Marking mode",
+      "erase": "Erase",
+      "keep": "Keep",
+      "hint": "Click on the frame to mark",
+      "full": "Up to {count} points",
+      "clear": "Clear",
+      "removeErase": "Remove point {number} (erase)",
+      "removeKeep": "Remove point {number} (keep)"
+    },
+    "detached": "This version isn't joined to the original and contains only the added part"
   },
   "camera": {
     "angle": "Camera angle",
@@ -1075,5 +1151,15 @@
     "imagePrompt": "{image} is a layout made with 3D figures. Generate the picture with the same camera position, perspective, composition, and the figures' placement, facing and poses. Replace the figures and blocks with real people, objects and surroundings, and don't keep their colors or material.",
     "videoPrompt": "{video} is a shot previewed with 3D figures. Generate the video with the same camera path, speed, composition, and the figures' placement, facing and starting poses. Replace the figures and blocks with real people, objects and surroundings, and don't keep their colors or material.",
     "characterPrompt": "The {color} figure is the character in {image}, with the same face, hair and clothes."
+  },
+  "credits": {
+    "available": "Available",
+    "spent": "Spent on this canvas",
+    "images": "Images",
+    "videos": "Videos",
+    "audios": "Audio",
+    "speech": "Speech recognition",
+    "times": "{count} × · {credits}",
+    "loadFailed": "Couldn't load usage"
   }
 }

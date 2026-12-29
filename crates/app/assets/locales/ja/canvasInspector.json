@@ -18,7 +18,8 @@
     "edit": "映像を変更",
     "extend": "続きを生成",
     "swap": "人物を置き換え",
-    "motion": "動きを転写"
+    "motion": "動きを転写",
+    "erase": "物体を消去"
   },
   "audioUse": "用途",
   "removeVersion": "生成結果はライブラリに残ります。",

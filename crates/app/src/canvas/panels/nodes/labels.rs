@@ -66,6 +66,7 @@ pub(super) fn label(canvas: &Canvas, node: &Value, variation: bool) -> String {
         "text" => return t("canvas.labels.text"),
         "script" => return t("canvas.labels.script"),
         "draft" => return t("canvas.labels.draft"),
+        "tool" if node["cut"].is_object() => return t("canvas.labels.cut"),
         "tool" => return t("canvas.director.label"),
         "asset" => return t("canvas.labels.upload"),
         _ => {}

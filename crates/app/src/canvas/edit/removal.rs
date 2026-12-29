@@ -20,7 +20,7 @@ impl Members {
         let mut nodes: HashMap<_, _> = items
             .map(|node| {
                 let details = json!({
-                    "kind": node["kind"], "script": node["script"], "scene": node["scene"],
+                    "kind": node["kind"], "script": node["script"], "scene": node["scene"], "edit": node["cut"]["edit"],
                     "bypass": node["bypass"] == true, "chosen": node["chosen"].as_u64().unwrap_or_default(),
                     "output": node["output"], "versions": array(&node["versions"]),
                     "generation": node["generation"]["key"], "asset": node["upload"]["output"]["id"]
@@ -91,7 +91,7 @@ impl Canvas {
         let mut expected = json!({"nodes":{},"links":{}});
         for n in targets {
             let mut item = json!({"kind":n["kind"], "x":n["x"], "y":n["y"], "inputs":array(&n["inputs"])});
-            let edit = include_editor.then(|| self.copy_fields(n));
+            let edit = (include_editor && !n["cut"].is_object()).then(|| self.copy_fields(n));
             let content = edit.as_ref().unwrap_or(n);
             for field in ["name", "text", "draft", "inputs"] {
                 if n.get(field).is_some() || (field == "name" && content["name"].as_str().is_some_and(|s| !s.is_empty())) {
@@ -130,6 +130,9 @@ impl Canvas {
                     && self.copy_fields(node)["text"].as_str().is_some_and(|text| !text.is_empty())
             })
         {
+            if self.retry_pending_text(cx) {
+                return None;
+            }
             self.flush_inspector(cx);
             toast::error(cx, t(if self.busy || self.loading { "canvasGeneration.saving" } else { "canvasInspector.unsaved" }));
             return None;
@@ -153,6 +156,9 @@ impl Canvas {
     pub(in crate::canvas) fn remove(&mut self, subtree: bool, cx: &mut Context<Self>) {
         self.panel = None;
         let Some(removal) = self.removal.take().filter(|_| !self.read_only) else { return };
+        if self.retry_pending_text(cx) {
+            return;
+        }
         let expected = if subtree {
             let Some(expected) = removal.subtree else { return };
             expected

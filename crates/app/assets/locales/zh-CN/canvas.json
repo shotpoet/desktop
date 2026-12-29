@@ -42,7 +42,10 @@
     "openLinked": "打开 Agent 项目 {name}"
   },
   "board": {
-    "loadFailed": "无法加载此项目"
+    "loadFailed": "无法加载此项目",
+    "title": "素材视图",
+    "open": "打开素材视图",
+    "close": "返回画布"
   },
   "header": {
     "mode": "排版方式",
@@ -69,7 +72,8 @@
     "zoomOut": "缩小",
     "zoomIn": "放大",
     "fitTree": "适应当前树",
-    "fitAll": "适应全部"
+    "fitAll": "适应全部",
+    "zoomLevel": "缩放比例"
   },
   "node": {
     "waiting": "等待输入",
@@ -94,7 +98,12 @@
       "video": "请选择 MP4 或 WebM 视频",
       "audio": "请选择 MP3、WAV 或 OGG 音频"
     },
-    "bypassed": "已跳过"
+    "bypassed": "已跳过",
+    "replaceSource": "替换原节点",
+    "redirected": "后续草稿已改用此内容",
+    "redirectKept": {
+      "other": "后续草稿已改用此内容，{count} 个已生成的节点仍使用原内容"
+    }
   },
   "tools": {
     "title": "节点工具",
@@ -104,7 +113,19 @@
     "fullscreen": "全屏",
     "undo": "撤销",
     "redo": "重做",
-    "more": "更多工具"
+    "more": "更多工具",
+    "upscaleImage": "高清放大",
+    "upscaleVideo": "超分",
+    "arrange": "调整工具栏……",
+    "arrangeTitle": {
+      "image": "图片工具栏",
+      "video": "视频工具栏",
+      "audio": "音频工具栏"
+    },
+    "arrangeNote": "拖动调整顺序，关闭的工具收进「更多」",
+    "arrangeReset": "恢复默认",
+    "move": "移动「{name}」",
+    "arrangeDone": "完成"
   },
   "results": {
     "unavailable": "结果不可用",
@@ -136,7 +157,8 @@
     "upload": "上传",
     "draft": "草稿",
     "text": "文本",
-    "script": "脚本"
+    "script": "脚本",
+    "cut": "剪辑方案"
   },
   "edges": {
     "ref": "参考 {index}",
@@ -159,7 +181,9 @@
       "other": "已移除 {count} 个模型无法使用的输入"
     },
     "audio": "音频",
-    "prompt": "提示词"
+    "prompt": "提示词",
+    "cut": "断开连线",
+    "locked": "已生成的结果不能更改输入"
   },
   "plus": {
     "continue": "继续",
@@ -189,12 +213,12 @@
     }
   },
   "cut": {
-    "title": "时间线",
-    "empty": "选中画布上的节点，从菜单送入时间线",
-    "loadFailed": "无法加载时间线",
+    "title": "剪辑台",
+    "empty": "选中画布上的节点，从菜单送入剪辑台",
+    "loadFailed": "无法加载剪辑台",
     "expand": "展开",
     "dock": "停靠到画布底部",
-    "close": "收起时间线",
+    "close": "收起剪辑台",
     "ratio": "画幅",
     "ratioFollow": "跟随第一个片段",
     "updated": "来源节点有新结果",
@@ -214,9 +238,25 @@
     "roughDialogue": "剪切时避开台词。没有音轨时不扣积分，失败时退还。",
     "roughStart": "开始粗剪",
     "roughBusy": "正在粗剪……",
-    "roughName": "{name} 粗剪",
+    "roughName": "{name} 粗剪 {number}",
     "roughDone": "已生成「{name}」",
-    "roughFailed": "无法完成粗剪"
+    "roughFailed": "无法完成粗剪",
+    "changes": {
+      "title": "粗剪对比",
+      "before": "原方案",
+      "after": "粗剪方案",
+      "kept": "保留",
+      "removed": "裁掉",
+      "moved": "调整了顺序",
+      "from": "原第 {number} 段"
+    },
+    "showNode": "在画布上显示",
+    "clips": {
+      "other": "{count} 个片段"
+    },
+    "open": "打开剪辑台",
+    "gone": "这套剪辑方案已删除",
+    "renameFailed": "无法重命名方案"
   },
   "stale": {
     "label": "来源已更新",
@@ -271,8 +311,11 @@
       "sourceSkipped": "已跳过：来源未生成",
       "sourceDraft": "已跳过：来源草稿不在本次生成中",
       "stopped": "已停止，未生成",
-      "removed": "已跳过：节点已移除"
-    }
+      "removed": "已跳过：节点已移除",
+      "priceChanged": "模型单价已上涨，请重新确认"
+    },
+    "refreshPrices": "刷新模型单价",
+    "refreshingPrices": "正在刷新模型单价…"
   },
   "paste": {
     "unsupported": "请粘贴图片、视频或音频文件"
@@ -311,7 +354,13 @@
   },
   "draft": {
     "createFailed": "无法新建草稿",
-    "saveFailed": "无法保存草稿"
+    "saveFailed": "无法保存草稿",
+    "existing": {
+      "image": "使用已有图片",
+      "video": "使用已有视频"
+    },
+    "taken": "你正在编辑的节点已被其他人移出画布",
+    "conflict": "其他人刚修改了这个草稿，已换成最新内容"
   },
   "groups": {
     "title": "编组",
@@ -383,9 +432,6 @@
     "removeSelected": "将所选移出编组",
     "useAs": "用作",
     "addFromLibrary": "从资源库添加",
-    "toTimeline": {
-      "other": "将 {count} 个片段送入时间线"
-    },
     "deleteVersion": "删除此版本",
     "downloadSelected": "下载所选",
     "alignLeft": "左对齐",
@@ -411,7 +457,9 @@
     "generateFrame": {
       "other": "生成全部 {count} 个草稿"
     },
-    "saveTemplate": "存为模板"
+    "saveTemplate": "存为模板",
+    "toCut": "送入剪辑台",
+    "toCutCount": "送入剪辑台（{count}）"
   },
   "remove": {
     "title": {
@@ -496,7 +544,13 @@
     "frame": "将所选放入画框",
     "minimap": "显示或隐藏缩略导航图",
     "undo": "撤销",
-    "redo": "重做"
+    "redo": "重做",
+    "disconnect": "断开所选连线",
+    "play": "播放或暂停",
+    "split": "在播放头处分割",
+    "frameStep": "逐帧移动播放头",
+    "secondStep": "移动一秒",
+    "ends": "到开头或结尾"
   },
   "mention": {
     "thisCanvas": "此画布",
@@ -519,7 +573,7 @@
   "alreadyAdded": "已在 {name} 中",
   "alreadyHere": "已在此画布中",
   "chat": {
-    "placeholder": "描述要搭建的内容，输入「@」引用节点",
+    "placeholder": "描述要搭建的内容，输入「@」引用节点或模型",
     "emptyTitle": "在这块画布上搭建",
     "emptyText": "Agent 读取这块画布，编写文本与脚本，新建草稿并连好输入。选中的节点作为引用随消息发出。草稿由你在画布上发起生成，也可以让 Agent 列出要生成的节点，由你确认后开始。",
     "deleteText": "「{name}」及其消息将被删除。它新建的内容仍保留在画布上。",
@@ -543,7 +597,9 @@
       },
       "finished": "连续生成已结束",
       "stopped": "连续生成已停止",
-      "superseded": "已由新的连续生成请求接替"
+      "superseded": "已由新的连续生成请求接替",
+      "credits": "实扣 {charged} 积分",
+      "refunded": "退还 {refunded}"
     },
     "refine": {
       "upscale": "放大",
@@ -697,7 +753,7 @@
   "script": {
     "new": "新建脚本",
     "edit": "编辑故事",
-    "placeholder": "输入故事或粘贴剧本……",
+    "placeholder": "输入完整的故事或粘贴剧本……",
     "empty": "双击输入故事",
     "breakdown": "拆解",
     "breakdownAgain": "重新拆解",
@@ -739,7 +795,12 @@
       "shots": {
         "other": "{count} 个分镜"
       }
-    }
+    },
+    "storyFrom": "故事来自",
+    "save": "保存",
+    "saveBreakdown": "保存并拆解",
+    "saveAgain": "保存并重新拆解",
+    "edited": "故事已修改"
   },
   "audio": {
     "new": "新建音频",
@@ -786,7 +847,8 @@
       "edit": "描述要修改的内容",
       "extend": "描述接下来发生的内容",
       "swap": "描述结果（可选）",
-      "motion": "描述场景（可选）"
+      "motion": "描述场景（可选）",
+      "erase": "要擦除的物体，如「红色背包」（可选）"
     },
     "consent": "我有权使用该人物的肖像",
     "direction": "续写位置",
@@ -823,7 +885,20 @@
     "tiers": {
       "standard": "标准",
       "pro": "专业"
-    }
+    },
+    "needsObject": "请点选要擦除的物体，或填写它的名称",
+    "object": {
+      "frame": "视频的第一帧",
+      "mode": "点选方式",
+      "erase": "擦除",
+      "keep": "保留",
+      "hint": "在画面上点选",
+      "full": "最多 {count} 处",
+      "clear": "清除",
+      "removeErase": "去掉第 {number} 处（擦除）",
+      "removeKeep": "去掉第 {number} 处（保留）"
+    },
+    "detached": "此版本没有接上原片，结果只含新增的部分"
   },
   "camera": {
     "angle": "多角度",
@@ -1043,5 +1118,15 @@
     "imagePrompt": "{image} 是用 3D 素模搭建的构图示意。按它的机位、透视、构图，以及人物的站位、朝向与姿势生成画面。素模和体块换成真实的人物、物体与环境，不保留它们的颜色与材质。",
     "videoPrompt": "{video} 是用 3D 素模预演的镜头。按它的运镜轨迹、速度、构图，以及人物的站位、朝向与起始姿势生成视频。素模和体块换成真实的人物、物体与环境，不保留它们的颜色与材质。",
     "characterPrompt": "{color}素模对应 {image} 中的角色，长相、发型与服装都与图中一致。"
+  },
+  "credits": {
+    "available": "可用",
+    "spent": "本画布已用",
+    "images": "图片",
+    "videos": "视频",
+    "audios": "音频",
+    "speech": "语音识别",
+    "times": "{count} 次 · {credits}",
+    "loadFailed": "无法加载用量"
   }
 }

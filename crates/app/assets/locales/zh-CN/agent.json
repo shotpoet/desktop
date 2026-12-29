@@ -22,7 +22,7 @@
   "workspace": {
     "assets": "资产",
     "storyboard": "故事板",
-    "editing": "剪辑",
+    "editing": "剪辑台",
     "fullscreen": "全屏",
     "export": "导出",
     "credits": "积分",
@@ -97,9 +97,15 @@
     "rewindFailed": "无法回退",
     "ago": {
       "now": "现在",
-      "minutes": { "other": "{count}分钟前" },
-      "hours": { "other": "{count}小时前" },
-      "days": { "other": "{count}天前" }
+      "minutes": {
+        "other": "{count}分钟前"
+      },
+      "hours": {
+        "other": "{count}小时前"
+      },
+      "days": {
+        "other": "{count}天前"
+      }
     }
   },
   "composer": {
@@ -125,7 +131,9 @@
     "queued": "Agent 本轮结束后依次发送",
     "sendNow": "立即发送",
     "edit": "编辑",
-    "unqueue": "移除"
+    "unqueue": "移除",
+    "context": "上下文已用 {percent}%",
+    "contextNote": "用满后，较早的消息会整理成摘要。"
   },
   "steps": {
     "thinking": "思考中",
@@ -250,7 +258,74 @@
       "quote": "引用",
       "undo": "撤销",
       "redo": "重做"
-    }
+    },
+    "overview": "总览与设定",
+    "screenplay": "分场剧本",
+    "dialogue": "台词本",
+    "dialogueHint": "只读 · 自动提取自剧本，点击台词可跳转编辑",
+    "backToScript": "返回剧本",
+    "noDialogue": "分场剧本里还没有台词",
+    "allRoles": "全部角色",
+    "narration": "旁白",
+    "downloadDialogue": "下载台词本",
+    "downloadRole": "下载{name}的台词",
+    "screenplayPlaceholder": "每场先写场次标题，再写动作与台词。",
+    "noEpisodes": "还没有分集",
+    "scenes": {
+      "other": "{count} 场"
+    },
+    "lines": {
+      "other": "{count} 句台词"
+    },
+    "estimate": "约 {duration}",
+    "target": "目标 {duration}",
+    "setTarget": "设定目标",
+    "fit": {
+      "short": "比目标短 {percent}%",
+      "long": "比目标长 {percent}%"
+    },
+    "targetTitle": "目标时长",
+    "targetPlaceholder": "秒数，或 1:30",
+    "clearTarget": "清除",
+    "saveTarget": "保存",
+    "targetFailed": "目标时长保存失败",
+    "speakerLines": {
+      "other": "{name} · {count} 句"
+    },
+    "allLines": "全部台词",
+    "voiceOver": {
+      "other": "画外音 {count} 句"
+    },
+    "changes": {
+      "show": "显示与已确认版本相比的改动",
+      "hide": "隐藏改动",
+      "none": "还没有确认过的版本",
+      "empty": "没有改动",
+      "count": {
+        "other": "改动 {count} 处"
+      },
+      "position": "改动 {index}/{count}",
+      "previous": "上一处改动",
+      "next": "下一处改动"
+    },
+    "issues": {
+      "preamble": "第一个场次标题之前有正文",
+      "longLine": "台词过长，一句宜一口气说完",
+      "speaker": "「{name}」不是角色资产",
+      "run": "连续 {count} 句以上台词之间没有动作",
+      "quoted": "动作里夹着带引号的话，宜写成对白",
+      "noAction": "这一场没有动作",
+      "duplicate": "场次编号 {scene} 重复"
+    },
+    "issueCount": {
+      "other": "{count} 处待看"
+    },
+    "sceneSegments": {
+      "other": "{count} 段 · {duration}"
+    },
+    "sceneStale": "待同步",
+    "sceneStaleTip": "这一场在段落写好后改过",
+    "uncovered": "这句台词不在任何段落里"
   },
   "assets": {
     "character": "角色",
@@ -411,7 +486,7 @@
     "versionFailed": "失败",
     "versionUnavailable": "不可用",
     "adopt": "采用",
-    "adoptHint": "采用后可在剪辑中使用",
+    "adoptHint": "采用后可在剪辑台使用",
     "adoptFailed": "无法采用这个版本",
     "download": "下载",
     "more": "段落选项",
@@ -425,7 +500,12 @@
     "deleteSegmentText": "将移除这个段落，之后的段落依次重新编号。它的生成结果和上传文件仍保留在资源库中。",
     "deleteSegmentFailed": "无法删除段落",
     "failed": "生成失败",
-    "fileRemoved": "文件已移除"
+    "fileRemoved": "文件已移除",
+    "reloadQuote": "重新读取报价",
+    "quoteFailed": "无法读取报价",
+    "layoutFrame": "站位图",
+    "layoutVersions": "站位图版本",
+    "firstFrame": "首帧"
   },
   "editing": {
     "noExport": "尚未导出",
@@ -863,5 +943,20 @@
     "relocateFailed": "指定文件失败，请重试",
     "reveal": "在文件夹中显示",
     "referenceMissing": "引用的本机文件找不到，请先重新指定位置"
+  },
+  "notes": {
+    "title": "批注",
+    "add": "批注",
+    "heading": "批注 · {count}",
+    "empty": "在剧本里选中文字即可添加批注",
+    "placeholder": "修改意见",
+    "save": "添加批注",
+    "addFailed": "批注添加失败",
+    "remove": "删除",
+    "removeFailed": "批注删除失败",
+    "send": "按批注修改",
+    "sendFailed": "批注发送失败",
+    "message": "请按以下批注修改剧本：",
+    "messageItem": "{index}. {place}「{quote}」：{note}"
   }
 }

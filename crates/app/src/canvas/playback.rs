@@ -78,7 +78,6 @@ pub(super) struct Playback {
     gesture: Option<Gesture>,
     board: String,
     epoch: u64,
-    muted: bool,
     blurred: bool,
 }
 
@@ -177,7 +176,7 @@ impl Canvas {
             capture: self.owner(),
             wave,
             duration,
-            muted: !track.audio || self.playback.muted,
+            muted: !self.tools.sound,
             track,
             playing: false,
             failed: false,
@@ -224,11 +223,39 @@ impl Canvas {
         Some(view)
     }
 
+    pub(super) fn play_agent_video(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(track) = self.node(id).and_then(Track::from).filter(|track| !track.audio) else { return };
+        let Some(view) = self.activate_track(Rc::new(track), cx) else { return };
+        if self.cut_playing(cx) {
+            self.pause_cut(cx);
+        }
+        view.update(cx, |face, cx| {
+            if face.ui.playing {
+                face.manual = true;
+            } else {
+                face.command(Action::Toggle, cx);
+            }
+        });
+        cx.notify();
+    }
+
+    pub(super) fn toggle_canvas_sound(&mut self, cx: &mut Context<Self>) {
+        self.tools.sound = !self.tools.sound;
+        self.tools.save();
+        if let Some(view) = &self.playback.face {
+            view.update(cx, |face, cx| face.set_muted(!self.tools.sound, cx));
+        }
+        cx.notify();
+    }
+
     fn play_action(&mut self, track: Rc<Track>, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         if self.space || self.hand || self.track_size(&track).is_none() || !self.playback_ready(cx) {
             return;
         }
         self.focus.focus(window, cx);
+        if matches!(action, Action::Mute) {
+            return self.toggle_canvas_sound(cx);
+        }
         if !self.selected.contains(&track.node) {
             self.select(vec![track.node.clone()], cx);
         }
@@ -236,12 +263,7 @@ impl Canvas {
             self.pause_cut(cx);
         }
         if let Some(view) = self.activate_track(track, cx) {
-            view.update(cx, |face, cx| {
-                face.command(action, cx);
-                if matches!(action, Action::Mute) {
-                    self.playback.muted = face.ui.muted;
-                }
-            });
+            view.update(cx, |face, cx| face.command(action, cx));
             cx.notify();
         }
     }
@@ -254,7 +276,8 @@ impl Canvas {
             }
             return;
         }
-        if self.drag.is_some()
+        if cx.reduce_motion()
+            || self.drag.is_some()
             || self.space
             || self.hand
             || self.panel.is_some()

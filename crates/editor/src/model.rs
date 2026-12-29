@@ -305,6 +305,9 @@ pub struct Edit {
     pub episode: String,
     #[serde(default)]
     pub name: String,
+    /// 方案首次保存的时间（Unix 毫秒）
+    #[serde(default, rename = "createdAt", skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<i64>,
     #[serde(default)]
     pub timeline: Timeline,
     #[serde(default)]

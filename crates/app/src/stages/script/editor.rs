@@ -12,11 +12,13 @@ use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::MEDIUM;
 use super::doc::{BOLD, Block, CODE, CellPos, ITALIC, Item, Kind, ListKind, Pos, STRIKE};
 use super::model::Model;
+use super::{MEDIUM, PageScale};
 use crate::theme::{Palette, ThemeExt};
 use crate::ui::icon;
+
+mod review;
 
 /// 编辑器向外发出的事件
 pub enum EditorEvent {
@@ -24,6 +26,8 @@ pub enum EditorEvent {
     Finish,
     /// 内容或选区变化，格式工具栏与「问 Agent」据此刷新
     Changed,
+    Issue(super::review::Issue, Bounds<Pixels>),
+    SceneShot(String),
 }
 
 impl EventEmitter<EditorEvent> for Editor {}
@@ -45,6 +49,7 @@ pub fn bind_keys(cx: &mut App) {
 
 pub struct Editor {
     pub model: Model,
+    pub(super) scale: PageScale,
     focus: FocusHandle,
     pub editable: bool,
     /// 预览历史版本时只读，不能进入编辑
@@ -63,6 +68,10 @@ pub struct Editor {
     dragging: bool,
     marked: Option<Range<usize>>,
     reveal: Rc<Cell<bool>>,
+    center: Rc<Cell<bool>>,
+    marks: Vec<super::marks::Mark>,
+    pub(super) review: Rc<super::review::Scan>,
+    pub(super) unsaved: bool,
     /// 文档左上角在窗口里的位置，供外部（「问 Agent」）定位
     pub bounds: Rc<Cell<Bounds<Pixels>>>,
     /// 选区在窗口里的包围盒（只读时也有），选中文字后浮出的按钮据此定位
@@ -75,6 +84,7 @@ impl Editor {
 
         Self {
             model: Model::new(super::doc::Doc::empty()),
+            scale: PageScale::NORMAL,
             focus,
             editable: false,
             locked: false,
@@ -89,6 +99,10 @@ impl Editor {
             dragging: false,
             marked: None,
             reveal: Rc::default(),
+            center: Rc::default(),
+            marks: Vec::new(),
+            review: Rc::default(),
+            unsaved: false,
             bounds: Rc::default(),
             selection_rect: Rc::default(),
         }
@@ -98,8 +112,31 @@ impl Editor {
     pub fn load(&mut self, markdown: &str, cx: &mut Context<Self>) {
         self.loaded = markdown.to_owned();
         self.model.load(markdown);
+        self.unsaved = false;
+        self.marks.clear();
+        self.center.set(false);
+        self.selection_rect.set(None);
         self.marked = None;
         cx.notify();
+    }
+
+    pub(super) fn annotate(
+        &mut self,
+        notes: &[&shotpoet_core::agent::ProjectNote],
+        highlight: Option<&str>,
+        jump: Option<&super::marks::Jump>,
+        cx: &mut Context<Self>,
+    ) {
+        let (marks, target) = super::marks::locate(&self.model.doc, notes, highlight, jump);
+        if let Some(at) = target {
+            self.model.set_caret(at);
+            self.selection_rect.set(None);
+            self.center.set(true);
+        }
+        if self.marks != marks || target.is_some() {
+            self.marks = marks;
+            cx.notify();
+        }
     }
 
     pub fn markdown(&self) -> String {
@@ -112,7 +149,9 @@ impl Editor {
 
     /// 进入编辑，光标落在 `at`
     pub fn start(&mut self, at: Option<Pos>, window: &mut Window, cx: &mut Context<Self>) {
-        self.initial = self.markdown();
+        if !self.unsaved {
+            self.initial = self.markdown();
+        }
         self.editable = true;
 
         if let Some(at) = at {
@@ -409,6 +448,7 @@ impl Editor {
                 match layouts.get(index).and_then(|l| l.as_ref()) {
                     Some(layout) => {
                         let bounds = layout.bounds();
+                        let line = layout.line_height();
                         let y = if down { bounds.top() + line * 0.5 } else { bounds.bottom() - line * 0.5 };
                         self.pos_in(index, layout, Point { x: point.x, y })
                     }
@@ -691,6 +731,7 @@ impl Editor {
 
         for (at, ch) in block.text.iter().enumerate() {
             let selected = selection.as_ref().is_some_and(|range| range.contains(&at));
+            let mark = self.marks.iter().find(|mark| mark.range.contains(&Pos { block: index, off: at }));
             let mut font = default_font.clone();
             font.weight = if ch.s.marks & BOLD != 0 { FontWeight(600.) } else { base.weight };
 
@@ -707,13 +748,22 @@ impl Editor {
                 color: base.color.into(),
                 background_color: if selected {
                     Some(accent)
+                } else if !self.editable
+                    && let Some(mark) = mark
+                {
+                    Some(Hsla::from(if mark.note { p.warning } else { p.accent }).opacity(0.16))
                 } else if ch.s.marks & CODE != 0 && !base.mono {
                     Some(code_background)
                 } else {
                     None
                 },
-                underline: (ch.s.link != 0).then(|| UnderlineStyle { thickness: px(1.), color: Some(p.border_strong.into()), wavy: false }),
-                strikethrough: (ch.s.marks & STRIKE != 0).then(|| StrikethroughStyle { thickness: px(1.), color: Some(base.color.into()) }),
+                underline: (ch.s.link != 0).then(|| UnderlineStyle {
+                    thickness: self.scale.px(1.),
+                    color: Some(p.border_strong.into()),
+                    wavy: false,
+                }),
+                strikethrough: (ch.s.marks & STRIKE != 0)
+                    .then(|| StrikethroughStyle { thickness: self.scale.px(1.), color: Some(base.color.into()) }),
             };
 
             text.push(ch.c);
@@ -756,7 +806,7 @@ impl Editor {
             layouts[index] = Some(styled.layout().clone());
         }
 
-        div().w_full().min_h(px(base.line)).child(styled).into_any_element()
+        div().w_full().min_h(self.scale.px(base.line)).child(styled).into_any_element()
     }
 
     fn block_style(&self, block: &Block, p: &Palette) -> TextStyleBase {
@@ -789,6 +839,7 @@ impl Editor {
 
     fn block_view(&self, index: usize, numbering: &mut Numbering, window: &Window, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let block = &self.model.doc.blocks[index];
+        let scale = self.scale;
 
         if let Kind::Rule = block.kind {
             {
@@ -799,15 +850,15 @@ impl Editor {
                 layouts[index] = None;
             }
 
-            return div().w_full().h(px(1.)).my(px(0.)).bg(p.border).into_any_element();
+            return div().w_full().h(scale.px(1.)).bg(p.border).into_any_element();
         }
 
         let base = self.block_style(block, p);
         let text = self.text_element(index, block, &base, window, p);
 
         let mut content = match &block.kind {
-            Kind::Code(_) => div().w_full().p(px(12.)).rounded(px(8.)).bg(p.alpha1).child(text).into_any_element(),
-            _ => div().w_full().text_size(px(base.size)).line_height(px(base.line)).child(text).into_any_element(),
+            Kind::Code(_) => div().w_full().p(scale.px(12.)).rounded(scale.px(8.)).bg(p.alpha1).child(text).into_any_element(),
+            _ => div().w_full().text_size(scale.px(base.size)).line_height(scale.px(base.line)).child(text).into_any_element(),
         };
 
         if let Some(item) = block.item {
@@ -819,17 +870,17 @@ impl Editor {
             let marker = match item.kind {
                 ListKind::Bullet if item.marker => div()
                     .absolute()
-                    .left(px(-12.5))
-                    .top(px((marker_row - 5.) / 2.))
-                    .size(px(5.))
+                    .left(scale.px(-12.5))
+                    .top(scale.px((marker_row - 5.) / 2.))
+                    .size(scale.px(5.))
                     .rounded_full()
                     .bg(p.tertiary)
                     .into_any_element(),
                 ListKind::Ordered if item.marker => div()
                     .absolute()
-                    .left(px(-22.))
-                    .w(px(20.))
-                    .h(px(marker_row))
+                    .left(scale.px(-22.))
+                    .w(scale.px(20.))
+                    .h(scale.px(marker_row))
                     .flex()
                     .justify_end()
                     .text_color(p.tertiary)
@@ -838,21 +889,21 @@ impl Editor {
                 ListKind::Task(done) if item.marker => div()
                     .id(("task", task_index))
                     .absolute()
-                    .left(px(-22.))
-                    .h(px(marker_row))
+                    .left(scale.px(-22.))
+                    .h(scale.px(marker_row))
                     .flex()
                     .items_center()
                     .child(
                         div()
-                            .size(px(14.))
-                            .rounded(px(3.))
+                            .size(scale.px(14.))
+                            .rounded(scale.px(3.))
                             .flex()
                             .items_center()
                             .justify_center()
                             .border_1()
                             .border_color(if done { p.accent } else { p.border_strong })
                             .bg(if done { p.accent } else { p.surface })
-                            .when(done, |el| el.child(icon("check", 12, p.inverse))),
+                            .when(done, |el| el.child(icon("check", 12, p.inverse).size(scale.px(12.)))),
                     )
                     .when(editable, |el| {
                         el.cursor_pointer().on_mouse_down(
@@ -877,14 +928,14 @@ impl Editor {
             content = div()
                 .relative()
                 .w_full()
-                .pl(px(indent))
-                .child(div().absolute().left(px(indent)).top(px(0.)).size(px(0.)).child(marker))
+                .pl(scale.px(indent))
+                .child(div().absolute().left(scale.px(indent)).top(px(0.)).size(px(0.)).child(marker))
                 .child(content)
                 .into_any_element();
         }
 
         if block.quote {
-            content = div().w_full().pl(px(12.)).border_l_2().border_color(p.border).child(content).into_any_element();
+            content = div().w_full().pl(scale.px(12.)).border_l(scale.px(2.)).border_color(p.border).child(content).into_any_element();
         }
 
         content
@@ -892,6 +943,7 @@ impl Editor {
 
     /// 一张表格：通栏，1px 描边，单元格内边距 6 x 8，表头为中等字重与浅底
     fn table_view(&self, range: Range<usize>, window: &Window, p: &Palette) -> AnyElement {
+        let scale = self.scale;
         let blocks = &self.model.doc.blocks;
         let Kind::Cell(first) = blocks[range.start].kind else { return div().into_any_element() };
         let rows = range
@@ -935,12 +987,12 @@ impl Editor {
                 let found =
                     range.clone().find(|i| matches!(blocks[*i].kind, Kind::Cell(CellPos { row: r, col: c, .. }) if r == row && c == col));
                 let mut cell = div()
-                    .flex_basis(px(weights[col as usize] * 7. + 16.))
+                    .flex_basis(scale.px(weights[col as usize] * 7. + 16.))
                     .flex_grow(weights[col as usize])
                     .flex_shrink(1.)
                     .min_w_0()
-                    .px(px(8.))
-                    .py(px(6.))
+                    .px(scale.px(8.))
+                    .py(scale.px(6.))
                     .border_r_1()
                     .border_b_1()
                     .border_color(p.border);
@@ -951,8 +1003,9 @@ impl Editor {
                     let base = self.block_style(block, p);
                     let text = self.text_element(index, block, &base, window, p);
 
-                    cell =
-                        cell.when(header, |el| el.bg(p.alpha1)).child(div().w_full().text_size(px(14.)).line_height(px(20.)).child(text));
+                    cell = cell
+                        .when(header, |el| el.bg(p.alpha1))
+                        .child(div().w_full().text_size(scale.px(base.size)).line_height(scale.px(base.line)).child(text));
                 }
 
                 line = line.child(cell);
@@ -1047,6 +1100,7 @@ impl Focusable for Editor {
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.theme();
+        let scale = self.scale;
         let count = self.model.doc.blocks.len();
 
         {
@@ -1076,10 +1130,17 @@ impl Render for Editor {
                 (self.block_view(index, &mut numbering, window, &p, cx), index + 1)
             };
 
-            let gap = previous.map_or(0., |before| Self::gap(&self.model.doc.blocks[before], block));
-            column = column.child(div().w_full().mt(px(gap)).child(unit));
+            let gap = scale.px(previous.map_or(0., |before| Self::gap(&self.model.doc.blocks[before], block)));
+            if self.editable {
+                column = column.child(div().w_full().mt(gap).child(unit));
+            } else {
+                column = column.children(self.deletions(index, p)).child(self.review_block(index, unit, p, cx).mt(gap));
+            }
             previous = Some(next - 1);
             index = next;
+        }
+        if !self.editable {
+            column = column.children(self.deletions(count, p));
         }
 
         let entity = cx.entity();
@@ -1089,6 +1150,7 @@ impl Render for Editor {
         let selection_rect = self.selection_rect.clone();
         let scroll = self.scroll.clone();
         let reveal = self.reveal.clone();
+        let center = self.center.clone();
         let head = self.model.head;
         let (first, last) = self.model.ordered();
         let collapsed = self.model.collapsed();
@@ -1115,14 +1177,17 @@ impl Render for Editor {
 
                 if let Some((point, line)) = rect_of(head.block, head_byte) {
                     if caret_on {
-                        window.paint_quad(fill(Bounds { origin: point, size: size(px(1.5), line) }, caret_color));
+                        window.paint_quad(fill(Bounds { origin: point, size: size(scale.px(1.5), line) }, caret_color));
                     }
 
-                    if editable && reveal.replace(false) {
+                    let locate = center.replace(false);
+                    if locate || editable && reveal.replace(false) {
                         let view = scroll.bounds();
                         let mut offset = scroll.offset();
 
-                        if point.y + line > view.bottom() - px(24.) {
+                        if locate {
+                            offset.y = (offset.y + view.center().y - point.y - line / 2.).min(px(0.));
+                        } else if point.y + line > view.bottom() - px(24.) {
                             offset.y -= point.y + line - (view.bottom() - px(24.));
                         } else if point.y < view.top() + editing_top {
                             offset.y += view.top() + editing_top - point.y;
@@ -1137,9 +1202,11 @@ impl Render for Editor {
 
                 if collapsed {
                     selection_rect.set(None);
-                } else if let (Some((a, line)), Some((b, _))) = (rect_of(first.block, first_byte), rect_of(last.block, last_byte)) {
+                } else if let (Some((a, first_line)), Some((b, last_line))) =
+                    (rect_of(first.block, first_byte), rect_of(last.block, last_byte))
+                {
                     let top = a.y.min(b.y);
-                    let bottom = (a.y + line).max(b.y + line);
+                    let bottom = (a.y + first_line).max(b.y + last_line);
                     let (left, right) =
                         if first.block == last.block { (a.x.min(b.x), a.x.max(b.x)) } else { (bounds.left(), bounds.right()) };
 
@@ -1163,8 +1230,8 @@ impl Render for Editor {
             .relative()
             .w_full()
             .text_color(p.primary)
-            .text_size(px(14.))
-            .line_height(px(20.))
+            .text_size(scale.px(14.))
+            .line_height(scale.px(20.))
             .when(editable, |el| el.cursor_text())
             .on_key_down(cx.listener(Self::key_down));
 
@@ -1326,7 +1393,7 @@ impl EntityInputHandler for Editor {
         let pos = self.model.pos_at_utf16(range.start);
         let (point, line) = self.caret_point(pos)?;
 
-        Some(Bounds { origin: point, size: size(px(1.), line) })
+        Some(Bounds { origin: point, size: size(self.scale.px(1.), line) })
     }
 
     fn character_index_for_point(&mut self, point: Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {

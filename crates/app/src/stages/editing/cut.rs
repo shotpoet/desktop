@@ -205,7 +205,7 @@ impl EditingStage {
                 let upload = board.uploads.iter().find(|u| Some(&u.output.id) == m.item.upload.as_ref())?;
                 Some(MaterialView {
                     key: m.item.board_node.clone()?,
-                    label: upload.title.clone(),
+                    label: store.clip_title(&m.item).unwrap_or_else(|| upload.display_name()).to_owned(),
                     badge: None,
                     version: m.item.version.filter(|&v| v > 1).map(|v| format!("V{v}")),
                     kind: m.kind,
@@ -242,7 +242,7 @@ impl EditingStage {
         for item in timeline.tracks.iter().flat_map(|t| &t.items) {
             let Some(update) = updates.get(&item.key) else { continue };
             let key = item.key.clone();
-            let label = board.upload_title(&update.item).unwrap_or_default().to_owned();
+            let label = store.clip_title(&update.item).unwrap_or_default().to_owned();
             let ready = store.replacement_ready(update);
             rows.push(
                 div()
@@ -305,8 +305,9 @@ impl EditingStage {
         }
         bar = bar.child(icon("agent-editing", 18, p.secondary)).children(cuts);
         if ready {
+            let ratio_width = if !local && self.compact_cut_tools() { 152. } else { 208. };
             bar = bar
-                .child(div().w(px(208.)).min_w(px(76.)).child(self.select_field(
+                .child(div().w(px(ratio_width)).min_w(px(76.)).child(self.select_field(
                     "cut-ratio",
                     ratios,
                     timeline.ratio.unwrap_or_default(),
@@ -320,7 +321,7 @@ impl EditingStage {
                     },
                     cx,
                 )))
-                .when(!local, |bar| bar.child(self.rough_button(p, cx)));
+                .when(!local, |bar| bar.child(self.rough_button(p, cx)).children(self.compare_button(p, cx)));
         }
         if full && ready && !local {
             bar = bar.children(self.erase_button(p, cx));
@@ -340,6 +341,15 @@ impl EditingStage {
         }
         let bar = bar
             .child(div().flex_1().h_full().when(full, |d| d.window_control_area(WindowControlArea::Drag)))
+            .when(ready && !local, |d| {
+                d.child(tool_button("cut-show", "nav-canvas", t("canvas.cut.showNode"), None, false, false, p).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.store.update(cx, |s, cx| {
+                            s.ensure_canvas_edit(|_, edit, cx| cx.emit(crate::store::ShowCut(edit.key)), cx);
+                        });
+                    },
+                )))
+            })
             .child(export)
             .child(
                 tool_button(

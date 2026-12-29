@@ -90,7 +90,10 @@
     "confirm": "Iniciar",
     "inpaint": "Redibujar zona",
     "erase": "Borrar",
-    "outpaint": "Ampliar imagen"
+    "outpaint": "Ampliar imagen",
+    "depth": "Mapa de profundidad",
+    "depthHint": "Imagen en escala de grises del tamaño del original. Las zonas más claras están más cerca de la cámara",
+    "layers": "Separar capas"
   },
   "eraseSubtitles": "Borrar subtítulos",
   "erasePrecise": "Borrado preciso",
@@ -112,5 +115,6 @@
       "other": "{count} créditos"
     },
     "confirm": "Borrar"
-  }
+  },
+  "teamShared": "Compartido con todos los miembros de {team}"
 }

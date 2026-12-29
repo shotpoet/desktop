@@ -28,6 +28,7 @@ mod widgets;
 use cards::CardUi;
 use composer::{Composer, ComposerEvent, ResultsRef};
 use widgets::{alpha, backdrop};
+pub(crate) use widgets::{context_usage, model_row};
 
 /// 对话栏向外框与工作台发出的事件，外框订阅 `ChatPanel`（`cx.subscribe(&chat, ..)`）后处理
 pub enum ChatEvent {

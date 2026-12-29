@@ -84,6 +84,14 @@ impl Canvas {
     }
 
     pub(in crate::canvas) fn show_extractor(&mut self, id: String, clip: bool, cx: &mut Context<Self>) {
+        self.prepare_extraction(id, clip, None, cx);
+    }
+
+    pub(in crate::canvas) fn capture_still(&mut self, id: String, frame: &'static str, cx: &mut Context<Self>) {
+        self.prepare_extraction(id, false, Some(frame), cx);
+    }
+
+    fn prepare_extraction(&mut self, id: String, clip: bool, frame: Option<&'static str>, cx: &mut Context<Self>) {
         if !self.owner() || self.fetching {
             return;
         }
@@ -104,6 +112,12 @@ impl Canvas {
             .or_else(|| poster.map(|p| ImageSource::from(p.image.clone())));
         let Some(input) = self.playback_input(&video.url, cx) else { return };
         let position = self.playback.take_position(&id, &video.output, &video.url, cx);
+        let still = match frame {
+            Some("first") => Some(Extract::First),
+            Some("last") => Some(Extract::Last),
+            Some("current") => Some(Extract::Current(position)),
+            _ => None,
+        };
         let start = if clip { 0. } else { position };
         let epoch = self.access_epoch;
         self.panel = None;
@@ -117,10 +131,15 @@ impl Canvas {
                 if !this.owner()
                     || this.viewer.is_some()
                     || this.closing
+                    || this.fetching
                     || this.access_epoch != epoch
                     || !this.selected.contains(&id)
                     || !video.present(this)
                 {
+                    return;
+                }
+                if let Some(action) = still {
+                    this.submit_extract(video, Some(source), vec![action], None, cx);
                     return;
                 }
                 let display = cx.new(|cx| picker::Picker::new(video, source.clone(), (image, size.w / size.h), duration, clip, start, cx));

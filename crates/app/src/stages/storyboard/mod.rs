@@ -4,6 +4,7 @@ mod block;
 mod fit;
 mod header;
 mod kit;
+mod layout;
 pub(crate) mod logic;
 pub(crate) mod player;
 mod prompt;
@@ -107,7 +108,7 @@ pub struct StoryboardStage {
     jump: Option<Jump>,
     last_scroll: Option<(String, Pixels)>,
     revealed: String,
-    last_version: i64,
+    last_version: Option<i64>,
     body: Measure,
     focus: Option<String>,
     focus_handle: FocusHandle,
@@ -121,7 +122,7 @@ pub struct StoryboardStage {
 impl StoryboardStage {
     pub fn new(store: Entity<AppStore>, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |this, store, cx| {
-            let version = store.read(cx).board.as_ref().map_or(0, |board| board.project.version);
+            let version = store.read(cx).board.as_ref().map(|board| board.project.version);
 
             if version != this.last_version {
                 this.last_version = version;
@@ -161,7 +162,7 @@ impl StoryboardStage {
             jump: None,
             last_scroll: None,
             revealed: String::new(),
-            last_version: 0,
+            last_version: None,
             body: Measure::default(),
             focus: None,
             focus_handle: cx.focus_handle(),
@@ -724,7 +725,7 @@ impl Render for StoryboardStage {
             window.focus(&self.focus_handle, cx);
         }
 
-        let (title_extra, actions) = self.render_header(&episodes, window, cx);
+        let header = self.render_header(&episodes, cx);
         let strips = self.render_strips(&episodes, &shots, &current, &picked, window, cx);
         let confirm = self.confirm_dialog(window, p, cx);
         let notice = self.notice(window, p, cx);
@@ -796,16 +797,18 @@ impl Render for StoryboardStage {
                 .into_any_element()
         };
 
-        let mut shell =
-            crate::workspace::card::CardShell::new(super::Stage::Storyboard, t("agent.storyboard.title")).actions([actions]).scroll(false);
-        if let Some(extra) = title_extra {
+        let mut shell = crate::workspace::card::CardShell::new(super::Stage::Storyboard, t("agent.storyboard.title"))
+            .actions(header.actions)
+            .scroll(false);
+        if let Some(extra) = header.sync {
             shell = shell.title_extra(extra);
         }
-        let card = div()
-            .id("storyboard-card")
+        let body = div()
+            .v_flex()
             .size_full()
-            .text_color(p.primary)
-            .child(shell.body(div().relative().size_full().child(self.body.element(entity)).child(content)));
+            .children(header.settings_row)
+            .child(div().relative().flex_1().min_h_0().child(self.body.element(entity)).child(content));
+        let card = div().id("storyboard-card").size_full().text_color(p.primary).child(shell.body(body));
 
         div()
             .id("storyboard-root")

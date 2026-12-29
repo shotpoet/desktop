@@ -209,11 +209,8 @@ impl Client {
         for generation in generations.iter().filter(|generation| generation.kind == "image") {
             for output in &generation.outputs {
                 if let Some(url) = output.file.clone().or_else(|| output.image.clone()) {
-                    let name = if output.title.is_empty() {
-                        if generation.title.is_empty() { output.id.clone() } else { generation.title.clone() }
-                    } else {
-                        output.title.clone()
-                    };
+                    let fallback = if generation.title.is_empty() { &output.id } else { &generation.title };
+                    let name = output.display_name().unwrap_or(fallback).to_owned();
 
                     images.push(LibraryImage {
                         id: output.id.clone(),
@@ -228,7 +225,7 @@ impl Client {
 
         for upload in uploads.iter().filter(|upload| upload.output.kind == crate::api::library::MediaKind::Image) {
             if let Some(url) = upload.output.file.clone().or_else(|| upload.output.image.clone()) {
-                let name = if upload.output.title.is_empty() { upload.output.id.clone() } else { upload.output.title.clone() };
+                let name = upload.display_name().to_owned();
 
                 images.push(LibraryImage {
                     id: upload.output.id.clone(),

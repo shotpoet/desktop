@@ -283,17 +283,66 @@ impl Canvas {
     }
 
     fn mark_favorite(&mut self, id: &str, on: bool) {
-        for node in &mut self.nodes {
-            if node["kind"] == "asset" && node["upload"]["output"]["id"] == id {
-                node["upload"]["output"]["favorite"] = json!(on);
-            } else if let Some(outputs) = node.get_mut("generation").and_then(|g| g.get_mut("outputs")).and_then(Value::as_array_mut) {
-                for output in outputs.iter_mut().filter(|item| item["id"] == id) {
-                    output["favorite"] = json!(on);
-                }
-            }
+        if self.library.reading.is_some() {
+            self.library.favorite_writes.insert(id.to_owned(), on);
         }
         for item in self.library.files.iter_mut().filter(|item| item.id() == id) {
             item.output["favorite"] = json!(on);
+        }
+        visit_outputs(&mut self.nodes, |out| {
+            if out["id"] == id {
+                out["favorite"] = json!(on);
+            }
+        });
+        self.revision += 1;
+    }
+
+    /// 资源库按来源全量读取。只同步成功返回的明确状态，读取期间已完成的收藏操作优先
+    pub(super) fn sync_resource_metadata(&mut self, cx: &mut Context<Self>) {
+        let lib = &mut self.library;
+        let writes = std::mem::take(&mut lib.favorite_writes);
+        let mut states = HashMap::new();
+        for item in &mut lib.files {
+            if let Some(&on) = writes.get(item.id()) {
+                item.output["favorite"] = json!(on);
+            }
+            let source = if item.generation.is_empty() { Source::Uploaded } else { Source::Generated };
+            if !lib.failed.contains(&source) {
+                states.insert(item.id(), &item.output);
+            }
+        }
+        let mut changed = false;
+        let mut renamed = false;
+        visit_outputs(&mut self.nodes, |out| {
+            let Some(fresh) = states.get(text(&out["id"])) else { return };
+            if fresh["favorite"].is_boolean() && fresh["favorite"] != out["favorite"] {
+                out["favorite"] = fresh["favorite"].clone();
+                changed = true;
+            }
+            for field in ["title", "label"] {
+                if !text(&fresh[field]).is_empty() && fresh[field] != out[field] {
+                    out[field] = fresh[field].clone();
+                    renamed = true;
+                }
+            }
+        });
+        if changed || renamed {
+            self.revision += 1;
+        }
+        if renamed {
+            self.sync_clips(cx);
+        }
+    }
+}
+
+fn visit_outputs(nodes: &mut [Value], mut apply: impl FnMut(&mut Value)) {
+    for node in nodes {
+        if node["kind"] == "asset" {
+            if let Some(out) = node.pointer_mut("/upload/output") {
+                apply(out);
+            }
+        } else if let Some(outputs) = node.pointer_mut("/generation/outputs").and_then(Value::as_array_mut) {
+            outputs.iter_mut().for_each(&mut apply);
         }
     }
 }

@@ -67,6 +67,7 @@ impl Canvas {
             .rounded(px((14. * self.scale).clamp(5., 16.)))
             .bg(p.background)
             .border_2()
+            .border_dashed()
             .border_color(p.accent)
             .flex()
             .items_center()

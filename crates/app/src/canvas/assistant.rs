@@ -5,9 +5,11 @@ mod attachments;
 mod cards;
 mod composer;
 mod context;
+mod models;
 mod questions;
 mod recovery;
 mod references;
+mod resize;
 mod sessions;
 mod timeline;
 
@@ -39,6 +41,8 @@ const MESSAGE_PAGE: u32 = 40;
 
 #[derive(Default)]
 pub(super) struct Assistant {
+    layout: resize::Layout,
+    models: models::Models,
     sessions: Vec<Session>,
     activity: activity::Activity,
     current: String,
@@ -73,6 +77,7 @@ pub(super) struct Assistant {
 impl Assistant {
     pub(super) fn pause_current_queue(&mut self) {
         self.locate = None;
+        self.models.tab = None;
         self.queue_ready = false;
         self.queue_epoch += 1;
         self.composer.pause_queue();
@@ -115,6 +120,8 @@ impl Canvas {
     fn queue_visible(&self, cx: &App) -> bool {
         self.chat_open
             && !self.assistant.menu
+            && self.assistant.models.tab.is_none()
+            && !self.assistant.models.pending
             && !self.closing
             && !self.store.read(cx).agent_exit_pending()
             && !self.studio.editing()
@@ -129,10 +136,14 @@ impl Canvas {
 
     pub(super) fn sync_agent_access(&mut self, cx: &App) {
         if self.agent_enabled(cx) {
+            if let Some(open) = self.assistant.layout.restore.take() {
+                self.chat_open = open;
+            }
             return;
         }
         self.title.open_agent = None;
         self.chat_open = false;
+        self.cancel_chat_resize();
         let chat = &mut self.assistant;
         chat.locate = None;
         chat.files = Default::default();
@@ -149,7 +160,7 @@ impl Canvas {
     }
 
     pub(super) fn assistant_saving(&self) -> bool {
-        self.assistant.saving
+        self.assistant.saving || self.assistant.models.pending
     }
 
     pub(super) fn unsent_assistant(&self, cx: &App) -> bool {
@@ -437,7 +448,7 @@ impl Canvas {
                     this.refresh(cx);
                     return;
                 }
-                let changed = !older && chat.activity.observe_page(&chat.current, &page.messages);
+                let writes = if older { None } else { chat.activity.observe_page(&chat.current, &page.messages) };
                 if older || after == 0 {
                     chat.before = page_start(&page.messages, page.has_more, MESSAGE_PAGE);
                 }
@@ -461,13 +472,29 @@ impl Canvas {
                             && (old.content["status"] == "done" || (pending(m) && !pending(old)))
                     })
                 });
+                let completed = !older
+                    && after > 0
+                    && updates.iter().any(|m| {
+                        m.kind == "confirmation"
+                            && m.content["target"] == "run"
+                            && m.content["status"] == "done"
+                            && !chat.messages.iter().any(|old| old.seq == m.seq && old.content["status"] == "done")
+                    });
                 merge_messages(&mut chat.messages, updates);
                 chat.composer.keep_closed_replies(&chat.messages, cx);
                 if older {
                     chat.anchor_history(before);
                 }
                 this.ensure_chat_files(cx);
-                if (changed || rewound) && !this.failed {
+                if (writes.is_some() || rewound || completed) && !this.failed {
+                    if let Some(writes) = writes {
+                        this.agent_frame_writes(writes.frames);
+                        if let Some((id, added)) = writes.cut
+                            && (added || !this.cut.open())
+                        {
+                            this.request_cut(id, cx);
+                        }
+                    }
                     this.refresh(cx);
                 }
                 cx.notify();
@@ -482,12 +509,15 @@ impl Canvas {
         self.assistant.sync_log();
         let p = cx.theme();
         let state = &self.assistant;
+        let width = state.layout.width(window.viewport_size().width.into(), self.inspector_width());
+        let grip = self.chat_grip(width, cx);
         let title = state.session().map(session_title).unwrap_or_else(|| t("agent.chat.sessionTitle"));
         let unread = !state.activity.unread.is_empty();
         let history = if unread { "canvasAgent.activity.sessions" } else { "agent.chat.sessions" };
         let mut panel = div()
             .id("canvas-assistant")
-            .w(px(350.))
+            .relative()
+            .w(px(width))
             .h_full()
             .flex_none()
             .v_flex()
@@ -531,10 +561,8 @@ impl Canvas {
                     )
                     .child(super::live::action("canvas-chat-hide", "panel-collapse", "agent.chat.collapse", p).on_click(cx.listener(
                         |this, _, window, cx| {
-                            this.chat_open = false;
-                            this.assistant.pause_current_queue();
+                            this.toggle_assistant(cx);
                             this.focus.focus(window, cx);
-                            cx.notify();
                         },
                     ))),
             );
@@ -563,7 +591,7 @@ impl Canvas {
             );
         }
         if state.menu {
-            return panel.child(self.conversations(cx)).into_any_element();
+            return panel.child(self.conversations(cx)).child(grip).into_any_element();
         }
         panel = panel.children(self.saved_drafts(cx));
         let running = state.busy();
@@ -637,7 +665,7 @@ impl Canvas {
         if let Some(editor) = &state.composer.input {
             panel = panel.child(self.assistant_composer(editor, running, p, cx));
         }
-        panel.into_any_element()
+        panel.child(grip).children(self.assistant_models_popup(window, cx)).into_any_element()
     }
 }
 

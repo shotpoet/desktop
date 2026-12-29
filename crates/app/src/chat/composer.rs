@@ -438,7 +438,7 @@ impl Composer {
     }
 
     /// 资源库里的图片与视频：作为 `file:<文件名>` 引用
-    fn library_items(&self, cx: &App) -> Vec<ProjectMention> {
+    fn library_items(&self, query: &str, cx: &App) -> Vec<ProjectMention> {
         use shotpoet_core::api::library::MediaKind;
 
         self.store
@@ -447,13 +447,18 @@ impl Composer {
             .library
             .iter()
             .filter(|upload| matches!(upload.output.kind, MediaKind::Image | MediaKind::Video) && upload.output.deleted_at.is_none())
+            .filter(|upload| {
+                query.is_empty()
+                    || [upload.display_name(), &upload.output.title, &upload.output.id, &upload.title]
+                        .iter()
+                        .any(|value| value.to_lowercase().contains(query))
+            })
             .map(|upload| {
                 let video = matches!(upload.output.kind, MediaKind::Video);
-                let name = if upload.output.title.is_empty() { upload.title.clone() } else { upload.output.title.clone() };
 
                 ProjectMention {
                     mention: format!("file:{}", upload.output.id),
-                    name: if name.is_empty() { upload.output.id.clone() } else { name },
+                    name: upload.display_name().to_owned(),
                     image: upload.output.image.clone().or_else(|| (!video).then(|| upload.output.file.clone()).flatten()),
                     icon: if video { "type-video" } else { "type-image" },
                     group: if video { "video" } else { "image" },
@@ -469,14 +474,14 @@ impl Composer {
         let matches = |item: &ProjectMention| query.is_empty() || item.name.to_lowercase().contains(&query);
 
         if let Some(view) = picker.view {
-            return self.library_items(cx).into_iter().filter(|item| item.group == view && matches(item)).collect();
+            return self.library_items(&query, cx).into_iter().filter(|item| item.group == view).collect();
         }
 
         let mut items: Vec<ProjectMention> =
             visuals::project_mentions(self.store.read(cx)).into_iter().filter(|item| matches(item)).collect();
 
         if !query.is_empty() {
-            items.extend(self.library_items(cx).into_iter().filter(|item| matches(item)).take(8));
+            items.extend(self.library_items(&query, cx).into_iter().take(8));
         }
 
         items
@@ -857,7 +862,7 @@ impl Composer {
         let highlight = picker.map_or(0, |picker| picker.highlight);
         let view = picker.and_then(|picker| picker.view);
         let browsing = picker.is_some_and(|picker| picker.query.is_empty());
-        let library = self.library_items(cx);
+        let library = self.library_items("", cx);
         let (images, videos) =
             (library.iter().filter(|item| item.group == "image").count(), library.iter().filter(|item| item.group == "video").count());
         let store = self.store.read(cx);
@@ -1186,7 +1191,9 @@ impl Render for Composer {
             let state = self.store.read(cx);
             state.session.as_ref().and_then(|session| state.chat.queues.get(&session.key)).cloned().unwrap_or_default()
         };
-        let session_key = self.store.read(cx).session.as_ref().map(|session| session.key.clone());
+        let session = self.store.read(cx).session.as_ref();
+        let usage = session.map_or(0, |session| session.context);
+        let session_key = session.map(|session| session.key.clone());
         let queueable = self.queueable && ready && self.results.is_none() && session_key.is_some();
         let stopping = !self.ready(cx) && self.stoppable && !self.reading();
         let paste_target = cx.entity().downgrade();
@@ -1416,6 +1423,7 @@ impl Render for Composer {
                                         .on_click(cx.listener(|this, _, window, cx| this.enqueue(window, cx))),
                                 )
                             })
+                            .children(super::context_usage(usage, p))
                             .child(self.send_button(ready, stopping, p, cx)),
                     ),
             )

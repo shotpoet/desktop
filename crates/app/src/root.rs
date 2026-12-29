@@ -20,12 +20,16 @@ use crate::pages::canvas_projects::link::{CanvasLink, LinkEntry};
 use crate::shell::Shell;
 use crate::store::{AppStore, SessionExpired};
 use crate::theme::{Theme, ThemeExt, Typography};
-use crate::ui::toast;
+use crate::ui::{button, toast};
 
 enum Status {
     /// 正在读取本机保存的会话
     Loading,
-    Switching,
+    Switching {
+        member: String,
+        team: Option<String>,
+        retry: bool,
+    },
     SignedOut(LoginState),
     SignedIn(Account),
 }
@@ -86,23 +90,28 @@ impl Root {
 
         if this.client.has_session() {
             this.status = Status::Loading;
-            this.restore(None, cx);
+            this.restore(cx);
         }
 
         this
     }
 
     /// 以当前会话重新读取账户，切换工作区失败时也按服务端的实际工作区重建界面
-    fn restore(&mut self, team: Option<String>, cx: &mut Context<Self>) {
-        let forced = team.is_none() && matches!(self.status, Status::Switching);
+    fn restore(&mut self, cx: &mut Context<Self>) {
+        let (team, forced, retry) = match &mut self.status {
+            Status::Loading => (None, false, false),
+            Status::Switching { team, retry, .. } => (team.clone(), team.is_none(), std::mem::take(retry)),
+            _ => return,
+        };
         let mut client = self.client.clone();
         let source = Arc::downgrade(&client);
 
         cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move {
+                // 切换请求可能已经生效，重试只读取当前会话
                 let switched = match team.as_deref() {
-                    Some(key) => client.switch_workspace(key).await,
-                    None => Ok(()),
+                    Some(key) if !retry => client.switch_workspace(key).await,
+                    _ => Ok(()),
                 };
                 let gone = matches!(switched, Err(api::Error::WorkspaceGone));
                 if gone {
@@ -112,21 +121,44 @@ impl Root {
                 let actual = account.workspace.as_ref().map_or("", |workspace| workspace.key.as_str());
                 let mismatch = team.as_deref().is_some_and(|key| key != actual);
 
-                Ok((client, account, switched.is_err() || mismatch, gone))
+                Ok((client, account, mismatch, gone))
             })
             .await;
             let _ = this.update(cx, |this, cx| {
-                if !source.ptr_eq(&Arc::downgrade(&this.client)) || !matches!(this.status, Status::Loading | Status::Switching) {
+                if !source.ptr_eq(&Arc::downgrade(&this.client)) || !matches!(this.status, Status::Loading | Status::Switching { .. }) {
+                    return;
+                }
+                if let Status::Switching { retry, .. } = &mut this.status
+                    && matches!(this.pending_link, Some(PendingLink::Open(CanvasLink::Project { team: Some(_), .. })))
+                    && this.client.has_session()
+                    && !this.client.workspace_gone()
+                    && matches!(
+                        result,
+                        Ok(Err(api::Error::Network(_)
+                            | api::Error::Decode(_)
+                            | api::Error::RateLimited { .. }
+                            | api::Error::Status { status: 408 | 500.., .. }))
+                    )
+                {
+                    *retry = true;
+                    cx.notify();
                     return;
                 }
                 this.status = match result {
-                    Ok(Ok((client, account, failed, gone))) => {
+                    Ok(Ok((client, account, _, _)))
+                        if !client.has_session()
+                            || client.workspace_gone()
+                            || matches!(&this.status, Status::Switching { member, .. } if member != &account.email) =>
+                    {
+                        Status::SignedOut(LoginState::Idle)
+                    }
+                    Ok(Ok((client, account, mismatch, gone))) => {
                         this.client = client;
                         if forced || gone {
                             this.pending_link = None;
                             let workspace = account.workspace.as_ref().map_or_else(|| t("team.personal"), |team| team.name.clone());
                             toast::error(cx, crate::i18n::t_with("team.changed", &[("workspace", workspace)]));
-                        } else if failed {
+                        } else if mismatch && !retry {
                             this.link_switch_failed(cx);
                         }
                         Status::SignedIn(account)
@@ -197,7 +229,7 @@ impl Root {
             local.tasks.stop();
         }
         self.pending_link = None;
-        self.status = Status::Switching;
+        self.status = Status::Switching { member: store.account.email.clone(), team, retry: false };
         self.shell = None;
         // 分享链接的权限独立于工作区。保留当前访客编辑，正常离开后再移交会话
         if self.guest.is_some() {
@@ -205,12 +237,12 @@ impl Root {
             return;
         }
         crate::ui::dialog::cancel(cx);
-        self.resume_switch(team, cx);
+        self.resume_switch(cx);
     }
 
-    fn resume_switch(&mut self, team: Option<String>, cx: &mut Context<Self>) {
+    fn resume_switch(&mut self, cx: &mut Context<Self>) {
         self.client = Arc::new(self.client.transfer_session());
-        self.restore(team, cx);
+        self.restore(cx);
         cx.notify();
     }
 
@@ -365,15 +397,25 @@ impl Render for Root {
 
         match &self.status {
             Status::Loading => div().size_full().bg(p.background).into_any_element(),
-            Status::Switching => div()
+            Status::Switching { retry, .. } => div()
                 .size_full()
                 .flex()
+                .flex_col()
                 .items_center()
                 .justify_center()
+                .gap(px(16.))
                 .bg(p.background)
                 .t_body()
                 .text_color(p.secondary)
-                .child(t("team.switching"))
+                .child(t(if *retry { "account.loadFailed" } else { "team.switching" }))
+                .children(retry.then(|| {
+                    button::dark("retry-workspace-session", t("common.retry")).on_click(cx.listener(|this, _, _, cx| {
+                        if matches!(this.status, Status::Switching { retry: true, .. }) {
+                            this.restore(cx);
+                            cx.notify();
+                        }
+                    }))
+                }))
                 .into_any_element(),
             Status::SignedOut(state) => login::view(
                 state,

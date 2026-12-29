@@ -7,6 +7,8 @@ use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::i18n::t;
+use crate::store::AppStore;
 use crate::theme::{Palette, Typography};
 use crate::ui::icon;
 
@@ -29,7 +31,7 @@ pub fn alpha(color: Rgba, value: f32) -> Rgba {
     Rgba { a: color.a * value, ..color }
 }
 
-/// 悬停提示：`surface` 底、圆角 12、`shadow-popover`、高 24、左右 8、`text-caption`
+/// 悬停提示：`surface` 底、圆角 12、`shadow-popover`、最小高度 24、左右 8、`text-caption`
 struct TipView {
     text: SharedString,
     palette: Palette,
@@ -40,8 +42,10 @@ impl Render for TipView {
         let p = self.palette;
 
         div()
-            .h(px(24.))
+            .min_h(px(24.))
+            .max_w(px(360.))
             .px(px(8.))
+            .py(px(4.))
             .flex()
             .items_center()
             .rounded(px(12.))
@@ -49,7 +53,6 @@ impl Render for TipView {
             .shadow(p.popover())
             .t_caption()
             .text_color(p.primary)
-            .whitespace_nowrap()
             .child(self.text.clone())
     }
 }
@@ -318,6 +321,20 @@ pub fn blob(
     )
 }
 
+pub(super) fn retry_quote(store: Entity<AppStore>, large: bool, limit: f32, p: Palette) -> AnyElement {
+    credit_button("retry-quote", t("agent.storyboard.reloadQuote"), None, large, false, limit, p)
+        .tooltip(crate::ui::tooltip::detail(t("agent.storyboard.reloadQuote"), t("agent.storyboard.quoteFailed")))
+        .on_click(move |_, _, cx| store.update(cx, AppStore::requote))
+        .into_any_element()
+}
+
+pub(super) fn quote_hint(label: String, credits: Option<i64>) -> String {
+    match credits {
+        Some(value) => format!("{label} · {} {}", t("agent.workspace.credits"), crate::ui::number::integer(value)),
+        None => label,
+    }
+}
+
 /// 带积分的主按钮：`accent` 底、`text.inverse` 文字，右侧为 12 的积分图标与积分；不可用时为 `disabled` 底
 pub fn credit_button(
     id: impl Into<ElementId>,
@@ -325,16 +342,25 @@ pub fn credit_button(
     credits: Option<i64>,
     large: bool,
     disabled: bool,
+    limit: f32,
     p: Palette,
 ) -> Stateful<Div> {
+    let compact = limit < 180.;
     div()
         .id(id)
         .h(px(if large { 36. } else { 32. }))
-        .px(px(if large { 16. } else { 12. }))
+        .max_w(px(limit))
+        .px(px(if compact {
+            10.
+        } else if large {
+            16.
+        } else {
+            12.
+        }))
         .flex_none()
         .h_flex()
         .items_center()
-        .gap(px(8.))
+        .gap(px(if compact { 4. } else { 8. }))
         .rounded_full()
         .t_body_strong()
         .font_weight(FontWeight::SEMIBOLD)
@@ -342,16 +368,17 @@ pub fn credit_button(
         .text_color(p.inverse)
         .bg(if disabled { p.disabled } else { p.accent })
         .when(!disabled, |el| el.cursor_pointer().hover(|el| el.opacity(0.92)))
-        .child(label)
+        .child(div().min_w_0().truncate().child(label))
         .when_some(credits.filter(|value| *value > 0), |el, value| {
             el.child(
                 div()
                     .h_flex()
+                    .flex_none()
                     .items_center()
                     .gap(px(2.))
                     .t_caption()
                     .child(icon("credit", 12, p.inverse))
-                    .child(crate::ui::compact_credits(value)),
+                    .child(div().max_w(px(56.)).truncate().child(crate::ui::compact_credits(value))),
             )
         })
 }

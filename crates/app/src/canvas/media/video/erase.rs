@@ -60,7 +60,7 @@ fn available(quote: &EraseQuote, node: &Value, precise: bool) -> bool {
 }
 
 impl Canvas {
-    fn fetch_erase_quote(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::canvas) fn fetch_erase_quote(&mut self, cx: &mut Context<Self>) {
         if !self.owner() || self.eraser.quoting.is_some() {
             return;
         }
@@ -89,41 +89,17 @@ impl Canvas {
         }));
     }
 
-    pub(in crate::canvas::media) fn erase_tools(&self, node: &Value, cx: &Context<Self>) -> Option<AnyElement> {
-        if !self.owner() || self.in_run(key(node)) || !layout::output_ready(output(node)) || Original::video(node).is_none() {
-            return None;
-        }
-        let mut row = div().h_flex().flex_none().flex_wrap().gap(px(6.)).px(px(16.)).pb(px(6.));
-        if self.eraser.failed {
-            return Some(
-                row.child(
-                    button::outline("video-erase-retry", t("canvasErase.retryQuote"))
-                        .icon("retry")
-                        .small()
-                        .disabled(self.eraser.quoting.is_some())
-                        .on_click(cx.listener(|this, _, _, cx| this.fetch_erase_quote(cx))),
-                )
-                .into_any_element(),
-            );
-        }
-        let quote = self.eraser.quote.as_ref()?;
-        let mut shown = false;
-        for (id, precise, label) in [("video-erase", false, "common.eraseSubtitles"), ("video-precise", true, "common.erasePrecise")] {
-            if !available(quote, node, precise) {
-                continue;
-            }
-            shown = true;
-            row = row.child(
-                button::outline(id, t(label))
-                    .small()
-                    .disabled(self.fetching || self.closing)
-                    .on_click(cx.listener(move |this, _, window, cx| this.open_erase(precise, window, cx))),
-            );
-        }
-        shown.then(|| row.into_any_element())
+    pub(in crate::canvas) fn can_erase(&self, node: &Value, precise: bool) -> bool {
+        !self.eraser.failed
+            && Original::video(node).is_some()
+            && self.eraser.quote.as_ref().is_some_and(|quote| available(quote, node, precise))
     }
 
-    fn open_erase(&mut self, precise: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::canvas) fn missing_erase_quote(&self) -> bool {
+        self.eraser.failed && self.eraser.quoting.is_none()
+    }
+
+    pub(in crate::canvas) fn open_erase(&mut self, precise: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !self.owner() || self.closing || self.fetching || self.eraser.active.is_some() || self.studio.active() || self.viewer.is_some() {
             return;
         }

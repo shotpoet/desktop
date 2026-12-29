@@ -259,7 +259,7 @@ impl Shell {
         let canvas = cx.new(|cx| Canvas::new(self.store.clone(), target, window, cx));
         cx.subscribe(&canvas, |this, _, event: &CloseCanvas, cx| {
             this.canvas = None;
-            this.footer.update(cx, |footer, cx| footer.set_dialog_only(false, cx));
+            this.footer.update(cx, |footer, cx| footer.set_canvas(None, cx));
             let collapsed = Layout::get(cx).sidebar_collapsed;
             crate::ui::toast::set_inset(cx, if collapsed { 0. } else { SIDEBAR_WIDTH });
             if let Some(key) = &event.0 {
@@ -271,8 +271,8 @@ impl Shell {
         .detach();
 
         self.choosing = None;
+        self.footer.update(cx, |footer, cx| footer.set_canvas(Some(canvas.downgrade()), cx));
         self.canvas = Some(canvas);
-        self.footer.update(cx, |footer, cx| footer.set_dialog_only(true, cx));
         crate::ui::toast::set_inset(cx, 0.);
         cx.notify();
     }

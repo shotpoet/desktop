@@ -8,8 +8,11 @@ use std::sync::Arc;
 
 #[derive(Default)]
 pub(in crate::canvas::inspector) struct Catalog {
+    pub(super) preferred_audio: HashMap<String, String>,
     pub(in crate::canvas::inspector) audio_failed: bool,
     video_failed: bool,
+    pub(in crate::canvas::inspector) audio_loaded_at: i64,
+    pub(in crate::canvas::inspector) video_loaded_at: i64,
     pub(in crate::canvas::inspector) pending: Option<Task<()>>,
 }
 
@@ -25,11 +28,12 @@ async fn fetch(client: &Client, path: &str, needed: bool) -> Option<Models> {
     }))
 }
 
-fn apply(result: Option<Models>, models: &mut Option<Vec<Value>>, failed: &mut bool) {
+fn apply(result: Option<Models>, models: &mut Option<Vec<Value>>, failed: &mut bool, loaded_at: &mut i64, started: i64) {
     if let Some(result) = result {
         *failed = result.is_err();
         if let Ok(items) = result {
             *models = Some(items);
+            *loaded_at = started;
         }
     }
 }
@@ -39,10 +43,10 @@ impl Canvas {
         self.load_fixed_models(None, cx);
     }
 
-    fn load_fixed_models(&mut self, retry_audio: Option<bool>, cx: &mut Context<Self>) {
+    pub(in crate::canvas::inspector) fn load_fixed_models(&mut self, retry: Option<(bool, bool)>, cx: &mut Context<Self>) {
         let catalog = &self.inspector.catalog;
-        let audio = retry_audio.unwrap_or(self.inspector.audio.is_none() && !catalog.audio_failed);
-        let video = retry_audio.map_or(self.inspector.video.is_none() && !catalog.video_failed, |a| !a);
+        let (audio, video) = retry
+            .unwrap_or((self.inspector.audio.is_none() && !catalog.audio_failed, self.inspector.video.is_none() && !catalog.video_failed));
         if (!audio && !video) || catalog.pending.is_some() || self.read_only || self.denied || self.board.is_empty() {
             return;
         }
@@ -54,12 +58,13 @@ impl Canvas {
         let epoch = self.access_epoch;
         let board = self.board.clone();
         let previous = audio.then(|| self.inspector.audio.clone());
+        let started = chrono::Utc::now().timestamp_millis();
         self.inspector.catalog.pending = Some(cx.spawn(async move |this, cx| {
             let lookup = scope.clone();
             let key = board.clone();
             let result = shotpoet_core::spawn(async move {
                 let client = &lookup.client;
-                if retry_audio.is_some() {
+                if retry.is_some() {
                     if !guest {
                         lookup.profile().await?;
                     }
@@ -110,11 +115,26 @@ impl Canvas {
                         _ => {}
                     }
                 }
+                if !scope.client.has_session() {
+                    return;
+                }
                 let inspector = &mut this.inspector;
                 if previous.as_ref() == Some(&inspector.audio) {
-                    apply(audio_result, &mut inspector.audio, &mut inspector.catalog.audio_failed);
+                    apply(
+                        audio_result,
+                        &mut inspector.audio,
+                        &mut inspector.catalog.audio_failed,
+                        &mut inspector.catalog.audio_loaded_at,
+                        started,
+                    );
                 }
-                apply(video_result, &mut inspector.video, &mut inspector.catalog.video_failed);
+                apply(
+                    video_result,
+                    &mut inspector.video,
+                    &mut inspector.catalog.video_failed,
+                    &mut inspector.catalog.video_loaded_at,
+                    started,
+                );
                 if inspector.audio.is_none() && inspector.pending_wire.take().is_some() {
                     toast::error(cx, t("canvasFixed.audioFailed"));
                 }
@@ -148,7 +168,7 @@ impl Canvas {
                 .small()
                 .disabled(catalog.pending.is_some())
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.load_fixed_models(Some(audio), cx);
+                    this.load_fixed_models(Some((audio, !audio)), cx);
                 }))
                 .into_any_element(),
         )

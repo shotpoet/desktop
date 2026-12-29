@@ -7,6 +7,9 @@ impl Canvas {
         if !self.agent_enabled(cx) || self.closing || self.board.is_empty() || self.assistant.saving {
             return;
         }
+        if self.assistant.models.pending && matches!(action, ChatAction::Send(..) | ChatAction::Continue) {
+            return;
+        }
         let restore = if let ChatAction::Restore(key) = &action {
             if self.assistant.loading || self.assistant.failed || !self.assistant.saved.contains_key(key) {
                 return;
