@@ -9,6 +9,9 @@ impl Canvas {
             return;
         }
         cx.stop_propagation();
+        if self.drag.is_some() {
+            return;
+        }
         self.focus.focus(window, cx);
         self.panel = None;
         self.anchor = None;

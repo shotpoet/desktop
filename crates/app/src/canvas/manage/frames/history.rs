@@ -10,6 +10,7 @@ struct Member {
 }
 
 fn position(node: &Value) -> Option<(f64, f64)> {
+    let node = point_of(node);
     node["x"].as_f64().zip(node["y"].as_f64())
 }
 
@@ -161,7 +162,8 @@ impl Canvas {
         let mut area: Option<Rect> = None;
         for id in &self.selected {
             let Some(node) = self.node(id).filter(|n| n["upload"]["output"]["pending"] != true) else { continue };
-            previous.insert(id.clone(), Member { frame: node["frame"].as_str().unwrap_or_default().to_owned(), position: position(node) });
+            let prior = self.pending_move(id).unwrap_or(node);
+            previous.insert(id.clone(), Member { frame: frame_of(prior).to_owned(), position: position(prior) });
             if let Some(&r) = self.boxes.get(id) {
                 area = Some(area.map_or(r, |old| old.union(r)));
             }
@@ -182,11 +184,13 @@ impl Canvas {
         if self.read_only || !self.realtime() {
             return;
         }
-        let Some(frame) = self.frames.iter().find(|f| key(f) == id).cloned() else { return };
+        let Some(frame) = self.frames.iter().find(|f| key(f) == id) else { return };
+        let frame = self.current_frame(frame).into_owned();
         let previous = self
             .nodes
             .iter()
-            .filter(|n| n["frame"] == id)
+            .map(|n| self.pending_move(key(n)).unwrap_or(n))
+            .filter(|n| frame_of(n) == id)
             .map(|n| (key(n).to_owned(), Member { frame: String::new(), position: position(n) }))
             .collect();
         self.flush_inspector(cx);

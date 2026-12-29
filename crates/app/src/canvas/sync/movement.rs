@@ -1,10 +1,15 @@
 //! 拖动按未确认的最后落点接续。丢失回执时先检查整批位置和画框归属
 
 use super::*;
+use std::borrow::Cow;
 
 impl Command {
     fn moves(&self) -> &[Value] {
-        if self.move_attempt.is_some() { array(&self.body["nodes"]) } else { &[] }
+        if self.move_attempt.is_some() || matches!(self.guard.as_deref(), Some(Guard::FrameDrag(_))) {
+            array(&self.body["nodes"])
+        } else {
+            &[]
+        }
     }
 
     pub(super) fn move_confirmed(&self, snapshot: &Snapshot, board: &str) -> Result<bool, Error> {
@@ -28,20 +33,88 @@ impl Command {
 }
 
 impl Canvas {
+    // 合并前核对拖动起点。改名、改正文等操作不改变拖动依据
+    pub(super) fn drag_target_changed(&self, updates: &[Value], auto: bool) -> bool {
+        match &self.drag {
+            Some(Drag::Move { original, .. }) => {
+                auto || updates.iter().any(|new| {
+                    let id = key(new);
+                    original.contains_key(id)
+                        && self.node(id).is_none_or(|old| {
+                            old["frame"].as_str() != new["frame"].as_str() || ["x", "y"].iter().any(|&f| old[f].as_f64() != new[f].as_f64())
+                        })
+                })
+            }
+            Some(Drag::Wire { source, sources, .. }) => {
+                auto != self.auto
+                    || updates.iter().any(|new| {
+                        let id = key(new);
+                        (id == source || sources.iter().any(|k| k == id))
+                            && self.node(id).is_none_or(|old| {
+                                old["kind"] != new["kind"]
+                                    || media(old) != media(new)
+                                    || edit::can_feed(old) != edit::can_feed(new)
+                                    || old["generation"]["key"] != new["generation"]["key"]
+                                    || old["output"] != new["output"]
+                                    || output(old)["id"] != output(new)["id"]
+                                    || layout::output_index(old) != layout::output_index(new)
+                                    || old["inputs"] != new["inputs"]
+                            })
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    // 合并后按最新可见性、画框成员和锁定状态判断能否继续
+    pub(super) fn drag_valid(&self) -> bool {
+        match &self.drag {
+            Some(Drag::Move { original, .. }) => {
+                !self.read_only
+                    && !self.auto
+                    && original.keys().all(|id| self.boxes.contains_key(id) && self.node(id).is_some_and(|node| !self.locked(node)))
+            }
+            Some(Drag::Frame(drag)) => drag.valid(self),
+            Some(Drag::Wire { source, sources, .. }) => {
+                !self.read_only && self.boxes.contains_key(source) && sources.iter().all(|id| self.boxes.contains_key(id))
+            }
+            _ => true,
+        }
+    }
+
+    fn pending_commands(&self) -> impl DoubleEndedIterator<Item = &Command> {
+        self.writes.iter().rev().filter_map(Queued::command).chain(self.active_write.as_deref())
+    }
+
     pub(in crate::canvas) fn pending_move(&self, id: &str) -> Option<&Value> {
-        self.writes
-            .iter()
-            .rev()
-            .filter_map(Queued::command)
-            .chain(self.active_write.as_deref())
-            .flat_map(Command::moves)
-            .find(|patch| key(patch) == id)
+        self.pending_commands().flat_map(Command::moves).find(|patch| key(patch) == id)
+    }
+
+    pub(in crate::canvas) fn pending_membership(&self) -> HashMap<&str, &str> {
+        self.pending_commands().rev().flat_map(Command::moves).filter_map(|patch| Some((key(patch), patch["frame"].as_str()?))).collect()
+    }
+
+    // 队列中的画框拖动包含完整几何信息，锁定和折叠状态沿用已确认的画框
+    pub(in crate::canvas) fn current_frame<'a>(&self, frame: &'a Value) -> Cow<'a, Value> {
+        let patch = self
+            .pending_commands()
+            .filter(|cmd| matches!(cmd.guard.as_deref(), Some(Guard::FrameDrag(_))))
+            .flat_map(|cmd| array(&cmd.body["frames"]))
+            .find(|patch| key(patch) == key(frame));
+        let Some(patch) = patch else { return Cow::Borrowed(frame) };
+        let mut next = frame.clone();
+        for field in ["x", "y", "w", "h"] {
+            next[field] = patch[field].clone();
+        }
+        Cow::Owned(next)
     }
 
     pub(in crate::canvas) fn apply_pending_moves(&mut self) {
         let commands = self.active_write.as_deref().into_iter().chain(self.writes.iter().filter_map(Queued::command));
         for patch in commands.flat_map(Command::moves) {
-            if let Some(rect) = self.boxes.get_mut(key(patch)) {
+            if layout::positioned(patch)
+                && let Some(rect) = self.boxes.get_mut(key(patch))
+            {
                 rect.x = num(&patch["x"]);
                 rect.y = num(&patch["y"]);
             }

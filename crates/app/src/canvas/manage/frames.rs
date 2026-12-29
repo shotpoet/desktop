@@ -27,8 +27,19 @@ pub(in crate::canvas) fn geometry(frame: &Value, next: Option<Rect>) -> Value {
     patch
 }
 
+// 缩放画框只改变归属，节点的位置保存在 `expectPosition` 中
+fn point_of(node: &Value) -> &Value {
+    if !layout::positioned(node) && node["expectPosition"].is_object() { &node["expectPosition"] } else { node }
+}
+
 fn placed(node: &Value) -> Value {
+    let node = point_of(node);
     json!({"x":node["x"],"y":node["y"]})
+}
+
+// 连续拖动时，后一次操作以写入队列里的最后落点和画框归属为准
+fn frame_of(placement: &Value) -> &str {
+    placement["frame"].as_str().or_else(|| placement["expectFrame"].as_str()).unwrap_or_default()
 }
 
 fn belongs(area: Rect, r: Rect) -> bool {
@@ -37,10 +48,8 @@ fn belongs(area: Rect, r: Rect) -> bool {
 }
 
 struct Origin {
-    key: String,
-    rect: Rect,
+    point: Option<XY>,
     position: Value,
-    member: bool,
 }
 
 pub(in crate::canvas) struct FrameDrag {
@@ -50,36 +59,66 @@ pub(in crate::canvas) struct FrameDrag {
     preview: Rect,
     resize: bool,
     moved: bool,
-    members: HashSet<String>,
-    nodes: Vec<Origin>,
+    members: HashMap<String, Origin>,
 }
 
 impl FrameDrag {
     fn new(canvas: &Canvas, frame: &Value, start: XY, resize: bool) -> Self {
         let initial = canvas.frame_boxes[key(frame)];
-        let mut sizes = layout::NodeSizes::new(&canvas.nodes);
-        let mut members = HashSet::new();
-        let nodes = canvas
+        let members = canvas
             .nodes
             .iter()
             .filter_map(|node| {
-                let member = node["frame"] == frame["key"];
-                if member {
-                    members.insert(key(node).to_owned());
-                }
-                if resize {
-                    // 缩放不能从其他画框抢走成员，也不改变尚未放置的节点
-                    if !layout::positioned(node) || (!member && !node["frame"].as_str().unwrap_or_default().is_empty()) {
-                        return None;
-                    }
-                } else if !member {
+                let prior = canvas.pending_move(key(node)).unwrap_or(node);
+                if frame_of(prior) != key(frame) {
                     return None;
                 }
-                let rect = canvas.boxes.get(key(node)).copied().or_else(|| layout::positioned(node).then(|| sizes.rect(node)))?;
-                Some(Origin { key: key(node).to_owned(), rect, position: placed(node), member })
+                let pos = point_of(prior);
+                let point = canvas
+                    .boxes
+                    .get(key(node))
+                    .map(|r| (r.x, r.y))
+                    .or_else(|| layout::positioned(pos).then(|| (num(&pos["x"]), num(&pos["y"]))));
+                Some((key(node).to_owned(), Origin { point, position: placed(prior) }))
             })
             .collect();
-        Self { start, frame: frame.clone(), initial, preview: initial, resize, moved: false, members, nodes }
+        Self { start, frame: canvas.current_frame(frame).into_owned(), initial, preview: initial, resize, moved: false, members }
+    }
+
+    pub(in crate::canvas) fn valid(&self, canvas: &Canvas) -> bool {
+        let id = key(&self.frame);
+        let Some(current) = canvas.frames.iter().find(|f| key(f) == id) else { return false };
+        let current = canvas.current_frame(current);
+        if canvas.auto
+            || canvas.read_only
+            || current["locked"] == true
+            || (current["collapsed"] == true) != (self.frame["collapsed"] == true)
+            || ["x", "y", "w", "h"].iter().any(|&field| current[field].as_f64() != self.frame[field].as_f64())
+        {
+            return false;
+        }
+        // 整框平移包含被编组筛掉和折叠后不可见的成员
+        let mut members = 0;
+        for node in &canvas.nodes {
+            let prior = canvas.pending_move(key(node)).unwrap_or(node);
+            if frame_of(prior) != id {
+                continue;
+            }
+            let Some(item) = self.members.get(key(node)) else { return false };
+            if ["x", "y"].iter().any(|&field| point_of(prior)[field].as_f64() != item.position[field].as_f64()) {
+                return false;
+            }
+            members += 1;
+        }
+        members == self.members.len()
+    }
+
+    pub(in crate::canvas) fn moving(&self) -> bool {
+        self.moved && !self.resize
+    }
+
+    pub(in crate::canvas) fn moving_node(&self, id: &str) -> bool {
+        self.moving() && self.members.contains_key(id)
     }
 
     pub(in crate::canvas) fn update(&mut self, pos: XY, scale: f32, frames: &mut HashMap<String, Rect>, boxes: &mut HashMap<String, Rect>) {
@@ -95,14 +134,24 @@ impl FrameDrag {
         } else {
             self.preview.x = snap(r.x + dx / scale);
             self.preview.y = snap(r.y + dy / scale);
-            for item in &self.nodes {
-                if let Some(target) = boxes.get_mut(&item.key) {
-                    target.x = item.rect.x + (self.preview.x - r.x);
-                    target.y = item.rect.y + (self.preview.y - r.y);
+        }
+        self.apply(frames, boxes);
+    }
+
+    pub(in crate::canvas) fn apply(&self, frames: &mut HashMap<String, Rect>, boxes: &mut HashMap<String, Rect>) {
+        if !self.moved {
+            return;
+        }
+        let Some(target) = frames.get_mut(key(&self.frame)) else { return };
+        *target = self.preview;
+        if !self.resize {
+            for (id, item) in &self.members {
+                if let (Some((x, y)), Some(target)) = (item.point, boxes.get_mut(id)) {
+                    target.x = x + (self.preview.x - self.initial.x);
+                    target.y = y + (self.preview.y - self.initial.y);
                 }
             }
         }
-        frames.insert(key(&self.frame).to_owned(), self.preview);
     }
 
     pub(in crate::canvas) fn finish(self, canvas: &mut Canvas, cx: &mut Context<Canvas>) {
@@ -117,26 +166,40 @@ impl FrameDrag {
         {
             return canvas.relayout();
         }
+        if !self.valid(canvas) {
+            canvas.relayout();
+            return toast::error(cx, t("canvas.history.changed"));
+        }
         let mut nodes = vec![];
-        for item in self.nodes {
-            let old = if item.member { id } else { "" };
-            let patch = if self.resize {
-                let inside = belongs(r, item.rect);
-                if inside == item.member {
+        if self.resize {
+            // 松手时按最新位置和尺寸判断归属，保留其他画框的成员
+            let mut sizes = layout::NodeSizes::new(&canvas.nodes);
+            for node in &canvas.nodes {
+                let prior = canvas.pending_move(key(node)).unwrap_or(node);
+                let old = frame_of(prior);
+                let pos = point_of(prior);
+                if !layout::positioned(pos) || (!old.is_empty() && old != id) {
+                    continue;
+                }
+                let rect = Rect { x: num(&pos["x"]), y: num(&pos["y"]), ..sizes.rect(node) };
+                let inside = belongs(r, rect);
+                if inside == (old == id) {
                     continue;
                 }
                 let new = if inside { id } else { "" };
-                json!({"key":item.key,"frame":new,"expectFrame":old,"expectPosition":item.position})
-            } else {
-                let x = item.position["x"].as_f64().unwrap_or(item.rect.x as f64) + dx as f64;
-                let y = item.position["y"].as_f64().unwrap_or(item.rect.y as f64) + dy as f64;
-                json!({"key":item.key,"x":x,"y":y,"expectFrame":id,"expectPosition":item.position})
-            };
-            nodes.push(patch);
+                nodes.push(json!({"key":key(node),"frame":new,"expectFrame":old,"expectPosition":placed(prior)}));
+            }
+        } else {
+            for (key, item) in &self.members {
+                let Some((x, y)) = item.point else { continue };
+                let x = item.position["x"].as_f64().unwrap_or(x as f64) + dx as f64;
+                let y = item.position["y"].as_f64().unwrap_or(y as f64) + dy as f64;
+                nodes.push(json!({"key":key,"x":x,"y":y,"expectFrame":id,"expectPosition":item.position}));
+            }
         }
         // 折叠时只平移，实际保存的宽高仍是展开时的宽高
         let next = if self.resize { r } else { Rect { x: r.x, y: r.y, ..bounds(frame) } };
-        let guard = DragGuard::new(id, self.members, self.resize.then_some(r), &nodes);
+        let guard = DragGuard::new(id, self.members.into_keys().collect(), self.resize.then_some(r), &nodes);
         canvas.flush_inspector(cx);
         let body = json!({"nodes":nodes,"frames":[geometry(frame,Some(next))],"layoutVersion":LAYOUT_VERSION});
         canvas.send_frame_drag(body, guard, cx);
@@ -145,8 +208,12 @@ impl FrameDrag {
 
 impl Canvas {
     fn pick_frame(&mut self, id: &str, cx: &mut Context<Self>) {
-        let members =
-            self.nodes.iter().filter(|node| node["frame"] == id && self.boxes.contains_key(key(node))).map(|n| key(n).to_owned()).collect();
+        let members = self
+            .nodes
+            .iter()
+            .filter(|n| self.boxes.contains_key(key(n)) && frame_of(self.pending_move(key(n)).unwrap_or(n)) == id)
+            .map(|n| key(n).to_owned())
+            .collect();
         self.select(members, cx);
     }
 
@@ -162,7 +229,7 @@ impl Canvas {
             let prior = self.pending_move(&id).unwrap_or(node);
             let mut patch = json!({"key":id,"x":moved.x,"y":moved.y,"expectPosition":placed(prior)});
             if self.realtime() {
-                let previous = prior["frame"].as_str().or_else(|| prior["expectFrame"].as_str()).unwrap_or_default();
+                let previous = frame_of(prior);
                 let target = self.frame_at(*moved).unwrap_or_default();
                 patch["expectFrame"] = json!(previous);
                 if target != previous {
@@ -173,7 +240,7 @@ impl Canvas {
             nodes.push(patch);
         }
         if !nodes.is_empty() {
-            let frames = self.frames.iter().filter(|f| involved.contains(key(f))).map(|f| geometry(f, None)).collect::<Vec<_>>();
+            let frames = self.frames.iter().filter(|f| involved.contains(key(f))).map(|f| geometry(&self.current_frame(f), None)).collect();
             self.send_move(nodes, frames, cx);
         } else if !self.selected.is_empty() && self.inspector.pending_reveal.is_none() {
             self.bring_into_view();
@@ -190,7 +257,8 @@ impl Canvas {
         let mut extent: Option<Rect> = None;
         for id in &self.selected {
             let Some(n) = self.node(id) else { continue };
-            let old = n["frame"].as_str().unwrap_or_default();
+            let prior = self.pending_move(id).unwrap_or(n);
+            let old = frame_of(prior);
             if old == frame {
                 continue;
             }
@@ -199,7 +267,7 @@ impl Canvas {
                 && !self.auto
                 && let Some(&rect) = self.boxes.get(id)
             {
-                patch["expectPosition"] = placed(n);
+                patch["expectPosition"] = placed(prior);
                 extent = Some(extent.map_or(rect, |r| r.union(rect)));
             }
             nodes.push(patch);
@@ -210,11 +278,12 @@ impl Canvas {
         let mut frames = vec![];
         if !frame.is_empty() {
             let Some(f) = self.frames.iter().find(|f| key(f) == frame) else { return };
-            let current = bounds(f);
+            let f = self.current_frame(f);
+            let current = bounds(&f);
             let expanded = extent
                 .map(|r| current.union(r.around()))
                 .filter(|r| r.x != current.x || r.y != current.y || r.w != current.w || r.h != current.h);
-            frames.push(geometry(f, expanded));
+            frames.push(geometry(&f, expanded));
         }
         self.flush_inspector(cx);
         self.change(json!({"nodes":nodes,"frames":frames}), cx);

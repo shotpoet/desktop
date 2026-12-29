@@ -71,6 +71,47 @@ fn cover(glyph: &str, label: &str, p: Palette) -> Div {
 }
 
 impl Canvas {
+    pub(super) fn moving_cards(&self) -> bool {
+        match &self.drag {
+            Some(Drag::Move { offset: Some(_), .. }) => true,
+            Some(Drag::Frame(frame)) => frame.moving(),
+            _ => false,
+        }
+    }
+
+    // 合并协作变更后只更新仍可见的节点，沿用新布局中的宽高
+    pub(super) fn apply_drag_preview(&mut self) {
+        match &self.drag {
+            Some(Drag::Move { offset: Some((dx, dy)), original, .. }) => {
+                for (id, from) in original {
+                    if let Some(r) = self.boxes.get_mut(id) {
+                        r.x = from.x + dx;
+                        r.y = from.y + dy;
+                    }
+                }
+            }
+            Some(Drag::Frame(frame)) => frame.apply(&mut self.frame_boxes, &mut self.boxes),
+            _ => {}
+        }
+    }
+
+    pub(super) fn cancel_drag(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(drag) = self.drag.take() else { return false };
+        self.card_press = None;
+        self.inspector.pending_reveal = None;
+        match drag {
+            Drag::Move { .. } | Drag::Frame(_) => self.relayout(),
+            Drag::Pan { moved: true, .. } => self.viewport_changed(cx),
+            Drag::Wire { .. } => self.wire_preview = None,
+            _ => {}
+        }
+        if self.refresh_pending {
+            self.refresh(cx);
+        }
+        cx.notify();
+        true
+    }
+
     fn movable(&self, id: &str) -> bool {
         !self.read_only && !self.auto && self.node(id).is_some_and(|n| !self.locked(n) && n["upload"]["output"]["pending"] != true)
     }
@@ -115,6 +156,9 @@ impl Canvas {
     }
 
     fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.drag.is_some() {
+            return;
+        }
         self.focus.focus(window, cx);
         self.inspector.pending_reveal = None;
         self.panel = None;
@@ -137,9 +181,9 @@ impl Canvas {
                 self.anchor = Some(pos);
             } else if let Some(port) = self.node(&id).and_then(|node| self.hit_port(node, r, world)) {
                 self.flush_inspector(cx);
-                self.wire_preview =
-                    if !self.auto && port == Port::Output { self.preview_wire(&self.wire_sources(&id, port), world, cx) } else { None };
-                self.drag = Some(Drag::Wire { source: id, start: pos, end: world, left: port == Port::Input, port });
+                let sources = self.wire_sources(&id, port);
+                self.wire_preview = if !self.auto && port == Port::Output { self.preview_wire(&sources, world, cx) } else { None };
+                self.drag = Some(Drag::Wire { source: id, sources, start: pos, end: world, left: port == Port::Input, port });
             } else if multi {
                 let mut next = self.selected.clone();
                 next.retain(|k| k != &id);
@@ -206,6 +250,9 @@ impl Canvas {
     }
 
     fn motion(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if event.pressed_button.is_none() {
+            self.cancel_drag(cx);
+        }
         let pos = self.local(event.position);
         let world = self.world(pos.0, pos.1);
         self.presence(Some(pos));
@@ -252,9 +299,7 @@ impl Canvas {
                 *offset = Some((dx, dy));
                 self.card_press = None;
                 self.inspector.pending_reveal = None;
-                for (id, r) in original {
-                    self.boxes.insert(id.clone(), Rect { x: r.x + dx, y: r.y + dy, ..*r });
-                }
+                self.apply_drag_preview();
             }
         }
         cx.notify();
@@ -287,6 +332,9 @@ impl Canvas {
     }
 
     fn release(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.button == MouseButton::Right || (event.button == MouseButton::Middle && !matches!(self.drag, Some(Drag::Pan { .. }))) {
+            return;
+        }
         self.end_scrub(event, window, cx);
         let pos = self.local(event.position);
         let world = self.world(pos.0, pos.1);
@@ -308,13 +356,12 @@ impl Canvas {
                 self.select(kept.chain(hits).map(str::to_owned).collect(), cx);
             }
             Some(Drag::Select { end: None, .. }) => {}
-            Some(Drag::Wire { source, start, left, port, .. }) => {
+            Some(Drag::Wire { source, mut sources, start, left, port, .. }) => {
                 let inward = port == Port::Input;
                 let version = inward && self.node(&source).is_some_and(|n| self.can_fork_version(n));
                 let moved = (start.0 - pos.0).hypot(start.1 - pos.1) > 4.;
                 let hit = moved.then(|| self.hit(world, false)).flatten();
                 let target = hit.as_ref().filter(|id| self.accepts_wire(&source, port, id));
-                let mut sources = self.wire_sources(&source, port);
                 if let Some(target) = target {
                     let reverse = self.node(&source).is_some_and(|n| n["kind"] == "draft")
                         && !self.node(target).is_some_and(|n| n["kind"] == "draft");
@@ -425,7 +472,7 @@ impl Canvas {
         .size_full()
     }
 
-    fn card(&self, n: &Value, groups: &[&Value], drop_target: bool, p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
+    fn card(&self, n: &Value, groups: &[&Value], drop_target: bool, moving: bool, p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
         let id = key(n);
         let r = self.boxes.get(id)?;
         let (x, y) = self.screen(r.x, r.y);
@@ -481,6 +528,7 @@ impl Canvas {
                 .into_any_element()
             } else if !selected
                 && !marked
+                && !moving
                 && !drop_target
                 && (!self.auto || !self.card_ports(n))
                 && w <= 52.
@@ -509,7 +557,7 @@ impl Canvas {
             .top(px(y))
             .w(px(w))
             .h(px(h))
-            .when(!self.auto, |d| d.cursor(CursorStyle::OpenHand))
+            .when(!self.auto && !self.read_only, |d| d.cursor(if moving { CursorStyle::ClosedHand } else { CursorStyle::OpenHand }))
             .child(
                 div()
                     .relative()
@@ -605,7 +653,17 @@ impl Canvas {
             stage = stage
                 .on_mouse_down(button, cx.listener(|this, e, window, cx| this.press(e, window, cx)))
                 .on_mouse_up(button, cx.listener(|this, e, window, cx| this.release(e, window, cx)))
-                .on_mouse_up_out(button, cx.listener(|this, e, window, cx| this.release(e, window, cx)));
+                .on_mouse_up_out(
+                    button,
+                    cx.listener(|this, e: &MouseUpEvent, window, cx| {
+                        // 在侧栏、工具栏或画布外松手时，不能连接到被遮住的节点
+                        if e.button == MouseButton::Left && matches!(this.drag, Some(Drag::Wire { .. })) {
+                            this.cancel_drag(cx);
+                        } else {
+                            this.release(e, window, cx);
+                        }
+                    }),
+                );
         }
         for frame in &self.frames {
             stage = stage.children(self.frame_backdrop(frame, p));
@@ -618,19 +676,34 @@ impl Canvas {
             }
         }
         let mut counts = HashMap::new();
+        let membership = self.pending_membership();
         let target = match &self.drag {
             Some(Drag::Wire { source, port, .. }) => hit.filter(|id| self.accepts_wire(source, *port, id)),
             _ => None,
         };
+        let mut lifted = Vec::new();
         for n in &self.nodes {
-            stage = stage.children(self.card(n, tags.get(key(n)).map_or(&[], Vec::as_slice), target.as_deref() == Some(key(n)), p, cx));
-            if let Some(id) = n["frame"].as_str() {
+            let id = key(n);
+            let moving = match &self.drag {
+                Some(Drag::Move { offset: Some(_), original, .. }) => original.contains_key(id),
+                Some(Drag::Frame(frame)) => frame.moving_node(id),
+                _ => false,
+            };
+            if let Some(card) = self.card(n, tags.get(id).map_or(&[], Vec::as_slice), target.as_deref() == Some(id), moving, p, cx) {
+                if moving {
+                    lifted.push(card);
+                } else {
+                    stage = stage.child(card);
+                }
+            }
+            if let Some(id) = membership.get(id).copied().or_else(|| n["frame"].as_str()) {
                 *counts.entry(id).or_default() += 1;
             }
         }
         for frame in &self.frames {
             stage = stage.children(self.frame_surface(frame, counts.get(key(frame)).copied().unwrap_or(0), p, cx));
         }
+        stage = stage.children(lifted);
         if let Some((rect, glyph)) = preview {
             stage = stage.child(self.wire_card(rect, glyph, p));
         }

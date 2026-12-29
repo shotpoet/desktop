@@ -453,6 +453,10 @@ impl Canvas {
             cx.stop_propagation();
             return;
         }
+        if k == "escape" && self.cancel_drag(cx) {
+            cx.stop_propagation();
+            return;
+        }
         if k == "escape" && self.inspector_focused(window, cx) {
             self.focus.focus(window, cx);
             cx.stop_propagation();
@@ -496,9 +500,7 @@ impl Canvas {
                 if self.dismiss_live(cx) {
                     return;
                 }
-                let selecting = matches!(self.drag.take(), Some(Drag::Select { .. }));
-                self.relayout();
-                if self.panel.take().is_none() && !selecting {
+                if self.panel.take().is_none() {
                     self.select(vec![], cx);
                 }
                 if self.refresh_pending {

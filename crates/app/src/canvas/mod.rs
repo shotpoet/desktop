@@ -90,7 +90,7 @@ enum Drag {
     Move { start: XY, node: String, offset: Option<XY>, original: HashMap<String, Rect> },
     Frame(manage::frames::FrameDrag),
     Select { start: XY, end: Option<XY> },
-    Wire { source: String, start: XY, end: XY, left: bool, port: surface::Port },
+    Wire { source: String, sources: Vec<String>, start: XY, end: XY, left: bool, port: surface::Port },
 }
 
 pub struct Canvas {
@@ -190,6 +190,7 @@ impl Canvas {
                 this.blur_gallery(cx);
                 this.space = false;
                 this.tools.enter_held = false;
+                this.cancel_drag(cx);
                 this.release_tools(cx);
             }
             cx.notify();
@@ -408,13 +409,14 @@ impl Canvas {
             self.apply_pending_moves();
             self.frame_boxes.clear();
             for frame in &self.frames {
-                let mut r = manage::frames::bounds(frame);
+                let mut r = manage::frames::bounds(&self.current_frame(frame));
                 if frame["collapsed"] == true {
                     r.w = 350.;
                     r.h = 96.;
                 }
                 self.frame_boxes.insert(key(frame).to_owned(), r);
             }
+            self.apply_drag_preview();
         }
         self.selected.retain(|k| self.boxes.contains_key(k));
     }
@@ -751,6 +753,7 @@ impl Render for Canvas {
             }
             if self.inspector_width() > 0.
                 && !matches!(self.drag, Some(Drag::Select { .. }))
+                && !self.moving_cards()
                 && !matches!(self.inspector.pending_reveal, Some((true, _)))
             {
                 area = area.child(div().absolute().top_0().bottom_0().right_0().w(px(310.)).occlude().child(self.inspector(window, cx)));

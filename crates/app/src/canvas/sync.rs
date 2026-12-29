@@ -302,7 +302,7 @@ impl Canvas {
     }
 
     pub(super) fn load(&mut self, full: bool, cx: &mut Context<Self>) {
-        if self.loading || (!self.guest && (self.busy || self.drag.is_some())) {
+        if self.loading || (!self.guest && self.busy) {
             self.refresh_pending = true;
             self.full_pending |= full;
             return;
@@ -335,7 +335,7 @@ impl Canvas {
                     return;
                 }
                 this.loading = false;
-                // 撤销或降级立即生效，拖动和写入只推迟合并节点
+                // 即使有未完成的写入，也立即处理访问权限变化
                 match &reply {
                     Ok(Err(Error::Status { status: 403 | 404, .. })) => return this.deny_access(cx),
                     Ok(Err(Error::Unauthorized)) => {
@@ -351,7 +351,7 @@ impl Canvas {
                     }
                     _ => {}
                 }
-                if this.drag.is_some() || this.busy {
+                if this.busy {
                     this.refresh_pending = true;
                     this.full_pending |= full;
                     return;
@@ -411,6 +411,7 @@ impl Canvas {
             self.poll_snapshot(cx);
             return;
         }
+        let changed = self.drag_target_changed(&snapshot.content.nodes, snapshot.board["mode"] == "auto");
         self.name = name.to_owned();
         self.title.project = key(&snapshot.project).to_owned();
         self.board = board.to_owned();
@@ -441,7 +442,7 @@ impl Canvas {
         if upgrade {
             layout::upgrade(&mut self.nodes, ratio);
         }
-        self.finish_read(snapshot.content, cx);
+        self.finish_read(snapshot.content, changed, cx);
         if retry_required {
             self.failed = true;
         }
@@ -491,6 +492,7 @@ impl Canvas {
             self.load(true, cx);
             return false;
         }
+        let changed = self.drag_target_changed(&delta.content.nodes, delta.mode == "auto");
         self.name = delta.name;
         self.auto = delta.mode == "auto";
         if !removed.is_empty() {
@@ -501,11 +503,11 @@ impl Canvas {
             self.merge_node(node);
         }
         self.settle_run_nodes(false);
-        self.finish_read(delta.content, cx);
+        self.finish_read(delta.content, changed, cx);
         true
     }
 
-    fn finish_read(&mut self, content: Content, cx: &mut Context<Self>) {
+    fn finish_read(&mut self, content: Content, target_changed: bool, cx: &mut Context<Self>) {
         if self.panel == Some(Panel::Mode) && self.mode_change.as_ref().is_some_and(|change| (change["expectMode"] == "auto") != self.auto)
         {
             self.panel = None;
@@ -529,6 +531,9 @@ impl Canvas {
         self.finish_fork(cx);
         self.confirm_history(cx);
         self.relayout();
+        if (target_changed || !self.drag_valid()) && self.cancel_drag(cx) {
+            toast::error(cx, t("canvas.history.changed"));
+        }
         self.sync_photo();
         self.director_sync(cx);
         if self.owner() {
