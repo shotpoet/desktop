@@ -38,12 +38,28 @@ pub(in crate::canvas) async fn write(client: &Client, id: &str, method: Method, 
         return client.canvas_write(id, method, path, &json!({"name":name,"content":body["content"]})).await;
     }
     let target = path.rsplit('/').next().unwrap_or_default();
-    let current = list(client).await?;
-    if !current.iter().any(|item| key(item) == target && item["name"] == body["expectName"]) {
+    let Some(item) = list(client).await?.into_iter().find(|item| key(item) == target) else {
+        return Err(Error::Status { status: 404, message: String::new() });
+    };
+    if method == Method::PATCH && item["name"] == body["name"] {
+        return Ok((200, item));
+    }
+    if item["name"] != body["expectName"] {
         return Err(Error::Status { status: 409, message: String::new() });
     }
     let data = if method == Method::DELETE { Value::Null } else { json!({"name":body["name"]}) };
-    client.canvas_write(id, method, path, &data).await
+    let result = client.canvas_write(id, method.clone(), path, &data).await;
+    // 模板独立于画布快照，丢失回执时按模板标识核对当前工作区的列表
+    if matches!(&result, Err(Error::Network(_) | Error::Decode(_) | Error::Server(_) | Error::Status { status: 408 | 500.., .. }))
+        && let Ok(items) = list(client).await
+    {
+        match items.into_iter().find(|item| key(item) == target) {
+            Some(item) if method == Method::PATCH && item["name"] == body["name"] => return Ok((200, item)),
+            None if method == Method::DELETE => return Ok((204, Value::Null)),
+            _ => {}
+        }
+    }
+    result
 }
 
 impl Canvas {
@@ -61,7 +77,13 @@ impl Canvas {
                 let state = &mut this.manage.templates;
                 state.loading = None;
                 match result {
-                    Ok(Ok(items)) => state.items = items,
+                    Ok(Ok(items)) => {
+                        this.guest_notes.names.retain(|(panel, id), name| {
+                            *panel != Panel::Templates || !items.iter().any(|item| key(item) == id && item["name"] == *name)
+                        });
+                        this.guest_notes.open &= this.guest_notes.any();
+                        state.items = items;
+                    }
                     Ok(Err(Error::Unauthorized)) => this.store.update(cx, |_, cx| cx.emit(SessionExpired)),
                     _ => state.failed = true,
                 }
@@ -98,6 +120,7 @@ impl Canvas {
             return;
         }
         let message = match error {
+            Error::Status { status: 409, .. } if *method == Method::PATCH => t("canvas.history.renameConflict"),
             Error::Status { status: 404 | 409, .. } => t("canvasCollab.templateChanged"),
             _ if *method == Method::DELETE => t("canvas.templates.deleteFailed"),
             _ if *method == Method::PATCH => t("canvas.templates.renameFailed"),

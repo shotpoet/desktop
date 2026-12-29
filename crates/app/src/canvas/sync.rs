@@ -172,6 +172,9 @@ impl Command {
         if let Some(id) = self.path.strip_prefix("/api/canvas/groups/") {
             return Some((Panel::Groups, id.to_owned(), self.body["name"].as_str()?.to_owned()));
         }
+        if let Some(id) = self.path.strip_prefix("/api/canvas/templates/") {
+            return Some((Panel::Templates, id.to_owned(), self.body["name"].as_str()?.to_owned()));
+        }
         let [frame] = array(&self.body["frames"]) else { return None };
         frame["expect"]["title"].as_str()?;
         Some((Panel::Frame, key(frame).to_owned(), frame["title"].as_str()?.to_owned()))
@@ -1277,6 +1280,13 @@ impl Canvas {
                     Err(Error::Status { status: 409, .. }) if command.move_attempt.is_some() => {
                         this.move_conflict(&command, direction, cx);
                     }
+                    Err(err) if manage::templates::is_template(&command.path) => {
+                        this.cancel_close();
+                        this.template_error(&command.method, &err, cx);
+                        if !matches!(err, Error::Unauthorized) {
+                            this.run_next(cx);
+                        }
+                    }
                     Err(Error::Status { status: 409, .. })
                         if direction == Direction::Normal
                             && let Some((panel, id, value)) = command.rename_draft() =>
@@ -1286,13 +1296,6 @@ impl Canvas {
                         this.full_pending = true;
                         this.refresh_pending = true;
                         this.run_next(cx);
-                    }
-                    Err(err) if manage::templates::is_template(&command.path) => {
-                        this.cancel_close();
-                        this.template_error(&command.method, &err, cx);
-                        if !matches!(err, Error::Unauthorized) {
-                            this.run_next(cx);
-                        }
                     }
                     Err(err)
                         if matches!(command.guard.as_deref(), Some(Guard::Group(_) | Guard::Members(_)))
