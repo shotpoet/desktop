@@ -6,6 +6,7 @@
   "reopenReply": "回覆並重新開啟",
   "replyAnyway": "仍要回覆",
   "unread": "未讀",
+  "unreadCount": "{count} 則未讀",
   "nextUnread": "開啟下一則未讀討論",
   "saved": "留言已儲存",
   "loadFailed": "無法讀取最新討論",

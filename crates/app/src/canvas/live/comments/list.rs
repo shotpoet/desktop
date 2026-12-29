@@ -188,7 +188,7 @@ impl Canvas {
         let hidden = !item.spot.node.is_empty() && !self.boxes.contains_key(&item.spot.node);
         let name = author(item);
         let key = item.key.clone();
-        let unread = self.room.comments.unread.contains_key(&key);
+        let unread = self.room.comments.unread.get(&key).map(HashSet::len);
         div()
             .id(SharedString::from(format!("comment-row-{key}")))
             .h_flex()
@@ -214,7 +214,14 @@ impl Canvas {
                             .items_center()
                             .gap(px(6.))
                             .child(div().flex_1().min_w_0().t_body_strong().truncate().child(name))
-                            .when(unread, |el| el.child(div().flex_none().t_label().text_color(p.accent).child(t("canvasComments.unread"))))
+                            .when_some(unread, |el, count| {
+                                let label = if count == 1 {
+                                    t("canvasComments.unread")
+                                } else {
+                                    t_with("canvasComments.unreadCount", &[("count", count.to_string())])
+                                };
+                                el.child(div().flex_none().t_label().text_color(p.accent).child(label))
+                            })
                             .when(hidden, |el| {
                                 el.child(
                                     div()

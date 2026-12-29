@@ -66,6 +66,8 @@ pub(super) struct Thread {
     input: Entity<TextareaState>,
     scroll: ScrollHandle,
     sent_reply: bool,
+    check_read: bool,
+    close_on_save: bool,
     height: Rc<Cell<f32>>,
 }
 
@@ -77,6 +79,13 @@ impl Thread {
 
     fn near_bottom(&self) -> bool {
         self.scroll.max_offset().y + self.scroll.offset().y < px(32.)
+    }
+
+    fn reveal_unread(&mut self, root: &Comment, unread: &HashSet<String>) {
+        if let Some(index) = std::iter::once(root).chain(&root.replies).position(|entry| unread.contains(&entry.key)) {
+            self.scroll.scroll_to_top_of_item(index);
+            self.check_read = true;
+        }
     }
 }
 
@@ -109,11 +118,11 @@ impl Comments {
                 thread.spot = item.spot.clone();
                 let active = thread.window.update(cx, |_, window, _| window.is_window_active()).unwrap_or(false);
                 let follow = active && incoming && pending.is_none() && thread.editing.is_none() && thread.near_bottom();
-                if std::mem::take(&mut thread.sent_reply) || follow {
+                let sent = std::mem::take(&mut thread.sent_reply);
+                if follow {
+                    thread.reveal_unread(item, &unread);
+                } else if sent && unread.is_empty() && thread.editing.is_none() {
                     thread.scroll.scroll_to_bottom();
-                    if active {
-                        unread.clear();
-                    }
                 }
             }
             if !unread.is_empty() {
@@ -359,11 +368,36 @@ impl Canvas {
         }
     }
 
+    // 定位到首条未读后，按本次排版的滚动范围判断是否已看到末尾
+    fn check_comment_read(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let state = &self.room.comments;
+        let Some(key) = state.thread.as_ref().and_then(|thread| thread.parent.as_ref()) else { return };
+        let Some(count) = state.unread.get(key).map(HashSet::len) else { return };
+        let key = key.clone();
+        cx.on_next_frame(window, move |this, _, cx| {
+            let state = &mut this.room.comments;
+            if let Some(thread) = &state.thread
+                && thread.parent.as_ref() == Some(&key)
+                && thread.scroll.bounds().size.height > px(0.)
+                && thread.near_bottom()
+                && state.unread.get(&key).is_some_and(|unread| unread.len() == count)
+            {
+                state.unread.remove(&key);
+                cx.notify();
+            }
+        });
+    }
+
     pub(super) fn comment_layer(&mut self, mut layer: Div, window: &mut Window, cx: &mut Context<Self>) -> Div {
         if std::mem::take(&mut self.room.comments.check_receipts) {
             self.recover_comments(window, cx);
         }
         self.check_thread(window, cx);
+        if let Some(thread) = &mut self.room.comments.thread
+            && std::mem::take(&mut thread.check_read)
+        {
+            self.check_comment_read(window, cx);
+        }
         let state = &self.room.comments;
         let p = cx.theme();
         if state.active {
@@ -660,16 +694,7 @@ impl Canvas {
                         .v_flex()
                         .gap(px(16.))
                         .children(std::iter::once(item).chain(&item.replies).map(|entry| self.comment_message(entry, thread, p, cx)))
-                        .on_scroll(cx.listener(|this, _, _, cx| {
-                            let state = &mut this.room.comments;
-                            if let Some(thread) = &state.thread
-                                && let Some(key) = &thread.parent
-                                && thread.near_bottom()
-                                && state.unread.remove(key).is_some()
-                            {
-                                cx.notify();
-                            }
-                        })),
+                        .on_scroll(cx.listener(|this, _, window, cx| this.check_comment_read(window, cx))),
                 );
         }
         let changed = root.and_then(|item| self.room.comments.reply_changed(thread, item).map(|base| (item, base.spot != item.spot)));
@@ -772,6 +797,10 @@ impl Canvas {
             .items_center()
             .gap(px(6.))
             .h(px(24.))
+            .when(
+                thread.parent.as_ref().and_then(|key| self.room.comments.unread.get(key)).is_some_and(|ids| ids.contains(&item.key)),
+                |el| el.child(div().size(px(9.)).relative().flex_none().child(unread_dot(p))),
+            )
             .child(div().min_w_0().t_body_strong().truncate().child(name.clone()))
             .child(div().flex_1().min_w_0().t_caption().truncate().text_color(p.tertiary).child(comment_time(item)));
         if item.deletable && self.room.comments.saving.is_none() {

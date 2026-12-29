@@ -67,11 +67,12 @@ impl Comments {
     }
 
     pub(super) fn remember(&mut self, input: &Entity<TextareaState>, cx: &App) {
-        let Some(thread) = &self.thread else { return };
+        let Some(thread) = &mut self.thread else { return };
         let edit = thread.editing.as_ref().filter(|edit| input == &edit.input);
         if edit.is_none() && input != &thread.input {
             return;
         }
+        thread.close_on_save = false;
         let value = input.read(cx).value();
         if value.trim().is_empty() || edit.is_some_and(|edit| edit.base == value.trim()) {
             self.forget(input.entity_id());
@@ -140,24 +141,30 @@ impl Canvas {
         } else {
             Self::comment_input(label, None, window, cx)
         };
-        let scroll = ScrollHandle::new();
-        if edit.is_none() {
-            scroll.scroll_to_bottom();
-            if let Some(key) = &parent {
-                state.unread.remove(key);
-            }
-        }
         let height = Rc::new(Cell::new(if parent.is_some() { 180. } else { 72. }));
-        state.thread = Some(Thread {
+        let mut thread = Thread {
             window: window.window_handle(),
             spot,
             parent,
             editing: None,
             input: input.clone(),
-            scroll,
+            scroll: ScrollHandle::new(),
             sent_reply: false,
+            check_read: false,
+            close_on_save: false,
             height,
-        });
+        };
+        if edit.is_none() {
+            if let Some(key) = &thread.parent
+                && let Some(unread) = state.unread.get(key)
+                && let Some(root) = state.items.iter().find(|item| item.key == *key)
+            {
+                thread.reveal_unread(root, unread);
+            } else {
+                thread.scroll.scroll_to_bottom();
+            }
+        }
+        state.thread = Some(thread);
         if relocate.is_some() {
             state.remember(&input, cx);
         }

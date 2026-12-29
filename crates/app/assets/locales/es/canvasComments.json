@@ -6,6 +6,7 @@
   "reopenReply": "Responder y reabrir",
   "replyAnyway": "Responder de todos modos",
   "unread": "Sin leer",
+  "unreadCount": "{count} sin leer",
   "nextUnread": "Abrir la siguiente conversación sin leer",
   "saved": "Comentario guardado",
   "loadFailed": "No se pudieron cargar los últimos comentarios",

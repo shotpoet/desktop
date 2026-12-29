@@ -6,6 +6,7 @@
   "reopenReply": "Reply and reopen",
   "replyAnyway": "Reply anyway",
   "unread": "Unread",
+  "unreadCount": "{count} unread",
   "nextUnread": "Open next unread discussion",
   "saved": "Comment saved",
   "loadFailed": "Couldn’t load the latest comments",

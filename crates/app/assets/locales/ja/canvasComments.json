@@ -6,6 +6,7 @@
   "reopenReply": "再開して返信",
   "replyAnyway": "このまま返信",
   "unread": "未読",
+  "unreadCount": "未読 {count} 件",
   "nextUnread": "次の未読スレッドを開く",
   "saved": "コメントを保存しました",
   "loadFailed": "最新のコメントを読み込めません",

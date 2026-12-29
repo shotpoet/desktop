@@ -120,11 +120,11 @@ impl Canvas {
             toast::show(cx, t("canvasComments.saved"), true);
         }
         for id in delivered {
-            self.finish_comment(Some(id), None, window, cx);
+            self.finish_comment(Some(id), window, cx);
         }
     }
 
-    fn finish_comment(&mut self, sent: Option<EntityId>, close: Option<EntityId>, window: &mut Window, cx: &mut Context<Self>) {
+    fn finish_comment(&mut self, sent: Option<EntityId>, window: &mut Window, cx: &mut Context<Self>) {
         let state = &mut self.room.comments;
         if let Some(id) = sent {
             state.forget(id);
@@ -132,7 +132,7 @@ impl Canvas {
         let Some(thread) = &mut state.thread else { return };
         let input = Some(thread.input.entity_id());
         let posted = input == sent && thread.parent.is_none();
-        if posted || input == close {
+        if posted || (sent.is_none() && thread.close_on_save) {
             if posted {
                 state.active = false;
             }
@@ -240,14 +240,10 @@ impl Canvas {
             return;
         }
         let opened = state.thread.as_ref().map(|thread| thread.input.entity_id());
-        let close = match &change {
-            Discussion::Resolve(key, true) | Discussion::Delete(key)
-                if state.thread.as_ref().and_then(|it| it.parent.as_ref()) == Some(key) =>
-            {
-                opened
-            }
-            _ => None,
-        };
+        if let Some(thread) = &mut state.thread {
+            thread.close_on_save =
+                matches!(&change, Discussion::Resolve(key, true) | Discussion::Delete(key) if thread.parent.as_ref() == Some(key));
+        }
         state.sending = match &change {
             Discussion::Post(..) | Discussion::Reply(..) => opened,
             Discussion::Edit(..) => state.thread.as_ref().and_then(|thread| thread.editing.as_ref()).map(|edit| edit.input.entity_id()),
@@ -264,8 +260,11 @@ impl Canvas {
                     return;
                 }
                 if let Ok(Ok(Outcome::Saved)) = result {
-                    this.finish_comment(sent, close, window, cx);
+                    this.finish_comment(sent, window, cx);
                 } else {
+                    if let Some(thread) = &mut state.thread {
+                        thread.close_on_save = false;
+                    }
                     this.cancel_close();
                     let message = match result {
                         Ok(Ok(Outcome::Changed)) => "canvasComments.changed",
