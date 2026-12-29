@@ -1,4 +1,4 @@
-//! 分镜表内逐步撤销，画布只合并同一编辑会话的连续保存
+//! 画布按改动的字段撤销，分镜表同一次编辑的连续保存合并成一步
 
 use super::*;
 
@@ -33,18 +33,45 @@ impl Command {
         })
     }
 
+    pub(super) fn prepare_history(&mut self, canvas: &Canvas) -> bool {
+        let (output, retried) = match self.on_success.as_deref() {
+            Some(Completion::Script { output, retried, .. }) => (output, retried),
+            Some(Completion::Draft { retried }) => {
+                let patch = &mut self.body["nodes"][0];
+                return canvas.node(key(patch)).is_some_and(|node| inspector::restore_draft(patch, node, *retried));
+            }
+            _ => return true,
+        };
+        let patch = &mut self.body["nodes"][0];
+        let Some(node) = canvas.node(key(patch)) else { return false };
+        if node["kind"] != "script" || node["output"].as_str().unwrap_or_default() != output {
+            return false;
+        }
+        let current = &node["script"];
+        if current == &patch["expectScript"] {
+            return !*retried;
+        }
+        let Some(restored) = inspector::restored_script(&patch["expectScript"], &patch["script"], current) else { return false };
+        if &restored == current {
+            return false;
+        }
+        patch["script"] = restored;
+        patch["expectScript"] = current.clone();
+        true
+    }
+
     fn record_inverse(&self, mut inverse: Self, direction: Direction, stack: &mut Vec<Self>) {
-        if matches!(direction, Direction::Inspector(_))
-            && let Some(Completion::Script(session)) = self.on_success.as_deref()
-        {
+        if let Some(Completion::Script { session, output, .. }) = self.on_success.as_deref() {
             let saved = &self.body["nodes"][0];
-            if let Some(last) = stack.last_mut()
-                && let Some(Completion::Script(previous)) = last.on_success.as_deref()
+            if matches!(direction, Direction::Inspector(_))
+                && let Some(last) = stack.last_mut()
+                && let Some(Completion::Script { session: previous, output: version, .. }) = last.on_success.as_deref()
                 && std::sync::Arc::ptr_eq(session, previous)
+                && version == output
                 && last.path == self.path
                 && key(&last.body["nodes"][0]) == key(saved)
-                && last.body["nodes"][0]["expectScript"] == saved["expectScript"]
                 && inverse.body["nodes"][0]["script"] == saved["expectScript"]
+                && last.body["nodes"][0]["expectScript"] == saved["expectScript"]
             {
                 let first = &mut last.body["nodes"][0];
                 if first["script"] == saved["script"] {
@@ -54,7 +81,9 @@ impl Command {
                 }
                 return;
             }
-            inverse.on_success = self.on_success.clone();
+            inverse.on_success = Some(Box::new(Completion::Script { session: session.clone(), output: output.clone(), retried: false }));
+        } else if matches!(self.on_success.as_deref(), Some(Completion::Draft { .. })) {
+            inverse.on_success = Some(Box::new(Completion::Draft { retried: false }));
         }
         stack.push(inverse);
         if stack.len() > 200 {
@@ -75,7 +104,24 @@ impl Canvas {
     // 保存回执和首次核对都丢失时，等读到最新画布再确定撤销顺序
     pub(super) fn confirm_history(&mut self, cx: &mut Context<Self>) {
         let Some(pending) = self.pending_history.take() else { return };
-        let PendingHistory { command, inverse, direction } = *pending;
+        let (command, inverse, direction) = match *pending {
+            PendingHistory::Verify { command, inverse, direction } => (command, inverse, direction),
+            PendingHistory::RetryEdit { command, direction } => {
+                // 发出请求后队友又编辑了节点。只在新版本上合并并重试一次
+                let mut command = std::sync::Arc::unwrap_or_clone(command);
+                if let Some(Completion::Script { retried, .. } | Completion::Draft { retried }) = command.on_success.as_deref_mut() {
+                    *retried = true;
+                }
+                if !self.read_only && command.prepare_history(self) {
+                    self.writes.push_front(Queued::Write(command, direction));
+                } else {
+                    self.cancel_pending_history();
+                    self.cancel_close();
+                    toast::error(cx, t("canvas.history.conflict"));
+                }
+                return self.run_next(cx);
+            }
+        };
         let saved = if command.move_attempt.is_some() {
             !self.auto && command.move_confirmed(&self.nodes, &self.frames).unwrap_or(false)
         } else {

@@ -48,7 +48,7 @@ impl Layout {
         let mut targets = Vec::with_capacity(items.len());
         for (index, item) in items.into_iter().enumerate() {
             // 未调整的轴和等距排列的两端沿用原始精度
-            let round = |current: f64, aligned: f64| if current == aligned { current } else { aligned.round() };
+            let round = |current: f64, aligned: f64| if current == aligned { current } else { (aligned + 0.5).floor() };
             let (x, y) = match self {
                 Self::Left => (left, item.y),
                 Self::Top => (item.x, top),

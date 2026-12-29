@@ -93,10 +93,17 @@ enum Drag {
     Wire { source: String, sources: Vec<String>, start: XY, moved: bool, end: XY, left: bool, port: surface::Port },
 }
 
+enum Opening {
+    Normal,
+    Created,
+    WaitingForContent,
+}
+
 pub struct Canvas {
     store: Entity<AppStore>,
     slug: String,
     requested_asset: Option<String>,
+    opening: Opening,
     guest: bool,
     sign_in: bool,
     denied: bool,
@@ -217,6 +224,7 @@ impl Canvas {
             store,
             slug: target.slug.clone(),
             requested_asset: target.asset.clone(),
+            opening: if target.created { Opening::Created } else { Opening::Normal },
             guest,
             sign_in: false,
             denied: false,
@@ -445,6 +453,7 @@ impl Canvas {
     fn select(&mut self, mut ids: Vec<String>, cx: &mut Context<Self>) {
         ids.retain(|id| self.node(id).is_none_or(|n| n["upload"]["output"]["pending"] != true));
         if self.selected != ids {
+            self.opening = Opening::Normal;
             self.focus_glide = None;
             self.dismiss_node_info(cx);
             self.inspector.pending_reveal = None;
@@ -511,18 +520,18 @@ impl Canvas {
                     .on_click(cx.listener(|this, _, _, cx| this.open_team(cx)))
             }))
             .child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag));
+        if ready && self.guest_notes.any() {
+            header = header.child(button::outline("guest-notes", t("canvasGuest.title")).small().on_click(cx.listener(
+                |this, _, window, cx| {
+                    if !this.denied && this.guest_notes.any() {
+                        this.guest_notes.open = true;
+                        this.focus.focus(window, cx);
+                        cx.notify();
+                    }
+                },
+            )));
+        }
         if ready && self.guest {
-            if self.guest_notes.any() {
-                header = header.child(button::outline("guest-notes", t("canvasGuest.title")).small().on_click(cx.listener(
-                    |this, _, window, cx| {
-                        if !this.denied && this.guest_notes.any() {
-                            this.guest_notes.open = true;
-                            this.focus.focus(window, cx);
-                            cx.notify();
-                        }
-                    },
-                )));
-            }
             let access = if self.read_only { "canvas.share.view" } else { "canvas.share.edit" };
             header = header.child(div().t_caption().text_color(p.secondary).child(t(access))).when(self.sign_in, |d| {
                 d.child(
@@ -742,7 +751,7 @@ impl Render for Canvas {
             area =
                 area.child(self.surface(p, cx)).child(self.live_overlay(window, cx)).child(self.toolbar(p, cx)).child(self.controls(p, cx));
             area = area.children(self.map_view(p, cx)).children(selection_tools).children(self.comment_popovers(cx));
-            if self.nodes.is_empty() && !self.read_only {
+            if self.nodes.is_empty() && !self.read_only && !self.busy {
                 area = area.child(
                     div().absolute().left(px(self.size.0 / 2. - 72.)).top(px(self.size.1 / 2. - 18.)).child(
                         button::primary("board-first", t("canvas.menu.newNode"))
@@ -824,7 +833,7 @@ impl Render for Canvas {
                 && self.transfer.is_none()
                 && !self.studio.active()
                 && !self.cut.full()
-                && self.panel != Some(Panel::Help)
+                && self.canvas_shortcuts()
                 && self.drag.is_none(),
             |canvas| {
                 use gpui_kit::base::input;

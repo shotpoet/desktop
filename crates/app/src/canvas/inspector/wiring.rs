@@ -51,6 +51,17 @@ fn set_inputs(value: &mut Value, inputs: Vec<Value>) {
     value["inputs"] = Value::Array(inputs);
 }
 
+// 点选位置只对应原片的同一条结果。修改其他输入时保留点选位置
+pub(in crate::canvas) fn clear_replaced_points(before: &[Value], after: &mut Value) {
+    fn source(inputs: &[Value]) -> Option<(&str, u64)> {
+        let link = inputs.iter().find(|link| link["role"] == "video")?;
+        Some((link["node"].as_str()?, link["index"].as_u64().unwrap_or_default()))
+    }
+    if !after["draft"]["videoEdit"]["points"].is_null() && source(before) != source(array(&after["inputs"])) {
+        fixed::remove(&mut after["draft"]["videoEdit"], "points");
+    }
+}
+
 impl Canvas {
     pub(in crate::canvas) fn can_fork_version(&self, node: &Value) -> bool {
         self.owner() && node["kind"] == "generation" && node["generation"]["sending"] != true && !tool(node)
@@ -117,6 +128,7 @@ impl Canvas {
         prompt::remap(&mut draft["prompt"], &before, &next);
         let mut body = json!({"kind":"draft","draft":draft,"inputs":next});
         filter_inputs(&mut body);
+        clear_replaced_points(&before, &mut body);
         self.normalize_draft(&mut body, cx);
         if let Some(problem) = self.input_limit(&body, cx) {
             return toast::error(cx, problem);

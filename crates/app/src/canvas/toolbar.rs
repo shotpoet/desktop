@@ -289,7 +289,7 @@ impl Canvas {
         if !self.read_only && self.realtime() {
             items.push(
                 tool("board-create-frame", "group", "canvas.menu.newFrame", false, p)
-                    .on_click(cx.listener(|this, _, _, cx| this.frame(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.create_frame(None, cx))),
             );
         }
         if !self.read_only {

@@ -2,13 +2,14 @@
 
 mod framed;
 
-pub(super) use framed::{arrange_frames, frame_members};
+pub(super) use framed::{arrange_frames, frame_members, placement_order};
 use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
 pub(super) type XY = (f32, f32);
 pub(super) const HEAD: f32 = 28.;
+pub(super) const ROOT_GAP: f32 = 240.;
 
 pub(super) fn num(value: &Value) -> f32 {
     value.as_f64().unwrap_or_default() as f32
@@ -307,10 +308,6 @@ pub(super) fn free_spot(r: Rect, occupied: impl Iterator<Item = Rect>) -> Rect {
     Rect { x: snap(next.x), y: snap(next.y), ..next }
 }
 
-pub(super) fn clear_column(r: Rect, occupied: impl Iterator<Item = Rect>, head: f32) -> Rect {
-    clear_top(r, occupied, head, |y| (y / 8.).ceil() * 8.)
-}
-
 fn clear_top(mut r: Rect, occupied: impl Iterator<Item = Rect>, head: f32, advance: impl Fn(f32) -> f32) -> Rect {
     let mut column: Vec<_> = occupied.filter(|v| v.x < r.x + r.w + 16. && v.x + v.w + 16. > r.x).collect();
     column.sort_by(|a, b| a.y.total_cmp(&b.y));
@@ -383,15 +380,22 @@ pub(super) fn arrange(all: &[Value], nodes: &[&Value], free_center: Option<XY>) 
         }
         return rects;
     }
-    forest.layout(rects, 240.)
+    forest.layout(rects, ROOT_GAP)
 }
 
 type Boxes = HashMap<String, Rect>;
 
-/// 连同名称行保留水平和纵向间距，整棵树共用满足所有成员的最小下移量
-fn clear_shift(occupied: &[Rect], tree: impl Iterator<Item = Rect>) -> f32 {
+/// 复制和切换自由布局使用所有节点、所有画框展开时的位置
+pub(super) fn unfolded(nodes: &[Value], frames: &[Value]) -> (Boxes, Boxes) {
+    let mut all: Vec<_> = nodes.iter().collect();
+    all.sort_by_key(|n| (n["order"].as_i64(), n["createdAt"].as_i64(), key(n)));
+    arrange_frames(nodes, &all, frames, true)
+}
+
+/// 连同名称行保留水平和纵向间距，从指定偏移量开始寻找整组选区的最小下移量
+pub(super) fn clear_shift(occupied: &[Rect], group: impl Iterator<Item = Rect>, initial: f32) -> f32 {
     let mut blocked = Vec::new();
-    for item in tree {
+    for item in group {
         for other in occupied {
             if item.x < other.x + other.w + 16. && item.x + item.w + 16. > other.x {
                 let gap = HEAD + 48.;
@@ -400,7 +404,7 @@ fn clear_shift(occupied: &[Rect], tree: impl Iterator<Item = Rect>) -> f32 {
         }
     }
     blocked.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-    blocked.into_iter().fold(0., |shift, (from, to)| if shift > from && shift < to { to.ceil() } else { shift })
+    blocked.into_iter().fold(initial, |shift, (from, to)| if shift > from && shift < to { to } else { shift })
 }
 
 /// 按主来源找出选区涉及的可见树，各自保留根节点的位置，再按从上到下的顺序避开其他节点
@@ -464,7 +468,7 @@ pub(super) fn tidy_trees<'a>(
     occupied.extend(shown.iter().filter_map(|(id, r)| (!positions.contains_key(id.as_str())).then_some(*r)));
     trees.sort_by(|a, b| a.0.total_cmp(&b.0));
     for (_, tree) in trees {
-        let shift = clear_shift(&occupied, tree.iter().map(|(_, rect)| *rect));
+        let shift = clear_shift(&occupied, tree.iter().map(|(_, rect)| *rect), 0.).ceil();
         for (id, rect) in tree {
             if let Some(pos) = positions.get_mut(id) {
                 pos.1 += f64::from(shift);
@@ -494,6 +498,17 @@ impl<'a> Forest<'a> {
             }
         }
         Self { roots, children }
+    }
+
+    fn preorder(&self) -> impl Iterator<Item = &'a str> {
+        let mut stack: Vec<_> = self.roots.iter().rev().copied().collect();
+        std::iter::from_fn(move || {
+            let id = stack.pop()?;
+            if let Some(children) = self.children.get(id) {
+                stack.extend(children.iter().rev().copied());
+            }
+            Some(id)
+        })
     }
 
     fn layout(self, mut rects: Boxes, gap: f32) -> Boxes {

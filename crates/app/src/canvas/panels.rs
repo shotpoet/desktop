@@ -37,7 +37,7 @@ impl Canvas {
         let anchor = self.anchor.take().filter(|_| self.panel == Some(Panel::Add) && matches!(panel, Panel::Templates | Panel::Library));
         self.panel = (self.panel != Some(panel)).then_some(panel);
         self.mode_change = (self.panel == Some(Panel::Mode)).then(|| self.mode_request());
-        self.removal = if self.panel == Some(Panel::Remove) { self.confirm_removal() } else { None };
+        self.removal = if self.panel == Some(Panel::Remove) { self.confirm_removal(cx) } else { None };
         if self.panel == Some(Panel::Remove) && self.removal.is_none() {
             self.panel = None;
         }
@@ -186,8 +186,9 @@ impl Canvas {
                             b.child(item("type-video", "canvasMotion.new").on_click(cx.listener(|this, _, _, cx| this.new_motion(cx))))
                                 .child(item("cube", "canvas.director.new").on_click(cx.listener(|this, _, _, cx| this.new_director(cx))))
                                 .child(item("group", "canvas.menu.newFrame").on_click(cx.listener(|this, _, _, cx| {
+                                    let center = this.anchor.take().unwrap_or_else(|| this.center());
                                     this.panel = None;
-                                    this.frame(cx);
+                                    this.create_frame(Some(center), cx);
                                 })))
                         })
                         .child(item("copy", "canvas.menu.paste").on_click(cx.listener(|this, _, _, cx| this.paste(cx))));
@@ -412,12 +413,16 @@ impl Canvas {
                     );
                 }
                 if self.realtime() && !drafts.is_empty() {
-                    body = body.child(item("edit-return", if runs > 0 { "canvas.menu.bypass" } else { "canvas.menu.unbypass" }).on_click(
-                        cx.listener(|this, _, _, cx| {
+                    let skip = runs > 0;
+                    let toggle = item("edit-return", if skip { "canvas.menu.bypass" } else { "canvas.menu.unbypass" });
+                    body = body.child(if drafts.iter().any(|node| self.can_set_bypass(node, skip)) {
+                        toggle.on_click(cx.listener(|this, _, _, cx| {
                             this.panel = None;
                             this.bypass(cx);
-                        }),
-                    ));
+                        }))
+                    } else {
+                        toggle.opacity(0.45).cursor_default()
+                    });
                 }
                 body = body
                     .child(item("copy", "canvas.menu.copy").on_click(cx.listener(|this, _, _, cx| this.copy_selection(cx))))
@@ -432,7 +437,7 @@ impl Canvas {
                 if self.realtime() {
                     body = body.child(item("layers", "canvas.menu.frame").on_click(cx.listener(|this, _, _, cx| {
                         this.panel = None;
-                        this.frame(cx);
+                        this.create_frame(None, cx);
                     })));
                 }
                 let membership = self.pending_membership();

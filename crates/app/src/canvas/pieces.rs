@@ -48,21 +48,22 @@ fn valid_pieces(clip: &Value) -> bool {
     array(&clip["frames"]).iter().all(|f| valid_id(&f["id"]) && ids.insert(&f["id"]) && point(f) && size(f))
 }
 
-// 同一位置连续粘贴时错开整组，直接复制则在原组下方逐组排放。用首个新节点检查占位，画框左上角可能没有节点
-fn stagger(first: Rect, (dx, dy): XY, step: XY, occupied: &[Rect]) -> XY {
+// 同一位置连续粘贴时错开整组。用首个新节点检查占位，画框左上角可能没有节点
+fn stagger(first: Rect, (dx, dy): XY, occupied: &[Rect]) -> XY {
+    const STEP: f32 = 40.;
     let x = snap(first.x + dx);
     let y = snap(first.y + dy);
     let mut blocked = HashSet::new();
     for r in occupied {
-        let start = ((r.y - y) / step.1).floor() as usize;
+        let start = ((r.y - y) / STEP).floor() as usize;
         for i in [start, start.saturating_add(1)] {
-            if (x + step.0 * i as f32 - r.x).abs() < 40. && (y + step.1 * i as f32 - r.y).abs() < 40. {
+            if (x + STEP * i as f32 - r.x).abs() < STEP && (y + STEP * i as f32 - r.y).abs() < STEP {
                 blocked.insert(i);
             }
         }
     }
     let i = (0..=blocked.len()).find(|i| !blocked.contains(i)).unwrap_or_default() as f32;
-    (dx + step.0 * i, dy + step.1 * i)
+    (dx + STEP * i, dy + STEP * i)
 }
 
 fn remap(piece: &mut Value, targets: &HashMap<String, String>, external: &HashSet<&str>) {
@@ -107,10 +108,16 @@ impl Canvas {
             })
             .collect();
         members.sort_by_key(|n| (n["order"].as_i64(), n["createdAt"].as_i64(), key(n)));
+        let expanded = (self.auto && self.nodes.len() != self.boxes.len()).then(|| layout::unfolded(&self.nodes, &self.frames));
+        let mut sizes = layout::NodeSizes::new(&self.nodes);
         // 完整画框按原选区判定，模板中的引用仅保留实际保存的节点
         let selected: HashSet<_> = members.iter().copied().map(key).collect();
         for n in members {
-            let r = self.boxes.get(key(n)).copied().unwrap_or_else(|| Rect::from_node(n));
+            let r = expanded
+                .as_ref()
+                .and_then(|(nodes, _)| nodes.get(key(n)).copied())
+                .or_else(|| self.placed_rect(n, &mut sizes))
+                .unwrap_or_else(|| sizes.rect(n));
             let mut item = json!({"id":key(n),"x":r.x,"y":r.y,"inputs":array(&n["inputs"])});
             let fields = self.copy_fields(n);
             match n["kind"].as_str() {
@@ -156,11 +163,13 @@ impl Canvas {
             if framed != Some(key(frame)) && (members.len() < 2 || !members.is_subset(&selected)) {
                 continue;
             }
-            let Some(mut r) = self.frame_boxes.get(key(frame)).copied() else { continue };
-            if frame["collapsed"] == true {
-                r.w = num(&frame["w"]);
-                r.h = num(&frame["h"]);
-            }
+            let r = if self.auto {
+                let rects = expanded.as_ref().map_or(&self.frame_boxes, |(_, rects)| rects);
+                let Some(&r) = rects.get(key(frame)) else { continue };
+                r
+            } else {
+                manage::frames::bounds(&self.current_frame(frame))
+            };
             frames.push(json!({"id":key(frame),"title":frame["title"],"color":frame["color"],"x":r.x,"y":r.y,"w":r.w,"h":r.h}));
             for item in pieces.iter_mut().filter(|item| item["id"].as_str().is_some_and(|k| members.contains(k))) {
                 item["frame"] = frame["key"].clone();
@@ -213,7 +222,18 @@ impl Canvas {
         let text = array(&clip["nodes"]).iter().map(prompt).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
         cx.write_to_clipboard(ClipboardItem::new_string_with_json_metadata(text, clip));
         self.panel = None;
+        self.anchor = None;
         cx.notify();
+    }
+
+    // 菜单粘贴使用菜单打开处，键盘粘贴使用画布上的指针位置
+    fn paste_center(&self) -> XY {
+        let point = if self.panel == Some(Panel::Add) {
+            self.anchor
+        } else {
+            self.room.point.filter(|&(x, y)| x >= 0. && y >= 0. && x < self.size.0 - self.inspector_width() && y < self.size.1)
+        };
+        point.unwrap_or((self.size.0 * 0.5, self.size.1 * 0.5))
     }
 
     pub(super) fn paste(&mut self, cx: &mut Context<Self>) {
@@ -227,12 +247,14 @@ impl Canvas {
             if clip["version"] != 1 {
                 return toast::error(cx, t("canvas.batch.failed"));
             }
+            self.anchor = Some(self.paste_center());
             self.insert_pieces(&clip, cx);
             return;
         }
         if let Some(files) = self.pasted_files(&item, cx) {
-            self.upload_files(files, cx);
+            self.upload_files(files, self.paste_center(), cx);
         } else if let Some(text) = item.text().filter(|s| !s.trim().is_empty()) {
+            self.anchor = Some(self.paste_center());
             self.place(json!({"kind":"text","text":text,"inputs":[]}), cx);
         }
     }
@@ -324,12 +346,21 @@ impl Canvas {
         }
         let extents =
             frames.iter().map(|frame| Rect { x: num(&frame["x"]), y: num(&frame["y"]), w: num(&frame["w"]), h: num(&frame["h"]) });
-        let bounds = boxes.iter().copied().chain(extents).reduce(Rect::union).unwrap_or_default();
+        let group = boxes.iter().copied().chain(extents);
+        let bounds = group.clone().reduce(Rect::union).unwrap_or_default();
         let (dx, dy) = match placement {
             Placement::Drag(shift) => shift,
             Placement::Below => {
-                let step = (0., snap(bounds.h + HEAD + 72.));
-                if self.auto { step } else { stagger(boxes[0], step, step, &self.occupied_nodes()) }
+                let mut shift = bounds.h + HEAD + 72.;
+                if !self.auto {
+                    let mut occupied = self.occupied_nodes();
+                    if !frames.is_empty() {
+                        occupied.extend(self.frame_boxes.values().copied());
+                        occupied.extend(self.pending_frames().map(manage::frames::bounds));
+                    }
+                    shift = layout::clear_shift(&occupied, group, shift);
+                }
+                (0., shift)
             }
             Placement::Center | Placement::Fork(_) => {
                 let (x, y) = self.anchor.unwrap_or_else(|| self.center());
@@ -342,7 +373,7 @@ impl Canvas {
                     let pos = layout::free_spot(pos, self.occupied_nodes().into_iter());
                     (pos.x - bounds.x, pos.y - bounds.y)
                 } else {
-                    stagger(boxes[0], offset, (40., 40.), &self.occupied_nodes())
+                    stagger(boxes[0], offset, &self.occupied_nodes())
                 }
             }
         };

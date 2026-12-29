@@ -24,7 +24,16 @@ pub(super) struct Manage {
     pub(super) solo: Option<String>,
     pub(super) hide_ungrouped: bool,
     pub(super) rename: Option<(Panel, String, Entity<InputState>)>,
-    rename_drafts: HashMap<(Panel, String), String>,
+    rename_original: String,
+}
+
+fn item_name<'a>(panel: Panel, id: &str, groups: &'a [Value], frames: &'a [Value]) -> Option<&'a str> {
+    let (items, field) = match panel {
+        Panel::Groups => (groups, "name"),
+        Panel::Frame => (frames, "title"),
+        _ => return None,
+    };
+    items.iter().find(|item| key(item) == id).map(|item| item[field].as_str().unwrap_or_default())
 }
 
 impl Canvas {
@@ -44,17 +53,37 @@ impl Canvas {
     }
 
     pub(super) fn keep_rename(&mut self, panel: Panel, id: String, value: String, cx: &mut Context<Self>) {
-        self.manage.rename_drafts.insert((panel, id), value);
+        self.guest_notes.names.insert((panel, id), value);
         toast::error(cx, t("canvas.history.renameConflict"));
+    }
+
+    // 画框或编组消失、编辑权限变更时，保留输入框中尚未提交的名称
+    pub(super) fn retain_rename(&mut self, content: Option<&Content>, cx: &App) {
+        if let Some((panel, id, input)) = &self.manage.rename
+            && let Some(current) = item_name(*panel, id, &self.groups, &self.frames)
+            && content.is_none_or(|data| item_name(*panel, id, &data.groups, &data.frames).is_none())
+        {
+            let value = input.read(cx).value().trim().to_owned();
+            if !value.is_empty() && value != current && value != self.manage.rename_original {
+                self.guest_notes.names.insert((*panel, id.clone()), value);
+            }
+        }
+        if let Some(data) = content {
+            self.guest_notes.names.retain(|(panel, id), name| item_name(*panel, id, &data.groups, &data.frames) != Some(name.as_str()));
+            if !self.guest_notes.any() {
+                self.guest_notes.open = false;
+            }
+        }
     }
 
     fn start_rename(&mut self, panel: Panel, id: String, old: String, window: &mut Window, cx: &mut Context<Self>) {
         let limit = if panel == Panel::Groups { 40 } else { 60 };
         let target = (panel, id.clone());
-        let restored = self.manage.rename_drafts.get(&target).cloned();
+        let restored = self.guest_notes.names.get(&target).cloned();
         let initial = restored.clone().unwrap_or_else(|| old.clone());
         let input =
             cx.new(|cx| InputState::new(window, cx).default_value(initial).validate(move |value, _| value.chars().count() <= limit));
+        self.manage.rename_original.clone_from(&old);
         self.manage.rename = Some((panel, id.clone(), input.clone()));
         cx.subscribe_in(&input, window, move |this, input, event: &InputEvent, window, cx| {
             if !matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur)
@@ -72,14 +101,16 @@ impl Canvas {
             if !submit && restored.as_ref() == Some(&value) {
                 return;
             }
-            this.manage.rename_drafts.remove(&target);
+            let latest = item_name(panel, &id, &this.groups, &this.frames);
+            if matches!(panel, Panel::Groups | Panel::Frame) && latest.is_none() {
+                return;
+            }
+            this.guest_notes.names.remove(&target);
+            this.guest_notes.open &= this.guest_notes.any();
             if (value.is_empty() && panel != Panel::Frame) || value == old || this.read_only {
                 return;
             }
-            if matches!(panel, Panel::Groups | Panel::Frame) {
-                let (items, field) = if panel == Panel::Frame { (&this.frames, "title") } else { (&this.groups, "name") };
-                let Some(item) = items.iter().find(|item| key(item) == id) else { return };
-                let latest = item[field].as_str().unwrap_or_default();
+            if let Some(latest) = latest {
                 if latest == value {
                     return;
                 }

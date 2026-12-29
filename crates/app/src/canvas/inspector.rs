@@ -134,6 +134,33 @@ fn version_key(node: &Value) -> &str {
     if node["kind"] == "generation" { string(&node["generation"]["key"]) } else { string(&node["output"]) }
 }
 
+// 退出分镜表后，画布历史也只回放本次编辑改动的行和字段
+pub(super) fn restored_script(expected: &Value, target: &Value, current: &Value) -> Option<Value> {
+    let mut restored = target.clone();
+    (!changes::merge_script(&mut expected.clone(), &mut restored, current, false, true)).then_some(restored)
+}
+
+// 草稿的撤销和重做与保存使用同一套参数及素材引用校验
+pub(super) fn restore_draft(patch: &mut Value, node: &Value, retried: bool) -> bool {
+    if node["kind"] != "draft" {
+        return false;
+    }
+    if node["draft"] == patch["expect"]["draft"] && array(&node["inputs"]) == array(&patch["expect"]["inputs"]) {
+        return !retried;
+    }
+    let current = json!({"draft":node["draft"],"inputs":array(&node["inputs"])});
+    let mut restored = json!({"draft":patch["draft"],"inputs":patch["inputs"]});
+    if Edit::combine("draft", &mut patch["expect"].clone(), &mut restored, &current, false)
+        || (restored["draft"] == current["draft"] && restored["inputs"] == current["inputs"])
+    {
+        return false;
+    }
+    patch["draft"] = restored["draft"].take();
+    patch["inputs"] = restored["inputs"].take();
+    patch["expect"] = current;
+    true
+}
+
 pub(super) fn copied_draft(kind: &str, fields: &Value) -> (Value, Value) {
     let mut draft = fields["draft"].clone();
     if let Some(spec) = draft.get_mut("videoEdit").and_then(Value::as_object_mut) {

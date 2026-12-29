@@ -210,12 +210,17 @@ impl CanvasProjects {
     }
 
     pub fn open(&self, slug: String, cx: &mut Context<Self>) {
+        self.open_project(slug, false, cx);
+    }
+
+    fn open_project(&self, slug: String, created: bool, cx: &mut Context<Self>) {
         if self.writing {
             return;
         }
-        let Some(target) = OpenCanvas::new(slug, Vec::new()) else {
+        let Some(mut target) = OpenCanvas::new(slug, Vec::new()) else {
             return toast::error(cx, t("canvas.board.loadFailed"));
         };
+        target.created = created;
         self.store.update(cx, |_, cx| cx.emit(target));
     }
 
@@ -262,7 +267,7 @@ impl CanvasProjects {
                             }
                         } else {
                             if creating && this.store.read(cx).start.navigation == navigation {
-                                this.open(project.slug.clone(), cx);
+                                this.open_project(project.slug.clone(), true, cx);
                             }
                             this.projects.retain(|item| item.key != project.key);
                             this.projects.insert(0, project);

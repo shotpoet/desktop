@@ -1,4 +1,4 @@
-//! 访客降为只读时，仅保留本次编辑的文字。撤销分享或离开画布即清空
+//! 本次画布保留的未提交文字。撤销访问或离开画布即清空
 
 use super::*;
 use gpui_kit::base::SelectableText;
@@ -6,12 +6,24 @@ use gpui_kit::base::SelectableText;
 #[derive(Default)]
 pub(super) struct Notes {
     entries: Vec<(&'static str, String)>,
+    pub(super) names: HashMap<(Panel, String), String>,
     pub(super) open: bool,
 }
 
 impl Notes {
     pub(super) fn any(&self) -> bool {
-        !self.entries.is_empty()
+        !self.entries.is_empty() || self.names.values().any(|value| !value.trim().is_empty())
+    }
+
+    fn texts(&self) -> Vec<(&'static str, &str)> {
+        let mut entries: Vec<_> = self.entries.iter().map(|(label, value)| (*label, value.as_str())).collect();
+        for name in self.names.values() {
+            let entry = ("canvasGuest.name", name.as_str());
+            if !name.trim().is_empty() && !entries.contains(&entry) {
+                entries.push(entry);
+            }
+        }
+        entries
     }
 
     fn add(&mut self, label: &'static str, text: &str) {
@@ -60,20 +72,15 @@ impl Canvas {
         if !self.guest || self.denied || self.read_only {
             return;
         }
+        self.retain_pending_renames();
+        self.retain_rename(None, cx);
         let mut notes = std::mem::take(&mut self.guest_notes);
         let previous = notes.entries.len();
         self.collect_guest_edits(&mut notes);
         for text in self.comment_draft_texts(cx) {
             notes.add("canvasGuest.comment", &text);
         }
-        if let Some((panel, id, input)) = &self.manage.rename {
-            let (items, field) = if *panel == Panel::Frame { (&self.frames, "title") } else { (&self.groups, "name") };
-            let value = input.read(cx).value().to_string();
-            if items.iter().any(|item| key(item) == id && item[field] != value.as_str()) {
-                notes.add("canvasGuest.name", &value);
-            }
-        }
-        if notes.entries.len() > previous {
+        if notes.entries.len() > previous || notes.names.values().any(|name| !name.is_empty()) {
             toast::show(cx, t("canvasGuest.changed"), false);
         }
         self.guest_notes = notes;
@@ -86,7 +93,8 @@ impl Canvas {
         }
         let p = cx.theme();
         let mut list = div().id("guest-note-list").v_flex().gap(px(12.)).max_h(window.viewport_size().height * 0.55).overflow_y_scroll();
-        for (index, (label, value)) in notes.entries.iter().enumerate() {
+        for (index, (label, value)) in notes.texts().into_iter().enumerate() {
+            let copy = value.to_owned();
             list = list.child(
                 div()
                     .v_flex()
@@ -98,10 +106,8 @@ impl Canvas {
                     .child(div().h_flex().justify_between().child(div().t_caption().text_color(p.secondary).child(t(label))).child(
                         button::outline(SharedString::from(format!("copy-guest-note-{index}")), t("canvasGuest.copy")).small().on_click(
                             cx.listener(move |this, _, _, cx| {
-                                if !this.denied
-                                    && let Some((_, text)) = this.guest_notes.entries.get(index)
-                                {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                                if !this.denied && this.guest_notes.open && this.guest_notes.texts().contains(&(label, copy.as_str())) {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
                                     toast::show(cx, t("canvasGuest.copied"), true);
                                 }
                             }),
@@ -111,7 +117,7 @@ impl Canvas {
                         div()
                             .t_body()
                             .cursor_text()
-                            .child(SelectableText::new(SharedString::from(format!("guest-note-{index}")), value.clone())),
+                            .child(SelectableText::new(SharedString::from(format!("guest-note-{index}")), value.to_owned())),
                     ),
             );
         }
@@ -130,7 +136,11 @@ impl Canvas {
                     cx.notify();
                 })),
             ))
-            .child(div().t_body().text_color(p.secondary).child(t("canvasGuest.hint")))
+            .child(div().t_body().text_color(p.secondary).child(t(if notes.names.is_empty() {
+                "canvasGuest.hint"
+            } else {
+                "canvasGuest.leave"
+            })))
             .child(list);
         let canvas = cx.weak_entity();
         Some(ui::dialog::modal(window, p, panel, move |_, cx| {

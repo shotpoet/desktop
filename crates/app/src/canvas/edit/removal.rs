@@ -115,13 +115,27 @@ impl Canvas {
         expected
     }
 
-    pub(in crate::canvas) fn confirm_removal(&self) -> Option<Removal> {
+    pub(in crate::canvas) fn confirm_removal(&mut self, cx: &mut Context<Self>) -> Option<Removal> {
         if self.selected.is_empty() || self.read_only {
+            return None;
+        }
+        // 文本节点首次写入时取得输出标识，删除确认同时核对该标识和正文
+        let tree = self.subtree();
+        if self.realtime()
+            && self.nodes.iter().any(|node| {
+                node["kind"] == "text"
+                    && node["output"].is_null()
+                    && node["text"].is_null()
+                    && tree.contains(key(node))
+                    && self.copy_fields(node)["text"].as_str().is_some_and(|text| !text.is_empty())
+            })
+        {
+            self.flush_inspector(cx);
+            toast::error(cx, t(if self.busy || self.loading { "canvasGeneration.saving" } else { "canvasInspector.unsaved" }));
             return None;
         }
         let capture = |keys: &HashSet<&str>| self.removal_state(self.nodes.iter().filter(|n| keys.contains(key(n))), &self.nodes, true);
         let keys = self.selected.iter().map(String::as_str).collect::<HashSet<_>>();
-        let tree = self.subtree();
         let mut members = Members::capture(self.nodes.iter().filter(|n| tree.contains(key(n))), &self.groups);
         for node in self.nodes.iter().filter(|n| tree.contains(key(n)) && n["kind"] == "script") {
             if let Some(member) = members.nodes.get_mut(key(node)) {

@@ -40,6 +40,7 @@ impl Draft {
             after["draft"]["videoEdit"]["authorized"] = json!(false);
         }
         after["inputs"] = Value::Array(inputs);
+        inspector::wiring::clear_replaced_points(array(&before["inputs"]), &mut after);
         (after != before).then(|| Self { key: key(node).into(), before, after })
     }
 

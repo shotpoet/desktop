@@ -35,8 +35,8 @@ pub(super) struct Draft {
 }
 
 impl Draft {
-    pub(super) fn matches_submission(&self, id: EntityId, change: &Discussion, cx: &App) -> bool {
-        if self.input.entity_id() != id || self.input.read(cx).is_composing() {
+    fn matches_submission(&self, change: &Discussion, cx: &App) -> bool {
+        if self.input.read(cx).is_composing() {
             return false;
         }
         let text = self.input.read(cx).value();
@@ -54,6 +54,35 @@ impl Draft {
 }
 
 impl Comments {
+    // 发送期间可继续输入。确认保存后只清除本次提交的内容，续写的编辑以已保存正文为准
+    pub(super) fn confirm_draft(&mut self, id: EntityId, change: &Discussion, cx: &App) -> bool {
+        self.unconfirmed.remove(&id);
+        let draft = self.drafts.iter_mut().find(|draft| draft.input.entity_id() == id);
+        if draft.as_ref().is_some_and(|draft| draft.matches_submission(change, cx)) {
+            self.forget(id);
+            return true;
+        }
+        if let Discussion::Edit(key, text) = change {
+            if let Some((target, base)) = draft.and_then(|draft| draft.original.as_mut())
+                && target == key
+            {
+                base.clone_from(text);
+            }
+            if let Some(edit) = self.thread.as_mut().and_then(|thread| thread.editing.as_mut())
+                && edit.input.entity_id() == id
+                && edit.key == *key
+            {
+                edit.base.clone_from(text);
+            }
+        } else if let Discussion::Reply(key, _) = change
+            && let Some(target) = draft.filter(|draft| draft.parent.as_ref() == Some(key)).and_then(|draft| draft.reply_to.as_mut())
+        {
+            // 回复会重新打开已解决的讨论
+            target.resolved = false;
+        }
+        false
+    }
+
     pub(super) fn reply_changed(&self, thread: &Thread, root: &Comment) -> Option<&ReplyTarget> {
         self.drafts.iter().find(|draft| draft.input == thread.input)?.reply_to.as_ref().filter(|base| !base.matches(root))
     }
@@ -66,7 +95,7 @@ impl Comments {
         }
     }
 
-    pub(super) fn remember(&mut self, input: &Entity<TextareaState>, cx: &App) {
+    pub(super) fn remember(&mut self, input: &Entity<TextareaState>, reviewed: Option<&ReplyTarget>, cx: &App) {
         let Some(thread) = &mut self.thread else { return };
         let edit = thread.editing.as_ref().filter(|edit| input == &edit.input);
         if edit.is_none() && input != &thread.input {
@@ -74,7 +103,8 @@ impl Comments {
         }
         thread.close_on_save = false;
         let value = input.read(cx).value();
-        if value.trim().is_empty() || edit.is_some_and(|edit| edit.base == value.trim()) {
+        let in_flight = self.sending == Some(input.entity_id()) || self.unconfirmed.contains_key(&input.entity_id());
+        if value.trim().is_empty() || (!in_flight && edit.is_some_and(|edit| edit.base == value.trim())) {
             self.forget(input.entity_id());
             return;
         }
@@ -83,7 +113,10 @@ impl Comments {
         let reply_to = if let Some(key) = &thread.parent
             && edit.is_none()
         {
-            existing.and_then(|draft| draft.reply_to).or_else(|| self.items.iter().find(|item| item.key == *key).map(ReplyTarget::new))
+            reviewed
+                .cloned()
+                .or_else(|| existing.and_then(|draft| draft.reply_to))
+                .or_else(|| self.items.iter().find(|item| item.key == *key).map(ReplyTarget::new))
         } else {
             None
         };
@@ -166,7 +199,7 @@ impl Canvas {
         }
         state.thread = Some(thread);
         if relocate.is_some() {
-            state.remember(&input, cx);
+            state.remember(&input, None, cx);
         }
         if let Some(key) = edit {
             self.start_edit(key, window, cx);

@@ -75,7 +75,7 @@ impl Receipt {
 }
 
 enum Outcome {
-    Saved,
+    Saved(Discussion),
     Changed,
     Unconfirmed(Receipt, Option<Error>),
 }
@@ -83,18 +83,18 @@ enum Outcome {
 async fn submit(connection: Connection, change: Discussion, expected: Expected, previous: Option<Receipt>) -> Result<Outcome, Error> {
     let items = connection.comments().await?;
     if previous.is_some_and(|prior| prior.change == change && prior.saved(&items)) {
-        return Ok(Outcome::Saved);
+        return Ok(Outcome::Saved(change));
     }
     if Expected::from_items(&change, &items).as_ref() != Some(&expected) {
         return Ok(Outcome::Changed);
     }
     let receipt = Receipt::new(change, &items);
     match connection.discuss(receipt.change.clone()).await {
-        Ok(()) => Ok(Outcome::Saved),
+        Ok(()) => Ok(Outcome::Saved(receipt.change)),
         Err(Error::Network(_) | Error::Decode(_) | Error::Server(_) | Error::Status { status: 408 | 500.., .. }) => {
             let latest = connection.comments().await;
             if latest.as_ref().is_ok_and(|items| receipt.saved(items)) {
-                Ok(Outcome::Saved)
+                Ok(Outcome::Saved(receipt.change))
             } else {
                 Ok(Outcome::Unconfirmed(receipt, latest.err()))
             }
@@ -106,28 +106,29 @@ async fn submit(connection: Connection, change: Discussion, expected: Expected, 
 impl Canvas {
     pub(super) fn recover_comments(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = &mut self.room.comments;
-        let mut delivered = Vec::new();
-        state.unconfirmed.retain(|id, receipt| {
-            if Some(*id) == state.sending || !receipt.saved(&state.items) {
-                return true;
-            }
-            if state.drafts.iter().any(|draft| draft.matches_submission(*id, &receipt.change, cx)) {
-                delivered.push(*id);
-            }
-            false
-        });
+        let delivered: Vec<_> =
+            state.unconfirmed.extract_if(|id, receipt| Some(*id) != state.sending && receipt.saved(&state.items)).collect();
         if !delivered.is_empty() {
             toast::show(cx, t("canvasComments.saved"), true);
         }
-        for id in delivered {
-            self.finish_comment(Some(id), window, cx);
+        for (id, receipt) in delivered {
+            self.finish_comment(Some(id), &receipt.change, window, cx);
         }
     }
 
-    fn finish_comment(&mut self, sent: Option<EntityId>, window: &mut Window, cx: &mut Context<Self>) {
+    fn finish_comment(&mut self, sent: Option<EntityId>, change: &Discussion, window: &mut Window, cx: &mut Context<Self>) {
         let state = &mut self.room.comments;
-        if let Some(id) = sent {
-            state.forget(id);
+        if let Discussion::Reply(key, _) = change
+            && let Some(thread) = &mut state.thread
+            && thread.parent.as_ref() == Some(key)
+            && sent == Some(thread.input.entity_id())
+        {
+            thread.sent_reply = true;
+        }
+        if let Some(id) = sent
+            && !state.confirm_draft(id, change, cx)
+        {
+            return;
         }
         let Some(thread) = &mut state.thread else { return };
         let input = Some(thread.input.entity_id());
@@ -144,7 +145,6 @@ impl Canvas {
             state.finish_edit(window, cx);
         } else if input == sent {
             thread.input.update(cx, |editor, cx| editor.set_value(String::new(), window, cx));
-            thread.sent_reply = true;
         }
     }
 
@@ -190,7 +190,7 @@ impl Canvas {
         } else {
             Discussion::Post(thread.spot.clone(), text)
         };
-        state.remember(input, cx);
+        state.remember(input, reviewed, cx);
         self.change_comment(change, window, cx);
     }
 
@@ -202,7 +202,7 @@ impl Canvas {
         }
         edit.base = current.to_owned();
         let input = edit.input.clone();
-        state.remember(&input, cx);
+        state.remember(&input, None, cx);
         self.submit_comment(&input, None, window, cx);
     }
 
@@ -259,8 +259,8 @@ impl Canvas {
                 if this.read_only {
                     return;
                 }
-                if let Ok(Ok(Outcome::Saved)) = result {
-                    this.finish_comment(sent, window, cx);
+                if let Ok(Ok(Outcome::Saved(change))) = result {
+                    this.finish_comment(sent, &change, window, cx);
                 } else {
                     if let Some(thread) = &mut state.thread {
                         thread.close_on_save = false;

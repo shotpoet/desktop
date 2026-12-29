@@ -150,8 +150,6 @@ impl Canvas {
     fn solo_group(&mut self, id: &str, cx: &mut Context<Self>) {
         self.manage.solo = (self.manage.solo.as_deref() != Some(id)).then(|| id.to_owned());
         self.relayout();
-        self.fit(false);
-        self.viewport_changed(cx);
         cx.notify();
     }
 
@@ -295,7 +293,6 @@ impl Canvas {
             let id = key(g).to_owned();
             let tool_id = |action: &str| SharedString::from(format!("group-{}-{action}", key(g)));
             let name = g["name"].as_str().unwrap_or_default().to_owned();
-            let visible = self.visible_members(g);
             let count = array(&g["members"]).iter().filter_map(Value::as_str).filter(|id| members.contains(*id)).count();
             let shown = self.shown(g);
             let solo = self.manage.solo.as_deref() == Some(&id);
@@ -318,27 +315,44 @@ impl Canvas {
                 list = list.child(line.child(div().flex_1().min_w_0().child(editor)));
                 continue;
             }
+            let label =
+                div().id(tool_id("name")).min_w_0().t_body().truncate().child(name.clone()).tooltip(ui::tooltip::text(name.clone())).when(
+                    !self.read_only,
+                    |label| {
+                        label.on_click(cx.listener({
+                            let id = id.clone();
+                            let name = name.clone();
+                            move |this, event: &ClickEvent, window, cx| {
+                                cx.stop_propagation();
+                                if event.click_count() == 2 && !this.read_only {
+                                    this.start_rename(Panel::Groups, id.clone(), name.clone(), window, cx);
+                                }
+                            }
+                        }))
+                    },
+                );
             line = line
-                .child(
-                    div()
-                        .size(px(8.))
-                        .rounded_full()
-                        .bg(live::group_color(g["color"].as_u64().unwrap_or_default() as usize, p))
-                        .when(!shown, |d| d.opacity(0.35)),
-                )
                 .child(
                     div()
                         .id(tool_id("members"))
                         .flex_1()
                         .min_w_0()
-                        .mx(px(6.))
+                        .pr(px(6.))
                         .h_flex()
                         .gap(px(4.))
                         .items_center()
                         .when(!shown, |d| d.text_color(p.tertiary))
-                        .child(div().flex_1().min_w_0().t_body().truncate().child(name.clone()))
-                        .child(div().t_small().text_color(p.tertiary).child(count.to_string()))
-                        .tooltip(ui::tooltip::text(name.clone()))
+                        .child(
+                            div()
+                                .size(px(8.))
+                                .flex_none()
+                                .rounded_full()
+                                .bg(live::group_color(g["color"].as_u64().unwrap_or_default() as usize, p))
+                                .when(!shown, |d| d.opacity(0.35)),
+                        )
+                        .child(label)
+                        .child(div().flex_1())
+                        .child(div().flex_none().t_small().text_color(p.tertiary).child(count.to_string()))
                         .on_mouse_down(
                             MouseButton::Right,
                             cx.listener({
@@ -349,22 +363,10 @@ impl Canvas {
                                 }
                             }),
                         )
-                        .when(!self.read_only || !visible.is_empty(), |row| {
+                        .when(!self.read_only, |row| {
                             row.cursor_pointer().on_click(cx.listener({
-                                let id = id.clone();
-                                let name = name.clone();
-                                move |this, event: &ClickEvent, window, cx| {
-                                    if event.click_count() >= 2 && !this.read_only {
-                                        this.start_rename(Panel::Groups, id.clone(), name.clone(), window, cx);
-                                    } else if !visible.is_empty() {
-                                        let anchor = this.anchor;
-                                        this.select(visible.clone(), cx);
-                                        this.panel = Some(Panel::Groups);
-                                        this.anchor = anchor;
-                                        this.fit(true);
-                                        this.viewport_changed(cx);
-                                    }
-                                }
+                                let g = g.clone();
+                                move |this, _, _, cx| this.toggle_group(&g, cx)
                             }))
                         }),
                 )
@@ -413,7 +415,6 @@ impl Canvas {
             return list;
         }
         let count = loose.len();
-        let visible: Vec<_> = loose.into_iter().filter(|id| self.boxes.contains_key(id)).collect();
         list.child(
             div()
                 .h_flex()
@@ -440,13 +441,8 @@ impl Canvas {
                                 cx.stop_propagation();
                             }),
                         )
-                        .when(!visible.is_empty(), |row| {
-                            row.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
-                                this.select(visible.clone(), cx);
-                                this.fit(true);
-                                this.viewport_changed(cx);
-                            }))
-                        }),
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_ungrouped(cx))),
                 )
                 .child(
                     tool(

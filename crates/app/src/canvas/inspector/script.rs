@@ -476,16 +476,18 @@ impl Sheet {
         })
     }
 
-    pub(super) fn reconcile(&mut self, previous: &Value, doc: &Value) {
+    pub(super) fn reconcile(&mut self, previous: &Value, doc: &Value, (before, after): (&Value, &Value)) {
+        if before != after {
+            for stack in [&mut self.before, &mut self.after] {
+                super::changes::update_history(stack, before, after, doc);
+            }
+        }
         if previous == doc {
             return;
         }
         self.revision = self.revision.wrapping_add(1);
         self.session = Arc::new(());
         self.closing = false;
-        for stack in [&mut self.before, &mut self.after] {
-            super::changes::update_history(stack, previous, doc);
-        }
         self.writing = None;
         if let Some((cell, input)) = self.input.take() {
             let mut next = cell;

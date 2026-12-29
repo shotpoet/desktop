@@ -329,7 +329,7 @@ impl Canvas {
         cx.subscribe_in(&input, window, |this, input, event: &InputEvent, window, cx| match event {
             InputEvent::PressEnter { shift: false, .. } => this.submit_comment(input, None, window, cx),
             InputEvent::Change => {
-                this.room.comments.remember(input, cx);
+                this.room.comments.remember(input, None, cx);
                 cx.notify();
             }
             _ => {}
@@ -368,23 +368,39 @@ impl Canvas {
         }
     }
 
-    // 定位到首条未读后，按本次排版的滚动范围判断是否已看到末尾
+    // 长讨论读到当前完整显示的最后一条，再打开时继续定位到首条未读
     fn check_comment_read(&self, window: &mut Window, cx: &mut Context<Self>) {
         let state = &self.room.comments;
-        let Some(key) = state.thread.as_ref().and_then(|thread| thread.parent.as_ref()) else { return };
-        let Some(count) = state.unread.get(key).map(HashSet::len) else { return };
-        let key = key.clone();
+        let Some(thread) = &state.thread else { return };
+        let Some(key) = thread.parent.clone() else { return };
+        let Some(shown) = state.unread.get(&key).cloned() else { return };
+        let opened = thread.input.entity_id();
         cx.on_next_frame(window, move |this, _, cx| {
             let state = &mut this.room.comments;
-            if let Some(thread) = &state.thread
-                && thread.parent.as_ref() == Some(&key)
-                && thread.scroll.bounds().size.height > px(0.)
-                && thread.near_bottom()
-                && state.unread.get(&key).is_some_and(|unread| unread.len() == count)
-            {
-                state.unread.remove(&key);
-                cx.notify();
+            let Some(thread) = &state.thread else { return };
+            if thread.input.entity_id() != opened || thread.parent.as_ref() != Some(&key) || thread.editing.is_some() {
+                return;
             }
+            let Some(root) = state.items.iter().find(|item| item.key == key) else { return };
+            if thread.scroll.bounds().size.height <= px(0.) || thread.scroll.children_count() != root.replies.len() + 1 {
+                return;
+            }
+            let Some(unread) = state.unread.get_mut(&key) else { return };
+            let count = unread.len();
+            let (last, overflow) = thread.scroll.logical_scroll_bottom();
+            let read = last + usize::from(overflow <= px(0.));
+            for entry in std::iter::once(root).chain(&root.replies).take(read) {
+                // 排版后到达的回复留给下一次阅读
+                if shown.contains(&entry.key) {
+                    unread.remove(&entry.key);
+                }
+            }
+            if unread.is_empty() {
+                state.unread.remove(&key);
+            } else if count == unread.len() {
+                return;
+            }
+            cx.notify();
         });
     }
 
@@ -758,7 +774,6 @@ impl Canvas {
 
     fn comment_composer(&self, input: &Entity<TextareaState>, edit: bool, conflict: bool, cx: &Context<Self>) -> Div {
         let p = cx.theme();
-        let saving = self.room.comments.sending == Some(input.entity_id());
         let length = input.read(cx).value().trim().chars().count();
         let ready = (1..=2000).contains(&length) && !self.comment_saving() && !conflict;
         let input = input.clone();
@@ -768,7 +783,7 @@ impl Canvas {
             .p(px(6.))
             .rounded(px(12.))
             .bg(p.surface_hover)
-            .child(div().flex_1().min_w_0().child(Textarea::new(&input).appearance(false).bordered(false).disabled(saving)))
+            .child(div().flex_1().min_w_0().child(Textarea::new(&input).appearance(false).bordered(false)))
             .when(length > 2000, |el| el.child(div().t_caption().text_color(p.warning).child(format!("{length}/2000"))))
             .child(
                 div()

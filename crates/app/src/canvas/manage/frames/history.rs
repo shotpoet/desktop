@@ -154,13 +154,15 @@ impl Guard {
 }
 
 impl Canvas {
-    pub(in crate::canvas) fn frame(&mut self, cx: &mut Context<Self>) {
+    // 指定中心时创建空画框，否则围住所选节点
+    pub(in crate::canvas) fn create_frame(&mut self, center: Option<XY>, cx: &mut Context<Self>) {
         if !self.realtime() || self.read_only {
             return;
         }
         let mut previous = BTreeMap::new();
         let mut area: Option<Rect> = None;
-        for id in &self.selected {
+        let members = if center.is_some() { &[][..] } else { self.selected.as_slice() };
+        for id in members {
             let Some(node) = self.node(id).filter(|n| n["upload"]["output"]["pending"] != true) else { continue };
             let prior = self.pending_move(id).unwrap_or(node);
             previous.insert(id.clone(), Member { frame: frame_of(prior).to_owned(), position: position(prior) });
@@ -169,7 +171,7 @@ impl Canvas {
             }
         }
         let rect = area.map(Rect::around).unwrap_or_else(|| {
-            let (x, y) = self.center();
+            let (x, y) = center.unwrap_or_else(|| self.center());
             let (x, y) = self.world(x, y);
             Rect { x: x - 400., y: y - 280., w: 800., h: 560. }
         });

@@ -28,7 +28,7 @@ pub(in crate::canvas) fn geometry(frame: &Value, next: Option<Rect>) -> Value {
 }
 
 // 缩放画框只改变归属，节点的位置保存在 `expectPosition` 中
-fn point_of(node: &Value) -> &Value {
+pub(in crate::canvas) fn point_of(node: &Value) -> &Value {
     if !layout::positioned(node) && node["expectPosition"].is_object() { &node["expectPosition"] } else { node }
 }
 
@@ -332,42 +332,6 @@ impl Canvas {
         }
     }
 
-    // 整理时把折叠框、锁定框和不可移动的节点当作占用区域。框与成员始终等距平移
-    fn avoid_fixed(&self, visible: &[&Value], positions: &mut HashMap<String, Rect>, frames: &mut HashMap<String, Rect>) {
-        let mut occupied: Vec<_> = self
-            .frame_boxes
-            .iter()
-            .filter(|(id, _)| !frames.contains_key(*id))
-            .chain(self.boxes.iter().filter(|(id, _)| !positions.contains_key(*id)))
-            .map(|(_, r)| *r)
-            .collect();
-        if occupied.is_empty() {
-            return;
-        }
-        let members: HashMap<_, _> =
-            visible.iter().filter_map(|n| Some((key(n), n["frame"].as_str().filter(|id| frames.contains_key(*id))?))).collect();
-        let mut units: Vec<_> = frames
-            .iter_mut()
-            .map(|(id, r)| (Some(id), r))
-            .chain(positions.iter_mut().filter(|(id, _)| !members.contains_key(id.as_str())).map(|(_, r)| (None, r)))
-            .collect();
-        units.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
-        let mut offsets = HashMap::new();
-        for (frame, area) in units {
-            let next = layout::clear_column(*area, occupied.iter().copied(), HEAD.max(36. / self.scale));
-            if let Some(id) = frame {
-                offsets.insert(id.as_str(), next.y - area.y);
-            }
-            *area = next;
-            occupied.push(next);
-        }
-        for (id, owner) in members {
-            if let Some(rect) = positions.get_mut(id) {
-                rect.y += offsets[owner];
-            }
-        }
-    }
-
     pub(in crate::canvas) fn tidy_frames(&mut self, cx: &mut Context<Self>) {
         let running: HashSet<_> =
             self.nodes.iter().filter(|n| self.in_run(key(n))).filter_map(|n| n["frame"].as_str().filter(|id| !id.is_empty())).collect();
@@ -382,11 +346,24 @@ impl Canvas {
         let old = visible.iter().filter_map(|n| self.boxes.get(key(n)).copied()).chain(frames.iter().map(bounds)).reduce(Rect::union);
         let new = positions.values().chain(rects.values()).copied().reduce(Rect::union);
         let (Some(old), Some(new)) = (old, new) else { return };
-        for r in positions.values_mut().chain(rects.values_mut()) {
-            r.x = (r.x + old.x - new.x).round();
-            r.y = (r.y + old.y - new.y).round();
+        // 保持左上角不变，遇到锁定框或运行中的内容时将整块排版移到固定区域下方
+        let fixed: Vec<_> = self
+            .frames
+            .iter()
+            .filter(|f| f["locked"] == true || running.contains(key(f)))
+            .filter_map(|f| self.frame_boxes.get(key(f)))
+            .chain(self.nodes.iter().filter(|n| frame_of(n).is_empty() && self.in_run(key(n))).filter_map(|n| self.boxes.get(key(n))))
+            .copied()
+            .collect();
+        let (dx, mut dy) = (old.x - new.x, old.y - new.y);
+        if fixed.iter().any(|area| positions.values().chain(rects.values()).any(|r| area.overlaps(Rect { x: r.x + dx, y: r.y + dy, ..*r })))
+        {
+            dy = fixed.iter().map(|r| r.y + r.h).fold(f32::NEG_INFINITY, f32::max) + layout::ROOT_GAP - new.y;
         }
-        self.avoid_fixed(&visible, &mut positions, &mut rects);
+        for r in positions.values_mut().chain(rects.values_mut()) {
+            r.x = (r.x + dx + 0.5).floor();
+            r.y = (r.y + dy + 0.5).floor();
+        }
         let mut nodes = vec![];
         let mut changed = false;
         for node in visible {
@@ -400,19 +377,16 @@ impl Canvas {
             }
             nodes.push(patch);
         }
-        let mut patches = vec![];
-        for frame in &frames {
-            let Some(&next) = rects.get(key(frame)) else { continue };
+        // 整理也依赖固定画框的边界。只核对这些画框的位置和状态
+        let mut patches = Vec::with_capacity(self.frames.len());
+        for frame in &self.frames {
             let old = bounds(frame);
-            if old.x != next.x || old.y != next.y || old.w != next.w || old.h != next.h {
-                changed = true;
-                patches.push(geometry(frame, Some(next)));
-            } else {
-                patches.push(geometry(frame, None));
-            }
+            let next = rects.get(key(frame)).copied().filter(|r| old.x != r.x || old.y != r.y || old.w != r.w || old.h != r.h);
+            changed |= next.is_some();
+            patches.push(geometry(frame, next));
         }
         if changed {
-            self.apply_tidy(json!({"nodes":nodes,"frames":patches}), edit::TidyScope::All, cx);
+            self.apply_tidy(json!({"nodes":nodes,"frames":patches}), edit::TidyScope::All { frames: self.frames.len() }, cx);
         }
     }
 }

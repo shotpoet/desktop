@@ -4,7 +4,7 @@ use super::*;
 
 #[derive(Clone)]
 pub(in crate::canvas) enum Scope {
-    All,
+    All { frames: usize },
     Frame(String),
     Trees { keys: HashSet<String>, space: Vec<Rect> },
     Selection(HashSet<String>),
@@ -68,6 +68,9 @@ impl Tidy {
             return false;
         }
         let content = &snapshot.content;
+        if matches!(self.scope, Scope::All { frames } if content.frames.len() != frames) {
+            return false;
+        }
         let visible = layout::visible(&content.nodes, &content.groups, &content.frames, self.solo.as_deref(), self.hide_ungrouped);
         self.members == self.scope.members(&content.nodes, &visible)
     }
@@ -116,7 +119,7 @@ impl Canvas {
             .collect();
         if let Some(body) = self.placement_changes(changes) {
             let scope = if all {
-                Scope::All
+                Scope::All { frames: self.frames.len() }
             } else {
                 // 正向整理和撤销均核对落点，远处无关的节点仍能独立编辑
                 let mut space = Vec::with_capacity(2 * positions.len());

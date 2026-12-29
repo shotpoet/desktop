@@ -39,10 +39,9 @@ pub(super) enum Queued {
     History { undo: bool },
 }
 
-pub(super) struct PendingHistory {
-    command: std::sync::Arc<Command>,
-    inverse: Command,
-    direction: Direction,
+pub(super) enum PendingHistory {
+    Verify { command: std::sync::Arc<Command>, inverse: Command, direction: Direction },
+    RetryEdit { command: std::sync::Arc<Command>, direction: Direction },
 }
 
 impl Queued {
@@ -130,7 +129,9 @@ impl Guard {
 #[derive(Clone)]
 pub(super) enum Completion {
     AgentRun(Value),
-    Script(std::sync::Arc<()>),
+    InitialDraft,
+    Script { session: std::sync::Arc<()>, output: String, retried: bool },
+    Draft { retried: bool },
     Version(EntityId, Value),
     Attach(imports::Attachment),
     MarkedStill,
@@ -349,6 +350,7 @@ impl Canvas {
                         let interrupted = this.drag.is_some() || this.busy || this.revision != revision;
                         this.downgrade(cx);
                         if interrupted {
+                            this.retain_rename(Some(data.content()), cx);
                             return this.load(true, cx);
                         }
                     }
@@ -427,7 +429,11 @@ impl Canvas {
         let retry_required = may_upgrade && self.legacy_layout && self.failed;
         self.legacy_layout = upgrade;
         let ratio = if upgrade { 622_f64 / 220. } else { 1. };
-        if first && viewport.is_object() {
+        let saved = first
+            && !self.guest
+            && num(&viewport["scale"]) > 0.
+            && ["x", "y", "scale"].iter().all(|field| viewport[*field].is_number() && num(&viewport[*field]).is_finite());
+        if saved {
             self.scale = (num(&viewport["scale"]) / ratio as f32).clamp(0.05, 8.);
             self.camera = (num(&viewport["x"]), num(&viewport["y"]));
         }
@@ -460,19 +466,39 @@ impl Canvas {
             self.enqueue(Command::new(Method::PUT, self.endpoint("layout"), body), Direction::Normal, cx);
         }
         if first {
+            // 只有创建项目的客户端添加首张草稿，其他成员打开空画布时不写入
+            let created = matches!(std::mem::replace(&mut self.opening, Opening::Normal), Opening::Created);
+            if created && self.nodes.is_empty() && self.owner() && self.realtime() && self.auto && !self.closing {
+                use shotpoet_core::api::models::{Kind, default_model};
+                let models = &self.store.read(cx).acct.models;
+                let video_only = default_model(models, Kind::Image).is_none() && default_model(models, Kind::Video).is_some();
+                let mut body = self.continuation_draft(&[], if video_only { "video" } else { "image" }, None, cx);
+                body["layoutVersion"] = json!(LAYOUT_VERSION);
+                let mut command = Command::new(Method::POST, self.endpoint("nodes"), body);
+                command.on_success = Some(Box::new(Completion::InitialDraft));
+                self.enqueue(command, Direction::Normal, cx);
+            }
+            if !saved && self.nodes.is_empty() && self.frames.is_empty() {
+                self.opening = Opening::WaitingForContent;
+            }
             if let Some(asset) = self.requested_asset.take()
                 && self.selected.is_empty()
                 && let Some(node) = self.nodes.iter().find(|n| {
-                    array(&n["generation"]["outputs"])
-                        .iter()
-                        .chain(std::iter::once(&n["upload"]["output"]))
-                        .any(|out| out["id"] == asset || out["slug"] == asset)
+                    self.boxes.contains_key(key(n))
+                        && array(&n["generation"]["outputs"])
+                            .iter()
+                            .chain(std::iter::once(&n["upload"]["output"]))
+                            .any(|out| out["id"] == asset || out["slug"] == asset)
                 })
             {
                 self.selected.push(key(node).to_owned());
             }
-            if !self.selected.is_empty() || !viewport.is_object() {
-                self.fit(!self.selected.is_empty());
+            if !self.selected.is_empty() {
+                self.fit(true);
+            } else if self.guest {
+                self.fit(false);
+            } else if !saved || !self.opening_view_visible() {
+                self.fit_tree();
             }
         }
         if self.realtime() {
@@ -480,6 +506,17 @@ impl Canvas {
         } else if self.guest || self.store.read(cx).account.workspace.is_some() {
             self.poll_snapshot(cx);
         }
+    }
+
+    // 只在首次打开时核对成员保存的视口，折叠画框按收起后的范围计算
+    fn opening_view_visible(&self) -> bool {
+        let (width, height) = self.visible_size();
+        let view = Rect::between(self.world(0., 0.), self.world(width, height));
+        self.boxes.values().any(|rect| view.overlaps(*rect))
+            || self.frames.iter().any(|frame| {
+                (frame["collapsed"] == true || self.boxes.is_empty())
+                    && self.frame_boxes.get(key(frame)).is_some_and(|rect| view.overlaps(*rect))
+            })
     }
 
     pub(super) fn apply_delta(&mut self, mut delta: Delta, cx: &mut Context<Self>) -> bool {
@@ -521,6 +558,7 @@ impl Canvas {
         if !editable && !self.read_only {
             self.downgrade(cx);
         }
+        self.retain_rename(Some(&content), cx);
         self.at = content.at;
         self.groups = content.groups;
         self.frames = content.frames;
@@ -534,6 +572,13 @@ impl Canvas {
         self.finish_fork(cx);
         self.confirm_history(cx);
         self.relayout();
+        // 加入时还没有节点，首次收到队友添加的内容时居中
+        if matches!(self.opening, Opening::WaitingForContent) && !(self.boxes.is_empty() && self.frame_boxes.is_empty()) {
+            self.opening = Opening::Normal;
+            if self.drag.is_none() && self.panel.is_none() {
+                self.fit(false);
+            }
+        }
         if (target_changed || !self.drag_valid()) && self.cancel_drag(cx) {
             toast::error(cx, t("canvas.history.changed"));
         }
@@ -686,6 +731,7 @@ impl Canvas {
     }
 
     pub(super) fn viewport_changed(&mut self, cx: &mut Context<Self>) {
+        self.opening = Opening::Normal;
         self.stop_following(cx);
         cx.notify();
         if !self.owner() {
@@ -822,10 +868,24 @@ impl Canvas {
     }
 
     pub(super) fn send_edit(&mut self, id: EntityId, patch: Value, cx: &mut Context<Self>) {
-        let session = self.script_session(id, &patch);
+        let edit = if let Some(session) = self.script_session(id, &patch) {
+            self.node(key(&patch)).map(|n| Completion::Script {
+                session,
+                output: n["output"].as_str().unwrap_or_default().to_owned(),
+                retried: false,
+            })
+        } else if patch["draft"].is_object()
+            && patch["inputs"].is_array()
+            && patch["expect"].is_object()
+            && patch.as_object().is_some_and(|p| p.len() == 4)
+        {
+            Some(Completion::Draft { retried: false })
+        } else {
+            None
+        };
         let body = json!({"nodes":[patch], "layoutVersion":LAYOUT_VERSION});
         let mut command = Command::new(Method::PATCH, self.endpoint("nodes"), body);
-        command.on_success = session.map(|s| Box::new(Completion::Script(s)));
+        command.on_success = edit.map(Box::new);
         self.enqueue(command, Direction::Inspector(id), cx);
     }
 
@@ -845,12 +905,29 @@ impl Canvas {
         self.enqueue(command, Direction::Normal, cx);
     }
 
+    pub(super) fn retain_pending_renames(&mut self) {
+        let pending = self.active_write.as_deref().into_iter().chain(self.writes.iter().filter_map(Queued::command));
+        self.guest_notes.names.extend(pending.filter_map(Command::rename_draft).map(|(panel, id, name)| ((panel, id), name)));
+    }
+
     /// 连续添加时，排队中和等待回执的节点也占据画布位置
     pub(super) fn pending_nodes(&self) -> impl Iterator<Item = &Value> {
         self.active_write.as_deref().into_iter().chain(self.writes.iter().filter_map(Queued::command)).flat_map(|command| {
             if command.method == Method::POST && command.path.ends_with("/nodes/batch") {
                 array(&command.body["nodes"])
             } else if command.method == Method::POST && command.path.ends_with("/nodes") {
+                std::slice::from_ref(&command.body)
+            } else {
+                &[]
+            }
+        })
+    }
+
+    pub(super) fn pending_frames(&self) -> impl Iterator<Item = &Value> {
+        self.active_write.as_deref().into_iter().chain(self.writes.iter().filter_map(Queued::command)).flat_map(|command| {
+            if command.method == Method::POST && command.path.ends_with("/nodes/batch") {
+                array(&command.body["frames"])
+            } else if command.method == Method::POST && command.path.ends_with("/frames") {
                 std::slice::from_ref(&command.body)
             } else {
                 &[]
@@ -928,7 +1005,7 @@ impl Canvas {
 
     // 之前的写入成功后才有对应的逆操作
     fn history_command(&mut self, undo: bool, cx: &mut Context<Self>) -> Option<(Command, Direction)> {
-        let Some(command) = (if undo { self.undo.pop() } else { self.redo.pop() }) else {
+        let Some(mut command) = (if undo { self.undo.pop() } else { self.redo.pop() }) else {
             toast::error(cx, t(if undo { "canvas.history.noUndo" } else { "canvas.history.noRedo" }));
             return None;
         };
@@ -950,6 +1027,11 @@ impl Canvas {
         if pending {
             (if undo { &mut self.undo } else { &mut self.redo }).push(command);
             toast::error(cx, t("canvas.history.changed"));
+            return None;
+        }
+        if !command.prepare_history(self) {
+            self.cancel_pending_history();
+            toast::error(cx, t("canvas.history.conflict"));
             return None;
         }
         Some((command, if undo { Direction::Undo } else { Direction::Redo }))
@@ -1110,8 +1192,24 @@ impl Canvas {
                     if this.retry_move(&command, direction, err, cx) {
                         return;
                     }
+                    if matches!(err, Error::Status { status: 409, .. })
+                        && matches!(direction, Direction::Undo | Direction::Redo)
+                        && matches!(
+                            command.on_success.as_deref(),
+                            Some(Completion::Script { retried: false, .. } | Completion::Draft { retried: false })
+                        )
+                    {
+                        this.busy = false;
+                        this.active_write = None;
+                        this.pending_history = Some(Box::new(PendingHistory::RetryEdit { command, direction }));
+                        this.load(true, cx);
+                        return;
+                    }
                     // 保存失败后，排队的撤销不能落到更早的编辑上
                     this.cancel_pending_history();
+                    if matches!(err, Error::Status { status: 403 | 404, .. }) {
+                        this.retain_pending_renames();
+                    }
                 }
                 this.busy = false;
                 this.active_write = None;
@@ -1208,7 +1306,7 @@ impl Canvas {
                             && (command.move_attempt.is_some() || command.edit_patch(direction).is_some())
                             && let Some(inverse) = this.inverse(&command, 200, &Value::Null)
                         {
-                            this.pending_history = Some(Box::new(PendingHistory { command: command.clone(), inverse, direction }));
+                            this.pending_history = Some(Box::new(PendingHistory::Verify { command: command.clone(), inverse, direction }));
                         }
                         this.director_error(&err, array(&command.body["nodes"]), cx);
                         if matches!(command.on_success.as_deref(), Some(Completion::MarkedStill)) {
@@ -1293,7 +1391,9 @@ impl Canvas {
             && let Some(node) = nodes.get_mut(key(&command.body["nodes"][0]))
         {
             node["name"] = command.body["nodes"][0]["name"].clone();
-        } else if let Some(inverse) = self.inverse(command, code, reply) {
+        } else if !matches!(command.on_success.as_deref(), Some(Completion::InitialDraft))
+            && let Some(inverse) = self.inverse(command, code, reply)
+        {
             self.record_history(command, inverse, direction);
         }
         let path = &command.path;
@@ -1430,7 +1530,11 @@ impl Canvas {
             if keep_library {
                 self.panel = Some(Panel::Library);
             }
-            self.bring_into_view();
+            if matches!(command.on_success.as_deref(), Some(Completion::InitialDraft)) {
+                self.fit(true);
+            } else {
+                self.bring_into_view();
+            }
             if reply["kind"] == "tool" {
                 self.open_director(id, cx);
             }

@@ -290,21 +290,30 @@ impl Canvas {
             .all(|i| matches_role(source, i["role"].as_str().unwrap_or_default(), result))
     }
 
+    pub(super) fn can_set_bypass(&self, node: &Value, skip: bool) -> bool {
+        (node["bypass"] == true) != skip && !self.in_run(key(node)) && (!skip || self.can_bypass(node))
+    }
+
     pub(super) fn bypass(&mut self, cx: &mut Context<Self>) {
         if self.read_only || !self.realtime() || self.board.is_empty() {
             return;
         }
-        let drafts = self.selected.iter().filter_map(|id| self.node(id)).filter(|n| n["kind"] == "draft");
+        let mut drafts = self.selected.iter().filter_map(|id| self.node(id)).filter(|n| n["kind"] == "draft");
+        if drafts.clone().next().is_none() {
+            return;
+        }
         let skip = drafts.clone().any(|n| n["bypass"] != true);
         let changes: Vec<_> = drafts
-            .filter(|n| !self.in_run(key(n)) && (n["bypass"] == true) != skip && (!skip || self.can_bypass(n)))
+            .clone()
+            .filter(|n| self.can_set_bypass(n, skip))
             .map(|n| {
                 let edit = self.copy_fields(n);
                 json!({"key":key(n),"bypass":skip,"expect":{"draft":edit["draft"],"inputs":edit["inputs"]}})
             })
             .collect();
         if changes.is_empty() {
-            toast::error(cx, t("canvas.bypass.unavailable"));
+            let locked = drafts.any(|node| self.in_run(key(node)));
+            toast::error(cx, t(if locked { "canvas.run.locked" } else { "canvas.bypass.unavailable" }));
             return;
         }
         self.flush_inspector(cx);
@@ -314,22 +323,7 @@ impl Canvas {
     pub(super) fn mode_request(&self) -> Value {
         let mut body = json!({"layoutVersion":LAYOUT_VERSION,"expectMode":if self.auto {"auto"} else {"free"}});
         if self.auto {
-            let visible = layout::visible(&self.nodes, &self.groups, &[], self.manage.solo.as_deref(), self.manage.hide_ungrouped);
-            let (boxes, rects) = layout::arrange_frames(&self.nodes, &visible, &self.frames, true);
             body["mode"] = json!("free");
-            body["positions"] = json!({});
-            for (id, r) in &boxes {
-                body["positions"][id] = json!([r.x.round(), r.y.round()]);
-            }
-            if self.realtime() {
-                let mut frames = Vec::new();
-                for f in &self.frames {
-                    let Some(r) = rects.get(key(f)) else { continue };
-                    let rect = Rect { x: r.x.round(), y: r.y.round(), ..*r };
-                    frames.push(manage::frames::geometry(f, Some(rect)));
-                }
-                body["frames"] = Value::Array(frames);
-            }
         } else {
             body["mode"] = json!("auto");
             body["clearPositions"] = json!(true);
@@ -341,12 +335,43 @@ impl Canvas {
         body
     }
 
+    // 确认切换时按最新节点排版，隐藏编组和折叠画框的成员也保存位置
+    fn free_positions(&self, body: &mut Value) {
+        let (boxes, rects) = layout::unfolded(&self.nodes, &self.frames);
+        // 以首个可见节点为基准整体平移
+        let anchor = if self.nodes.len() != self.boxes.len() {
+            layout::placement_order(&self.nodes, &self.visible_nodes(), &self.frames).into_iter().next()
+        } else {
+            None
+        };
+        let (dx, dy) = anchor
+            .and_then(|id| self.boxes.get(&id).zip(boxes.get(&id)))
+            .map_or((0., 0.), |(shown, full)| (shown.x - full.x, shown.y - full.y));
+        let move_rect = |r: Rect| Rect { x: (r.x + dx + 0.5).floor(), y: (r.y + dy + 0.5).floor(), ..r };
+        body["positions"] = json!({});
+        for (id, r) in boxes {
+            let pos = move_rect(r);
+            body["positions"][id] = json!([pos.x, pos.y]);
+        }
+        if self.realtime() {
+            let mut frames = Vec::new();
+            for f in &self.frames {
+                let Some(&r) = rects.get(key(f)) else { continue };
+                frames.push(manage::frames::geometry(f, Some(move_rect(r))));
+            }
+            body["frames"] = Value::Array(frames);
+        }
+    }
+
     pub(super) fn switch_mode(&mut self, cx: &mut Context<Self>) {
         if self.read_only || self.busy {
             return;
         }
         self.panel = None;
-        let Some(body) = self.mode_change.take() else { return };
+        let Some(mut body) = self.mode_change.take() else { return };
+        if self.auto {
+            self.free_positions(&mut body);
+        }
         self.flush_inspector(cx);
         self.send(Method::PUT, self.endpoint("layout"), body, cx);
     }
@@ -442,6 +467,15 @@ impl Canvas {
         }
     }
 
+    // 菜单和对话框打开时，按键和系统编辑命令都不作用于背后的节点
+    pub(super) fn canvas_shortcuts(&self) -> bool {
+        match self.panel {
+            None | Some(Panel::Groups) => true,
+            Some(Panel::Nodes) => !self.manage.list.quick,
+            _ => false,
+        }
+    }
+
     pub(super) fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = event.keystroke.key.as_str();
         let mods = event.keystroke.modifiers;
@@ -465,13 +499,14 @@ impl Canvas {
         if mods.alt {
             return;
         }
-        if self.panel == Some(Panel::Help) && !matches!(k, "escape" | "?" | "/") {
-            return;
-        }
         let command = mods.platform || mods.control;
         if command && !mods.shift && k == "f" && self.panel == Some(Panel::Nodes) && self.manage.list.quick {
             self.quick_find(window, cx);
             cx.stop_propagation();
+            return;
+        }
+        let toggle_help = self.panel == Some(Panel::Help) && !command && (k == "?" || (mods.shift && k == "/"));
+        if !self.canvas_shortcuts() && !toggle_help {
             return;
         }
         let duplicate_in_panel = k == "d"
@@ -558,7 +593,7 @@ impl Canvas {
             (false, "c") => self.toggle_comments(cx),
             (false, "v" | "h") => self.choose_pointer(k == "h", cx),
             (false, "m") if self.size.0 >= 768. => self.toggle_map(cx),
-            (false, "f") if mods.shift => self.frame(cx),
+            (false, "f") if mods.shift => self.create_frame(None, cx),
             (false, "space") => self.space = true,
             (false, "?") | (false, "/") if k == "?" || mods.shift => self.open_panel(Panel::Help, window, cx),
             (false, "backspace" | "delete") if !self.selected.is_empty() => self.open_panel(Panel::Remove, window, cx),

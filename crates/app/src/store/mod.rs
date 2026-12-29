@@ -46,6 +46,7 @@ pub struct OpenCanvas {
     pub slug: String,
     pub selected: Vec<String>,
     pub asset: Option<String>,
+    pub created: bool,
 }
 
 impl OpenCanvas {
@@ -53,7 +54,7 @@ impl OpenCanvas {
         if slug.is_empty() || !slug.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) {
             return None;
         }
-        Some(Self { slug, selected, asset: None })
+        Some(Self { slug, selected, asset: None, created: false })
     }
 }
 

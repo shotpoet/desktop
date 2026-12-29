@@ -237,8 +237,7 @@ impl Canvas {
         cx.stop_propagation();
     }
 
-    pub(super) fn upload_files(&mut self, files: Vec<UploadFile>, cx: &mut Context<Self>) {
-        let (x, y) = self.center();
+    pub(super) fn upload_files(&mut self, files: Vec<UploadFile>, (x, y): XY, cx: &mut Context<Self>) {
         self.upload_at(files, self.world(x, y), None, None, cx);
     }
 

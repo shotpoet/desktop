@@ -20,11 +20,24 @@ fn reaches(parents: &HashMap<&str, &str>, from: &str, to: &str) -> bool {
     at.is_some()
 }
 
-pub(in crate::canvas) fn arrange_frames(all: &[Value], visible: &[&Value], frames: &[Value], expand: bool) -> (Boxes, Boxes) {
-    if frames.is_empty() {
-        return (arrange(all, visible, None), Boxes::new());
-    }
-    let labels: HashMap<_, _> = frames.iter().map(|f| (key(f), format!("frame:{}", key(f)))).collect();
+struct FrameTree<'a> {
+    forest: Forest<'a>,
+    members: HashMap<&'a str, Vec<&'a Value>>,
+    shown: HashSet<&'a str>,
+    folded: HashSet<&'a str>,
+}
+
+fn frame_labels(frames: &[Value]) -> HashMap<&str, String> {
+    frames.iter().map(|f| (key(f), format!("frame:{}", key(f)))).collect()
+}
+
+fn frame_tree<'a>(
+    all: &'a [Value],
+    visible: &[&'a Value],
+    frames: &'a [Value],
+    labels: &'a HashMap<&str, String>,
+    expand: bool,
+) -> FrameTree<'a> {
     let folded: HashSet<_> = frames.iter().filter(|f| !expand && f["collapsed"] == true).map(key).collect();
     let shown: HashSet<_> = visible.iter().map(|n| key(n)).collect();
     let mut ordered: Vec<_> = all.iter().collect();
@@ -32,8 +45,6 @@ pub(in crate::canvas) fn arrange_frames(all: &[Value], visible: &[&Value], frame
     let mut members: HashMap<_, Vec<_>> = HashMap::new();
     let mut units = vec![];
     let mut owners = HashMap::new();
-    let mut sizes = Boxes::new();
-    let mut node_sizes = NodeSizes::new(all);
     let mut ancestors = HashMap::new();
     for &n in &ordered {
         let id = key(n);
@@ -52,7 +63,6 @@ pub(in crate::canvas) fn arrange_frames(all: &[Value], visible: &[&Value], frame
         } else if shown.contains(id) {
             units.push((order, time, id));
             owners.insert(id, id);
-            sizes.insert(id.to_owned(), node_sizes.rect(n));
         }
         if let Some(p) = parent(n) {
             ancestors.insert(id, p);
@@ -79,7 +89,6 @@ pub(in crate::canvas) fn arrange_frames(all: &[Value], visible: &[&Value], frame
             parents.insert(id, p);
         }
     }
-    let mut inner = HashMap::new();
     for frame in frames {
         let id = key(frame);
         let name = labels[id].as_str();
@@ -87,6 +96,51 @@ pub(in crate::canvas) fn arrange_frames(all: &[Value], visible: &[&Value], frame
         if own.is_empty() {
             units.push((i64::MAX, 0, name));
         }
+        // 多个成员可以来自不同的框，取第一条不会形成环的上游连线
+        if let Some(p) = own.iter().filter_map(|n| above(key(n))).find(|&p| !reaches(&parents, p, name)) {
+            parents.insert(name, p);
+        }
+    }
+    units.sort_unstable();
+    let forest = Forest::new(units.into_iter().map(|(_, _, id)| id), &parents);
+    FrameTree { forest, members, shown, folded }
+}
+
+// 排版先按深度优先顺序放置框外节点，再按画框顺序放置各框成员
+pub(in crate::canvas) fn placement_order(all: &[Value], visible: &[&Value], frames: &[Value]) -> Vec<String> {
+    if frames.is_empty() {
+        let parents = visible_parents(all, visible);
+        return Forest::new(visible.iter().map(|n| key(n)), &parents).preorder().map(str::to_owned).collect();
+    }
+    let labels = frame_labels(frames);
+    let FrameTree { forest, members, shown, .. } = frame_tree(all, visible, frames, &labels, false);
+    let mut order: Vec<_> = forest.preorder().filter(|id| shown.contains(id)).map(str::to_owned).collect();
+    for frame in frames {
+        let Some(own) = members.get(key(frame)) else { continue };
+        let visible: Vec<_> = own.iter().copied().filter(|n| shown.contains(key(n))).collect();
+        let parents = parents_of(own.iter().copied(), &visible);
+        order.extend(Forest::new(visible.into_iter().map(key), &parents).preorder().map(str::to_owned));
+    }
+    order
+}
+
+pub(in crate::canvas) fn arrange_frames(all: &[Value], visible: &[&Value], frames: &[Value], expand: bool) -> (Boxes, Boxes) {
+    if frames.is_empty() {
+        return (arrange(all, visible, None), Boxes::new());
+    }
+    let labels = frame_labels(frames);
+    let FrameTree { forest, members, shown, folded } = frame_tree(all, visible, frames, &labels, expand);
+    let mut node_sizes = NodeSizes::new(all);
+    let mut sizes: Boxes = visible
+        .iter()
+        .filter(|n| n["frame"].as_str().is_none_or(|f| !labels.contains_key(f)))
+        .map(|n| (key(n).to_owned(), node_sizes.rect(n)))
+        .collect();
+    let mut inner = HashMap::new();
+    for frame in frames {
+        let id = key(frame);
+        let name = labels[id].as_str();
+        let own = members.get(id).map(Vec::as_slice).unwrap_or_default();
         let visible: Vec<_> = own.iter().copied().filter(|n| shown.contains(key(n))).collect();
         let placed = frame_members(own, &visible, &mut node_sizes);
         let size = placed.values().copied().reduce(Rect::union).map(Rect::around).unwrap_or(Rect {
@@ -96,13 +150,8 @@ pub(in crate::canvas) fn arrange_frames(all: &[Value], visible: &[&Value], frame
         });
         inner.insert(id, placed);
         sizes.insert(name.to_owned(), size);
-        // 多个成员可以来自不同的框，取第一条不会形成环的上游连线
-        if let Some(p) = own.iter().filter_map(|n| above(key(n))).find(|&p| !reaches(&parents, p, name)) {
-            parents.insert(name, p);
-        }
     }
-    units.sort_unstable();
-    let mut positions = Forest::new(units.into_iter().map(|(_, _, id)| id), &parents).layout(sizes, 240.);
+    let mut positions = forest.layout(sizes, ROOT_GAP);
     let mut rects = Boxes::new();
     for (id, items) in inner {
         let Some(area) = positions.remove(&labels[id]) else { continue };

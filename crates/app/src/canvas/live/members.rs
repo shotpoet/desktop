@@ -473,6 +473,7 @@ impl Canvas {
                                     };
                                     let badge = peer.badge.clone();
                                     this.room.members.open = false;
+                                    this.opening = crate::canvas::Opening::Normal;
                                     this.save_viewport(cx);
                                     this.room.members.reduce_motion = cx.reduce_motion();
                                     this.room.members.following =

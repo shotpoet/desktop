@@ -15,6 +15,7 @@ enum WireAction {
     Append,
     Continue,
     Cycle,
+    Queued,
     Refused,
 }
 
@@ -243,19 +244,31 @@ impl Canvas {
     }
 
     pub(super) fn hit(&self, point: XY, with_head: bool) -> Option<String> {
-        self.nodes.iter().rev().find_map(|node| {
-            if node["upload"]["output"]["pending"] == true {
-                return None;
-            }
-            let r = *self.boxes.get(key(node))?;
-            let header = with_head
-                && point.1 < r.y
-                && point.1 >= r.y - HEAD / self.scale
-                && point.0 >= r.x
-                && point.0 <= r.x + r.w
-                && self.card_header(node, r);
-            (r.contains(point) || header || self.hit_port(node, r, point).is_some()).then(|| key(node).to_owned())
-        })
+        self.nodes.iter().rev().find_map(|node| self.hit_card(node, point, with_head))
+    }
+
+    // 自由排版拖线时，来源卡片在最上层，覆盖区域内不能连到它下方的节点
+    fn wire_hit(&self, source: &str, point: XY) -> Option<String> {
+        if !self.auto
+            && let Some(hit) = self.node(source).and_then(|n| self.hit_card(n, point, true))
+        {
+            return Some(hit);
+        }
+        self.hit(point, true)
+    }
+
+    fn hit_card(&self, node: &Value, point: XY, with_head: bool) -> Option<String> {
+        if node["upload"]["output"]["pending"] == true {
+            return None;
+        }
+        let r = *self.boxes.get(key(node))?;
+        let header = with_head
+            && point.1 < r.y
+            && point.1 >= r.y - HEAD / self.scale
+            && point.0 >= r.x
+            && point.0 <= r.x + r.w
+            && self.card_header(node, r);
+        (r.contains(point) || header || self.hit_port(node, r, point).is_some()).then(|| key(node).to_owned())
     }
 
     fn motion(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
@@ -336,18 +349,21 @@ impl Canvas {
             return if self.version_role(from, &edit::input(to)).is_some() { WireAction::Version } else { WireAction::Refused };
         }
         if port != Port::Input && to["kind"] == "draft" {
-            if !self.accepts_inputs(to) {
-                return WireAction::Refused;
+            if self.in_run(target) {
+                return WireAction::Queued;
             }
             return if self.creates_cycle(source, target) { WireAction::Cycle } else { WireAction::Append };
         }
         if !edit::can_feed(to) {
             return WireAction::Refused;
         }
-        if from["kind"] == "draft" && self.accepts_inputs(from) {
+        if from["kind"] == "draft" {
+            if self.in_run(source) {
+                return WireAction::Queued;
+            }
             return if self.creates_cycle(target, source) { WireAction::Cycle } else { WireAction::Reverse };
         }
-        if self.auto && port != Port::Input && from["kind"] != "draft" { WireAction::Continue } else { WireAction::Refused }
+        if self.auto && port != Port::Input { WireAction::Continue } else { WireAction::Refused }
     }
 
     fn release(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -367,19 +383,24 @@ impl Canvas {
                 }
             }
             Some(Drag::Select { start, end: Some(end) }) => {
-                // 拖动时仅在本机高亮，松手才广播选区，框中的节点按画布顺序排在已有选择之后
+                // 松手时将命中的节点按排版顺序追加到选区，最后一个是主选节点
                 let rect = Rect::between(self.world(start.0, start.1), self.world(end.0, end.1));
-                let hits: Vec<_> = self.nodes.iter().map(key).filter(|id| self.boxes.get(*id).is_some_and(|r| r.overlaps(rect))).collect();
-                let marked: HashSet<_> = hits.iter().copied().collect();
-                let kept = self.selected.iter().map(String::as_str).filter(|id| !marked.contains(id));
-                self.select(kept.chain(hits).map(str::to_owned).collect(), cx);
+                let hit = |id: &str| self.boxes.get(id).is_some_and(|r| r.overlaps(rect));
+                let mut selected: Vec<_> = self.selected.iter().filter(|id| !hit(id)).cloned().collect();
+                if self.auto {
+                    let order = layout::placement_order(&self.nodes, &self.visible_nodes(), &self.frames);
+                    selected.extend(order.into_iter().filter(|id| hit(id)));
+                } else {
+                    selected.extend(self.nodes.iter().map(key).filter(|id| hit(id)).map(str::to_owned));
+                }
+                self.select(selected, cx);
             }
             Some(Drag::Select { end: None, .. }) => {}
             Some(Drag::Wire { source, mut sources, start, moved, left, port, .. }) => {
                 let inward = port == Port::Input;
                 let version = inward && self.node(&source).is_some_and(|n| self.can_fork_version(n));
                 let moved = moved || (start.0 - pos.0).hypot(start.1 - pos.1) > 4.;
-                let hit = moved.then(|| self.hit(world, true)).flatten();
+                let hit = moved.then(|| self.wire_hit(&source, world)).flatten();
                 match hit.as_ref().map(|id| (id, self.wire_action(&source, port, id))) {
                     Some((target, WireAction::Version)) => {
                         if let Some(link) = self.node(target).map(edit::input) {
@@ -415,6 +436,7 @@ impl Canvas {
                         self.connect(&links, target, window, cx);
                     }
                     Some((_, WireAction::Cycle)) => toast::error(cx, t("canvas.wire.loop")),
+                    Some((_, WireAction::Queued)) => toast::error(cx, t("canvas.run.locked")),
                     Some((id, WireAction::Refused)) if !self.auto => {
                         if id != &source {
                             toast::error(cx, t("canvas.wire.refused"));
@@ -639,7 +661,7 @@ impl Canvas {
 
     pub(super) fn surface(&mut self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let hit = match &self.drag {
-            Some(Drag::Wire { moved: true, end, .. }) => self.hit(*end, true),
+            Some(Drag::Wire { source, moved: true, end, .. }) => self.wire_hit(source, *end),
             _ => None,
         };
         let preview = self.placed_wire_preview(hit.is_none());
@@ -712,9 +734,8 @@ impl Canvas {
         let mut counts = HashMap::new();
         let membership = self.pending_membership();
         let target = match &self.drag {
-            Some(Drag::Wire { source, port, .. }) => {
-                hit.filter(|id| !matches!(self.wire_action(source, *port, id), WireAction::Cycle | WireAction::Refused))
-            }
+            Some(Drag::Wire { source, port, .. }) => hit
+                .filter(|id| !matches!(self.wire_action(source, *port, id), WireAction::Cycle | WireAction::Queued | WireAction::Refused)),
             _ => None,
         };
         let mut lifted = Vec::new();
@@ -726,7 +747,7 @@ impl Canvas {
                 _ => false,
             };
             if let Some(card) = self.card(n, tags.get(id).map_or(&[], Vec::as_slice), target.as_deref() == Some(id), moving, p, cx) {
-                if moving {
+                if moving || matches!(&self.drag, Some(Drag::Wire { source, moved: true, .. }) if !self.auto && source == id) {
                     lifted.push(card);
                 } else {
                     stage = stage.child(card);

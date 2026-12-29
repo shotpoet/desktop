@@ -26,13 +26,18 @@ impl Canvas {
         self.send_launch(path, body, review, None, cx);
     }
 
+    // 隐藏节点没有屏幕矩形，按最后一次待保存的拖动计算位置
+    pub(in crate::canvas) fn placed_rect<'a>(&self, node: &'a Value, sizes: &mut layout::NodeSizes<'a>) -> Option<Rect> {
+        if let Some(rect) = self.boxes.get(key(node)) {
+            return Some(*rect);
+        }
+        let point = manage::frames::point_of(self.pending_move(key(node)).unwrap_or(node));
+        layout::positioned(point).then(|| Rect { x: num(&point["x"]), y: num(&point["y"]), ..sizes.rect(node) })
+    }
+
     pub(in crate::canvas) fn occupied_nodes(&self) -> Vec<Rect> {
         let mut sizes = layout::NodeSizes::new(&self.nodes);
-        self.nodes
-            .iter()
-            .chain(self.pending_nodes())
-            .filter_map(|n| self.boxes.get(key(n)).copied().or_else(|| layout::positioned(n).then(|| sizes.rect(n))))
-            .collect()
+        self.nodes.iter().chain(self.pending_nodes()).filter_map(|n| self.placed_rect(n, &mut sizes)).collect()
     }
 
     pub(in crate::canvas) fn place(&mut self, body: Value, cx: &mut Context<Self>) {

@@ -277,13 +277,14 @@ impl Canvas {
 
     pub(super) fn set_parameters(
         &mut self,
-        value: Value,
+        mut value: Value,
         reset_text: bool,
         reset_extra: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let edit = self.inspector.active.as_mut().unwrap();
+        wiring::clear_replaced_points(array(&edit.value["inputs"]), &mut value);
         edit.value = value;
         if reset_text {
             edit.editor.update(cx, |state, cx| state.set_value(display_prompt(&edit.value), window, cx));

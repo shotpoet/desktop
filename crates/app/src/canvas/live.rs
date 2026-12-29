@@ -48,7 +48,7 @@ pub(super) struct Room {
     pub(super) member_tag: String,
     peers: BTreeMap<String, members::Participant>,
     members: members::Members,
-    point: Option<XY>,
+    pub(super) point: Option<XY>,
     online: Option<bool>,
     comments: comments::Comments,
     sharing: share::Sharing,
@@ -140,6 +140,20 @@ impl Canvas {
         let Some(connection) = self.room.connection.clone() else { return };
         if self.room.stream.is_some() && self.read_only == self.room.outgoing.is_none() {
             return;
+        }
+        // 访客升级为可编辑时，只读期间的指针和选区不随首次在场消息发出
+        if self.guest && self.room.stream.is_some() && !self.read_only {
+            self.room.point = None;
+            self.selected.clear();
+            self.card_press = None;
+            self.inspector.pending_reveal = None;
+            if self.panel == Some(super::Panel::Selection) {
+                self.panel = None;
+                self.anchor = None;
+            }
+            if matches!(self.drag, Some(super::Drag::Select { .. })) {
+                self.drag = None;
+            }
         }
         // 服务端在订阅时决定是否接收成员与评论事件，权限变化后重新加入
         self.room.online = None;
