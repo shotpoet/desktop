@@ -15,7 +15,7 @@ const SHOTS: &str = "shots";
 const SCENES: &str = "scenes";
 const PEOPLE: &str = "characters";
 pub(super) const MAX_SHOTS: usize = 60;
-const MAX_ELEMENTS: usize = 20;
+pub(super) const MAX_ELEMENTS: usize = 20;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Cell {
@@ -153,16 +153,20 @@ pub(super) fn conflicting_cells(old: &Value, current: &Value) -> String {
 }
 
 fn add(script: &mut Value, group: &str, index: usize) {
-    let shot_id = (group == SHOTS).then(|| {
-        loop {
-            let key = format!("sh{}", new_key());
-            if [SHOTS, PEOPLE, SCENES].iter().all(|&field| array(&script[field]).iter().all(|row| id(row) != key)) {
-                break key;
-            }
+    let prefix = match group {
+        SHOTS => "sh",
+        PEOPLE => "ch",
+        SCENES => "lo",
+        _ => return,
+    };
+    let key = loop {
+        let key = format!("{prefix}{}", new_key());
+        if [SHOTS, PEOPLE, SCENES].iter().all(|&field| array(&script[field]).iter().all(|row| id(row) != key)) {
+            break key;
         }
-    });
+    };
     let Some(rows) = script[group].as_array_mut() else { return };
-    if let Some(key) = shot_id {
+    if group == SHOTS {
         if rows.len() >= MAX_SHOTS || index > rows.len() {
             return;
         }
@@ -170,9 +174,6 @@ fn add(script: &mut Value, group: &str, index: usize) {
         let row = json!({"id":key,"characters":[],"scene":scene,"seconds":5,"action":"","image":"","video":"","dialogue":""});
         rows.insert(index, row);
     } else if rows.len() < MAX_ELEMENTS {
-        let prefix = if group == PEOPLE { "c" } else { "l" };
-        let n = rows.iter().filter_map(|item| id(item).strip_prefix(prefix)?.parse::<u64>().ok()).max().unwrap_or(0).saturating_add(1);
-        let key = format!("{prefix}{n}");
         rows.push(json!({"id":key,"name":"","prompt":""}));
     }
 }

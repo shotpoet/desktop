@@ -77,20 +77,20 @@ fn merge_cells(base: &mut Value, local: &mut Value, remote: &Value, theirs: bool
     conflict
 }
 
-// 原有分镜顺序不变时，把服务端新增行同时补入编辑基准和本地草稿。同一位置先排已保存的行
-fn align_insertions(old: &mut Vec<Value>, mine: &mut Vec<Value>, next: &[Value], history: bool) -> Option<()> {
+// 原有行顺序不变时，把服务端新增行同时补入编辑基准和本地草稿。同一位置先排已保存的行
+fn align_insertions(old: &mut Vec<Value>, mine: &mut Vec<Value>, next: &[Value], limit: usize, allow_removal: bool) -> Option<()> {
     let mut cursor = 0;
     for (i, row) in next.iter().enumerate() {
         let id = row["id"].as_str()?;
         if let Some(before) = old.get(i).filter(|r| r["id"] == id) {
-            // 撤销栈中允许缺少本次编辑新加、且队友未修改的分镜
+            // 本地删除或撤销新增的行，队友不能有改动
             if let Some(offset) = mine[cursor..].iter().position(|r| r["id"] == id) {
                 cursor += offset + 1;
-            } else if !history || before != row || mine[..cursor].iter().any(|r| r["id"] == id) {
+            } else if !allow_removal || before != row || mine[..cursor].iter().any(|r| r["id"] == id) {
                 return None;
             }
         } else {
-            if id.is_empty() || mine.len() >= script::MAX_SHOTS || old.iter().chain(mine.iter()).any(|r| r["id"] == id) {
+            if id.is_empty() || mine.len() >= limit || old.iter().chain(mine.iter()).any(|r| r["id"] == id) {
                 return None;
             }
             old.insert(i, row.clone());
@@ -101,10 +101,17 @@ fn align_insertions(old: &mut Vec<Value>, mine: &mut Vec<Value>, next: &[Value],
     (old.len() == next.len()).then_some(())
 }
 
+fn references_removed(shot: &Value, removed: &HashSet<String>) -> bool {
+    removed.contains(string(&shot["scene"]))
+        || array(&shot["characters"]).iter().any(|id| removed.contains(string(id)))
+        || string(&shot["image"]).split("@[").skip(1).any(|s| s.split_once(']').is_some_and(|(id, _)| removed.contains(id.trim())))
+}
+
 // 编辑基准遵循服务端行序，本地保留调整后的行序，按标识逐格合并
 fn merge_reordered(base: &mut Value, local: &mut Value, remote: &Value, theirs: bool, history: bool) -> Option<bool> {
     let mut previous = base.clone();
     let mut merged = local.clone();
+    let mut removed = HashSet::new();
     let mut conflict = merge_cells(&mut previous, &mut merged, remote, theirs, &GROUPS);
     for group in GROUPS {
         if base.get(group).is_none() && local.get(group).is_none() && remote.get(group).is_none() {
@@ -113,8 +120,26 @@ fn merge_reordered(base: &mut Value, local: &mut Value, remote: &Value, theirs: 
         let old = previous[group].as_array_mut()?;
         let mine = merged[group].as_array_mut()?;
         let next = remote[group].as_array()?;
-        if group == "shots" && next.len() > old.len() && !same_ids(old, mine) {
-            align_insertions(old, mine, next, history)?;
+        // 角色和场景按标识增删。先对齐队友删除的项，再合并双方新增的项
+        if group != "shots" {
+            for i in (0..old.len()).rev() {
+                let id = old[i]["id"].as_str()?;
+                if next.iter().any(|r| r["id"] == id) {
+                    continue;
+                }
+                if let Some(index) = mine.iter().position(|r| r["id"] == id) {
+                    if mine[index] != old[i] {
+                        return None;
+                    }
+                    mine.remove(index);
+                }
+                removed.insert(id.to_owned());
+                old.remove(i);
+            }
+        }
+        if next.len() > old.len() && !same_ids(old, mine) {
+            let limit = if group == "shots" { script::MAX_SHOTS } else { script::MAX_ELEMENTS };
+            align_insertions(old, mine, next, limit, history || group != "shots")?;
         }
         let local_in_order = same_ids(old, mine);
         let remote_in_order = same_ids(old, next);
@@ -135,9 +160,11 @@ fn merge_reordered(base: &mut Value, local: &mut Value, remote: &Value, theirs: 
         }
         for (i, before) in old.iter().enumerate() {
             let Some(index) = ids.remove(before["id"].as_str()?) else {
-                // 删除角色或场景会联动修改引用，只有对方未改动的分镜可以直接删除
                 let other = if local_in_order { &mine[i] } else { &next[i] };
-                if !both_moved && group == "shots" && other == before {
+                if !both_moved && other == before {
+                    if group != "shots" {
+                        removed.insert(before["id"].as_str()?.to_owned());
+                    }
                     continue;
                 }
                 return None;
@@ -151,6 +178,13 @@ fn merge_reordered(base: &mut Value, local: &mut Value, remote: &Value, theirs: 
         }
         previous[group] = Value::Array(baseline);
         merged[group] = Value::Array(rows);
+    }
+    // 标识在脚本内唯一，删除或撤销新增时保留队友仍在引用的角色和场景
+    let mut ids = HashSet::new();
+    if GROUPS.iter().flat_map(|&group| array(&merged[group])).any(|row| !ids.insert(string(&row["id"])))
+        || (!removed.is_empty() && array(&merged["shots"]).iter().any(|shot| references_removed(shot, &removed)))
+    {
+        return None;
     }
     *base = previous;
     *local = merged;
