@@ -7,6 +7,7 @@ use shotpoet_core::agent::Preference;
 
 use super::nav;
 use super::widgets::date_medium;
+use crate::editors::{Settings, Tool};
 use crate::i18n::{t, t_with};
 use crate::store::AppStore;
 use crate::theme::{Palette, ThemeExt, Typography};
@@ -72,6 +73,7 @@ pub struct SettingsDialog {
     ratio: String,
     resolution: String,
     own_channel: bool,
+    editor: Option<Tool>,
     initial: (String, String, bool),
     ratios: Vec<String>,
     resolutions: Vec<String>,
@@ -121,6 +123,7 @@ impl SettingsDialog {
             ratio: initial.0.clone(),
             resolution: initial.1.clone(),
             own_channel: initial.2,
+            editor: None,
             initial,
             ratios,
             resolutions,
@@ -134,8 +137,13 @@ impl SettingsDialog {
             return;
         }
 
+        let editor = self.editor;
+        let apply_editor = move |cx: &mut App| editor.is_none_or(|tool| Settings { tool, ..cx.global::<Settings>().clone() }.apply(cx));
+
         if self.ratio == self.initial.0 && self.resolution == self.initial.1 && self.own_channel == self.initial.2 {
-            cx.emit(DismissEvent);
+            if apply_editor(cx) {
+                cx.emit(DismissEvent);
+            }
             return;
         }
 
@@ -144,7 +152,7 @@ impl SettingsDialog {
         let done = move |ok: bool, cx: &mut App| {
             entity.update(cx, |this, cx| {
                 this.saving = false;
-                if ok {
+                if ok && apply_editor(cx) {
                     cx.emit(DismissEvent);
                 }
                 cx.notify();
@@ -179,6 +187,8 @@ impl Render for SettingsDialog {
         let content = div()
             .id("settings")
             .track_focus(&self.focus)
+            .min_h_0()
+            .overflow_y_scroll()
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
                     cx.stop_propagation();
@@ -209,6 +219,18 @@ impl Render for SettingsDialog {
                     })
                 },
             ))
+            .when(self.episode.is_none(), |column| {
+                let target = cx.entity();
+                let tool = self.editor.unwrap_or(cx.global::<Settings>().tool);
+                column.child(div().mt(px(24.)).mb(px(8.)).t_body_strong().child(t("editors.default"))).child(
+                    crate::ui::segmented::segmented("settings-editor", Tool::options(), &tool, cx, move |tool, _, cx| {
+                        target.update(cx, |this, cx| {
+                            this.editor = Some(tool);
+                            cx.notify();
+                        });
+                    }),
+                )
+            })
             .when(self.episode.is_none() && has_channels, |column| {
                 column.child(
                     div()

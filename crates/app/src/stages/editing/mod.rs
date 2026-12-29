@@ -19,6 +19,7 @@ use crate::ui::icon;
 mod bar;
 mod cut;
 pub(crate) mod erase;
+mod external;
 mod rough;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -109,6 +110,7 @@ pub(crate) struct CutRename {
 
 pub struct EditingStage {
     pub(crate) cut_view: CutView,
+    transfer: Option<external::Transfer>,
     rough: Option<Entity<rough::RoughDialog>>,
     erase: Option<Entity<erase::EraseDialog>>,
     pub(crate) store: Entity<AppStore>,
@@ -159,6 +161,14 @@ impl EditingStage {
     pub fn new(store: Entity<AppStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
         cx.observe_global::<crate::theme::Theme>(|_, cx| cx.notify()).detach();
+        cx.observe_global::<crate::editors::Settings>(|_, cx| cx.notify()).detach();
+        cx.subscribe(&store, |this, _, event: &crate::store::StoreEvent, cx| {
+            if matches!(event, crate::store::StoreEvent::ProjectChanged) {
+                this.transfer = None;
+                cx.notify();
+            }
+        })
+        .detach();
 
         let name_input = cx.new(|cx| InputState::new(window, cx));
         let text_input = cx.new(|cx| TextareaState::new(window, cx).placeholder(t("agent.editing.textDefault")));
@@ -231,6 +241,7 @@ impl EditingStage {
 
         Self {
             cut_view: CutView::Closed,
+            transfer: None,
             rough: None,
             erase: None,
             store,
@@ -666,6 +677,9 @@ impl EditingStage {
 impl Render for EditingStage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.theme();
+        if self.cut_view == CutView::Closed && self.store.read(cx).canvas_board.is_some() {
+            return div().id("canvas-editor-status").v_flex().flex_none().children(self.transfer_status(p, cx));
+        }
         let loaded = self.store.read(cx).board.is_some();
 
         self.last_size = window.viewport_size();
@@ -797,7 +811,7 @@ impl EditingStage {
                 .into_any_element();
         }
 
-        let bar = self.render_bar(p, cx);
+        let bar = div().v_flex().flex_none().child(self.render_bar(p, cx)).children(self.transfer_status(p, cx));
 
         if !has_edit && self.cut_view != CutView::Closed {
             let failed = self.store.read(cx).editing.cuts_failed;

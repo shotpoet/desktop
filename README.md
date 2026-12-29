@@ -32,6 +32,16 @@ The first time you select a folder, the app binds it to the current site and wor
 
 In Manage account → MCP, turn on Include Canvas when creating a personal access token. It is off by default. An external agent can use the site's MCP tools to read personal canvases, edit nodes, insert templates and remove drafts created with that grant. A Canvas badge marks enabled tokens and apps. Team workspaces are outside this permission.
 
+## Video editors
+
+Open the account menu and choose **Video editor** to set the default for all projects and canvases on this device. You can also change it in **Project settings**. Use **Check connection** to test an external editor.
+
+- **ShotPoet** is the default. Add canvas selections to the built-in timeline, edit clips and captions, and export MP4.
+- **[Jianying MCP](https://jianying.com/jianying-pc-mcp.md)** requires macOS or Windows x64, Node.js 18.17 or later and a signed-in copy of Jianying Pro 11.9.1 or later. On first use, `npx` downloads `@capcut/jianying-mcp@0.8.123`. Jianying creates a multitrack draft from the media and editing instructions. Tasks use Jianying credits. The connector accepts up to 2,999 characters of instructions. More than 10 files are imported in batches into the same draft. Stopping progress tracking leaves submitted tasks in Jianying.
+- **[Concat](https://github.com/jub0t/Concat/releases)** runs locally. ShotPoet looks for Concat in standard locations and on `PATH`. You can also choose the app, executable or AppImage. Each transfer creates a separate project with its own media under `ShotPoet/Concat` in your Videos or Movies folder, or in your home directory if that folder is unavailable.
+
+With an external editor selected, choose **Send to** in the editing toolbar or on a canvas selection or frame. Confirm to send the current timeline or just the selected clips. Review effects, transitions and text in the external editor. Changes there stay in the new project. MP4 export remains available in ShotPoet.
+
 ## Native Canvas
 
 Select **New project** and choose **Canvas** or **Agent**. You can also pick either type directly on the home page. **All projects** lists both types by recent activity. Filter by type or use the badges on project cards, in the sidebar and beside project titles. A new canvas opens with the first draft selected for its creator. Other members can edit the same draft. The **Canvas** page includes the link entry for shared boards. You can link a Canvas project to an Agent project. In the storyboard, select a segment and click **Send to Canvas**, then **Open canvas** to jump to the corresponding node in the app. Use the back button in the upper-left corner to return to the previous view.

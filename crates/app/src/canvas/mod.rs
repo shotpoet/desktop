@@ -624,14 +624,8 @@ impl Canvas {
             hud = hud
                 .when(count > 0, |d| {
                     d.child(
-                        surface::named_tool(
-                            "board-to-cut",
-                            "agent-editing",
-                            t_with("canvas.menu.toTimeline", &[("count", count.to_string())]),
-                            false,
-                            p,
-                        )
-                        .on_click(cx.listener(|this, _, window, cx| this.toggle_cut(true, window, cx))),
+                        surface::named_tool("board-to-cut", "agent-editing", crate::canvas::cut::label(count, cx), false, p)
+                            .on_click(cx.listener(|this, _, window, cx| this.toggle_cut(true, window, cx))),
                     )
                 })
                 .child(

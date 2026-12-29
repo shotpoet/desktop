@@ -6,6 +6,7 @@ use gpui_kit::*;
 
 use super::billing::BillingPanel;
 use super::channels::ChannelsPanel;
+use super::editors::EditorsPanel;
 use super::folder::FolderPanel;
 use super::mcp::McpPanel;
 use super::profile::ProfilePanel;
@@ -26,11 +27,13 @@ pub enum Tab {
     Referral,
     Mcp,
     Folder,
+    Editors,
     Channels,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 8] = [Tab::Profile, Tab::Usage, Tab::Billing, Tab::Team, Tab::Referral, Tab::Mcp, Tab::Folder, Tab::Channels];
+    pub const ALL: [Tab; 9] =
+        [Tab::Profile, Tab::Usage, Tab::Billing, Tab::Team, Tab::Referral, Tab::Mcp, Tab::Folder, Tab::Editors, Tab::Channels];
 
     fn accessible(self, store: &AppStore) -> Self {
         match self {
@@ -51,6 +54,7 @@ impl Tab {
             Tab::Referral => "referral",
             Tab::Mcp => "mcp",
             Tab::Folder => "folder",
+            Tab::Editors => "editors",
             Tab::Channels => "channels",
         }
     }
@@ -64,6 +68,7 @@ impl Tab {
             Tab::Referral => "referral",
             Tab::Mcp => "cube",
             Tab::Folder => "download",
+            Tab::Editors => "agent-editing",
             Tab::Channels => "layers",
         }
     }
@@ -86,6 +91,7 @@ pub struct AccountDialog {
     referral: Entity<ReferralPanel>,
     mcp: Entity<McpPanel>,
     folder: Entity<FolderPanel>,
+    editors: Entity<EditorsPanel>,
     channels: Entity<ChannelsPanel>,
 }
 
@@ -104,6 +110,7 @@ impl AccountDialog {
             referral: cx.new(|cx| ReferralPanel::new(store.clone(), window, cx)),
             mcp: cx.new(|cx| McpPanel::new(store.clone(), window, cx)),
             folder: cx.new(|cx| FolderPanel::new(store.clone(), window, cx)),
+            editors: cx.new(EditorsPanel::new),
             channels: cx.new(|cx| ChannelsPanel::new(store.clone(), window, cx)),
             store,
         };
@@ -140,6 +147,7 @@ impl AccountDialog {
             Tab::Referral => store.load_referral(1, cx),
             Tab::Mcp => store.load_tokens(cx),
             Tab::Folder => store.load_recent_roots(cx),
+            Tab::Editors => {}
             Tab::Channels => {
                 store.load_channels(cx);
                 store.load_models(cx);
@@ -215,6 +223,7 @@ impl Render for AccountDialog {
             Tab::Referral => self.referral.clone().into_any_element(),
             Tab::Mcp => self.mcp.clone().into_any_element(),
             Tab::Folder => self.folder.clone().into_any_element(),
+            Tab::Editors => self.editors.clone().into_any_element(),
             Tab::Channels => self.channels.clone().into_any_element(),
         };
 

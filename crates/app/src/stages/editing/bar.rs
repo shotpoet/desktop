@@ -48,13 +48,14 @@ impl EditingStage {
         let scope = store.editing_scope();
         let edits = store.scope_edits();
         let current = store.current_edit();
-        let versions = self.versions(cx);
         let (timeline, layout) = self.snapshot(cx);
-        let _ = timeline;
         let Some(board) = board else { return div().into_any_element() };
 
+        let narrow = self.bounds_of("body").is_some_and(|bounds| f32::from(bounds.size.width) < 768.);
+        let compact = narrow && cx.global::<crate::editors::Settings>().tool != crate::editors::Tool::ShotPoet;
         let episode = board.episodes.iter().find(|episode| episode.key == scope);
         let scope_label = match episode {
+            Some(episode) if compact => episode_tag(episode.number),
             Some(episode) => format!(
                 "{}{}",
                 episode_tag(episode.number),
@@ -66,6 +67,7 @@ impl EditingStage {
         let menu = self.menu.clone();
 
         let scope_pill = pill("scope-pill", open(&menu, |menu| matches!(menu, Menu::Scope)), p)
+            .when(compact, |d| d.px_2().gap_1())
             .tip(t("agent.editing.episodes"))
             .child(div().min_w_0().truncate().child(scope_label))
             .child(icon("chevron-down", 16, p.secondary))
@@ -78,7 +80,8 @@ impl EditingStage {
         let collection = scope.is_empty();
         let cuts_pill = (!(collection && edits.is_empty())).then(|| {
             pill("cuts-pill", open(&menu, |menu| matches!(menu, Menu::Cuts)), p)
-                .child(icon("layers", 16, p.secondary))
+                .when(compact, |d| d.px_2().gap_1())
+                .when(!compact, |d| d.child(icon("layers", 16, p.secondary)))
                 .child(div().min_w_0().truncate().child(current.as_ref().map_or_else(|| t("agent.editing.cuts"), |edit| edit.name.clone())))
                 .child(icon("chevron-down", 16, p.secondary))
                 .child(self.measure("pill:cuts"))
@@ -89,11 +92,9 @@ impl EditingStage {
                 }))
         });
 
-        let version_pill = current.is_some().then(|| self.version_menu.clone());
-
-        // 顶栏宽度不足 768 时分享与导出只显示图标
-        let narrow = self.bounds_of("body").is_some_and(|bounds| f32::from(bounds.size.width) < 768.0);
-        let share_enabled = !versions.is_empty();
+        let share_enabled = current.as_ref().is_some_and(|edit| !super::VersionMenu::versions(store, &edit.key, &edit.episode).is_empty());
+        let show_versions = !compact || share_enabled;
+        let version_pill = (current.is_some() && show_versions).then(|| self.version_menu.clone());
         let export_enabled = current.is_some() && layout.duration > 0.0;
 
         let share = div()
@@ -159,8 +160,11 @@ impl EditingStage {
                 }))
             });
 
-        if store.canvas_board.is_some() {
-            return self.cut_bar(cuts_pill.map(IntoElement::into_any_element), export.into_any_element(), p, cx);
+        let canvas = store.canvas_board.is_some();
+        let export =
+            self.editor_actions(export, current.is_some() && timeline.tracks.iter().any(|track| !track.items.is_empty()), narrow, p, cx);
+        if canvas {
+            return self.cut_bar(cuts_pill.map(IntoElement::into_any_element), export, p, cx);
         }
         div()
             .h_flex()
@@ -175,28 +179,9 @@ impl EditingStage {
             .children(cuts_pill)
             .children(version_pill)
             .child(div().flex_1().min_w_0())
-            .child(share)
+            .when(show_versions, |bar| bar.child(share))
             .child(export)
             .into_any_element()
-    }
-
-    /// 这套方案的成片版本（新的在前）
-    pub(super) fn versions(&self, cx: &App) -> Vec<shotpoet_editor::Export> {
-        let store = self.store.read(cx);
-        let (Some(board), Some(edit)) = (store.board.as_ref(), store.current_edit()) else { return Vec::new() };
-
-        let mut versions: Vec<_> = board
-            .exports
-            .iter()
-            .filter(|item| {
-                item.status == "done"
-                    && (item.edit.as_deref() == Some(edit.key.as_str()) || (item.edit.is_none() && item.episode == edit.episode))
-            })
-            .cloned()
-            .collect();
-
-        versions.sort_by_key(|item| std::cmp::Reverse(item.number));
-        versions
     }
 
     pub(super) fn finish_rename(&mut self, event: Option<&InputEvent>, cx: &mut Context<Self>) {

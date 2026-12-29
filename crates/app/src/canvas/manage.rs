@@ -199,16 +199,15 @@ impl Canvas {
                 let count = self.clips_for(Some(&id)).len();
                 if count > 0 {
                     body = body.child(
-                        button::outline("cut-frame", t_with("canvas.menu.toTimeline", &[("count", count.to_string())]))
-                            .small()
-                            .icon("agent-editing")
-                            .on_click(cx.listener({
+                        button::outline("cut-frame", crate::canvas::cut::label(count, cx)).small().icon("agent-editing").on_click(
+                            cx.listener({
                                 let id = id.clone();
                                 move |this, _, window, cx| {
                                     let clips = this.clips_for(Some(&id));
                                     this.open_cut(Some(clips), window, cx)
                                 }
-                            })),
+                            }),
+                        ),
                     );
                 }
                 if items.clone().any(|n| matches!(n["kind"].as_str(), Some("draft" | "generation" | "script" | "text"))) {

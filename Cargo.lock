@@ -7327,6 +7327,7 @@ dependencies = [
  "shotpoet-runner",
  "smallvec",
  "sys-locale",
+ "tempfile",
  "time",
  "tiny-skia",
  "tokio",

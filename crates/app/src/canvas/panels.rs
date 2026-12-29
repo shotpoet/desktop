@@ -347,7 +347,7 @@ impl Canvas {
                 let count = self.clips().len();
                 if count > 0 && self.owner() {
                     body = body.child(
-                        row("send-to-cut", "agent-editing", t_with("canvas.menu.toTimeline", &[("count", count.to_string())]), p)
+                        row("send-to-cut", "agent-editing", crate::canvas::cut::label(count, cx), p)
                             .on_click(cx.listener(|this, _, window, cx| this.toggle_cut(true, window, cx))),
                     );
                 }

@@ -1,10 +1,18 @@
 //! 画布与剪辑台共享资源库和登录会话，方案、播放头和历史记录归当前画布所有
 
 use super::*;
+use crate::editors::{Settings, Tool};
 use crate::stages::editing::{CutView, EditingStage};
 use crate::store::CanvasFilm;
 use shotpoet_core::agent::{Output, Upload};
 use shotpoet_editor::{Item, Material, MaterialKind};
+
+pub(super) fn label(count: usize, cx: &App) -> String {
+    match cx.global::<Settings>().tool {
+        Tool::ShotPoet => t_with("canvas.menu.toTimeline", &[("count", count.to_string())]),
+        tool => t_with("editors.sendSelected", &[("tool", tool.label()), ("count", count.to_string())]),
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Cut {
@@ -351,6 +359,15 @@ impl Canvas {
         } else if !self.cut.open() {
             self.refresh_cuts(cx);
         }
+        if cx.global::<Settings>().tool != Tool::ShotPoet
+            && let Some(clips) = insert
+        {
+            if let Some(stage) = &self.cut.stage {
+                stage.update(cx, |stage, cx| stage.request_editor(Some(clips), cx));
+            }
+            cx.notify();
+            return;
+        }
         if !self.cut.open() {
             self.set_cut_view(CutView::Dock, cx);
         }
@@ -458,10 +475,10 @@ impl Canvas {
     }
 
     pub(super) fn cut_view(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
-        if !self.cut.open() {
-            return None;
-        }
         let stage = self.cut.stage.as_ref()?.clone();
+        if !self.cut.open() {
+            return Some(stage.into_any_element());
+        }
         let p = cx.theme();
         let max = (f32::from(window.viewport_size().height) - chrome::TITLE_BAR - 160.).max(240.);
         let height = self.cut.height.unwrap_or(320.).clamp(240., max);

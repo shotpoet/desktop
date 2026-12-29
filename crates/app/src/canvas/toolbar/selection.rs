@@ -130,7 +130,7 @@ impl Canvas {
         });
         if self.owner() {
             let clips = self.clips().len();
-            let label = t_with("canvas.menu.toTimeline", &[("count", clips.to_string())]);
+            let label = crate::canvas::cut::label(clips, cx);
             let cut = surface::named_tool("selection-cut", "agent-editing", label, false, p);
             let save = tool("selection-download", "download", "canvas.menu.downloadSelected", false, p);
             width += 83.;

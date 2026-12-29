@@ -19,6 +19,7 @@ mod billing;
 mod channels;
 mod dialog;
 mod drawer;
+mod editors;
 mod folder;
 mod mcp;
 mod ownmodels;
@@ -406,6 +407,7 @@ impl Footer {
         entries.extend([
             Entry::Item(Item::new(t("account.team.membership"), open_tab(Tab::Team)).icon("group")),
             Entry::Item(Item::new(t("nav.folder"), open_tab(Tab::Folder)).icon("download")),
+            Entry::Item(Item::new(t("account.tabs.editors"), open_tab(Tab::Editors)).icon("agent-editing")),
         ]);
         if store.read(cx).account.workspace.is_none() {
             entries.push(Entry::Item(Item::new(t("nav.channels"), open_tab(Tab::Channels)).icon("layers")));
