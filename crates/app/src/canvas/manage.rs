@@ -7,6 +7,11 @@ pub(super) mod templates;
 use super::surface::tool;
 use super::*;
 
+// 画框标签和成员操作共用最后一次拖动的归属，空字符串表示已经移出
+pub(super) fn member_frame<'a>(node: &'a Value, pending: &HashMap<&str, &'a str>) -> Option<&'a str> {
+    pending.get(key(node)).copied().or_else(|| node["frame"].as_str()).filter(|id| !id.is_empty())
+}
+
 #[derive(Default)]
 pub(super) struct Manage {
     pub(super) list: panels::List,
@@ -141,7 +146,8 @@ impl Canvas {
             );
         }
         body = body.child(colors);
-        let items = self.nodes.iter().filter(|n| n["frame"] == id);
+        let membership = self.pending_membership();
+        let items = self.nodes.iter().filter(|n| member_frame(n, &membership) == Some(id.as_str()));
         let ids: Vec<_> = items.clone().filter(|n| n["kind"] == "draft" && n["bypass"] != true).map(|n| key(n).to_owned()).collect();
         if self.owner() && !ids.is_empty() {
             body = body.child(

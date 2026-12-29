@@ -435,18 +435,23 @@ impl Canvas {
                         this.frame(cx);
                     })));
                 }
+                let membership = self.pending_membership();
+                let homes: Vec<_> =
+                    self.selected.iter().filter_map(|key| self.node(key)).map(|n| manage::member_frame(n, &membership)).collect();
                 for frame in &self.frames {
                     let id = key(frame).to_owned();
-                    if !self.selected.iter().any(|k| self.node(k).is_some_and(|n| n["frame"] != id)) {
+                    if homes.iter().all(|&home| home == Some(id.as_str())) {
                         continue;
                     }
-                    let text = format!("{}  {}", t("canvas.menu.moveToFrameTitle"), frame["title"].as_str().unwrap_or_default());
+                    let title =
+                        frame["title"].as_str().filter(|s| !s.is_empty()).map(str::to_owned).unwrap_or_else(|| t("canvas.frames.untitled"));
+                    let text = format!("{}  {}", t("canvas.menu.moveToFrameTitle"), title);
                     body = body.child(
                         row(SharedString::from(format!("move-to-{id}")), "layers", text, p)
                             .on_click(cx.listener(move |this, _, _, cx| this.move_to_frame(&id, cx))),
                     );
                 }
-                if self.selected.iter().any(|id| self.node(id).is_some_and(|n| n["frame"].as_str().is_some_and(|k| !k.is_empty()))) {
+                if self.auto && homes.iter().any(Option::is_some) {
                     body = body.child(
                         item("minus", "canvas.menu.removeFromFrame").on_click(cx.listener(|this, _, _, cx| this.move_to_frame("", cx))),
                     );

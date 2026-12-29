@@ -9,6 +9,15 @@ pub(super) use preview::WirePreview;
 use super::*;
 use std::time::Instant;
 
+enum WireAction {
+    Version,
+    Reverse,
+    Append,
+    Continue,
+    Cycle,
+    Refused,
+}
+
 pub(super) struct Glide {
     start: Instant,
     from: (XY, f32),
@@ -183,7 +192,7 @@ impl Canvas {
                 self.flush_inspector(cx);
                 let sources = self.wire_sources(&id, port);
                 self.wire_preview = if !self.auto && port == Port::Output { self.preview_wire(&sources, world, cx) } else { None };
-                self.drag = Some(Drag::Wire { source: id, sources, start: pos, end: world, left: port == Port::Input, port });
+                self.drag = Some(Drag::Wire { source: id, sources, start: pos, moved: false, end: world, left: port == Port::Input, port });
             } else if multi {
                 let mut next = self.selected.clone();
                 next.retain(|k| k != &id);
@@ -275,7 +284,11 @@ impl Canvas {
                 }
                 *end = Some(pos);
             }
-            Some(Drag::Wire { source, end, left, .. }) => {
+            Some(Drag::Wire { source, start, moved, end, left, .. }) => {
+                if !*moved && (pos.0 - start.0).hypot(pos.1 - start.1) <= 4. {
+                    return;
+                }
+                *moved = true;
                 *end = world;
                 if !self.auto
                     && let Some(r) = self.boxes.get(source)
@@ -313,22 +326,28 @@ impl Canvas {
         }
     }
 
-    fn accepts_wire(&self, source: &str, port: Port, target: &str) -> bool {
-        let (Some(from), Some(to)) = (self.node(source), self.node(target)) else { return false };
+    // 高亮与松手共享方向和环路检查，松手时以最新的协作数据为准
+    fn wire_action(&self, source: &str, port: Port, target: &str) -> WireAction {
         if self.read_only || source == target {
-            return false;
+            return WireAction::Refused;
         }
-        if port == Port::Input {
-            return if from["kind"] == "generation" {
-                self.version_role(from, &edit::input(to)).is_some()
-            } else {
-                self.accepts_inputs(from) && edit::can_feed(to)
-            };
+        let (Some(from), Some(to)) = (self.node(source), self.node(target)) else { return WireAction::Refused };
+        if port == Port::Input && from["kind"] == "generation" {
+            return if self.version_role(from, &edit::input(to)).is_some() { WireAction::Version } else { WireAction::Refused };
         }
-        if to["kind"] == "draft" {
-            return self.accepts_inputs(to);
+        if port != Port::Input && to["kind"] == "draft" {
+            if !self.accepts_inputs(to) {
+                return WireAction::Refused;
+            }
+            return if self.creates_cycle(source, target) { WireAction::Cycle } else { WireAction::Append };
         }
-        (self.auto || from["kind"] == "draft") && edit::can_feed(to)
+        if !edit::can_feed(to) {
+            return WireAction::Refused;
+        }
+        if from["kind"] == "draft" && self.accepts_inputs(from) {
+            return if self.creates_cycle(target, source) { WireAction::Cycle } else { WireAction::Reverse };
+        }
+        if self.auto && port != Port::Input && from["kind"] != "draft" { WireAction::Continue } else { WireAction::Refused }
     }
 
     fn release(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -356,58 +375,73 @@ impl Canvas {
                 self.select(kept.chain(hits).map(str::to_owned).collect(), cx);
             }
             Some(Drag::Select { end: None, .. }) => {}
-            Some(Drag::Wire { source, mut sources, start, left, port, .. }) => {
+            Some(Drag::Wire { source, mut sources, start, moved, left, port, .. }) => {
                 let inward = port == Port::Input;
                 let version = inward && self.node(&source).is_some_and(|n| self.can_fork_version(n));
-                let moved = (start.0 - pos.0).hypot(start.1 - pos.1) > 4.;
-                let hit = moved.then(|| self.hit(world, false)).flatten();
-                let target = hit.as_ref().filter(|id| self.accepts_wire(&source, port, id));
-                if let Some(target) = target {
-                    let reverse = self.node(&source).is_some_and(|n| n["kind"] == "draft")
-                        && !self.node(target).is_some_and(|n| n["kind"] == "draft");
-                    if version {
+                let moved = moved || (start.0 - pos.0).hypot(start.1 - pos.1) > 4.;
+                let hit = moved.then(|| self.hit(world, true)).flatten();
+                match hit.as_ref().map(|id| (id, self.wire_action(&source, port, id))) {
+                    Some((target, WireAction::Version)) => {
                         if let Some(link) = self.node(target).map(edit::input) {
                             self.version_from(&source, link, cx);
                         }
-                    } else if inward || reverse {
+                    }
+                    Some((target, WireAction::Reverse)) => {
                         if let Some(link) = self.node(target).map(edit::input) {
                             self.connect(&[link], &source, window, cx);
                         }
-                    } else if self.auto && self.node(target).is_some_and(|n| n["kind"] != "draft") {
+                    }
+                    Some((target, WireAction::Continue)) => {
                         if !sources.contains(target) {
                             sources.insert(0, target.clone());
                         }
                         self.continue_keys(sources, false, cx);
-                    } else {
-                        let links: Vec<_> =
-                            sources.iter().filter(|id| *id != target).filter_map(|id| self.node(id).map(edit::input)).collect();
+                    }
+                    Some((target, WireAction::Append)) => {
+                        // 多选追加时，其他来源各自判断环路，合法的输入按选中顺序一次保存
+                        let mut skipped = false;
+                        sources.retain(|id| {
+                            if id == target {
+                                return false;
+                            }
+                            let cycle = id != &source && self.creates_cycle(id, target);
+                            skipped |= cycle;
+                            !cycle
+                        });
+                        if skipped {
+                            toast::error(cx, t("canvas.wire.skippedLoops"));
+                        }
+                        let links: Vec<_> = sources.iter().filter_map(|id| self.node(id).map(edit::input)).collect();
                         self.connect(&links, target, window, cx);
                     }
-                } else if !self.auto
-                    && let Some(id) = hit
-                {
-                    if id != source {
-                        toast::error(cx, t("canvas.wire.refused"));
+                    Some((_, WireAction::Cycle)) => toast::error(cx, t("canvas.wire.loop")),
+                    Some((id, WireAction::Refused)) if !self.auto => {
+                        if id != &source {
+                            toast::error(cx, t("canvas.wire.refused"));
+                        }
                     }
-                } else if inward {
-                    if self.owner()
-                        && (version || self.node(&source).is_some_and(|n| n["kind"] == "draft" && self.accepts_inputs(n)))
-                        && let Some(rect) = self.boxes.get(&source)
-                    {
-                        let point = if moved { world } else { (rect.x - 160., rect.y + rect.h / 2.) };
-                        self.select(vec![source], cx);
-                        self.open_inputs(version, window, cx);
-                        self.wire_drop = (!self.auto).then_some(edit::Landing { point, left });
-                    } else {
-                        toast::error(cx, t(if self.owner() { "canvas.wire.refused" } else { "canvas.share.ownerOnly" }));
+                    _ if inward => {
+                        if self.owner()
+                            && (version || self.node(&source).is_some_and(|n| n["kind"] == "draft" && self.accepts_inputs(n)))
+                            && let Some(rect) = self.boxes.get(&source)
+                        {
+                            let point = if moved { world } else { (rect.x - 160., rect.y + rect.h / 2.) };
+                            self.select(vec![source], cx);
+                            self.open_inputs(version, window, cx);
+                            self.wire_drop = (!self.auto).then_some(edit::Landing { point, left });
+                        } else {
+                            toast::error(cx, t(if self.owner() { "canvas.wire.refused" } else { "canvas.share.ownerOnly" }));
+                        }
                     }
-                } else if self.auto || !moved {
-                    self.continue_keys(sources, port == Port::First, cx);
-                } else {
-                    self.add_menu(sources, Some(pos), cx);
-                    self.wire_drop = Some(edit::Landing { point: world, left });
-                    if let Some(preview) = &mut self.wire_preview {
-                        preview.landing = edit::Landing { point: world, left };
+                    _ if self.auto || !moved => {
+                        self.continue_keys(sources, port == Port::First, cx);
+                    }
+                    _ => {
+                        self.add_menu(sources, Some(pos), cx);
+                        self.wire_drop = Some(edit::Landing { point: world, left });
+                        if let Some(preview) = &mut self.wire_preview {
+                            preview.landing = edit::Landing { point: world, left };
+                        }
                     }
                 }
             }
@@ -605,7 +639,7 @@ impl Canvas {
 
     pub(super) fn surface(&mut self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let hit = match &self.drag {
-            Some(Drag::Wire { end, .. }) => self.hit(*end, false),
+            Some(Drag::Wire { moved: true, end, .. }) => self.hit(*end, true),
             _ => None,
         };
         let preview = self.placed_wire_preview(hit.is_none());
@@ -678,7 +712,9 @@ impl Canvas {
         let mut counts = HashMap::new();
         let membership = self.pending_membership();
         let target = match &self.drag {
-            Some(Drag::Wire { source, port, .. }) => hit.filter(|id| self.accepts_wire(source, *port, id)),
+            Some(Drag::Wire { source, port, .. }) => {
+                hit.filter(|id| !matches!(self.wire_action(source, *port, id), WireAction::Cycle | WireAction::Refused))
+            }
             _ => None,
         };
         let mut lifted = Vec::new();
@@ -696,7 +732,7 @@ impl Canvas {
                     stage = stage.child(card);
                 }
             }
-            if let Some(id) = membership.get(id).copied().or_else(|| n["frame"].as_str()) {
+            if let Some(id) = manage::member_frame(n, &membership) {
                 *counts.entry(id).or_default() += 1;
             }
         }

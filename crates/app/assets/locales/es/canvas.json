@@ -176,6 +176,7 @@
     "refused": "Este nodo no admite esa entrada. Arrastra a un espacio vacío para crear otro nodo.",
     "addInput": "Añadir entrada",
     "loop": "Esta conexión formaría un bucle",
+    "skippedLoops": "Se omitieron los orígenes que formarían un bucle",
     "audio": "El audio no se puede usar como entrada",
     "menu": {
       "image": "Generar imagen",

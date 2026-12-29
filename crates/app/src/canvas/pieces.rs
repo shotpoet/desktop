@@ -96,11 +96,12 @@ fn remap(piece: &mut Value, targets: &HashMap<String, String>, external: &HashSe
 impl Canvas {
     fn pieces(&self, template: bool, framed: Option<&str>, dragged: Option<&HashMap<String, Rect>>) -> Value {
         let mut pieces = vec![];
+        let membership = self.pending_membership();
         let mut members: Vec<_> = self
             .nodes
             .iter()
             .filter(|node| match (framed, dragged) {
-                (Some(frame), _) => node["frame"] == frame,
+                (Some(frame), _) => manage::member_frame(node, &membership) == Some(frame),
                 (_, Some(nodes)) => nodes.contains_key(key(node)),
                 _ => self.selected.iter().any(|k| k == key(node)),
             })
@@ -139,8 +140,8 @@ impl Canvas {
             }
             if !template {
                 item["kind"] = if item["draft"].is_object() { json!("draft") } else { n["kind"].clone() };
-                if n["frame"].is_string() {
-                    item["frame"] = n["frame"].clone();
+                if let Some(frame) = manage::member_frame(n, &membership) {
+                    item["frame"] = json!(frame);
                 }
                 item["w"] = json!(r.w);
                 item["h"] = json!(r.h);
@@ -150,7 +151,8 @@ impl Canvas {
         let ids: HashMap<String, String> = pieces.iter().filter_map(|n| n["id"].as_str().map(|s| (s.to_owned(), s.to_owned()))).collect();
         let mut frames = vec![];
         for frame in &self.frames {
-            let members: HashSet<_> = self.nodes.iter().filter(|n| n["frame"] == frame["key"]).map(key).collect();
+            let members: HashSet<_> =
+                self.nodes.iter().filter(|n| manage::member_frame(n, &membership) == Some(key(frame))).map(key).collect();
             if framed != Some(key(frame)) && (members.len() < 2 || !members.is_subset(&selected)) {
                 continue;
             }

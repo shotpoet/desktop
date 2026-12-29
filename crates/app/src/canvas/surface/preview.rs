@@ -32,10 +32,10 @@ impl Canvas {
             self.wire_preview = None;
             return None;
         }
-        if let Some(Drag::Wire { start, end, left, .. }) = self.drag {
+        if let Some(Drag::Wire { moved, end, left, .. }) = self.drag {
             let (x, y) = self.screen(end.0, end.1);
             let (w, h) = self.visible_size();
-            if !blank || x < 0. || x > w || y < 0. || y > h || (x - start.0).hypot(y - start.1) <= 4. {
+            if !moved || !blank || x < 0. || x > w || y < 0. || y > h {
                 return None;
             }
             return Some((edit::Landing { point: end, left }.place(preview.size), preview.glyph));

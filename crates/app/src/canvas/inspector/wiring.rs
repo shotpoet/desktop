@@ -140,7 +140,7 @@ impl Canvas {
                 && matches!(media(node), "image" | "video"))
     }
 
-    pub(super) fn creates_cycle(&self, source: &str, target: &str) -> bool {
+    pub(in crate::canvas) fn creates_cycle(&self, source: &str, target: &str) -> bool {
         let mut seen = HashSet::new();
         let mut stack = vec![source];
         while let Some(id) = stack.pop() {

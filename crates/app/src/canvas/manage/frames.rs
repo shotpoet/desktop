@@ -208,10 +208,11 @@ impl FrameDrag {
 
 impl Canvas {
     fn pick_frame(&mut self, id: &str, cx: &mut Context<Self>) {
+        let membership = self.pending_membership();
         let members = self
             .nodes
             .iter()
-            .filter(|n| self.boxes.contains_key(key(n)) && frame_of(self.pending_move(key(n)).unwrap_or(n)) == id)
+            .filter(|n| self.boxes.contains_key(key(n)) && member_frame(n, &membership) == Some(id))
             .map(|n| key(n).to_owned())
             .collect();
         self.select(members, cx);

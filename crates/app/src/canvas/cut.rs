@@ -137,10 +137,16 @@ impl Canvas {
     }
 
     pub(super) fn clips_for(&self, frame: Option<&str>) -> Vec<Material> {
+        let membership = frame.map(|_| self.pending_membership()).unwrap_or_default();
         let mut entries: Vec<_> = self
             .nodes
             .iter()
-            .filter(|node| frame.map_or_else(|| self.selected.iter().any(|id| id == key(node)), |id| node["frame"] == id))
+            .filter(|node| {
+                frame.map_or_else(
+                    || self.selected.iter().any(|id| id == key(node)),
+                    |id| manage::member_frame(node, &membership) == Some(id),
+                )
+            })
             .filter_map(|node| {
                 let material = clip(node, &self.video_posters)?;
                 let bounds = self.boxes.get(key(node)).copied().unwrap_or_else(|| Rect::from_node(node));

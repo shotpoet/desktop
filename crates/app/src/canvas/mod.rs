@@ -90,7 +90,7 @@ enum Drag {
     Move { start: XY, node: String, offset: Option<XY>, original: HashMap<String, Rect> },
     Frame(manage::frames::FrameDrag),
     Select { start: XY, end: Option<XY> },
-    Wire { source: String, sources: Vec<String>, start: XY, end: XY, left: bool, port: surface::Port },
+    Wire { source: String, sources: Vec<String>, start: XY, moved: bool, end: XY, left: bool, port: surface::Port },
 }
 
 pub struct Canvas {

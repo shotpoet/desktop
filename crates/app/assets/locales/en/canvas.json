@@ -176,6 +176,7 @@
     "refused": "This node cannot take that input. Drag to empty space to create a node.",
     "addInput": "Add input",
     "loop": "This connection would form a loop",
+    "skippedLoops": "Skipped sources that would create a loop",
     "audio": "Audio can't be used as an input",
     "menu": {
       "image": "Generate image",
