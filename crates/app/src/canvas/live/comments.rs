@@ -340,6 +340,7 @@ impl Canvas {
             }
             editor.focus(window, cx);
         });
+        Self::watch_comment_submission(&input, window, cx);
         cx.subscribe_in(&input, window, |this, input, event: &InputEvent, window, cx| match event {
             InputEvent::PressEnter { shift: false, .. } => this.submit_comment(input, None, window, cx),
             InputEvent::Change => {

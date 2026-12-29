@@ -358,8 +358,12 @@ impl Canvas {
                     let value = if cell.field == "image" { mentions(doc, &value, true) } else { value };
                     if cell.group.is_empty() {
                         doc[cell.field] = json!(value)
-                    } else if let Some(record) = doc[cell.group].get_mut(cell.row) {
-                        record[cell.field] = json!(value)
+                    } else if let Some(record) = doc[cell.group].get_mut(cell.row).and_then(Value::as_object_mut) {
+                        if value.is_empty() && matches!(cell.field, "size" | "camera" | "light") {
+                            record.remove(cell.field);
+                        } else {
+                            record.insert(cell.field.to_owned(), json!(value));
+                        }
                     }
                 });
             }

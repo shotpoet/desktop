@@ -90,7 +90,7 @@ fn remap(piece: &mut Value, targets: &HashMap<String, String>, external: &HashSe
         .collect();
     if piece["draft"].is_object() {
         let mut prompt = piece["draft"]["prompt"].clone();
-        inspector::prompt::remap(&mut prompt, previous, &kept);
+        inspector::prompt::remap_copied(&mut prompt, previous, &kept);
         if let Some(parts) = prompt.as_array_mut() {
             parts.dedup_by(|next, previous| match (next, previous) {
                 (Value::String(next), Value::String(previous)) => {

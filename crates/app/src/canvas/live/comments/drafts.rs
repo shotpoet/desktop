@@ -1,6 +1,7 @@
 //! 草稿只保留在当前画布内。回复和编辑分别记录，编辑始终携带开始时的正文
 
 use super::*;
+use gpui_kit::component::input::InputEditsEvent;
 
 pub(super) struct Edit {
     pub key: String,
@@ -32,20 +33,58 @@ pub(super) struct Draft {
     original: Option<(String, String)>,
     reply_to: Option<ReplyTarget>,
     input: Entity<TextareaState>,
+    submitted: Option<Submission>,
+}
+
+#[derive(Clone)]
+struct Submission {
+    // 续写后重试时，保留上一笔未确认的原文和本次提交的全文
+    originals: Vec<SharedString>,
+    composing: bool,
+    confirmed: Option<Discussion>,
 }
 
 impl Draft {
-    fn matches_submission(&self, change: &Discussion, cx: &App) -> bool {
-        if self.input.read(cx).is_composing() {
+    fn consume_submission(&mut self, change: &Discussion, window: &mut Window, cx: &mut App) -> bool {
+        let editor = self.input.read(cx);
+        let value = editor.value();
+        let body = match change {
+            Discussion::Post(spot, body) if self.parent.is_none() && self.spot == *spot => body,
+            Discussion::Reply(key, body) if self.original.is_none() && self.parent.as_ref() == Some(key) => body,
+            Discussion::Edit(key, body) => {
+                return !editor.is_composing() && self.original.as_ref().is_some_and(|(target, _)| key == target) && value.trim() == body;
+            }
+            _ => return false,
+        };
+        let Some(mut sent) = self.submitted.take() else { return false };
+        let Some(raw) = sent.originals.iter().find(|raw| raw.trim() == body) else { return false };
+        if editor.is_composing() {
+            sent.composing = true;
+            sent.confirmed = Some(change.clone());
+            self.submitted = Some(sent);
             return false;
         }
-        let text = self.input.read(cx).value();
-        match change {
-            Discussion::Post(spot, body) => self.parent.is_none() && self.spot == *spot && text.trim() == body,
-            Discussion::Reply(key, body) => self.original.is_none() && self.parent.as_ref() == Some(key) && text.trim() == body,
-            Discussion::Edit(key, body) => self.original.as_ref().is_some_and(|(target, _)| key == target) && text.trim() == body,
-            _ => false,
+        let Some(rest) = value.strip_prefix(raw.as_ref()) else { return false };
+        if rest.is_empty() {
+            return true;
         }
+        // 光标或选区仍在已发送的文字里时保留整段，续写区内的选区随文字一起前移
+        let mut selections = editor.selections();
+        for (range, _) in &mut selections {
+            if range.start < raw.len() {
+                return false;
+            }
+            range.start -= raw.len();
+            range.end -= raw.len();
+        }
+        if rest.trim().is_empty() {
+            return true;
+        }
+        self.input.update(cx, |editor, cx| {
+            editor.set_value(rest.to_owned(), window, cx);
+            editor.set_selections(selections, cx);
+        });
+        false
     }
 
     pub(super) fn belongs_to(&self, thread: &Thread, include_reply: bool) -> bool {
@@ -54,11 +93,31 @@ impl Draft {
 }
 
 impl Comments {
+    fn draft_mut(&mut self, id: EntityId) -> Option<&mut Draft> {
+        self.drafts.iter_mut().find(|draft| draft.input.entity_id() == id)
+    }
+
+    pub(super) fn begin_submission(&mut self, id: EntityId, change: &Discussion, previous: Option<&Discussion>, cx: &App) -> bool {
+        let Some(draft) = self.draft_mut(id) else { return false };
+        let prior = match (previous, change) {
+            (Some(Discussion::Post(a, body)), Discussion::Post(b, next)) if a == b && body != next => Some(body.as_str()),
+            (Some(Discussion::Reply(a, body)), Discussion::Reply(b, next)) if a == b && body != next => Some(body.as_str()),
+            _ => None,
+        };
+        let raw = draft.input.read(cx).value();
+        let mut originals = draft.submitted.take().map(|sent| sent.originals).unwrap_or_default();
+        originals.retain(|old| Some(old.trim()) == prior && raw.starts_with(old.as_ref()));
+        let continued = !originals.is_empty();
+        originals.push(raw);
+        draft.submitted = Some(Submission { originals, composing: false, confirmed: None });
+        continued
+    }
+
     // 发送期间可继续输入。确认保存后只清除本次提交的内容，续写的编辑以已保存正文为准
-    pub(super) fn confirm_draft(&mut self, id: EntityId, change: &Discussion, cx: &App) -> bool {
+    pub(super) fn confirm_draft(&mut self, id: EntityId, change: &Discussion, window: &mut Window, cx: &mut App) -> bool {
         self.unconfirmed.remove(&id);
-        let draft = self.drafts.iter_mut().find(|draft| draft.input.entity_id() == id);
-        if draft.as_ref().is_some_and(|draft| draft.matches_submission(change, cx)) {
+        let mut draft = self.draft_mut(id);
+        if draft.as_mut().is_some_and(|draft| draft.consume_submission(change, window, cx)) {
             self.forget(id);
             return true;
         }
@@ -109,7 +168,11 @@ impl Comments {
             return;
         }
         // 续写和切换讨论时保留开始回复时的位置、正文与解决状态
-        let existing = self.drafts.iter().position(|entry| entry.input == *input).map(|index| self.drafts.remove(index));
+        let mut existing = self.drafts.iter().position(|entry| entry.input == *input).map(|index| self.drafts.remove(index));
+        let mut submitted = existing.as_mut().and_then(|draft| draft.submitted.take());
+        if let Some(sent) = &mut submitted {
+            sent.originals.retain(|raw| value.starts_with(raw.as_ref()));
+        }
         let reply_to = if let Some(key) = &thread.parent
             && edit.is_none()
         {
@@ -126,6 +189,7 @@ impl Comments {
             original: edit.map(|edit| (edit.key.clone(), edit.base.clone())),
             reply_to,
             input: input.clone(),
+            submitted,
         };
         self.drafts.push(draft);
     }
@@ -142,6 +206,36 @@ impl Comments {
 }
 
 impl Canvas {
+    pub(super) fn watch_comment_submission(input: &Entity<TextareaState>, window: &mut Window, cx: &mut Context<Self>) {
+        cx.subscribe(input, |this, input, event: &InputEditsEvent, _| {
+            let Some(draft) = this.room.comments.draft_mut(input.entity_id()) else { return };
+            if let Some(sent) = &mut draft.submitted
+                && !sent.composing
+            {
+                sent.originals.retain(|raw| event.edits().iter().all(|(edit, _)| edit.start_byte >= raw.len()));
+            }
+        })
+        .detach();
+        // 输入法上屏按整段替换上报，组合期间核对前缀，结束后再处理已到的回执
+        cx.observe_in(input, window, |this, input, window, cx| {
+            let id = input.entity_id();
+            let Some(draft) = this.room.comments.draft_mut(id) else { return };
+            let Some(sent) = &mut draft.submitted else { return };
+            let editor = input.read(cx);
+            if editor.is_composing() {
+                let value = editor.value();
+                sent.originals.retain(|raw| editor.selected_range().start >= raw.len() && value.starts_with(raw.as_ref()));
+                sent.composing = true;
+            } else if std::mem::take(&mut sent.composing)
+                && let Some(change) = sent.confirmed.take()
+            {
+                this.finish_comment(Some(id), &change, window, cx);
+                cx.notify();
+            }
+        })
+        .detach();
+    }
+
     pub(in crate::canvas) fn comment_draft_texts(&self, cx: &App) -> Vec<String> {
         self.room.comments.drafts.iter().map(|draft| draft.input.read(cx).value().to_string()).collect()
     }

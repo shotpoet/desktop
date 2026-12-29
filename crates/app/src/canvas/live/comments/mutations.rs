@@ -103,9 +103,15 @@ enum Outcome {
     Unconfirmed(Receipt, Option<Error>),
 }
 
-async fn submit(connection: Connection, change: Discussion, expected: Expected, previous: Option<Receipt>) -> Result<Outcome, Error> {
+async fn submit(
+    connection: Connection,
+    change: Discussion,
+    expected: Expected,
+    previous: Option<Receipt>,
+    continued: bool,
+) -> Result<Outcome, Error> {
     let items = connection.comments().await?;
-    if let Some(prior) = previous.filter(|prior| prior.change == change && prior.saved(&items)) {
+    if let Some(prior) = previous.filter(|prior| (prior.change == change || continued) && prior.saved(&items)) {
         return Ok(Outcome::Saved(prior, expected));
     }
     if Expected::from_items(&change, &items).as_ref() != Some(&expected) {
@@ -139,7 +145,7 @@ impl Canvas {
         }
     }
 
-    fn finish_comment(&mut self, sent: Option<EntityId>, change: &Discussion, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn finish_comment(&mut self, sent: Option<EntityId>, change: &Discussion, window: &mut Window, cx: &mut Context<Self>) {
         let state = &mut self.room.comments;
         if let Discussion::Reply(key, _) = change
             && let Some(thread) = &mut state.thread
@@ -149,7 +155,7 @@ impl Canvas {
             thread.sent_reply = true;
         }
         if let Some(id) = sent
-            && !state.confirm_draft(id, change, cx)
+            && !state.confirm_draft(id, change, window, cx)
         {
             return;
         }
@@ -273,8 +279,10 @@ impl Canvas {
             _ => None,
         };
         let previous = state.sending.and_then(|id| state.unconfirmed.get(&id)).cloned();
+        let continued = matches!(change, Discussion::Post(..) | Discussion::Reply(..))
+            && state.sending.is_some_and(|id| state.begin_submission(id, &change, previous.as_ref().map(|receipt| &receipt.change), cx));
         state.saving = Some(cx.spawn_in(window, async move |this, cx| {
-            let result = shotpoet_core::spawn(submit(connection, change, expected, previous)).await;
+            let result = shotpoet_core::spawn(submit(connection, change, expected, previous, continued)).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 let state = &mut this.room.comments;
                 state.saving = None;

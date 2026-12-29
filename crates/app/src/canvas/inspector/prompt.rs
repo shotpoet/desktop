@@ -90,6 +90,15 @@ pub(super) fn mention(inputs: &[Value], index: usize, name: &str) -> Option<Valu
 
 /// 删除输入或切换首尾帧时同步调整提示词的序号
 pub(in crate::canvas) fn remap(parts: &mut Value, before: &[Value], after: &[Value]) {
+    remap_inputs(parts, before, after, false);
+}
+
+/// 复制与模板保留输入角色，同一结果的首帧和参考图分别编号
+pub(in crate::canvas) fn remap_copied(parts: &mut Value, before: &[Value], after: &[Value]) {
+    remap_inputs(parts, before, after, true);
+}
+
+fn remap_inputs(parts: &mut Value, before: &[Value], after: &[Value], same_role: bool) {
     let Some(parts) = parts.as_array_mut() else { return };
     for field in ["ref", "video", "audio", "text"] {
         let old = order(before, field);
@@ -98,8 +107,10 @@ pub(in crate::canvas) fn remap(parts: &mut Value, before: &[Value], after: &[Val
             let Some(n) = part[field].as_u64() else { return true };
             let Some(&index) = old.get((n as usize).wrapping_sub(1)) else { return false };
             let source = &before[index];
-            let Some(position) = new.iter().position(|&j| after[j]["node"] == source["node"] && after[j]["index"] == source["index"])
-            else {
+            let Some(position) = new.iter().position(|&j| {
+                let target = &after[j];
+                target["node"] == source["node"] && target["index"] == source["index"] && (!same_role || target["role"] == source["role"])
+            }) else {
                 return false;
             };
             part[field] = json!(position + 1);
