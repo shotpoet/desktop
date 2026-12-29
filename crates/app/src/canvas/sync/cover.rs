@@ -104,7 +104,116 @@ fn can_retry(previous: &Value, next: &Value) -> bool {
     true
 }
 
+// 只取本机成功写入的几何差值。撤销和重做的目标与校验值一起平移，队友的移动仍由服务端核对
+pub(in crate::canvas) struct Offsets<'a> {
+    pub(in crate::canvas) nodes: HashMap<&'a str, [f64; 2]>,
+    pub(in crate::canvas) frames: HashMap<&'a str, [f64; 4]>,
+}
+
+fn translate(item: &mut Value, offsets: &[f64]) {
+    for ((index, field), &delta) in ["x", "y", "w", "h"].into_iter().enumerate().zip(offsets) {
+        let value = if item.is_array() { item.get_mut(index) } else { item.get_mut(field) };
+        if delta != 0.
+            && let Some(value) = value
+            && let Some(n) = value.as_f64()
+        {
+            *value = json!(n + delta);
+        }
+    }
+}
+
+impl<'a> Offsets<'a> {
+    fn new(body: &'a Value) -> Self {
+        fn delta(patch: &Value, prior: &str, field: &str) -> f64 {
+            patch[field].as_f64().zip(patch[prior][field].as_f64()).map_or(0., |(to, from)| to - from)
+        }
+        let nodes = array(&body["nodes"])
+            .iter()
+            .filter(|n| layout::positioned(n))
+            .map(|n| (key(n), ["x", "y"].map(|f| delta(n, "expectPosition", f))))
+            .collect();
+        let frames = array(&body["frames"]).iter().map(|p| (key(p), ["x", "y", "w", "h"].map(|f| delta(p, "expect", f)))).collect();
+        Self { nodes, frames }
+    }
+
+    pub(in crate::canvas) fn frame(&self, frame: &mut Value) {
+        if let Some(delta) = self.frames.get(key(frame)) {
+            translate(frame, delta);
+            if let Some(expected) = frame.get_mut("expect") {
+                translate(expected, delta);
+            }
+        }
+    }
+
+    fn adjust(&self, command: &mut Command) {
+        let body = &mut command.body;
+        if command.path.ends_with("/nodes") && command.method == Method::PATCH {
+            if let Some(nodes) = body.get_mut("nodes").and_then(Value::as_array_mut) {
+                for node in nodes {
+                    if let Some(delta) = self.nodes.get(key(node)) {
+                        translate(node, delta);
+                        if let Some(expected) = node.get_mut("expectPosition") {
+                            translate(expected, delta);
+                        }
+                    }
+                }
+            }
+            if let Some(frames) = body.get_mut("frames").and_then(Value::as_array_mut) {
+                for frame in frames {
+                    self.frame(frame);
+                }
+            }
+        } else if command.path.ends_with("/removals") {
+            self.positions(&mut body["expect"]["nodes"]);
+        }
+        match command.guard.as_deref_mut() {
+            Some(Guard::FrameDrag(guard)) => guard.adjust(self),
+            Some(Guard::Frame(guard)) => {
+                guard.adjust(self);
+                if command.method == Method::POST {
+                    self.frame(body);
+                }
+            }
+            Some(Guard::Batch(group)) => group.adjust(self),
+            _ => {}
+        }
+    }
+
+    fn positions(&self, positions: &mut Value) {
+        for (id, delta) in &self.nodes {
+            if let Some(point) = positions.get_mut(*id) {
+                translate(point, delta);
+            }
+        }
+    }
+}
+
+impl Command {
+    // 切回自动排版前补上期间新增的节点。已有坐标仍按历史值校验，重做时恢复同一组落点
+    pub(super) fn include_new_positions(&mut self, canvas: &Canvas) {
+        let Some(positions) = self.body["expectPositions"].as_object_mut() else { return };
+        positions.retain(|id, _| canvas.node_index.contains_key(id));
+        for node in canvas.nodes.iter().filter(|n| layout::positioned(n)) {
+            positions.entry(key(node)).or_insert_with(|| json!([node["x"], node["y"]]));
+        }
+    }
+}
+
 impl Canvas {
+    pub(super) fn adjust_frame_history(&mut self, body: &Value) {
+        let offsets = Offsets::new(body);
+        for stack in [&mut self.undo, &mut self.redo] {
+            for command in stack.iter_mut().rev() {
+                // 自动排版会清空坐标，更早的自由排版有自己的一组位置
+                if command.path.ends_with("/layout") {
+                    offsets.positions(&mut command.body["expectPositions"]);
+                    break;
+                }
+                offsets.adjust(command);
+            }
+        }
+    }
+
     pub(in crate::canvas) fn inherit_frame_size(&mut self, source: &str, target: &str) {
         if let Some(&size) = self.manage.cover.sizes.get(source) {
             self.manage.cover.sizes.insert(target.to_owned(), size);

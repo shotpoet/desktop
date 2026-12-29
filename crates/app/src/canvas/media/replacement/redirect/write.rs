@@ -25,7 +25,8 @@ fn matches_drafts(nodes: &[Value], drafts: &[Value]) -> bool {
 
 impl Redirect {
     fn source_matches(&self, content: &Content) -> bool {
-        content.nodes.iter().any(|n| same(n, &self.source) && (self.remove.is_none() || same_position(n, &self.source)))
+        let check_position = self.remove.is_some() || matches!(self.add, Add::New);
+        content.nodes.iter().any(|n| same(n, &self.source) && (!check_position || same_position(n, &self.source)))
             && self.remove.as_ref().is_none_or(|(members, _)| members.matches(content))
     }
 
@@ -194,6 +195,9 @@ impl Redirect {
                 Err(error) if denied(&error) || self.drafts.is_empty() && matches!(self.add, Add::Existing) => return Err(error),
                 Err(_) => result["partial"] = json!(true),
             }
+        } else if matches!(self.add, Add::New) && self.drafts.is_empty() {
+            // 原草稿仍被文本等节点引用，撤销只移出新加入的素材
+            result["onlyAdded"] = json!(true);
         }
         Ok((200, result))
     }

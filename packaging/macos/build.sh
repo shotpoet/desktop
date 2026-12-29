@@ -18,8 +18,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 case "$arch" in
-  arm64) triple=aarch64-apple-darwin; suffix=-arm64 ;;
-  x64) triple=x86_64-apple-darwin; suffix= ;;
+  arm64) triple=aarch64-apple-darwin; machine=arm64; suffix=-arm64 ;;
+  x64) triple=x86_64-apple-darwin; machine=x86_64; suffix= ;;
   *) echo "不支持的架构：$arch" >&2; exit 2 ;;
 esac
 
@@ -32,13 +32,15 @@ app="$dist/ShotPoet.app"
 macos="$app/Contents/MacOS"
 frameworks="$app/Contents/Frameworks"
 
-ffmpeg_dir="${FFMPEG_DIR:-$root/packaging/ffmpeg/out/macos-$arch}"
-if [[ ! -x "$ffmpeg_dir/bin/ffmpeg" ]]; then
-  "$root/packaging/ffmpeg/fetch.sh" "macos-$arch" >/dev/null
+MACOSX_DEPLOYMENT_TARGET="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$root/packaging/macos/Info.plist.in")"
+export MACOSX_DEPLOYMENT_TARGET
+if [[ -z "${FFMPEG_DIR:-}" ]]; then
+  "$root/packaging/ffmpeg/fetch.sh" "macos-$arch" >&2
 fi
+ffmpeg_dir="${FFMPEG_DIR:-$root/packaging/ffmpeg/out/macos-$arch}"
 
 if [[ -z "${SKIP_BUILD:-}" ]]; then
-  (cd "$root" && PKG_CONFIG_PATH="$ffmpeg_dir/lib/pkgconfig" cargo build --release --locked -p shotpoet --target "$triple")
+  (cd "$root" && FFMPEG_DIR="$ffmpeg_dir" cargo build --release --locked -p shotpoet --target "$triple")
 fi
 
 rm -rf "$dist"
@@ -80,6 +82,16 @@ for binary in "$macos/shotpoet" "$macos/ffmpeg" "$macos/ffprobe"; do
     install_name_tool -delete_rpath "$path" "$binary" 2>/dev/null || true
   done < <(otool -l "$binary" | awk '/cmd LC_RPATH/{f=1} f&&/path /{print $2; f=0}')
   install_name_tool -add_rpath @executable_path/../Frameworks "$binary"
+done
+
+# 主程序、媒体工具和所有动态库必须符合应用声明的架构和最低系统版本
+for binary in "$macos"/* "$frameworks"/*.dylib; do
+  lipo "$binary" -verify_arch "$machine"
+  minimum="$(otool -l "$binary" | awk '/cmd LC_VERSION_MIN_MACOSX/ {old=1} old && $1=="version" {print $2; old=0} $1=="minos" {print $2}')"
+  if [[ -z "$minimum" || "$(printf '%s\n' "$minimum" "$MACOSX_DEPLOYMENT_TARGET" | sort -V | tail -n 1)" != "$MACOSX_DEPLOYMENT_TARGET" ]]; then
+    echo "$binary 的最低系统版本为 $minimum，应用声明为 $MACOSX_DEPLOYMENT_TARGET" >&2
+    exit 1
+  fi
 done
 
 # 签名：由内向外，先动态库与辅助可执行文件，最后应用包

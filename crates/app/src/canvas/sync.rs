@@ -8,7 +8,7 @@ mod document;
 mod movement;
 
 use super::*;
-pub(super) use cover::Coverage;
+pub(super) use cover::{Coverage, Offsets};
 
 pub(super) fn editable(client: &shotpoet_core::api::Client, content: &Content) -> bool {
     client.has_session()
@@ -1102,6 +1102,9 @@ impl Canvas {
             toast::error(cx, t("canvas.history.changed"));
             return None;
         }
+        if command.path.ends_with("/layout") && command.body["clearPositions"] == true {
+            command.include_new_positions(self);
+        }
         if !command.prepare_history(self, cx) {
             self.cancel_pending_history();
             toast::error(cx, t("canvas.history.conflict"));
@@ -1160,6 +1163,7 @@ impl Canvas {
         let collaborative = team.is_some() || self.guest || self.has_peers();
         let mut command = std::sync::Arc::new(command);
         self.active_write = Some(command.clone());
+        let queued_name = self.queue_cut_name(&command, cx);
         let replay = match command.guard.as_deref() {
             Some(Guard::Members(changes)) if matches!(direction, Direction::Undo | Direction::Redo) => {
                 Some(changes.replay(self, &command.path, cx))
@@ -1167,6 +1171,25 @@ impl Canvas {
             _ => None,
         };
         cx.spawn(async move |this, cx| {
+            let rename = if let Some((store, ready)) = queued_name {
+                let saved = ready.await;
+                let resume = this.update(cx, |this, cx| {
+                    if this.denied || this.access_epoch != epoch {
+                        return false;
+                    }
+                    if saved.is_err() || this.cut_name_store(cx).as_ref() != Some(&store) {
+                        this.cut_name_blocked(&command, direction, cx);
+                        return false;
+                    }
+                    true
+                });
+                if !matches!(resume, Ok(true)) {
+                    return;
+                }
+                saved.ok().map(|edit| (store, edit))
+            } else {
+                None
+            };
             let request = command.clone();
             let write = async move {
                 if manage::templates::is_template(&request.path) {
@@ -1310,6 +1333,12 @@ impl Canvas {
             let _ = this.update(cx, |this, cx| {
                 if this.denied || this.access_epoch != epoch {
                     return;
+                }
+                if let Some((store, edit)) = rename
+                    && this.cut_name_store(cx).as_ref() == Some(&store)
+                {
+                    let saved = result.as_ref().ok().and_then(|(_, value)| value["name"].as_str().zip(value["revision"].as_i64()));
+                    store.update(cx, |store, cx| store.finish_cut_name(edit, saved, cx));
                 }
                 if let Err(err) = &result {
                     // 协作端可能已经调整过画框。重新读取落点，保留队列里的编辑与撤销请求
@@ -1537,6 +1566,9 @@ impl Canvas {
     }
 
     fn complete(&mut self, command: &Command, direction: Direction, code: u16, reply: &Value, cx: &mut Context<Self>) {
+        if matches!(command.guard.as_deref(), Some(Guard::Cover { .. })) {
+            self.adjust_frame_history(&command.body);
+        }
         if let Some(Completion::Version(id, value)) = command.on_success.as_deref() {
             self.submitted_version(*id, value);
         }

@@ -456,9 +456,6 @@ impl TeamPanel {
         let mut actions = div().mt(px(28.)).pt(px(20.)).border_t_1().border_color(p.border).h_flex().flex_wrap().gap(px(8.));
         let busy = self.busy(cx);
         if m.me {
-            if self.inside(&data.team.key, cx) && self.canvas {
-                return None;
-            }
             let team = data.team.name.clone();
             actions = actions.child(
                 button::danger("team-leave", text("leave"))

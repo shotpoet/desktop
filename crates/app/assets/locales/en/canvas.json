@@ -30,7 +30,7 @@
       "other": "{count} nodes"
     },
     "delete": "Delete project",
-    "deleteText": "\"{name}\" and its canvas will be deleted. Generations and uploads stay in your library.",
+    "deleteText": "Delete “{name}” and its canvas, including all comments and replies ({count})? Generated media and uploads stay in your library.",
     "loadFailed": "Couldn't load your projects",
     "createFailed": "Couldn't create the project",
     "renameFailed": "Couldn't rename the project",
@@ -105,8 +105,8 @@
     "replaceSource": "Replace the original",
     "redirected": "Later drafts now use this one",
     "redirectKept": {
-      "one": "Later drafts use this one. {count} generated node keeps the original",
-      "other": "Later drafts use this one. {count} generated nodes keep the original"
+      "one": "Kept the original. {count} node still uses it",
+      "other": "Kept the original. {count} nodes still use it"
     }
   },
   "tools": {

@@ -491,6 +491,7 @@
     "removeText": "Ya no podrá usar el espacio de trabajo del equipo. Lo que creó se queda en el equipo.",
     "removed": "Miembro eliminado",
     "leave": "Salir del equipo",
+    "leaveChanged": "Los datos del equipo han cambiado. Sigues en el equipo. Revísalos e inténtalo de nuevo.",
     "leaveTitle": "¿Salir de {team}?",
     "leaveText": "Ya no podrás usar el espacio de trabajo del equipo. Lo que creaste se queda en el equipo.",
     "left": "Has salido del equipo",

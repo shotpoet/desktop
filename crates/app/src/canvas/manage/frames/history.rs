@@ -35,6 +35,17 @@ impl DragGuard {
         Self { frame: frame.to_owned(), members, resize }
     }
 
+    pub(in crate::canvas) fn adjust(&mut self, offsets: &sync::Offsets<'_>) {
+        if let Some(resize) = &mut self.resize
+            && let Some(&[dx, dy, dw, dh]) = offsets.frames.get(self.frame.as_str())
+        {
+            resize.area.x += dx as f32;
+            resize.area.y += dy as f32;
+            resize.area.w += dw as f32;
+            resize.area.h += dh as f32;
+        }
+    }
+
     pub(in crate::canvas) fn matches(&self, snapshot: &Snapshot) -> bool {
         if snapshot.board["mode"] != "free" {
             return false;
@@ -86,6 +97,21 @@ pub(in crate::canvas) struct Guard {
 }
 
 impl Guard {
+    pub(in crate::canvas) fn adjust(&mut self, offsets: &sync::Offsets<'_>) {
+        offsets.frame(&mut self.frame);
+        for origin in &mut self.origins {
+            offsets.frame(origin);
+        }
+        for (id, member) in &mut self.previous {
+            if let Some((x, y)) = &mut member.position
+                && let Some(&[dx, dy]) = offsets.nodes.get(id.as_str())
+            {
+                *x += dx;
+                *y += dy;
+            }
+        }
+    }
+
     pub(in crate::canvas) fn request(&self, path: String) -> (Method, String, Value) {
         if self.creating {
             let mut body = self.frame.clone();

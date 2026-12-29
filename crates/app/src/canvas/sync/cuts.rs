@@ -2,6 +2,47 @@
 
 use super::*;
 use shotpoet_core::api::Client;
+use shotpoet_editor::Edit;
+
+impl Canvas {
+    pub(super) fn queue_cut_name(
+        &self,
+        command: &Command,
+        cx: &mut Context<Self>,
+    ) -> Option<(Entity<AppStore>, futures::channel::oneshot::Receiver<Edit>)> {
+        let id = command.cut_edit()?;
+        let store = self.cut_name_store(cx)?;
+        let ready = store.update(cx, |store, cx| store.queue_cut_name(id, cx))?;
+        Some((store, ready))
+    }
+
+    // 时间线未能保存时保留名称草稿或原来的撤销步骤，后续撤销不跨过这次失败
+    pub(super) fn cut_name_blocked(&mut self, command: &Command, direction: Direction, cx: &mut Context<Self>) {
+        self.busy = false;
+        self.active_write = None;
+        self.cancel_close();
+        self.cancel_pending_history();
+        // 后续改名基于这次尚未写入的名称，按提交的反序恢复编辑起点
+        for queued in std::mem::take(&mut self.writes).into_iter().rev() {
+            if let Queued::Write(next, Direction::Inspector(id)) = &queued
+                && next.path == command.path
+            {
+                self.inspector_result(*id, Some((&next.body, false)));
+            } else {
+                self.writes.push_front(queued);
+            }
+        }
+        match direction {
+            Direction::Inspector(id) => self.inspector_result(id, Some((&command.body, false))),
+            Direction::Undo => self.undo.push(command.clone()),
+            Direction::Redo => self.redo.push(command.clone()),
+            _ => {}
+        }
+        toast::error(cx, t("canvasCuts.resolveFirst"));
+        self.run_next(cx);
+        cx.notify();
+    }
+}
 
 impl Command {
     pub(super) fn placing_cut(&self) -> bool {

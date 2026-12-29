@@ -143,10 +143,8 @@ impl Canvas {
             }
         }
         let remove = (left == 0 && !references(&target, &expected.id)).then(|| removal(self, source, &self.groups));
-        if drafts.is_empty() && remove.is_none() {
-            if !fresh {
-                self.focus_redirect(key(&target), cx);
-            }
+        if !fresh && drafts.is_empty() && remove.is_none() {
+            self.focus_redirect(key(&target), cx);
             if left == 0 {
                 return toast::show(cx, t("canvas.alreadyHere"), false);
             }

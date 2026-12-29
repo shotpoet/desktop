@@ -28,7 +28,7 @@
       "other": "{count} 个节点"
     },
     "delete": "删除项目",
-    "deleteText": "「{name}」及其画布将被删除。生成结果和上传文件仍保留在资源库中。",
+    "deleteText": "将删除「{name}」及其画布，包括评论和回复（共 {count} 条）。生成结果和上传文件仍保留在资源库中。",
     "loadFailed": "无法加载项目",
     "createFailed": "无法新建项目",
     "renameFailed": "无法重命名项目",
@@ -102,7 +102,7 @@
     "replaceSource": "替换原节点",
     "redirected": "后续草稿已改用此内容",
     "redirectKept": {
-      "other": "后续草稿已改用此内容，{count} 个已生成的节点仍使用原内容"
+      "other": "已保留原节点，仍有 {count} 个节点引用它"
     }
   },
   "tools": {

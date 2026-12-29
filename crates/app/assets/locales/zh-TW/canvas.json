@@ -28,7 +28,7 @@
       "other": "{count} 個節點"
     },
     "delete": "刪除專案",
-    "deleteText": "「{name}」及其畫布將被刪除。生成結果和上傳檔案仍保留在資源庫中。",
+    "deleteText": "將刪除「{name}」與其畫布，包括留言及回覆（共 {count} 則）。生成結果與上傳檔案仍保留在資源庫中。",
     "loadFailed": "無法載入專案",
     "createFailed": "無法新增專案",
     "renameFailed": "無法重新命名專案",
@@ -102,7 +102,7 @@
     "replaceSource": "取代原節點",
     "redirected": "後續草稿已改用此內容",
     "redirectKept": {
-      "other": "後續草稿已改用此內容，{count} 個已生成的節點仍使用原內容"
+      "other": "已保留原節點，仍有 {count} 個節點引用它"
     }
   },
   "tools": {

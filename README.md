@@ -12,6 +12,8 @@ To join a team, paste the invitation link from your email into **Join team** and
 
 Switching workspaces, following a team canvas link, leaving the active team, or signing out prompts you to discard unsent content from the home page and Agent chats. Queues pause during confirmation. Cancel to keep your drafts. Before creating a project, the app checks the active workspace for your session. If it has changed, start the project again in the new workspace.
 
+To leave the current team from a canvas, open **Members and invitations** from the share menu, select your own name, and choose **Leave team**. Owners must transfer ownership first. The app checks the canvas for unsaved changes and comment drafts before leaving. Published comments stay with the team.
+
 Closing the window or quitting checks the home page, Agent projects, and the active canvas for unsent content. Queues pause during confirmation. Wait for pending Agent requests to finish. Removing all devices also checks the canvas for unsaved work.
 
 If a team workspace becomes unavailable, the app stops writes to that workspace, refreshes the account, and shows the current workspace. A canvas opened through a guest link keeps its own access. The switch takes effect when you leave that canvas.
@@ -146,7 +148,7 @@ Type `/` or `／` in an image draft, video draft or image annotation prompt to u
 - The app checks node contents and links before removing nodes or undoing a node creation. When you switch to automatic layout, it checks all saved positions. If a teammate has changed them, review the current canvas and retry. While the live connection is down, the app checks for changes every four seconds.
 - Returning to Projects, closing a canvas window, or quitting from the macOS app menu waits for pending saves and prompts you about unsent drafts. Press Esc to stay on the canvas. Saves already in progress continue.
 - Use the share menu to copy a team link or create, change and revoke guest links. Choose **Open canvas link** in the project list and paste a link from the current site. Confirm the workspace switch when opening another team's canvas. Retry a failed team lookup or workspace switch without losing the nodes selected in the link. Asset links with `edit=1` open the marks panel. If the current result differs from the linked asset, the app only selects the node.
-- Project cards check the latest project details before renaming, deleting, linking, or unlinking. The sharing panel checks the guest link and its permissions before copying, changing access, or revoking the link. When another member has made a change, the app shows the latest state and waits for you to try again. If a connection error leaves the outcome uncertain, the app reads the current permissions again to avoid repeating the request.
+- Project cards check the latest project details before renaming, deleting, linking, or unlinking. The delete dialog shows the number of comments and replies. If the discussion changes or cannot be checked when you confirm, the app cancels deletion. The sharing panel checks the guest link and its permissions before copying, changing access, or revoking the link. When another member has made a change, the app shows the latest state and waits for you to try again. If a connection error leaves the outcome uncertain, the app reads the current permissions again to avoid repeating the request.
 - Anyone with a view link can view the canvas without signing in. Edit links let signed-in guests make changes. Guests cannot run generations, add files or access the team's disk library.
 - When a guest link changes to view only, use Unsent text at the top of the canvas to recover unsent node text, prompts, storyboard edits, group names, frame titles, director camera and object names, and comments. Submit them manually if you regain edit access. Your pointer and selection from the view-only session stay private. Leaving the canvas or revoking the link clears this text.
 
@@ -201,6 +203,8 @@ cargo test --workspace --locked
 ```
 
 Use the packaging script for [macOS](packaging/macos/build.sh), [Windows](packaging/windows/build.ps1), or [Linux](packaging/linux/build.sh). The [release workflow](.github/workflows/release.yml) lists the build arguments and output paths.
+
+The release workflow builds both Mac packages on Intel runners. To build for Apple silicon on an Intel Mac, run `rustup target add aarch64-apple-darwin` and then `packaging/macos/build.sh --arch arm64`. The app and its bundled FFmpeg tools and libraries use the deployment target in [Info.plist.in](packaging/macos/Info.plist.in).
 
 ## Publish a release
 

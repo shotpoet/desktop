@@ -30,7 +30,7 @@
       "other": "{count} nodos"
     },
     "delete": "Eliminar proyecto",
-    "deleteText": "Se eliminarán \"{name}\" y su lienzo. Las generaciones y los archivos subidos seguirán en tu biblioteca.",
+    "deleteText": "¿Eliminar «{name}» y su lienzo, incluidos los comentarios y las respuestas ({count} en total)? Los archivos generados y subidos se conservarán en tu biblioteca.",
     "loadFailed": "No se pudieron cargar los proyectos",
     "createFailed": "No se pudo crear el proyecto",
     "renameFailed": "No se pudo cambiar el nombre del proyecto",
@@ -105,8 +105,8 @@
     "replaceSource": "Reemplazar el original",
     "redirected": "Los borradores siguientes ahora usan este contenido",
     "redirectKept": {
-      "one": "Los borradores siguientes usan este contenido. {count} nodo generado conserva el original",
-      "other": "Los borradores siguientes usan este contenido. {count} nodos generados conservan el original"
+      "one": "Se conserva el original. {count} nodo aún lo usa",
+      "other": "Se conserva el original. {count} nodos aún lo usan"
     }
   },
   "tools": {

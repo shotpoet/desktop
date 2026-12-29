@@ -2,6 +2,7 @@
   "renameUnconfirmed": "Could not confirm whether the name was saved. Reopen the name field to see your draft.",
   "retryMove": "Checking node positions and frames. Unsaved changes will retry automatically.",
   "templateChanged": "This template was renamed or deleted. Check the list and try again.",
+  "commentsChanged": "The project wasn’t deleted because the canvas comments changed. Review them and try again.",
   "projectChanged": "This project changed or was deleted. Check the project before trying again.",
   "linkChanged": "The linked project changed. Check the link before trying again.",
   "shareChanged": "The guest link or its permissions changed. Check the link before trying again.",

@@ -59,6 +59,9 @@ pub(crate) struct SwitchAccount {
 }
 impl EventEmitter<SwitchAccount> for AppStore {}
 
+pub(crate) struct LeaveTeam(Rc<dyn Fn(&mut App)>);
+impl EventEmitter<LeaveTeam> for AppStore {}
+
 pub(crate) struct RemoveDevices {
     _hold: Rc<()>,
 }
@@ -171,6 +174,37 @@ impl Footer {
     pub(crate) fn dismiss_dialog(&mut self, cx: &mut Context<Self>) {
         self.dialog = None;
         cx.notify();
+    }
+
+    pub(crate) fn leave_team(&mut self, request: &LeaveTeam, cx: &mut Context<Self>) {
+        let Some(canvas) = self.canvas.as_ref() else {
+            (request.0)(cx);
+            return;
+        };
+        let Some(dialog) = self.dialog.take() else { return };
+        cx.notify();
+
+        // 关闭画布会清空账户弹窗。保存完成后恢复原团队页，保留离开失败时的反馈和重试入口
+        let pending = std::cell::Cell::new(Some(dialog));
+        let footer = cx.weak_entity();
+        let next = request.0.clone();
+        leave_for_account(
+            Some(canvas),
+            Rc::new(move |cx| {
+                let _ = footer.update(cx, |this, cx| {
+                    if this.canvas.is_none()
+                        && this.dialog.is_none()
+                        && this.request.is_none()
+                        && let Some(dialog) = pending.take()
+                    {
+                        this.dialog = Some(dialog);
+                        cx.notify();
+                        next(cx);
+                    }
+                });
+            }),
+            cx,
+        );
     }
 
     fn close_menu(&mut self, cx: &mut Context<Self>) {

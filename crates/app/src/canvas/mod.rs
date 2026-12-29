@@ -628,6 +628,31 @@ impl Canvas {
         header.child(chrome::window_controls()).into_any_element()
     }
 
+    fn position_toast(&self, window: &Window, controls: bool, cx: &mut App) {
+        let dock = if self.cut.open() && !self.cut.full() && !self.studio.editing() {
+            (f32::from(window.viewport_size().height) - chrome::TITLE_BAR - self.size.1).max(0.)
+        } else {
+            0.
+        };
+        let mut margins = Edges { left: 16., right: 16., top: 16., bottom: dock + 16. };
+        if controls {
+            let mut area = self.overlay_area();
+            if let Some(map) = self.map_bounds() {
+                // 缩略图左侧放不下常用提示时，改在图上方显示
+                let free = map.x - area.x - 16.;
+                if free >= 280. || map.y < 96. {
+                    area.w = free;
+                } else {
+                    area.h = map.y - area.y - 16.;
+                }
+            }
+            margins.left = f32::from(self.bounds.get().origin.x) + area.x;
+            margins.right = self.size.0 - area.x - area.w;
+            margins.bottom = dock + self.size.1 - area.y - area.h;
+        }
+        toast::set_margins(cx, margins);
+    }
+
     fn controls(&self, p: Palette, cx: &Context<Self>) -> AnyElement {
         let mut hud = div()
             .id("board-view")
@@ -734,14 +759,17 @@ impl Render for Canvas {
         }
         self.sync_dock_area(window, cx);
         if self.director.is_some() {
+            toast::set_inset(cx, 0.);
             self.playback.clear(cx);
             return self.director_view(window, cx);
         }
         if let Some(studio) = self.motion_view(window, cx) {
+            toast::set_inset(cx, 0.);
             self.playback.clear(cx);
             return studio;
         }
         if let Some(table) = self.script_view(window, cx) {
+            toast::set_inset(cx, 0.);
             self.playback.clear(cx);
             return table;
         }
@@ -760,6 +788,7 @@ impl Render for Canvas {
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.release_tools(cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.release_tools(cx)));
         let selection_tools = self.selection_tools(window, cx);
+        let mut controls_visible = false;
         if self.board.is_empty() || (self.failed && self.nodes.is_empty()) {
             area = area
                 .flex()
@@ -780,19 +809,12 @@ impl Render for Canvas {
         } else if self.storyboard_active() && !self.studio.editing() && !self.cut.full() {
             area = area.child(self.storyboard(window, cx));
         } else if !self.studio.editing() && !self.cut.full() {
+            controls_visible = true;
             self.load_video_poster(cx);
-            area =
-                area.child(self.surface(p, cx)).child(self.live_overlay(window, cx)).child(self.toolbar(p, cx)).child(self.controls(p, cx));
-            if self.group_panel_rect().is_some() {
-                area = area.child(self.panel_view(Panel::Groups, window, cx));
-            }
-            area = area
-                .children(self.canvas_account(window, cx))
-                .children(self.map_view(p, cx))
-                .children(selection_tools)
-                .children(self.comment_popovers(cx));
-            area = area.children(self.control_popup(window, cx));
-            if self.nodes.is_empty() && !self.read_only && !self.busy {
+            area = area.child(self.surface(p, cx));
+            let comments = self.comment_popovers(cx);
+            if self.nodes.is_empty() && self.frames.is_empty() && !self.read_only && !self.busy && !self.commenting() && comments.is_none()
+            {
                 area = area.child(
                     div().absolute().left(px(self.size.0 / 2. - 72.)).top(px(self.size.1 / 2. - 18.)).child(
                         button::primary("board-first", t("canvas.menu.newNode"))
@@ -801,6 +823,16 @@ impl Render for Canvas {
                     ),
                 );
             }
+            area = area.child(self.live_overlay(window, cx)).child(self.toolbar(p, cx)).child(self.controls(p, cx));
+            if self.group_panel_rect().is_some() {
+                area = area.child(self.panel_view(Panel::Groups, window, cx));
+            }
+            area = area
+                .children(self.canvas_account(window, cx))
+                .children(self.map_view(p, cx))
+                .children(selection_tools)
+                .children(comments)
+                .children(self.control_popup(window, cx));
             if self.inspector_width() > 0.
                 && !matches!(self.drag, Some(Drag::Select { .. }))
                 && !self.moving_cards()
@@ -835,6 +867,7 @@ impl Render for Canvas {
                 ));
             }
         }
+        self.position_toast(window, controls_visible, cx);
         let mut content = div().h_flex().flex_1().min_h_0();
         if self.chat_open && self.agent_enabled(cx) && !self.studio.editing() && !self.cut.full() {
             content = content.child(self.assistant_panel(window, cx));

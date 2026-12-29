@@ -31,6 +31,13 @@ impl Cut {
 }
 
 impl Canvas {
+    pub(in crate::canvas) fn cut_name_store(&self, cx: &App) -> Option<Entity<AppStore>> {
+        let store = self.cut.store.as_ref()?;
+        let cut = store.read(cx);
+        (self.owner() && cut.canvas_board.as_deref() == Some(self.board.as_str()) && same_account(self.store.read(cx), cut))
+            .then(|| store.clone())
+    }
+
     pub(super) fn cut_node(&self, edit: &str) -> Option<&str> {
         self.nodes.iter().find(|n| n["cut"]["edit"] == edit).map(key)
     }

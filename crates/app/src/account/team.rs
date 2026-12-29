@@ -237,13 +237,13 @@ impl TeamPanel {
             on_ok: Rc::new(move |_, cx| {
                 let _ = panel.update(cx, |this, cx| {
                     if this.selected == team && this.detail.as_ref().map(|d| &d.team.role) == role.as_ref() {
-                        if leaving && !discard && this.store.read(cx).unsent_agent(cx) {
-                            if let Some(detail) = &this.detail {
-                                this.confirm(Change::Leave, "leave", &[("team", detail.team.name.clone())], cx);
-                            }
-                            return;
+                        if leaving {
+                            this.leave_current_team(discard, cx);
+                        } else {
+                            this.change(change.clone(), cx);
                         }
-                        this.change(change.clone(), cx);
+                    } else if leaving {
+                        toast::error(cx, text("leaveChanged"));
                     }
                 });
             }),
@@ -253,5 +253,45 @@ impl TeamPanel {
         } else {
             dialog::confirm(cx, request);
         }
+    }
+
+    fn leave_current_team(&self, discard: bool, cx: &mut Context<Self>) {
+        let Some(team) = self.detail.as_ref().map(|d| d.team.clone()) else { return };
+        let store = self.store.read(cx);
+        if self.busy(cx) || team.role == "owner" || !self.inside(&team.key, cx) {
+            return;
+        }
+        if !discard && store.unsent_agent(cx) {
+            self.confirm(Change::Leave, "leave", &[("team", team.name)], cx);
+            return;
+        }
+
+        let panel = cx.weak_entity();
+        let navigation = store.start.navigation;
+        let hold = store.agent_exit.clone();
+        let resume = Rc::new(move |cx: &mut App| {
+            let _ = &hold;
+            let _ = panel.update(cx, |this, cx| {
+                this.canvas = false;
+                let state = this.store.read(cx);
+                if !state.client.has_session() || state.client.workspace_gone() || state.start.navigation != navigation {
+                    return;
+                }
+                if this.selected.as_ref() != Some(&team.key)
+                    || this.detail.as_ref().map(|d| &d.team) != Some(&team)
+                    || state.account.workspace.as_ref().is_none_or(|w| w.key != team.key || w.role != team.role)
+                {
+                    this.reload(cx);
+                    toast::error(cx, text("leaveChanged"));
+                    return;
+                }
+                if !discard && state.unsent_agent(cx) {
+                    this.confirm(Change::Leave, "leave", &[("team", team.name.clone())], cx);
+                } else {
+                    this.change(Change::Leave, cx);
+                }
+            });
+        });
+        self.store.update(cx, |_, cx| cx.emit(super::LeaveTeam(resume)));
     }
 }

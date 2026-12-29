@@ -76,7 +76,7 @@ pub struct Spot {
     pub y: f32,
 }
 
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Comment {
     pub key: String,

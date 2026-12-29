@@ -883,13 +883,8 @@ impl AppStore {
             );
             return;
         }
-        // 改名也会推进版本，随后编辑的时间线等改名返回新版本后再保存
         if canvas {
-            let saver = self.editing.savers.entry(id.clone()).or_default();
-            saver.in_flight = true;
-            saver.dirty = false;
-            self.editing.cuts.saved.insert(id.clone(), edit.clone());
-            self.editing.held.insert(id.clone(), (edit.timeline.clone(), edit.revision));
+            self.hold_cut_name(&id, &edit);
         }
         if let Some(board) = self.board.as_mut()
             && let Some(item) = board.edits.iter_mut().find(|item| edit_id(item) == id)
@@ -982,17 +977,7 @@ impl AppStore {
                         }
                         if canvas {
                             this.editing.cut_name_drafts.entry(id.clone()).or_insert(requested);
-                            let saver = this.editing.savers.entry(id.clone()).or_default();
-                            saver.in_flight = false;
-                            if saver.dirty {
-                                this.flush(&id, cx);
-                            } else {
-                                this.editing.held.remove(&id);
-                                this.editing.cuts.saved.remove(&id);
-                                for done in std::mem::take(&mut saver.waiters) {
-                                    done(this, None, cx);
-                                }
-                            }
+                            this.release_cut_name(&id, cx);
                         }
                         if let Ok(Err(error)) = error {
                             this.failure(&error, "agent.editing.renameCutFailed", cx);

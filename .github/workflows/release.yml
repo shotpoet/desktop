@@ -70,7 +70,7 @@ jobs:
       matrix:
         include:
           - name: macOS arm64
-            runner: macos-26
+            runner: macos-26-intel
             platform: macos
             arch: arm64
             ffmpeg: macos-arm64
@@ -102,6 +102,9 @@ jobs:
       - name: Install Rust toolchain
         shell: bash
         run: rustup show
+      - name: Install Rust target for Apple Silicon
+        if: matrix.ffmpeg == 'macos-arm64'
+        run: rustup target add aarch64-apple-darwin
       - name: Cache Cargo dependencies
         uses: actions/cache@v6.1.0
         with:
@@ -110,14 +113,14 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: cargo-${{ matrix.ffmpeg }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          key: cargo-${{ matrix.ffmpeg }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
-            cargo-${{ matrix.ffmpeg }}-
+            cargo-${{ matrix.ffmpeg }}-${{ runner.arch }}-
       - name: Cache FFmpeg
         uses: actions/cache@v6.1.0
         with:
           path: packaging/ffmpeg/out
-          key: ffmpeg-${{ matrix.ffmpeg }}-${{ hashFiles('packaging/ffmpeg/versions.env', 'packaging/ffmpeg/*.sh') }}
+          key: ffmpeg-${{ matrix.ffmpeg }}-${{ hashFiles('packaging/ffmpeg/versions.env', 'packaging/ffmpeg/*.sh', 'packaging/macos/Info.plist.in') }}
 
       - name: Install build dependencies (Linux)
         if: matrix.platform == 'linux'
@@ -130,7 +133,7 @@ jobs:
         if: matrix.platform == 'macos'
         run: |
           command -v pkg-config || brew install pkgconf
-          if [[ "$(uname -m)" == x86_64 && ! -f packaging/ffmpeg/out/macos-x64/.ready ]]; then
+          if [[ '${{ matrix.arch }}' == x64 && ! -f packaging/ffmpeg/out/macos-x64/.ready ]]; then
             packaging/ffmpeg/prepare-nasm.sh "$RUNNER_TEMP/asm"
             echo "$RUNNER_TEMP/asm" >> "$GITHUB_PATH"
           fi

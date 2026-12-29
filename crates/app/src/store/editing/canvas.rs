@@ -124,6 +124,70 @@ pub(super) async fn rename_cut(client: &Client, board: &str, edit: &Edit, name: 
 }
 
 impl AppStore {
+    // 节点标题与剪辑台名称共用同一套保存顺序。改名期间的时间线修改留到收到新版本后再写
+    pub(super) fn hold_cut_name(&mut self, id: &str, edit: &Edit) {
+        let saver = self.editing.savers.entry(id.to_owned()).or_default();
+        saver.in_flight = true;
+        saver.dirty = false;
+        self.editing.cuts.saved.insert(id.to_owned(), edit.clone());
+        self.editing.held.insert(id.to_owned(), (edit.timeline.clone(), edit.revision));
+    }
+
+    pub(super) fn release_cut_name(&mut self, id: &str, cx: &mut Context<Self>) {
+        let saver = self.editing.savers.entry(id.to_owned()).or_default();
+        saver.in_flight = false;
+        if saver.dirty {
+            self.flush(id, cx);
+        } else {
+            self.editing.held.remove(id);
+            self.editing.cuts.saved.remove(id);
+            for done in std::mem::take(&mut saver.waiters) {
+                done(self, None, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// 等目标方案已有的修改保存完。未打开的方案没有本机时间线，直接按画布节点核对
+    pub(crate) fn queue_cut_name(&mut self, id: &str, cx: &mut Context<Self>) -> Option<futures::channel::oneshot::Receiver<Edit>> {
+        let edit = self.board.as_ref()?.edits.iter().find(|edit| edit.key == id)?.clone();
+        let (send, ready) = futures::channel::oneshot::channel();
+        if self.editing.cuts.blocked.contains_key(id)
+            || self.editing.cuts.deleting.contains(id)
+            || self.editing.savers.get(id).is_some_and(|saver| saver.failures > 0)
+        {
+            return Some(ready);
+        }
+        self.after_cut_saved(
+            edit,
+            move |this, saved, cx| {
+                let id = &saved.key;
+                if this.editing.held.contains_key(id) || this.editing.cuts.deleting.contains(id) || send.is_canceled() {
+                    return;
+                }
+                this.hold_cut_name(id, &saved);
+                let _ = send.send(saved);
+                cx.notify();
+            },
+            cx,
+        );
+        Some(ready)
+    }
+
+    /// 仅改名时版本递增一次。期间队友也写过的方案按原版本继续核对本机修改
+    pub(crate) fn finish_cut_name(&mut self, mut edit: Edit, reply: Option<(&str, i64)>, cx: &mut Context<Self>) {
+        let id = edit.key.clone();
+        if let Some((name, revision)) = reply
+            && edit.revision.and_then(|previous| previous.checked_add(1)) == Some(revision)
+        {
+            edit.name = name.to_owned();
+            edit.revision = Some(revision);
+            self.finish_save(&id, Ok(EditPlan { edit, transcription: None }), cx);
+        } else {
+            self.release_cut_name(&id, cx);
+        }
+    }
+
     pub(super) fn timeline_fits(&mut self, previous: &Timeline, next: &Timeline, cx: &mut Context<Self>) -> bool {
         if self.canvas_board.is_none() {
             return true;

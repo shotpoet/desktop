@@ -102,15 +102,28 @@ impl Shell {
             } else if this.canvas_busy(cx) || state.workspace_busy() {
                 Some(t("team.busy"))
             } else {
-                this.canvases
-                    .read(cx)
-                    .name_draft_project(cx)
-                    .map(|name| crate::i18n::t_with("account.team.join.nameDraft", &[("project", name.to_owned())]))
+                this.name_draft_warning(cx)
             };
             if request.confirmed && error.is_none() {
                 switch_account(cx);
             } else {
                 request.respond(error, cx);
+            }
+        })
+        .detach();
+        cx.subscribe(&store, |this, source, request: &crate::account::LeaveTeam, cx| {
+            let state = source.read(cx);
+            if !state.client.has_session() || state.client.workspace_gone() {
+                return;
+            }
+            if state.agent_sending() {
+                crate::ui::toast::error(cx, t("agentExit.sending"));
+            } else if this.canvases.read(cx).saving() || state.acct.changing_team || state.acct.removing_devices {
+                crate::ui::toast::error(cx, t("team.busy"));
+            } else if let Some(warning) = this.name_draft_warning(cx) {
+                crate::ui::toast::error(cx, warning);
+            } else {
+                this.footer.update(cx, |footer, cx| footer.leave_team(request, cx));
             }
         })
         .detach();
@@ -152,6 +165,13 @@ impl Shell {
 
     pub fn canvas_busy(&self, cx: &App) -> bool {
         self.canvas.is_some() || self.canvases.read(cx).saving()
+    }
+
+    fn name_draft_warning(&self, cx: &App) -> Option<String> {
+        self.canvases
+            .read(cx)
+            .name_draft_project(cx)
+            .map(|name| crate::i18n::t_with("account.team.join.nameDraft", &[("project", name.to_owned())]))
     }
 
     pub(crate) fn close_targets(&self) -> (Entity<AppStore>, Option<Entity<Canvas>>) {
