@@ -153,7 +153,7 @@ impl Canvas {
             } else {
                 t(if !exists {
                     "canvasInspector.detached"
-                } else if edit.save_error == Some(SaveError::Retrying) {
+                } else if edit.waiting() {
                     "canvasInspector.retrying"
                 } else {
                     "canvasInspector.unsaved"

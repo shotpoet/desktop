@@ -39,6 +39,12 @@ pub(super) enum Queued {
     History { undo: bool },
 }
 
+pub(super) struct PendingHistory {
+    command: std::sync::Arc<Command>,
+    inverse: Command,
+    direction: Direction,
+}
+
 impl Queued {
     fn command(&self) -> Option<&Command> {
         match self {
@@ -268,6 +274,7 @@ impl Canvas {
         self.director_job = None;
         self.director_thumbs.borrow_mut().clear();
         self.active_write = None;
+        self.pending_history = None;
         self.writes.clear();
         self.undo.clear();
         self.redo.clear();
@@ -520,6 +527,7 @@ impl Canvas {
         self.update_live_access(cx);
         self.failed = false;
         self.finish_fork(cx);
+        self.confirm_history(cx);
         self.relayout();
         self.sync_photo();
         self.director_sync(cx);
@@ -961,6 +969,12 @@ impl Canvas {
         if self.busy {
             return;
         }
+        if self.pending_history.is_some() {
+            if !self.loading {
+                self.load(true, cx);
+            }
+            return;
+        }
         let Some((command, direction)) = self.next_write(cx) else {
             if self.closing && !self.fetching {
                 self.close(cx);
@@ -976,6 +990,7 @@ impl Canvas {
         let client = self.store.read(cx).client.clone();
         let id = self.client_key.clone();
         let realtime = self.realtime();
+        let since = self.at;
         let slug = self.slug.clone();
         let board = self.board.clone();
         let team = self.store.read(cx).account.workspace.as_ref().map(|team| team.key.clone());
@@ -1042,7 +1057,19 @@ impl Canvas {
                     return changes.write(&client, &id, &request.path).await;
                 }
                 if realtime {
-                    let mut reply = client.canvas_write(&id, request.method.clone(), &request.path, &request.body).await?;
+                    let result = client.canvas_write(&id, request.method.clone(), &request.path, &request.body).await;
+                    // 回执丢失后按本次写入的字段确认，保留这一步的撤销记录和后续队列
+                    if matches!(result, Err(Error::Network(_) | Error::Status { status: 408 | 500..=599, .. }))
+                        && let Some(patch) = request.edit_patch(direction)
+                        && let Ok(delta) = client.canvas_delta(&id, &board, since).await
+                        && delta.content.at >= since
+                        && editable(&client, &delta.content)
+                        && !delta.removed.iter().any(|id| id == key(patch))
+                        && Command::edit_confirmed(patch, &delta.content.nodes)
+                    {
+                        return Ok((200, Value::Null));
+                    }
+                    let mut reply = result?;
                     if let Some(Guard::Batch(group)) = request.guard.as_deref() {
                         group.finish(&client, &id, &slug, team.as_deref(), &board, &mut reply.1).await;
                     }
@@ -1159,14 +1186,21 @@ impl Canvas {
                             _ => None,
                         };
                         let retry = this.retry_inspector(&err, sent, cx);
+                        if realtime
+                            && matches!(err, Error::Network(_) | Error::Status { status: 408 | 500..=599, .. })
+                            && command.edit_patch(direction).is_some()
+                            && let Some(inverse) = this.inverse(&command, 200, &Value::Null)
+                        {
+                            this.pending_history = Some(Box::new(PendingHistory { command: command.clone(), inverse, direction }));
+                        }
                         this.director_error(&err, array(&command.body["nodes"]), cx);
                         if matches!(command.on_success.as_deref(), Some(Completion::MarkedStill)) {
                             this.finish_marked_still(&[], cx);
                         }
-                        let keep_moves = conflict && matches!(direction, Direction::Inspector(_));
+                        let edit_conflict = conflict && matches!(direction, Direction::Inspector(_));
                         for queued in std::mem::take(&mut this.writes).into_iter().rev() {
                             let Queued::Write(pending, origin) = queued else { continue };
-                            if keep_moves && pending.move_attempt.is_some() {
+                            if edit_conflict && pending.move_attempt.is_some() {
                                 this.writes.push_front(Queued::Write(pending, origin));
                                 continue;
                             }
@@ -1179,7 +1213,7 @@ impl Canvas {
                         }
                         match direction {
                             Direction::Inspector(id) => this.inspector_result(id, Some((&command.body, retry))),
-                            Direction::Undo | Direction::Redo if !conflict => {
+                            Direction::Undo | Direction::Redo if !conflict && this.pending_history.is_none() => {
                                 let history = if direction == Direction::Undo { &mut this.undo } else { &mut this.redo };
                                 history.push(std::sync::Arc::unwrap_or_clone(command));
                             }
@@ -1213,7 +1247,9 @@ impl Canvas {
                             cx.notify();
                             return;
                         }
-                        toast::error(cx, message);
+                        if !edit_conflict {
+                            toast::error(cx, message);
+                        }
                         if this.writes.is_empty() {
                             this.load(true, cx);
                         } else {
@@ -1241,11 +1277,7 @@ impl Canvas {
         {
             node["name"] = command.body["nodes"][0]["name"].clone();
         } else if let Some(inverse) = self.inverse(command, code, reply) {
-            let stack = if direction == Direction::Undo { &mut self.redo } else { &mut self.undo };
-            command.record_inverse(inverse, direction, stack);
-            if !matches!(direction, Direction::Undo | Direction::Redo) {
-                self.redo.clear();
-            }
+            self.record_history(command, inverse, direction);
         }
         let path = &command.path;
         if let Some(Completion::AgentRun(expected)) = command.on_success.as_deref() {

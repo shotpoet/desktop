@@ -137,7 +137,13 @@ impl Canvas {
         if self.wait_for_cut(&destination, cx) {
             return;
         }
-        if self.busy || self.fetching || self.comment_saving() || self.assistant_saving() || self.library.saving() || self.transfer_saving()
+        if self.busy
+            || !self.writes.is_empty()
+            || self.fetching
+            || self.comment_saving()
+            || self.assistant_saving()
+            || self.library.saving()
+            || self.transfer_saving()
         {
             self.after_save(destination);
             return;

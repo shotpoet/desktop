@@ -86,6 +86,7 @@ pub(super) struct Inspector {
 enum SaveError {
     Conflict,
     Failed,
+    Rechecking,
     Retrying,
 }
 

@@ -21,7 +21,7 @@ fn token_chip(token: &gpui_kit::component::input::InlineTokenContext, _: &mut Wi
 impl Canvas {
     pub(super) fn conflict(&self, edit: &Edit, cx: &Context<Self>) -> Div {
         let p = cx.theme();
-        if edit.save_error == Some(SaveError::Retrying) {
+        if edit.waiting() {
             return section()
                 .p(px(10.))
                 .rounded(px(12.))

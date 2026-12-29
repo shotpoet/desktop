@@ -7,13 +7,14 @@ use crate::canvas::{
 };
 use crate::workspace::chrome;
 use gpui_kit::component::input::{MoveDown, MoveUp};
+use shotpoet_core::api::canvas::new_key;
 use std::sync::Arc;
 use std::time::Instant;
 
 const SHOTS: &str = "shots";
 const SCENES: &str = "scenes";
 const PEOPLE: &str = "characters";
-const MAX_SHOTS: usize = 60;
+pub(super) const MAX_SHOTS: usize = 60;
 const MAX_ELEMENTS: usize = 20;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -152,15 +153,16 @@ pub(super) fn conflicting_cells(old: &Value, current: &Value) -> String {
 }
 
 fn add(script: &mut Value, group: &str, index: usize) {
+    let shot_id = (group == SHOTS).then(|| {
+        loop {
+            let key = format!("sh{}", new_key());
+            if [SHOTS, PEOPLE, SCENES].iter().all(|&field| array(&script[field]).iter().all(|row| id(row) != key)) {
+                break key;
+            }
+        }
+    });
     let Some(rows) = script[group].as_array_mut() else { return };
-    let prefix = match group {
-        PEOPLE => "c",
-        SCENES => "l",
-        _ => "s",
-    };
-    let n = rows.iter().filter_map(|item| id(item).strip_prefix(prefix)?.parse::<u64>().ok()).max().unwrap_or(0).saturating_add(1);
-    let key = format!("{prefix}{n}");
-    if group == SHOTS {
+    if let Some(key) = shot_id {
         if rows.len() >= MAX_SHOTS || index > rows.len() {
             return;
         }
@@ -168,6 +170,9 @@ fn add(script: &mut Value, group: &str, index: usize) {
         let row = json!({"id":key,"characters":[],"scene":scene,"seconds":5,"action":"","image":"","video":"","dialogue":""});
         rows.insert(index, row);
     } else if rows.len() < MAX_ELEMENTS {
+        let prefix = if group == PEOPLE { "c" } else { "l" };
+        let n = rows.iter().filter_map(|item| id(item).strip_prefix(prefix)?.parse::<u64>().ok()).max().unwrap_or(0).saturating_add(1);
+        let key = format!("{prefix}{n}");
         rows.push(json!({"id":key,"name":"","prompt":""}));
     }
 }
@@ -827,7 +832,7 @@ impl Canvas {
                 .on_click(cx.listener(move |this, _, window, cx| this.add_script_row(group, None, window, cx))),
         );
         let mut body = div().size_full().v_flex().bg(p.surface).text_color(p.primary).track_focus(&self.focus).child(header).child(actions);
-        if edit.save_error == Some(SaveError::Retrying) {
+        if edit.waiting() {
             body = body.child(
                 div()
                     .h_flex()
@@ -842,7 +847,7 @@ impl Canvas {
                             .small()
                             .disabled(self.busy || self.loading)
                             .on_click(cx.listener(|this, _, window, cx| {
-                                if this.inspector.active.as_ref().is_some_and(|e| e.save_error == Some(SaveError::Retrying)) {
+                                if this.inspector.active.as_ref().is_some_and(Edit::waiting) {
                                     this.resolve_edit(false, window, cx);
                                 }
                             })),

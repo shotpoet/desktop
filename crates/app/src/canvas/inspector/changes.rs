@@ -17,7 +17,23 @@ fn merge(base: &mut Value, local: &mut Value, remote: &Value, theirs: bool) -> b
 const GROUPS: [&str; 3] = ["shots", "characters", "scenes"];
 
 fn same_ids(a: &[Value], b: &[Value]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a["id"].is_string() && a["id"] == b["id"])
+    let mut ids = HashSet::new();
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(a, b)| a["id"] == b["id"] && a["id"].as_str().is_some_and(|id| !id.is_empty() && ids.insert(id)))
+}
+
+// 同一分镜的出场角色逐项勾选。保留服务端的顺序，再追加本地新选的角色
+fn merge_cast(base: &Value, local: &Value, remote: &Value) -> Option<Value> {
+    let (old, mine, next) = (base.as_array()?, local.as_array()?, remote.as_array()?);
+    for list in [old, mine, next] {
+        let mut ids = HashSet::new();
+        if !list.iter().all(|v| v.as_str().is_some_and(|id| !id.is_empty() && ids.insert(id))) {
+            return None;
+        }
+    }
+    let retained = next.iter().filter(|id| !old.contains(id) || mine.contains(id));
+    let added = mine.iter().filter(|id| !old.contains(id) && !next.contains(id));
+    Some(Value::Array(retained.chain(added).cloned().collect()))
 }
 
 pub(super) fn same_rows(old: &Value, next: &Value) -> bool {
@@ -40,7 +56,15 @@ fn merge_cells(base: &mut Value, local: &mut Value, remote: &Value, theirs: bool
         if skip.contains(&k.as_str()) || old.get(&k) == next.get(&k) {
             continue;
         }
-        if !theirs && mine.get(&k) != old.get(&k) && mine.get(&k) != next.get(&k) {
+        let concurrent = mine.get(&k) != old.get(&k) && mine.get(&k) != next.get(&k);
+        if concurrent
+            && k == "characters"
+            && let (Some(before), Some(selected), Some(current)) = (old.get(&k), mine.get(&k), next.get(&k))
+            && let Some(merged) = merge_cast(before, selected, current)
+        {
+            old.insert(k.clone(), current.clone());
+            mine.insert(k, merged);
+        } else if concurrent && !theirs {
             conflict = true;
         } else if let Some(value) = next.get(&k) {
             old.insert(k.clone(), value.clone());
@@ -53,26 +77,54 @@ fn merge_cells(base: &mut Value, local: &mut Value, remote: &Value, theirs: bool
     conflict
 }
 
-// 一方插入行或调整顺序时，将另一方的单元格修改按行标识放回新位置
-fn merge_reordered(base: &Value, local: &Value, remote: &Value) -> Option<Value> {
-    let mut merged = local.clone();
-    if merge_cells(&mut base.clone(), &mut merged, remote, false, &GROUPS) {
-        return None;
+// 原有分镜顺序不变时，把服务端新增行同时补入编辑基准和本地草稿。同一位置先排已保存的行
+fn align_insertions(old: &mut Vec<Value>, mine: &mut Vec<Value>, next: &[Value], history: bool) -> Option<()> {
+    let mut cursor = 0;
+    for (i, row) in next.iter().enumerate() {
+        let id = row["id"].as_str()?;
+        if let Some(before) = old.get(i).filter(|r| r["id"] == id) {
+            // 撤销栈中允许缺少本次编辑新加、且队友未修改的分镜
+            if let Some(offset) = mine[cursor..].iter().position(|r| r["id"] == id) {
+                cursor += offset + 1;
+            } else if !history || before != row || mine[..cursor].iter().any(|r| r["id"] == id) {
+                return None;
+            }
+        } else {
+            if id.is_empty() || mine.len() >= script::MAX_SHOTS || old.iter().chain(mine.iter()).any(|r| r["id"] == id) {
+                return None;
+            }
+            old.insert(i, row.clone());
+            mine.insert(cursor, row.clone());
+            cursor += 1;
+        }
     }
+    (old.len() == next.len()).then_some(())
+}
+
+// 编辑基准遵循服务端行序，本地保留调整后的行序，按标识逐格合并
+fn merge_reordered(base: &mut Value, local: &mut Value, remote: &Value, theirs: bool, history: bool) -> Option<bool> {
+    let mut previous = base.clone();
+    let mut merged = local.clone();
+    let mut conflict = merge_cells(&mut previous, &mut merged, remote, theirs, &GROUPS);
     for group in GROUPS {
         if base.get(group).is_none() && local.get(group).is_none() && remote.get(group).is_none() {
             continue;
         }
-        let old = base[group].as_array()?;
-        let mine = local[group].as_array()?;
+        let old = previous[group].as_array_mut()?;
+        let mine = merged[group].as_array_mut()?;
         let next = remote[group].as_array()?;
-        let (ordered, edits) = if same_ids(old, mine) {
-            (next, mine)
-        } else if same_ids(old, next) {
-            (mine, next)
-        } else {
+        if group == "shots" && next.len() > old.len() && !same_ids(old, mine) {
+            align_insertions(old, mine, next, history)?;
+        }
+        let local_in_order = same_ids(old, mine);
+        let remote_in_order = same_ids(old, next);
+        let both_moved = !local_in_order && !remote_in_order;
+        // 双方移动同一分镜时只接受相同的行序。两边新增的行可能碰巧用了相同标识
+        if both_moved && (old.len() != mine.len() || !same_ids(mine, next)) {
             return None;
-        };
+        }
+        let ordered = if local_in_order { next } else { &*mine };
+        let mut baseline = next.clone();
         let mut rows = ordered.clone();
         let mut ids = HashMap::new();
         for (i, row) in ordered.iter().enumerate() {
@@ -81,27 +133,37 @@ fn merge_reordered(base: &Value, local: &Value, remote: &Value) -> Option<Value>
                 return None;
             }
         }
-        // 删除角色会联动修改镜头引用，遇到删除、标识重复或同一单元格冲突时保留两份脚本
-        for (before, edited) in old.iter().zip(edits) {
-            let index = ids.remove(before["id"].as_str()?)?;
-            if merge_cells(&mut before.clone(), &mut rows[index], edited, false, &[]) {
+        for (i, before) in old.iter().enumerate() {
+            let Some(index) = ids.remove(before["id"].as_str()?) else {
+                // 删除角色或场景会联动修改引用，只有对方未改动的分镜可以直接删除
+                let other = if local_in_order { &mine[i] } else { &next[i] };
+                if !both_moved && group == "shots" && other == before {
+                    continue;
+                }
                 return None;
+            };
+            let source = if remote_in_order { i } else { index };
+            baseline[source].clone_from(before);
+            if local_in_order {
+                rows[index].clone_from(&mine[i]);
             }
+            conflict |= merge_cells(&mut baseline[source], &mut rows[index], &next[source], theirs, &[]);
         }
+        previous[group] = Value::Array(baseline);
         merged[group] = Value::Array(rows);
     }
-    Some(merged)
+    *base = previous;
+    *local = merged;
+    Some(conflict)
 }
 
-fn merge_script(base: &mut Value, local: &mut Value, remote: &Value, theirs: bool) -> bool {
+fn merge_script(base: &mut Value, local: &mut Value, remote: &Value, theirs: bool, history: bool) -> bool {
     if base == remote || base == local || local == remote {
         return merge(base, local, remote, theirs);
     }
     if !same_rows(base, local) || !same_rows(base, remote) {
-        if let Some(merged) = merge_reordered(base, local, remote) {
-            *base = remote.clone();
-            *local = merged;
-            return false;
+        if let Some(conflict) = merge_reordered(base, local, remote, theirs, history) {
+            return conflict;
         }
         return merge(base, local, remote, theirs);
     }
@@ -116,7 +178,7 @@ fn merge_script(base: &mut Value, local: &mut Value, remote: &Value, theirs: boo
 
 pub(super) fn update_history(stack: &mut Vec<Value>, previous: &Value, current: &Value) {
     for i in (0..stack.len()).rev() {
-        if merge_script(&mut previous.clone(), &mut stack[i], current, false) {
+        if merge_script(&mut previous.clone(), &mut stack[i], current, false, true) {
             stack.drain(..=i);
             break;
         }
@@ -139,6 +201,10 @@ impl Edit {
         self.saving > 0 || self.modified() || self.dirty() || self.save_error.is_some()
     }
 
+    pub(super) fn waiting(&self) -> bool {
+        matches!(self.save_error, Some(SaveError::Rechecking | SaveError::Retrying))
+    }
+
     pub(super) fn composing(&self, cx: &App) -> bool {
         self.name.read(cx).is_composing() || self.editor.read(cx).is_composing() || self.audio_input.read(cx).is_composing()
     }
@@ -149,7 +215,7 @@ impl Edit {
             conflict |= merge(&mut old[field], &mut mine[field], &remote[field], theirs);
         }
         if kind == "script" && old["script"] != remote["script"] {
-            conflict |= merge_script(&mut old["script"], &mut mine["script"], &remote["script"], theirs);
+            conflict |= merge_script(&mut old["script"], &mut mine["script"], &remote["script"], theirs, false);
         }
         if matches!(kind, "draft" | "generation") && (old["draft"] != remote["draft"] || old["inputs"] != remote["inputs"]) {
             let same_inputs = old["inputs"] == mine["inputs"] && old["inputs"] == remote["inputs"];
@@ -200,7 +266,7 @@ impl Edit {
         window: &mut Window,
         cx: &mut Context<Canvas>,
     ) {
-        if !theirs && self.sent.is_some() && self.save_error == Some(SaveError::Retrying) {
+        if !theirs && self.waiting() {
             return;
         }
         if let Some(sent) = self.sent.take() {
@@ -232,8 +298,8 @@ impl Edit {
         }
         self.save_error = if conflict {
             Some(SaveError::Conflict)
-        } else if self.dirty() && matches!(self.save_error, Some(SaveError::Failed | SaveError::Retrying)) && !theirs {
-            self.save_error
+        } else if self.dirty() && self.save_error == Some(SaveError::Failed) && !theirs {
+            Some(SaveError::Failed)
         } else {
             None
         };
@@ -262,7 +328,9 @@ impl Edit {
             self.base["inputs"] = expected["inputs"].clone();
             self.base["draft"] = expected["draft"].clone();
         }
-        self.save_error = (self.dirty() || self.sent.is_some()).then_some(if retry { SaveError::Retrying } else { SaveError::Failed });
+        if !self.waiting() {
+            self.save_error = (self.dirty() || self.sent.is_some()).then_some(if retry { SaveError::Retrying } else { SaveError::Failed });
+        }
     }
 }
 
@@ -306,6 +374,15 @@ impl Canvas {
         sent: Option<(EntityId, &Value)>,
         cx: &mut Context<Self>,
     ) -> bool {
+        // 冲突响应会立即触发画布重读。只核对实际发出的请求，其余排队的节点按新内容续存
+        if let Some((id, _)) = sent
+            && matches!(error, shotpoet_core::api::Error::Status { status: 409, .. })
+        {
+            for edit in self.inspector.active.iter_mut().chain(&mut self.inspector.held).filter(|e| e.saving > 0) {
+                edit.save_error = Some(if edit.editor.entity_id() == id { SaveError::Rechecking } else { SaveError::Retrying });
+            }
+            return false;
+        }
         let Some(delay) = super::super::sync::save_retry_delay(error, self.inspector.failures) else { return false };
         if !self.inspector.active.iter().chain(&self.inspector.held).any(|edit| edit.saving > 0) {
             return false;
@@ -337,7 +414,7 @@ impl Canvas {
         let inspector = &mut self.inspector;
         let mut pending = vec![];
         for edit in inspector.active.iter_mut().chain(&mut inspector.held) {
-            if edit.save_error != Some(SaveError::Retrying)
+            if !edit.waiting()
                 || inspector.inline == Some(edit.editor.entity_id())
                 || edit.rename.is_some()
                 || edit.saving > 0
@@ -355,6 +432,11 @@ impl Canvas {
                 continue;
             }
             let latest = fields(node);
+            // 服务端拒绝了写入且内容未变，重复发送同一组期望值仍会失败
+            if edit.save_error == Some(SaveError::Rechecking) && edit.dirty() && latest == edit.base {
+                edit.save_error = Some(SaveError::Failed);
+                continue;
+            }
             edit.save_error = None;
             edit.reconcile(&latest, false, sheet, window, cx);
             if edit.save_error.is_none() && edit.dirty() {
