@@ -10,6 +10,7 @@ use crate::ui::popup::{self, Align, BoundsCell, Place, Side};
 pub(super) struct Participant {
     pub(super) peer: Peer,
     pub(super) seen: Instant,
+    view_seen: Option<Instant>,
     start: Option<XY>,
     badge: Badge,
 }
@@ -24,6 +25,7 @@ impl Participant {
     pub(super) fn received(mut peer: Peer, client: &str, peers: &BTreeMap<String, Self>, join: bool) -> Self {
         let seen = Instant::now();
         let previous = peers.get(client).filter(|p| p.peer.user == peer.user);
+        let mut view_seen = peer.view.map(|_| seen);
         // 重连的加入事件可能只带身份，后续在场消息才代表最新选区和视角
         if join && let Some(old) = previous {
             if peer.x.is_none() && peer.y.is_none() {
@@ -33,7 +35,10 @@ impl Participant {
             if peer.nodes.is_empty() {
                 peer.nodes.clone_from(&old.peer.nodes);
             }
-            peer.view = peer.view.or(old.peer.view);
+            if peer.view.is_none() {
+                peer.view = old.peer.view;
+                view_seen = old.view_seen;
+            }
         }
         let start = previous.and_then(|old| old.point(seen)).filter(|&point| peer.x.zip(peer.y) != Some(point));
         let badge = previous
@@ -54,7 +59,7 @@ impl Participant {
                     .unwrap_or_else(|| color_index(&peer.user));
                 Badge { label, slot }
             });
-        Self { peer, seen, start, badge }
+        Self { peer, seen, view_seen, start, badge }
     }
 
     pub(super) fn label(&self) -> &str {
@@ -94,20 +99,55 @@ pub(super) struct Follow {
     client: String,
     user: String,
     badge: Badge,
-    interrupted: Option<Task<()>>,
+    interrupted: Option<Interruption>,
+}
+
+struct Interruption {
+    fresh_after: Option<Instant>,
+    priority: Option<Task<()>>,
+    _timeout: Task<()>,
+}
+
+impl Interruption {
+    fn timer(delay: Duration, finish: bool, cx: &Context<Canvas>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |this, cx| {
+                let members = &mut this.room.members;
+                let Some(wait) = members.following.as_mut().and_then(|follow| follow.interrupted.as_mut()) else { return };
+                wait.priority = None;
+                if members.resume(&this.room.peers) {
+                    cx.notify();
+                } else if finish {
+                    this.stop_following(cx);
+                }
+            });
+        })
+    }
 }
 
 impl Members {
-    pub(super) fn disconnected(&mut self, cx: &mut Context<Canvas>) {
+    pub(super) fn disconnected(&mut self, local: bool, cx: &mut Context<Canvas>) {
         self.open = false;
         self.glide = None;
-        if let Some(follow) = &mut self.following
-            && follow.interrupted.is_none()
-        {
-            follow.interrupted = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(Duration::from_secs(15)).await;
-                let _ = this.update(cx, |this, cx| this.stop_following(cx));
-            }));
+        let Some(follow) = &mut self.following else { return };
+        let wait = follow.interrupted.get_or_insert_with(|| Interruption {
+            fresh_after: None,
+            priority: None,
+            _timeout: Interruption::timer(Duration::from_secs(15), true, cx),
+        });
+        if local {
+            wait.fresh_after = Some(Instant::now());
+            wait.priority = None;
+        } else {
+            self.wait_for_window(cx);
+        }
+    }
+
+    pub(super) fn wait_for_window(&mut self, cx: &Context<Canvas>) {
+        if let Some(wait) = self.following.as_mut().and_then(|follow| follow.interrupted.as_mut()) {
+            let delay = if wait.fresh_after.is_some() { REJOIN_GRACE } else { DISCONNECT_GRACE };
+            wait.priority = Some(Interruption::timer(delay, false, cx));
         }
     }
 
@@ -115,15 +155,29 @@ impl Members {
         self.following.as_ref().is_some_and(|follow| follow.client == client && follow.interrupted.is_none())
     }
 
-    pub(super) fn resume(&mut self, client: &str, presence: &Peer) {
-        if let Some(follow) = &mut self.following
-            && follow.interrupted.is_some()
-            && follow.user == presence.user
-            && presence.view.is_some_and(|view| view.width > 0. && view.height > 0.)
-        {
-            follow.client = client.to_owned();
-            follow.interrupted = None;
-        }
+    // 优先恢复原窗口。本机断线后只接续重新收到的视角
+    pub(super) fn resume(&mut self, peers: &BTreeMap<String, Participant>) -> bool {
+        let Some(follow) = &mut self.following else { return false };
+        let Some(wait) = &follow.interrupted else { return false };
+        let fallback = wait.priority.is_none();
+        let next = peers
+            .iter()
+            .filter(|(client, peer)| {
+                (*client == &follow.client || fallback)
+                    && peer.peer.user == follow.user
+                    && peer.view().is_some()
+                    && wait.fresh_after.is_none_or(|after| peer.view_seen.is_some_and(|at| at >= after))
+            })
+            .max_by_key(|(client, peer)| (*client == &follow.client, peer.view_seen));
+        let Some((client, peer)) = next else { return false };
+        follow.client.clone_from(client);
+        follow.badge.clone_from(&peer.badge);
+        follow.interrupted = None;
+        true
+    }
+
+    pub(super) fn stopped_sharing(&self, client: &str, peer: &Peer) -> bool {
+        peer.view.is_none() && self.following.as_ref().is_some_and(|follow| follow.client == client && follow.user == peer.user)
     }
 }
 
@@ -250,21 +304,13 @@ impl Canvas {
         if follow.interrupted.is_some() {
             return;
         }
-        // 同账号多个窗口优先跟随原窗口，关闭后再接续同一成员最近共享的视角
-        let next = self
-            .room
-            .peers
-            .iter()
-            .filter(|(_, peer)| peer.peer.user == follow.user)
-            .filter_map(|(client, peer)| peer.view().map(|view| (client, peer, view)))
-            .max_by_key(|(client, peer, _)| (*client == &follow.client, peer.seen));
-        let Some((client, peer, view)) = next else {
+        let target = self.room.peers.get(&follow.client).filter(|peer| peer.peer.user == follow.user);
+        let Some((peer, view)) = target.and_then(|peer| peer.view().map(|view| (peer, view))) else {
             self.room.members.following = None;
             self.room.members.glide = None;
             return;
         };
-        if follow.client != *client || follow.badge.label != peer.badge.label || follow.badge.slot != peer.badge.slot {
-            follow.client.clone_from(client);
+        if follow.badge.label != peer.badge.label || follow.badge.slot != peer.badge.slot {
             follow.badge.clone_from(&peer.badge);
         }
         let (width, height) = self.visible_size();
@@ -327,7 +373,7 @@ impl Canvas {
         for (client, member) in self.other_members() {
             if users
                 .get(member.peer.user.as_str())
-                .is_none_or(|(_, old)| member.view().is_some() && (old.view().is_none() || member.seen > old.seen))
+                .is_none_or(|(_, old)| member.view().is_some() && (old.view().is_none() || member.view_seen > old.view_seen))
             {
                 users.insert(&member.peer.user, (client, member));
             }
@@ -432,7 +478,7 @@ impl Canvas {
                                     this.room.members.following =
                                         Some(Follow { client: client.clone(), user: user.clone(), badge, interrupted: None });
                                     this.focus.focus(window, cx);
-                                    this.announce(false);
+                                    this.announce(true);
                                     cx.notify();
                                 }))
                         }),

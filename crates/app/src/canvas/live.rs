@@ -113,7 +113,15 @@ impl Canvas {
                 cx.background_executor().timer(Duration::from_secs(25)).await;
                 let result = this.update(cx, |this, cx| {
                     let before = this.room.peers.len();
-                    this.room.peers.retain(|_, peer| peer.seen.elapsed() < Duration::from_secs(70));
+                    let mut lost_target = false;
+                    this.room.peers.retain(|client, peer| {
+                        let alive = peer.seen.elapsed() < Duration::from_secs(70);
+                        lost_target |= !alive && this.room.members.is_following(client);
+                        alive
+                    });
+                    if lost_target {
+                        this.room.members.disconnected(false, cx);
+                    }
                     if before != this.room.peers.len() {
                         cx.notify();
                     }
@@ -157,6 +165,7 @@ impl Canvas {
         let (outgoing, mut updates) = watch::channel(Cursor::default());
         self.room.outgoing = Some(outgoing);
         self.room.sending = Some(cx.spawn(async move |this, cx| {
+            let mut failures = 0;
             while updates.changed().await.is_ok() {
                 let (point, nodes, view) = {
                     let current = updates.borrow_and_update();
@@ -165,16 +174,34 @@ impl Canvas {
                 let room = connection.clone();
                 let started = Instant::now();
                 let reply = shotpoet_core::spawn(async move { room.presence_with_view(point, &nodes, view).await }).await;
-                let gap = match reply {
-                    // 位置更新按发送时间间隔合并，等待响应的时间计入本次间隔
-                    Ok(Ok(())) => PRESENCE_GAP.saturating_sub(started.elapsed()),
+                match reply {
                     Ok(Err(err @ (Error::Unauthorized | Error::Status { status: 403 | 404, .. }))) => {
                         let _ = this.update(cx, |this, cx| this.check_room_access(&err, cx));
-                        Duration::from_secs(4)
+                        cx.background_executor().timer(Duration::from_secs(4)).await;
                     }
-                    Ok(Err(Error::RateLimited { retry_after, .. })) => Duration::from_secs(retry_after.unwrap_or(60).max(1)),
-                    _ => PRESENCE_GAP,
-                };
+                    Ok(Err(error)) => {
+                        let limited = matches!(error, Error::RateLimited { .. });
+                        if (failures < 3 || limited)
+                            && let Some(delay) = super::sync::save_retry_delay(&error, failures)
+                        {
+                            // 限流期间只保留最后一次变化，其他重试可由新状态提前接替
+                            let mut newer = updates.clone();
+                            tokio::select! {
+                                _ = cx.background_executor().timer(delay) => {},
+                                _ = newer.changed(), if !limited => {},
+                            }
+                            if failures < 3 && matches!(updates.has_changed(), Ok(false)) {
+                                failures += 1;
+                                let _ = this.update(cx, |this, _| this.announce(true));
+                                continue;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                failures = 0;
+                // 位置更新按发送时间间隔合并，等待响应的时间计入本次间隔
+                let gap = PRESENCE_GAP.saturating_sub(started.elapsed());
                 if !gap.is_zero() {
                     cx.background_executor().timer(gap).await;
                 }
@@ -265,6 +292,7 @@ impl Canvas {
             Signal::Connected | Signal::Sync => {
                 if self.room.online == Some(false) {
                     self.expire_peers_after(REJOIN_GRACE, cx);
+                    self.room.members.wait_for_window(cx);
                 }
                 self.room.online = Some(true);
                 self.catch_up(cx);
@@ -274,7 +302,7 @@ impl Canvas {
             Signal::Disconnected => {
                 if self.room.online != Some(false) {
                     self.expire_peers_after(DISCONNECT_GRACE, cx);
-                    self.room.members.disconnected(cx);
+                    self.room.members.disconnected(true, cx);
                 }
                 self.room.online = Some(false);
                 self.pull_live(PRESENCE_GAP, false, cx);
@@ -287,19 +315,21 @@ impl Canvas {
                 if self.read_only || client.is_empty() || client == self.client_key || presence.user.is_empty() {
                     return;
                 }
-                self.room.members.resume(&client, &presence);
+                let stopped_sharing = !join && self.room.members.stopped_sharing(&client, &presence);
                 let peer = members::Participant::received(presence, &client, &self.room.peers, join);
                 self.room.peers.insert(client, peer);
+                if stopped_sharing {
+                    self.stop_following(cx);
+                } else {
+                    self.room.members.resume(&self.room.peers);
+                }
                 if join {
                     self.announce(true);
                 }
             }
             Signal::Leave { client } => {
-                if let Some(left) = self.room.peers.remove(&client)
-                    && self.room.members.is_following(&client)
-                    && !self.room.peers.values().any(|other| other.peer.user == left.peer.user && other.view().is_some())
-                {
-                    self.room.members.disconnected(cx);
+                if self.room.peers.remove(&client).is_some() && self.room.members.is_following(&client) {
+                    self.room.members.disconnected(false, cx);
                 }
             }
             Signal::Workspace => {
