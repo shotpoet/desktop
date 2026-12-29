@@ -155,7 +155,7 @@ cargo build --locked -p shotpoet
 cargo run --locked -p shotpoet
 ```
 
-浏览器登录完成后，系统通过 `shotpoet://` 将登录结果交给客户端。macOS 开发环境可运行 `scripts/dev-bundle.sh` 生成并注册 `target/dev/ShotPoet.app`。
+浏览器登录完成后，系统通过 `shotpoet://` 将登录结果交给客户端。macOS 开发环境可运行 `scripts/dev-bundle.sh` 生成并注册 `target/dev/ShotPoet.app`。Linux 的 AppImage 在 XDG 用户目录中为自身路径登记协议。重复启动同一路径的文件时保留用户选择的默认应用。
 
 ## 使用本地模拟数据
 

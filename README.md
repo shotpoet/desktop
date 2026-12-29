@@ -155,7 +155,7 @@ cargo build --locked -p shotpoet
 cargo run --locked -p shotpoet
 ```
 
-After you sign in through the browser, the operating system passes the result to the app via `shotpoet://`. On macOS, run `scripts/dev-bundle.sh` after building to create and register `target/dev/ShotPoet.app`.
+After you sign in through the browser, the operating system passes the result to the app via `shotpoet://`. On macOS, run `scripts/dev-bundle.sh` after building to create and register `target/dev/ShotPoet.app`. On Linux, AppImage registers the protocol for its own path in the XDG user directories. Launching the same file again preserves your choice of default application.
 
 ## Run with local mock data
 

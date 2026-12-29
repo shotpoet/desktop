@@ -2,7 +2,7 @@
 //!
 //! - macOS：`Info.plist` 的 `CFBundleURLTypes` 由打包脚本写入，开发时用 `cx.register_url_scheme`；
 //! - Windows：安装程序写注册表（`HKCU\Software\Classes\shotpoet`）；
-//! - Linux：deb 安装 `.desktop`（`MimeType=x-scheme-handler/shotpoet`）；AppImage 没有安装步骤，由本模块在启动时把一份指向 `$APPIMAGE` 的 `.desktop` 写入用户目录并登记为协议处理程序。
+//! - Linux：deb 安装 `.desktop`（`MimeType=x-scheme-handler/shotpoet`），AppImage 在启动时向用户目录写入指向 `$APPIMAGE` 的 `.desktop` 并登记协议处理程序
 
 /// AppImage 的 `.desktop` 内容：`Exec` 指向 AppImage 文件
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -29,15 +29,13 @@ mod linux {
     const ENTRY: &str = "shotpoet-appimage.desktop";
     const ICON: &[u8] = include_bytes!("../../../../packaging/icons/png/256x256.png");
 
-    fn data_home() -> Option<PathBuf> {
-        std::env::var_os("XDG_DATA_HOME")
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
+    fn xdg_home(variable: &str, fallback: &str) -> Option<PathBuf> {
+        let absolute = |name: &str| std::env::var_os(name).map(PathBuf::from).filter(|path| path.is_absolute());
+        absolute(variable).or_else(|| absolute("HOME").map(|home| home.join(fallback)))
     }
 
     pub fn register_appimage(appimage: &str) {
-        let Some(data) = data_home() else { return };
+        let Some(data) = xdg_home("XDG_DATA_HOME", ".local/share") else { return };
         let applications = data.join("applications");
         let entry = applications.join(ENTRY);
         let content = super::appimage_desktop_entry(appimage);
@@ -46,9 +44,10 @@ mod linux {
             return;
         }
 
+        let Some(config) = xdg_home("XDG_CONFIG_HOME", ".config") else { return };
         let icons = data.join("icons/hicolor/256x256/apps");
 
-        if fs::create_dir_all(&applications).is_err() || fs::write(&entry, content).is_err() {
+        if fs::create_dir_all(&config).is_err() || fs::create_dir_all(&applications).is_err() || fs::write(&entry, content).is_err() {
             return;
         }
 
@@ -56,7 +55,11 @@ mod linux {
             let _ = fs::write(icons.join("shotpoet.png"), ICON);
         }
 
-        let _ = Command::new("xdg-mime").args(["default", ENTRY, "x-scheme-handler/shotpoet"]).status();
+        let _ = Command::new("xdg-mime")
+            .env("XDG_CONFIG_HOME", &config)
+            .env("XDG_DATA_HOME", &data)
+            .args(["default", ENTRY, "x-scheme-handler/shotpoet"])
+            .status();
         let _ = Command::new("update-desktop-database").arg(&applications).status();
     }
 }

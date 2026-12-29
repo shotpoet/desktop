@@ -1,7 +1,6 @@
 [Desktop Entry]
 Type=Application
 Name=ShotPoet
-Comment=ShotPoet
 Exec=shotpoet %U
 Icon=shotpoet
 Terminal=false
