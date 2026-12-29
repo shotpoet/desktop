@@ -177,6 +177,9 @@ impl Command {
     }
 
     fn guarded(mut self, guard: Guard) -> Self {
+        if matches!(guard, Guard::FrameDrag(_)) {
+            self.move_attempt = Some(0);
+        }
         self.guard = Some(Box::new(guard));
         self
     }
@@ -1004,19 +1007,28 @@ impl Canvas {
         cx.spawn(async move |this, cx| {
             let request = command.clone();
             let result = shotpoet_core::spawn(async move {
+                if manage::templates::is_template(&request.path) {
+                    return manage::templates::write(&client, &id, request.method.clone(), &request.path, &request.body).await;
+                }
                 if request.move_attempt.is_some_and(|attempt| attempt > 0) {
                     let snapshot = client.canvas_snapshot(&id, &slug, team.as_deref()).await?;
                     if !editable(&client, &snapshot.content) || snapshot.content.at == 0 {
                         return Err(Error::Status { status: 403, message: String::new() });
                     }
-                    if request.move_confirmed(&snapshot, &board)? {
+                    if key(&snapshot.board) != board || snapshot.board["mode"] != "free" {
+                        return Err(Error::Status { status: 409, message: String::new() });
+                    }
+                    let saved = request.move_confirmed(&snapshot.content.nodes, &snapshot.content.frames)?;
+                    if let Some(Guard::FrameDrag(guard)) = request.guard.as_deref() {
+                        let matches = if saved { guard.reversed().matches(&snapshot) } else { guard.matches(&snapshot) };
+                        if !matches {
+                            return Err(Error::Status { status: 409, message: String::new() });
+                        }
+                    }
+                    if saved {
                         return Ok((200, Value::Null));
                     }
-                }
-                if manage::templates::is_template(&request.path) {
-                    return manage::templates::write(&client, &id, request.method.clone(), &request.path, &request.body).await;
-                }
-                if let Some(guard) = request.guard.as_deref() {
+                } else if let Some(guard) = request.guard.as_deref() {
                     let snapshot = client.canvas_snapshot(&id, &slug, team.as_deref()).await?;
                     let live = matches!(
                         guard,
@@ -1193,7 +1205,7 @@ impl Canvas {
                         let retry = this.retry_inspector(&err, sent, cx);
                         if realtime
                             && matches!(err, Error::Network(_) | Error::Status { status: 408 | 500..=599, .. })
-                            && command.edit_patch(direction).is_some()
+                            && (command.move_attempt.is_some() || command.edit_patch(direction).is_some())
                             && let Some(inverse) = this.inverse(&command, 200, &Value::Null)
                         {
                             this.pending_history = Some(Box::new(PendingHistory { command: command.clone(), inverse, direction }));

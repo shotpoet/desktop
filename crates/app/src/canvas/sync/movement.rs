@@ -1,23 +1,20 @@
-//! 拖动按未确认的最后落点接续。丢失回执时先检查整批位置和画框归属
+//! 拖动按未确认的最后落点接续。丢失回执时先检查整批位置、画框尺寸和成员归属
 
 use super::*;
 use std::borrow::Cow;
 
 impl Command {
     fn moves(&self) -> &[Value] {
-        if self.move_attempt.is_some() || matches!(self.guard.as_deref(), Some(Guard::FrameDrag(_))) {
-            array(&self.body["nodes"])
-        } else {
-            &[]
-        }
+        if self.move_attempt.is_some() { array(&self.body["nodes"]) } else { &[] }
     }
 
-    pub(super) fn move_confirmed(&self, snapshot: &Snapshot, board: &str) -> Result<bool, Error> {
+    fn moved_frames(&self) -> impl Iterator<Item = &str> {
+        array(&self.body["frames"]).iter().filter(|f| layout::positioned(f)).map(key)
+    }
+
+    pub(super) fn move_confirmed(&self, nodes: &[Value], frames: &[Value]) -> Result<bool, Error> {
         let conflict = || Error::Status { status: 409, message: String::new() };
-        if key(&snapshot.board) != board || snapshot.board["mode"] != "free" {
-            return Err(conflict());
-        }
-        let current: HashMap<_, _> = snapshot.content.nodes.iter().map(|n| (key(n), n)).collect();
+        let current: HashMap<_, _> = nodes.iter().map(|n| (key(n), n)).collect();
         let mut saved = true;
         let mut unchanged = true;
         for patch in self.moves() {
@@ -25,8 +22,23 @@ impl Command {
             let frame = node["frame"].as_str().unwrap_or_default();
             let from = patch["expectFrame"].as_str().unwrap_or_default();
             let at = |pos: &Value| ["x", "y"].iter().all(|field| node[*field].as_f64() == pos[*field].as_f64());
-            saved &= frame == patch["frame"].as_str().unwrap_or(from) && at(patch);
+            // 缩放画框的成员只变更归属，节点本身的落点保持不变
+            let target = if layout::positioned(patch) { patch } else { &patch["expectPosition"] };
+            saved &= frame == patch["frame"].as_str().unwrap_or(from) && at(target);
             unchanged &= frame == from && at(&patch["expectPosition"]);
+        }
+        // 即使没有成员跨过边界，也要核对画框本身的移动或缩放
+        for patch in array(&self.body["frames"]) {
+            let frame = frames.iter().find(|f| key(f) == key(patch)).ok_or_else(conflict)?;
+            let expected = &patch["expect"];
+            if ["locked", "collapsed"].iter().any(|&k| (frame[k] == true) != (expected[k] == true)) {
+                return Err(conflict());
+            }
+            for field in ["x", "y", "w", "h"] {
+                let value = frame[field].as_f64();
+                unchanged &= value == expected[field].as_f64();
+                saved &= value == patch.get(field).unwrap_or(&expected[field]).as_f64();
+            }
         }
         if saved || unchanged { Ok(saved) } else { Err(conflict()) }
     }
@@ -161,10 +173,14 @@ impl Canvas {
     pub(super) fn move_conflict(&mut self, command: &Command, direction: Direction, cx: &mut Context<Self>) {
         // 同批节点的后续拖动依赖这次落点，其他节点的操作仍可提交
         let mut affected: HashSet<_> = command.moves().iter().map(|n| key(n).to_owned()).collect();
+        let mut frames: HashSet<_> = command.moved_frames().map(str::to_owned).collect();
         self.writes.retain(|entry| {
             let Some(pending) = entry.command() else { return false };
-            if pending.moves().iter().any(|n| affected.contains(key(n))) {
+            if pending.moves().iter().any(|n| affected.contains(key(n)))
+                || (pending.move_attempt.is_some() && array(&pending.body["frames"]).iter().any(|f| frames.contains(key(f))))
+            {
                 affected.extend(pending.moves().iter().map(|n| key(n).to_owned()));
+                frames.extend(pending.moved_frames().map(str::to_owned));
                 return false;
             }
             true

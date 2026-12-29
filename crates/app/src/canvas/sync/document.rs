@@ -76,7 +76,12 @@ impl Canvas {
     pub(super) fn confirm_history(&mut self, cx: &mut Context<Self>) {
         let Some(pending) = self.pending_history.take() else { return };
         let PendingHistory { command, inverse, direction } = *pending;
-        if Command::edit_confirmed(&command.body["nodes"][0], &self.nodes) {
+        let saved = if command.move_attempt.is_some() {
+            !self.auto && command.move_confirmed(&self.nodes, &self.frames).unwrap_or(false)
+        } else {
+            Command::edit_confirmed(&command.body["nodes"][0], &self.nodes)
+        };
+        if saved {
             self.record_history(&command, inverse, direction);
         } else {
             self.cancel_pending_history();

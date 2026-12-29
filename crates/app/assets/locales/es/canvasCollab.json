@@ -1,5 +1,5 @@
 {
-  "retryMove": "Comprobando las posiciones. Los movimientos sin guardar se reintentarán automáticamente.",
+  "retryMove": "Comprobando las posiciones de los nodos y los marcos. Se reintentará guardar los cambios pendientes.",
   "templateChanged": "Se ha cambiado el nombre de la plantilla o se ha eliminado. Revisa la lista e inténtalo de nuevo.",
   "projectChanged": "El proyecto se ha modificado o eliminado. Compruébalo antes de volver a intentarlo.",
   "linkChanged": "El proyecto vinculado ha cambiado. Comprueba el vínculo antes de volver a intentarlo.",

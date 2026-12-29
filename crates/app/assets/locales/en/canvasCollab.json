@@ -1,5 +1,5 @@
 {
-  "retryMove": "Checking node positions. Unsaved moves will retry automatically.",
+  "retryMove": "Checking node positions and frames. Unsaved changes will retry automatically.",
   "templateChanged": "This template was renamed or deleted. Check the list and try again.",
   "projectChanged": "This project changed or was deleted. Check the project before trying again.",
   "linkChanged": "The linked project changed. Check the link before trying again.",
