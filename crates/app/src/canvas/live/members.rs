@@ -115,7 +115,10 @@ impl Interruption {
             let _ = this.update(cx, |this, cx| {
                 let members = &mut this.room.members;
                 let Some(wait) = members.following.as_mut().and_then(|follow| follow.interrupted.as_mut()) else { return };
-                wait.priority = None;
+                // 总等待时间先到时仍优先原窗口，避免刚重连就切到同一成员的其他窗口
+                if !finish {
+                    wait.priority = None;
+                }
                 if members.resume(&this.room.peers) {
                     cx.notify();
                 } else if finish {
@@ -435,13 +438,16 @@ impl Canvas {
                             .hover(|s| s.bg(p.surface_pressed))
                             .tooltip(tooltip::text(t("canvasLive.jump")))
                             .child(icon("zoom-focus", 16, p.primary))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.jump_to_presence(&key, &actor, window, cx);
                             })),
                     );
                 }
-                menu = menu.child(
+                // 成员顺序或同一成员的活跃窗口变化后，松开鼠标不触发新目标的操作
+                let entry = div().id((ElementId::Name(user.clone().into()), client.clone())).v_flex().flex_none();
+                let row = entry.child(
                     div()
                         .id(("canvas-follow", index))
                         .h(px(if jump.is_some() { 52. } else { 38. }))
@@ -480,6 +486,7 @@ impl Canvas {
                                 }))
                         }),
                 );
+                menu = menu.child(row);
             }
             let this = cx.weak_entity();
             let popup = popup::popup(

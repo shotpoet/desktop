@@ -773,9 +773,10 @@ impl Canvas {
                     .top(px(area.y))
                     .w(px(area.w))
                     .h(px(area.h))
+                    .rounded(px(4.))
                     .border_1()
                     .border_color(p.accent)
-                    .bg(p.alpha2),
+                    .bg(p.accent.opacity(0.08)),
             );
         }
         stage.into_any_element()

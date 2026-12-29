@@ -200,7 +200,7 @@ impl Canvas {
             .cursor_pointer()
             .hover(move |el| el.bg(p.surface_hover))
             .on_click(cx.listener(move |this, _, window, cx| this.show_discussion(&key, window, cx)))
-            .child(initial(&name, user_color(&item.author, p), p))
+            .child(initial(&name, self.comment_color(item, p), p))
             .child(
                 div()
                     .flex_1()

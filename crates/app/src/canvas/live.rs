@@ -479,20 +479,27 @@ impl Canvas {
                 }
                 let (left, top) = self.screen(x, y);
                 layer = layer.child(
-                    div().absolute().left(px(left - 4.)).top(px(top - 3.)).h_flex().items_start().child(icon("cursor", 20, color)).child(
-                        div()
-                            .mt(px(14.))
-                            .ml(px(-4.))
-                            .bg(color)
-                            .text_color(p.inverse)
-                            .rounded_full()
-                            .max_w(px(160.))
-                            .px(px(8.))
-                            .py(px(2.))
-                            .t_caption()
-                            .truncate()
-                            .child(participant.label().to_owned()),
-                    ),
+                    div()
+                        .absolute()
+                        .left(px(left - 1.5))
+                        .top(px(top - 1.5))
+                        .h_flex()
+                        .items_start()
+                        .child(peer_cursor(color, p.surface))
+                        .child(
+                            div()
+                                .mt(px(16.))
+                                .ml(px(-4.))
+                                .bg(color)
+                                .text_color(p.inverse)
+                                .rounded_full()
+                                .max_w(px(160.))
+                                .px(px(8.))
+                                .py(px(2.))
+                                .t_caption()
+                                .truncate()
+                                .child(participant.label().to_owned()),
+                        ),
                 );
             }
         }
@@ -503,8 +510,31 @@ impl Canvas {
     }
 }
 
-fn user_color(id: &str, p: Palette) -> Rgba {
-    group_color(color_index(id), p)
+fn peer_cursor(color: Rgba, surface: Rgba) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let at = |x, y| bounds.origin + point(px(x), px(y));
+            let outline = PathBuilder::default().with_style(PathStyle::Stroke(StrokeOptions {
+                line_width: 1.5,
+                line_join: LineJoin::Round,
+                ..Default::default()
+            }));
+            for (mut path, paint) in [(PathBuilder::fill(), color), (outline, surface)] {
+                path.move_to(at(1.5, 1.5));
+                path.line_to(at(16., 8.2));
+                path.line_to(at(9.6, 10.4));
+                path.line_to(at(6.6, 17.));
+                path.close();
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, paint);
+                }
+            }
+        },
+    )
+    .w(px(18.))
+    .h(px(20.))
+    .flex_none()
 }
 
 fn color_index(id: &str) -> usize {

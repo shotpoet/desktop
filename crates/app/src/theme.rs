@@ -217,14 +217,7 @@ pub trait ThemeExt {
 
 impl ThemeExt for App {
     fn theme(&self) -> Palette {
-        let base = self.try_global::<Theme>().map_or(Palette::LIGHT, |theme| theme.0);
-
-        // 界面驱动的 `appearance` 命令只切换组件库的明暗模式，品牌色板随之取对应的一套
-        match (base.dark, gpui_kit::component::Theme::global(self).is_dark()) {
-            (false, true) => Palette::DARK,
-            (true, false) => Palette::LIGHT,
-            _ => base,
-        }
+        self.try_global::<Theme>().map_or(Palette::LIGHT, |theme| theme.0)
     }
 }
 
@@ -289,7 +282,10 @@ pub fn sync_components(cx: &mut App) {
     let palette = cx.theme();
     Components::change(if palette.dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
 
-    let theme = Components::global_mut(cx);
+    Components::update(cx, |theme| apply_palette(theme, palette));
+}
+
+fn apply_palette(theme: &mut gpui_kit::component::Theme, palette: Palette) {
     let c = |color: Rgba| -> Hsla { color.into() };
     let colors = &mut theme.colors;
 

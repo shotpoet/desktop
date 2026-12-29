@@ -136,6 +136,19 @@ impl Comments {
 }
 
 impl Canvas {
+    fn comment_color(&self, item: &Comment, p: Palette) -> Rgba {
+        // 评论只提供显示名，在线同名的不同账号不能据此区分
+        if !item.mine && !item.author.is_empty() {
+            let mut authors = self.other_members().filter(|(_, member)| member.peer.name == item.author);
+            if let Some((_, author)) = authors.next()
+                && authors.all(|(_, other)| other.peer.user == author.peer.user)
+            {
+                return author.color(p);
+            }
+        }
+        group_color(color_index(&item.author), p)
+    }
+
     pub(in crate::canvas) fn has_comment_drafts(&self) -> bool {
         !self.room.comments.drafts.is_empty()
     }
@@ -496,7 +509,7 @@ impl Canvas {
                 .cursor_pointer()
                 .when(item.resolved, |el| el.opacity(0.6))
                 .when(active, |el| el.border_1().border_color(p.accent))
-                .child(initial(&name, user_color(&item.author, p), p))
+                .child(initial(&name, self.comment_color(item, p), p))
                 .when(state.unread.contains_key(&item.key), |el| el.child(unread_dot(p).right(px(-1.)).top(px(-1.))))
                 .tooltip(tooltip::text(t_with("canvas.comments.open", &[("name", name)])))
                 .on_mouse_down(
@@ -907,7 +920,7 @@ impl Canvas {
             .flex_none()
             .items_start()
             .gap(px(8.))
-            .child(initial(&name, user_color(&item.author, p), p))
+            .child(initial(&name, self.comment_color(item, p), p))
             .child(div().v_flex().flex_1().min_w_0().child(heading).child(body))
     }
 }
