@@ -5,11 +5,11 @@ use std::{sync::OnceLock, time::Duration};
 use reqwest::{Method, Request, RequestBuilder, Response, StatusCode, header};
 use tokio::sync::watch;
 
-use super::{Client, Error, account::Workspace};
+use super::{Account, Client, Error, account::Workspace};
 
 #[derive(Clone)]
 pub(super) struct Scope {
-    team: OnceLock<String>,
+    team: OnceLock<Option<String>>,
     gone: watch::Sender<bool>,
 }
 
@@ -49,11 +49,14 @@ fn creates(request: &Request) -> bool {
 }
 
 impl Client {
-    /// 主工作区建立时绑定预期的团队，订阅会话级工作区失效通知
+    /// 主工作区建立时绑定预期的团队或个人空间，订阅会话级工作区失效通知
     pub fn watch_workspace(&self, team: Option<&str>) -> watch::Receiver<bool> {
-        if let Some(team) = team {
-            let _ = self.scope.team.set(team.into());
-        }
+        let _ = self.scope.team.set(team.map(str::to_owned));
+        self.workspace_events()
+    }
+
+    /// 播放和导出任务仅订阅失效通知
+    pub fn workspace_events(&self) -> watch::Receiver<bool> {
         self.scope.gone.subscribe()
     }
 
@@ -69,10 +72,12 @@ impl Client {
     /// 播放器等独立下载的请求也可能首先收到工作区失效通知，写入前按站点当前工作区核对
     pub async fn check_workspace(&self) -> Result<Option<Workspace>, Error> {
         let Some(team) = self.scope.team.get() else { return Ok(None) };
-        let request = self.request(Method::GET, "/api/workspace")?.timeout(Duration::from_secs(12)).build()?;
+        let path = if team.is_some() { "/api/workspace" } else { "/api/session" };
+        let request = self.request(Method::GET, path)?.timeout(Duration::from_secs(12)).build()?;
         let response = self.dispatch(&self.http, request).await?.error_for_status()?;
-        let workspace = response.json::<Option<Workspace>>().await?;
-        if workspace.as_ref().map(|w| &w.key) != Some(team) {
+        let workspace =
+            if team.is_some() { response.json::<Option<Workspace>>().await? } else { response.json::<Account>().await?.workspace };
+        if workspace.as_ref().map(|w| &w.key) != team.as_ref() {
             self.suspend_workspace();
             return Err(Error::WorkspaceGone);
         }

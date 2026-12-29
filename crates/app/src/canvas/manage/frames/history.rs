@@ -81,6 +81,7 @@ impl DragGuard {
 pub(in crate::canvas) struct Guard {
     frame: Value,
     previous: BTreeMap<String, Member>,
+    origins: Vec<Value>,
     creating: bool,
 }
 
@@ -97,7 +98,7 @@ impl Guard {
 
     pub(in crate::canvas) fn reversed(&self, reply: &Value) -> Self {
         let frame = if self.creating && key(reply) == key(&self.frame) { reply.clone() } else { self.frame.clone() };
-        Self { frame, previous: self.previous.clone(), creating: !self.creating }
+        Self { frame, previous: self.previous.clone(), origins: self.origins.clone(), creating: !self.creating }
     }
 
     pub(in crate::canvas) fn matches(&self, content: &Content) -> bool {
@@ -109,9 +110,7 @@ impl Guard {
             }
         } else {
             let Some(current) = existing else { return false };
-            if ["x", "y", "w", "h"].iter().any(|&field| current[field].as_f64() != self.frame[field].as_f64())
-                || ["title", "color", "collapsed", "locked"].iter().any(|&field| current[field] != self.frame[field])
-            {
+            if !same_geometry(current, &self.frame) || current["title"] != self.frame["title"] || current["color"] != self.frame["color"] {
                 return false;
             }
         }
@@ -128,8 +127,12 @@ impl Guard {
                 return false;
             }
         }
+        // 成员移出和撤销归框都核对原框边界、锁定与折叠状态
         count == self.previous.len()
-            && self.previous.values().all(|old| old.frame.is_empty() || content.frames.iter().any(|f| key(f) == old.frame))
+            && self
+                .origins
+                .iter()
+                .all(|patch| content.frames.iter().any(|frame| key(frame) == key(patch) && same_geometry(frame, &patch["expect"])))
     }
 
     // 删除接口只解除归属。仅将仍未归属其他画框的节点移回原框
@@ -149,7 +152,7 @@ impl Guard {
                 patch
             })
             .collect();
-        (!nodes.is_empty()).then(|| json!({"nodes":nodes,"layoutVersion":LAYOUT_VERSION}))
+        (!nodes.is_empty()).then(|| json!({"nodes":nodes,"frames":self.origins,"layoutVersion":LAYOUT_VERSION}))
     }
 }
 
@@ -178,8 +181,13 @@ impl Canvas {
         let title = t_with("canvas.frames.defaultTitle", &[("number", (self.frames.len() + 1).to_string())]);
         let frame = json!({"key":new_key(),"title":title,"color":self.frames.len()%7,"collapsed":false,"locked":false,
             "x":snap(rect.x),"y":snap(rect.y),"w":rect.w.round(),"h":rect.h.round()});
+        let homes = previous.values().map(|old| old.frame.as_str()).filter(|id| !id.is_empty()).collect();
+        let origins = self.frame_checks(&homes);
+        if origins.len() != homes.len() {
+            return toast::error(cx, t("canvas.history.changed"));
+        }
         self.flush_inspector(cx);
-        self.send_frame(Guard { frame, previous, creating: true }, cx);
+        self.send_frame(Guard { frame, previous, origins, creating: true }, cx);
     }
 
     pub(in crate::canvas) fn remove_frame(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -196,7 +204,7 @@ impl Canvas {
             .map(|n| (key(n).to_owned(), Member { frame: String::new(), position: position(n) }))
             .collect();
         self.flush_inspector(cx);
-        self.send_frame(Guard { frame, previous, creating: false }, cx);
+        self.send_frame(Guard { frame, previous, origins: Vec::new(), creating: false }, cx);
     }
 
     pub(in crate::canvas) fn frame_saved(&mut self, guard: &Guard, reply: &Value, normal: bool) {

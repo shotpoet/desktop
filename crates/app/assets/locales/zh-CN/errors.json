@@ -368,6 +368,7 @@
     "memberOwns": "该成员已经拥有一个团队",
     "roleInvalid": "请选择有效的角色",
     "alreadyMember": "对方已经是团队的成员",
+    "inviteRoleConflict": "此邮箱的待接受邀请与所选角色不同。请先撤回原邀请，再重新邀请",
     "inviteMailFailed": "邀请已保存，但邮件发送失败，请重发",
     "inviteInvalid": "邀请已失效",
     "inviteOtherEmail": "这份邀请发给了其他邮箱",

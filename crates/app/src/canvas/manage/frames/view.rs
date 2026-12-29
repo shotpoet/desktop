@@ -59,6 +59,20 @@ impl Canvas {
             let id = id.to_owned();
             cx.listener(move |this, e: &MouseDownEvent, window, cx| this.frame_press(&id, part, e, window, cx))
         };
+        let menu = || {
+            let target = id.to_owned();
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                if this.drag.is_some() || this.read_only || !this.realtime() {
+                    return;
+                }
+                this.focus.focus(window, cx);
+                this.manage.frame = target.clone();
+                this.panel = Some(Panel::Frame);
+                this.anchor = Some(this.local(event.position));
+                cx.notify();
+            })
+        };
         let mut header = div()
             .id(SharedString::from(format!("frame-{id}")))
             .absolute()
@@ -101,20 +115,7 @@ impl Canvas {
             let toggle = if folded { ("chevron-right", "canvas.frames.expand") } else { ("chevron-down", "canvas.frames.collapse") };
             let label = t_with("canvas.frames.menu", &[("name", name)]);
             header = header
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener({
-                        let target = target.clone();
-                        move |this, event: &MouseDownEvent, window, cx| {
-                            cx.stop_propagation();
-                            this.focus.focus(window, cx);
-                            this.manage.frame = target.clone();
-                            this.panel = Some(Panel::Frame);
-                            this.anchor = Some(this.local(event.position));
-                            cx.notify();
-                        }
-                    }),
-                )
+                .on_mouse_down(MouseButton::Right, menu())
                 .child(
                     tool(SharedString::from(format!("frame-collapse-{id}")), toggle.0, toggle.1, false, p)
                         .size(px(24.))
@@ -152,6 +153,7 @@ impl Canvas {
                     .t_body_strong()
                     .when(free, |d| d.cursor(CursorStyle::OpenHand))
                     .on_mouse_down(MouseButton::Left, press(Part::Body))
+                    .when(editable, |d| d.on_mouse_down(MouseButton::Right, menu()))
                     .child(t_with("canvas.frames.count", &[("count", count.to_string())])),
             );
         } else if free {
@@ -166,6 +168,7 @@ impl Canvas {
                     .justify_center()
                     .cursor(CursorStyle::ResizeUpLeftDownRight)
                     .on_mouse_down(MouseButton::Left, press(Part::Resize))
+                    .on_mouse_down(MouseButton::Right, menu())
                     .child(div().size(px(11.)).border_r_2().border_b_2().rounded_br(px(4.)).border_color(color)),
             );
         }

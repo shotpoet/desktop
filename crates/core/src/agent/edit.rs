@@ -84,6 +84,36 @@ impl Client {
         Ok(plans.unwrap_or_default().into_iter().map(EditPlan::normalized).collect())
     }
 
+    /// 新建回执不明时先以原 `clientKey` 找回方案，核对后仅对初始版本补写时间线
+    pub async fn recover_canvas_edit(
+        &self,
+        board: &str,
+        client_key: &str,
+        name: &str,
+        timeline: &Timeline,
+    ) -> Result<EditPlan, SaveEditError> {
+        if client_key.is_empty() {
+            return Err(Error::Status { status: 409, message: String::new() }.into());
+        }
+        let path = format!("/api/canvas/boards/{board}/edits");
+        let lookup = json!({ "clientKey": client_key, "name": name });
+        let plan = self.post::<_, EditPlan>(&path, &lookup).await?.normalized();
+        if plan.edit.key.is_empty() || plan.edit.revision.is_none() {
+            return Err(Error::Status { status: 409, message: String::new() }.into());
+        }
+        if plan.edit.timeline == *timeline {
+            return Ok(plan);
+        }
+        // 首次请求未到达时，站点返回版本为零的空方案。提交期间有人改动则按版本冲突处理
+        if plan.edit.revision != Some(0) {
+            return Err(SaveEditError::Conflict { message: String::new(), edit: Box::new(plan) });
+        }
+        match self.edit_api(true).save_edit(&plan.edit.key, timeline, Some(0)).await {
+            Err(SaveEditError::Conflict { edit, .. }) if edit.edit.timeline == *timeline => Ok(*edit),
+            result => result,
+        }
+    }
+
     pub async fn rough_cut(&self, edit: &str, name: &str, prompt: &str, seconds: u32, dialogue: bool) -> Result<EditPlan, Error> {
         let path = format!("/api/canvas/edits/{edit}/roughcut");
         let body = json!({ "name": name, "prompt": prompt, "seconds": seconds, "dialogue": dialogue });

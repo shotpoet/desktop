@@ -137,19 +137,31 @@ impl Canvas {
     }
 
     pub(super) fn clips_for(&self, frame: Option<&str>) -> Vec<Material> {
-        let membership = frame.map(|_| self.pending_membership()).unwrap_or_default();
-        let mut entries: Vec<_> = self
-            .nodes
-            .iter()
-            .filter(|node| {
-                frame.map_or_else(
-                    || self.selected.iter().any(|id| id == key(node)),
-                    |id| manage::member_frame(node, &membership) == Some(id),
-                )
-            })
+        let targets: Vec<_> = if let Some(id) = frame {
+            let membership = self.pending_membership();
+            self.nodes.iter().filter(|node| manage::member_frame(node, &membership) == Some(id)).collect()
+        } else {
+            self.selected.iter().filter_map(|id| self.node(id)).collect()
+        };
+        // 选区和整框都按全部节点展开后的位置排序，位置相同时保留选取顺序
+        let expanded =
+            (self.auto && targets.len() > 1 && self.nodes.len() != self.boxes.len()).then(|| layout::unfolded(&self.nodes, &self.frames).0);
+        let mut sizes = layout::NodeSizes::new(&self.nodes);
+        let mut unplaced = None;
+        let mut entries: Vec<_> = targets
+            .into_iter()
             .filter_map(|node| {
                 let material = clip(node, &self.video_posters)?;
-                let bounds = self.boxes.get(key(node)).copied().unwrap_or_else(|| Rect::from_node(node));
+                let bounds = if self.auto {
+                    expanded.as_ref().unwrap_or(&self.boxes).get(key(node)).copied()
+                } else if layout::positioned(node)
+                    || self.pending_move(key(node)).is_some_and(|patch| layout::positioned(manage::frames::point_of(patch)))
+                {
+                    self.placed_rect(node, &mut sizes)
+                } else {
+                    unplaced.get_or_insert_with(|| layout::unfolded(&self.nodes, &[]).0).get(key(node)).copied()
+                }
+                .unwrap_or_else(|| sizes.rect(node));
                 Some((node, bounds, material))
             })
             .collect();
@@ -381,7 +393,7 @@ impl Canvas {
                         .update(cx, |this, cx| {
                             if let Some(stage) = &this.cut.stage {
                                 let stage = stage.read(cx);
-                                if stage.renaming
+                                if stage.renaming.is_some()
                                     || stage.gesture.is_some()
                                     || stage.dialog.is_some()
                                     || stage.store.read(cx).editing.playing

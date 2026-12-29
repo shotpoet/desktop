@@ -40,6 +40,13 @@ pub(crate) struct SwitchWorkspace(pub String);
 
 impl EventEmitter<SwitchWorkspace> for AppStore {}
 
+pub(crate) struct SwitchAccount {
+    panel: WeakEntity<team::TeamPanel>,
+    pub(crate) confirmed: bool,
+    _hold: Rc<()>,
+}
+impl EventEmitter<SwitchAccount> for AppStore {}
+
 pub(crate) struct RemoveDevices {
     _hold: Rc<()>,
 }
@@ -63,7 +70,7 @@ pub struct Footer {
     store: Entity<AppStore>,
     sign_out: Rc<dyn Fn(&mut App)>,
     teams: Vec<Team>,
-    loading_teams: bool,
+    loading_teams: Option<Task<()>>,
     /// 当前页面是项目的工作台：积分入口打开项目的积分抽屉，否则打开账户的用量
     in_project: bool,
     dialog_only: bool,
@@ -89,7 +96,7 @@ impl Footer {
             store,
             sign_out,
             teams: Vec::new(),
-            loading_teams: false,
+            loading_teams: None,
             in_project: false,
             dialog_only: false,
             account_cell: BoundsCell::default(),
@@ -158,7 +165,9 @@ impl Footer {
 
         self.drawer = false;
         self.store.update(cx, |store, cx| store.load_profile(cx));
-        self.load_teams(cx);
+        if self.loading_teams.is_none() {
+            self.load_teams(cx);
+        }
         self.show_menu(cx);
     }
 
@@ -172,17 +181,13 @@ impl Footer {
     }
 
     fn load_teams(&mut self, cx: &mut Context<Self>) {
-        if self.loading_teams {
-            return;
-        }
-
-        self.loading_teams = true;
         let client = self.store.read(cx).client.clone();
 
-        cx.spawn(async move |this, cx| {
+        // 成员关系变化时只采用最新的团队列表
+        self.loading_teams = Some(cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move { client.teams().await }).await;
             let _ = this.update(cx, |this, cx| {
-                this.loading_teams = false;
+                this.loading_teams = None;
                 if let Ok(Ok(teams)) = result
                     && teams != this.teams
                 {
@@ -192,8 +197,7 @@ impl Footer {
                     }
                 }
             });
-        })
-        .detach();
+        }));
     }
 
     fn workspace_menu(&self, cx: &App) -> Option<Entry> {

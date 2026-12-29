@@ -124,9 +124,9 @@ impl AppStore {
         }
         saver.in_flight = true;
         saver.dirty = false;
-        // 新建响应丢失后，重试沿用同一标识，不重复创建副本
+        let recover = saver.client_key.is_some();
         let client_key = saver.client_key.get_or_insert_with(shotpoet_core::api::canvas::new_key).clone();
-        let name = t_with("agent.editing.copyName", &[("name", edit.name.chars().take(70).collect())]);
+        let name = self.cut_copy_name(&edit);
         let client = self.client.clone();
         let epoch = self.epoch;
         let file = self.editing.cuts.file.clone();
@@ -135,10 +135,13 @@ impl AppStore {
         cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move {
                 if let Some(file) = file {
-                    return file.save(Edit { key: client_key, name, revision: None, ..edit }).await.map_err(local::as_api);
+                    return file.save(Edit { key: client_key, name, revision: None, ..edit }).await;
+                }
+                if recover {
+                    return client.recover_canvas_edit(&board, &client_key, &name, &edit.timeline).await;
                 }
                 let create = EditCreate { episode: String::new(), name, timeline: Some(edit.timeline), client_key };
-                client.edit_api(true).create_edit(&board, &create).await
+                client.edit_api(true).create_edit(&board, &create).await.map_err(SaveEditError::Api)
             })
             .await;
             let _ = this.update(cx, |this, cx| {
@@ -146,7 +149,7 @@ impl AppStore {
                     return;
                 }
                 match result {
-                    Ok(Ok(plan)) => {
+                    Ok(Ok(plan)) if !this.editing.held.contains_key(&plan.edit.key) => {
                         let copy_id = edit_id(&plan.edit);
                         let original = this.editing.cuts.saved.remove(&id);
                         this.editing.cuts.blocked.remove(&id);
@@ -162,11 +165,23 @@ impl AppStore {
                             this.notify_editing(t("canvasCuts.copied"), true, cx);
                         }
                     }
+                    Ok(Err(SaveEditError::Conflict { .. }) | Ok(_)) => {
+                        // 已经另存的副本有新修改，保留当前草稿，下次另存使用新的标识
+                        if let Some(saver) = this.editing.savers.get_mut(&id) {
+                            saver.in_flight = false;
+                            saver.client_key = None;
+                        }
+                        this.edit_reload_board(cx);
+                        this.notify_editing(t("canvasCuts.review"), false, cx);
+                    }
                     error => {
                         if let Some(saver) = this.editing.savers.get_mut(&id) {
                             saver.in_flight = false;
+                            if !recover && let Ok(Err(SaveEditError::Api(error))) = &error {
+                                saver.rejected_create(error);
+                            }
                         }
-                        if let Ok(Err(error)) = error {
+                        if let Ok(Err(SaveEditError::Api(error))) = error {
                             this.failure(&error, "agent.editing.createFailed", cx);
                             if matches!(error, Error::Unauthorized) {
                                 cx.emit(SessionExpired);

@@ -38,6 +38,7 @@ pub(super) struct Comments {
     known: Option<HashSet<String>>,
     unread: HashMap<String, HashSet<String>>,
     reading: Option<Task<()>>,
+    rate_limited: bool,
     pending: bool,
     read_failed: bool,
     saving: Option<Task<()>>,
@@ -67,6 +68,7 @@ pub(super) struct Thread {
     scroll: ScrollHandle,
     sent_reply: bool,
     check_read: bool,
+    read_when_active: bool,
     close_on_save: bool,
     height: Rc<Cell<f32>>,
 }
@@ -84,7 +86,6 @@ impl Thread {
     fn reveal_unread(&mut self, root: &Comment, unread: &HashSet<String>) {
         if let Some(index) = std::iter::once(root).chain(&root.replies).position(|entry| unread.contains(&entry.key)) {
             self.scroll.scroll_to_top_of_item(index);
-            self.check_read = true;
         }
     }
 }
@@ -119,6 +120,7 @@ impl Comments {
                 let active = thread.window.update(cx, |_, window, _| window.is_window_active()).unwrap_or(false);
                 let follow = active && incoming && pending.is_none() && thread.editing.is_none() && thread.near_bottom();
                 let sent = std::mem::take(&mut thread.sent_reply);
+                thread.read_when_active |= incoming;
                 if follow {
                     thread.reveal_unread(item, &unread);
                 } else if sent && unread.is_empty() && thread.editing.is_none() {
@@ -182,6 +184,16 @@ impl Canvas {
         self.read_comments(0, cx);
     }
 
+    // 重连或写入结束时直接读取最新讨论，保留服务端指定的限流等待
+    pub(super) fn resync_comments(&mut self, cx: &mut Context<Self>) {
+        let state = &mut self.room.comments;
+        if !state.rate_limited {
+            state.reading = None;
+            state.pending = false;
+            self.reload_comments(cx);
+        }
+    }
+
     fn read_comments(&mut self, attempt: u8, cx: &mut Context<Self>) {
         if self.read_only {
             return;
@@ -210,10 +222,12 @@ impl Canvas {
                         && let Some(delay) = save_retry_delay(err, attempt)
                     {
                         // 等待期间的通知由下一次完整读取覆盖，评论写入不会自动重发
+                        state.rate_limited = matches!(err, Error::RateLimited { .. });
                         state.reading = Some(cx.spawn(async move |this, cx| {
                             cx.background_executor().timer(delay).await;
                             let _ = this.update(cx, |this, cx| {
                                 this.room.comments.reading = None;
+                                this.room.comments.rate_limited = false;
                                 this.room.comments.pending = false;
                                 this.read_comments(attempt.saturating_add(1), cx);
                             });
@@ -375,10 +389,15 @@ impl Canvas {
         let Some(key) = thread.parent.clone() else { return };
         let Some(shown) = state.unread.get(&key).cloned() else { return };
         let opened = thread.input.entity_id();
-        cx.on_next_frame(window, move |this, _, cx| {
+        let active = window.is_window_active();
+        cx.on_next_frame(window, move |this, window, cx| {
             let state = &mut this.room.comments;
-            let Some(thread) = &state.thread else { return };
-            if thread.input.entity_id() != opened || thread.parent.as_ref() != Some(&key) || thread.editing.is_some() {
+            let Some(thread) = &mut state.thread else { return };
+            if thread.input.entity_id() != opened || thread.parent.as_ref() != Some(&key) {
+                return;
+            }
+            if thread.editing.is_some() || (active && !window.is_window_active()) {
+                thread.read_when_active = true;
                 return;
             }
             let Some(root) = state.items.iter().find(|item| item.key == key) else { return };
@@ -409,9 +428,13 @@ impl Canvas {
             self.recover_comments(window, cx);
         }
         self.check_thread(window, cx);
+        // 切回画布或结束编辑时只核对可见消息，保持当前阅读位置
         if let Some(thread) = &mut self.room.comments.thread
-            && std::mem::take(&mut thread.check_read)
+            && thread.editing.is_none()
+            && (thread.check_read || (thread.read_when_active && window.is_window_active()))
         {
+            thread.check_read = false;
+            thread.read_when_active = false;
             self.check_comment_read(window, cx);
         }
         let state = &self.room.comments;

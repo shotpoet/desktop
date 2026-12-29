@@ -3,7 +3,7 @@
 pub(crate) mod link;
 
 use link::{CanvasLink, LinkEntry};
-use std::{rc::Rc, sync::Arc};
+use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -43,6 +43,7 @@ pub struct CanvasProjects {
     writing: bool,
     menu: Option<(String, Entity<MenuView>)>,
     editing: Option<(String, Entity<InputState>)>,
+    rename_drafts: HashMap<String, String>,
     cells: CellMap,
 }
 
@@ -141,6 +142,7 @@ impl CanvasProjects {
             writing: false,
             menu: None,
             editing: None,
+            rename_drafts: HashMap::new(),
             cells: CellMap::default(),
         };
         this.reload(cx);
@@ -149,6 +151,18 @@ impl CanvasProjects {
 
     pub fn saving(&self) -> bool {
         self.writing
+    }
+
+    pub(crate) fn name_draft_project(&self, cx: &App) -> Option<&str> {
+        self.projects.iter().find_map(|project| {
+            if self.rename_drafts.contains_key(&project.key) {
+                return Some(project.name.as_str());
+            }
+            let (_, input) = self.editing.as_ref().filter(|(key, _)| *key == project.key)?;
+            let value = input.read(cx).value();
+            let name = value.trim();
+            (!name.is_empty() && name != project.name).then_some(project.name.as_str())
+        })
     }
 
     pub fn projects(&self) -> &[CanvasProject] {
@@ -173,6 +187,10 @@ impl CanvasProjects {
 
     fn show_projects(&mut self, projects: Vec<CanvasProject>, cx: &mut Context<Self>) {
         self.failed = false;
+        self.rename_drafts.retain(|key, draft| projects.iter().any(|item| item.key == *key && item.name != *draft));
+        if self.editing.as_ref().is_some_and(|(key, _)| !projects.iter().any(|item| item.key == *key)) {
+            self.editing = None;
+        }
         self.projects = projects;
         let paths = self.projects.iter().flat_map(|project| project.covers.iter().filter_map(|out| out.image.clone())).collect();
         self.store.update(cx, |store, cx| store.prefetch_paths(paths, cx));
@@ -261,6 +279,9 @@ impl CanvasProjects {
                 match result {
                     Ok(Update::Saved(project)) => {
                         this.editing = None;
+                        if matches!(change, Change::Rename { .. }) {
+                            this.rename_drafts.remove(&project.key);
+                        }
                         if matches!(change, Change::Link { .. }) {
                             if let Some(item) = this.projects.iter_mut().find(|item| item.key == project.key) {
                                 *item = project;
@@ -275,6 +296,7 @@ impl CanvasProjects {
                     }
                     Ok(Update::Deleted) => {
                         if let Change::Delete(before) = change {
+                            this.rename_drafts.remove(&before.key);
                             this.projects.retain(|item| item.key != before.key);
                         }
                     }
@@ -282,6 +304,17 @@ impl CanvasProjects {
                         this.editing = None;
                         this.show_projects(projects, cx);
                         let message = match change {
+                            Change::Rename { key, name, .. } => {
+                                let Some(project) = this.projects.iter().find(|item| item.key == key) else {
+                                    return toast::error(cx, t("canvasCollab.projectChanged"));
+                                };
+                                if name == project.name {
+                                    this.rename_drafts.remove(&key);
+                                    return;
+                                }
+                                this.rename_drafts.insert(key, name);
+                                "canvas.history.renameConflict"
+                            }
                             Change::Link { .. } | Change::OpenLinked { .. } => "canvasCollab.linkChanged",
                             _ => "canvasCollab.projectChanged",
                         };
@@ -311,31 +344,34 @@ impl CanvasProjects {
         .detach();
     }
 
-    fn rename(&mut self, key: &str, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn rename(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.writing || self.loading.is_some() {
             return;
         }
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(name.to_owned()).validate(|text, _| text.chars().count() <= 120));
-        let previous = name.to_owned();
+        let Some(project) = self.projects.iter().find(|item| item.key == key) else { return };
+        let previous = project.name.clone();
+        let draft = self.rename_drafts.get(key);
+        let restored = draft.is_some();
+        let name = draft.unwrap_or(&previous).clone();
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(name).validate(|text, _| text.chars().count() <= 120));
         cx.subscribe_in(&input, window, move |this, source, event: &InputEvent, _, cx| {
             if this.writing || !matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 return;
             }
             let Some((key, _)) = this.editing.as_ref().filter(|(_, current)| current == source) else { return };
             let name = source.read(cx).value().trim().to_owned();
-            if name.is_empty() || this.projects.iter().any(|project| project.key == *key && project.name == name) {
+            let submit = matches!(event, InputEvent::PressEnter { .. });
+            if name.is_empty() || name == previous || this.projects.iter().any(|project| project.key == *key && project.name == name) {
+                this.rename_drafts.remove(key);
+                this.editing = None;
+                cx.notify();
+            } else if restored && !submit {
+                // 重新打开的草稿只在按回车时提交
+                this.rename_drafts.insert(key.clone(), name);
                 this.editing = None;
                 cx.notify();
             } else {
-                this.write(
-                    Change::Rename {
-                        key: key.clone(),
-                        previous: previous.clone(),
-                        name,
-                        keep_on_error: matches!(event, InputEvent::PressEnter { .. }),
-                    },
-                    cx,
-                );
+                this.write(Change::Rename { key: key.clone(), previous: previous.clone(), name, keep_on_error: submit }, cx);
             }
         })
         .detach();
@@ -360,9 +396,9 @@ impl CanvasProjects {
         let Some(project) = self.projects.iter().find(|item| item.key == key) else { return };
         let page = cx.entity().downgrade();
         let edit = {
-            let (page, key, name) = (page.clone(), key.to_owned(), project.name.clone());
+            let (page, key) = (page.clone(), key.to_owned());
             Item::new(t("canvas.projects.rename"), move |window, cx| {
-                let _ = page.update(cx, |this, cx| this.rename(&key, &name, window, cx));
+                let _ = page.update(cx, |this, cx| this.rename(&key, window, cx));
             })
             .icon("edit")
         };
@@ -452,7 +488,9 @@ impl CanvasProjects {
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                     if event.keystroke.key == "escape" && !this.writing {
                         cx.stop_propagation();
-                        this.editing = None;
+                        if let Some((key, _)) = this.editing.take() {
+                            this.rename_drafts.remove(&key);
+                        }
                         cx.notify();
                     }
                 }))
@@ -461,7 +499,7 @@ impl CanvasProjects {
                 )))
                 .into_any_element()
         } else {
-            let (key, name) = (key.clone(), name.clone());
+            let key = key.clone();
             div()
                 .id(SharedString::from(format!("canvas-rename-{key}")))
                 .h(px(20.))
@@ -473,8 +511,11 @@ impl CanvasProjects {
                 .t_body()
                 .cursor_pointer()
                 .child(div().min_w_0().truncate().child(name.clone()))
+                .when(self.rename_drafts.contains_key(&key), |el| {
+                    el.child(div().flex_none().t_caption().text_color(p.warning).child(t("canvas.labels.draft")))
+                })
                 .child(div().opacity(0.).group_hover("canvas-title", |el| el.opacity(1.)).child(icon("edit", 16, p.secondary)))
-                .on_click(cx.listener(move |this, _, window, cx| this.rename(&key, &name, window, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| this.rename(&key, window, cx)))
                 .into_any_element()
         };
 

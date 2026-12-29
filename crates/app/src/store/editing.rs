@@ -59,6 +59,22 @@ struct Saver {
     generation: u64,
 }
 
+impl Saver {
+    // 首次请求明确被拒时，下次直接带上时间线新建
+    fn rejected_create(&mut self, error: &Error) {
+        if matches!(
+            error,
+            Error::Status { status: 400..=407 | 409..=499, .. }
+                | Error::Unauthorized
+                | Error::RateLimited { .. }
+                | Error::PaymentRequired { .. }
+                | Error::WorkspaceGone
+        ) {
+            self.client_key = None;
+        }
+    }
+}
+
 /// 复制的片段：所在轨道的类型与标识、是否在主轨与在时间线上的起点
 #[derive(Clone)]
 pub struct Copied {
@@ -93,6 +109,7 @@ pub struct EditingState {
     pub transcribing: bool,
     pub cuts_ready: bool,
     pub cuts_failed: bool,
+    pub(crate) cut_name_drafts: HashMap<String, String>,
     pub roughing: bool,
     pub(crate) submitting_erasures: usize,
     pub erase_quote: Option<shotpoet_core::api::canvas::erase::EraseQuote>,
@@ -140,6 +157,7 @@ impl Default for EditingState {
             submitting_erasures: 0,
             erase_quote: None,
             cuts: canvas::Cuts::default(),
+            cut_name_drafts: HashMap::new(),
             audios: Vec::new(),
             library_media: Vec::new(),
             audios_loaded: false,
@@ -263,9 +281,21 @@ impl AppStore {
         crate::ui::toast::show(cx, text, ok);
     }
 
-    fn failure(&mut self, error: &dyn std::fmt::Display, fallback: &str, cx: &mut Context<Self>) {
-        let text = translate_server(&error.to_string());
-        self.notify_editing(if text.is_empty() { t(fallback) } else { text }, false, cx);
+    fn failure(&mut self, error: &Error, fallback: &str, cx: &mut Context<Self>) {
+        let text = match error {
+            Error::Server(message)
+            | Error::Status { message, .. }
+            | Error::PaymentRequired { message }
+            | Error::RateLimited { message, .. }
+                if !message.is_empty() =>
+            {
+                translate_server(message)
+            }
+            Error::RateLimited { .. } => t("errors.http.tooManyRequests"),
+            Error::WorkspaceGone => t("errors.team.workspaceGone"),
+            _ => t(fallback),
+        };
+        self.notify_editing(text, false, cx);
     }
 
     // —— 修改、撤销与保存 ——
@@ -423,6 +453,7 @@ impl AppStore {
 
         let file = self.editing.cuts.file.clone();
         let canvas = self.canvas_board.is_some();
+        let recover = canvas && saver.client_key.is_some();
         let client_key = if edit.key.is_empty() {
             saver.client_key.get_or_insert_with(shotpoet_core::api::canvas::new_key).clone()
         } else {
@@ -444,6 +475,9 @@ impl AppStore {
                     edit.timeline = timeline;
                     return file.save(edit).await;
                 }
+                if recover && edit.key.is_empty() {
+                    return client.recover_canvas_edit(&project, &client_key, &name, &timeline).await;
+                }
                 let client = client.edit_api(canvas);
                 if edit.key.is_empty() {
                     let input = EditCreate { episode: edit.episode.clone(), name, timeline: Some(timeline), client_key };
@@ -460,6 +494,13 @@ impl AppStore {
                 }
 
                 let result = result.unwrap_or_else(|_| Err(SaveEditError::Api(Error::Server(String::new()))));
+                if canvas
+                    && !recover
+                    && let Err(SaveEditError::Api(error)) = &result
+                    && let Some(saver) = this.editing.savers.get_mut(&id)
+                {
+                    saver.rejected_create(error);
+                }
                 this.finish_save(&id, result, cx);
             });
         })
@@ -495,6 +536,10 @@ impl AppStore {
         match result {
             Ok(plan) => {
                 let to = edit_id(&plan.edit);
+                if self.canvas_board.is_some() && to != id && self.editing.held.contains_key(&to) {
+                    self.block_cut_save(id, SaveIssue::Changed, cx);
+                    return;
+                }
                 let revision = plan.edit.revision;
                 let incomplete = self.canvas_board.is_some() && !dirty && self.cut_lost_media(id, &plan.edit.timeline);
                 if self.canvas_board.is_some() {
@@ -551,7 +596,13 @@ impl AppStore {
                 }
             }
             Err(SaveEditError::Conflict { edit, .. }) if self.canvas_board.is_some() => {
-                self.editing.cuts.saved.insert(id.to_owned(), edit.edit);
+                if edit_id(&edit.edit) == id {
+                    self.editing.cuts.saved.insert(id.to_owned(), edit.edit);
+                } else {
+                    // 未确认的新方案仍是本机草稿，队友已修改的方案按站点标识单独显示
+                    self.editing.cuts.saved.remove(id);
+                    self.edit_reload_board(cx);
+                }
                 self.block_cut_save(id, SaveIssue::Changed, cx);
             }
             Err(SaveEditError::Conflict { edit: latest, .. }) => {
@@ -598,6 +649,9 @@ impl AppStore {
 
     /// 默认方案保存后有了服务端的标识：选中、撤销记录、待保存的内容与保存状态都换到新标识
     fn adopt_id(&mut self, from: &str, to: &str) {
+        if let Some(draft) = self.editing.cut_name_drafts.remove(from) {
+            self.editing.cut_name_drafts.insert(to.to_owned(), draft);
+        }
         for chosen in self.editing.chosen.values_mut() {
             if chosen == from {
                 *chosen = to.to_owned();
@@ -667,6 +721,27 @@ impl AppStore {
     }
 
     // —— 方案管理 ——
+
+    pub(crate) fn cut_copy_name(&self, edit: &Edit) -> String {
+        let label = |name: String| t_with("agent.editing.copyName", &[("name", name)]);
+        let names: HashSet<_> = self
+            .board
+            .iter()
+            .flat_map(|board| &board.edits)
+            .filter(|other| other.episode == edit.episode)
+            .map(|other| other.name.as_str())
+            .collect();
+        let available = 80usize.saturating_sub(label(String::new()).chars().count());
+        let mut number = 1;
+        loop {
+            let suffix = if number == 1 { String::new() } else { format!(" {number}") };
+            let name = label(edit.name.chars().take(available.saturating_sub(suffix.len())).collect()) + &suffix;
+            if !names.contains(name.as_str()) {
+                return name;
+            }
+            number += 1;
+        }
+    }
 
     /// 新建方案：给出时间线时用它（复制），否则用默认内容；还没保存过的默认方案先存下来
     pub fn create_cut(&mut self, name: Option<String>, timeline: Option<Timeline>, cx: &mut Context<Self>) {
@@ -751,7 +826,17 @@ impl AppStore {
         let file = self.editing.cuts.file.clone();
         let canvas = self.canvas_board.is_some();
         if canvas && self.current_edit_needs_save() {
-            self.ensure_canvas_edit(move |this, _, cx| this.rename_cut(name, cx), cx);
+            self.editing.cut_name_drafts.insert(edit_id(&edit), name.clone());
+            self.ensure_canvas_edit(
+                move |this, saved, cx| {
+                    if !edit.key.is_empty() && saved.name != edit.name && saved.name != name {
+                        this.notify_editing(t("canvas.history.renameConflict"), false, cx);
+                        return;
+                    }
+                    this.rename_cut(name, cx)
+                },
+                cx,
+            );
             return;
         }
         let id = edit_id(&edit);
@@ -778,6 +863,7 @@ impl AppStore {
         let epoch = self.epoch;
         let previous = edit.name.clone();
         let previous_timeline = canvas.then(|| edit.timeline.clone());
+        let requested = name.clone();
 
         cx.spawn(async move |this, cx| {
             let result = shotpoet_core::spawn(async move {
@@ -787,7 +873,7 @@ impl AppStore {
                     return file.save(edit).await.map_err(local::as_api);
                 }
                 if canvas && !edit.key.is_empty() {
-                    canvas::check_cut_version(&client, project.as_deref().unwrap_or_default(), &edit.key, edit.revision).await?;
+                    return canvas::rename_cut(&client, project.as_deref().unwrap_or_default(), &edit, &name).await;
                 }
                 let client = client.edit_api(canvas);
                 if edit.key.is_empty() {
@@ -812,6 +898,9 @@ impl AppStore {
                 match result {
                     Ok(Ok(plan)) => {
                         let to = edit_id(&plan.edit);
+                        if this.editing.cut_name_drafts.get(&id) == Some(&requested) {
+                            this.editing.cut_name_drafts.remove(&id);
+                        }
                         if previous_timeline.as_ref().is_some_and(|timeline| *timeline != plan.edit.timeline) {
                             if this.editing.savers.get(&id).is_some_and(|saver| saver.dirty) {
                                 this.finish_save(&id, Err(SaveEditError::Conflict { message: String::new(), edit: Box::new(plan) }), cx);
@@ -849,6 +938,7 @@ impl AppStore {
                             item.name = previous;
                         }
                         if canvas {
+                            this.editing.cut_name_drafts.entry(id.clone()).or_insert(requested);
                             let saver = this.editing.savers.entry(id.clone()).or_default();
                             saver.in_flight = false;
                             if saver.dirty {

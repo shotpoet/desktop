@@ -77,6 +77,7 @@ impl Canvas {
     }
 
     fn start_rename(&mut self, panel: Panel, id: String, old: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.retain_rename(None, cx);
         let limit = if panel == Panel::Groups { 40 } else { 60 };
         let target = (panel, id.clone());
         let restored = self.guest_notes.names.get(&target).cloned();
@@ -98,9 +99,6 @@ impl Canvas {
             }
             cx.notify();
             let value = input.read(cx).value().trim().to_owned();
-            if !submit && restored.as_ref() == Some(&value) {
-                return;
-            }
             let latest = item_name(panel, &id, &this.groups, &this.frames);
             if matches!(panel, Panel::Groups | Panel::Frame) && latest.is_none() {
                 return;
@@ -117,6 +115,10 @@ impl Canvas {
                 if latest != old {
                     return this.keep_rename(panel, id.clone(), value, cx);
                 }
+            }
+            if !submit && restored.is_some() {
+                this.guest_notes.names.insert(target.clone(), value);
+                return;
             }
             match panel {
                 Panel::Groups => this.send(Method::PATCH, format!("/api/canvas/groups/{id}"), json!({"name":value,"expectName":old}), cx),

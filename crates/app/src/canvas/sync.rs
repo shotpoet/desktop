@@ -1,6 +1,7 @@
 //! 同一画布的写入按序提交。增量读取与写入交错时从原游标重读，拖动期间保留本机坐标
 
 mod batch;
+mod creation;
 mod document;
 mod movement;
 
@@ -56,6 +57,7 @@ impl Queued {
 #[derive(Clone)]
 pub(super) enum Placement {
     Append,
+    Continuation,
     First,
     Version(String),
     Import,
@@ -147,6 +149,22 @@ pub(super) enum Direction {
 }
 
 impl Command {
+    fn project_rename(&self) -> Option<(&str, &str, &str)> {
+        if self.method != Method::PATCH {
+            return None;
+        }
+        let project = self.path.strip_prefix("/api/canvas/projects/")?;
+        Some((project, self.body["expectName"].as_str()?, self.body["name"].as_str()?))
+    }
+
+    fn retain_rename(&self, notes: &mut guest::Notes) {
+        if let Some((_, _, name)) = self.project_rename() {
+            notes.project = Some(name.to_owned());
+        } else if let Some((panel, id, name)) = self.rename_draft() {
+            notes.names.insert((panel, id), name);
+        }
+    }
+
     fn rename_draft(&self) -> Option<(Panel, String, String)> {
         if self.method != Method::PATCH {
             return None;
@@ -250,7 +268,7 @@ impl Canvas {
             self.store.update(cx, |store, _| store.images = Default::default());
         }
         self.relayout();
-        self.sync_photo();
+        self.sync_photo(cx);
         self.sync_clips(cx);
         cx.notify();
     }
@@ -473,6 +491,7 @@ impl Canvas {
                 let models = &self.store.read(cx).acct.models;
                 let video_only = default_model(models, Kind::Image).is_none() && default_model(models, Kind::Video).is_some();
                 let mut body = self.continuation_draft(&[], if video_only { "video" } else { "image" }, None, cx);
+                body["key"] = json!(new_key());
                 body["layoutVersion"] = json!(LAYOUT_VERSION);
                 let mut command = Command::new(Method::POST, self.endpoint("nodes"), body);
                 command.on_success = Some(Box::new(Completion::InitialDraft));
@@ -558,6 +577,9 @@ impl Canvas {
         if !editable && !self.read_only {
             self.downgrade(cx);
         }
+        if self.guest_notes.project.as_ref() == Some(&self.name) {
+            self.guest_notes.project = None;
+        }
         self.retain_rename(Some(&content), cx);
         self.at = content.at;
         self.groups = content.groups;
@@ -582,7 +604,7 @@ impl Canvas {
         if (target_changed || !self.drag_valid()) && self.cancel_drag(cx) {
             toast::error(cx, t("canvas.history.changed"));
         }
-        self.sync_photo();
+        self.sync_photo(cx);
         self.director_sync(cx);
         if self.owner() {
             if was_read_only {
@@ -822,6 +844,9 @@ impl Canvas {
         placement: Placement,
         cx: &mut Context<Self>,
     ) {
+        if self.realtime() && matches!(node["kind"].as_str(), Some("draft" | "text" | "script")) && key(&node).is_empty() {
+            node["key"] = json!(new_key());
+        }
         let template = if let Placement::Version(id) = &placement { self.node(id) } else { None };
         let inputs = inspector::Launch::inputs(self, &node, template);
         if frame.is_none() && (inputs.is_none() || !self.realtime()) {
@@ -906,8 +931,17 @@ impl Canvas {
     }
 
     pub(super) fn retain_pending_renames(&mut self) {
-        let pending = self.active_write.as_deref().into_iter().chain(self.writes.iter().filter_map(Queued::command));
-        self.guest_notes.names.extend(pending.filter_map(Command::rename_draft).map(|(panel, id, name)| ((panel, id), name)));
+        for command in self.active_write.as_deref().into_iter().chain(self.writes.iter().filter_map(Queued::command)) {
+            command.retain_rename(&mut self.guest_notes);
+        }
+    }
+
+    pub(super) fn saving_title(&self) -> bool {
+        self.active_write
+            .as_deref()
+            .into_iter()
+            .chain(self.writes.iter().filter_map(Queued::command))
+            .any(|cmd| cmd.project_rename().is_some())
     }
 
     /// 连续添加时，排队中和等待回执的节点也占据画布位置
@@ -1084,6 +1118,7 @@ impl Canvas {
         let slug = self.slug.clone();
         let board = self.board.clone();
         let team = self.store.read(cx).account.workspace.as_ref().map(|team| team.key.clone());
+        let collaborative = team.is_some() || self.guest || self.has_peers();
         let command = std::sync::Arc::new(command);
         self.active_write = Some(command.clone());
         cx.spawn(async move |this, cx| {
@@ -1092,6 +1127,8 @@ impl Canvas {
                 if manage::templates::is_template(&request.path) {
                     return manage::templates::write(&client, &id, request.method.clone(), &request.path, &request.body).await;
                 }
+                let mut ordered = None;
+                let mut occupied = None;
                 if request.move_attempt.is_some_and(|attempt| attempt > 0) {
                     let snapshot = client.canvas_snapshot(&id, &slug, team.as_deref()).await?;
                     if !editable(&client, &snapshot.content) || snapshot.content.at == 0 {
@@ -1136,18 +1173,30 @@ impl Canvas {
                         let mut body = request.body.clone();
                         let node = if body["nodes"].is_array() { &mut body["nodes"][0] } else { &mut body };
                         order_first_branch(node, &snapshot.content.nodes);
-                        return client.canvas_write(&id, request.method.clone(), &request.path, &body).await;
+                        ordered = Some(body);
+                    } else if collaborative && matches!(guard, Guard::Placement { placement: Placement::Continuation, .. }) {
+                        occupied = Some(snapshot.content.nodes);
                     }
                 }
-                if request.method == Method::PATCH
-                    && let Some(project) = request.path.strip_prefix("/api/canvas/projects/")
-                    && let Some(before) = request.body["expectName"].as_str()
-                {
+                if let Some((project, before, name)) = request.project_rename() {
                     let current = client.canvas_projects().await?;
+                    let saved = |items: &[shotpoet_core::api::canvas_projects::CanvasProject]| {
+                        items.iter().any(|p| p.key == project && p.name == name)
+                    };
+                    if saved(&current) {
+                        return Ok((200, json!({"name":name})));
+                    }
                     if !current.iter().any(|p| p.key == project && p.name == before) {
                         return Err(Error::Status { status: 409, message: String::new() });
                     }
-                    return client.canvas_write(&id, Method::PATCH, &request.path, &json!({"name": request.body["name"]})).await;
+                    let result = client.canvas_write(&id, Method::PATCH, &request.path, &json!({"name":name})).await;
+                    if matches!(result, Err(Error::Network(_) | Error::Status { status: 408 | 500..=599, .. }))
+                        && let Ok(items) = client.canvas_projects().await
+                        && saved(&items)
+                    {
+                        return Ok((200, json!({"name":name})));
+                    }
+                    return result;
                 }
                 if let Some(Guard::Choice(choice)) = request.guard.as_deref() {
                     return choice.write(&client, &id, &board, &slug, team.as_deref()).await;
@@ -1156,7 +1205,11 @@ impl Canvas {
                     return changes.write(&client, &id, &request.path).await;
                 }
                 if realtime {
-                    let result = client.canvas_write(&id, request.method.clone(), &request.path, &request.body).await;
+                    let body = ordered.as_ref().unwrap_or(&request.body);
+                    let mut result = client.canvas_write(&id, request.method.clone(), &request.path, body).await;
+                    if request.method == Method::POST {
+                        request.confirm_creation(&client, &id, &board, since, occupied, &mut result).await;
+                    }
                     // 回执丢失后按本次写入的字段确认，保留这一步的撤销记录和后续队列
                     if matches!(result, Err(Error::Network(_) | Error::Status { status: 408 | 500..=599, .. }))
                         && let Some(patch) = request.edit_patch(direction)
@@ -1207,8 +1260,8 @@ impl Canvas {
                     }
                     // 保存失败后，排队的撤销不能落到更早的编辑上
                     this.cancel_pending_history();
-                    if matches!(err, Error::Status { status: 403 | 404, .. }) {
-                        this.retain_pending_renames();
+                    if direction == Direction::Normal {
+                        command.retain_rename(&mut this.guest_notes);
                     }
                 }
                 this.busy = false;
@@ -1279,7 +1332,10 @@ impl Canvas {
                         this.reshoot_pending.clear();
                         this.cancel_close();
                         let conflict = matches!(err, Error::Status { status: 409, .. });
-                        let project_conflict = conflict && command.path.starts_with("/api/canvas/projects/");
+                        let project_conflict = conflict && command.project_rename().is_some();
+                        let rename_unconfirmed = direction == Direction::Normal
+                            && matches!(err, Error::Network(_) | Error::Status { status: 408 | 500..=599, .. })
+                            && (command.project_rename().is_some() || command.rename_draft().is_some());
                         let group_denied = matches!(err, Error::Status { status: 403, .. })
                             && (command.path.starts_with("/api/canvas/groups/") || command.path == this.endpoint("groups"));
                         let launch_conflict = conflict && matches!(command.guard.as_deref(), Some(Guard::Launch(_)));
@@ -1313,6 +1369,7 @@ impl Canvas {
                             this.finish_marked_still(&[], cx);
                         }
                         let edit_conflict = conflict && matches!(direction, Direction::Inspector(_));
+                        this.retain_pending_renames();
                         for queued in std::mem::take(&mut this.writes).into_iter().rev() {
                             let Queued::Write(pending, origin) = queued else { continue };
                             if edit_conflict && pending.move_attempt.is_some() {
@@ -1340,7 +1397,9 @@ impl Canvas {
                         let message = if group_denied {
                             t(if this.guest { "canvasCollab.shareChanged" } else { "errors.http.forbidden" })
                         } else if project_conflict {
-                            t("canvasCollab.projectChanged")
+                            t("canvas.history.renameConflict")
+                        } else if rename_unconfirmed {
+                            t("canvasCollab.renameUnconfirmed")
                         } else if let Some(key) = replacement_failure {
                             t(key)
                         } else if derived && !matches!(err, Error::Unauthorized | Error::WorkspaceGone) {

@@ -34,13 +34,44 @@ fn item_count(timeline: &Timeline) -> usize {
 }
 
 // 远端改名与删除请求不接受版本号，提交前重读方案
+async fn read_cut(client: &Client, board: &str, key: &str) -> Result<EditPlan, Error> {
+    client
+        .canvas_edits(board)
+        .await?
+        .into_iter()
+        .find(|plan| plan.edit.key == key)
+        .ok_or_else(|| Error::Status { status: 409, message: t("canvasCuts.review") })
+}
+
 pub(super) async fn check_cut_version(client: &Client, board: &str, key: &str, revision: Option<i64>) -> Result<(), Error> {
-    let edits = client.canvas_edits(board).await?;
-    if edits.iter().any(|plan| plan.edit.key == key && plan.edit.revision == revision) {
+    if read_cut(client, board, key).await?.edit.revision == revision {
         Ok(())
     } else {
         Err(Error::Status { status: 409, message: t("canvasCuts.review") })
     }
+}
+
+pub(super) async fn rename_cut(client: &Client, board: &str, edit: &Edit, name: &str) -> Result<EditPlan, Error> {
+    let current = read_cut(client, board, &edit.key).await?;
+    if current.edit.name == name {
+        return Ok(current);
+    }
+    if current.edit.name != edit.name {
+        return Err(Error::Status { status: 409, message: t("canvas.history.renameConflict") });
+    }
+    if current.edit.revision != edit.revision {
+        return Err(Error::Status { status: 409, message: t("canvasCuts.review") });
+    }
+    let result = client.edit_api(true).rename_edit(&edit.key, name).await;
+    if matches!(result, Err(Error::Network(_) | Error::Decode(_) | Error::Status { status: 408 | 500..=599, .. })) {
+        if let Ok(saved) = read_cut(client, board, &edit.key).await
+            && saved.edit.name == name
+        {
+            return Ok(saved);
+        }
+        return Err(Error::Server(t("canvasCollab.renameUnconfirmed")));
+    }
+    result
 }
 
 impl AppStore {
@@ -191,6 +222,7 @@ impl AppStore {
                     state.chosen.insert(String::new(), id.clone());
                 }
                 board.edits = edits;
+                state.cut_name_drafts.retain(|id, name| board.edits.iter().any(|edit| edit_id(edit) == *id && edit.name != *name));
                 state.cuts_ready = true;
                 this.restore_held_edits();
                 this.rebuild_sources();

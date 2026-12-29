@@ -62,6 +62,7 @@ enum Editor {
 
 #[derive(Default)]
 pub(super) struct Studio {
+    linked_marks: Option<OpenCanvas>,
     quote: Value,
     quoting: Option<Task<()>>,
     quote_failed: bool,
@@ -81,6 +82,10 @@ pub(super) struct Studio {
 }
 
 impl Studio {
+    pub(super) fn for_target(target: &OpenCanvas) -> Self {
+        Self { linked_marks: target.marks.then(|| target.clone()), ..Self::default() }
+    }
+
     pub(super) fn editing(&self) -> bool {
         self.active.is_some()
     }
@@ -112,6 +117,24 @@ fn label(mode: &str) -> &'static str {
 }
 
 impl Canvas {
+    pub(super) fn open_linked_marks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.board.is_empty() {
+            return;
+        }
+        let Some(link) = self.studio.linked_marks.take() else { return };
+        let [id] = self.selected.as_slice() else { return };
+        if !self.owner() || self.failed || !self.boxes.contains_key(id) || ui::dialog::current(cx).is_some() {
+            return;
+        }
+        let Some(node) = self.node(id) else { return };
+        // 队友更换了当前结果时只定位节点，不把标注落到另一份素材上
+        let out = output(node);
+        let matches = link.asset.as_ref().map_or_else(|| link.selected.contains(id), |asset| out["id"] == *asset || out["slug"] == *asset);
+        if matches {
+            self.open_marks(window, cx);
+        }
+    }
+
     pub(super) fn fetch_refinement(&mut self, cx: &mut Context<Self>) {
         if !self.owner() {
             return;
@@ -461,6 +484,11 @@ impl Canvas {
         if !done && (self.studio.saving || !self.reshoot_pending.is_empty()) {
             return;
         }
+        self.exit_photo(done, cx);
+        cx.notify();
+    }
+
+    fn exit_photo(&mut self, done: bool, cx: &mut Context<Self>) {
         if let Some(Editor::Marks(editor)) = self.studio.editor() {
             editor.update(cx, |s, cx| s.close(cx));
         }
@@ -473,26 +501,16 @@ impl Canvas {
         }
         self.studio.image = None;
         self.studio.reset();
-        cx.notify();
     }
 
-    pub(super) fn sync_photo(&mut self) {
-        if !self.owner() {
-            self.studio.review = None;
-        }
-        if !self.owner() || self.studio.active.as_ref().is_some_and(|t| self.photo_output(t).is_none() || !self.boxes.contains_key(&t.node))
-        {
-            if let Some(active) = self.studio.active.as_ref().filter(|t| t.tool == "marks") {
-                self.studio.editors.remove(active);
-            }
-            self.studio.active = None;
-            self.studio.chosen = Default::default();
-            self.studio.image = None;
-            self.studio.reset();
+    pub(super) fn sync_photo(&mut self, cx: &mut Context<Self>) {
+        let owner = self.owner();
+        // 隐藏节点或切换主图时停止播放并退出编辑，草稿只随原素材或编辑权限失效而清除
+        if !owner || self.studio.active.as_ref().is_some_and(|t| self.photo_output(t).is_none() || !self.boxes.contains_key(&t.node)) {
+            self.exit_photo(false, cx);
         }
         let nodes = &self.nodes;
         let indices = &self.node_index;
-        let owner = self.owner();
         self.studio
             .editors
             .retain(|target, _| owner && indices.get(&target.node).and_then(|i| nodes.get(*i)).and_then(|n| target.output(n)).is_some());

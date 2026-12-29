@@ -34,6 +34,12 @@ impl Canvas {
             return;
         }
         let verify = matches!(action, ChatAction::Rename(..) | ChatAction::Delete(_));
+        if let ChatAction::Stop(turn) = &action
+            && !turn.current(chat)
+        {
+            toast::error(cx, t("canvasAgent.activity.changed"));
+            return;
+        }
         if verify && (!action.applies_to(chat.session()) || chat.activity.limited()) {
             toast::error(cx, t(if chat.activity.limited() { "errors.http.tooManyRequests" } else { "canvasAgent.activity.changed" }));
             return;
@@ -42,13 +48,13 @@ impl Canvas {
         let fallback = match &action {
             ChatAction::Create | ChatAction::Restore(_) => "agent.chat.createFailed",
             ChatAction::Send(..) | ChatAction::Continue => "agent.composer.sendFailed",
-            ChatAction::Stop => "agent.chat.stopFailed",
+            ChatAction::Stop(_) => "agent.chat.stopFailed",
             ChatAction::Rename(..) => "agent.chat.renameFailed",
             ChatAction::Delete(_) => "agent.chat.deleteFailed",
             ChatAction::Answer(..) => "agent.cards.answerFailed",
             ChatAction::Decline(..) | ChatAction::Open(..) => "agent.cards.respondFailed",
         };
-        let session_request = verify || matches!(action, ChatAction::Stop);
+        let session_request = verify || matches!(action, ChatAction::Stop(_));
         let submitted = if let ChatAction::Send(_, files, None) = &action {
             chat.composer.input.as_ref().map(|input| (input.read(cx).value().to_string(), files.iter().map(|f| f.id).collect::<Vec<_>>()))
         } else {
@@ -57,7 +63,7 @@ impl Canvas {
         let answered = matches!(&action,ChatAction::Send(input,..) if !input.answers.is_empty());
         let queued = if let ChatAction::Send(_, _, id) = &action { *id } else { None };
         let resume = t("canvasAgent.end.continue");
-        if matches!(action, ChatAction::Stop) {
+        if matches!(action, ChatAction::Stop(_)) {
             chat.composer.pause_queue();
         }
         chat.queue_ready = false;
@@ -122,7 +128,7 @@ impl Canvas {
                 if verify {
                     let sessions = client.get::<Vec<Session>>(&path).await?;
                     if !action.applies_to(sessions.iter().find(|s| s.key == session)) {
-                        return Ok(ChatReply::Changed(sessions));
+                        return Ok(ChatReply::Changed(Some(sessions)));
                     }
                 }
                 let create = || async { client.post::<_, Session>(&path, &json!({"title":""})).await };
@@ -144,7 +150,12 @@ impl Canvas {
                         ChatReply::Sent(created, message)
                     }
                     ChatAction::Continue => ChatReply::Sent(None, client.send_message(&session, &resume).await),
-                    ChatAction::Stop => ChatReply::Session(client.stop_session(&session).await?),
+                    ChatAction::Stop(turn) => {
+                        if !turn.verify(&client).await? {
+                            return Ok(ChatReply::Changed(None));
+                        }
+                        ChatReply::Session(client.stop_session(&session).await?)
+                    }
                     ChatAction::Delete(_) => {
                         client.delete_session(&session).await?;
                         ChatReply::Deleted
@@ -254,7 +265,11 @@ impl Canvas {
                     Ok(Ok(ChatReply::Changed(sessions))) => {
                         this.cancel_close();
                         toast::error(cx, t("canvasAgent.activity.changed"));
-                        this.update_conversations(sessions, true, cx);
+                        if let Some(sessions) = sessions {
+                            this.update_conversations(sessions, true, cx);
+                        } else {
+                            this.poll_assistant(false, cx);
+                        }
                     }
                     Ok(Ok(ChatReply::Card(key, data))) => {
                         if let Some(card) = chat.messages.iter_mut().find(|m| m.content["key"] == key)
@@ -270,7 +285,7 @@ impl Canvas {
                         this.poll_assistant(false, cx);
                     }
                     Ok(Err(err)) => {
-                        if verify {
+                        if session_request {
                             chat.activity.failed(Some(&err));
                         }
                         this.cancel_close();

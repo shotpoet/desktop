@@ -1,6 +1,7 @@
 //! 各输出的标注草稿只保留在当前画布。标注编号对应提示词中的行内引用
 
 mod controls;
+mod history;
 mod layer;
 mod request;
 mod video;
@@ -9,6 +10,7 @@ use super::*;
 use crate::canvas::inspector::{enhance::Prompt, params, prompt};
 use crate::stages::storyboard::player::ShotPlayer;
 use gpui_kit::component::input::TextareaState;
+use history::Step;
 use shotpoet_core::api::models::{InputMode, Kind, Model};
 use shotpoet_player::Source;
 use video::Video;
@@ -86,8 +88,9 @@ pub(super) struct Marks {
     items: Vec<Mark>,
     removed: HashMap<u32, Mark>,
     last: u32,
-    undo: Vec<Vec<Mark>>,
-    redo: Vec<Vec<Mark>>,
+    previous: Rc<Value>,
+    undo: Vec<Step>,
+    redo: Vec<Step>,
     assets: Vec<Asset>,
     choices: Vec<(String, Asset)>,
     video: Option<Video>,
@@ -165,6 +168,7 @@ impl Marks {
                     cx.emit(PromptActionsChanged);
                 }
                 this.reconcile(&parts);
+                this.previous = Rc::new(parts);
                 this.error = None;
                 cx.notify();
             }
@@ -191,6 +195,7 @@ impl Marks {
             items: vec![],
             removed: HashMap::new(),
             last: 0,
+            previous: Rc::default(),
             undo: vec![],
             redo: vec![],
             assets: vec![],
@@ -219,6 +224,7 @@ impl Marks {
     fn set_parts(&mut self, parts: Value, window: &mut Window, cx: &mut Context<Self>) {
         let content = prompt::content(&parts);
         if self.prompt.read(cx).content() != content {
+            self.previous = Rc::new(prompt::parts(&content));
             self.prompt.update(cx, |s, cx| s.set_value(content, window, cx));
         }
     }
@@ -245,7 +251,7 @@ impl Marks {
         if self.undo.len() >= 100 {
             self.undo.remove(0);
         }
-        self.undo.push(self.items.clone());
+        self.undo.push(Step { marks: self.items.clone(), positions: self.previous.clone() });
         self.redo.clear();
     }
 
@@ -262,13 +268,24 @@ impl Marks {
     }
 
     fn apply(&mut self, next: Vec<Mark>, window: &mut Window, cx: &mut Context<Self>) {
+        self.apply_step(next, &[], window, cx);
+    }
+
+    fn apply_step(&mut self, next: Vec<Mark>, positions: &[Value], window: &mut Window, cx: &mut Context<Self>) {
         let mut parts = self.parts(cx);
         let items = parts.as_array_mut().unwrap();
+        // 原文后仅追加了标注及其分隔空格时，两者一起撤销
+        let appended = match items.strip_prefix(positions) {
+            Some([part, space]) if space.as_str() == Some(" ") => mark_id(part),
+            _ => None,
+        };
         let mut trim = false;
         let mut space = true;
         items.retain_mut(|p| {
-            if mark_id(p).is_some_and(|n| !next.iter().any(|m| m.id == n)) {
-                trim = space;
+            if let Some(id) = mark_id(p)
+                && !next.iter().any(|m| m.id == id)
+            {
+                trim = space || appended == Some(id);
                 return false;
             }
             if trim && let Some(text) = p.as_str().and_then(|s| s.strip_prefix(' ')) {
@@ -281,6 +298,7 @@ impl Marks {
             space = p.as_str().is_some_and(|s| s.ends_with(char::is_whitespace));
             true
         });
+        history::restore(items, positions, &next);
         for mark in &next {
             if !items.iter().any(|p| mark_id(p) == Some(mark.id)) {
                 items.push(json!({"mark":mark.id}));
@@ -306,9 +324,9 @@ impl Marks {
         }
         let (from, to) = if redo { (&mut self.redo, &mut self.undo) } else { (&mut self.undo, &mut self.redo) };
         if let Some(next) = from.pop() {
-            to.push(self.items.clone());
+            to.push(Step { marks: self.items.clone(), positions: self.previous.clone() });
             self.drag = None;
-            self.apply(next, window, cx);
+            self.apply_step(next.marks, array(&next.positions), window, cx);
         }
     }
 

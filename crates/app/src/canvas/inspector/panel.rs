@@ -1,6 +1,7 @@
 //! 节点面板按所选节点显示输入、设置与当前版本
 
 use super::super::layout::{media, output};
+use super::super::results::Source;
 use super::controls::{label, section};
 use super::*;
 use crate::ui::tooltip;
@@ -16,6 +17,40 @@ fn token_chip(token: &gpui_kit::component::input::InlineTokenContext, _: &mut Wi
         .t_small()
         .child(token.token().label().clone())
         .into_any_element()
+}
+
+fn changed_field(label: &str, value: &str) -> String {
+    format!("{} · {}", t(label), if value.trim().is_empty() { "—" } else { value })
+}
+
+fn changed_specs(before: &Value, current: &Value) -> Vec<String> {
+    let mut changes = Vec::new();
+    for (field, label) in [
+        ("model", "common.model"),
+        ("ratio", "common.ratio"),
+        ("resolution", "common.resolution"),
+        ("quality", "common.quality"),
+        ("outputs", "common.output"),
+        ("duration", "common.duration"),
+        ("sound", "common.sound"),
+        ("transparent", "composer.background.title"),
+    ] {
+        let value = &current[field];
+        if before[field] == *value {
+            continue;
+        }
+        let text = match field {
+            "outputs" => value.as_u64().unwrap_or(1).max(1).to_string(),
+            "duration" if value.is_u64() => t_with("composer.seconds", &[("seconds", value.to_string())]),
+            "sound" => t(if value == true { "composer.on" } else { "composer.off" }),
+            "transparent" => t(if value == true { "composer.background.transparent" } else { "composer.background.opaque" }),
+            "ratio" if value == "auto" => t("common.ratioAuto"),
+            "quality" => controls::quality_label(string(value)),
+            _ => string(value).to_owned(),
+        };
+        changes.push(changed_field(label, &text));
+    }
+    changes
 }
 
 impl Canvas {
@@ -35,24 +70,34 @@ impl Canvas {
             .as_ref()
             .map(|value| {
                 let mut changes = vec![];
-                for field in ["name", "text"] {
+                for (field, label) in [("name", "canvas.node.name"), ("text", "canvas.labels.text")] {
                     if edit.base[field] != value[field] {
-                        changes.push(string(&value[field]).to_owned());
+                        changes.push(changed_field(label, string(&value[field])));
                     }
                 }
                 if edit.base["script"] != value["script"] {
                     changes.push(script::conflicting_cells(&edit.base["script"], &value["script"]));
                 } else if edit.base["draft"] != value["draft"] || edit.base["inputs"] != value["inputs"] {
-                    for field in ["model", "ratio", "resolution", "quality"] {
-                        if edit.base["draft"][field] != value["draft"][field]
-                            && let Some(s) = value["draft"][field].as_str()
-                        {
-                            changes.push(s.to_owned());
-                        }
+                    changes.extend(changed_specs(&edit.base["draft"], &value["draft"]));
+                    if edit.base["inputs"] != value["inputs"] {
+                        let names = array(&value["inputs"])
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(i, input)| {
+                                let node = self.node(string(&input["node"]))?;
+                                let name = controls::source_name(node, i);
+                                let role = t(&format!("canvas.edges.menu.{}", string(&input["role"])));
+                                let result = Source::input_label(node, input).map(|s| format!(" {s}")).unwrap_or_default();
+                                Some(format!("{name} · {role}{result}"))
+                            })
+                            .collect::<Vec<_>>();
+                        changes.push(changed_field("canvas.audio.sources", &names.join("\n")));
                     }
-                    changes.push(display_prompt(value).text().to_string());
+                    if edit.base["draft"]["prompt"] != value["draft"]["prompt"] {
+                        changes.push(changed_field("common.prompt", display_prompt(value).text()));
+                    }
                 }
-                changes.join(" · ")
+                changes.join("\n")
             })
             .filter(|s| !s.trim().is_empty());
         let (warning, save, discard) = match (edit.save_error, is_text) {

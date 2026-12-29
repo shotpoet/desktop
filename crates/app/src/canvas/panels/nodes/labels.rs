@@ -6,7 +6,7 @@ fn field<'a>(value: &'a Value, name: &str) -> &'a str {
     value[name].as_str().unwrap_or_default()
 }
 
-pub(super) fn prompt_text(record: &Value) -> String {
+pub(in crate::canvas) fn prompt_text(record: &Value) -> String {
     let mut text = String::new();
     for part in array(&record["prompt"]) {
         if let Some(s) = part.as_str().or_else(|| part["text"].as_str()) {

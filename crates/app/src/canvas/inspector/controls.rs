@@ -1,6 +1,7 @@
 //! 生成参数、来源角色与引用
 
 use super::super::layout::{Rect, media};
+use super::super::results::Source;
 use super::*;
 use shotpoet_core::api::models::InputMode;
 
@@ -22,6 +23,48 @@ pub(super) fn seconds(values: impl IntoIterator<Item = i64>) -> Vec<(String, Val
 
 pub(super) fn toggle() -> Vec<(String, Value)> {
     vec![(t("composer.on"), json!(true)), (t("composer.off"), json!(false))]
+}
+
+pub(super) fn quality_label(value: &str) -> String {
+    match value {
+        "max" | "xhigh" | "high" | "medium" | "low" => t(&format!("composer.quality.{value}")),
+        _ => value.to_owned(),
+    }
+}
+
+pub(super) fn source_name(source: &Value, index: usize) -> String {
+    [&source["name"], &source["upload"]["title"], &source["generation"]["title"], &source["text"]]
+        .into_iter()
+        .map(string)
+        .find(|s| !s.trim().is_empty())
+        .map(|s| s.chars().take(26).collect::<String>())
+        .unwrap_or_else(|| {
+            let kind = match media(source) {
+                "text" => t("canvas.labels.text"),
+                "script" => t("canvas.labels.script"),
+                other => t(&format!("common.{other}")),
+            };
+            format!("{} {}", kind, index + 1)
+        })
+}
+
+// 选择模型、用途或输入时会重算其他规格，分辨率也会限制比例、质量和时长
+fn parameter_state(id: &str, value: &Value) -> Vec<Value> {
+    let draft = &value["draft"];
+    let rewires = id.starts_with("input-") || id.starts_with("result-") || id == "operation";
+    let mut fields = vec![value["inputs"].clone()];
+    fields.extend(["kind", "model", "subjects", "videoEdit", "audio", id].map(|k| draft[k].clone()));
+    if rewires || id == "model" {
+        fields.extend(["resolution", "ratio", "quality", "duration", "sound", "transparent", "outputs"].map(|k| draft[k].clone()));
+    } else if id == "resolution" {
+        fields.extend(["ratio", "quality", "duration"].map(|k| draft[k].clone()));
+    } else if matches!(id, "ratio" | "quality" | "duration") {
+        fields.push(draft["resolution"].clone());
+    }
+    if rewires {
+        fields.push(draft["prompt"].clone());
+    }
+    fields
 }
 
 impl Canvas {
@@ -69,7 +112,7 @@ impl Canvas {
                                 if id == "audio.voice" {
                                     return this.open_voices(bounds.get(), window, cx);
                                 }
-                                this.parameter_menu(&id, &current, &choices, bounds.get(), cx);
+                                this.parameter_menu(&id, &current, &choices, bounds.get(), window, cx);
                             }),
                         )
                     }),
@@ -77,16 +120,24 @@ impl Canvas {
             .into_any_element()
     }
 
-    fn parameter_menu(&mut self, id: &str, current: &Value, choices: &[(String, Value)], at: Bounds<Pixels>, cx: &mut Context<Self>) {
+    fn result_source(&self, id: &str, edit: &Edit) -> Option<Source> {
+        let index = id.strip_prefix("result-")?.parse::<usize>().ok()?;
+        Source::for_input(self.node(string(&edit.value["inputs"][index]["node"]))?)
+    }
+
+    fn parameter_menu(
+        &mut self,
+        id: &str,
+        current: &Value,
+        choices: &[(String, Value)],
+        at: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(edit) = &self.inspector.active else { return };
         let editor = edit.editor.entity_id();
-        let before = std::rc::Rc::new((
-            edit.value["inputs"].clone(),
-            edit.value["draft"]["model"].clone(),
-            edit.value["draft"]["videoEdit"].clone(),
-            (id == "videoEdit.authorized").then(|| self.portrait_source(edit)).flatten(),
-            edit.value["draft"]["audio"].clone(),
-        ));
+        let before = std::rc::Rc::new((parameter_state(id, &edit.value), self.result_source(id, edit)));
+        let portrait = (id == "videoEdit.authorized").then(|| self.portrait_source(edit)).flatten();
         let entries = choices
             .iter()
             .map(|(title, value)| {
@@ -95,17 +146,16 @@ impl Canvas {
                 let id = id.to_owned();
                 let choice = value.clone();
                 let before = before.clone();
+                let portrait = portrait.clone();
                 menu::Entry::Item(
                     menu::Item::new(title.clone(), move |window, cx| {
                         let _ = target.update(cx, |this, cx| {
                             let Some(edit) = this.inspector.active.as_ref().filter(|e| e.editor.entity_id() == editor) else { return };
-                            if edit.value["inputs"] != before.0
-                                || edit.value["draft"]["model"] != before.1
-                                || edit.value["draft"]["videoEdit"] != before.2
-                                || edit.value["draft"]["audio"] != before.4
+                            if parameter_state(&id, &edit.value) != before.0
+                                || this.result_source(&id, edit) != before.1
                                 || (id == "videoEdit.authorized"
                                     && choice == true
-                                    && (before.3.is_none() || before.3 != this.portrait_source(edit)))
+                                    && (portrait.is_none() || portrait != this.portrait_source(edit)))
                             {
                                 toast::error(cx, t("canvas.history.changed"));
                                 return;
@@ -114,7 +164,7 @@ impl Canvas {
                             if id == "videoEdit.authorized"
                                 && let Some(edit) = this.inspector.active.as_mut()
                             {
-                                edit.portrait = if choice == true { before.3.clone() } else { None };
+                                edit.portrait = if choice == true { portrait.clone() } else { None };
                             }
                         });
                     })
@@ -123,8 +173,12 @@ impl Canvas {
             })
             .collect();
         let menu = cx.new(|_| MenuView::new(entries, 248.).max_height(320.));
-        let sub = cx.subscribe(&menu, |this, _, _, cx| {
+        let sub = cx.subscribe_in(&menu, window, |this, source, _, window, cx| {
+            if !this.inspector.menu.as_ref().is_some_and(|(_, open, _)| open == source) {
+                return;
+            }
             this.inspector.menu = None;
+            this.focus.focus(window, cx);
             cx.notify();
         });
         self.inspector.menu = Some((at, menu, sub));
@@ -166,7 +220,7 @@ impl Canvas {
         }
         let Some(source) = self.node(string(&expected["node"])) else { return };
         let roles = self.input_roles(edit, expected, source, cx);
-        self.parameter_menu(&format!("input-{index}"), &expected["role"], &roles, at, cx);
+        self.parameter_menu(&format!("input-{index}"), &expected["role"], &roles, at, window, cx);
     }
 
     fn choose_parameter(&mut self, id: &str, choice: Value, window: &mut Window, cx: &mut Context<Self>) {
@@ -271,7 +325,9 @@ impl Canvas {
             self.remember_video_model(&value["draft"]);
         }
         reset_extra |= id == "model" && value["draft"]["audio"].is_object();
-        self.normalize_draft(&mut value, cx);
+        if id != "outputs" {
+            self.normalize_draft(&mut value, cx);
+        }
         self.set_parameters(value, reset_text, reset_extra, window, cx);
     }
 
@@ -323,16 +379,7 @@ impl Canvas {
         }
         box_ = box_.child(pick("resolution", t("common.resolution"), &draft["resolution"], options(&caps.resolutions)));
         if !qualities.is_empty() {
-            let choices = qualities
-                .iter()
-                .map(|q| {
-                    let label = match q.as_str() {
-                        "max" | "xhigh" | "high" | "medium" | "low" => t(&format!("composer.quality.{q}")),
-                        _ => q.clone(),
-                    };
-                    (label, json!(q))
-                })
-                .collect();
+            let choices = qualities.iter().map(|q| (quality_label(q), json!(q))).collect();
             box_ = box_.child(pick("quality", t("common.quality"), &draft["quality"], choices));
         }
         if draft["kind"] == "video" {
@@ -393,22 +440,7 @@ impl Canvas {
         let mut block = section().child(label(t("canvas.audio.sources"), p));
         for (i, input) in inputs.iter().enumerate() {
             let Some(source) = self.node(string(&input["node"])) else { continue };
-            let name = [&source["name"], &source["upload"]["title"], &source["generation"]["title"], &source["text"]]
-                .into_iter()
-                .map(string)
-                .find(|s| !s.trim().is_empty())
-                .map(|s| s.chars().take(26).collect::<String>())
-                .unwrap_or_else(|| {
-                    format!(
-                        "{} {}",
-                        match media(source) {
-                            "text" => t("canvas.labels.text"),
-                            "script" => t("canvas.labels.script"),
-                            other => t(&format!("common.{other}")),
-                        },
-                        i + 1
-                    )
-                });
+            let name = source_name(source, i);
             if self.boxes.contains_key(string(&input["node"])) {
                 let id = string(&input["node"]).to_owned();
                 block = block.child(
@@ -460,20 +492,8 @@ impl Canvas {
                 roles,
                 cx,
             ))));
-            if array(&source["generation"]["outputs"]).len() > 1 {
-                let choices = array(&source["generation"]["outputs"])
-                    .iter()
-                    .enumerate()
-                    .filter(|(index, out)| {
-                        out["status"] == "succeeded"
-                            && out["deletedAt"].is_null()
-                            && !inputs
-                                .iter()
-                                .enumerate()
-                                .any(|(j, other)| j != i && other["node"] == input["node"] && other["index"] == *index as u64)
-                    })
-                    .map(|(index, _)| (t_with("canvas.results.use", &[("number", (index + 1).to_string())]), json!(index)))
-                    .collect();
+            if let Some(results) = Source::for_input(source) {
+                let choices = results.input_choices(source, inputs, i);
                 block = block.child(self.pick(&format!("result-{i}"), t("canvas.results.title"), &input["index"], choices, cx));
             }
         }

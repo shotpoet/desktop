@@ -55,6 +55,10 @@ pub(super) struct Room {
 }
 
 impl Canvas {
+    pub(super) fn has_peers(&self) -> bool {
+        !self.room.peers.is_empty()
+    }
+
     /// 同一批无坐标节点由在线成员错峰提交，已摆放的节点由服务端拒绝覆盖
     pub(super) fn place_loose(&mut self, cx: &mut Context<Self>) {
         if self.room.placement.is_some()
@@ -310,7 +314,7 @@ impl Canvas {
                 }
                 self.room.online = Some(true);
                 self.catch_up(cx);
-                self.reload_comments(cx);
+                self.resync_comments(cx);
                 self.announce(true);
             }
             Signal::Disconnected => {

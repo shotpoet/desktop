@@ -1,6 +1,7 @@
 //! 团队设置中的表单与成员操作
 
 use super::*;
+use crate::account::{SwitchAccount, confirm_agent_exit};
 
 #[derive(Clone)]
 pub(super) enum Form {
@@ -17,8 +18,23 @@ pub(super) struct Editor {
     input: Entity<InputState>,
     key: Entity<InputState>,
     option: String,
-    invitation: Option<(String, Invitation)>,
+    pub(super) invitation: Option<(String, Invitation)>,
+    switch_error: Option<String>,
     focus_pending: bool,
+}
+
+impl SwitchAccount {
+    pub(crate) fn respond(&self, error: Option<String>, cx: &mut App) {
+        let _ = self.panel.update(cx, |panel, cx| {
+            if let Some(editor) = panel.editor.as_mut() {
+                editor.switch_error = error;
+                cx.notify();
+                if editor.switch_error.is_none() {
+                    panel.confirm_switch(cx);
+                }
+            }
+        });
+    }
 }
 
 impl Editor {
@@ -101,13 +117,14 @@ impl TeamPanel {
                     && (editor.input == source || editor.key == source)
                 {
                     editor.invitation = None;
+                    editor.switch_error = None;
                     cx.notify();
                 }
             })
             .detach();
         }
         let focus_pending = !matches!(form, Form::Member(_));
-        self.editor = Some(Editor { form, input, key, option, invitation: None, focus_pending });
+        self.editor = Some(Editor { form, input, key, option, invitation: None, switch_error: None, focus_pending });
         cx.notify();
     }
 
@@ -136,6 +153,57 @@ impl TeamPanel {
             });
         })
         .detach();
+    }
+
+    fn wrong_account(&self, cx: &App) -> Option<(&Editor, &Invitation)> {
+        let editor = self.editor.as_ref().filter(|e| matches!(e.form, Form::Join))?;
+        let (key, info) = editor.invitation.as_ref()?;
+        let client = &self.store.read(cx).client;
+        (!self.canvas
+            && !self.busy(cx)
+            && info.state == "pending"
+            && !info.matches
+            && client.has_session()
+            && !client.workspace_gone()
+            && client.team_invitation_key(&editor.input.read(cx).value()).as_ref() == Some(key))
+        .then_some((editor, info))
+    }
+
+    fn switch_account(&self, confirmed: bool, cx: &mut Context<Self>) {
+        let panel = cx.weak_entity();
+        self.store.update(cx, |store, cx| cx.emit(SwitchAccount { panel, confirmed, _hold: store.agent_exit.clone() }));
+    }
+
+    fn confirm_switch(&self, cx: &mut Context<Self>) {
+        let Some((editor, info)) = self.wrong_account(cx) else { return };
+        let input = editor.input.entity_id();
+        let store = self.store.read(cx);
+        let navigation = store.start.navigation;
+        let discard = store.unsent_agent(cx);
+        let panel = cx.weak_entity();
+        let request = dialog::Confirm {
+            title: text("join.switchAccount").into(),
+            text: with("join.wrongAccount", &[("email", info.email.clone())]).into(),
+            ok: t(if discard { "agentExit.logOut" } else { "nav.logOut" }).into(),
+            danger: true,
+            on_ok: Rc::new(move |_, cx| {
+                let _ = panel.update(cx, |this, cx| {
+                    let store = this.store.read(cx);
+                    if store.start.navigation != navigation || this.wrong_account(cx).is_none_or(|(e, _)| e.input.entity_id() != input) {
+                        return;
+                    }
+                    if !discard && store.unsent_agent(cx) {
+                        return this.confirm_switch(cx);
+                    }
+                    this.switch_account(true, cx);
+                });
+            }),
+        };
+        if discard {
+            confirm_agent_exit(&self.store, request, cx);
+        } else {
+            dialog::confirm(cx, request);
+        }
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) {
@@ -236,6 +304,7 @@ impl TeamPanel {
         let mut save = Some(text("save"));
         let mut disabled = false;
         let mut footer = None;
+        let mut switch_account = false;
         let title = match &e.form {
             Form::Create | Form::Rename => {
                 form = form.child(labeled(text("name"), field::input(&e.input, window, cx), p));
@@ -265,7 +334,10 @@ impl TeamPanel {
                 form = form.child(labeled(text("link"), field::input(&e.input, window, cx), p));
                 disabled = e.input.read(cx).value().trim().is_empty();
                 if let Some((_, info)) = &e.invitation {
-                    let (name, message) = if info.state != "pending" {
+                    let (name, message) = if info.state == "accepted" && info.matches {
+                        save = None;
+                        (info.team.clone(), text("join.accepted"))
+                    } else if info.state != "pending" {
                         save = None;
                         (text("join.invalidTitle"), text("join.invalid"))
                     } else {
@@ -275,10 +347,21 @@ impl TeamPanel {
                             (name, with("join.text", &[("inviter", info.inviter.clone())]))
                         } else {
                             save = None;
-                            (name, with("join.wrongAccount", &[("email", info.email.clone())]))
+                            let mut message = with("join.wrongAccount", &[("email", info.email.clone())]);
+                            if self.canvas {
+                                let account = &self.store.read(cx).account;
+                                let name = crate::ui::account_name(&account.name, &account.email);
+                                message = format!("{message}\n{} → {name} → {}", t("common.back"), t("nav.logOut"));
+                            } else {
+                                switch_account = true;
+                            }
+                            (name, message)
                         }
                     };
                     form = form.child(div().mt(px(18.)).t_body_strong().child(name)).child(hint(message, p));
+                    if let Some(error) = &e.switch_error {
+                        form = form.child(hint(error.clone(), p).text_color(p.warning));
+                    }
                 } else {
                     save = Some(text("preview"));
                     form = form.child(hint(text("linkHint"), p));
@@ -350,6 +433,13 @@ impl TeamPanel {
                         this.editor = None;
                         cx.notify();
                     })))
+                    .when(switch_account, |el| {
+                        el.child(
+                            button::dark("team-switch-account", text("join.switchAccount"))
+                                .disabled(busy)
+                                .on_click(cx.listener(|this, _, _, cx| this.switch_account(false, cx))),
+                        )
+                    })
                     .when_some(save, |el, title| {
                         el.child(
                             button::dark("team-submit", title)

@@ -75,8 +75,8 @@ pub(in crate::canvas) fn normalize(draft: &mut Value, inputs: &Value, models: &[
         let duration = draft["duration"].as_i64().unwrap_or(5);
         draft["duration"] = json!(durations.iter().min_by_key(|&&x| x.abs_diff(duration)).copied().unwrap_or(duration));
         draft["sound"] = json!(specs.sound == "on" || (specs.sound == "optional" && draft["sound"] != false));
-    } else if !specs.transparent {
-        draft.as_object_mut().unwrap().remove("transparent");
+    } else if !specs.transparent && draft.get("transparent").is_some() {
+        draft["transparent"] = json!(false);
     }
 }
 

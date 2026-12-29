@@ -184,6 +184,7 @@ impl Canvas {
             scroll: ScrollHandle::new(),
             sent_reply: false,
             check_read: false,
+            read_when_active: false,
             close_on_save: false,
             height,
         };
@@ -193,6 +194,7 @@ impl Canvas {
                 && let Some(root) = state.items.iter().find(|item| item.key == *key)
             {
                 thread.reveal_unread(root, unread);
+                thread.check_read = true;
             } else {
                 thread.scroll.scroll_to_bottom();
             }

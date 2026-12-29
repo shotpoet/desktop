@@ -22,31 +22,42 @@ impl Canvas {
         if !self.owner() || self.title.project.is_empty() {
             return;
         }
+        if self.saving_title() {
+            return toast::show(cx, t("canvasGeneration.saving"), false);
+        }
         let initial = self.name.clone();
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(initial.clone()).validate(|text, _| text.chars().count() <= 120));
+        let restored = self.guest_notes.project.is_some();
+        let draft = self.guest_notes.project.clone().unwrap_or_else(|| initial.clone());
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(draft).validate(|text, _| text.chars().count() <= 120));
         cx.subscribe_in(&input, window, move |this, source, event: &InputEvent, window, cx| {
             if !matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) || this.title.input.as_ref() != Some(source) {
                 return;
             }
             this.title.input = None;
-            if matches!(event, InputEvent::PressEnter { .. }) {
+            let submit = matches!(event, InputEvent::PressEnter { .. });
+            if submit {
                 this.focus.focus(window, cx);
             }
-            let name = source.read(cx).value().trim().to_owned();
-            if this.owner() && !name.is_empty() && name != initial && name != this.name {
-                if initial == this.name {
-                    this.send(
-                        Method::PATCH,
-                        format!("/api/canvas/projects/{}", this.title.project),
-                        json!({"name":name,"expectName":initial}),
-                        cx,
-                    );
-                } else {
-                    this.cancel_close();
-                    toast::error(cx, t("canvasCollab.projectChanged"));
-                }
-            }
             cx.notify();
+            let name = source.read(cx).value().trim().to_owned();
+            if !this.owner() {
+                return;
+            }
+            this.guest_notes.project = None;
+            this.guest_notes.open &= this.guest_notes.any();
+            if name.is_empty() || name == initial || name == this.name {
+                return;
+            }
+            // 再次打开的草稿须明确提交，切换焦点时不覆盖队友的名称
+            if initial != this.name || (restored && !submit) {
+                this.guest_notes.project = Some(name);
+                if initial != this.name {
+                    this.cancel_close();
+                    toast::error(cx, t("canvas.history.renameConflict"));
+                }
+                return;
+            }
+            this.send(Method::PATCH, format!("/api/canvas/projects/{}", this.title.project), json!({"name":name,"expectName":initial}), cx);
         })
         .detach();
         input.update(cx, |input, cx| {

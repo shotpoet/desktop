@@ -412,11 +412,18 @@ impl Canvas {
             }
             match event {
                 InputEvent::Change => {
-                    edit.value["name"] = json!(input.read(cx).value().to_string());
+                    edit.value["name"] = json!(rename::normalized(&input.read(cx).value()));
                     this.schedule_save(cx);
                 }
                 InputEvent::PressEnter { .. } => this.focus.focus(window, cx),
-                InputEvent::Blur => this.schedule_save(cx),
+                InputEvent::Blur => {
+                    let text = input.read(cx).value();
+                    let name = rename::normalized(&text);
+                    if text.as_ref() != name && !input.read(cx).is_composing() {
+                        input.update(cx, |state, cx| state.set_value(name.to_owned(), window, cx));
+                    }
+                    this.schedule_save(cx);
+                }
                 _ => {}
             }
         })

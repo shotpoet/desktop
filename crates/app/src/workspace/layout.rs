@@ -18,8 +18,10 @@ pub const SIDEBAR_WIDTH: f32 = 248.;
 /// 展开与收起的过渡时长：`duration-250`
 pub const SIDEBAR_MS: u64 = 250;
 
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct WindowRect {
+    #[serde(default)]
+    pub display: Option<String>,
     pub x: f32,
     pub y: f32,
     pub width: f32,
@@ -40,17 +42,12 @@ fn default_chat_width() -> f32 {
     CHAT_DEFAULT_WIDTH
 }
 
-fn file() -> Option<PathBuf> {
-    // 调试时用环境变量指定存放位置，不改动真实的版面设置
-    if let Some(path) = std::env::var_os("SHOTPOET_LAYOUT") {
-        return Some(PathBuf::from(path));
-    }
-
-    Some(directories::ProjectDirs::from("ai", "shotpoet", "ShotPoet")?.data_dir().join("layout.json"))
+fn file() -> PathBuf {
+    std::env::var_os("SHOTPOET_LAYOUT").map(PathBuf::from).unwrap_or_else(|| shotpoet_core::paths::data_dir().join("layout.json"))
 }
 
 fn read() -> Saved {
-    file().and_then(|path| std::fs::read(path).ok()).and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or(Saved {
+    std::fs::read(file()).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or(Saved {
         sidebar_collapsed: false,
         chat_width: CHAT_DEFAULT_WIDTH,
         window: None,
@@ -83,8 +80,8 @@ impl Layout {
     }
 
     fn save(&self) {
-        let Some(path) = file() else { return };
-        let saved = Saved { sidebar_collapsed: self.sidebar_collapsed, chat_width: self.chat_width, window: self.window };
+        let path = file();
+        let saved = Saved { sidebar_collapsed: self.sidebar_collapsed, chat_width: self.chat_width, window: self.window.clone() };
 
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -121,7 +118,7 @@ impl Layout {
     /// 记下窗口位置与大小
     pub fn set_window(rect: WindowRect, cx: &mut App) {
         let mut layout = Self::get(cx);
-        if layout.window == Some(rect) {
+        if layout.window.as_ref() == Some(&rect) {
             return;
         }
         layout.window = Some(rect);

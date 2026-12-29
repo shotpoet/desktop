@@ -650,7 +650,7 @@ enum ChatAction {
     Restore(String),
     Send(Box<MessageInput>, Vec<crate::store::chat::Attached>, Option<u64>),
     Continue,
-    Stop,
+    Stop(context::Turn),
     Delete(Session),
     Answer(String, BTreeMap<String, Vec<String>>, Vec<String>),
     Rename(Session, String),
@@ -662,7 +662,7 @@ enum ChatReply {
     Session(Session),
     Sent(Option<Session>, Result<Message, Error>),
     Deleted,
-    Changed(Vec<Session>),
+    Changed(Option<Vec<Session>>),
     Card(String, Value),
 }
 

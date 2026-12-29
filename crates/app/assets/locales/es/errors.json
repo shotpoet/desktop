@@ -368,6 +368,7 @@
     "memberOwns": "Este miembro ya es propietario de un equipo",
     "roleInvalid": "Elige un rol válido",
     "alreadyMember": "Esta persona ya es miembro del equipo",
+    "inviteRoleConflict": "La invitación pendiente para este correo tiene otro rol. Revócala antes de volver a invitar",
     "inviteMailFailed": "La invitación se guardó, pero no se pudo enviar el correo. Reenvíala",
     "inviteInvalid": "Esta invitación ya no es válida",
     "inviteOtherEmail": "Esta invitación se envió a otra dirección de correo",

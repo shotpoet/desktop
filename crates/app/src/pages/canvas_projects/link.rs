@@ -23,15 +23,23 @@ impl CanvasLink {
             return None;
         }
         let query = |key: &str| url.query_pairs().find(|(k, _)| k == key).map(|(_, v)| v.into_owned());
-        let (kind, slug) = url.path().trim_matches('/').split_once('/')?;
-        let selected = query("select").map(|s| s.split(',').filter(|k| !k.is_empty()).map(str::to_owned).collect()).unwrap_or_default();
+        let path = url.path().trim_matches('/').split('/').collect::<Vec<_>>();
+        let (slug, asset, guest) = match path.as_slice() {
+            ["c", token] => (*token, None, true),
+            ["canvas", slug] => (*slug, None, false),
+            ["canvas", slug, asset] | ["canvas", slug, "uploads", asset] if OpenCanvas::valid_slug(asset) => (*slug, Some(*asset), false),
+            _ => return None,
+        };
+        let selected = query(if asset.is_some() { "node" } else { "select" })
+            .map(|s| s.split(',').filter(|k| !k.is_empty()).map(str::to_owned).collect())
+            .unwrap_or_default();
         let mut target = OpenCanvas::new(slug.to_owned(), selected)?;
-        target.asset = query("asset").filter(|s| !s.is_empty());
-        match kind {
-            "canvas" => Some(Self::Project { target, team: query("team") }),
-            "c" => Some(Self::Guest(target)),
-            _ => None,
+        target.asset = asset.map(str::to_owned).or_else(|| query("asset").filter(|s| !s.is_empty()));
+        if guest {
+            return Some(Self::Guest(target));
         }
+        target.marks = query("edit").as_deref() == Some("1") && (target.asset.is_some() || !target.selected.is_empty());
+        Some(Self::Project { target, team: query("team") })
     }
 }
 

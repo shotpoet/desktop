@@ -351,7 +351,7 @@ impl MediaFiles {
     }
 
     pub(crate) async fn revoked(&self) {
-        let mut gone = self.client.watch_workspace(None);
+        let mut gone = self.client.workspace_events();
         if self.active() {
             tokio::select! {
                 _ = self.access.cancelled() => {},

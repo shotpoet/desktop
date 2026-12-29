@@ -4,6 +4,42 @@ use super::super::{inspector::Launch, sync::editable};
 use super::*;
 use shotpoet_core::api::{Client, canvas::Content};
 
+fn turn_boundary(message: &Message) -> bool {
+    message.role == "user" || (message.role == "event" && message.text() == Some("The user stopped the agent"))
+}
+
+#[derive(Clone)]
+pub(super) struct Turn {
+    session: String,
+    rewinds: i64,
+    after: i64,
+}
+
+impl Turn {
+    pub(super) fn capture(chat: &Assistant) -> Option<Self> {
+        let session = chat.session()?;
+        // 发送回执可能先于轮询到达，停止时按界面上已显示的消息核对回合
+        let after = chat.messages.last()?.seq;
+        Some(Self { session: session.key.clone(), rewinds: session.rewinds, after })
+    }
+
+    fn matches(&self, session: &Session, messages: &[Message]) -> bool {
+        session.key == self.session
+            && session.rewinds == self.rewinds
+            && session.busy()
+            && !messages.iter().rev().take_while(|m| m.seq > self.after).any(turn_boundary)
+    }
+
+    pub(super) fn current(&self, chat: &Assistant) -> bool {
+        chat.session().is_some_and(|s| self.matches(s, &chat.messages))
+    }
+
+    pub(super) async fn verify(&self, client: &Client) -> Result<bool, Error> {
+        let page = client.messages(&self.session, self.after, 0, &[]).await?;
+        Ok(self.matches(&page.session, &page.messages))
+    }
+}
+
 #[derive(Clone, Default)]
 pub(super) struct References {
     inputs: Option<Launch>,
@@ -40,6 +76,7 @@ pub(super) struct Check {
     rewinds: i64,
     after: i64,
     cards: BTreeMap<i64, Value>,
+    settles_questions: bool,
     references: References,
     queue_epoch: Option<u64>,
     strict: bool,
@@ -68,9 +105,7 @@ impl Check {
             .filter(|m| pending(m))
             .filter(|m| match action {
                 ChatAction::Answer(id, ..) | ChatAction::Decline(id, ..) => m.content["key"] == *id,
-                ChatAction::Send(input, ..) => {
-                    array(&m.content["questions"]).iter().any(|q| q["key"].as_str().is_some_and(|id| input.answers.contains_key(id)))
-                }
+                ChatAction::Send(..) | ChatAction::Continue => m.kind == "question",
                 _ => false,
             })
             .map(|m| (m.seq, m.content.clone()))
@@ -85,6 +120,7 @@ impl Check {
             rewinds: chat.session().map_or(0, |s| s.rewinds),
             after: chat.after,
             cards,
+            settles_questions: matches!(action, ChatAction::Send(..) | ChatAction::Continue),
             references,
             queue_epoch: queued.then_some(chat.queue_epoch),
             strict: matches!(action, ChatAction::Continue) || (queued && !chat.busy()),
@@ -135,8 +171,9 @@ impl Check {
             && self.rewinds == page.session.rewinds
             && !(self.strict && page.session.busy())
             && !page.messages.iter().any(|m| {
-                m.seq > self.after
-                    && (self.strict || m.role == "user" || (m.role == "event" && m.text() == Some("The user stopped the agent")))
+                (m.seq > self.after && (self.strict || turn_boundary(m)))
+                    // 发送文字时站点会跳过所有未作答的问题
+                    || (self.settles_questions && m.kind == "question" && pending(m) && !self.cards.contains_key(&m.seq))
             })
             && self.cards.iter().all(|(seq, content)| page.messages.iter().any(|m| m.seq == *seq && m.content == *content)))
     }

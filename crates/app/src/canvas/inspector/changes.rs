@@ -251,33 +251,104 @@ pub(super) fn update_history(stack: &mut Vec<Value>, previous: &Value, current: 
     }
 }
 
+fn remap_prompt(parts: &mut Value, before: &[Value], after: &[Value]) -> Option<()> {
+    let count = parts.as_array()?.len();
+    if array(parts).iter().any(|p| !p.is_string() && !["ref", "video", "audio", "text"].iter().any(|&key| p[key].is_u64())) {
+        return None;
+    }
+    prompt::remap(parts, before, after);
+    (array(parts).len() == count).then_some(())
+}
+
+fn same_specs(before: &Value, after: &Value) -> bool {
+    let Some((old, next)) = before.as_object().zip(after.as_object()) else { return false };
+    old.keys().chain(next.keys()).all(|k| matches!(k.as_str(), "prompt" | "outputs") || old.get(k) == next.get(k))
+}
+
+// 两边只增删文本连线时，主来源和原有输入的相对顺序不变。同一位置先放已保存的输入
+fn merge_text_inputs(old: &[Value], mine: &[Value], next: &[Value]) -> Option<Vec<Value>> {
+    const MAX_INPUTS: usize = 32;
+    if old.is_empty() || [old, mine, next].iter().any(|list| list.len() > MAX_INPUTS || list.first() != old.first()) {
+        return None;
+    }
+    let text = |link: &Value| link["role"] == "prompt" && link["index"] == 0;
+    let mut retained = Vec::new();
+    for link in old {
+        let (local, remote) = (mine.contains(link), next.contains(link));
+        if local && remote {
+            retained.push(link);
+        } else if !text(link) || (!local && !remote) {
+            return None;
+        }
+    }
+    let mut added = HashSet::new();
+    let mut insertions = vec![Vec::new(); retained.len()];
+    for links in [next, mine] {
+        let mut position = 0;
+        let mut slot = 0;
+        for link in links {
+            let id = link["node"].as_str().filter(|s| !s.is_empty())?;
+            if let Some(i) = old.iter().position(|input| input["node"] == id) {
+                if i < position || old[i] != *link {
+                    return None;
+                }
+                position = i + 1;
+                if retained.contains(&link) {
+                    slot += 1;
+                }
+            } else {
+                if !text(link) || !added.insert(id) {
+                    return None;
+                }
+                insertions[slot - 1].push(link.clone());
+            }
+        }
+    }
+    let mut inputs = Vec::new();
+    for (link, mut extra) in retained.into_iter().zip(insertions) {
+        inputs.push(link.clone());
+        inputs.append(&mut extra);
+    }
+    (inputs.len() <= MAX_INPUTS).then_some(inputs)
+}
+
+fn merge_text_wires(old: &Value, mine: &Value, remote: &Value) -> Option<(Value, Value)> {
+    let inputs = merge_text_inputs(old["inputs"].as_array()?, mine["inputs"].as_array()?, remote["inputs"].as_array()?)?;
+    let mapped = |state: &Value| {
+        let mut draft = state["draft"].clone();
+        if draft["resolution"] != old["draft"]["resolution"] || draft["subjects"] != old["draft"]["subjects"] {
+            return None;
+        }
+        remap_prompt(&mut draft["prompt"], state["inputs"].as_array()?, &inputs)?;
+        Some(draft)
+    };
+    let mut draft = mapped(mine)?;
+    if merge_cells(&mut mapped(old)?, &mut draft, &mapped(remote)?, false, &[]) {
+        return None;
+    }
+    Some((draft, Value::Array(inputs)))
+}
+
 // 一方只改提示词，另一方调整输入。两份提示词中的引用都必须能在新输入中找到原来源
 fn merge_wires(old: &Value, mine: &Value, remote: &Value) -> Option<(Value, Value)> {
     let (text, wired) = match (mine["inputs"] == old["inputs"], remote["inputs"] == old["inputs"]) {
         (true, false) => (mine, remote),
         (false, true) => (remote, mine),
+        (false, false) => return merge_text_wires(old, mine, remote),
         _ => return None,
     };
     let mut base = text["draft"].clone();
     let mut edited = std::mem::replace(&mut base["prompt"], old["draft"]["prompt"].clone());
     if base != old["draft"] {
-        return None;
+        return merge_text_wires(old, mine, remote);
     }
     let before = old["inputs"].as_array()?;
     let after = wired["inputs"].as_array()?;
     if before.iter().any(|a| after.iter().any(|b| a["node"] == b["node"] && a["index"] == b["index"] && a["role"] != b["role"])) {
         return None;
     }
-    for parts in [&mut base["prompt"], &mut edited] {
-        let count = parts.as_array()?.len();
-        if array(parts).iter().any(|p| !p.is_string() && !["ref", "video", "audio", "text"].iter().any(|&key| p[key].is_u64())) {
-            return None;
-        }
-        prompt::remap(parts, before, after);
-        if array(parts).len() != count {
-            return None;
-        }
-    }
+    remap_prompt(&mut base["prompt"], before, after)?;
+    remap_prompt(&mut edited, before, after)?;
     let mut draft = wired["draft"].clone();
     if draft["prompt"] != base["prompt"] {
         return None;
@@ -322,8 +393,12 @@ impl Edit {
                 && kind == "draft"
                 && matches!(old["draft"]["kind"].as_str(), Some("image" | "video"))
                 && [remote, &*old, &*mine].iter().all(|v| v["draft"]["audio"].is_null() && v["draft"]["videoEdit"].is_null());
-            if same_inputs && visual && same("resolution") && same("subjects") {
-                // 比例、质量和时长的可选值取决于分辨率与参考模式
+            if same_inputs
+                && visual
+                && same("subjects")
+                && (same("resolution") || same_specs(&old["draft"], &mine["draft"]) || same_specs(&old["draft"], &remote["draft"]))
+            {
+                // 切换分辨率会联动比例、质量和时长，提示词与结果数独立
                 conflict |= merge_cells(&mut old["draft"], &mut mine["draft"], &remote["draft"], theirs, &[]);
             } else if same_inputs && compatible {
                 conflict |= merge(&mut old["draft"]["prompt"], &mut mine["draft"]["prompt"], &remote["draft"]["prompt"], theirs);
@@ -398,7 +473,9 @@ impl Edit {
             .filter(|s| s.matches(self) && self.base["script"] != remote["script"])
             .map(|s| (s, self.value["script"].clone(), self.base["script"].clone()));
         // 输入控件可能已经收到了按键，变更事件尚未写回编辑记录
-        let sync_name = theirs || self.name.read(cx).value().as_ref() == string(&self.value["name"]);
+        let typed = self.name.read(cx).value();
+        let shown = if theirs { typed.as_ref() } else { rename::normalized(&typed) };
+        let sync_name = theirs || shown == string(&self.value["name"]);
         let sync_prompt = theirs || self.editor.read(cx).content() == display_prompt(&self.value);
         let sync_audio =
             theirs || self.audio_input.read(cx).value().as_ref() == string(&self.value["draft"]["audio"][audio_key(&self.value)]);
@@ -416,7 +493,7 @@ impl Edit {
             None
         };
         let name = string(&self.value["name"]);
-        if sync_name && self.name.read(cx).value().as_ref() != name {
+        if sync_name && shown != name {
             self.name.update(cx, |s, cx| s.set_value(name.to_owned(), window, cx));
         }
         let prompt = display_prompt(&self.value);

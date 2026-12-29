@@ -62,8 +62,15 @@ impl TeamPanel {
     pub fn new(store: Entity<AppStore>, canvas: bool, cx: &mut Context<Self>) -> Self {
         let mut role = store.read(cx).account.workspace.as_ref().map(|w| w.role.clone());
         cx.observe(&store, move |this, store, cx| {
-            let workspace = store.read(cx).account.workspace.as_ref();
-            if workspace.map(|w| &w.role) != role.as_ref() {
+            let store = store.read(cx);
+            let workspace = store.account.workspace.as_ref();
+            let changed = workspace.map(|w| &w.role) != role.as_ref();
+            if this.editor.as_ref().is_some_and(|editor| matches!(editor.form, Form::Join))
+                && (changed || !store.client.has_session() || store.client.workspace_gone())
+            {
+                this.editor = None;
+            }
+            if changed {
                 role = workspace.map(|w| w.role.clone());
                 if workspace.is_some_and(|w| this.selected.as_ref() == Some(&w.key)) {
                     this.detail = None;
@@ -143,7 +150,7 @@ impl TeamPanel {
             return;
         }
         let key = self.selected.clone().unwrap_or_default();
-        let join = matches!(change, Change::Accept(_)) && !self.canvas;
+        let invitation = if let Change::Accept(id) = &change { Some(id.clone()) } else { None };
         let message = match &change {
             Change::Create { .. } => text("created"),
             Change::Accept(_) => text("joined"),
@@ -163,16 +170,45 @@ impl TeamPanel {
                 move |result, cx| {
                     let _ = panel.update(cx, |this, cx| match result {
                         Ok(selected) => {
-                            toast::show(cx, message, true);
+                            let confirmed = invitation.is_some() && selected.is_none();
+                            toast::show(cx, if confirmed { text("join.accepted") } else { message }, true);
                             if let Some(key) = selected {
                                 this.selected = Some(key.clone());
-                                if join {
+                                if !this.canvas
+                                    && let Some((id, _)) = this.editor.as_ref().and_then(|editor| editor.invitation.as_ref())
+                                    && invitation.as_ref() == Some(id)
+                                {
                                     this.store.update(cx, |_, cx| cx.emit(SwitchWorkspace(key)));
                                 }
                             }
                             this.reload(cx);
                         }
                         Err(err) => {
+                            // 加入结果不确定时只保留输入的链接，重新预览后由用户确认
+                            if invitation.is_some()
+                                && matches!(
+                                    err,
+                                    Error::Network(_)
+                                        | Error::Decode(_)
+                                        | Error::RateLimited { .. }
+                                        | Error::Status { status: 408 | 500..=599, .. }
+                                )
+                                && this.store.read(cx).client.has_session()
+                                && !this.store.read(cx).client.workspace_gone()
+                                && let Some(editor) = this.editor.as_mut().filter(|e| matches!(e.form, Form::Join))
+                            {
+                                editor.invitation = None;
+                                toast::error(
+                                    cx,
+                                    if matches!(err, Error::RateLimited { .. }) {
+                                        t("errors.http.tooManyRequests")
+                                    } else {
+                                        text("join.unconfirmed")
+                                    },
+                                );
+                                cx.notify();
+                                return;
+                            }
                             toast::error(cx, failure_text(&err, &text("actionFailed")));
                             if matches!(err, Error::Status { status: 403 | 404 | 409, .. })
                                 || this.editor.as_ref().is_some_and(|e| matches!(e.form, Form::Invite | Form::Join))

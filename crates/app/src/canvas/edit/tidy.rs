@@ -26,6 +26,20 @@ pub(in crate::canvas) struct Tidy {
     solo: Option<String>,
     hide_ungrouped: bool,
     members: Vec<Member>,
+    frame_members: HashMap<String, HashSet<String>>,
+}
+
+// 改变画框边界时核对所有成员，包括独显或隐藏编组时不可见的节点
+fn frame_members<'a>(nodes: &[Value], frames: impl Iterator<Item = &'a str>) -> HashMap<String, HashSet<String>> {
+    let mut members: HashMap<_, _> = frames.map(|id| (id.to_owned(), HashSet::new())).collect();
+    if !members.is_empty() {
+        for node in nodes {
+            if let Some(ids) = node["frame"].as_str().and_then(|id| members.get_mut(id)) {
+                ids.insert(key(node).to_owned());
+            }
+        }
+    }
+    members
 }
 
 impl Scope {
@@ -71,6 +85,9 @@ impl Tidy {
         if matches!(self.scope, Scope::All { frames } if content.frames.len() != frames) {
             return false;
         }
+        if self.frame_members != frame_members(&content.nodes, self.frame_members.keys().map(String::as_str)) {
+            return false;
+        }
         let visible = layout::visible(&content.nodes, &content.groups, &content.frames, self.solo.as_deref(), self.hide_ungrouped);
         self.members == self.scope.members(&content.nodes, &visible)
     }
@@ -80,6 +97,7 @@ impl Canvas {
     pub(in crate::canvas) fn apply_tidy(&mut self, mut body: Value, scope: Scope, cx: &mut Context<Self>) {
         let guard = Tidy {
             members: scope.members(&self.nodes, &self.visible_nodes()),
+            frame_members: frame_members(&self.nodes, array(&body["frames"]).iter().filter(|f| f["x"].is_number()).map(key)),
             scope,
             solo: self.manage.solo.clone(),
             hide_ungrouped: self.manage.hide_ungrouped,

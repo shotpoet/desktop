@@ -1,4 +1,5 @@
 {
+  "renameUnconfirmed": "无法确认名称是否已保存。重新打开名称输入框可查看草稿。",
   "retryMove": "正在核对节点位置和画框，未保存的调整将自动重试。",
   "templateChanged": "模板已改名或删除。请核对列表后重试。",
   "projectChanged": "项目已更改或删除。请核对项目后重试。",

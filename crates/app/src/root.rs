@@ -73,6 +73,7 @@ impl Root {
             let bounds = window.bounds();
             crate::workspace::layout::Layout::set_window(
                 crate::workspace::layout::WindowRect {
+                    display: window.display(cx).and_then(|display| display.uuid().ok()).map(|id| id.to_string()),
                     x: f32::from(bounds.origin.x),
                     y: f32::from(bounds.origin.y),
                     width: f32::from(bounds.size.width),

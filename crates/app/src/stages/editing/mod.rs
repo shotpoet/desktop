@@ -101,6 +101,12 @@ pub enum MaterialTab {
     Text,
 }
 
+pub(crate) struct CutRename {
+    id: String,
+    original: String,
+    restored: bool,
+}
+
 pub struct EditingStage {
     pub(crate) cut_view: CutView,
     rough: Option<Entity<rough::RoughDialog>>,
@@ -112,7 +118,7 @@ pub struct EditingStage {
     pub(crate) gesture: Option<Gesture>,
     pub(crate) menu: Option<Menu>,
     pub(crate) dialog: Option<Dialog>,
-    pub(crate) renaming: bool,
+    pub(crate) renaming: Option<CutRename>,
     pub(crate) name_input: Entity<InputState>,
     pub(crate) text_input: Entity<TextareaState>,
     /// 文字输入框现在显示的片段
@@ -158,8 +164,7 @@ impl EditingStage {
         let text_input = cx.new(|cx| TextareaState::new(window, cx).placeholder(t("agent.editing.textDefault")));
 
         cx.subscribe(&name_input, |this, _, event: &InputEvent, cx| match event {
-            InputEvent::PressEnter { .. } => this.finish_rename(true, cx),
-            InputEvent::Blur => this.finish_rename(true, cx),
+            InputEvent::PressEnter { .. } | InputEvent::Blur => this.finish_rename(Some(event), cx),
             _ => {}
         })
         .detach();
@@ -235,7 +240,7 @@ impl EditingStage {
             gesture: None,
             menu: None,
             dialog: None,
-            renaming: false,
+            renaming: None,
             name_input,
             text_input,
             text_for: None,
@@ -419,7 +424,7 @@ impl EditingStage {
     /// 空格播放暂停，S 分割，Delete 与 Backspace 删除，⌘D 复制一份，⌘C、⌘V 复制与粘贴，⌘Z 撤销，⇧⌘Z 重做，左右键逐帧（Shift 加左右键一秒），Home、End 到两端，J、K、L 倒放、暂停、播放
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.keystroke.key == "escape" && self.menu.is_some() {
-            self.finish_rename(false, cx);
+            self.finish_rename(None, cx);
             self.menu = None;
             cx.notify();
             return;
@@ -733,7 +738,6 @@ impl Render for EditingStage {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| this.on_key(event, window, cx)))
             .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
                 window.focus(&this.focus, cx);
-                let _ = &this.renaming;
             }))
             .on_mouse_up(
                 MouseButton::Left,

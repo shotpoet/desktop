@@ -384,12 +384,17 @@ impl Canvas {
             )
             .child(div().flex_1());
         if running {
+            let turn = context::Turn::capture(&self.assistant);
             bar = bar
                 .child(
                     button::outline("canvas-chat-stop", t("agent.chat.stop"))
                         .small()
-                        .disabled(self.assistant.saving)
-                        .on_click(cx.listener(|this, _, window, cx| this.assistant_action(ChatAction::Stop, window, cx))),
+                        .disabled(self.assistant.saving || turn.is_none())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if let Some(turn) = &turn {
+                                this.assistant_action(ChatAction::Stop(turn.clone()), window, cx);
+                            }
+                        })),
                 )
                 .when(send, |d| {
                     d.child(

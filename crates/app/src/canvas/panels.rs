@@ -5,7 +5,7 @@ mod resources;
 mod shortcuts;
 use super::surface::tool;
 use super::*;
-pub(super) use nodes::List;
+pub(super) use nodes::{List, prompt_text};
 pub(super) use resources::Library;
 
 pub(super) fn row(id: impl Into<ElementId>, glyph: &str, label: String, p: Palette) -> Stateful<Div> {
@@ -424,9 +424,19 @@ impl Canvas {
                         toggle.opacity(0.45).cursor_default()
                     });
                 }
+                body = body.child(item("copy", "canvas.menu.copy").on_click(cx.listener(|this, _, _, cx| this.copy_selection(cx))));
+                let target = self.selected.first().filter(|_| single).and_then(|id| self.node(id));
+                if target.is_none_or(|node| node["kind"] != "asset") {
+                    let generated = target.filter(|node| node["kind"] == "generation");
+                    let duplicate =
+                        item("reuse", if generated.is_some() { "canvas.menu.duplicate" } else { "canvas.menu.duplicateSelected" });
+                    body = body.child(if generated.is_none_or(pieces::can_duplicate_as_draft) {
+                        duplicate.on_click(cx.listener(|this, _, _, cx| this.duplicate(None, cx)))
+                    } else {
+                        duplicate.opacity(0.45).cursor_default()
+                    });
+                }
                 body = body
-                    .child(item("copy", "canvas.menu.copy").on_click(cx.listener(|this, _, _, cx| this.copy_selection(cx))))
-                    .child(item("reuse", "canvas.menu.duplicateSelected").on_click(cx.listener(|this, _, _, cx| this.duplicate(None, cx))))
                     .when(self.owner() && self.realtime(), |b| {
                         b.child(
                             item("cube", "canvas.menu.saveTemplate").on_click(cx.listener(|this, _, _, cx| this.save_template(None, cx))),

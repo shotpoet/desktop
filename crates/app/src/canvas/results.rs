@@ -15,7 +15,7 @@ struct Entry {
 }
 
 #[derive(Clone, PartialEq)]
-struct Source {
+pub(super) struct Source {
     key: String,
     generation: String,
     chosen: usize,
@@ -28,6 +28,10 @@ fn outputs(node: &Value) -> &[Value] {
 
 impl Source {
     fn new(node: &Value) -> Option<Self> {
+        Self::for_input(node).filter(|source| source.shown.len() > 1)
+    }
+
+    pub(super) fn for_input(node: &Value) -> Option<Self> {
         if node["kind"] != "generation" || outputs(node).len() < 2 {
             return None;
         }
@@ -41,7 +45,7 @@ impl Source {
                 Entry { index, ready: layout::output_ready(out), id, path }
             })
             .collect();
-        (shown.len() > 1).then(|| Self {
+        (!shown.is_empty()).then(|| Self {
             key: key(node).into(),
             generation: key(&node["generation"]).into(),
             chosen: node["chosen"].as_u64().unwrap_or(0) as usize,
@@ -76,6 +80,24 @@ impl Source {
         } else {
             t_with("canvas.results.part", &[("number", index.to_string())])
         }
+    }
+
+    pub(super) fn input_label(node: &Value, input: &Value) -> Option<String> {
+        let source = Self::for_input(node)?;
+        let number = source.shown.iter().position(|entry| input["index"] == entry.index)?;
+        Some(source.label(node, number))
+    }
+
+    pub(super) fn input_choices(&self, node: &Value, links: &[Value], slot: usize) -> Vec<(String, Value)> {
+        self.shown
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| {
+                entry.ready
+                    && !links.iter().enumerate().any(|(i, link)| i != slot && link["node"] == self.key && link["index"] == entry.index)
+            })
+            .map(|(number, entry)| (self.label(node, number), json!(entry.index)))
+            .collect()
     }
 }
 

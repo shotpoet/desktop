@@ -91,6 +91,29 @@ impl Shell {
         store.update(cx, |store, cx| store.load_start(cx));
         let sign_out: std::rc::Rc<dyn Fn(&mut App)> = std::rc::Rc::new(sign_out);
         let footer = cx.new(|cx| crate::account::Footer::new(store.clone(), sign_out.clone(), cx));
+        let switch_account = sign_out.clone();
+        cx.subscribe(&store, move |this, source, request: &crate::account::SwitchAccount, cx| {
+            let state = source.read(cx);
+            if !state.client.has_session() || state.client.workspace_gone() {
+                return;
+            }
+            let error = if state.agent_sending() {
+                Some(t("agentExit.sending"))
+            } else if this.canvas_busy(cx) || state.workspace_busy() {
+                Some(t("team.busy"))
+            } else {
+                this.canvases
+                    .read(cx)
+                    .name_draft_project(cx)
+                    .map(|name| crate::i18n::t_with("account.team.join.nameDraft", &[("project", name.to_owned())]))
+            };
+            if request.confirmed && error.is_none() {
+                switch_account(cx);
+            } else {
+                request.respond(error, cx);
+            }
+        })
+        .detach();
         cx.subscribe(&store, move |this, source, _: &crate::account::RemoveDevices, cx| {
             let state = source.read(cx);
             if state.acct.removing_devices || state.client.workspace_gone() {

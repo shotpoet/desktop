@@ -166,17 +166,25 @@ fn open_main_window(cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity<root::
     let hidden = cfg!(all(feature = "driver", debug_assertions))
         && std::env::var_os("GPUI_KIT_DRIVER").is_some()
         && std::env::var_os("SHOTPOET_DRIVER_HIDDEN").is_some_and(|value| value == "1");
-    // 记住的窗口位置与大小：仍在某块显示器内时沿用，否则居中
-    let saved = workspace::layout::Layout::load().window.filter(|rect| {
+    // 窗口坐标可以相对于显示器，恢复时一并核对显示器标识
+    let saved = workspace::layout::Layout::load().window.and_then(|rect| {
+        if rect.width < 1024. || rect.height < 640. {
+            return None;
+        }
         let bounds = Bounds::new(point(px(rect.x), px(rect.y)), size(px(rect.width), px(rect.height)));
-        rect.width >= 1024. && rect.height >= 640. && cx.displays().iter().any(|display| display.bounds().intersects(&bounds))
+        let display = cx.displays().into_iter().find(|display| {
+            rect.display.as_ref().is_none_or(|id| display.uuid().is_ok_and(|uuid| uuid.to_string() == *id))
+                && display.bounds().intersects(&bounds)
+        })?;
+        Some((Some(display.id()), bounds))
     });
-    let bounds = match saved {
-        Some(rect) => Bounds::new(point(px(rect.x), px(rect.y)), size(px(rect.width), px(rect.height))),
-        None => Bounds::centered(cx.primary_display().map(|display| display.id()), size(px(1280.), px(800.)), cx),
-    };
+    let (display_id, bounds) = saved.unwrap_or_else(|| {
+        let primary = cx.primary_display().map(|display| display.id());
+        (primary, Bounds::centered(primary, size(px(1280.), px(800.)), cx))
+    });
 
     let options = WindowOptions {
+        display_id,
         show: !hidden,
         focus: !hidden,
         titlebar: Some(TitlebarOptions {

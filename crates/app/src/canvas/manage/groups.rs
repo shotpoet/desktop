@@ -83,6 +83,11 @@ impl Canvas {
             self.anchor = None;
             toast::error(cx, t("canvas.history.changed"));
         }
+        // 面板关闭时输入框可能已离开视图，不能依赖失焦事件来保留名称
+        if self.panel != Some(Panel::Groups) && matches!(self.manage.rename, Some((Panel::Groups, _, _))) {
+            self.retain_rename(None, cx);
+            self.manage.rename = None;
+        }
         if let Some(id) = self.manage.created.take()
             && self.panel == Some(Panel::Groups)
             && !self.read_only

@@ -171,8 +171,8 @@ impl Preference {
 
 static PREFERENCE: std::sync::Mutex<Option<Preference>> = std::sync::Mutex::new(None);
 
-fn preference_file() -> Option<std::path::PathBuf> {
-    Some(directories::ProjectDirs::from("ai", "shotpoet", "ShotPoet")?.data_dir().join("theme"))
+fn preference_file() -> std::path::PathBuf {
+    shotpoet_core::paths::data_dir().join("theme")
 }
 
 /// 当前保存的主题选择，没有保存时跟随系统
@@ -180,9 +180,7 @@ pub fn preference() -> Preference {
     let mut cached = PREFERENCE.lock().unwrap();
 
     *cached.get_or_insert_with(|| {
-        preference_file()
-            .and_then(|file| std::fs::read_to_string(file).ok())
-            .map_or(Preference::System, |code| Preference::from_code(&code))
+        std::fs::read_to_string(preference_file()).ok().map_or(Preference::System, |code| Preference::from_code(&code))
     })
 }
 
@@ -190,10 +188,9 @@ pub fn preference() -> Preference {
 pub fn set_preference(preference: Preference, appearance: WindowAppearance, cx: &mut App) {
     *PREFERENCE.lock().unwrap() = Some(preference);
 
-    if let Some(file) = preference_file() {
-        let _ = std::fs::create_dir_all(file.parent().unwrap_or(&file));
-        let _ = std::fs::write(file, preference.code());
-    }
+    let file = preference_file();
+    let _ = std::fs::create_dir_all(file.parent().unwrap_or(&file));
+    let _ = std::fs::write(file, preference.code());
 
     cx.set_global(Theme::of(appearance));
     sync_components(cx);

@@ -98,7 +98,7 @@ impl Client {
         self.get(&format!("/api/teams/{}", segment(team)?)).await
     }
 
-    /// 创建或加入团队时返回新团队标识
+    /// 创建和加入时返回服务端确认的团队标识。只读回邀请状态时不指定工作区
     pub async fn change_team(&self, team: &str, change: &Change) -> Result<Option<String>, Error> {
         let path = format!("/api/teams/{team}");
         if !matches!(change, Change::Create { .. } | Change::Accept(_)) {
@@ -114,8 +114,15 @@ impl Client {
                 struct Joined {
                     team: String,
                 }
-                let joined: Joined = self.call(Method::POST, &format!("/api/team-invites/{}/accept", segment(id)?)).await?;
-                return Ok(Some(joined.team));
+                let result = self.call::<Joined>(Method::POST, &format!("/api/team-invites/{}/accept", segment(id)?)).await;
+                if matches!(result, Err(Error::Network(_) | Error::Decode(_) | Error::Status { status: 408 | 500..=599, .. }))
+                    && let Ok(info) = self.team_invitation(id).await
+                    && info.matches
+                    && info.state == "accepted"
+                {
+                    return Ok(None);
+                }
+                return result.map(|joined| Some(joined.team));
             }
             Change::Rename(name) => self.patch(&path, &json!({"name":name})).await?,
             Change::DefaultCap(cap) => self.patch(&path, &json!({"memberCap":cap})).await?,
@@ -130,7 +137,24 @@ impl Client {
             Change::Remove(member) => self.call(Method::DELETE, &format!("{path}/members/{}", segment(member)?)).await?,
             Change::Transfer(member) => self.post(&format!("{path}/transfer"), &json!({"member":member})).await?,
             Change::Leave => self.call(Method::POST, &format!("{path}/leave")).await?,
-            Change::Invite { email, role } => self.post(&format!("{path}/invites"), &json!({"email":email,"role":role})).await?,
+            Change::Invite { email, role } => {
+                // 同一邮箱的待接受邀请会沿用原角色，发送前核对最新名单和管理权限
+                let current = self.team_detail(team).await?;
+                if current.team.role != "owner" && !(current.team.role == "admin" && *role == "member") {
+                    return Err(Error::Server("You don't have permission to do this in this team".into()));
+                }
+                let address = email.trim().to_lowercase();
+                let conflict =
+                    || Error::Server("The pending invitation for this email has a different role. Revoke it before inviting again".into());
+                if current.invites.iter().any(|invite| invite.email == address && invite.role != *role) {
+                    return Err(conflict());
+                }
+                let sent: Invite = self.post(&format!("{path}/invites"), &json!({"email":email,"role":role})).await?;
+                if sent.role != *role {
+                    return Err(conflict());
+                }
+                return Ok(None);
+            }
             Change::Resend(invite) => self.call(Method::POST, &format!("{path}/invites/{}/resend", segment(invite)?)).await?,
             Change::Revoke(invite) => self.call(Method::DELETE, &format!("{path}/invites/{}", segment(invite)?)).await?,
         };

@@ -72,29 +72,52 @@ impl Receipt {
             Discussion::Delete(id) => entry(items, id).is_none(),
         }
     }
+
+    // 重读列表前，续写使用已确认的正文和解决状态。更晚到达的协作内容优先
+    fn apply(&self, expected: &Expected, items: &mut [Comment]) {
+        match (&self.change, expected) {
+            (Discussion::Edit(id, text), Expected::Body(before)) => {
+                let item = items
+                    .iter_mut()
+                    .find_map(|root| if root.key == *id { Some(root) } else { root.replies.iter_mut().find(|reply| reply.key == *id) });
+                if let Some(item) = item
+                    && item.mine
+                    && item.text == *before
+                {
+                    item.text.clone_from(text);
+                }
+            }
+            (Discussion::Reply(id, _), Expected::Root(before)) if !self.saved(items) => {
+                if let Some(root) = items.iter_mut().find(|root| root.key == *id && before.matches(root)) {
+                    root.resolved = false;
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 enum Outcome {
-    Saved(Discussion),
+    Saved(Receipt, Expected),
     Changed,
     Unconfirmed(Receipt, Option<Error>),
 }
 
 async fn submit(connection: Connection, change: Discussion, expected: Expected, previous: Option<Receipt>) -> Result<Outcome, Error> {
     let items = connection.comments().await?;
-    if previous.is_some_and(|prior| prior.change == change && prior.saved(&items)) {
-        return Ok(Outcome::Saved(change));
+    if let Some(prior) = previous.filter(|prior| prior.change == change && prior.saved(&items)) {
+        return Ok(Outcome::Saved(prior, expected));
     }
     if Expected::from_items(&change, &items).as_ref() != Some(&expected) {
         return Ok(Outcome::Changed);
     }
     let receipt = Receipt::new(change, &items);
     match connection.discuss(receipt.change.clone()).await {
-        Ok(()) => Ok(Outcome::Saved(receipt.change)),
+        Ok(()) => Ok(Outcome::Saved(receipt, expected)),
         Err(Error::Network(_) | Error::Decode(_) | Error::Server(_) | Error::Status { status: 408 | 500.., .. }) => {
             let latest = connection.comments().await;
             if latest.as_ref().is_ok_and(|items| receipt.saved(items)) {
-                Ok(Outcome::Saved(receipt.change))
+                Ok(Outcome::Saved(receipt, expected))
             } else {
                 Ok(Outcome::Unconfirmed(receipt, latest.err()))
             }
@@ -259,8 +282,9 @@ impl Canvas {
                 if this.read_only {
                     return;
                 }
-                if let Ok(Ok(Outcome::Saved(change))) = result {
-                    this.finish_comment(sent, &change, window, cx);
+                if let Ok(Ok(Outcome::Saved(receipt, expected))) = result {
+                    receipt.apply(&expected, &mut state.items);
+                    this.finish_comment(sent, &receipt.change, window, cx);
                 } else {
                     if let Some(thread) = &mut state.thread {
                         thread.close_on_save = false;
@@ -285,10 +309,7 @@ impl Canvas {
                     };
                     toast::error(cx, t(message));
                 }
-                // 忽略写入前发出的读取，新的完整快照包含保存期间收到的增量
-                this.room.comments.reading = None;
-                this.room.comments.pending = false;
-                this.reload_comments(cx);
+                this.resync_comments(cx);
                 if this.closing {
                     this.close(cx);
                 }

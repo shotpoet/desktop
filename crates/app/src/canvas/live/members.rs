@@ -103,7 +103,7 @@ pub(super) struct Follow {
 }
 
 struct Interruption {
-    fresh_after: Option<Instant>,
+    fresh_after: Instant,
     priority: Option<Task<()>>,
     _timeout: Task<()>,
 }
@@ -131,23 +131,19 @@ impl Members {
         self.open = false;
         self.glide = None;
         let Some(follow) = &mut self.following else { return };
+        let now = Instant::now();
         let wait = follow.interrupted.get_or_insert_with(|| Interruption {
-            fresh_after: None,
+            fresh_after: now,
             priority: None,
             _timeout: Interruption::timer(Duration::from_secs(15), true, cx),
         });
-        if local {
-            wait.fresh_after = Some(Instant::now());
-            wait.priority = None;
-        } else {
-            self.wait_for_window(cx);
-        }
+        wait.fresh_after = now;
+        wait.priority = (!local).then(|| Interruption::timer(DISCONNECT_GRACE, false, cx));
     }
 
     pub(super) fn wait_for_window(&mut self, cx: &Context<Canvas>) {
         if let Some(wait) = self.following.as_mut().and_then(|follow| follow.interrupted.as_mut()) {
-            let delay = if wait.fresh_after.is_some() { REJOIN_GRACE } else { DISCONNECT_GRACE };
-            wait.priority = Some(Interruption::timer(delay, false, cx));
+            wait.priority = Some(Interruption::timer(REJOIN_GRACE, false, cx));
         }
     }
 
@@ -155,7 +151,7 @@ impl Members {
         self.following.as_ref().is_some_and(|follow| follow.client == client && follow.interrupted.is_none())
     }
 
-    // 优先恢复原窗口。本机断线后只接续重新收到的视角
+    // 优先恢复原窗口，任一端断线后只接续重新收到的视角
     pub(super) fn resume(&mut self, peers: &BTreeMap<String, Participant>) -> bool {
         let Some(follow) = &mut self.following else { return false };
         let Some(wait) = &follow.interrupted else { return false };
@@ -166,7 +162,7 @@ impl Members {
                 (*client == &follow.client || fallback)
                     && peer.peer.user == follow.user
                     && peer.view().is_some()
-                    && wait.fresh_after.is_none_or(|after| peer.view_seen.is_some_and(|at| at >= after))
+                    && peer.view_seen.is_some_and(|at| at >= wait.fresh_after)
             })
             .max_by_key(|(client, peer)| (*client == &follow.client, peer.view_seen));
         let Some((client, peer)) = next else { return false };

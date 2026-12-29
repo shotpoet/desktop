@@ -10,6 +10,8 @@ use serde_json::Value;
 pub(super) type XY = (f32, f32);
 pub(super) const HEAD: f32 = 28.;
 pub(super) const ROOT_GAP: f32 = 240.;
+const SPOT_X: f32 = 16.;
+const SPOT_Y: f32 = HEAD + 48.;
 
 pub(super) fn num(value: &Value) -> f32 {
     value.as_f64().unwrap_or_default() as f32
@@ -304,22 +306,19 @@ fn parents_of<'a>(all: impl IntoIterator<Item = &'a Value>, visible: &[&'a Value
 
 /// 从原点每次下移 40，越过占用区后再吸附到网格
 pub(super) fn free_spot(r: Rect, occupied: impl Iterator<Item = Rect>) -> Rect {
-    let next = clear_top(r, occupied, HEAD, |y| r.y + ((y - r.y) / 40.).ceil() * 40.);
-    Rect { x: snap(next.x), y: snap(next.y), ..next }
-}
-
-fn clear_top(mut r: Rect, occupied: impl Iterator<Item = Rect>, head: f32, advance: impl Fn(f32) -> f32) -> Rect {
-    let mut column: Vec<_> = occupied.filter(|v| v.x < r.x + r.w + 16. && v.x + v.w + 16. > r.x).collect();
+    let mut column: Vec<_> = occupied.filter(|v| v.x < r.x + r.w + SPOT_X && v.x + v.w + SPOT_X > r.x).collect();
     column.sort_by(|a, b| a.y.total_cmp(&b.y));
+    let mut y = r.y;
     for v in column {
-        if v.y >= r.y + r.h + head + 16. {
+        if v.y >= y + r.h + SPOT_Y {
             break;
         }
-        if v.y + v.h + head + 16. > r.y {
-            r.y = advance(v.y + v.h + head + 16.);
+        let bottom = v.y + v.h + SPOT_Y;
+        if bottom > y {
+            y = r.y + ((bottom - r.y) / 40.).ceil() * 40.;
         }
     }
-    r
+    Rect { x: snap(r.x), y: snap(y), ..r }
 }
 
 /// 旧版节点宽 220。按原坐标从上到下、从左到右处理，仅移动与其他节点或名称行重叠的节点
@@ -397,9 +396,8 @@ pub(super) fn clear_shift(occupied: &[Rect], group: impl Iterator<Item = Rect>, 
     let mut blocked = Vec::new();
     for item in group {
         for other in occupied {
-            if item.x < other.x + other.w + 16. && item.x + item.w + 16. > other.x {
-                let gap = HEAD + 48.;
-                blocked.push((other.y - item.y - item.h - gap, other.y + other.h + gap - item.y));
+            if item.x < other.x + other.w + SPOT_X && item.x + item.w + SPOT_X > other.x {
+                blocked.push((other.y - item.y - item.h - SPOT_Y, other.y + other.h + SPOT_Y - item.y));
             }
         }
     }
@@ -424,20 +422,28 @@ pub(super) fn tidy_trees<'a>(
     if !nodes.keys().all(|id| shown.contains_key(*id)) {
         return positions;
     }
-    let mut paths = HashSet::new();
-    for member in selection.unwrap_or_default() {
-        let mut id = member.as_str();
-        while paths.insert(id) {
-            let Some(parent) = parents.get(id) else { break };
-            id = parent;
+    // 顶边重合时，先选中的树保留原位。选择同一棵树的多个分支只整理一次
+    let mut selected_roots = vec![];
+    let roots = if let Some(selection) = selection {
+        let mut paths = HashSet::new();
+        for member in selection {
+            let Some((&start, _)) = nodes.get_key_value(member.as_str()) else { continue };
+            let mut id = start;
+            while paths.insert(id) {
+                let Some(&parent) = parents.get(id) else {
+                    selected_roots.push(id);
+                    break;
+                };
+                id = parent;
+            }
         }
-    }
+        &selected_roots
+    } else {
+        &forest.roots
+    };
     let mut trees = Vec::new();
     let mut anchors = Vec::new();
-    for &id in &forest.roots {
-        if selection.is_some() && !paths.contains(id) {
-            continue;
-        }
+    for &id in roots {
         let tree = forest.place(&[id], &mut rects, 0.);
         let origin = rects[id];
         let x = nodes[id]["x"].as_f64().unwrap_or_else(|| f64::from(shown[id].x));

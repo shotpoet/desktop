@@ -7,16 +7,20 @@ use gpui_kit::base::SelectableText;
 pub(super) struct Notes {
     entries: Vec<(&'static str, String)>,
     pub(super) names: HashMap<(Panel, String), String>,
+    pub(super) project: Option<String>,
     pub(super) open: bool,
 }
 
 impl Notes {
     pub(super) fn any(&self) -> bool {
-        !self.entries.is_empty() || self.names.values().any(|value| !value.trim().is_empty())
+        self.project.is_some() || !self.entries.is_empty() || self.names.values().any(|value| !value.trim().is_empty())
     }
 
     fn texts(&self) -> Vec<(&'static str, &str)> {
         let mut entries: Vec<_> = self.entries.iter().map(|(label, value)| (*label, value.as_str())).collect();
+        if let Some(name) = &self.project {
+            entries.push(("canvas.projects.name", name));
+        }
         for name in self.names.values() {
             let entry = ("canvasGuest.name", name.as_str());
             if !name.trim().is_empty() && !entries.contains(&entry) {
@@ -26,7 +30,7 @@ impl Notes {
         entries
     }
 
-    fn add(&mut self, label: &'static str, text: &str) {
+    pub(super) fn add(&mut self, label: &'static str, text: &str) {
         if !text.trim().is_empty() && !self.entries.iter().any(|(kind, value)| *kind == label && value == text) {
             self.entries.push((label, text.to_owned()));
         }
@@ -77,6 +81,7 @@ impl Canvas {
         let mut notes = std::mem::take(&mut self.guest_notes);
         let previous = notes.entries.len();
         self.collect_guest_edits(&mut notes);
+        self.collect_guest_scene_names(&mut notes);
         for text in self.comment_draft_texts(cx) {
             notes.add("canvasGuest.comment", &text);
         }
@@ -136,7 +141,7 @@ impl Canvas {
                     cx.notify();
                 })),
             ))
-            .child(div().t_body().text_color(p.secondary).child(t(if notes.names.is_empty() {
+            .child(div().t_body().text_color(p.secondary).child(t(if notes.names.is_empty() && notes.project.is_none() {
                 "canvasGuest.hint"
             } else {
                 "canvasGuest.leave"

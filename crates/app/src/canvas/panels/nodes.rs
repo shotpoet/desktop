@@ -4,6 +4,7 @@ mod labels;
 mod locate;
 
 use super::*;
+pub(in crate::canvas) use labels::prompt_text;
 
 const KINDS: [&str; 5] = ["canvas.list.allKinds", "common.image", "common.video", "common.audio", "canvas.labels.text"];
 const STATES: [&str; 5] = [

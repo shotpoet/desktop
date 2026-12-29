@@ -226,6 +226,21 @@ impl Canvas {
         !self.read_only && self.director.as_ref().is_some_and(|d| d.saving || d.submitted.is_some() || !merge::same(&d.original, &d.scene))
     }
 
+    pub(super) fn collect_guest_scene_names(&self, notes: &mut guest::Notes) {
+        let Some(d) = &self.director else { return };
+        let latest = self.node(&d.id).map(|node| &node["scene"]).unwrap_or(&Value::Null);
+        for (group, label) in [("items", "canvas.director.objects"), ("cameras", "canvas.director.cameras")] {
+            for entry in array(&d.scene[group]) {
+                let Some(name) = entry["name"].as_str() else { continue };
+                let matches = |scene: &Value| merge::by_id(&scene[group], &entry["id"])["name"] == name;
+                // 保存期间改回原名时，保留这次尚未确认的修改
+                if (!matches(&d.original) && !matches(latest)) || d.submitted.as_ref().is_some_and(|sent| !matches(sent)) {
+                    notes.add(label, name);
+                }
+            }
+        }
+    }
+
     pub(super) fn flush_director(&mut self, cx: &mut Context<Self>) {
         if let Some(d) = &mut self.director
             && d.finish.is_none()
@@ -320,6 +335,9 @@ impl Canvas {
             }
             d.saving = true;
             d.issue = None;
+            if self.guest {
+                d.submitted = Some(d.scene.clone());
+            }
             let patch = json!({"nodes":[{"key":d.id,"scene":d.scene,"expectScene":d.original}]});
             self.change(patch, cx);
         } else if let Some(export) = d.finish {

@@ -31,7 +31,7 @@ pub(super) fn same(a: &Value, b: &Value) -> bool {
     }
 }
 
-fn by_id<'a>(list: &'a Value, id: &Value) -> &'a Value {
+pub(super) fn by_id<'a>(list: &'a Value, id: &Value) -> &'a Value {
     array(list).iter().find(|v| v["id"] == *id).unwrap_or(&Value::Null)
 }
 

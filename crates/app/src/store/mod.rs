@@ -46,15 +46,20 @@ pub struct OpenCanvas {
     pub slug: String,
     pub selected: Vec<String>,
     pub asset: Option<String>,
+    pub marks: bool,
     pub created: bool,
 }
 
 impl OpenCanvas {
+    pub(crate) fn valid_slug(slug: &str) -> bool {
+        !slug.is_empty() && slug.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    }
+
     pub fn new(slug: String, selected: Vec<String>) -> Option<Self> {
-        if slug.is_empty() || !slug.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) {
+        if !Self::valid_slug(&slug) {
             return None;
         }
-        Some(Self { slug, selected, asset: None, created: false })
+        Some(Self { slug, selected, asset: None, marks: false, created: false })
     }
 }
 

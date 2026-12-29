@@ -8,9 +8,13 @@ pub(super) struct Rename {
     displayed: String,
 }
 
+pub(super) fn normalized(text: &str) -> &str {
+    text.trim().trim_start_matches(['@', '＠']).trim()
+}
+
 impl Rename {
     pub(super) fn value(&self, text: &str) -> String {
-        let text = text.trim().trim_start_matches(['@', '＠']).trim();
+        let text = normalized(text);
         if text == self.displayed { self.before.clone() } else { text.to_owned() }
     }
 }

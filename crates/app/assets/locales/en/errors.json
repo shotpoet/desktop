@@ -368,6 +368,7 @@
     "memberOwns": "This member already owns a team",
     "roleInvalid": "Choose a valid role",
     "alreadyMember": "This person is already a member of the team",
+    "inviteRoleConflict": "The pending invitation for this email has a different role. Revoke it before inviting again",
     "inviteMailFailed": "The invitation was saved, but the email couldn't be sent. Try resending it",
     "inviteInvalid": "This invitation is no longer valid",
     "inviteOtherEmail": "This invitation was sent to another email address",

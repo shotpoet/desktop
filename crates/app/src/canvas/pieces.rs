@@ -3,10 +3,16 @@
 use super::*;
 
 enum Placement {
-    Center,
+    Center(XY),
     Below,
     Drag(XY),
     Fork(EntityId),
+}
+
+pub(super) struct Paste {
+    clip: Value,
+    center: XY,
+    count: u32,
 }
 
 fn valid_pieces(clip: &Value) -> bool {
@@ -48,25 +54,34 @@ fn valid_pieces(clip: &Value) -> bool {
     array(&clip["frames"]).iter().all(|f| valid_id(&f["id"]) && ids.insert(&f["id"]) && point(f) && size(f))
 }
 
-// 同一位置连续粘贴时错开整组。用首个新节点检查占位，画框左上角可能没有节点
-fn stagger(first: Rect, (dx, dy): XY, occupied: &[Rect]) -> XY {
+// 连续粘贴以本轮首次粘贴的画布坐标为准
+fn paste_target(last: &mut Option<Paste>, clip: &Value, center: XY) -> XY {
     const STEP: f32 = 40.;
-    let x = snap(first.x + dx);
-    let y = snap(first.y + dy);
-    let mut blocked = HashSet::new();
-    for r in occupied {
-        let start = ((r.y - y) / STEP).floor() as usize;
-        for i in [start, start.saturating_add(1)] {
-            if (x + STEP * i as f32 - r.x).abs() < STEP && (y + STEP * i as f32 - r.y).abs() < STEP {
-                blocked.insert(i);
-            }
-        }
+    if let Some(previous) = last
+        && previous.clip == *clip
+        && (previous.center.0 - center.0).hypot(previous.center.1 - center.1) < STEP
+    {
+        previous.count += 1;
+        let shift = previous.count as f32 * STEP;
+        return (previous.center.0 + shift, previous.center.1 + shift);
     }
-    let i = (0..=blocked.len()).find(|i| !blocked.contains(i)).unwrap_or_default() as f32;
-    (dx + STEP * i, dy + STEP * i)
+    *last = Some(Paste { clip: clip.clone(), center, count: 0 });
+    center
 }
 
-fn remap(piece: &mut Value, targets: &HashMap<String, String>, external: &HashSet<&str>) {
+fn piece_rect(item: &Value, node: &Value, placement: &Placement) -> Rect {
+    let (w, h) = if item["w"].is_number() && item["h"].is_number() {
+        (num(&item["w"]), num(&item["h"]))
+    } else if matches!(placement, Placement::Center(_)) {
+        // 模板节点不保存尺寸，按网站的默认正方形计算居中和画框归属
+        (350., 350.)
+    } else {
+        return Rect::from_node(node);
+    };
+    Rect { x: num(&item["x"]), y: num(&item["y"]), w, h }
+}
+
+fn remap(piece: &mut Value, targets: &HashMap<String, String>, external: &HashSet<&str>, replaced: &HashSet<&str>) {
     let previous = array(&piece["inputs"]);
     let mut kept: Vec<_> = previous
         .iter()
@@ -76,6 +91,23 @@ fn remap(piece: &mut Value, targets: &HashMap<String, String>, external: &HashSe
     if piece["draft"].is_object() {
         let mut prompt = piece["draft"]["prompt"].clone();
         inspector::prompt::remap(&mut prompt, previous, &kept);
+        if let Some(parts) = prompt.as_array_mut() {
+            parts.dedup_by(|next, previous| match (next, previous) {
+                (Value::String(next), Value::String(previous)) => {
+                    previous.push_str(next);
+                    true
+                }
+                _ => false,
+            });
+        }
+        // 内部连线换标识时仍指向原片。原片被替换或移除时清掉对应的点选位置
+        let changed = previous
+            .iter()
+            .find(|link| link["role"] == "video")
+            .is_some_and(|link| !kept.contains(link) || link["node"].as_str().is_some_and(|id| replaced.contains(id)));
+        if changed && let Some(edit) = piece["draft"].get_mut("videoEdit").and_then(Value::as_object_mut) {
+            edit.remove("points");
+        }
         piece["draft"]["prompt"] = prompt;
     }
     for item in &mut kept {
@@ -94,6 +126,19 @@ fn remap(piece: &mut Value, targets: &HashMap<String, String>, external: &HashSe
     piece["inputs"] = Value::Array(kept);
 }
 
+fn clip_text(clip: &Value) -> String {
+    array(&clip["nodes"])
+        .iter()
+        .map(|n| n["text"].as_str().map_or_else(|| panels::prompt_text(&n["draft"]), |s| s.trim().to_owned()))
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+pub(super) fn can_duplicate_as_draft(node: &Value) -> bool {
+    node["generation"].is_object() && node["generation"]["sending"] != true && !inspector::tool(node)
+}
+
 impl Canvas {
     fn pieces(&self, template: bool, framed: Option<&str>, dragged: Option<&HashMap<String, Rect>>) -> Value {
         let mut pieces = vec![];
@@ -109,6 +154,7 @@ impl Canvas {
             .collect();
         members.sort_by_key(|n| (n["order"].as_i64(), n["createdAt"].as_i64(), key(n)));
         let expanded = (self.auto && self.nodes.len() != self.boxes.len()).then(|| layout::unfolded(&self.nodes, &self.frames));
+        let mut unplaced = None;
         let mut sizes = layout::NodeSizes::new(&self.nodes);
         // 完整画框按原选区判定，模板中的引用仅保留实际保存的节点
         let selected: HashSet<_> = members.iter().copied().map(key).collect();
@@ -117,6 +163,7 @@ impl Canvas {
                 .as_ref()
                 .and_then(|(nodes, _)| nodes.get(key(n)).copied())
                 .or_else(|| self.placed_rect(n, &mut sizes))
+                .or_else(|| unplaced.get_or_insert_with(|| layout::unfolded(&self.nodes, &[]).0).get(key(n)).copied())
                 .unwrap_or_else(|| sizes.rect(n));
             let mut item = json!({"id":key(n),"x":r.x,"y":r.y,"inputs":array(&n["inputs"])});
             let fields = self.copy_fields(n);
@@ -178,7 +225,7 @@ impl Canvas {
         if template {
             let top_left = pieces.iter().chain(&frames).map(Rect::from_node).reduce(Rect::union).unwrap_or_default();
             for item in &mut pieces {
-                remap(item, &ids, &HashSet::new());
+                remap(item, &ids, &HashSet::new(), &HashSet::new());
             }
             for item in pieces.iter_mut().chain(&mut frames) {
                 item["x"] = json!(num(&item["x"]) - top_left.x);
@@ -219,7 +266,8 @@ impl Canvas {
         if array(&clip["nodes"]).is_empty() {
             return;
         }
-        let text = array(&clip["nodes"]).iter().map(prompt).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
+        self.last_paste = None;
+        let text = clip_text(&clip);
         cx.write_to_clipboard(ClipboardItem::new_string_with_json_metadata(text, clip));
         self.panel = None;
         self.anchor = None;
@@ -260,6 +308,30 @@ impl Canvas {
     }
 
     pub(super) fn duplicate(&mut self, drag: Option<(XY, &HashMap<String, Rect>)>, cx: &mut Context<Self>) {
+        if drag.is_none()
+            && let [id] = self.selected.as_slice()
+            && let Some(node) = self.node(id)
+        {
+            if node["kind"] == "asset" {
+                return;
+            }
+            if node["kind"] == "generation" {
+                if self.read_only
+                    || self.denied
+                    || self.board.is_empty()
+                    || self.client(cx).workspace_gone()
+                    || !can_duplicate_as_draft(node)
+                {
+                    return;
+                }
+                let (draft, inputs) = inspector::copied_draft("generation", &self.copy_fields(node));
+                let order = node["order"].as_i64().unwrap_or_default().saturating_add(1);
+                let mut body = json!({"kind":"draft","draft":draft,"inputs":inputs,"order":order});
+                self.normalize_draft(&mut body, cx);
+                self.anchor = None;
+                return self.place_branch(body, super::Placement::Version(id.clone()), cx);
+            }
+        }
         let clip = self.pieces(false, None, drag.map(|(_, nodes)| nodes));
         if !array(&clip["nodes"]).is_empty() {
             self.insert_as(&clip, drag.map_or(Placement::Below, |(offset, _)| Placement::Drag(offset)), cx);
@@ -267,14 +339,15 @@ impl Canvas {
     }
 
     pub(super) fn insert_pieces(&mut self, clip: &Value, cx: &mut Context<Self>) {
-        self.insert_as(clip, Placement::Center, cx);
+        let (x, y) = self.anchor.unwrap_or((self.size.0 * 0.5, self.size.1 * 0.5));
+        self.insert_as(clip, Placement::Center(self.world(x, y)), cx);
     }
 
     pub(super) fn insert_fork(&mut self, clip: &Value, id: EntityId, cx: &mut Context<Self>) {
         self.insert_as(clip, Placement::Fork(id), cx);
     }
 
-    fn insert_as(&mut self, clip: &Value, placement: Placement, cx: &mut Context<Self>) {
+    fn insert_as(&mut self, clip: &Value, mut placement: Placement, cx: &mut Context<Self>) {
         let pieces = array(&clip["nodes"]);
         let frames = array(&clip["frames"]);
         if self.read_only || self.denied || self.board.is_empty() || self.client(cx).workspace_gone() {
@@ -283,15 +356,29 @@ impl Canvas {
         if !valid_pieces(clip) {
             return toast::error(cx, t("canvas.batch.failed"));
         }
+        if let Placement::Center(center) = &mut placement
+            && clip["type"] == "shotpoet-canvas"
+        {
+            *center = paste_target(&mut self.last_paste, clip, *center);
+        }
         let same = clip["board"] == self.board;
         let external: HashSet<_> = self.nodes.iter().filter(|_| same).map(key).collect();
         let mut targets = HashMap::new();
+        let mut changed_assets = HashSet::new();
         let mut nodes = vec![];
         let mut boxes = vec![];
         for item in pieces {
             let Some(id) = item["id"].as_str() else { return };
             let mut node = if item["kind"] == "asset" {
                 let asset = item["asset"].as_str().unwrap_or_default();
+                // 同画布优先沿用原节点，协作者替换素材后仍然连到这个节点
+                if same && let Some(node) = self.node(id).filter(|n| n["kind"] == "asset" && output(n)["pending"] != true) {
+                    if output(node)["id"] != asset {
+                        changed_assets.insert(id);
+                    }
+                    targets.insert(id.to_owned(), id.to_owned());
+                    continue;
+                }
                 let existing = self
                     .nodes
                     .iter()
@@ -326,18 +413,14 @@ impl Canvas {
             node["inputs"] = json!(array(&item["inputs"]));
             node["x"] = item["x"].clone();
             node["y"] = item["y"].clone();
-            boxes.push(if item["w"].is_number() && item["h"].is_number() {
-                Rect { x: num(&item["x"]), y: num(&item["y"]), w: num(&item["w"]), h: num(&item["h"]) }
-            } else {
-                Rect::from_node(&node)
-            });
+            boxes.push(piece_rect(item, &node, &placement));
             nodes.push((node, &item["frame"]));
         }
         if nodes.is_empty() {
             if targets.is_empty() {
                 return toast::error(cx, t("canvas.share.ownerOnly"));
             }
-            self.select(targets.values().cloned().collect(), cx);
+            self.select(pieces.iter().filter_map(|item| targets.get(item["id"].as_str()?).cloned()).collect(), cx);
             toast::error(cx, t("canvas.alreadyHere"));
             return;
         }
@@ -362,19 +445,13 @@ impl Canvas {
                 }
                 (0., shift)
             }
-            Placement::Center | Placement::Fork(_) => {
+            Placement::Center((x, y)) => (x - bounds.x - bounds.w / 2., y - bounds.y - bounds.h / 2.),
+            Placement::Fork(_) => {
                 let (x, y) = self.anchor.unwrap_or_else(|| self.center());
                 let (x, y) = self.world(x, y);
                 let pos = Rect { x: x - bounds.w / 2., y: y - bounds.h / 2., ..bounds };
-                let offset = (pos.x - bounds.x, pos.y - bounds.y);
-                if self.auto {
-                    offset
-                } else if matches!(placement, Placement::Fork(_)) {
-                    let pos = layout::free_spot(pos, self.occupied_nodes().into_iter());
-                    (pos.x - bounds.x, pos.y - bounds.y)
-                } else {
-                    stagger(boxes[0], offset, &self.occupied_nodes())
-                }
+                let pos = if self.auto { pos } else { layout::free_spot(pos, self.occupied_nodes().into_iter()) };
+                (pos.x - bounds.x, pos.y - bounds.y)
             }
         };
         if ![dx, dy, bounds.w, bounds.h, bounds.x + dx + bounds.w, bounds.y + dy + bounds.h].iter().all(|n| n.is_finite()) {
@@ -408,7 +485,7 @@ impl Canvas {
             }
             node["x"] = if self.auto { Value::Null } else { json!(pos.x) };
             node["y"] = if self.auto { Value::Null } else { json!(pos.y) };
-            remap(&mut node, &targets, &external);
+            remap(&mut node, &targets, &external, &changed_assets);
             node["order"] = json!(order.saturating_add(batch.len() as i64 + 1));
             if node["kind"] == "draft" {
                 let id = node["draft"]["model"].clone();

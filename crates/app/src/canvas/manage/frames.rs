@@ -27,6 +27,11 @@ pub(in crate::canvas) fn geometry(frame: &Value, next: Option<Rect>) -> Value {
     patch
 }
 
+fn same_geometry(frame: &Value, expected: &Value) -> bool {
+    ["x", "y", "w", "h"].iter().all(|&field| frame[field].as_f64() == expected[field].as_f64())
+        && ["locked", "collapsed"].iter().all(|&field| (frame[field] == true) == (expected[field] == true))
+}
+
 // 缩放画框只改变归属，节点的位置保存在 `expectPosition` 中
 pub(in crate::canvas) fn point_of(node: &Value) -> &Value {
     if !layout::positioned(node) && node["expectPosition"].is_object() { &node["expectPosition"] } else { node }
@@ -89,12 +94,7 @@ impl FrameDrag {
         let id = key(&self.frame);
         let Some(current) = canvas.frames.iter().find(|f| key(f) == id) else { return false };
         let current = canvas.current_frame(current);
-        if canvas.auto
-            || canvas.read_only
-            || current["locked"] == true
-            || (current["collapsed"] == true) != (self.frame["collapsed"] == true)
-            || ["x", "y", "w", "h"].iter().any(|&field| current[field].as_f64() != self.frame[field].as_f64())
-        {
+        if canvas.auto || canvas.read_only || current["locked"] == true || !same_geometry(&current, &self.frame) {
             return false;
         }
         // 整框平移包含被编组筛掉和折叠后不可见的成员
@@ -207,6 +207,10 @@ impl FrameDrag {
 }
 
 impl Canvas {
+    fn frame_checks(&self, involved: &HashSet<&str>) -> Vec<Value> {
+        self.frames.iter().filter(|f| involved.contains(key(f))).map(|f| geometry(&self.current_frame(f), None)).collect()
+    }
+
     fn pick_frame(&mut self, id: &str, cx: &mut Context<Self>) {
         let membership = self.pending_membership();
         let members = self
@@ -241,7 +245,7 @@ impl Canvas {
             nodes.push(patch);
         }
         if !nodes.is_empty() {
-            let frames = self.frames.iter().filter(|f| involved.contains(key(f))).map(|f| geometry(&self.current_frame(f), None)).collect();
+            let frames = self.frame_checks(&involved);
             self.send_move(nodes, frames, cx);
         } else if !self.selected.is_empty() && self.inspector.pending_reveal.is_none() {
             self.bring_into_view();
@@ -255,6 +259,7 @@ impl Canvas {
             return;
         }
         let mut nodes = vec![];
+        let mut origins = HashSet::new();
         let mut extent: Option<Rect> = None;
         for id in &self.selected {
             let Some(n) = self.node(id) else { continue };
@@ -262,6 +267,9 @@ impl Canvas {
             let old = frame_of(prior);
             if old == frame {
                 continue;
+            }
+            if !old.is_empty() {
+                origins.insert(old);
             }
             let mut patch = json!({"key":id,"frame":frame,"expectFrame":old});
             if !frame.is_empty()
@@ -276,7 +284,10 @@ impl Canvas {
         if nodes.is_empty() {
             return;
         }
-        let mut frames = vec![];
+        let mut frames = self.frame_checks(&origins);
+        if frames.len() != origins.len() {
+            return toast::error(cx, t("canvas.history.changed"));
+        }
         if !frame.is_empty() {
             let Some(f) = self.frames.iter().find(|f| key(f) == frame) else { return };
             let f = self.current_frame(f);

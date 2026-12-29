@@ -158,6 +158,7 @@ pub struct Canvas {
     tools: toolbar::Toolbar,
     manage: manage::Manage,
     anchor: Option<XY>,
+    last_paste: Option<pieces::Paste>,
     wire_drop: Option<edit::Landing>,
     wire_preview: Option<surface::WirePreview>,
     sources: Vec<String>,
@@ -282,6 +283,7 @@ impl Canvas {
             tools: toolbar::Toolbar::load(),
             manage: Default::default(),
             anchor: None,
+            last_paste: None,
             wire_drop: None,
             wire_preview: None,
             sources: vec![],
@@ -297,7 +299,7 @@ impl Canvas {
             transfer: None,
             eraser: Default::default(),
             reshoot_pending: vec![],
-            studio: Default::default(),
+            studio: photo::Studio::for_target(target),
             samples: HashMap::new(),
             watch: None,
             cut: Default::default(),
@@ -524,6 +526,7 @@ impl Canvas {
             header = header.child(button::outline("guest-notes", t("canvasGuest.title")).small().on_click(cx.listener(
                 |this, _, window, cx| {
                     if !this.denied && this.guest_notes.any() {
+                        this.retain_rename(None, cx);
                         this.guest_notes.open = true;
                         this.focus.focus(window, cx);
                         cx.notify();
@@ -693,6 +696,7 @@ impl Render for Canvas {
         self.edit_created_frame(window, cx);
         self.check_node_name(window, cx);
         self.check_inline(window, cx);
+        self.open_linked_marks(window, cx);
         self.resume_edits(window, cx);
         if self.loose {
             self.place_loose(cx);

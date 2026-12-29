@@ -43,7 +43,9 @@ impl Change {
         let id = self.id();
         let current = content.groups.iter().find(|g| key(g) == id);
         let unchanged = match current {
-            Some(group) => same_group(&self.before, group),
+            // 增减成员只写成员列表，解散编组才需要核对名称、颜色和显示状态
+            Some(group) if self.after.is_null() => same_group(&self.before, group),
+            Some(group) => !self.before.is_null() && same_members(&self.before["members"], &group["members"]),
             None => self.before.is_null(),
         };
         unchanged

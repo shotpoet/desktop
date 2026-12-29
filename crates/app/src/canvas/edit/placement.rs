@@ -76,7 +76,14 @@ impl Canvas {
                 let (x, y) = self.world(x, y);
                 Rect { x: snap(x - size.w / 2.), y: snap(y - size.h / 2.), ..size }
             } else {
-                let (x, y) = if let Some(parent) = source.as_deref().and_then(|id| self.boxes.get(id)) {
+                // 复制为草稿指定同级顺序，落在原结果下方。换来源的新版本沿用主来源右侧的空位
+                let duplicate = match &placement {
+                    Placement::Version(id) if body["order"].is_number() => self.boxes.get(id),
+                    _ => None,
+                };
+                let (x, y) = if let Some(original) = duplicate {
+                    (original.x, original.y + original.h + HEAD + 72.)
+                } else if let Some(parent) = source.as_deref().and_then(|id| self.boxes.get(id)) {
                     (parent.x + parent.w + 160., parent.y)
                 } else {
                     let (x, y) = self.center();
@@ -92,6 +99,18 @@ impl Canvas {
         let target = frame
             .filter(|_| self.realtime())
             .and_then(|id| self.frames.iter().find(|f| key(f) == id && f["locked"] != true && f["collapsed"] != true).cloned());
+        let placement = if !self.auto
+            && target.is_none()
+            && wire.is_none()
+            && self.anchor.is_none()
+            && matches!(placement, Placement::Append)
+            && body["kind"] == "draft"
+            && layout::parent(&body).is_some()
+        {
+            Placement::Continuation
+        } else {
+            placement
+        };
         self.panel = None;
         self.anchor = None;
         self.sources.clear();
