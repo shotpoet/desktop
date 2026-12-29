@@ -26,6 +26,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
 
 jobs:
   fmt:
@@ -66,13 +68,14 @@ jobs:
         shell: bash
         run: rustup show && rustup component add clippy
       - name: Cache Cargo dependencies
+        id: cargo
         uses: actions/cache@v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            target
+            target/debug
           key: ci-${{ matrix.ffmpeg }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             ci-${{ matrix.ffmpeg }}-
@@ -115,6 +118,7 @@ jobs:
         shell: bash
         run: |
           source packaging/ffmpeg/versions.env
+          source packaging/ffmpeg/download.sh
           cd "$RUNNER_TEMP"
           if [[ "$RUNNER_OS" == Windows ]]; then
             base="ffmpeg-$BTBN_BUILD-win64-gpl-$BTBN_SERIES"
@@ -129,8 +133,7 @@ jobs:
             tar=tar
             exe=''
           fi
-          curl -fsSL --retry 3 -o "$archive" "https://github.com/$BTBN_REPO/releases/download/$BTBN_TAG/$archive"
-          echo "$sha256  $archive" | sha256sum -c -
+          download_verified "$archive" "$sha256" "https://github.com/$BTBN_REPO/releases/download/$BTBN_TAG/$archive"
           mkdir -p ffmpeg-test
           "$tar" -xf "$archive" -C ffmpeg-test --strip-components=2 "$base/bin/ffmpeg$exe" "$base/bin/ffprobe$exe"
       - name: Configure FFmpeg (Linux and Windows)
@@ -165,3 +168,6 @@ jobs:
       - name: Run tests
         if: runner.os != 'Linux'
         run: cargo test --workspace --locked
+      - name: Remove workspace binaries before caching dependencies
+        if: steps.cargo.outputs.cache-hit != 'true'
+        run: cargo clean --workspace --frozen

@@ -178,7 +178,7 @@ Only debug builds honor `SHOTPOET_URL` and `SHOTPOET_SESSION`. Open `故事板�
 
 ## Checks and packaging
 
-On pushes to `master` and pull requests, `Check desktop client` runs Clippy and the workspace tests on Linux, Windows and macOS 26 Intel. Manual runs offer `arm64` and `x64` for macOS and default to Apple Silicon. The macOS tests build and cache FFmpeg separately for each architecture.
+On pushes to `master` and pull requests, `Check desktop client` runs Clippy and the workspace tests on Linux, Windows and macOS 26 Intel. Manual runs offer `arm64` and `x64` for macOS and default to Apple Silicon. The macOS tests build and cache FFmpeg separately for each architecture. The macOS build and tests verify the FFmpeg archive against the same pinned SHA-256 at the upstream site, Buildroot and MacPorts. The CI cache stores Cargo dependencies without the workspace binaries.
 
 Media tests generate fixtures with an FFmpeg executable that includes `libx264`. Release packages ship an LGPL build. See the [FFmpeg notice](packaging/ffmpeg/NOTICE.md) for versions and sources.
 
