@@ -126,8 +126,8 @@ pub struct EditingState {
     pub share_requests: u64,
     pub export_requests: u64,
     pub uploading: usize,
-    /// 上传完成后等着放进时间线的素材
-    pending_material: Option<Material>,
+    /// 上传完成后等着放进时间线的素材与目标方案
+    pending_material: Option<(Material, String)>,
 }
 
 impl EditingState {
@@ -258,6 +258,16 @@ impl AppStore {
         edit_id(edit) == id
             || (self.editing.adopted.get(id) == Some(&edit.key)
                 && !self.board.iter().flat_map(|board| &board.edits).any(|other| edit_id(other) == id))
+    }
+
+    /// 读文件、上传等异步操作开始时记下的方案，完成后用 `cut_is_open` 核对
+    pub(crate) fn open_cut_id(&self) -> Option<String> {
+        self.current_edit_ref().map(edit_id)
+    }
+
+    /// 默认方案首次保存换了标识，仍是同一套方案
+    pub(crate) fn cut_is_open(&self, id: &str) -> bool {
+        self.current_edit_ref().is_some_and(|edit| self.cut_matches(edit, id))
     }
 
     pub fn current_timeline(&self) -> Timeline {
@@ -1515,8 +1525,8 @@ impl AppStore {
         self.load_audios(cx);
     }
 
-    /// 上传本机文件到资源库并加入时间线
-    pub fn upload_material(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+    /// 上传本机文件到资源库并加入方案 `cut` 的时间线，上传期间换了方案时只存入资源库
+    pub fn upload_material(&mut self, path: std::path::PathBuf, cut: Option<String>, cx: &mut Context<Self>) {
         let client = self.client.clone();
         let epoch = self.epoch;
         self.editing.uploading += 1;
@@ -1560,14 +1570,14 @@ impl AppStore {
                             this.editing.library_media.insert(0, upload);
                         }
 
+                        this.editing.pending_material = cut.map(|cut| (material, cut));
                         if this.canvas_board.is_some() {
-                            this.insert_material(&material, None, cx);
-                            return;
+                            this.place_pending_material(cx);
+                            cx.notify();
+                        } else {
+                            // 片段的素材在工作台的上传文件里，读到后才能放进时间线
+                            this.edit_reload_board(cx);
                         }
-
-                        // 片段的素材在工作台的上传文件里，读到后才能放进时间线
-                        this.editing.pending_material = Some(material);
-                        this.edit_reload_board(cx);
                     }
                     Ok(Err(error)) => this.failure(&error, "agent.editing.uploadFailed", cx),
                     Err(_) => {}
@@ -1579,7 +1589,9 @@ impl AppStore {
 
     /// 工作台重新读取后，把等着加入的素材放进时间线
     pub fn place_pending_material(&mut self, cx: &mut Context<Self>) {
-        if let Some(material) = self.editing.pending_material.take() {
+        if let Some((material, cut)) = self.editing.pending_material.take()
+            && self.cut_is_open(&cut)
+        {
             self.insert_material(&material, None, cx);
         }
     }
@@ -1621,7 +1633,13 @@ impl AppStore {
         self.notify_editing(t_with("agent.editing.subtitlesCreated", &[("count", count.to_string())]), true, cx);
     }
 
-    pub fn import_srt(&mut self, content: &str, cx: &mut Context<Self>) {
+    /// 选取字幕文件期间换了方案时不写入
+    pub fn import_srt(&mut self, content: &str, cut: &str, cx: &mut Context<Self>) {
+        if !self.cut_is_open(cut) {
+            self.notify_editing(t("canvasCuts.review"), false, cx);
+            return;
+        }
+
         let cues = shotpoet_editor::parse_srt(content);
 
         if cues.is_empty() {

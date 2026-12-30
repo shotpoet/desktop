@@ -260,12 +260,13 @@ impl EditingStage {
 
     fn pick_file(&self, cx: &mut Context<Self>) {
         let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
+        let cut = self.store.read(cx).open_cut_id();
 
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else { return };
             let Some(path) = paths.into_iter().next() else { return };
 
-            let _ = this.update(cx, |this, cx| this.store.update(cx, |store, cx| store.upload_material(path, cx)));
+            let _ = this.update(cx, |this, cx| this.store.update(cx, |store, cx| store.upload_material(path, cut, cx)));
         })
         .detach();
     }

@@ -336,6 +336,10 @@ impl PreviewView {
         self.reload(cx);
     }
 
+    pub(crate) fn dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+
     /// 选中的片段（描边框）
     pub fn set_selected(&mut self, key: Option<String>, cx: &mut Context<Self>) {
         if self.selected != key {

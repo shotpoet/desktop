@@ -57,7 +57,11 @@ impl Cut {
         self.open()
             && self.stage.as_ref().is_some_and(|stage| {
                 let stage = stage.read(cx);
-                stage.renaming.is_some() || stage.gesture.is_some() || stage.dialog.is_some() || stage.store.read(cx).editing.playing
+                stage.renaming.is_some()
+                    || stage.gesture.is_some()
+                    || stage.dialog.is_some()
+                    || stage.preview.read(cx).dragging()
+                    || stage.store.read(cx).editing.playing
             })
     }
 }

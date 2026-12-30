@@ -283,6 +283,7 @@ impl EditingStage {
     }
 
     fn import_srt(&mut self, cx: &mut Context<Self>) {
+        let Some(cut) = self.store.read(cx).open_cut_id() else { return };
         let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
 
         cx.spawn(async move |this, cx| {
@@ -290,7 +291,7 @@ impl EditingStage {
             let Some(path) = paths.into_iter().next() else { return };
             let text = std::fs::read(&path).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).unwrap_or_default();
 
-            let _ = this.update(cx, |this, cx| this.store.update(cx, |store, cx| store.import_srt(&text, cx)));
+            let _ = this.update(cx, |this, cx| this.store.update(cx, |store, cx| store.import_srt(&text, &cut, cx)));
         })
         .detach();
     }
