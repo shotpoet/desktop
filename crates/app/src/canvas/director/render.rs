@@ -8,6 +8,7 @@ mod body;
 pub(super) mod handles;
 mod mesh;
 mod raster;
+mod shadow;
 pub(super) mod video;
 
 pub(super) type V = [f32; 3];
@@ -128,6 +129,7 @@ pub(super) fn trails(image: &mut Pixmap, scene: &Value, key: &Value) {
 pub(super) struct World {
     meshes: Vec<mesh::Mesh>,
     marks: Vec<[V; 18]>,
+    shadow: std::sync::OnceLock<shadow::Shadow>,
 }
 
 impl World {
@@ -147,16 +149,36 @@ impl World {
                 meshes.push(mesh::Mesh::block(&item, color));
             }
         }
-        Self { meshes, marks }
+        Self { meshes, marks, shadow: Default::default() }
     }
 
-    pub fn draw(&mut self, scene: &Value, key: &Value, kind: &str, width: u32, height: u32) -> Pixmap {
+    pub fn draw(&self, scene: &Value, key: &Value, kind: &str, width: u32, height: u32) -> Pixmap {
         let mut image = Pixmap::new(width.max(1), height.max(1)).unwrap();
         let camera = View::new(scene, key, width as f32, height as f32);
         if kind == "skeleton" {
-            body::skeleton(&mut image, &camera, &mut self.marks);
+            body::skeleton(&mut image, &camera, &self.marks);
         } else {
-            raster::paint(&mut image, &camera, &self.meshes, kind);
+            let shadow = self.shadow.get_or_init(|| shadow::Shadow::new(&self.meshes));
+            raster::paint(&mut image, &camera, &self.meshes, shadow, kind);
+        }
+        image
+    }
+
+    /// 按两倍尺寸绘制后缩小，边缘平滑。骨架图的线条自带平滑
+    pub fn picture(&self, scene: &Value, key: &Value, kind: &str, width: u32, height: u32) -> Pixmap {
+        if kind == "skeleton" {
+            return self.draw(scene, key, kind, width, height);
+        }
+        let large = self.draw(scene, key, kind, width * 2, height * 2);
+        let mut image = Pixmap::new(width, height).unwrap();
+        let stride = width as usize * 8;
+        for (row, pair) in image.data_mut().chunks_exact_mut(width as usize * 4).zip(large.data().chunks_exact(stride * 2)) {
+            let (top, bottom) = pair.split_at(stride);
+            for ((pixel, a), b) in row.as_chunks_mut::<4>().0.iter_mut().zip(top.as_chunks::<8>().0).zip(bottom.as_chunks::<8>().0) {
+                for i in 0..4 {
+                    pixel[i] = ((a[i] as u16 + a[i + 4] as u16 + b[i] as u16 + b[i + 4] as u16 + 2) / 4) as u8;
+                }
+            }
         }
         image
     }

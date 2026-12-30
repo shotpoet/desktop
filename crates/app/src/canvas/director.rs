@@ -91,14 +91,16 @@ pub(super) struct Studio {
     naming: Option<(String, Entity<InputState>)>,
     preview: Option<Arc<RenderImage>>,
     inset: Option<Arc<RenderImage>>,
-    last_frame: Option<(Value, Frame, Stage)>,
+    // 末项表示画面已经按平滑质量绘制
+    last_frame: Option<(Value, Frame, Stage, bool)>,
     rendering: Option<Task<()>>,
 }
 
-fn preview(world: &mut render::World, scene: &Value, at: &Value, ratio: f32, edge: f32, guides: bool) -> Arc<RenderImage> {
+fn preview(world: &render::World, scene: &Value, at: &Value, ratio: f32, edge: f32, guides: bool, smooth: bool) -> Arc<RenderImage> {
     let width = (edge * ratio.min(1.)).round().max(1.) as u32;
     let height = (edge / ratio.max(1.)).round().max(1.) as u32;
-    let mut image = world.draw(scene, at, if guides { "free" } else { "color" }, width, height);
+    let kind = if guides { "free" } else { "color" };
+    let mut image = if smooth { world.picture(scene, at, kind, width, height) } else { world.draw(scene, at, kind, width, height) };
     if guides {
         render::trails(&mut image, scene, at);
     }
@@ -185,7 +187,11 @@ impl Studio {
         if self.scene == old {
             return;
         }
-        if join { self.normalize() } else { self.checkpoint(old) }
+        if join {
+            self.normalize()
+        } else {
+            self.checkpoint(old)
+        }
         self.last_edit = Some((token, Instant::now()));
     }
 
@@ -309,7 +315,7 @@ impl Canvas {
         {
             return Some(image.clone());
         }
-        let image = preview(&mut render::World::new(scene, Frame::Start), scene, at, aspect(scene), 320., false);
+        let image = preview(&render::World::new(scene, Frame::Start), scene, at, aspect(scene), 320., false, false);
         if cache.len() >= 128 {
             cache.clear();
         }
@@ -495,24 +501,31 @@ impl Canvas {
 
     fn director_preview(&mut self, at: &Value, frame: Frame, stage: Stage, cx: &mut Context<Self>) {
         let d = self.director.as_mut().unwrap();
-        if d.rendering.is_some() || d.last_frame.as_ref().is_some_and(|(key, old, size)| key == at && *old == frame && *size == stage) {
+        if d.rendering.is_some() {
             return;
         }
-        d.last_frame = Some((at.clone(), frame, stage));
+        // 视角变化时先画一版，停下后再补平滑的一版
+        let still = d.playing.is_none() && d.drag.is_none() && d.slider.is_none();
+        let drawn = d.last_frame.as_ref().filter(|(key, old, size, _)| key == at && *old == frame && *size == stage).map(|last| last.3);
+        if drawn == Some(true) || (drawn.is_some() && !still) {
+            return;
+        }
+        let smooth = drawn.is_some();
+        d.last_frame = Some((at.clone(), frame, stage, smooth));
         let scene = d.playing.as_ref().map_or_else(|| Arc::new(d.scene.clone()), |(_, scene)| Arc::clone(scene));
         let inset = d.free.then(|| match frame {
             Frame::At(progress) => motion::camera_at(active(&scene), progress),
             _ => d.current().clone(),
         });
         let at = stage.lens(d, at);
-        let edge = if d.playing.is_some() || d.drag.is_some() || d.slider.is_some() { 560. } else { 1024. };
+        let edge = if still { 1024. } else { 560. };
         d.rendering = Some(cx.spawn(async move |this, cx| {
             let (image, inset) = cx
                 .background_executor()
                 .spawn(async move {
-                    let mut world = render::World::new(&scene, frame);
-                    let image = preview(&mut world, &scene, &at, stage.width / stage.height, edge, inset.is_some());
-                    (image, inset.map(|key| preview(&mut world, &scene, &key, aspect(&scene), 280., false)))
+                    let world = render::World::new(&scene, frame);
+                    let image = preview(&world, &scene, &at, stage.width / stage.height, edge, inset.is_some(), smooth);
+                    (image, inset.map(|key| preview(&world, &scene, &key, aspect(&scene), 280., false, smooth)))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {

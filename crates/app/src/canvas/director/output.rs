@@ -44,14 +44,14 @@ fn files(
     let key = array(&camera["keys"]).get(shot).unwrap_or(&camera["keys"][0]);
     let name = camera["name"].as_str().unwrap_or_default();
     let (w, h) = frame_size(f64::from(aspect(scene)), Resolution::P1080);
-    let mut world = render::World::new(scene, frame);
+    let world = render::World::new(scene, frame);
     let mut files = Vec::new();
     for (i, kind) in kinds.iter().enumerate() {
         anyhow::ensure!(!cancel.is_cancelled());
         let report = |frame: f32| progress.store(((i as f32 + frame) * 100. / kinds.len() as f32) as usize, Ordering::Relaxed);
         let (extension, bytes) = match kind.as_str() {
-            "video" | "bones" => ("mp4", render::video::video(&mut world, scene, kind == "bones", cancel, report)?),
-            "color" | "depth" | "skeleton" => ("png", world.draw(scene, key, kind, w, h).encode_png()?),
+            "video" | "bones" => ("mp4", render::video::video(&world, scene, kind == "bones", cancel, report)?),
+            "color" | "depth" | "skeleton" => ("png", world.picture(scene, key, kind, w, h).encode_png()?),
             _ => continue,
         };
         let label = label(kind);

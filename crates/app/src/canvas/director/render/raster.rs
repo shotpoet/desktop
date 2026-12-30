@@ -1,6 +1,7 @@
 //! 投影后按逆深度逐像素遮挡，三角形跨越近平面时先裁剪
 
-use super::mesh::Mesh;
+use super::mesh::{Mesh, Vertex};
+use super::shadow::Shadow;
 use super::*;
 use tiny_skia::{FillRule, Paint, PathBuilder, PremultipliedColorU8 as Pixel, Transform};
 
@@ -9,7 +10,10 @@ struct Point {
     x: f32,
     y: f32,
     inverse: f32,
-    light: f32,
+    ambient: f32,
+    sun: f32,
+    // 深度图里的位置，已乘以逆深度
+    shade: V,
 }
 
 fn pixel([r, g, b]: V) -> Pixel {
@@ -20,6 +24,7 @@ struct Target<'a> {
     image: &'a mut Pixmap,
     depth: Vec<f32>,
     range: Option<(f32, f32)>,
+    shadow: &'a Shadow,
 }
 
 fn gray((near, far): (f32, f32), depth: f32) -> Pixel {
@@ -82,8 +87,14 @@ impl Target<'_> {
                         pixels[index] = if let Some(range) = self.range {
                             gray(range, 1. / inv)
                         } else {
-                            let intensity = a.light + q * (b.light - a.light) + w * (c.light - a.light);
-                            pixel(mul(color, intensity))
+                            let blend = |a: f32, b: f32, c: f32| a + q * (b - a) + w * (c - a);
+                            let mut light = blend(a.ambient, b.ambient, c.ambient);
+                            let sun = blend(a.sun, b.sun, c.sun);
+                            if sun > 0. {
+                                let at = std::array::from_fn(|i| blend(a.shade[i], b.shade[i], c.shade[i]) / inv);
+                                light += sun * self.shadow.light(at);
+                            }
+                            pixel(mul(color, light))
                         };
                     }
                 }
@@ -94,18 +105,30 @@ impl Target<'_> {
     }
 
     fn object(&mut self, mesh: &Mesh, view: &View, white: bool) {
-        let point = |v: V, light: f32| {
+        let point = |v: V, vertex: &Vertex| {
             let (x, y) = view.screen(v);
-            Point { x, y, inverse: 1. / v[2], light }
+            let inverse = 1. / v[2];
+            Point { x, y, inverse, ambient: vertex.ambient, sun: vertex.sun, shade: mul(self.shadow.locate(vertex), inverse) }
         };
         let vertices: Vec<_> = mesh
             .vertices
             .iter()
             .map(|p| {
                 let v = view.local(p.position);
-                (v, point(v, p.light))
+                (v, point(v, p))
             })
             .collect();
+        let between = |a: usize, b: usize, k: f32| {
+            let [a, b] = [a, b].map(|i| &mesh.vertices[i]);
+            let mix = |a: f32, b: f32| a + k * (b - a);
+            let blend = |a: V, b: V| add(a, mul(sub(b, a), k));
+            Vertex {
+                position: blend(a.position, b.position),
+                normal: blend(a.normal, b.normal),
+                ambient: mix(a.ambient, b.ambient),
+                sun: mix(a.sun, b.sun),
+            }
+        };
         let color = if white { [242.; 3] } else { mesh.color };
         for face in &mesh.faces {
             let [(a, pa), (b, pb), (c, pc)] = face.map(|i| vertices[i]);
@@ -118,14 +141,14 @@ impl Target<'_> {
             }
             let mut clipped = [pa; 4];
             let mut len = 0;
-            for ((p, x), (q, y)) in [((a, pa), (b, pb)), ((b, pb), (c, pc)), ((c, pc), (a, pa))] {
+            for (from, to) in [(face[0], face[1]), (face[1], face[2]), (face[2], face[0])] {
+                let ((p, start), (q, _)) = (vertices[from], vertices[to]);
                 if p[2] > NEAR {
-                    clipped[len] = x;
+                    clipped[len] = start;
                     len += 1
                 }
                 if (p[2] > NEAR) != (q[2] > NEAR) {
-                    let factor = (NEAR - p[2]) / (q[2] - p[2]);
-                    clipped[len] = point(clip(p, q), x.light + factor * (y.light - x.light));
+                    clipped[len] = point(clip(p, q), &between(from, to, (NEAR - p[2]) / (q[2] - p[2])));
                     len += 1;
                 }
             }
@@ -208,7 +231,7 @@ fn grid(image: &mut Pixmap, view: &View) {
     }
 }
 
-pub(super) fn paint(image: &mut Pixmap, view: &View, meshes: &[Mesh], kind: &str) {
+pub(super) fn paint(image: &mut Pixmap, view: &View, meshes: &[Mesh], shadow: &Shadow, kind: &str) {
     let range = if kind == "depth" {
         let mut near = ground(view, view.height);
         let mut far = 0f32;
@@ -227,7 +250,7 @@ pub(super) fn paint(image: &mut Pixmap, view: &View, meshes: &[Mesh], kind: &str
         None
     };
     let depth = vec![0.; image.pixels().len()];
-    let mut target = Target { image, depth, range };
+    let mut target = Target { image, depth, range, shadow };
     target.floor(view);
     if kind == "free" {
         grid(target.image, view);

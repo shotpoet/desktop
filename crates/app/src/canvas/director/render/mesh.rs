@@ -3,9 +3,13 @@
 use super::*;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
+pub(super) const SUN: V = [0.346, 0.780, 0.520];
+
 pub(super) struct Vertex {
     pub position: V,
-    pub light: f32,
+    pub normal: V,
+    pub ambient: f32,
+    pub sun: f32,
 }
 
 pub(super) struct Mesh {
@@ -15,9 +19,7 @@ pub(super) struct Mesh {
 }
 
 fn vertex(position: V, normal: V) -> Vertex {
-    let sun = [0.346, 0.780, 0.520];
-    let light = 0.68 + 0.06 * normal[1] + 0.35 * dot(normal, sun).max(0.);
-    Vertex { position, light }
+    Vertex { position, normal, ambient: 0.68 + 0.06 * normal[1], sun: 0.35 * dot(normal, SUN).max(0.) }
 }
 
 impl Mesh {

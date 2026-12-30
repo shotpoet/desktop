@@ -236,8 +236,8 @@ impl Canvas {
                     .background_executor()
                     .spawn(async move {
                         let key = motion::camera_at(active(&source), t);
-                        let mut world = render::World::new(&source, Frame::At(t));
-                        preview(&mut world, &source, &key, aspect(&source), 520., false)
+                        let world = render::World::new(&source, Frame::At(t));
+                        preview(&world, &source, &key, aspect(&source), 520., false, false)
                     })
                     .await;
                 let more = this

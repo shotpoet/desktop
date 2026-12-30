@@ -398,11 +398,12 @@ impl Canvas {
             if figure {
                 let mut poses = chips();
                 for name in POSES {
-                    poses = poses.child(choice(name, title(&format!("poses.{name}")), scene::has_pose(&current["pose"], name), p).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.edit_scene(cx, |d| motion::step_mut(&mut d.scene["items"][i], d.action)["pose"] = pose(name))
-                        }),
-                    ));
+                    poses =
+                        poses.child(choice(name, title(&format!("poses.{name}")), scene::has_pose(&current["pose"], name), p).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.edit_scene(cx, |d| motion::step_mut(&mut d.scene["items"][i], d.action)["pose"] = pose(name))
+                            }),
+                        ));
                 }
                 panel = panel
                     .child(label(title("pose"), p))
