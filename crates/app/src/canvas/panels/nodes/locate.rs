@@ -2,6 +2,8 @@
 
 use super::*;
 
+const MARGIN: f32 = 16.;
+
 fn available(area: Rect, cover: Rect) -> [Rect; 4] {
     let right = cover.x + cover.w;
     let bottom = cover.y + cover.h;
@@ -55,12 +57,26 @@ impl Canvas {
             }
             areas = free;
         }
-        let scale = |area: &Rect| ((area.w - 32.) / node.w).min((area.h - 32.) / (node.h + HEAD));
-        let area = areas.into_iter().max_by(|a, b| scale(a).total_cmp(&scale(b))).unwrap_or_else(|| {
+        if areas.is_empty() {
             self.panel = None;
-            self.overlay_area()
-        });
-        self.scale = scale(&area).clamp(0.05, 1.);
+            areas.push(self.overlay_area());
+        }
+        // 沿用当前缩放，移到最近的空处；所有空处都放不下时才缩小
+        let (x, y) = self.screen(node.x, node.y);
+        let (w, h) = (node.w * self.scale, node.h * self.scale);
+        let shift = |area: &Rect| {
+            let (left, right) = (area.x + MARGIN, area.x + area.w - MARGIN - w);
+            let (top, bottom) = (area.y + MARGIN + HEAD, area.y + area.h - MARGIN - h);
+            (left <= right && top <= bottom).then(|| (x.clamp(left, right) - x, y.clamp(top, bottom) - y))
+        };
+        if let Some((dx, dy)) = areas.iter().filter_map(shift).min_by(|a, b| a.0.hypot(a.1).total_cmp(&b.0.hypot(b.1))) {
+            self.camera.0 += dx;
+            self.camera.1 += dy;
+            return;
+        }
+        let scale = |area: &Rect| ((area.w - MARGIN * 2.) / node.w).min((area.h - MARGIN * 2.) / (node.h + HEAD));
+        let Some(area) = areas.into_iter().max_by(|a, b| scale(a).total_cmp(&scale(b))) else { return };
+        self.scale = scale(&area).clamp(0.05, self.scale.max(0.05));
         self.camera = (
             area.x + area.w / 2. - (node.x + node.w / 2.) * self.scale,
             area.y + area.h / 2. - (node.y + (node.h - HEAD) / 2.) * self.scale,
