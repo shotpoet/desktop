@@ -29,9 +29,10 @@ type Builtins = (
     intrinsic::WeakRef,
     intrinsic::Performance,
 );
-pub(super) const MAX_COMMANDS: usize = 16384;
-const MAX_BYTES: usize = 2 * 1024 * 1024;
-const MAX_MEMORY: usize = 32 * 1024 * 1024;
+// 发布配置下每千条小图形约需脚本 2 毫秒、光栅化 1.5 毫秒，1080p 整屏填充每次约 2 毫秒。面积造成的耗时由 `FRAME_TIME` 限制
+pub(super) const MAX_COMMANDS: usize = 400_000;
+const MAX_BYTES: usize = 32 * 1024 * 1024;
+const MAX_MEMORY: usize = 256 * 1024 * 1024;
 const FILE: &str = "video.js";
 
 pub(super) struct Program {
@@ -297,7 +298,7 @@ const BRIDGE: &str = r#"
             resetTransform() { set(matrix()) },
             transform(...args) { if (numbers('transform', args)) transform(...args) }, translate(x,y) { transform(1,0,0,1,x,y) }, scale(x,y) { transform(x,0,0,y,0,0) },
             rotate(angle) { const s = Math.sin(angle), c = Math.cos(angle); transform(c,s,-s,c,0,0) },
-            save() { if (stack.length >= 64) throw Error('too many saves'); stack.push({...state}); emit('save') },
+            save() { if (stack.length >= 1024) throw Error('too many saves'); stack.push({...state}); emit('save') },
             restore() { if (stack.length) { state = stack.pop(); emit('restore') } },
             setLineDash(items) {
                 const dash = Array.from(items, Number)
@@ -513,6 +514,29 @@ mod tests {
         let half = MAX_COMMANDS / 2;
         let error = frame(&format!("const p = new Path2D('M0 0' + 'h1'.repeat({half})); ctx.fill(p); ctx.stroke(p)")).unwrap_err();
         assert!(error.to_string().contains("too many drawing commands"));
+    }
+
+    #[test]
+    fn particle_scenes_fit_in_one_frame() -> Result<()> {
+        let (job, mut program) = open(
+            "function draw(ctx, t, env) {
+                 for (let i = 0; i < 20000; i++) {
+                     ctx.fillStyle = 'hsl(' + i % 360 + ' 80% 60%)'
+                     ctx.beginPath()
+                     ctx.arc(env.random(i) * 32, env.random(i + .5) * 32, 1, 0, Math.PI * 2)
+                     ctx.fill()
+                 }
+                 for (let i = 0; i < 500; i++) ctx.save()
+             }",
+            Duration::from_secs(60),
+        )?;
+        assert_eq!(program.paint(&job, &[], 0.)?.pixel(16, 16).unwrap().alpha(), 255);
+        let (job, mut program) = open(
+            "function draw(ctx) { for (let i = 0; i < 100; i++) { ctx.save(); ctx.rect(0, 0, 32 - i / 9, 32); ctx.clip() } }",
+            Duration::from_secs(60),
+        )?;
+        assert!(program.paint(&job, &[], 0.).unwrap_err().to_string().contains("too many clips"));
+        Ok(())
     }
 
     #[test]

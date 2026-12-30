@@ -205,7 +205,7 @@ pub(super) fn frame(job: &Job, images: &[Pixmap], commands: &str, fonts: &mut Fo
     let mut target = Pixmap::new(job.width, job.height).context("frame size")?;
     let mut pictures: Vec<_> = images.iter().map(Cow::Borrowed).collect();
     let mut pen = PathBuilder::new();
-    let mut stack = Vec::new();
+    let mut stack: Vec<(State, usize)> = Vec::new();
     let mut state = State::default();
     let mut budget = crate::script::MAX_COMMANDS;
     // 逐条解析后立即绘制，不在内存中展开整帧命令
@@ -218,11 +218,16 @@ pub(super) fn frame(job: &Job, images: &[Pixmap], commands: &str, fonts: &mut Fo
         let rule = if arg == "evenodd" { FillRule::EvenOdd } else { FillRule::Winding };
         match op {
             "save" => {
-                ensure!(stack.len() < 64, "too many saves");
-                stack.push(state.clone());
+                ensure!(stack.len() < 1024, "too many saves");
+                // 每个不同的裁剪区域各占一份整帧遮罩
+                let (last, masks) = stack.last().map_or((None, 0), |(s, n)| (s.mask.as_ref(), *n));
+                let added = state.mask.as_ref().is_some_and(|mask| last.is_none_or(|last| !Rc::ptr_eq(last, mask)));
+                let masks = masks + usize::from(added);
+                ensure!(masks <= 64, "too many clips");
+                stack.push((state.clone(), masks));
             }
             "restore" => {
-                if let Some(previous) = stack.pop() {
+                if let Some((previous, _)) = stack.pop() {
                     state = previous;
                 }
             }
