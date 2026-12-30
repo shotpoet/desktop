@@ -215,7 +215,8 @@ impl EditingStage {
             EDGE_STEP.min((self.max_scroll_x(cx) - self.scroll.x).max(0.))
         } else {
             0.
-        };
+        }
+    }
 
     /// 时间轴最多能横向滚动的距离
     fn max_scroll_x(&self, cx: &App) -> f32 {
@@ -648,7 +649,7 @@ impl EditingStage {
         cx.notify();
     }
 
-    /// 片段在内容坐标里的位置：拖动中的主轨按预览顺序排开，调整入点时这一段按调整量移动
+    /// 片段在内容坐标里的位置：拖动中的主轨按预览顺序排开，调整入点时这一段与主轨上其后的片段保持原位
     fn boxes(&self, timeline: &Timeline, layout: &Layout, pps: f64, drag: Option<&ClipDrag>) -> HashMap<String, ClipBox> {
         let mut boxes = HashMap::new();
         let trim = match self.gesture.as_ref() {
@@ -668,13 +669,28 @@ impl EditingStage {
                 }
 
                 let dragging = drag.is_some_and(|drag| drag.index.is_some() && drag.started);
+                // 放入素材时，落点之后的片段让出素材的宽度
+                let slot = self
+                    .incoming
+                    .as_ref()
+                    .filter(|(target, _)| matches!(target.track, DropTrack::Existing(track) if track == index))
+                    .and_then(|(target, width)| Some((target.index?, f64::from(*width) / pps)));
                 let mut cursor = 0.0;
+                let mut shift = 0.0;
 
-                for item in items {
+                for (position, item) in items.into_iter().enumerate() {
                     let place = layout.placements.get(&item.key);
                     let length = place.map_or(0.0, |place| place.length);
-                    let start = if dragging { cursor } else { place.map_or(cursor, |place| place.start) };
-                    let shift = trim.as_ref().filter(|(key, _)| key == &item.key).map_or(0.0, |(_, shift)| *shift);
+
+                    if let Some((_, room)) = slot.filter(|(at, _)| *at == position) {
+                        cursor += room;
+                    }
+
+                    let start = if dragging || slot.is_some() { cursor } else { place.map_or(cursor, |place| place.start) };
+
+                    if let Some((_, moved)) = trim.as_ref().filter(|(key, _)| key == &item.key) {
+                        shift = *moved;
+                    }
 
                     boxes.insert(
                         item.key.clone(),
@@ -950,14 +966,9 @@ impl EditingStage {
                         let track = &timeline.tracks[index];
                         let x = match target.index {
                             Some(at) => {
-                                let item = track.items.get(at);
-                                item.and_then(|item| boxes.get(&item.key)).map(|item_box| item_box.x).unwrap_or_else(|| {
-                                    track
-                                        .items
-                                        .last()
-                                        .and_then(|item| boxes.get(&item.key))
-                                        .map_or(0.0, |item_box| item_box.x + item_box.width)
-                                })
+                                let before = at.min(track.items.len()).checked_sub(1).map(|index| &track.items[index]);
+
+                                before.and_then(|item| boxes.get(&item.key)).map_or(0.0, |item_box| item_box.x + item_box.width)
                             }
                             None => (target.start.unwrap_or(0.0) * pps) as f32,
                         };
