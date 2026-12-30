@@ -177,7 +177,7 @@ impl Canvas {
         }
         self.focus.focus(window, cx);
         self.inspector.pending_reveal = None;
-        let dismiss_groups = self.panel.take().is_none() && self.groups_open() && !self.comment_list_open();
+        let dismiss_groups = self.panel.take().is_none() && self.group_overlay();
         self.anchor = None;
         let pos = self.local(event.position);
         let world = self.world(pos.0, pos.1);

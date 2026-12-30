@@ -31,6 +31,15 @@ impl Canvas {
         true
     }
 
+    /// 窄画布上的编组面板盖住画面，按 Esc 或点空白处收起；宽画布上保持展开
+    pub(in crate::canvas) fn dismiss_group_overlay(&mut self) -> bool {
+        self.group_overlay() && self.dismiss_groups()
+    }
+
+    pub(in crate::canvas) fn group_overlay(&self) -> bool {
+        self.size.0 < NARROW && self.group_panel_rect().is_some()
+    }
+
     pub(in crate::canvas) fn toggle_groups(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.groups_open() || self.group_flyout().is_some() && self.group_panel_rect().is_none() {
             self.show_groups();

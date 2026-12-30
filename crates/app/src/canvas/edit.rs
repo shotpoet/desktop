@@ -565,7 +565,7 @@ impl Canvas {
                 if self.dismiss_live(cx) {
                     return;
                 }
-                if self.panel.take().is_none() && !self.cutter.deselect() && !self.dismiss_groups() {
+                if self.panel.take().is_none() && !self.cutter.deselect() && !self.dismiss_group_overlay() {
                     self.select(vec![], cx);
                 }
                 if self.refresh_pending {
