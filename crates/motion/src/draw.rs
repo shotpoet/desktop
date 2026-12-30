@@ -201,14 +201,17 @@ impl State {
     }
 }
 
-pub(super) fn frame(job: &Job, images: &[Pixmap], commands: &[Vec<Value>], fonts: &mut Fonts) -> Result<Pixmap> {
+pub(super) fn frame(job: &Job, images: &[Pixmap], commands: &str, fonts: &mut Fonts) -> Result<Pixmap> {
     let mut target = Pixmap::new(job.width, job.height).context("frame size")?;
     let mut pictures: Vec<_> = images.iter().map(Cow::Borrowed).collect();
     let mut pen = PathBuilder::new();
     let mut stack = Vec::new();
     let mut state = State::default();
-    let mut budget = crate::script::MAX_COMMANDS.checked_sub(commands.len()).context("too many drawing commands")?;
-    for command in commands {
+    let mut budget = crate::script::MAX_COMMANDS;
+    // 逐条解析后立即绘制，不在内存中展开整帧命令
+    for line in commands.lines() {
+        budget = budget.checked_sub(1).context("too many drawing commands")?;
+        let command: Vec<Value> = serde_json::from_str(line)?;
         let Some((name, args)) = command.split_first() else { continue };
         let op = name.as_str().unwrap_or("");
         let arg = args.first().unwrap_or(&Value::Null);

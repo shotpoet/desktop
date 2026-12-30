@@ -84,6 +84,8 @@ impl Job {
     }
 }
 
+// 载入代码和绘制一帧的最长时间
+const FRAME_TIME: Duration = Duration::from_secs(5);
 const MAX_HEADER: usize = 1024 * 1024;
 const MAX_ERROR: usize = 2048;
 
@@ -155,7 +157,7 @@ impl Worker {
     }
 
     pub async fn frame(&mut self, time: f64) -> Result<Vec<u8>> {
-        timeout(Duration::from_secs(5), async {
+        timeout(FRAME_TIME, async {
             self.input.write_f64_le(time).await?;
             self.status().await?;
             let mut rgba = vec![0; self.bytes];
