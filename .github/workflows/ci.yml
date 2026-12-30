@@ -48,6 +48,9 @@ jobs:
       # 播放时钟测试独占运行，避免与其他测试同时转码
       RUST_TEST_THREADS: '1'
     timeout-minutes: 90
+    permissions:
+      actions: write
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -64,21 +67,23 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - name: Install Rust toolchain
         shell: bash
         run: rustup show && rustup component add clippy
-      - name: Cache Cargo dependencies
+      - name: Restore Cargo dependencies
         id: cargo
-        uses: actions/cache@v6.1.0
+        uses: actions/cache/restore@v6.1.0
         with:
-          path: |
+          path: &cargo-paths |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target/debug
-          key: ci-${{ matrix.ffmpeg }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          key: ci-${{ matrix.ffmpeg }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            ci-${{ matrix.ffmpeg }}-
+            ci-${{ matrix.ffmpeg }}-${{ hashFiles('rust-toolchain.toml') }}-
 
       - name: Install build dependencies (Linux)
         if: runner.os == 'Linux'
@@ -169,5 +174,24 @@ jobs:
         if: runner.os != 'Linux'
         run: cargo test --workspace --locked
       - name: Remove workspace binaries before caching dependencies
-        if: steps.cargo.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/master' && steps.cargo.outputs.cache-hit != 'true'
         run: cargo clean --workspace --frozen
+      - name: Save Cargo dependencies
+        if: github.ref == 'refs/heads/master' && steps.cargo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: *cargo-paths
+          key: ${{ steps.cargo.outputs.cache-primary-key }}
+      # 每个平台只保留最新一份，新缓存保存成功后才删除旧的
+      - name: Delete superseded Cargo caches
+        if: github.ref == 'refs/heads/master' && steps.cargo.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          KEY: ${{ steps.cargo.outputs.cache-primary-key }}
+          PREFIX: ci-${{ matrix.ffmpeg }}-
+        run: |
+          gh cache list --ref "$GITHUB_REF" --key "$PREFIX" --limit 100 --json id,key \
+            --jq 'if any(.[]; .key == env.KEY) then .[] | select(.key != env.KEY) | .id else empty end' |
+            while read -r id; do gh cache delete "$id"; done

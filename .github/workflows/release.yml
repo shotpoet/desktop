@@ -10,12 +10,16 @@ on:
         description: '仅打包并校验附件，不创建或公开 Release'
         type: boolean
         default: true
+      tag:
+        description: '要发布的版本标签，推送标签时自动填写，留空则使用所选分支'
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ inputs.build_only && github.sha || 'publish' }}
+  group: release-${{ (inputs.build_only || github.event_name == 'push') && github.sha || 'publish' }}
   cancel-in-progress: false
 
 env:
@@ -24,21 +28,38 @@ env:
   GH_REPO: ${{ github.repository }}
 
 jobs:
+  # 标签的构建与发布在 `master` 的运行中进行，各版本共用 `master` 的 Cargo 缓存
+  start:
+    name: Start release from master
+    if: ${{ github.event_name == 'push' && !github.event.deleted }}
+    permissions:
+      actions: write
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Start release workflow
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run release.yml --ref master -f build_only=false -f tag="$GITHUB_REF_NAME" | tee -a "$GITHUB_STEP_SUMMARY"
+
   prepare:
     name: Prepare release
-    if: ${{ !github.event.deleted }}
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.version.outputs.tag }}
+      sha: ${{ steps.version.outputs.sha }}
     steps:
       - name: Check out code
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
       - name: Check version and release notes
         id: version
         env:
           BUILD_ONLY: ${{ inputs.build_only }}
+          RELEASE_TAG: ${{ inputs.tag }}
         run: |
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
           tag="v$version"
@@ -46,11 +67,12 @@ jobs:
             echo "::error::安装包版本号需要使用三段数字，当前值为 $version"
             exit 1
           fi
-          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "$tag" ]]; then
-            echo "::error::标签 $GITHUB_REF_NAME 与 Cargo.toml 中的版本 $tag 不一致"
+          if [[ -n "$RELEASE_TAG" && "$RELEASE_TAG" != "$tag" ]]; then
+            echo "::error::标签 $RELEASE_TAG 与 Cargo.toml 中的版本 $tag 不一致"
             exit 1
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           notes="packaging/notes/$tag.md"
           if [[ -f "$notes" ]] && grep -Eq '^- [^[:space:]]' "$notes"; then
             echo "## $tag" >> "$GITHUB_STEP_SUMMARY"
@@ -65,6 +87,9 @@ jobs:
     needs: prepare
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
+    permissions:
+      actions: write
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -99,23 +124,25 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ needs.prepare.outputs.sha }}
       - name: Install Rust toolchain
         shell: bash
         run: rustup show
       - name: Install Rust target for Apple Silicon
         if: matrix.ffmpeg == 'macos-arm64'
         run: rustup target add aarch64-apple-darwin
-      - name: Cache Cargo dependencies
-        uses: actions/cache@v6.1.0
+      - name: Restore Cargo dependencies
+        id: cargo
+        uses: actions/cache/restore@v6.1.0
         with:
-          path: |
+          path: &cargo-paths |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: cargo-${{ matrix.ffmpeg }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          key: cargo-${{ matrix.ffmpeg }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            cargo-${{ matrix.ffmpeg }}-${{ runner.arch }}-
+            cargo-${{ matrix.ffmpeg }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Cache FFmpeg
         uses: actions/cache@v6.1.0
         with:
@@ -199,6 +226,30 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+      - name: Remove workspace binaries before caching dependencies
+        if: github.ref == 'refs/heads/master' && steps.cargo.outputs.cache-hit != 'true'
+        continue-on-error: true
+        run: cargo clean --workspace --release --frozen ${{ matrix.platform == 'macos' && format('--target {0}-apple-darwin', matrix.arch == 'arm64' && 'aarch64' || 'x86_64') || '' }}
+      - name: Save Cargo dependencies
+        if: github.ref == 'refs/heads/master' && steps.cargo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: *cargo-paths
+          key: ${{ steps.cargo.outputs.cache-primary-key }}
+      # 每个平台只保留最新一份，新缓存保存成功后才删除旧的
+      - name: Delete superseded Cargo caches
+        if: github.ref == 'refs/heads/master' && steps.cargo.outputs.cache-hit != 'true'
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          KEY: ${{ steps.cargo.outputs.cache-primary-key }}
+          PREFIX: cargo-${{ matrix.ffmpeg }}-${{ runner.arch }}-
+        run: |
+          gh cache list --ref "$GITHUB_REF" --key "$PREFIX" --limit 100 --json id,key \
+            --jq 'if any(.[]; .key == env.KEY) then .[] | select(.key != env.KEY) | .id else empty end' |
+            while read -r id; do gh cache delete "$id"; done
 
   publish:
     name: Verify packages and publish release
@@ -208,12 +259,14 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       TAG: ${{ needs.prepare.outputs.tag }}
+      COMMIT: ${{ needs.prepare.outputs.sha }}
     steps:
       - name: Check out release notes
         if: ${{ !inputs.build_only }}
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ needs.prepare.outputs.sha }}
           sparse-checkout: packaging/notes
       - name: Download packages
         uses: actions/download-artifact@v8.0.2
@@ -272,7 +325,7 @@ jobs:
           cp "packaging/notes/$TAG.md" "$notes"
           repo_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
           printf '\n\n[浏览源码](%s/tree/%s) · [下载源码](%s/archive/%s.tar.gz) · [AGPL-3.0-only](%s/blob/%s/LICENSE)\n' \
-            "$repo_url" "$GITHUB_SHA" "$repo_url" "$GITHUB_SHA" "$repo_url" "$GITHUB_SHA" >> "$notes"
+            "$repo_url" "$COMMIT" "$repo_url" "$COMMIT" "$repo_url" "$COMMIT" >> "$notes"
           if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
             if [[ "$draft" != true ]]; then
               echo "::error::$TAG 已经发布"
@@ -280,7 +333,7 @@ jobs:
             fi
             gh release edit "$TAG" --notes-file "$notes"
           else
-            gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes-file "$notes" --draft
+            gh release create "$TAG" --target "$COMMIT" --title "$TAG" --notes-file "$notes" --draft
           fi
       - name: Upload and verify release assets
         if: ${{ !inputs.build_only }}
