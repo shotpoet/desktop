@@ -22,7 +22,8 @@ mod members;
 mod share;
 
 const PRESENCE_GAP: Duration = Duration::from_millis(120);
-const DISCONNECT_GRACE: Duration = Duration::from_secs(10);
+/// 断线通知在事件流中断约 5 秒后才发出，合计保留约 10 秒
+const DISCONNECT_GRACE: Duration = Duration::from_secs(5);
 const REJOIN_GRACE: Duration = Duration::from_secs(5);
 
 #[derive(Default, PartialEq)]
@@ -289,9 +290,18 @@ impl Canvas {
             cx.background_executor().timer(delay).await;
             let _ = this.update(cx, |this, cx| {
                 this.room.peer_expiry = None;
-                let before = this.room.peers.len();
-                this.room.peers.retain(|_, peer| peer.seen >= since);
-                if this.room.peers.len() != before {
+                let Room { peers, members, .. } = &mut this.room;
+                let before = peers.len();
+                let mut lost_target = false;
+                peers.retain(|client, peer| {
+                    let alive = peer.seen >= since;
+                    lost_target |= !alive && members.is_following(client);
+                    alive
+                });
+                if peers.len() != before {
+                    if lost_target {
+                        members.disconnected(cx);
+                    }
                     cx.notify();
                 }
             });
@@ -302,9 +312,11 @@ impl Canvas {
         let join = matches!(signal, Signal::Join { .. });
         match signal {
             Signal::Connected | Signal::Sync => {
+                if matches!(signal, Signal::Connected) {
+                    self.expire_peers_after(REJOIN_GRACE, cx);
+                }
                 if self.room.online == Some(false) {
                     self.wake_inspector_retry();
-                    self.expire_peers_after(REJOIN_GRACE, cx);
                 }
                 self.room.online = Some(true);
                 self.catch_up(cx);
