@@ -447,6 +447,18 @@ impl EditingStage {
         }
 
         if event.keystroke.key == "escape"
+            && match self.gesture.as_ref() {
+                Some(Gesture::Clip(drag)) => drag.started,
+                Some(Gesture::Material(drag)) => drag.started,
+                _ => false,
+            }
+        {
+            self.gesture_end(Point::default(), true, window, cx);
+            cx.stop_propagation();
+            return;
+        }
+
+        if event.keystroke.key == "escape"
             && self.cut_view == CutView::Full
             && self.export_dialog.is_none()
             && self.rough.is_none()

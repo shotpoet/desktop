@@ -170,6 +170,11 @@ impl EditingStage {
     }
 
     pub(super) fn material_end(&mut self, drag: MaterialDrag, position: Point<Pixels>, cancel: bool, cx: &mut Context<Self>) {
+        if cancel {
+            self.incoming = None;
+            return;
+        }
+
         if !drag.started {
             // 点击：视频与图片接在主轨末尾，其余放到播放头处
             let material = drag.material.material();
@@ -177,7 +182,7 @@ impl EditingStage {
             return;
         }
 
-        let target = if cancel { None } else { self.drop_at(position, drag.material.kind, drag.material.seconds, cx) };
+        let target = self.drop_at(position, drag.material.kind, drag.material.seconds, cx);
 
         self.incoming = None;
 
