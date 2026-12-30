@@ -16,6 +16,7 @@ use super::*;
 use crate::i18n::{t, t_with, translate_server};
 
 mod canvas;
+mod chosen;
 mod erase;
 mod jobs;
 mod local;
@@ -288,7 +289,7 @@ impl AppStore {
     pub fn choose_edit(&mut self, id: &str, cx: &mut Context<Self>) {
         self.flush_all(cx);
         let scope = self.editing_scope();
-        self.editing.chosen.insert(scope, id.to_owned());
+        self.set_chosen_cut(scope, id.to_owned());
         if self.canvas_board.is_some() {
             self.editing.cuts.opening = None;
             self.rebuild_sources();
@@ -687,10 +688,9 @@ impl AppStore {
         if let Some(draft) = self.editing.cut_name_drafts.remove(from) {
             self.editing.cut_name_drafts.insert(to.to_owned(), draft);
         }
-        for chosen in self.editing.chosen.values_mut() {
-            if chosen == from {
-                *chosen = to.to_owned();
-            }
+        let scopes: Vec<_> = self.editing.chosen.iter().filter(|(_, id)| *id == from).map(|(scope, _)| scope.clone()).collect();
+        for scope in scopes {
+            self.set_chosen_cut(scope, to.to_owned());
         }
 
         if let Some(history) = self.editing.histories.remove(from) {
@@ -846,7 +846,7 @@ impl AppStore {
                             board.edits.push(plan.edit);
                         }
 
-                        this.editing.chosen.insert(scope, id);
+                        this.set_chosen_cut(scope, id);
                         this.editing_reset_view(cx);
                         this.edit_reload_board(cx);
                     }

@@ -284,6 +284,7 @@ impl AppStore {
         board.project.ratio = "16:9".into();
         board.project.resolution = "1080p".into();
         store.board = Some(board);
+        store.restore_chosen_cuts();
         store
     }
 
@@ -463,6 +464,7 @@ impl AppStore {
         self.sessions.clear();
         self.board = None;
         self.editing = editing::EditingState::default();
+        self.restore_chosen_cuts();
         self.reset_session();
         cx.notify();
     }

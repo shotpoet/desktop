@@ -356,15 +356,12 @@ impl AppStore {
                 }
                 board.edits = edits;
                 state.cut_name_drafts.retain(|id, name| board.edits.iter().any(|edit| edit_id(edit) == *id && edit.name != *name));
-                let missing = state.cuts.opening.take().is_some_and(|id| {
-                    if board.edits.iter().any(|e| e.key == id) {
-                        state.chosen.insert(String::new(), id);
-                        false
-                    } else {
-                        true
-                    }
-                });
+                let opening = state.cuts.opening.take();
+                let missing = opening.as_ref().is_some_and(|id| !board.edits.iter().any(|edit| edit.key == *id));
                 state.cuts_ready = true;
+                if let Some(id) = opening.filter(|_| !missing) {
+                    this.set_chosen_cut(String::new(), id);
+                }
                 if missing {
                     this.notify_editing(t("canvas.cut.gone"), false, cx);
                 }
