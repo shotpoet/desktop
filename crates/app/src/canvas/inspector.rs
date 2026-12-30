@@ -337,6 +337,7 @@ impl Canvas {
         let switched = self.inspector.active.as_ref().is_none_or(|e| !e.matches(node));
         if switched {
             self.inspector.typed = false;
+            self.inspector.ranges.retry();
             self.inspector.inline = None;
             self.inspector.mentions = mentions::Picker::default();
             if let Some(edit) = &mut self.inspector.active {
@@ -706,7 +707,9 @@ impl Canvas {
     }
 
     fn blocked(&self, value: &Value, cx: &App) -> Option<String> {
-        self.blocked_draft(value, &[], cx).or_else(|| self.credit_issue(std::iter::once(value), cx))
+        self.blocked_draft(value, &[], cx)
+            .or_else(|| self.reading_length(value, cx).map(|_| t("canvas.run.reading")))
+            .or_else(|| self.credit_issue(std::iter::once(value), cx))
     }
 
     fn blocked_draft(&self, value: &Value, members: &[String], cx: &App) -> Option<String> {
@@ -765,7 +768,9 @@ impl Canvas {
             return Some(problem);
         }
         if video_edit.is_empty() {
-            return self.visual_issue(value, cx);
+            return self
+                .visual_issue(value, cx)
+                .or_else(|| (self.reading_length(value, cx) == Some(false)).then(|| t("canvas.audio.unknownLength")));
         }
         None
     }

@@ -286,6 +286,7 @@
     "reload": "刷新页面",
     "progress": "连续生成：已发起 {launched} / {total}",
     "removedNode": "已移除的节点",
+    "reading": "正在读取时长",
     "freeShort": "免费积分不能用于其中的部分模型或规格",
     "locked": "在连续生成的队列里等待发起，发起前不能修改",
     "inQueue": "连续生成：{state}",

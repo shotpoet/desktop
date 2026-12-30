@@ -210,7 +210,6 @@ impl Canvas {
     pub(in crate::canvas) fn estimated_credits(&self, value: &Value, cx: &App) -> Option<i64> {
         let unit = self.price_of(value, cx)?;
         let draft = &value["draft"];
-        let inputs = &value["inputs"];
         let whole = |n: f64| ((n - 1e-6).ceil() as i64).max(1);
         if draft["audio"].is_object() {
             let model = self.audio_model(draft)?;
@@ -237,19 +236,10 @@ impl Canvas {
         if spec.is_object() {
             return quote::video_cost(self.video_edit_model(draft)?, spec, self.media_length(value));
         }
-        let model = self.store.read(cx).model(string(&draft["model"]))?;
         let mut duration = 1;
         if draft["kind"] == "video" {
             duration = draft["duration"].as_i64()?.max(1);
-            if model.capabilities_of(Some(params::mode(draft, inputs))).video_seconds {
-                let seconds = array(inputs)
-                    .iter()
-                    .filter(|i| i["role"] == "video")
-                    .try_fold(0., |sum, input| Some(sum + self.source_seconds(input)?))?;
-                if seconds > 0. {
-                    duration = duration.checked_add(whole(seconds))?;
-                }
-            }
+            duration = duration.checked_add(self.reference_seconds(value, cx)?)?;
         }
         unit.checked_mul(duration)?.checked_mul(draft["outputs"].as_i64().unwrap_or(1).max(1))
     }

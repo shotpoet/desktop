@@ -107,6 +107,7 @@ impl Canvas {
             return;
         }
         self.panel = None;
+        self.inspector.ranges.retry();
         let review = Launch::capture(self, ids.iter().map(String::as_str));
         self.inspector.run.planning = Some(Plan { ids, card, review });
         self.store.update(cx, |s, cx| s.load_profile(cx));
@@ -161,6 +162,7 @@ struct PlanRow {
     unit: Option<i64>,
     amount: Option<i64>,
     blocked: Option<String>,
+    reading: bool,
 }
 
 impl Canvas {
@@ -211,6 +213,7 @@ impl Canvas {
                     version: node["generation"]["key"].clone(),
                     unit: self.price_of(&value, cx),
                     amount: self.estimated_credits(&value, cx),
+                    reading: blocked.is_none() && self.reading_length(&value, cx).is_some(),
                     value,
                     blocked,
                 });
@@ -237,7 +240,8 @@ impl Canvas {
         if ready.clone().count() > 100 {
             return Some(t_with("canvas.run.tooMany", &[("max", "100".into())]));
         }
-        self.credit_issue(ready.map(|row| &row.value), cx)
+        let reading = ready.clone().any(|row| row.reading);
+        self.credit_issue(ready.map(|row| &row.value), cx).or_else(|| reading.then(|| t("canvas.run.reading")))
     }
 
     fn start_plan(&mut self, shown: &[PlanRow], cx: &mut Context<Self>) {
@@ -313,7 +317,8 @@ impl Canvas {
             } else {
                 total = total.and_then(|sum| sum.checked_add(row.amount?));
                 count += 1;
-                (info, self.quote_label(&row.value, cx).unwrap_or_default(), p.secondary)
+                let price = if row.reading { Some(t("canvas.run.reading")) } else { self.quote_label(&row.value, cx) };
+                (info, price.unwrap_or_default(), p.secondary)
             };
             list = list.child(
                 div()
@@ -347,6 +352,7 @@ impl Canvas {
             list = list.child(div().t_body().text_color(p.secondary).child(t("canvas.run.removedNode")));
         }
         let issue = self.plan_issue(&rows, cx);
+        let reading = rows.iter().any(|row| row.reading);
         let disabled = issue.is_some() || self.busy || self.loading || self.inspector.catalog.pending.is_some();
         let panel = div()
             .v_flex()
@@ -386,6 +392,7 @@ impl Canvas {
                         panel.child(
                             button::dark("confirm-plan", t_with("canvas.run.start", &[("count", count.to_string())]))
                                 .disabled(disabled)
+                                .busy(reading)
                                 .on_click(cx.listener(move |this, _, _, cx| this.start_plan(&rows, cx))),
                         )
                     }),

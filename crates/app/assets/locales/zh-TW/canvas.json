@@ -286,6 +286,7 @@
     "reload": "重新整理頁面",
     "progress": "連續生成：已發起 {launched} / {total}",
     "removedNode": "已移除的節點",
+    "reading": "正在讀取時長",
     "freeShort": "免費點數不能用於其中的部分模型或規格",
     "locked": "在連續生成的佇列裡等待發起，發起前不能修改",
     "inQueue": "連續生成：{state}",

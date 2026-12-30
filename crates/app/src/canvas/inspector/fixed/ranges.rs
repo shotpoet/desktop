@@ -20,6 +20,13 @@ pub(in crate::canvas::inspector) struct Ranges {
     pub(super) current: Option<Strip>,
 }
 
+impl Ranges {
+    // 重新选中节点或打开连续生成时，再读一次此前读不出的时长
+    pub(in crate::canvas::inspector) fn retry(&mut self) {
+        self.lengths.retain(|_, length| length.is_some());
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Drag {
     Edge(usize, segments::Side),
@@ -66,13 +73,22 @@ pub(super) fn input(value: &Value) -> Option<&Value> {
     array(&value["inputs"]).iter().find(|i| i["role"] == role)
 }
 
+// 参考视频计入每项结果的秒数：各段时长合计后向上取整，与服务端 `referenceSeconds` 一致
+pub(super) fn billed_seconds(lengths: impl IntoIterator<Item = f64>) -> i64 {
+    (lengths.into_iter().sum::<f64>() - 1e-6).ceil().max(0.) as i64
+}
+
 impl Canvas {
     pub(super) fn can_edit_ranges(&self, edit: &Edit) -> bool {
         !self.read_only && (edit.kind == "draft" || (edit.kind == "generation" && self.owner())) && !self.in_run(&edit.key)
     }
 
     pub(super) fn movie(&self, value: &Value) -> Option<Movie> {
-        let (_, out) = self.input_source(input(value)?)?;
+        self.clip(input(value)?)
+    }
+
+    fn clip(&self, input: &Value) -> Option<Movie> {
+        let (_, out) = self.input_source(input)?;
         if !out["deletedAt"].is_null() || (out["status"].is_string() && out["status"] != "succeeded") {
             return None;
         }
@@ -82,13 +98,20 @@ impl Canvas {
     }
 
     pub(super) fn awaiting_length(&self, value: &Value) -> bool {
-        self.movie(value).is_some_and(|m| !self.inspector.ranges.lengths.contains_key(&m))
+        input(value).is_some_and(|input| self.awaiting_clip(input))
+    }
+
+    fn awaiting_clip(&self, input: &Value) -> bool {
+        self.clip(input).is_some_and(|m| !self.inspector.ranges.lengths.contains_key(&m))
     }
 
     pub(super) fn media_length(&self, value: &Value) -> Option<f64> {
-        let input = input(value)?;
+        self.clip_length(input(value)?)
+    }
+
+    fn clip_length(&self, input: &Value) -> Option<f64> {
         let (source, out) = self.input_source(input)?;
-        let cached = self.movie(value).and_then(|m| self.inspector.ranges.lengths.get(&m).copied().flatten());
+        let cached = self.clip(input).and_then(|m| self.inspector.ranges.lengths.get(&m).copied().flatten());
         if cached.is_some() {
             return cached;
         }
@@ -98,10 +121,36 @@ impl Canvas {
         {
             return Some(poster.seconds);
         }
-        if self.awaiting_length(value) {
+        if self.awaiting_clip(input) {
             return None;
         }
         self.source_seconds(input)
+    }
+
+    // 型号按参考视频的时长计费时，草稿所连的参考视频
+    fn timed_videos<'a>(&self, value: &'a Value, cx: &App) -> Vec<&'a Value> {
+        let draft = &value["draft"];
+        let inputs = &value["inputs"];
+        let timed = draft["kind"] == "video"
+            && draft["videoEdit"].is_null()
+            && self
+                .store
+                .read(cx)
+                .model(string(&draft["model"]))
+                .is_some_and(|model| model.capabilities_of(Some(params::mode(draft, inputs))).video_seconds);
+        array(inputs).iter().filter(|input| timed && input["role"] == "video").collect()
+    }
+
+    pub(super) fn reference_seconds(&self, value: &Value, cx: &App) -> Option<i64> {
+        let lengths = self.timed_videos(value, cx).into_iter().map(|input| self.clip_length(input)).collect::<Option<Vec<_>>>()?;
+        Some(billed_seconds(lengths))
+    }
+
+    // 计费所需的时长还缺少时返回是否正在读取，有一段读不出即为否
+    pub(in crate::canvas::inspector) fn reading_length(&self, value: &Value, cx: &App) -> Option<bool> {
+        let mut missing = self.timed_videos(value, cx).into_iter().filter(|input| self.clip_length(input).is_none()).peekable();
+        missing.peek()?;
+        Some(missing.all(|input| self.awaiting_clip(input)))
     }
 
     fn movie_source(&self, movie: &Movie, cx: &App) -> impl Future<Output = Source> + use<> {
@@ -121,28 +170,31 @@ impl Canvas {
         let Some(movie) = ids.iter().find_map(|key| {
             let node = self.node(key)?;
             let draft = if node["kind"] == "generation" { &node["generation"] } else { &node["draft"] };
-            if !draft["audio"].is_object() && !draft["videoEdit"].is_object() {
+            if !matches!(string(&draft["kind"]), "audio" | "video") {
                 return None;
             }
-            let value = self.run_fields(node);
-            self.needs_probe(&value)
+            self.needs_probe(&self.run_fields(node), cx)
         }) else {
             return;
         };
         self.probe_media(movie, cx);
     }
 
-    fn needs_probe(&self, value: &Value) -> Option<Movie> {
+    fn needs_probe(&self, value: &Value, cx: &App) -> Option<Movie> {
         let draft = &value["draft"];
-        if !draft["videoEdit"].is_object() && !matches!(string(&draft["audio"]["operation"]), "dub" | "separate") {
-            return None;
-        }
+        let inputs = if draft["videoEdit"].is_object() || matches!(string(&draft["audio"]["operation"]), "dub" | "separate") {
+            input(value).into_iter().collect()
+        } else {
+            self.timed_videos(value, cx)
+        };
         let state = &self.inspector.ranges;
-        let movie = self.movie(value)?;
-        (!state.lengths.contains_key(&movie)
-            && state.current.as_ref().is_none_or(|s| s.movie != movie)
-            && self.media_length(value).is_none())
-        .then_some(movie)
+        inputs.into_iter().find_map(|input| {
+            let movie = self.clip(input)?;
+            (!state.lengths.contains_key(&movie)
+                && state.current.as_ref().is_none_or(|s| s.movie != movie)
+                && self.clip_length(input).is_none())
+            .then_some(movie)
+        })
     }
 
     fn probe_media(&mut self, movie: Movie, cx: &mut Context<Self>) {
@@ -161,8 +213,8 @@ impl Canvas {
     pub(in crate::canvas::inspector) fn bind_video_ranges(&mut self, cx: &mut Context<Self>) {
         if self.owner()
             && self.inspector.ranges.probing.is_none()
-            && let Some(edit) = self.inspector.active.as_ref().filter(|e| e.value["draft"]["audio"].is_object())
-            && let Some(movie) = self.needs_probe(&self.launch_fields(edit))
+            && let Some(edit) = self.inspector.active.as_ref().filter(|e| e.value["draft"]["videoEdit"].is_null())
+            && let Some(movie) = self.needs_probe(&self.launch_fields(edit), cx)
         {
             self.probe_media(movie, cx);
         }
@@ -337,5 +389,17 @@ impl Canvas {
             view.spec = value["draft"]["videoEdit"].clone();
         }
         self.set_parameters(value, false, false, window, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::billed_seconds;
+
+    #[test]
+    fn reference_seconds_round_up_once() {
+        for (lengths, seconds) in [(&[2.4, 3.3][..], 6), (&[2.5, 2.5], 5), (&[5.0000004], 5), (&[5.04], 6), (&[0.2], 1), (&[], 0)] {
+            assert_eq!(billed_seconds(lengths.iter().copied()), seconds, "{lengths:?}");
+        }
     }
 }
