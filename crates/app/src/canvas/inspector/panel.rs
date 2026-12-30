@@ -438,8 +438,8 @@ impl Canvas {
         if self.guest && generation && edit.too_long() {
             body = body.child(div().t_small().text_color(p.warning).child(t("canvasFixed.tooLong")));
         }
-        if textual && edit.too_long() {
-            body = body.child(div().t_small().text_color(p.warning).child(t("canvasText.tooLong")));
+        if textual && let Some(reason) = edit.withheld() {
+            body = body.child(div().t_small().text_color(p.warning).child(reason));
         }
         if let Some(status) = self.member_status(&edit.key) {
             body = body.child(label(status, p));

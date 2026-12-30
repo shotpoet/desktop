@@ -18,6 +18,7 @@
   "render": "Export video",
   "rendering": "Exporting {percent}%",
   "renderFailed": "Couldn’t export the video",
+  "invalid": "The code needs `function draw(`. Your edits weren’t saved",
   "timeout": "Drawing timed out. Reduce the work per frame.",
   "preview": "Preview",
   "play": "Play",

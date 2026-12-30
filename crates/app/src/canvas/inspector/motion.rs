@@ -33,9 +33,24 @@ pub(in crate::canvas) struct Source {
     images: Vec<Picture>,
 }
 
+fn written(code: &str) -> bool {
+    code.contains("function draw(")
+}
+
+impl Edit {
+    // 面板中的内容不再是成片代码时只留在编辑区，节点保留上一次可用的代码
+    pub(super) fn broken(&self) -> bool {
+        self.motion && written(string(&self.base["text"])) && !written(string(&self.value["text"]))
+    }
+
+    pub(super) fn withheld(&self) -> Option<String> {
+        if self.broken() { Some(t("canvasMotion.invalid")) } else { self.too_long().then(|| t("canvasText.tooLong")) }
+    }
+}
+
 impl Source {
     fn written(&self) -> bool {
-        self.code.contains("function draw(")
+        written(&self.code)
     }
 
     pub(in crate::canvas) fn current(&self, canvas: &Canvas) -> bool {
@@ -132,9 +147,9 @@ impl Studio {
         self.images.unwrap_or(self.source.images.len())
     }
 
-    fn can_write(&self, cx: &App) -> bool {
+    fn can_write(&self, edit: &Edit, cx: &App) -> bool {
         let request = self.request.read(cx).value();
-        let text = if request.trim().is_empty() && !self.source.written() { self.source.code.trim() } else { request.trim() };
+        let text = if request.trim().is_empty() && !self.source.written() { string(&edit.value["text"]).trim() } else { request.trim() };
         !text.is_empty() && text.chars().count() <= 2000
     }
 }
@@ -162,11 +177,12 @@ impl Canvas {
         self.place(json!({"key":id,"kind":"text","text":sample(),"inputs":inputs}), cx);
     }
 
+    // 预览和输出使用节点中已保存的代码
     fn motion_source(&self) -> Option<Source> {
         let edit = self.inspector.active.as_ref().filter(|edit| edit.kind == "text")?;
         let node = self.node(&edit.key).filter(|node| edit.matches(node))?;
         let images = pictures(node, |id| self.node(id));
-        Some(Source { node: edit.key.clone(), version: version_key(node).to_owned(), code: string(&edit.value["text"]).to_owned(), images })
+        Some(Source { node: edit.key.clone(), version: version_key(node).to_owned(), code: string(&edit.base["text"]).to_owned(), images })
     }
 
     pub(in crate::canvas) fn open_motion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -226,39 +242,73 @@ impl Canvas {
             return;
         }
         self.flush_inspector(cx);
+        if self.inspector.active.as_ref().is_some_and(Edit::broken) {
+            let canvas = cx.weak_entity();
+            let on_ok: crate::ui::WindowCallback = std::rc::Rc::new(move |window, cx| {
+                let canvas = canvas.clone();
+                window.defer(cx, move |window, cx| {
+                    let _ = canvas.update(cx, |this, cx| {
+                        if let Some(edit) = this.inspector.active.as_mut().filter(|edit| edit.broken()) {
+                            edit.value["text"] = edit.base["text"].clone();
+                            edit.editor.update(cx, |s, cx| s.set_value(display_prompt(&edit.value), window, cx));
+                        }
+                        this.close_motion(window, cx);
+                    });
+                });
+            });
+            let discard = t("canvas.composer.discard");
+            return self.show_close_prompt(discard.clone(), t("canvasMotion.invalid"), discard, on_ok, cx);
+        }
+        self.close_motion(window, cx);
+    }
+
+    fn close_motion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(mut studio) = self.inspector.motion.take() {
             studio.stop(cx);
+        }
+        if let Some(edit) = &mut self.inspector.active {
+            edit.motion = edit.broken();
         }
         self.inspector.motion_requests.retain(|_, input| !input.read(cx).value().trim().is_empty());
         self.focus.focus(window, cx);
         cx.notify();
     }
 
-    fn edit_settings(&mut self, ratio: Option<&'static str>, step: i32, window: &mut Window, cx: &mut Context<Self>) {
+    // 画面比例与时长写在代码首行。编辑区的内容暂缓保存时，只改写节点中已保存的代码，编辑区保留原有内容
+    fn edit_settings(&mut self, settings: Settings, window: &mut Window, cx: &mut Context<Self>) {
         let Some(studio) = &mut self.inspector.motion else { return };
         if self.read_only || studio.progress.is_some() || studio.writing {
             return;
         }
-        if let Some(ratio) = ratio {
-            studio.settings.ratio = ratio;
+        studio.settings = settings.clone();
+        cx.notify();
+        if !studio.source.written() || Settings::read(&studio.source.code) == settings {
+            return;
         }
-        studio.settings.seconds = studio.settings.seconds.saturating_add_signed(step).clamp(1, shotpoet_motion::MAX_SECONDS);
-        if studio.source.written()
+        let Some(edit) = &mut self.inspector.active else { return };
+        edit.capture_text(cx);
+        let held = edit.broken().then(|| settings.write(string(&edit.value["text"])));
+        let field = if held.is_some() { &edit.base["text"] } else { &edit.value["text"] };
+        let mut show = |edit: &mut Edit, text: String, cx: &mut Context<Self>| {
+            edit.value["text"] = json!(text);
+            edit.editor.update(cx, |s, cx| s.set_value(text, window, cx));
+        };
+        let text = settings.write(string(field));
+        show(edit, text, cx);
+        self.flush_inspector(cx);
+        if let Some(text) = held
             && let Some(edit) = &mut self.inspector.active
         {
-            let source = studio.settings.write(&studio.source.code);
-            edit.value["text"] = json!(source);
-            edit.editor.update(cx, |s, cx| s.set_value(source, window, cx));
-            self.schedule_save(cx);
+            show(edit, text, cx);
         }
-        cx.notify();
     }
 
     fn write_motion(&mut self, cx: &mut Context<Self>) {
         if !self.owner() || self.busy || self.failed || self.loading {
             return;
         }
-        let Some(s) = self.inspector.motion.as_mut().filter(|s| s.can_write(cx) && s.progress.is_none()) else { return };
+        let Some(edit) = &self.inspector.active else { return };
+        let Some(s) = self.inspector.motion.as_mut().filter(|s| s.can_write(edit, cx) && s.progress.is_none()) else { return };
         let body = json!({"request":s.request.read(cx).value().trim(),"ratio":s.settings.ratio,
             "seconds":s.settings.seconds,"images":s.images()});
         s.stop(cx);

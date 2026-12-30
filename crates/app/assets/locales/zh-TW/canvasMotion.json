@@ -18,6 +18,7 @@
   "render": "輸出影片",
   "rendering": "正在輸出 {percent}%",
   "renderFailed": "無法輸出影片",
+  "invalid": "程式碼裡需要有 `function draw(`，這次改動沒有儲存",
   "timeout": "程式執行逾時，請減少每格的繪製量。",
   "preview": "預覽",
   "play": "播放",

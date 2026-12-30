@@ -18,6 +18,7 @@
   "render": "動画を書き出す",
   "rendering": "書き出し中 {percent}%",
   "renderFailed": "動画を書き出せませんでした",
+  "invalid": "コードに `function draw(` が必要です。変更は保存されていません",
   "timeout": "描画がタイムアウトしました。フレームごとの処理を減らしてください。",
   "preview": "プレビュー",
   "play": "再生",

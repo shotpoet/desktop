@@ -12,6 +12,7 @@ fn caption(label: &str, p: Palette) -> Div {
 impl Canvas {
     fn motion_settings(&self, studio: &Studio, editable: bool, p: Palette, cx: &Context<Self>) -> AnyElement {
         let settings = &studio.settings;
+        let edit = self.inspector.active.as_ref();
         let owner = self.owner();
         let writing = studio.writing;
         let written = studio.source.written();
@@ -20,7 +21,11 @@ impl Canvas {
         if owner {
             let request = &studio.request;
             let count = request.read(cx).value().trim().chars().count();
-            let too_long = if count == 0 && !written { studio.source.code.trim().chars().count() > 2000 } else { count > 2000 };
+            let too_long = if count == 0 && !written {
+                edit.is_some_and(|e| string(&e.value["text"]).trim().chars().count() > 2000)
+            } else {
+                count > 2000
+            };
             side = side
                 .child(
                     div()
@@ -61,8 +66,7 @@ impl Canvas {
                                     || self.busy
                                     || self.loading
                                     || self.failed
-                                    || !studio.can_write(cx)
-                                    || self.inspector.active.as_ref().is_none_or(|e| e.save_error.is_some() || e.composing(cx)),
+                                    || edit.is_none_or(|e| !studio.can_write(e, cx) || e.save_error.is_some() || e.composing(cx)),
                             )
                             .on_click(cx.listener(|this, _, _, cx| this.write_motion(cx))),
                         ),
@@ -85,13 +89,23 @@ impl Canvas {
                 .text_color(if selected { p.inverse } else { p.secondary })
                 .child(r)
                 .when(!disabled && !selected, |b| {
-                    b.cursor_pointer()
-                        .hover(|b| b.bg(p.alpha2))
-                        .on_click(cx.listener(move |this, _, window, cx| this.edit_settings(Some(r), 0, window, cx)))
+                    b.cursor_pointer().hover(|b| b.bg(p.alpha2)).on_click(cx.listener(move |this, _, window, cx| {
+                        if let Some(studio) = &this.inspector.motion {
+                            let settings = Settings { ratio: r, ..studio.settings };
+                            this.edit_settings(settings, window, cx);
+                        }
+                    }))
                 })
         }));
         let seconds = settings.seconds;
-        let step = |delta| cx.listener(move |this: &mut Canvas, _: &ClickEvent, window, cx| this.edit_settings(None, delta, window, cx));
+        let step = |delta: i32| {
+            cx.listener(move |this: &mut Canvas, _: &ClickEvent, window, cx| {
+                if let Some(studio) = &this.inspector.motion {
+                    let seconds = studio.settings.seconds.saturating_add_signed(delta).clamp(1, MAX_SECONDS);
+                    this.edit_settings(Settings { seconds, ..studio.settings }, window, cx);
+                }
+            })
+        };
         side = side.child(caption("common.ratio", p)).child(ratio).child(
             div()
                 .h_flex()
@@ -280,11 +294,13 @@ impl Canvas {
         }
         let id = self.inspector.motion.as_ref()?.source.node.clone();
         let Some(node) = self.node(&id).filter(|n| n["kind"] == "text" && !self.denied).cloned() else {
-            self.cancel_motion(false, cx);
-            self.end_motion(window, cx);
+            self.close_motion(window, cx);
             return None;
         };
         self.bind_editor(&node, window, cx);
+        if let Some(edit) = &mut self.inspector.active {
+            edit.motion = true;
+        }
         let source = self.motion_source()?;
         let editable = !self.read_only && !self.locked(&node);
         let studio = self.inspector.motion.as_mut()?;
@@ -340,7 +356,8 @@ impl Canvas {
                     .p(px(10.))
                     .font_family(if cfg!(target_os = "macos") { "Menlo" } else { "monospace" })
                     .child(Textarea::new(&edit.editor).h(px(height - 20.)).appearance(false).bordered(false).disabled(!editable || locked)),
-            );
+            )
+            .children(edit.withheld().map(|text| div().t_caption().text_color(p.warning).child(text)));
         let mut body = div().size_full().v_flex().bg(p.surface).text_color(p.primary).track_focus(&self.focus).child(header);
         if edit.save_error.is_some() {
             body = body.child(self.conflict(edit, cx));

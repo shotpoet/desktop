@@ -704,7 +704,7 @@ impl Canvas {
             let retrying = edit.save_error == Some(SaveError::Retrying);
             edit.save_error = None;
             edit.reconcile(&latest, false, sheet, &self.store, window, cx);
-            if edit.save_error.is_none() && edit.dirty() {
+            if edit.save_error.is_none() && edit.dirty() && !edit.broken() {
                 edit.retrying_text = retrying && edit.value["text"] != edit.base["text"];
                 pending.push(edit.begin_save());
             }
