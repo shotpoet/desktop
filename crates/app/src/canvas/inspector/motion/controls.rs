@@ -1,7 +1,10 @@
 //! 代码成片的预览、播放位置和输出设置
 
 use super::*;
-use crate::canvas::surface::tool;
+use crate::canvas::{
+    repaint::{slider, slider_fraction},
+    surface::tool,
+};
 use crate::workspace::chrome;
 use shotpoet_motion::{MAX_SECONDS, RATIOS};
 
@@ -97,34 +100,9 @@ impl Canvas {
                     }))
                 })
         }));
-        let seconds = settings.seconds;
-        let step = |delta: i32| {
-            cx.listener(move |this: &mut Canvas, _: &ClickEvent, window, cx| {
-                if let Some(studio) = &this.inspector.motion {
-                    let seconds = studio.settings.seconds.saturating_add_signed(delta).clamp(1, MAX_SECONDS);
-                    this.edit_settings(Settings { seconds, ..studio.settings }, window, cx);
-                }
-            })
-        };
-        side = side.child(caption("common.ratio", p)).child(ratio).child(
-            div()
-                .h_flex()
-                .flex_none()
-                .items_center()
-                .gap(px(9.))
-                .child(caption("common.duration", p))
-                .child(div().flex_1())
-                .child(button::outline("motion-less", "−").small().disabled(disabled || seconds <= 1).on_click(step(-1)))
-                .child(
-                    div()
-                        .t_body()
-                        .tabular()
-                        .min_w(px(54.))
-                        .text_center()
-                        .child(t_with("canvas.director.secondsValue", &[("count", seconds.to_string())])),
-                )
-                .child(button::outline("motion-more", "+").small().disabled(disabled || seconds >= MAX_SECONDS).on_click(step(1))),
-        );
+        let duration =
+            div().v_flex().flex_none().gap(px(8.)).child(caption("common.duration", p)).child(self.duration(studio, disabled, p, cx));
+        side = side.child(caption("common.ratio", p)).child(ratio).child(duration);
         if !studio.source.images.is_empty() {
             side = side.child(
                 div().t_caption().text_color(p.secondary).child(t_with("canvasMotion.images", &[("count", studio.images().to_string())])),
@@ -177,21 +155,72 @@ impl Canvas {
         panel.into_any_element()
     }
 
-    fn scrub_motion(&mut self, x: Pixels, cx: &mut Context<Self>) {
+    fn duration(&self, studio: &Studio, disabled: bool, p: Palette, cx: &Context<Self>) -> Stateful<Div> {
+        let seconds = studio.settings.seconds;
+        let label = t_with("canvas.director.secondsValue", &[("count", seconds.to_string())]);
+        let fraction = (seconds - 1) as f32 / (MAX_SECONDS - 1) as f32;
+        slider("motion-seconds", label.clone(), fraction, &studio.slider, p)
+            .role(Role::Slider)
+            .aria_label(t("common.duration"))
+            .aria_min_numeric_value(1.)
+            .aria_max_numeric_value(f64::from(MAX_SECONDS))
+            .aria_numeric_value(f64::from(seconds))
+            .aria_numeric_value_step(1.)
+            .aria_value(label)
+            .track_focus(&studio.slider_focus)
+            .when(disabled, |d| d.opacity(0.48).cursor_default())
+            .when(!disabled, |d| {
+                d.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                        let Some(s) = &mut this.inspector.motion else { return };
+                        s.slider_focus.focus(window, cx);
+                        s.drag = Some(Drag::Seconds);
+                        this.drag_motion(event.position.x, cx);
+                    }),
+                )
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    let Some(s) = this.inspector.motion.as_ref().filter(|s| s.drag.is_none()) else { return };
+                    let now = s.settings.seconds;
+                    let seconds = match event.keystroke.key.as_str() {
+                        "left" | "down" => now - 1,
+                        "right" | "up" => now + 1,
+                        "home" => 1,
+                        "end" => MAX_SECONDS,
+                        _ => return,
+                    };
+                    this.edit_settings(Settings { seconds: seconds.clamp(1, MAX_SECONDS), ..s.settings }, window, cx);
+                    cx.stop_propagation();
+                }))
+            })
+    }
+
+    fn drag_motion(&mut self, x: Pixels, cx: &mut Context<Self>) {
         let Some(s) = &mut self.inspector.motion else { return };
-        if !s.drag || s.frame.is_none() {
-            return;
+        match s.drag {
+            Some(Drag::Time) if s.ready => {
+                let bounds = s.bounds.get();
+                let part = f32::from(x - bounds.left()) / f32::from(bounds.size.width).max(1.);
+                s.seek(f64::from(part) * f64::from(s.settings.seconds), false);
+            }
+            Some(Drag::Seconds) => {
+                s.settings.seconds = 1 + (slider_fraction(x, &s.slider) * (MAX_SECONDS - 1) as f32).round() as u32;
+            }
+            _ => return,
         }
-        let bounds = s.bounds.get();
-        let part = f32::from(x - bounds.left()) / f32::from(bounds.size.width).max(1.);
-        s.seek(f64::from(part) * f64::from(s.settings.seconds), false);
         cx.notify();
     }
 
+    // 松开滑块时才写回代码并重新载入预览
+    fn drop_motion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = &mut self.inspector.motion else { return };
+        if s.drag.take() == Some(Drag::Seconds) {
+            let settings = s.settings.clone();
+            self.edit_settings(settings, window, cx);
+        }
+    }
+
     fn motion_preview(&self, s: &Studio, p: Palette, cx: &Context<Self>) -> Div {
-        let showing = s.frame.is_some();
-        let busy = s.progress.is_some() || s.writing;
-        let playing = s.playing();
         let mut screen = div()
             .relative()
             .flex_1()
@@ -205,31 +234,17 @@ impl Canvas {
             .bg(p.background);
         if let Some(frame) = &s.frame {
             screen = screen.child(img(frame.clone()).size_full().object_fit(ObjectFit::Contain));
-        } else {
-            let mut state = div().v_flex().items_center().gap(px(14.)).px(px(30.)).t_body().text_center().text_color(p.secondary);
-            if let Some(error) = &s.error {
-                state = state.child(div().max_h(px(72.)).overflow_hidden().text_color(p.warning).child(error.clone()));
-            }
-            if !s.source.written() {
-                state = state.child(t("canvasMotion.empty"));
-            } else if s.job.is_some() || busy {
-                state = state.child(if s.uploading {
-                    t("canvasMotion.uploading")
-                } else if let Some(percent) = s.progress {
-                    t_with("canvasMotion.rendering", &[("percent", percent.to_string())])
-                } else if s.writing {
-                    t("canvasMotion.writing")
-                } else {
-                    t("canvasMotion.preparing")
-                });
+        } else if s.error.is_none() {
+            let state = if !s.source.written() {
+                t("canvasMotion.empty")
+            } else if s.uploading {
+                t("canvasMotion.uploading")
+            } else if let Some(percent) = s.progress {
+                t_with("canvasMotion.rendering", &[("percent", percent.to_string())])
             } else {
-                state = state.child(
-                    button::dark("motion-preview", t("canvasMotion.preview"))
-                        .icon("play")
-                        .on_click(cx.listener(|this, _, _, cx| this.start_motion(true, cx))),
-                );
-            }
-            screen = screen.child(state);
+                t("canvasMotion.preparing")
+            };
+            screen = screen.child(div().px(px(30.)).t_body().text_center().text_color(p.secondary).child(state));
         }
         let ratio = relative((s.time / f64::from(s.settings.seconds)).clamp(0., 1.) as f32);
         let track = div()
@@ -250,37 +265,60 @@ impl Canvas {
                     .child(div().h_full().rounded_full().w(ratio).bg(p.accent))
                     .child(div().absolute().size(px(12.)).left(ratio).ml(px(-6.)).top(px(-4.)).rounded_full().bg(p.accent)),
             )
-            .when(showing, |d| {
+            .when(s.ready, |d| {
                 d.cursor_pointer().on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, event: &MouseDownEvent, window, cx| {
                         this.focus.focus(window, cx);
                         if let Some(s) = &mut this.inspector.motion {
-                            s.drag = true;
+                            s.drag = Some(Drag::Time);
                         }
-                        this.scrub_motion(event.position.x, cx);
+                        this.drag_motion(event.position.x, cx);
                     }),
                 )
             });
-        let control = if playing { ("pause", "canvasMotion.pause") } else { ("play", "canvasMotion.play") };
+        let enabled = s.ready || s.error.is_some();
+        let control = if s.playing { ("pause", "canvasMotion.pause") } else { ("play", "canvasMotion.play") };
         let bar = div()
             .h_flex()
             .flex_none()
             .items_center()
             .gap(px(14.))
-            .when(!showing, |d| d.opacity(0.46))
-            .child(tool("motion-play", control.0, control.1, false, p).when(showing, |d| {
+            .when(!enabled, |d| d.opacity(0.46))
+            .child(tool("motion-play", control.0, control.1, false, p).when(enabled, |d| {
                 d.on_click(cx.listener(|this, _, window, cx| {
                     this.focus.focus(window, cx);
-                    if let Some(s) = &mut this.inspector.motion {
-                        s.seek(s.time, !s.playing());
-                        cx.notify();
-                    }
+                    this.toggle_motion(cx);
                 }))
             }))
             .child(track)
             .child(div().t_caption().text_color(p.secondary).tabular().child(format!("{:.1} / {:.1}", s.time, s.settings.seconds as f64)));
-        div().v_flex().flex_1().min_h_0().gap(px(8.)).child(screen).child(bar)
+        let error = s.error.as_ref().map(|error| {
+            div()
+                .flex_none()
+                .max_h(px(72.))
+                .overflow_hidden()
+                .rounded(px(12.))
+                .bg(p.alpha1)
+                .px(px(12.))
+                .py(px(8.))
+                .t_caption()
+                .text_color(p.warning)
+                .child(error.clone())
+        });
+        div().v_flex().flex_1().min_h_0().gap(px(8.)).child(screen).children(error).child(bar)
+    }
+
+    // 报错后按播放键重新载入
+    fn toggle_motion(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = &mut self.inspector.motion else { return };
+        if s.ready {
+            s.seek(s.time, !s.playing);
+            cx.notify();
+        } else if s.error.is_some() {
+            s.playing = true;
+            self.start_motion(true, cx);
+        }
     }
 
     pub(in crate::canvas) fn motion_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -318,9 +356,17 @@ impl Canvas {
             }
             studio.source = source;
             studio.images = None;
-            studio.stop(cx);
+            studio.halt();
+            studio.drag = None;
             studio.error = active.then(|| t("canvasMotion.changed"));
+            if !studio.source.written() {
+                studio.clear(cx);
+            }
         }
+        if studio.source.written() && studio.job.is_none() && studio.progress.is_none() && studio.error.is_none() {
+            self.start_motion(true, cx);
+        }
+        let studio = self.inspector.motion.as_ref()?;
         let edit = self.inspector.active.as_ref()?;
         let p = cx.theme();
         let locked = studio.progress.is_some() || studio.writing;
@@ -384,34 +430,17 @@ impl Canvas {
                     )
                     .child(self.motion_settings(studio, editable, p, cx)),
             )
-            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| this.scrub_motion(e.position.x, cx)))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _, _, _| {
-                    if let Some(s) = &mut this.inspector.motion {
-                        s.drag = false;
-                    }
-                }),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|this, _, _, _| {
-                    if let Some(s) = &mut this.inspector.motion {
-                        s.drag = false;
-                    }
-                }),
-            )
+            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| this.drag_motion(e.position.x, cx)))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, window, cx| this.drop_motion(window, cx)))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, window, cx| this.drop_motion(window, cx)))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let Some(s) = &mut this.inspector.motion else { return };
                 let key = &event.keystroke;
                 match key.key.as_str() {
                     "escape" if s.progress.is_some() && !s.uploading => this.cancel_motion(false, cx),
                     "escape" => this.end_motion(window, cx),
-                    "space" if this.focus.is_focused(window) && s.frame.is_some() => {
-                        s.seek(s.time, !s.playing());
-                        cx.notify();
-                    }
-                    "left" | "right" if this.focus.is_focused(window) && s.frame.is_some() => {
+                    "space" if this.focus.is_focused(window) => this.toggle_motion(cx),
+                    "left" | "right" if this.focus.is_focused(window) && s.ready => {
                         let step = if key.modifiers.shift { 1. } else { 1. / f64::from(shotpoet_motion::FPS) };
                         s.seek(s.time + if key.key == "left" { -step } else { step }, false);
                         cx.notify();

@@ -101,6 +101,12 @@ impl Drop for Job {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Drag {
+    Time,
+    Seconds,
+}
+
 pub(super) struct Studio {
     source: Source,
     request: Entity<TextareaState>,
@@ -110,9 +116,14 @@ pub(super) struct Studio {
     job: Option<Job>,
     clock: Option<watch::Sender<Clock>>,
     frame: Option<Arc<RenderImage>>,
+    // 当前代码已画出第一帧
+    ready: bool,
+    playing: bool,
     time: f64,
     bounds: BoundsCell,
-    drag: bool,
+    drag: Option<Drag>,
+    slider: BoundsCell,
+    slider_focus: FocusHandle,
     progress: Option<u32>,
     uploading: bool,
     writing: bool,
@@ -120,24 +131,28 @@ pub(super) struct Studio {
 }
 
 impl Studio {
-    fn playing(&self) -> bool {
-        self.clock.as_ref().is_some_and(|clock| clock.borrow().since.is_some())
-    }
-
     fn seek(&mut self, time: f64, play: bool) {
         self.time = time.clamp(0., f64::from(self.settings.seconds));
-        if let Some(clock) = &self.clock {
+        self.playing = play;
+        if self.ready
+            && let Some(clock) = &self.clock
+        {
             clock.send_replace(Clock { time: self.time, since: play.then(Instant::now) });
         }
     }
 
-    fn stop(&mut self, cx: &mut App) {
+    // 保留最后一帧、播放位置与播放状态，重新载入后接着播放
+    fn halt(&mut self) {
         self.clock = None;
         self.job = None;
-        self.drag = false;
+        self.ready = false;
+        self.drag = self.drag.filter(|drag| *drag == Drag::Seconds);
         self.progress = None;
         self.uploading = false;
-        self.time = 0.;
+    }
+
+    fn clear(&mut self, cx: &mut App) {
+        self.halt();
         if let Some(frame) = self.frame.take() {
             cx.drop_image(frame, None);
         }
@@ -222,9 +237,13 @@ impl Canvas {
             job: None,
             clock: None,
             frame: None,
+            ready: false,
+            playing: true,
             time: 0.,
             bounds: BoundsCell::default(),
-            drag: false,
+            drag: None,
+            slider: BoundsCell::default(),
+            slider_focus: cx.focus_handle().tab_stop(true),
             progress: None,
             uploading: false,
             writing: false,
@@ -262,13 +281,17 @@ impl Canvas {
         self.close_motion(window, cx);
     }
 
-    fn close_motion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn drop_studio(&mut self, cx: &mut Context<Self>) {
         if let Some(mut studio) = self.inspector.motion.take() {
-            studio.stop(cx);
+            studio.clear(cx);
         }
         if let Some(edit) = &mut self.inspector.active {
             edit.motion = edit.broken();
         }
+    }
+
+    fn close_motion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.drop_studio(cx);
         self.inspector.motion_requests.retain(|_, input| !input.read(cx).value().trim().is_empty());
         self.focus.focus(window, cx);
         cx.notify();
@@ -311,8 +334,6 @@ impl Canvas {
         let Some(s) = self.inspector.motion.as_mut().filter(|s| s.can_write(edit, cx) && s.progress.is_none()) else { return };
         let body = json!({"request":s.request.read(cx).value().trim(),"ratio":s.settings.ratio,
             "seconds":s.settings.seconds,"images":s.images()});
-        s.stop(cx);
-        s.error = None;
         s.writing = true;
         self.save_and_send(Method::POST, "motion", body, cx);
     }
@@ -345,10 +366,11 @@ impl Canvas {
         let Some(source) = self.motion_source().filter(Source::written) else { return };
         let client = self.client(cx);
         let Some(studio) = self.inspector.motion.as_mut().filter(|s| s.source == source && s.progress.is_none()) else { return };
-        studio.stop(cx);
+        studio.halt();
         studio.error = None;
         let clock = if preview {
-            let (tx, rx) = watch::channel(Clock { time: 0., since: None });
+            studio.time = studio.time.min(f64::from(studio.settings.seconds));
+            let (tx, rx) = watch::channel(Clock { time: studio.time, since: None });
             studio.clock = Some(tx);
             Some(rx)
         } else {
@@ -375,7 +397,7 @@ impl Canvas {
         match event {
             Event::Images(count) => studio.images = Some(count),
             Event::Frame(at, mut bytes) => {
-                let (w, h) = studio.settings.size(true);
+                let (w, h) = Settings::read(&source.code).size(true);
                 for px in bytes.as_chunks_mut::<4>().0 {
                     px.swap(0, 2);
                 }
@@ -384,8 +406,10 @@ impl Canvas {
                 studio.time = at;
                 if let Some(old) = studio.frame.replace(frame) {
                     cx.drop_image(old, None);
-                } else {
-                    studio.seek(at, true);
+                }
+                if !studio.ready {
+                    studio.ready = true;
+                    studio.seek(at, studio.playing);
                 }
             }
             Event::Progress(value) => studio.progress = Some(value),
@@ -398,7 +422,8 @@ impl Canvas {
                 return false;
             }
             Event::Error(detail) => {
-                studio.stop(cx);
+                studio.halt();
+                studio.playing = false;
                 studio.error = Some(if detail.contains("timeout") || detail.contains("interrupted") {
                     t("canvasMotion.timeout")
                 } else {
@@ -412,7 +437,7 @@ impl Canvas {
 
     fn cancel_motion(&mut self, changed: bool, cx: &mut Context<Self>) {
         if let Some(studio) = &mut self.inspector.motion {
-            studio.stop(cx);
+            studio.halt();
             studio.error = changed.then(|| t("canvasMotion.changed"));
             cx.notify();
         }
@@ -441,7 +466,7 @@ impl Canvas {
             |this, done, _, cx| {
                 if this.inspector.motion.as_ref().is_some_and(|studio| studio.uploading) {
                     if done {
-                        this.inspector.motion = None;
+                        this.drop_studio(cx);
                         this.anchor = None;
                     } else {
                         this.cancel_motion(false, cx);

@@ -3,7 +3,7 @@
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{Dot, Frame, Mode, Repaint};
+use super::{Dot, Frame, Mode, Repaint, slider_fraction};
 use crate::i18n::t_with;
 use crate::theme::{ThemeExt, Typography};
 use crate::ui::tooltip;
@@ -106,9 +106,7 @@ impl Repaint {
                 self.grid.set_line(*vertical, *index, (if *vertical { x } else { y }) - *offset);
             }
             Drag::Size => {
-                let rail = self.slider.get();
-                let fraction = (position.x - rail.origin.x - px(24.)) / (rail.size.width - px(32.)).max(px(1.));
-                self.brush = 1. + (fraction.clamp(0., 1.) * 39.).round();
+                self.brush = 1. + (slider_fraction(position.x, &self.slider) * 39.).round();
             }
             Drag::Frame { grip, start, size, frame } => {
                 let dx = (position.x - start.x) / size.width.max(px(1.));

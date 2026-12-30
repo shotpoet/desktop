@@ -20,7 +20,6 @@
   "renderFailed": "No se pudo exportar el vídeo",
   "invalid": "El código necesita `function draw(`. Los cambios no se han guardado",
   "timeout": "Se agotó el tiempo de dibujo. Reduce el trabajo por fotograma.",
-  "preview": "Vista previa",
   "play": "Reproducir",
   "pause": "Pausar",
   "preparing": "Cargando vista previa…",

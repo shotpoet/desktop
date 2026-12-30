@@ -16,6 +16,7 @@ use crate::{
     theme::ThemeExt,
     ui::popup::BoundsCell,
 };
+pub(super) use controls::{slider, slider_fraction};
 use layer::Drag;
 pub(super) use picture::{Picture, image_file, inspect, upright};
 pub(super) use raster::Prepare;
