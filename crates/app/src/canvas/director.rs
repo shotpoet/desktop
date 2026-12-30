@@ -37,6 +37,16 @@ enum Mode {
     Joint,
 }
 
+/// 同一项的连续改动按它并为一步撤销
+#[derive(Clone, PartialEq)]
+enum Token {
+    Number(fields::Target),
+    Name(String),
+}
+
+const MERGE: Duration = Duration::from_millis(800);
+const HISTORY: usize = 100;
+
 #[derive(PartialEq)]
 enum Issue {
     SaveFailed,
@@ -53,7 +63,7 @@ pub(super) struct Studio {
     picking: Option<characters::Picker>,
     number: Option<fields::Editor>,
     slider: Option<fields::Slider>,
-    last_number: Option<(fields::Target, Instant)>,
+    last_edit: Option<(Token, Instant)>,
     action: usize,
     capture: Option<capture::Capture>,
     action_bounds: ui::popup::BoundsCell,
@@ -109,7 +119,7 @@ impl Studio {
             picking: None,
             number: None,
             slider: None,
-            last_number: None,
+            last_edit: None,
             action: 0,
             capture: None,
             action_bounds: Default::default(),
@@ -157,14 +167,26 @@ impl Studio {
 
     fn checkpoint(&mut self, old: Value) {
         if self.scene != old {
-            self.last_number = None;
-            if self.before.len() >= 80 {
+            self.last_edit = None;
+            if self.before.len() >= HISTORY {
                 self.before.remove(0);
             }
             self.before.push(old);
             self.after.clear();
             self.normalize();
         }
+    }
+
+    /// 与上一次同属一项且间隔不超过 `MERGE` 的改动并入同一步
+    fn edit_as(&mut self, token: Token, edit: impl FnOnce(&mut Self)) {
+        let join = self.last_edit.as_ref().is_some_and(|(last, at)| *last == token && at.elapsed() < MERGE);
+        let old = self.scene.clone();
+        edit(self);
+        if self.scene == old {
+            return;
+        }
+        if join { self.normalize() } else { self.checkpoint(old) }
+        self.last_edit = Some((token, Instant::now()));
     }
 
     fn current(&self) -> &Value {
@@ -316,7 +338,11 @@ impl Canvas {
         let old = d.scene.clone();
         edit(d);
         d.checkpoint(old);
-        if d.issue.is_some() {
+        self.scene_edited(cx);
+    }
+
+    fn scene_edited(&mut self, cx: &mut Context<Self>) {
+        if self.director.as_ref().is_some_and(|d| d.issue.is_some()) {
             self.director_sync(cx);
         }
         self.plan_save(cx);

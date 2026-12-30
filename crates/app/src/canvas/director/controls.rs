@@ -132,13 +132,18 @@ impl Canvas {
                     this.focus.focus(window, cx);
                 }
                 if matches!(event, InputEvent::Change) {
+                    if this.read_only {
+                        return;
+                    }
+                    let Some(d) = this.director.as_mut().filter(|d| d.finish.is_none() && !d.forking) else { return };
                     let value = input.read(cx).value().to_string();
-                    this.edit_scene(cx, |d| {
+                    d.edit_as(Token::Name(id.clone()), |d| {
                         let target = if let Some(n) = d.item { &mut d.scene["items"][n] } else { d.camera() };
                         if target["id"] == id {
                             target["name"] = json!(value);
                         }
                     });
+                    this.scene_edited(cx);
                 }
             })
             .detach();
