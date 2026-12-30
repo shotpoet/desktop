@@ -458,12 +458,34 @@ impl Canvas {
     }
 
     fn fit(&mut self, selection: bool) {
-        let Some(r) = self.extent(selection) else { return };
+        if let Some(rect) = self.extent(selection) {
+            (self.camera, self.scale) = self.framing(rect);
+        }
+    }
+
+    fn show(&mut self, selection: bool, cx: &mut Context<Self>) {
+        if let Some(rect) = self.extent(selection) {
+            self.glide_to(self.framing(rect), cx);
+        }
+    }
+
+    /// 镜头滑到指定位置，减少动态效果时直接到位
+    fn glide_to(&mut self, to: (XY, f32), cx: &mut Context<Self>) {
+        self.viewport_changed(cx);
+        let from = (self.camera, self.scale);
+        if cx.reduce_motion() || from == to {
+            (self.camera, self.scale) = to;
+        } else {
+            self.focus_glide = Some(surface::Glide::new(from, to));
+        }
+    }
+
+    fn framing(&self, r: Rect) -> (XY, f32) {
         let center = self.center();
         let w = (self.size.0 - self.inspector_width() - 164.).max(120.);
         let h = (self.size.1 - 166.).max(120.);
-        self.scale = (w / r.w).min(h / (r.h + HEAD)).clamp(0.05, 1.);
-        self.camera = (center.0 - (r.x + r.w / 2.) * self.scale, center.1 - (r.y + r.h / 2.) * self.scale);
+        let scale = (w / r.w).min(h / (r.h + HEAD)).clamp(0.05, 1.);
+        ((center.0 - (r.x + r.w / 2.) * scale, center.1 - (r.y + r.h / 2.) * scale), scale)
     }
 
     fn zoom(&mut self, pos: XY, scale: f32, cx: &mut Context<Self>) {
@@ -701,8 +723,7 @@ impl Canvas {
             )
         })
         .child(tool("board-fit", "fit", "canvas.hud.fitAll", false, p).on_click(cx.listener(|this, _, _, cx| {
-            this.fit(false);
-            this.viewport_changed(cx);
+            this.show(false, cx);
         })))
         .child(
             tool("board-minus", "minus", "canvas.hud.zoomOut", false, p)

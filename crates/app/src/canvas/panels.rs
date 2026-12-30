@@ -569,8 +569,7 @@ impl Canvas {
                 if single && !cut {
                     body = body.child(item("zoom-focus", "canvas.menu.fitTree").on_click(cx.listener(|this, _, _, cx| {
                         this.panel = None;
-                        this.fit_tree();
-                        this.viewport_changed(cx);
+                        this.show_tree(cx);
                     })));
                 }
                 if !self.auto && !cut {
@@ -662,13 +661,11 @@ impl Canvas {
                 .child(item("select", "canvas.menu.selectAll").on_click(cx.listener(|this, _, _, cx| this.select_all(cx))))
                 .child(item("zoom-focus", "canvas.menu.fitCurrentTree").on_click(cx.listener(|this, _, _, cx| {
                     this.panel = None;
-                    this.fit_tree();
-                    this.viewport_changed(cx);
+                    this.show_tree(cx);
                 })))
                 .child(item("zoom-focus", "canvas.menu.fitAll").on_click(cx.listener(|this, _, _, cx| {
                     this.panel = None;
-                    this.fit(false);
-                    this.viewport_changed(cx);
+                    this.show(false, cx);
                 })))
                 .child(item("zoom-in", "canvas.menu.actualSize").on_click(cx.listener(|this, _, _, cx| {
                     this.panel = None;

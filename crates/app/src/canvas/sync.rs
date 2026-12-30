@@ -773,7 +773,8 @@ impl Canvas {
     }
 
     fn viewport(&self) -> Value {
-        json!({"x":self.camera.0,"y":self.camera.1,"scale":self.scale})
+        let (camera, scale) = self.focus_glide.as_ref().map_or((self.camera, self.scale), |glide| glide.to);
+        json!({"x":camera.0,"y":camera.1,"scale":scale})
     }
 
     pub(super) fn viewport_changed(&mut self, cx: &mut Context<Self>) {

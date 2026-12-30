@@ -449,6 +449,18 @@ impl Canvas {
     }
 
     pub(super) fn fit_tree(&mut self) {
+        if let Some(rect) = self.tree_extent() {
+            (self.camera, self.scale) = self.framing(rect);
+        }
+    }
+
+    pub(super) fn show_tree(&mut self, cx: &mut Context<Self>) {
+        if let Some(rect) = self.tree_extent() {
+            self.glide_to(self.framing(rect), cx);
+        }
+    }
+
+    fn tree_extent(&mut self) -> Option<Rect> {
         let Some(id) = self.selected.last().cloned().or_else(|| {
             self.nodes
                 .iter()
@@ -456,7 +468,7 @@ impl Canvas {
                 .max_by_key(|n| n["createdAt"].as_i64())
                 .map(|n| key(n).to_owned())
         }) else {
-            return self.fit(false);
+            return self.extent(false);
         };
         let mut seen = HashSet::new();
         let mut current = id.as_str();
@@ -469,8 +481,9 @@ impl Canvas {
         let root = current.to_owned();
         let selection = std::mem::replace(&mut self.selected, vec![root]);
         self.selected = self.subtree().into_iter().map(str::to_owned).collect();
-        self.fit(true);
+        let rect = self.extent(true);
         self.selected = selection;
+        rect
     }
 
     fn follow(&mut self, arrow: &str, cx: &mut Context<Self>) {
@@ -581,11 +594,10 @@ impl Canvas {
             (true, "f") => self.quick_find(window, cx),
             (true, "0") | (false, "f") if !mods.shift => {
                 if command {
-                    self.fit(false)
+                    self.show(false, cx)
                 } else {
-                    self.fit_tree()
+                    self.show_tree(cx)
                 }
-                self.viewport_changed(cx);
             }
             (true, "1") => self.zoom(self.center(), 1., cx),
             (false, "enter") => {

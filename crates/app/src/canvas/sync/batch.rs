@@ -102,8 +102,7 @@ impl History {
             canvas.frames.retain(|f| !array(&reply["frames"]).iter().any(|gone| key(gone) == key(f)));
             if selected && let Some(source) = self.source.as_ref().filter(|source| canvas.boxes.contains_key(*source)) {
                 canvas.select(vec![source.clone()], cx);
-                canvas.fit(true);
-                canvas.viewport_changed(cx);
+                canvas.show(true, cx);
             } else if canvas.selected.iter().any(|id| self.members.contains(id)) {
                 let remaining = canvas.selected.iter().filter(|id| !self.members.contains(id)).cloned().collect();
                 canvas.select(remaining, cx);

@@ -232,8 +232,7 @@ impl Canvas {
         if !ids.is_empty() {
             self.stop_following(cx);
             self.select(ids, cx);
-            self.fit(true);
-            self.viewport_changed(cx);
+            self.show(true, cx);
         }
         self.focus.focus(window, cx);
         cx.notify();
