@@ -3,6 +3,7 @@
   "changed": "Tu permiso de edición ha cambiado. Puedes ver el texto sin enviar en la parte superior del lienzo.",
   "hint": "Aquí se conserva el texto que no enviaste antes del cambio de permisos. Se borra al salir del lienzo o revocar el enlace. Si recuperas el permiso de edición, envíalo manualmente.",
   "leave": "Al salir del lienzo se borrará el texto sin enviar que se conserva aquí.",
+  "workspace": "El espacio de trabajo anterior no está disponible y el texto siguiente no se guardó. Copia lo que necesites. Al cerrar esta ventana se borrará.",
   "name": "Nombre",
   "text": "Texto del nodo",
   "prompt": "Instrucción",

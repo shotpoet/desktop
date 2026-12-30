@@ -52,6 +52,7 @@ mod sync;
 mod title;
 mod toolbar;
 mod transfer;
+pub(crate) use guest::{UnsavedEntry, text_panel};
 use layout::{HEAD, Rect, XY, array, key, media, num, output, preview, prompt, snap};
 use sync::{Command, Placement, Queued};
 
@@ -110,6 +111,8 @@ pub struct Canvas {
     denied: bool,
     access_epoch: u64,
     guest_notes: guest::Notes,
+    /// 失去访问权限时尚未保存的文字，由根视图在切换工作区时取走
+    unsaved_text: Vec<UnsavedEntry>,
     client_key: String,
     board: String,
     name: String,
@@ -247,6 +250,7 @@ impl Canvas {
             denied: false,
             access_epoch: 0,
             guest_notes: Default::default(),
+            unsaved_text: Vec::new(),
             selected: {
                 let mut seen = HashSet::new();
                 target.selected.iter().filter(|key| seen.insert(key.as_str())).cloned().collect()

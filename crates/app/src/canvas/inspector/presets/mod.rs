@@ -283,6 +283,15 @@ impl Canvas {
         form.dirty(cx).then(|| t_with("canvasCuts.other", &[("name", t("composer.presets.title"))]))
     }
 
+    pub(in crate::canvas) fn collect_preset_text(&self, notes: &mut crate::canvas::guest::Notes, cx: &App) {
+        if let Some(Session { stage: Stage::Form(form), .. }) = &self.inspector.presets.session
+            && form.dirty(cx)
+        {
+            notes.add("composer.presets.name", &form.name.read(cx).value());
+            notes.add("composer.presets.text", &form.text.read(cx).value());
+        }
+    }
+
     pub(in crate::canvas) fn confirm_preset_discard(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(warning) = self.preset_warning(cx) else { return false };
         let Some(Session { stage: Stage::Form(form), .. }) = &self.inspector.presets.session else { return false };

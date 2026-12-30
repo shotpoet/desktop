@@ -179,6 +179,12 @@ impl Library {
         self.editor.as_ref().is_some_and(|edit| edit.dirty(cx))
     }
 
+    pub(in crate::canvas) fn collect_text(&self, notes: &mut guest::Notes, cx: &App) {
+        if let Some(editor) = self.editor.as_ref().filter(|editor| editor.dirty(cx)) {
+            editor.collect_text(notes, cx);
+        }
+    }
+
     fn reset_page(&mut self) {
         self.preview = None;
         self.count = PAGE;

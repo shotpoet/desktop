@@ -255,6 +255,7 @@ impl Canvas {
     }
 
     pub(super) fn deny_access(&mut self, cx: &mut Context<Self>) {
+        self.keep_unsaved_text(cx);
         self.failed = true;
         self.denied = true;
         self.transfer = None;

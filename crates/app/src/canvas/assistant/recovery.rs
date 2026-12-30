@@ -5,7 +5,7 @@ use composer::Composer;
 
 pub(super) struct Saved {
     title: String,
-    composer: Composer,
+    pub(super) composer: Composer,
 }
 
 impl Composer {
