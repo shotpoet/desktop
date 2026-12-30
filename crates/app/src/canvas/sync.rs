@@ -1284,7 +1284,7 @@ impl Canvas {
                 }
                 if realtime {
                     let body = ordered.as_ref().unwrap_or(&request.body);
-                    let mut result = client.canvas_write(&id, request.method.clone(), &request.path, body).await;
+                    let mut result = request.send(&client, &id, body).await;
                     if request.method == Method::POST {
                         request.confirm_creation(&client, &id, &board, since, occupied, &mut result).await;
                     }
