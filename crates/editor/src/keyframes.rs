@@ -34,7 +34,7 @@ impl KeyframeProp {
     }
 }
 
-fn same_time(a: f64, b: f64) -> bool {
+pub(crate) fn same_time(a: f64, b: f64) -> bool {
     (a - b).abs() < SAME_FRAME
 }
 
