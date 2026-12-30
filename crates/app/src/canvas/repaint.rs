@@ -17,7 +17,7 @@ use crate::{
     ui::popup::BoundsCell,
 };
 use layer::Drag;
-pub(super) use picture::{Picture, image_file, inspect};
+pub(super) use picture::{Picture, image_file, inspect, upright};
 pub(super) use raster::Prepare;
 use raster::{Dot, Preview, Step};
 

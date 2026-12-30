@@ -2,7 +2,7 @@
 
 use super::{Frame, raster};
 use anyhow::{Result, ensure};
-use image::{DynamicImage, ImageDecoder as _, ImageReader, imageops::FilterType, metadata::Orientation};
+use image::{DynamicImage, ImageDecoder as _, ImageReader, Limits, imageops::FilterType, metadata::Orientation};
 use shotpoet_core::api::library::UploadFile;
 use std::{io::Cursor, sync::Arc};
 
@@ -21,8 +21,11 @@ pub(in crate::canvas) struct Info {
     pub(super) grid: Option<Grid>,
 }
 
-fn upright(bytes: &[u8]) -> Result<(DynamicImage, bool)> {
-    let mut decoder = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?.into_decoder()?;
+pub(in crate::canvas) fn upright(bytes: &[u8], mut limits: Limits) -> Result<(DynamicImage, bool)> {
+    let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    reader.limits(limits.clone());
+    let mut decoder = reader.into_decoder()?;
+    limits.reserve(decoder.total_bytes())?;
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
@@ -30,7 +33,7 @@ fn upright(bytes: &[u8]) -> Result<(DynamicImage, bool)> {
 }
 
 pub(in crate::canvas) fn inspect(source: Arc<gpui_kit::Image>, split: bool) -> Result<(Arc<gpui_kit::Image>, Info)> {
-    let (image, rotated) = upright(&source.bytes)?;
+    let (image, rotated) = upright(&source.bytes, Limits::default())?;
     let info = Info { size: (image.width(), image.height()), grid: split.then(|| Grid::detect(&image)) };
     if !rotated {
         return Ok((source, info));
@@ -59,7 +62,7 @@ pub(in crate::canvas) fn image_file(image: image::RgbaImage, label: &str) -> Res
 
 impl Picture {
     pub(in crate::canvas) fn files(self, data: &[u8], name: &str) -> Result<Vec<(usize, UploadFile)>> {
-        let (image, _) = upright(data)?;
+        let (image, _) = upright(data, Limits::default())?;
         ensure!(image.width() > 0 && image.height() > 0);
         let encode = |part: DynamicImage, suffix: String| image_file(part.into_rgba8(), &format!("{name} {suffix}"));
         let (result, suffix) = match self {

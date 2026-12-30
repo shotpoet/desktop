@@ -90,6 +90,8 @@ pub(super) struct Studio {
     source: Source,
     request: Entity<TextareaState>,
     settings: Settings,
+    // 实际读出的参考图数量
+    images: Option<usize>,
     job: Option<Job>,
     clock: Option<watch::Sender<Clock>>,
     frame: Option<Arc<RenderImage>>,
@@ -124,6 +126,10 @@ impl Studio {
         if let Some(frame) = self.frame.take() {
             cx.drop_image(frame, None);
         }
+    }
+
+    fn images(&self) -> usize {
+        self.images.unwrap_or(self.source.images.len())
     }
 
     fn can_write(&self, cx: &App) -> bool {
@@ -194,6 +200,7 @@ impl Canvas {
             .clone();
         self.inspector.motion = Some(Studio {
             settings: Settings::read(&source.code),
+            images: None,
             source,
             request,
             job: None,
@@ -253,7 +260,7 @@ impl Canvas {
         }
         let Some(s) = self.inspector.motion.as_mut().filter(|s| s.can_write(cx) && s.progress.is_none()) else { return };
         let body = json!({"request":s.request.read(cx).value().trim(),"ratio":s.settings.ratio,
-            "seconds":s.settings.seconds,"images":s.source.images.len()});
+            "seconds":s.settings.seconds,"images":s.images()});
         s.stop(cx);
         s.error = None;
         s.writing = true;
@@ -316,6 +323,7 @@ impl Canvas {
         let Some(studio) = self.inspector.motion.as_mut().filter(|s| &s.source == source && s.job.is_some()) else { return false };
         cx.notify();
         match event {
+            Event::Images(count) => studio.images = Some(count),
             Event::Frame(at, mut bytes) => {
                 let (w, h) = studio.settings.size(true);
                 for px in bytes.as_chunks_mut::<4>().0 {

@@ -113,10 +113,7 @@ impl Canvas {
         );
         if !studio.source.images.is_empty() {
             side = side.child(
-                div()
-                    .t_caption()
-                    .text_color(p.secondary)
-                    .child(t_with("canvasMotion.images", &[("count", studio.source.images.len().to_string())])),
+                div().t_caption().text_color(p.secondary).child(t_with("canvasMotion.images", &[("count", studio.images().to_string())])),
             );
         }
         let mut panel = div().w(px(330.)).flex_none().v_flex().h_full().border_l_1().border_color(p.border).child(side);
@@ -304,6 +301,7 @@ impl Canvas {
                 studio.settings = Settings::read(&source.code);
             }
             studio.source = source;
+            studio.images = None;
             studio.stop(cx);
             studio.error = active.then(|| t("canvasMotion.changed"));
         }
