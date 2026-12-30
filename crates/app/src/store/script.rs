@@ -11,6 +11,8 @@ use shotpoet_core::agent::{Episode, EpisodeSettings, ScriptPatch, ScriptSaved, S
 use super::*;
 use crate::i18n::t;
 
+mod notes;
+
 /// 编辑器所在页面的标识：同一页面较早发出、较晚到达的保存由服务端按序号忽略
 static CLIENT: LazyLock<String> = LazyLock::new(|| {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_nanos());
@@ -39,34 +41,59 @@ pub fn failure_text(error: &Error, fallback: &str) -> String {
 impl AppStore {
     /// 保存用户对剧本的改动并写回本地的工作台；`patch` 里的 `client` 与 `clientSeq` 由这里填
     pub fn save_script(&mut self, mut patch: ScriptPatch, cx: &mut Context<Self>) -> Task<Result<ScriptSaved, Error>> {
-        let Some(project) = self.project.clone() else { return Task::ready(Err(Error::Server(String::new()))) };
+        let Some(project) = self.project.clone().filter(|key| self.script_writable(key)) else {
+            return Task::ready(Err(Error::Server(String::new())));
+        };
         let client = self.client.clone();
-        let epoch = self.epoch;
-
-        patch.client = Some(CLIENT.clone());
+        let doc = patch
+            .episodes
+            .as_deref()
+            .and_then(|items| items.first())
+            .and_then(|item| item.key.as_deref())
+            .unwrap_or(if patch.worldview.is_some() { "worldview" } else { "story" });
+        patch.client = Some(format!("{}:{doc}", *CLIENT));
         patch.client_seq = Some(SEQ.fetch_add(1, Ordering::SeqCst) + 1);
 
         let applied = patch.clone();
 
         cx.spawn(async move |this, cx| {
-            let result = shotpoet_core::spawn(async move { client.save_script(&project, &patch).await }).await;
+            let api = client.clone();
+            let target = project.clone();
+            let result = shotpoet_core::spawn(async move {
+                tokio::time::timeout(std::time::Duration::from_secs(45), api.save_script(&target, &patch))
+                    .await
+                    .unwrap_or_else(|_| Err(Error::Server(String::new())))
+            })
+            .await;
             let result = result.unwrap_or_else(|_| Err(Error::Server(String::new())));
 
             if let Ok(saved) = &result {
                 let version = saved.version;
                 let _ = this.update(cx, |this, cx| {
-                    if this.epoch != epoch {
+                    if !std::sync::Arc::ptr_eq(&client, &this.client) || !this.script_writable(&project) {
+                        return;
+                    }
+                    if saved.merged {
+                        this.reload_board(cx);
                         return;
                     }
 
                     if let Some(board) = this.board.as_mut() {
-                        let script = board.script.get_or_insert_with(Default::default);
-
+                        if version < board.project.script_version {
+                            return;
+                        }
                         if let Some(body) = &applied.body {
-                            script.body = body.clone();
+                            board.script.get_or_insert_with(Default::default).body = body.clone();
                         }
                         if let Some(worldview) = &applied.worldview {
-                            script.worldview = worldview.clone();
+                            board.script.get_or_insert_with(Default::default).worldview = worldview.clone();
+                        }
+                        for change in applied.episodes.iter().flatten() {
+                            if let (Some(key), Some(text)) = (&change.key, &change.screenplay)
+                                && let Some(item) = board.episodes.iter_mut().find(|item| &item.key == key)
+                            {
+                                item.screenplay.clone_from(text);
+                            }
                         }
 
                         board.project.script_version = version;
@@ -97,23 +124,35 @@ impl AppStore {
         let client = self.client.clone();
 
         cx.background_spawn(async move {
-            shotpoet_core::spawn(async move { client.script_version(&project, number).await })
-                .await
-                .unwrap_or_else(|_| Err(Error::Server(String::new())))
+            shotpoet_core::spawn(async move {
+                tokio::time::timeout(std::time::Duration::from_secs(25), client.script_version(&project, number))
+                    .await
+                    .unwrap_or_else(|_| Err(Error::Server(String::new())))
+            })
+            .await
+            .unwrap_or_else(|_| Err(Error::Server(String::new())))
         })
     }
 
     /// 把历史版本恢复为新版本，成功后重新读取工作台
     pub fn restore_script(&mut self, number: i64, cx: &mut Context<Self>) -> Task<Result<i64, Error>> {
-        let Some(project) = self.project.clone() else { return Task::ready(Err(Error::Server(String::new()))) };
+        let Some(project) = self.project.clone().filter(|key| self.script_writable(key)) else {
+            return Task::ready(Err(Error::Server(String::new())));
+        };
         let client = self.client.clone();
 
         cx.spawn(async move |this, cx| {
-            let result = shotpoet_core::spawn(async move { client.restore_script(&project, number).await }).await;
+            let api = client.clone();
+            let target = project.clone();
+            let result = shotpoet_core::spawn(async move { api.restore_script(&target, number).await }).await;
             let result = result.unwrap_or_else(|_| Err(Error::Server(String::new())));
 
             if result.is_ok() {
-                let _ = this.update(cx, |this, cx| this.reload_board(cx));
+                let _ = this.update(cx, |this, cx| {
+                    if std::sync::Arc::ptr_eq(&client, &this.client) && this.script_writable(&project) {
+                        this.reload_board(cx);
+                    }
+                });
             }
 
             result
@@ -134,7 +173,12 @@ impl AppStore {
                     return;
                 }
 
-                if let Ok(Ok(board)) = result {
+                if let Ok(Ok(board)) = result
+                    && this.project.as_deref() == Some(board.project.key.as_str())
+                    && this.board.as_ref().is_none_or(|current| {
+                        current.project.version <= board.project.version && current.project.script_version <= board.project.script_version
+                    })
+                {
                     this.board = Some(board);
                     this.rebuild_sources();
                     this.prefetch(cx);
@@ -154,6 +198,47 @@ impl AppStore {
 /// 分集管理的动作，供故事板阶段的分集增删改与排序使用，界面尚未接入
 #[allow(dead_code)]
 impl AppStore {
+    /// 修改目标时长只写指定集，不改动剧本其他字段
+    pub(crate) fn set_script_target(
+        &mut self,
+        project: String,
+        key: String,
+        seconds: i64,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), Error>> {
+        let prior = self.board.as_ref().and_then(|b| b.episodes.iter().find(|ep| ep.key == key)).map(|ep| ep.target_seconds);
+        if !self.script_writable(&project) || prior.is_none() {
+            return Task::ready(Err(Error::Server(String::new())));
+        }
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            let api = client.clone();
+            let episode = key.clone();
+            let result = shotpoet_core::spawn(async move {
+                let settings = EpisodeSettings { target_seconds: Some(seconds), ..Default::default() };
+                tokio::time::timeout(std::time::Duration::from_secs(25), api.update_episode(&episode, &settings))
+                    .await
+                    .unwrap_or_else(|_| Err(Error::Server(String::new())))
+            })
+            .await
+            .unwrap_or_else(|_| Err(Error::Server(String::new())));
+            if result.is_ok() {
+                let _ = this.update(cx, |this, cx| {
+                    if !std::sync::Arc::ptr_eq(&client, &this.client) || !this.script_writable(&project) {
+                        return;
+                    }
+                    if let Some(episode) = this.board.as_mut().and_then(|board| board.episodes.iter_mut().find(|ep| ep.key == key))
+                        && Some(episode.target_seconds) == prior
+                    {
+                        episode.target_seconds = seconds;
+                    }
+                    cx.notify();
+                });
+            }
+            result
+        })
+    }
+
     /// 分集的增删改与排序：成功后重新读取工作台
     fn episode_action<T: Send + 'static>(
         &mut self,

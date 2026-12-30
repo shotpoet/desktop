@@ -492,6 +492,7 @@
     "removeText": "They can no longer use the team workspace. What they made stays in the team.",
     "removed": "Member removed",
     "leave": "Leave team",
+    "leaveChanged": "Team details changed. You’re still a member. Check the team and try again.",
     "leaveTitle": "Leave {team}?",
     "leaveText": "You can no longer use the team workspace. What you made stays in the team.",
     "left": "You left the team",

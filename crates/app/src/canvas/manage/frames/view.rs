@@ -17,7 +17,7 @@ impl Canvas {
         self.anchor = None;
         let Some(frame) = self.frames.iter().find(|f| key(f) == id) else { return };
         let editable = !self.read_only && self.realtime();
-        if editable && event.click_count >= 2 && !matches!(part, Part::Resize) {
+        if editable && event.click_count >= 2 && matches!(part, Part::Title | Part::Body) {
             if matches!(part, Part::Body) {
                 self.change(json!({"frames":[{"key":id,"collapsed":false,"expect":{"collapsed":true}}]}), cx);
             } else {
@@ -38,10 +38,24 @@ impl Canvas {
         div().absolute().left(px(x)).top(px(y)).w(px(r.w * self.scale)).h(px(r.h * self.scale))
     }
 
-    pub(in crate::canvas) fn frame_backdrop(&self, frame: &Value, p: Palette) -> Option<Div> {
+    // 拖动期间按松手时的归框规则标出成员即将移出的画框
+    pub(in crate::canvas) fn leaving_frames(&self) -> HashSet<&str> {
+        let mut leaving = HashSet::new();
+        let Some(Drag::Move { original, offset: Some(_), .. }) = &self.drag else { return leaving };
+        for id in original.keys() {
+            let Some(node) = self.pending_move(id).or_else(|| self.node(id)) else { continue };
+            let frame = frame_of(node);
+            if !frame.is_empty() && !leaving.contains(frame) && self.boxes.get(id).is_some_and(|r| self.frame_at(*r) != Some(frame)) {
+                leaving.insert(frame);
+            }
+        }
+        leaving
+    }
+
+    pub(in crate::canvas) fn frame_backdrop(&self, frame: &Value, leaving: bool, p: Palette) -> Option<Div> {
         let r = *self.frame_boxes.get(key(frame))?;
         let color = live::group_color(frame["color"].as_u64().unwrap_or_default() as usize, p);
-        Some(self.frame_area(r).rounded(px(12.)).border_1().border_color(color).bg(p.alpha1))
+        Some(self.frame_area(r).rounded(px(12.)).border_1().border_color(color).bg(p.alpha1).when(leaving, |d| d.border_dashed()))
     }
 
     pub(in crate::canvas) fn frame_surface(&self, f: &Value, count: usize, p: Palette, cx: &Context<Self>) -> Option<Div> {
@@ -157,6 +171,19 @@ impl Canvas {
                     .child(t_with("canvas.frames.count", &[("count", count.to_string())])),
             );
         } else if free {
+            for edge in [
+                div().left_0().right_0().top(px(-5.)).h(px(10.)),
+                div().left_0().right_0().bottom(px(-5.)).h(px(10.)),
+                div().top_0().bottom_0().left(px(-5.)).w(px(10.)),
+                div().top_0().bottom_0().right(px(-5.)).w(px(10.)),
+            ] {
+                frame = frame.child(
+                    edge.absolute()
+                        .cursor(CursorStyle::OpenHand)
+                        .on_mouse_down(MouseButton::Left, press(Part::Border))
+                        .on_mouse_down(MouseButton::Right, menu()),
+                );
+            }
             frame = frame.child(
                 div()
                     .absolute()
@@ -180,5 +207,6 @@ impl Canvas {
 enum Part {
     Title,
     Body,
+    Border,
     Resize,
 }

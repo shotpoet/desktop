@@ -35,6 +35,7 @@
   "stop": "Dejar de seguir",
   "stopped": "Seguimiento detenido. Revisa las tareas enviadas en Jianying.",
   "cancelled": "Envío detenido",
+  "leave": "Si sales del lienzo, se detendrá el envío a {tool}.",
   "empty": "Añade un clip para continuar.",
   "missingMedia": "No se pueden leer algunos archivos. Comprueba los originales o vuelve a cargarlos.",
   "invalidTime": "No se pudo restaurar la duración o posición de un clip. Revisa los archivos y la línea de tiempo.",

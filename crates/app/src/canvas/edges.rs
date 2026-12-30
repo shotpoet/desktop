@@ -2,6 +2,8 @@
 
 use super::*;
 use crate::ui::popup::BoundsCell;
+mod cutter;
+pub(super) use cutter::{Cutter, Wire};
 
 type Curve = [XY; 4];
 
@@ -20,12 +22,14 @@ pub(super) struct Line {
     end: Option<Curve>,
     active: bool,
     skipped: bool,
+    highlight: bool,
+    wire: Option<Wire>,
 }
 
 impl Line {
     fn new(a: XY, b: XY, dir: f32, scale: f32, active: bool, skipped: bool) -> Self {
         let bend = dir * (100. * scale).max((a.0 - b.0).abs() * 0.5);
-        Self { start: [a, (a.0 + bend, a.1), (b.0 - bend, b.1), b], end: None, active, skipped }
+        Self { start: [a, (a.0 + bend, a.1), (b.0 - bend, b.1), b], end: None, active, skipped, highlight: false, wire: None }
     }
 
     fn point(&self, t: f32) -> XY {
@@ -79,7 +83,13 @@ impl Line {
     pub(super) fn paint(&self, origin: Point<Pixels>, p: Palette, window: &mut Window) {
         let at = |(x, y)| origin + point(px(x), px(y));
         let color = if self.active { p.accent } else { p.border_strong };
-        let stroke = if self.active { 2. } else { 1.5 };
+        let stroke = if self.highlight {
+            3.
+        } else if self.active {
+            2.
+        } else {
+            1.5
+        };
         let [a, c, d, b] = self.start;
         let (left, right) = (a.0.min(b.0), a.0.max(b.0));
         if self.end.is_none() && !self.skipped && a.1 == b.1 && (left..=right).contains(&c.0) && (left..=right).contains(&d.0) {
@@ -263,10 +273,10 @@ impl Canvas {
                     line.separate(dir, self.scale, *twin, &grid);
                     *twin += 1;
                 }
-                if self.scale >= 0.25
-                    && (skipped > 0
-                        || (!self.auto && (node["kind"] == "draft" || (self.accepts_inputs(node) && input["role"] != "prompt"))))
-                {
+                self.mark_edge(&mut line, node, input);
+                let active = line.active;
+                let mut label_rect = None;
+                if (self.scale >= 0.25 || line.highlight) && (skipped > 0 || (!self.auto && node["kind"] == "draft")) {
                     let label = if skipped > 0 {
                         format!("… {skipped}")
                     } else {
@@ -275,6 +285,7 @@ impl Canvas {
                     };
                     let w = label.chars().map(|c| if c.is_ascii() { 7. } else { 12. }).sum::<f32>() + 18.;
                     if let Some(rect) = grid.place(&line, w.clamp(38., 110.)) {
+                        label_rect = Some(rect);
                         let cell = BoundsCell::default();
                         let mut badge = div()
                             .id(SharedString::from(format!("edge-{id}-{index}")))
@@ -296,13 +307,23 @@ impl Canvas {
                             .child(label);
                         if skipped > 0 {
                             badge = badge.tooltip(ui::tooltip::text(t_with("canvas.edges.skipped", &[("count", skipped.to_string())])));
-                        } else if !self.read_only && !self.hand && !self.space && !self.in_run(id) {
+                        } else if self.can_edit_edges() && !self.in_run(id) {
                             let target = id.to_owned();
                             let expected = input.clone();
+                            let menu_target = target.clone();
+                            let menu_input = expected.clone();
+                            let menu_cell = cell.clone();
                             badge = badge
                                 .cursor_pointer()
                                 .hover(|s| s.bg(p.surface_hover).border_color(p.accent).text_color(p.accent))
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_mouse_down(
+                                    MouseButton::Right,
+                                    cx.listener(move |this, _, window, cx| {
+                                        this.edit_edge(&menu_target, index, &menu_input, menu_cell.get(), window, cx);
+                                        cx.stop_propagation();
+                                    }),
+                                )
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.edit_edge(&target, index, &expected, cell.get(), window, cx);
                                     cx.stop_propagation();
@@ -311,6 +332,7 @@ impl Canvas {
                         labels.push(badge.into_any_element());
                     }
                 }
+                labels.extend(self.edge_button(&line, label_rect, &mut grid, p, cx));
                 lines.push(line);
             }
         }

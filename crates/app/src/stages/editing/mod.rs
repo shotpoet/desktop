@@ -73,6 +73,7 @@ pub enum Menu {
     Scope,
     Cuts,
     Updates,
+    Compare,
     Choice(Choice),
 }
 
@@ -160,6 +161,7 @@ pub struct EditingStage {
 impl EditingStage {
     pub fn new(store: Entity<AppStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        Self::watch_comparisons(&store, window, cx);
         cx.observe_global::<crate::theme::Theme>(|_, cx| cx.notify()).detach();
         cx.observe_global::<crate::editors::Settings>(|_, cx| cx.notify()).detach();
         cx.subscribe(&store, |this, _, event: &crate::store::StoreEvent, cx| {
@@ -435,6 +437,9 @@ impl EditingStage {
     /// 空格播放暂停，S 分割，Delete 与 Backspace 删除，⌘D 复制一份，⌘C、⌘V 复制与粘贴，⌘Z 撤销，⇧⌘Z 重做，左右键逐帧（Shift 加左右键一秒），Home、End 到两端，J、K、L 倒放、暂停、播放
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.keystroke.key == "escape" && self.menu.is_some() {
+            if matches!(self.menu, Some(Menu::Compare)) {
+                cx.stop_propagation();
+            }
             self.finish_rename(None, cx);
             self.menu = None;
             cx.notify();

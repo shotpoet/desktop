@@ -30,7 +30,7 @@
       "other": "{count} nodos"
     },
     "delete": "Eliminar proyecto",
-    "deleteText": "Se eliminarán \"{name}\" y su lienzo. Las generaciones y los archivos subidos seguirán en tu biblioteca.",
+    "deleteText": "¿Eliminar «{name}» y su lienzo, incluidos los comentarios y las respuestas ({count} en total)? Los archivos generados y subidos se conservarán en tu biblioteca.",
     "loadFailed": "No se pudieron cargar los proyectos",
     "createFailed": "No se pudo crear el proyecto",
     "renameFailed": "No se pudo cambiar el nombre del proyecto",
@@ -44,7 +44,10 @@
     "openLinked": "Abrir el proyecto de Agente {name}"
   },
   "board": {
-    "loadFailed": "No se pudo cargar este proyecto"
+    "loadFailed": "No se pudo cargar este proyecto",
+    "title": "Storyboard",
+    "open": "Abrir el storyboard",
+    "close": "Volver al lienzo"
   },
   "header": {
     "mode": "Modo de diseño",
@@ -71,7 +74,8 @@
     "zoomOut": "Alejar",
     "zoomIn": "Acercar",
     "fitTree": "Ajustar árbol actual",
-    "fitAll": "Ajustar todo"
+    "fitAll": "Ajustar todo",
+    "zoomLevel": "Nivel de zoom"
   },
   "node": {
     "waiting": "Esperando entradas",
@@ -97,7 +101,13 @@
       "video": "Elige un vídeo MP4 o WebM",
       "audio": "Elige un audio MP3, WAV u OGG"
     },
-    "bypassed": "Omitido"
+    "bypassed": "Omitido",
+    "replaceSource": "Reemplazar el original",
+    "redirected": "Los borradores siguientes ahora usan este contenido",
+    "redirectKept": {
+      "one": "Se conserva el original. {count} nodo aún lo usa",
+      "other": "Se conserva el original. {count} nodos aún lo usan"
+    }
   },
   "tools": {
     "title": "Herramientas del nodo",
@@ -107,7 +117,19 @@
     "fullscreen": "Pantalla completa",
     "undo": "Deshacer",
     "redo": "Rehacer",
-    "more": "Más herramientas"
+    "more": "Más herramientas",
+    "upscaleImage": "Ampliar",
+    "upscaleVideo": "Mejorar",
+    "arrange": "Personalizar barra de herramientas…",
+    "arrangeTitle": {
+      "image": "Barra de herramientas de imagen",
+      "video": "Barra de herramientas de vídeo",
+      "audio": "Barra de herramientas de audio"
+    },
+    "arrangeNote": "Arrastra para reordenar. Las herramientas desactivadas pasan a Más.",
+    "arrangeReset": "Restablecer",
+    "move": "Mover {name}",
+    "arrangeDone": "Listo"
   },
   "results": {
     "unavailable": "No disponible",
@@ -139,7 +161,8 @@
     "upload": "Subida",
     "draft": "Borrador",
     "text": "Texto",
-    "script": "Guion"
+    "script": "Guion",
+    "cut": "Montaje"
   },
   "edges": {
     "ref": "Ref. {index}",
@@ -164,7 +187,9 @@
       "other": "Se quitaron {count} entradas que el modelo no admite"
     },
     "audio": "Audio",
-    "prompt": "Prompt"
+    "prompt": "Prompt",
+    "cut": "Desconectar",
+    "locked": "No se pueden cambiar las entradas de un resultado generado"
   },
   "plus": {
     "continue": "Continuar",
@@ -194,12 +219,12 @@
     }
   },
   "cut": {
-    "title": "Línea de tiempo",
-    "empty": "Selecciona nodos en el lienzo y elige Añadir a la línea de tiempo",
-    "loadFailed": "No se pudo cargar la línea de tiempo",
+    "title": "Montaje",
+    "empty": "Selecciona nodos en el lienzo y elige Enviar al montaje",
+    "loadFailed": "No se pudo cargar el montaje",
     "expand": "Ampliar",
     "dock": "Acoplar debajo del lienzo",
-    "close": "Cerrar la línea de tiempo",
+    "close": "Cerrar el montaje",
     "ratio": "Relación de aspecto",
     "ratioFollow": "Igual que el primer clip",
     "updated": "El nodo de origen tiene un nuevo resultado",
@@ -220,9 +245,26 @@
     "roughDialogue": "Los cortes evitan los diálogos. Los clips sin sonido no gastan créditos y, si falla, se devuelven.",
     "roughStart": "Empezar premontaje",
     "roughBusy": "Montando…",
-    "roughName": "{name} premontaje",
+    "roughName": "{name} premontaje {number}",
     "roughDone": "Se creó «{name}»",
-    "roughFailed": "No se pudo hacer el premontaje"
+    "roughFailed": "No se pudo hacer el premontaje",
+    "changes": {
+      "title": "Comparar montajes",
+      "before": "Original",
+      "after": "Premontaje",
+      "kept": "Conservados",
+      "removed": "Descartados",
+      "moved": "Reordenado",
+      "from": "Antes, clip {number}"
+    },
+    "showNode": "Mostrar en el lienzo",
+    "clips": {
+      "one": "{count} clip",
+      "other": "{count} clips"
+    },
+    "open": "Abrir en el montaje",
+    "gone": "Este montaje se ha eliminado",
+    "renameFailed": "No se pudo renombrar el montaje"
   },
   "stale": {
     "label": "Fuente actualizada",
@@ -280,8 +322,11 @@
       "sourceSkipped": "Omitido: una fuente no se generó",
       "sourceDraft": "Omitido: no se incluyó un borrador fuente",
       "stopped": "Detenido antes de iniciarse",
-      "removed": "Omitido: el nodo se eliminó"
-    }
+      "removed": "Omitido: el nodo se eliminó",
+      "priceChanged": "El precio unitario del modelo ha subido. Revisa el nuevo precio antes de volver a intentarlo."
+    },
+    "refreshPrices": "Actualizar precios de los modelos",
+    "refreshingPrices": "Actualizando precios de los modelos…"
   },
   "paste": {
     "unsupported": "Pega imágenes, vídeos o archivos de audio"
@@ -320,7 +365,13 @@
   },
   "draft": {
     "createFailed": "No se pudo crear el borrador",
-    "saveFailed": "No se pudo guardar el borrador"
+    "saveFailed": "No se pudo guardar el borrador",
+    "existing": {
+      "image": "Usar una imagen existente",
+      "video": "Usar un video existente"
+    },
+    "taken": "Otra persona quitó del lienzo el nodo que estabas editando",
+    "conflict": "Otra persona acaba de cambiar este borrador. Ahora muestra el contenido más reciente"
   },
   "groups": {
     "title": "Grupos",
@@ -394,10 +445,6 @@
     "removeSelected": "Quitar selección del grupo",
     "useAs": "Usar como",
     "addFromLibrary": "Añadir desde Biblioteca",
-    "toTimeline": {
-      "one": "Añadir a la línea de tiempo",
-      "other": "Añadir {count} clips a la línea de tiempo"
-    },
     "deleteVersion": "Eliminar esta versión",
     "downloadSelected": "Descargar selección",
     "alignLeft": "Alinear a la izquierda",
@@ -425,7 +472,9 @@
       "one": "Generar {count} borrador",
       "other": "Generar los {count} borradores"
     },
-    "saveTemplate": "Guardar como plantilla"
+    "saveTemplate": "Guardar como plantilla",
+    "toCut": "Enviar al montaje",
+    "toCutCount": "Enviar al montaje ({count})"
   },
   "remove": {
     "title": {
@@ -512,7 +561,13 @@
     "frame": "Poner la selección en un marco",
     "minimap": "Mostrar u ocultar minimapa",
     "undo": "Deshacer",
-    "redo": "Rehacer"
+    "redo": "Rehacer",
+    "disconnect": "Quitar la línea seleccionada",
+    "play": "Reproducir o pausar",
+    "split": "Dividir en el cabezal",
+    "frameStep": "Mover un fotograma",
+    "secondStep": "Mover un segundo",
+    "ends": "Ir al inicio o al final"
   },
   "mention": {
     "thisCanvas": "Este lienzo",
@@ -536,7 +591,7 @@
   "alreadyAdded": "Ya está en {name}",
   "alreadyHere": "Ya está en este lienzo",
   "chat": {
-    "placeholder": "Describe qué preparar, \"@\" para señalar un nodo",
+    "placeholder": "Describe qué preparar, \"@\" para señalar un nodo o un modelo",
     "emptyTitle": "Construye en este lienzo",
     "emptyText": "El agente lee este lienzo, escribe textos y guiones, añade borradores y conecta sus entradas. Los nodos seleccionados se envían con tu mensaje como referencias. Tú generas los borradores en el lienzo, o le pides al agente que indique los nodos para que los confirmes.",
     "deleteText": "Se eliminarán \"{name}\" y sus mensajes. Lo que añadió seguirá en el lienzo.",
@@ -563,7 +618,9 @@
       },
       "finished": "Generación en secuencia terminada",
       "stopped": "Generación en secuencia detenida",
-      "superseded": "Sustituida por una solicitud de generación más reciente"
+      "superseded": "Sustituida por una solicitud de generación más reciente",
+      "credits": "{charged} créditos cobrados",
+      "refunded": "{refunded} reembolsados"
     },
     "refine": {
       "upscale": "Ampliar",
@@ -720,7 +777,7 @@
   "script": {
     "new": "Nuevo guion",
     "edit": "Editar historia",
-    "placeholder": "Escribe una historia o pega un guion…",
+    "placeholder": "Escribe la historia completa o pega un guion…",
     "empty": "Haz doble clic para escribir una historia",
     "breakdown": "Desglosar",
     "breakdownAgain": "Desglosar de nuevo",
@@ -766,7 +823,12 @@
         "one": "{count} plano",
         "other": "{count} planos"
       }
-    }
+    },
+    "storyFrom": "Historia de",
+    "save": "Guardar",
+    "saveBreakdown": "Guardar y desglosar",
+    "saveAgain": "Guardar y desglosar de nuevo",
+    "edited": "Historia modificada"
   },
   "audio": {
     "new": "Nuevo audio",
@@ -813,7 +875,8 @@
       "edit": "Describe qué quieres cambiar",
       "extend": "Describe qué ocurre a continuación",
       "swap": "Describe el resultado (opcional)",
-      "motion": "Describe la escena (opcional)"
+      "motion": "Describe la escena (opcional)",
+      "erase": "Objeto que quieres borrar, por ejemplo «mochila roja» (opcional)"
     },
     "consent": "Tengo permiso para usar la imagen de esta persona",
     "direction": "Continuar",
@@ -852,7 +915,20 @@
     "tiers": {
       "standard": "Estándar",
       "pro": "Pro"
-    }
+    },
+    "needsObject": "Haz clic en el objeto que quieres borrar o escribe su nombre",
+    "object": {
+      "frame": "Primer fotograma del vídeo",
+      "mode": "Modo de selección",
+      "erase": "Borrar",
+      "keep": "Conservar",
+      "hint": "Haz clic en la imagen",
+      "full": "Hasta {count} puntos",
+      "clear": "Quitar todo",
+      "removeErase": "Quitar el punto {number} (borrar)",
+      "removeKeep": "Quitar el punto {number} (conservar)"
+    },
+    "detached": "Esta versión no está unida al original y solo contiene la parte añadida"
   },
   "camera": {
     "angle": "Ángulo de cámara",
@@ -1075,5 +1151,15 @@
     "imagePrompt": "{image} es una composición hecha con figuras 3D. Genera la imagen con la misma posición de cámara, perspectiva y composición, y con la misma ubicación, orientación y pose de las figuras. Sustituye las figuras y los bloques por personas, objetos y entornos reales, sin conservar sus colores ni su material.",
     "videoPrompt": "{video} es una toma previsualizada con figuras 3D. Genera el vídeo con la misma trayectoria de cámara, velocidad y composición, y con la misma ubicación, orientación y pose inicial de las figuras. Sustituye las figuras y los bloques por personas, objetos y entornos reales, sin conservar sus colores ni su material.",
     "characterPrompt": "La figura de color {color} es el personaje de {image}, con la misma cara, el mismo pelo y la misma ropa."
+  },
+  "credits": {
+    "available": "Disponibles",
+    "spent": "Usados en este lienzo",
+    "images": "Imágenes",
+    "videos": "Vídeos",
+    "audios": "Audio",
+    "speech": "Reconocimiento de voz",
+    "times": "{count} × · {credits}",
+    "loadFailed": "No se pudo cargar el uso"
   }
 }

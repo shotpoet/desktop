@@ -274,13 +274,14 @@ impl Render for Marks {
         panel
             .child(self.tags(cx))
             .child(
-                div()
-                    .w_full()
-                    .h(px(66.))
-                    .flex_none()
-                    .rounded(px(12.))
-                    .bg(p.surface_hover)
-                    .child(Textarea::new(&self.prompt).disabled(self.busy).appearance(false).bordered(false).h(px(66.))),
+                div().w_full().h(px(66.)).flex_none().rounded(px(12.)).bg(p.surface_hover).child(
+                    Textarea::new(&self.prompt)
+                        .disabled(self.busy)
+                        .appearance(false)
+                        .bordered(false)
+                        .h(px(66.))
+                        .on_token_click(cx.listener(|_, event: &InlineTokenClickEvent, _, cx| cx.emit(PromptToken(event.clone())))),
+                ),
             )
             .child(self.settings(cx))
             .child(

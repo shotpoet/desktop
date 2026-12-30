@@ -37,6 +37,11 @@ impl EditingStage {
         self.transfer.as_ref().is_some_and(|job| job.cancel.is_some())
     }
 
+    pub(crate) fn leave_warning(&self) -> Option<String> {
+        let job = self.transfer.as_ref().filter(|job| job.cancel.is_some())?;
+        Some(job.tool.text("editors.leave", &[]))
+    }
+
     pub(super) fn editor_actions(
         &self,
         export: Stateful<Div>,

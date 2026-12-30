@@ -31,7 +31,13 @@
     "updatedFrames": {
       "other": "フレームを {count} 件更新"
     },
-    "insertedTemplate": "テンプレートを挿入しました"
+    "insertedTemplate": "テンプレートを挿入しました",
+    "addedCuts": {
+      "other": "編集案を {count} 件追加"
+    },
+    "updatedCuts": {
+      "other": "編集案を {count} 件更新"
+    }
   },
   "composer": {
     "tooMany": "1 件のメッセージに付けられるファイルは {count} 個までです",
@@ -41,7 +47,7 @@
     "changed": "ノードの内容が変更されました。確認してから再送してください。",
     "queueChanged": "参照するノードまたは入力が変更されました。送信待ちのメッセージを編集し、参照先を確認してください。",
     "verifyFailed": "キャンバスまたは会話を確認できず、送信されませんでした。しばらくしてから再試行してください。",
-    "placeholder": "「@」でノードや画像、動画を参照",
+    "placeholder": "組み立てたい内容を入力。「@」でノードやモデルを参照",
     "skipped": {
       "other": "追加できなかったファイルは {count} 件です"
     },

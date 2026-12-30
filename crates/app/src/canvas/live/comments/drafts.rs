@@ -237,7 +237,17 @@ impl Canvas {
     }
 
     pub(in crate::canvas) fn comment_draft_texts(&self, cx: &App) -> Vec<String> {
-        self.room.comments.drafts.iter().map(|draft| draft.input.read(cx).value().to_string()).collect()
+        let state = &self.room.comments;
+        let mut texts: Vec<_> = state.drafts.iter().map(|draft| draft.input.read(cx).value().to_string()).collect();
+        // 首次上屏前，正在输入的评论或回复还没有草稿记录
+        if let Some(thread) = &state.thread {
+            for input in std::iter::once(&thread.input).chain(thread.editing.iter().map(|edit| &edit.input)) {
+                if input.read(cx).is_composing() {
+                    texts.push(input.read(cx).value().to_string());
+                }
+            }
+        }
+        texts
     }
 
     pub(super) fn open_thread(

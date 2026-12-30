@@ -76,6 +76,9 @@ pub(super) fn media(node: &Value) -> &str {
 }
 
 pub(super) fn preview(node: &Value) -> Option<&str> {
+    if node["cut"].is_object() {
+        return node["cut"]["cover"].as_str().filter(|s| s.starts_with("/api/"));
+    }
     let out = output(node);
     out["image"].as_str().or_else(|| if media(node) == "image" { out["file"].as_str() } else { None }).filter(|s| s.starts_with("/api/"))
 }
@@ -135,6 +138,9 @@ fn ratio_value(ratio: &str) -> Option<f64> {
 }
 
 fn own_aspect(node: &Value) -> Option<f64> {
+    if let Some(ratio) = node["cut"]["ratio"].as_str() {
+        return ratio_value(ratio);
+    }
     if node["scene"].is_object() {
         return Some(node["scene"]["ratio"].as_str().and_then(ratio_value).unwrap_or(16. / 9.));
     }

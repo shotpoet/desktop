@@ -163,9 +163,6 @@ impl Canvas {
         let input = Some(thread.input.entity_id());
         let posted = input == sent && thread.parent.is_none();
         if posted || (sent.is_none() && thread.close_on_save) {
-            if posted {
-                state.active = false;
-            }
             if thread.focused(window, cx) {
                 self.focus.focus(window, cx);
             }

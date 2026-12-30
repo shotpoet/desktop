@@ -48,6 +48,7 @@ impl Review {
                     ),
                 ))
             }
+            Tool::Depth => content.child(hint(t("common.refine.depthHint"))),
             Tool::Layers => {
                 let counts = (3..=6).map(|n| (n, n.to_string().into())).collect();
                 let control = options("layer-count", counts, &self.count, cx, |s, n| s.count = n);

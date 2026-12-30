@@ -43,6 +43,8 @@ pub struct Output {
     #[serde(default)]
     pub title: String,
     #[serde(default)]
+    pub label: String,
+    #[serde(default)]
     pub kind: MediaKind,
     #[serde(default)]
     pub favorite: bool,
@@ -74,6 +76,13 @@ pub struct Output {
     pub created_at: Option<String>,
 }
 
+impl Output {
+    /// 界面优先使用发起人语言的名称，文件名仍取 `title`
+    pub fn display_name(&self) -> Option<&str> {
+        [self.label.as_str(), self.title.as_str()].into_iter().find(|s| !s.is_empty())
+    }
+}
+
 /// 资源库里的一个上传文件
 #[derive(Clone, Debug, Deserialize)]
 pub struct Upload {
@@ -84,6 +93,12 @@ pub struct Upload {
     #[serde(default, rename = "createdAt")]
     pub created_at: String,
     pub output: Output,
+}
+
+impl Upload {
+    pub fn display_name(&self) -> &str {
+        self.output.display_name().unwrap_or(if self.title.is_empty() { &self.output.id } else { &self.title })
+    }
 }
 
 /// 资源库里的一次生成：只取选图用到的字段，`kind` 为 `image` 或 `video`

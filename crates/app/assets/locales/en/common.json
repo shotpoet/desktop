@@ -90,7 +90,10 @@
     "confirm": "Start",
     "inpaint": "Inpaint",
     "erase": "Erase",
-    "outpaint": "Expand image"
+    "outpaint": "Expand image",
+    "depth": "Depth map",
+    "depthHint": "A grayscale image the size of the original. Brighter areas are closer to the camera",
+    "layers": "Separate layers"
   },
   "eraseSubtitles": "Erase subtitles",
   "erasePrecise": "Precise erase",
@@ -112,5 +115,6 @@
       "other": "{count} credits"
     },
     "confirm": "Erase"
-  }
+  },
+  "teamShared": "Shared by everyone in {team}"
 }

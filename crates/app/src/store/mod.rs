@@ -86,7 +86,10 @@ pub struct AppStore {
     pub board: Option<Board>,
     pub canvas_board: Option<String>,
     pub canvas_clips: Vec<shotpoet_editor::Material>,
+    /// 同一个文件可在多个画布节点上分别命名
+    pub(crate) canvas_clip_titles: std::collections::HashMap<String, String>,
     pub sources: std::collections::HashMap<String, shotpoet_editor::SourceInfo>,
+    pub(crate) sources_revision: u64,
     pub images: Images,
     pub session: Option<Session>,
     pub messages: Vec<Message>,
@@ -142,6 +145,9 @@ impl EventEmitter<StoreEvent> for AppStore {}
 pub struct CutCharged;
 impl EventEmitter<CutCharged> for AppStore {}
 
+pub struct ShowCut(pub String);
+impl EventEmitter<ShowCut> for AppStore {}
+
 /// 团队工作区不可用，重新读取当前账号的工作区
 pub struct WorkspaceGone;
 impl EventEmitter<WorkspaceGone> for AppStore {}
@@ -179,6 +185,8 @@ impl AppStore {
             || !self.storyboard.uploading.is_empty()
             || !self.storyboard.sending_to_canvas.is_empty()
             || !self.assets.relocating.is_empty()
+            || self.assets.creating
+            || self.assets.characters.saving
             || self.start.creating
             || self.agent_sending()
             || self.acct.changing_team
@@ -235,7 +243,9 @@ impl AppStore {
             board: None,
             canvas_board: None,
             canvas_clips: vec![],
+            canvas_clip_titles: Default::default(),
             sources: std::collections::HashMap::new(),
+            sources_revision: 0,
             images: Images::default(),
             session: None,
             messages: Vec::new(),
@@ -441,14 +451,11 @@ impl AppStore {
     fn reset_project(&mut self, project: Option<&str>, cx: &mut Context<Self>) {
         self.shift_conversation(cx);
         self.chat.catalog_version = None;
+        self.storyboard.reset_requests();
         if self.project.as_deref() != project {
             self.chat.toasts.clear();
             self.storyboard.focus = None;
             self.storyboard.notice = None;
-            self.storyboard.quotes = None;
-            self.storyboard.syncing = false;
-            self.storyboard.uploading.clear();
-            self.storyboard.launching.clear();
             cx.emit(StoreEvent::ProjectChanged);
         }
 
@@ -505,6 +512,7 @@ impl AppStore {
 
     /// 重算剪辑片段的素材信息，布局按它得出片段的时长
     pub fn rebuild_sources(&mut self) {
+        self.sources_revision = self.sources_revision.wrapping_add(1);
         self.sources.clear();
 
         let Some(board) = self.board.as_ref() else { return };

@@ -1,4 +1,4 @@
-//! 画布的播放器与音频波形。悬停预览只开视频，播放器在线程退出后交还播放名额
+//! 画布的播放器与音频波形。播放器在线程退出后交还播放名额
 
 use super::*;
 use crate::stages::storyboard::player::render_image;
@@ -172,20 +172,35 @@ impl Face {
         }
     }
 
+    pub fn set_muted(&mut self, muted: bool, cx: &mut Context<Self>) {
+        if self.ui.muted == muted {
+            return;
+        }
+        self.ui.muted = muted;
+        // 静音打开的播放器没有音轨，播放中或悬停预览加载中开启声音时从原位置重开
+        let preview = !self.manual && self.playback.is_some() && self.stream.is_none();
+        if !muted && !self.sound && (self.ui.playing || preview) {
+            if let Some(player) = self.player() {
+                self.ui.progress = (player.position() / player.duration()).clamp(0., 1.);
+            }
+            self.playback = None;
+            self.stream = None;
+            self.open(cx);
+        } else if let Some(player) = self.player() {
+            player.set_muted(muted);
+        }
+        cx.notify();
+    }
+
     pub fn command(&mut self, action: Action, cx: &mut Context<Self>) {
-        let ui = &mut self.ui;
         match action {
             Action::Preview => {}
-            Action::Toggle => ui.playing = !ui.playing,
-            Action::Mute => {
-                ui.muted = !ui.muted;
-                if !self.manual && !ui.track.audio && self.playback.is_some() {
-                    ui.playing = true;
-                }
-            }
-            Action::Seek(fraction) => ui.progress = fraction,
+            Action::Toggle => self.ui.playing = !self.ui.playing,
+            Action::Mute => return self.set_muted(!self.ui.muted, cx),
+            Action::Seek(fraction) => self.ui.progress = fraction,
         }
         self.manual = !matches!(action, Action::Preview);
+        let ui = &self.ui;
         let (playing, muted, time) = (ui.playing, ui.muted, ui.progress * ui.duration);
         if !muted && !self.sound && playing {
             self.playback = None;

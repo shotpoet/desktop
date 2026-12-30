@@ -29,6 +29,7 @@ use std::{
 
 mod assistant;
 mod close;
+mod controls;
 mod edges;
 mod edit;
 mod guest;
@@ -86,10 +87,10 @@ enum Panel {
 }
 
 enum Drag {
-    Pan { last: XY, moved: bool, clear_on_click: bool },
+    Pan { last: XY, moved: bool, clear_on_click: bool, dismiss_groups: bool },
     Move { start: XY, node: String, offset: Option<XY>, original: HashMap<String, Rect> },
     Frame(manage::frames::FrameDrag),
-    Select { start: XY, end: Option<XY> },
+    Select { start: XY, end: Option<XY>, dismiss_groups: bool },
     Wire { source: String, sources: Vec<String>, start: XY, moved: bool, end: XY, left: bool, port: surface::Port },
 }
 
@@ -161,6 +162,7 @@ pub struct Canvas {
     last_paste: Option<pieces::Paste>,
     wire_drop: Option<edit::Landing>,
     wire_preview: Option<surface::WirePreview>,
+    cutter: edges::Cutter,
     sources: Vec<String>,
     filter: Entity<InputState>,
     library: panels::Library,
@@ -178,6 +180,7 @@ pub struct Canvas {
     samples: HashMap<String, (String, String)>,
     watch: Option<Task<()>>,
     cut: cut::Cut,
+    controls: controls::Controls,
     inspector: inspector::Inspector,
     room: live::Room,
     copy: library::CopyState,
@@ -199,6 +202,7 @@ impl Canvas {
                 this.space = false;
                 this.tools.enter_held = false;
                 this.cancel_drag(cx);
+                this.cancel_chat_resize();
                 this.release_tools(cx);
             }
             cx.notify();
@@ -206,7 +210,19 @@ impl Canvas {
         .detach();
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        cx.observe(&store, |this, _, cx| {
+        let mut membership = store.read(cx).account.workspace.as_ref().map(|team| (team.key.clone(), team.role.clone()));
+        cx.observe(&store, move |this, store, cx| {
+            let store = store.read(cx);
+            if this.owner()
+                && !store.client.workspace_gone()
+                && let Some((key, role)) = &mut membership
+                && let Some(team) = &store.account.workspace
+                && team.key == *key
+                && team.role != *role
+            {
+                role.clone_from(&team.role);
+                this.reload_comments(cx);
+            }
             this.sync_cut_library(cx);
             this.sync_agent_access(cx);
             cx.notify();
@@ -286,6 +302,7 @@ impl Canvas {
             last_paste: None,
             wire_drop: None,
             wire_preview: None,
+            cutter: Default::default(),
             sources: vec![],
             filter,
             library: Default::default(),
@@ -303,6 +320,7 @@ impl Canvas {
             samples: HashMap::new(),
             watch: None,
             cut: Default::default(),
+            controls: Default::default(),
             inspector: Default::default(),
             room: Default::default(),
             copy: Default::default(),
@@ -317,6 +335,7 @@ impl Canvas {
         } else if this.guest && this.store.read(cx).acct.models.is_empty() {
             this.store.update(cx, |store, cx| store.load_models(cx));
         }
+        this.sync_agent_access(cx);
         this.load(true, cx);
         this
     }
@@ -353,12 +372,14 @@ impl Canvas {
         if self.library.dirty(cx) {
             warnings.push(t("canvasLibrary.leaveUnsaved"));
         }
+        warnings.extend(self.preset_warning(cx));
         if self.unsubmitted_motion(cx) {
             warnings.push(t("canvasMotion.leaveUnsaved"));
         }
         if self.rendering_motion() {
             warnings.push(t("canvasMotion.leaveRendering"));
         }
+        warnings.extend(self.cut.leave_warning(cx));
         (!warnings.is_empty()).then(|| warnings.join("\n"))
     }
 
@@ -453,6 +474,7 @@ impl Canvas {
     }
 
     fn select(&mut self, mut ids: Vec<String>, cx: &mut Context<Self>) {
+        self.cutter.deselect();
         ids.retain(|id| self.node(id).is_none_or(|n| n["upload"]["output"]["pending"] != true));
         if self.selected != ids {
             self.opening = Opening::Normal;
@@ -461,6 +483,9 @@ impl Canvas {
             self.inspector.pending_reveal = None;
             self.flush_inspector(cx);
             self.inspector.pending_wire = None;
+            if self.selected.last() != ids.last() {
+                self.inspector.typed = false;
+            }
             self.selected = ids;
         }
         self.panel = None;
@@ -469,9 +494,11 @@ impl Canvas {
     }
 
     fn reveal(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(node) = self.boxes.get(&id).copied() else { return };
+        self.close_storyboard();
         self.select(vec![id], cx);
         self.focus.focus(window, cx);
-        self.fit(true);
+        self.locate_node(node);
         self.viewport_changed(cx);
     }
 }
@@ -484,6 +511,8 @@ impl Canvas {
         let ready = !self.board.is_empty();
         let store = self.store.read(cx);
         let (sync, warning) = store.library_status();
+        let pending = store.sync.pending;
+        let scanning = store.sync.scanning;
         let scope = store.account.workspace.as_ref().filter(|_| !self.guest).map(|v| v.name.clone());
         let mut header = div()
             .h_flex()
@@ -567,7 +596,7 @@ impl Canvas {
                         tool("board-cut", "agent-editing", "canvas.cut.title", self.cut.open(), p)
                             .on_click(cx.listener(|this, _, window, cx| this.toggle_cut(false, window, cx))),
                     )
-                    .child(self.run_control(cx))
+                    .children(self.run_control(window, cx))
                     .child(div().h(px(20.)).w(px(1.)).mx(px(4.)).bg(p.border))
                     .child(
                         div()
@@ -582,9 +611,9 @@ impl Canvas {
                             .hover(|d| d.bg(p.alpha1))
                             .text_color(status)
                             .t_caption()
-                            .child(icon(if store.sync.pending > 0 || store.sync.scanning { "sync" } else { "download" }, 16, status))
+                            .child(icon(if pending > 0 || scanning { "sync" } else { "download" }, 16, status))
                             .when(self.size.0 > 1060., |d| d.child(t("nav.folder")))
-                            .when(store.sync.pending > 0, |d| d.child(store.sync.pending.to_string()))
+                            .when(pending > 0, |d| d.child(pending.to_string()))
                             .when(warning, |d| d.child(div().size(px(6.)).rounded_full().bg(p.warning)))
                             .tooltip(ui::tooltip::text(sync))
                             .on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |_, cx| cx.emit(OpenLibrary)))),
@@ -593,17 +622,36 @@ impl Canvas {
                 .child(self.live_toolbar(window, cx))
                 .when(self.agent_enabled(cx), |d| {
                     d.child(tool("board-agent", "nav-agent", "nav.agent", self.chat_open, p).on_click(cx.listener(|this, _, _, cx| {
-                        this.chat_open = !this.chat_open && this.agent_enabled(cx);
-                        if this.chat_open {
-                            this.ensure_chat_files(cx);
-                        } else {
-                            this.assistant.pause_current_queue();
-                        }
-                        cx.notify();
+                        this.toggle_assistant(cx);
                     })))
                 });
         }
         header.child(chrome::window_controls()).into_any_element()
+    }
+
+    fn position_toast(&self, window: &Window, controls: bool, cx: &mut App) {
+        let dock = if self.cut.open() && !self.cut.full() && !self.studio.editing() {
+            (f32::from(window.viewport_size().height) - chrome::TITLE_BAR - self.size.1).max(0.)
+        } else {
+            0.
+        };
+        let mut margins = Edges { left: 16., right: 16., top: 16., bottom: dock + 16. };
+        if controls {
+            let mut area = self.overlay_area();
+            if let Some(map) = self.map_bounds() {
+                // 缩略图左侧放不下常用提示时，改在图上方显示
+                let free = map.x - area.x - 16.;
+                if free >= 280. || map.y < 96. {
+                    area.w = free;
+                } else {
+                    area.h = map.y - area.y - 16.;
+                }
+            }
+            margins.left = f32::from(self.bounds.get().origin.x) + area.x;
+            margins.right = self.size.0 - area.x - area.w;
+            margins.bottom = dock + self.size.1 - area.y - area.h;
+        }
+        toast::set_margins(cx, margins);
     }
 
     fn controls(&self, p: Palette, cx: &Context<Self>) -> AnyElement {
@@ -663,11 +711,20 @@ impl Canvas {
         .child(
             div()
                 .id("board-actual")
+                .relative()
+                .h(px(32.))
+                .h_flex()
+                .items_center()
                 .cursor_pointer()
                 .t_caption_strong()
+                .tabular()
+                .rounded(px(8.))
+                .hover(|s| s.bg(p.surface_hover))
                 .px(px(5.))
+                .child(self.controls.zoom.track())
                 .child(format!("{:.0}%", self.scale * 100.))
-                .on_click(cx.listener(|this, _, _, cx| this.zoom(this.center(), 1., cx))),
+                .tooltip(ui::tooltip::text(t("canvas.hud.zoomLevel")))
+                .on_click(cx.listener(|this, _, _, cx| this.zoom_menu(cx))),
         )
         .child(
             tool("board-plus", "plus", "canvas.hud.zoomIn", false, p)
@@ -679,6 +736,7 @@ impl Canvas {
 
 impl Render for Canvas {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.open_requested_cut(window, cx);
         if self.panel != Some(Panel::Remove) {
             self.removal = None;
         }
@@ -700,15 +758,19 @@ impl Render for Canvas {
         if bounds.width > px(0.) {
             self.size = (bounds.width.into(), bounds.height.into());
         }
+        self.sync_dock_area(window, cx);
         if self.director.is_some() {
+            toast::set_inset(cx, 0.);
             self.playback.clear(cx);
             return self.director_view(window, cx);
         }
         if let Some(studio) = self.motion_view(window, cx) {
+            toast::set_inset(cx, 0.);
             self.playback.clear(cx);
             return studio;
         }
         if let Some(table) = self.script_view(window, cx) {
+            toast::set_inset(cx, 0.);
             self.playback.clear(cx);
             return table;
         }
@@ -727,6 +789,7 @@ impl Render for Canvas {
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.release_tools(cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.release_tools(cx)));
         let selection_tools = self.selection_tools(window, cx);
+        let mut controls_visible = false;
         if self.board.is_empty() || (self.failed && self.nodes.is_empty()) {
             area = area
                 .flex()
@@ -744,12 +807,15 @@ impl Render for Canvas {
                 .when(self.failed, |d| {
                     d.child(button::outline("board-retry", t("common.retry")).on_click(cx.listener(|this, _, _, cx| this.retry_board(cx))))
                 });
+        } else if self.storyboard_active() && !self.studio.editing() && !self.cut.full() {
+            area = area.child(self.storyboard(window, cx));
         } else if !self.studio.editing() && !self.cut.full() {
+            controls_visible = true;
             self.load_video_poster(cx);
-            area =
-                area.child(self.surface(p, cx)).child(self.live_overlay(window, cx)).child(self.toolbar(p, cx)).child(self.controls(p, cx));
-            area = area.children(self.map_view(p, cx)).children(selection_tools).children(self.comment_popovers(cx));
-            if self.nodes.is_empty() && !self.read_only && !self.busy {
+            area = area.child(self.surface(p, cx));
+            let comments = self.comment_popovers(cx);
+            if self.nodes.is_empty() && self.frames.is_empty() && !self.read_only && !self.busy && !self.commenting() && comments.is_none()
+            {
                 area = area.child(
                     div().absolute().left(px(self.size.0 / 2. - 72.)).top(px(self.size.1 / 2. - 18.)).child(
                         button::primary("board-first", t("canvas.menu.newNode"))
@@ -758,6 +824,16 @@ impl Render for Canvas {
                     ),
                 );
             }
+            area = area.child(self.live_overlay(window, cx)).child(self.toolbar(p, cx)).child(self.controls(p, cx));
+            if self.group_panel_rect().is_some() {
+                area = area.child(self.panel_view(Panel::Groups, window, cx));
+            }
+            area = area
+                .children(self.canvas_account(window, cx))
+                .children(self.map_view(p, cx))
+                .children(selection_tools)
+                .children(comments)
+                .children(self.control_popup(window, cx));
             if self.inspector_width() > 0.
                 && !matches!(self.drag, Some(Drag::Select { .. }))
                 && !self.moving_cards()
@@ -792,6 +868,7 @@ impl Render for Canvas {
                 ));
             }
         }
+        self.position_toast(window, controls_visible, cx);
         let mut content = div().h_flex().flex_1().min_h_0();
         if self.chat_open && self.agent_enabled(cx) && !self.studio.editing() && !self.cut.full() {
             content = content.child(self.assistant_panel(window, cx));
@@ -806,6 +883,11 @@ impl Render for Canvas {
             .bg(p.background)
             .text_color(p.primary)
             .track_focus(&self.focus)
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                if this.cutter.deselect() {
+                    cx.notify();
+                }
+            }))
             .when(
                 self.focus.is_focused(window)
                     && !self.guest_notes.open
@@ -854,6 +936,9 @@ impl Render for Canvas {
 
         canvas
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.preset_dialog_open() {
+                    return;
+                }
                 if this.public_share.is_some() {
                     cx.stop_propagation();
                     return;
@@ -881,6 +966,14 @@ impl Render for Canvas {
                 }
                 if this.studio.active() {
                     this.photo_key(event, window, cx);
+                    return;
+                }
+                if this.storyboard_active() && !this.planning() {
+                    if event.keystroke.key == "escape" && this.focus.is_focused(window) {
+                        this.close_storyboard();
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
                     return;
                 }
                 if event.keystroke.key == "escape" {
@@ -923,16 +1016,19 @@ impl Render for Canvas {
             }))
             .when(!self.cut.full() && !self.studio.editing(), |d| d.child(self.topbar(window, cx)).child(content.child(area)))
             .when(!self.studio.editing(), |d| d.children(self.cut_view(window, cx)).children(self.resize_cut(cx)))
+            .children(self.resize_chat(cx))
             .children(self.photo_view(window, cx))
             .children(self.erase_dialog(cx))
             .children(self.run_dialog(window, cx))
             .children(self.watch_dialog(window, cx))
             .children(self.node_history_dialog(window, cx))
+            .children(self.node_tools_dialog(window, cx))
             .children(self.results_popup(window, cx))
             .children(self.guest_notes_dialog(window, cx))
             .children(self.director_progress(cx))
             .children(gallery)
             .children(self.transfer_dialog(window, cx))
+            .children(self.preset_view(window, cx))
             .children(self.public_share_view(cx))
             .into_any_element()
     }

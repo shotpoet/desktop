@@ -40,7 +40,15 @@
       "one": "{count} marco actualizado",
       "other": "{count} marcos actualizados"
     },
-    "insertedTemplate": "Plantilla insertada"
+    "insertedTemplate": "Plantilla insertada",
+    "addedCuts": {
+      "one": "{count} montaje añadido",
+      "other": "{count} montajes añadidos"
+    },
+    "updatedCuts": {
+      "one": "{count} montaje modificado",
+      "other": "{count} montajes modificados"
+    }
   },
   "composer": {
     "tooMany": "Un mensaje admite hasta {count} archivos",
@@ -50,7 +58,7 @@
     "changed": "Los nodos han cambiado. Revisa el lienzo antes de volver a enviar.",
     "queueChanged": "Ha cambiado un nodo o una entrada. Edita el mensaje en cola y revisa las referencias antes de enviarlo.",
     "verifyFailed": "No se pudo verificar el lienzo o la conversación. No se envió nada. Inténtalo de nuevo más tarde.",
-    "placeholder": "Usa @ para citar nodos o archivos",
+    "placeholder": "Describe qué preparar, \"@\" para señalar un nodo o un modelo",
     "skipped": {
       "one": "Se omitió {count} archivo",
       "other": "Se omitieron {count} archivos"

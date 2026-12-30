@@ -35,6 +35,7 @@
   "stop": "Stop tracking",
   "stopped": "Tracking stopped. Check submitted tasks in Jianying.",
   "cancelled": "Transfer stopped",
+  "leave": "Leaving the canvas will stop sending to {tool}.",
   "empty": "Add a clip first.",
   "missingMedia": "Some media cannot be read. Check the original files or reload the media.",
   "invalidTime": "A clip position or duration could not be restored. Check the media and timeline.",

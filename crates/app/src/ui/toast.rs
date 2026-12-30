@@ -1,4 +1,4 @@
-//! 提示条：同一时间只显示一条，新提示替换旧提示；位于窗口底部、侧栏右侧内容区居中，
+//! 提示条：同一时间只显示一条，新提示替换旧提示；在内容区底部居中，避开画布控件与剪辑台，
 //! 至少显示 1.6 秒，较长的提示按每字 80ms 延长，最长 5 秒。服务端返回的英文提示经 `translate_server` 换成当前语言
 
 use std::time::Duration;
@@ -17,8 +17,8 @@ pub struct Toasts {
     visible: bool,
     /// 每条提示加一，较早提示的计时到期时不隐藏新提示
     serial: u64,
-    /// 提示条居中所在内容区距窗口左侧的宽度（侧栏宽度）
-    inset: f32,
+    /// 提示条可用区域距窗口各边的距离
+    insets: Edges<f32>,
 }
 
 struct Host(Entity<Toasts>);
@@ -31,7 +31,13 @@ pub fn host(cx: &mut App) -> Entity<Toasts> {
         return host.0.clone();
     }
 
-    let entity = cx.new(|_| Toasts { message: SharedString::default(), success: true, visible: false, serial: 0, inset: 248. });
+    let entity = cx.new(|_| Toasts {
+        message: SharedString::default(),
+        success: true,
+        visible: false,
+        serial: 0,
+        insets: margins(crate::workspace::layout::SIDEBAR_WIDTH),
+    });
     cx.set_global(Host(entity.clone()));
 
     entity
@@ -68,13 +74,25 @@ pub fn error(cx: &mut App, text: impl AsRef<str>) {
     show(cx, text, false);
 }
 
+fn margins(sidebar: f32) -> Edges<f32> {
+    Edges { left: sidebar + 16., right: 16., top: 16., bottom: 16. }
+}
+
 /// 侧栏展开或收起后，提示条随内容区居中
 pub fn set_inset(cx: &mut App, inset: f32) {
-    let host = host(cx);
+    set_margins(cx, margins(inset));
+}
 
+pub fn set_margins(cx: &mut App, insets: Edges<f32>) {
+    let host = host(cx);
+    if host.read(cx).insets == insets {
+        return;
+    }
     host.update(cx, |toasts, cx| {
-        toasts.inset = inset;
-        cx.notify();
+        toasts.insets = insets;
+        if toasts.visible {
+            cx.notify();
+        }
     });
 }
 
@@ -86,16 +104,25 @@ impl Render for Toasts {
 
         let p = cx.theme();
         let size = window.viewport_size();
-        let max = (f32::from(size.width) - self.inset - 32.).max(120.);
-        let _wrapped = self.message.chars().count() as f32 * 14. > max - 32.;
-
-        div()
-            .absolute()
-            .left(px(self.inset))
-            .bottom(px(16.))
-            .w(size.width - px(self.inset))
-            .flex()
-            .justify_center()
+        let width = f32::from(size.width);
+        let mut max = (width - self.insets.left - self.insets.right).max(120.);
+        let mut center = self.insets.left + max / 2.;
+        let bottom = size.height - px(self.insets.bottom);
+        // 剪辑台或缩略图上方高度不足时，长提示可以借用两侧面板的宽度
+        if self.insets.bottom > 16. {
+            let wrap = px(max - if self.success { 56. } else { 32. });
+            let run = window.text_style().to_run(self.message.len());
+            if let Ok(lines) = window.text_system().shape_text(self.message.clone(), px(14.), &[run], Some(wrap), None)
+                && lines.iter().map(|line| f32::from(line.size(px(20.)).height)).sum::<f32>() + 20. > f32::from(bottom) - self.insets.top
+            {
+                max = width - 32.;
+                center = width / 2.;
+            }
+        }
+        anchored()
+            .anchor(Anchor::BottomCenter)
+            .position(point(px(center), bottom))
+            .snap_to_window_with_margin(px(16.))
             .child(
                 div()
                     .max_w(px(max))
@@ -111,7 +138,7 @@ impl Render for Toasts {
                     .t_body()
                     .text_color(p.primary)
                     .when(self.success, |toast| toast.child(icon("check", 16, p.success)))
-                    .child(self.message.clone())
+                    .child(div().min_w_0().child(self.message.clone()))
                     .with_animation(
                         ("toast-fade", self.serial as usize),
                         Animation::new(std::time::Duration::from_millis(200)).with_easing(crate::ui::motion::ease_out),

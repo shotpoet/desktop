@@ -88,7 +88,10 @@
     "confirm": "开始处理",
     "inpaint": "局部重绘",
     "erase": "擦除",
-    "outpaint": "扩图"
+    "outpaint": "扩图",
+    "depth": "深度图",
+    "depthHint": "与原图等大的灰度图，越亮的部分离镜头越近",
+    "layers": "图层分离"
   },
   "eraseSubtitles": "擦除字幕",
   "erasePrecise": "精确擦除",
@@ -110,5 +113,6 @@
       "other": "{count} 积分"
     },
     "confirm": "开始擦除"
-  }
+  },
+  "teamShared": "{team} 的全体成员共用"
 }

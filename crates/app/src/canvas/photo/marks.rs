@@ -9,7 +9,7 @@ mod video;
 use super::*;
 use crate::canvas::inspector::{enhance::Prompt, params, prompt};
 use crate::stages::storyboard::player::ShotPlayer;
-use gpui_kit::component::input::TextareaState;
+use gpui_kit::component::input::{InlineTokenClickEvent, TextareaState};
 use history::Step;
 use shotpoet_core::api::models::{InputMode, Kind, Model};
 use shotpoet_player::Source;
@@ -120,6 +120,9 @@ impl EventEmitter<Submit> for Marks {}
 struct PromptActionsChanged;
 impl EventEmitter<PromptActionsChanged> for Marks {}
 
+struct PromptToken(InlineTokenClickEvent);
+impl EventEmitter<PromptToken> for Marks {}
+
 fn mark_id(part: &Value) -> Option<u32> {
     part["mark"].as_u64().and_then(|id| id.try_into().ok())
 }
@@ -222,7 +225,7 @@ impl Marks {
     }
 
     fn set_parts(&mut self, parts: Value, window: &mut Window, cx: &mut Context<Self>) {
-        let content = prompt::content(&parts);
+        let content = prompt::with_slots(&parts);
         if self.prompt.read(cx).content() != content {
             self.previous = Rc::new(prompt::parts(&content));
             self.prompt.update(cx, |s, cx| s.set_value(content, window, cx));
@@ -370,6 +373,16 @@ impl Marks {
 }
 
 impl Canvas {
+    pub(in crate::canvas) fn marked_preset_input(&self, cx: &App) -> Option<(Entity<TextareaState>, bool)> {
+        let Editor::Marks(editor) = self.studio.editor()? else { return None };
+        let state = editor.read(cx);
+        (state.ready
+            && !state.busy
+            && !state.enhancing
+            && self.node(&state.source.node).and_then(Asset::from).as_ref() == Some(&state.source))
+        .then(|| (state.prompt.clone(), state.draft["kind"] == "video"))
+    }
+
     pub(in crate::canvas) fn marked_prompt(&self, cx: &App) -> Option<Prompt> {
         let Editor::Marks(editor) = self.studio.editor()? else { return None };
         let state = editor.read(cx);
@@ -431,6 +444,9 @@ impl Canvas {
             Some(Editor::Marks(editor)) if editor.read(cx).source == source => editor.clone(),
             _ => {
                 let editor = cx.new(|cx| Marks::new(source.clone(), &node, store.clone(), window, cx));
+                self.watch_presets(&editor.read(cx).prompt.clone(), window, cx);
+                cx.subscribe_in(&editor, window, |this, _, event: &PromptToken, window, cx| this.click_preset_slot(&event.0, window, cx))
+                    .detach();
                 cx.subscribe(&editor, |this, editor, action: &Submit, cx| this.submit_marks(editor, *action, cx)).detach();
                 cx.subscribe(&editor, |_, _, _: &PromptActionsChanged, cx| cx.notify()).detach();
                 self.studio.editors.insert(target.clone(), Editor::Marks(editor.clone()));

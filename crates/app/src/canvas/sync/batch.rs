@@ -17,6 +17,12 @@ fn unchanged(frame: &Value, before: &Value) -> bool {
 }
 
 impl History {
+    pub(super) fn adjust(&mut self, offsets: &Offsets<'_>) {
+        for frame in &mut self.frames {
+            offsets.frame(frame);
+        }
+    }
+
     pub(super) fn capture(source: Option<&str>, frames: &[Value], nodes: &[Value]) -> Option<Self> {
         if frames.is_empty() || nodes.is_empty() || frames.len() > 100 || frames.iter().any(|frame| key(frame).is_empty()) {
             return None;

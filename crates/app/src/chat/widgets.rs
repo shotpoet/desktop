@@ -15,6 +15,50 @@ pub fn alpha(color: Rgba, value: f32) -> Hsla {
     color.opacity(value)
 }
 
+/// 当前会话的上下文用量，尚未运行时隐藏
+pub fn context_usage(percent: u8, p: Palette) -> Option<Stateful<Div>> {
+    if percent == 0 {
+        return None;
+    }
+    let percent = percent.min(100);
+    let label = crate::i18n::t_with("agent.composer.context", &[("percent", percent.to_string())]);
+    let note = crate::i18n::t("agent.composer.contextNote");
+    let color = if percent > 80 { p.accent } else { p.tertiary };
+    let ring = canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let center = bounds.center();
+            for (value, color) in [(100, p.border), (percent, color)] {
+                let mut path = PathBuilder::stroke(px(2.));
+                let steps = usize::from(value).div_ceil(2);
+                for i in 0..=steps {
+                    let a = std::f32::consts::TAU * f32::from(value) * i as f32 / (100. * steps as f32);
+                    let point = point(center.x + px(7. * a.sin()), center.y - px(7. * a.cos()));
+                    if i == 0 {
+                        path.move_to(point);
+                    } else {
+                        path.line_to(point);
+                    }
+                }
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, color);
+                }
+            }
+        },
+    );
+    Some(
+        div()
+            .id("agent-context-usage")
+            .size(px(28.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(ring.size(px(20.)))
+            .tooltip(crate::ui::tooltip::detail(label, note)),
+    )
+}
+
 /// 生成中的不定型进度环：`accent` 弧线持续旋转
 pub fn spinner(id: impl Into<ElementId>, size: f32, color: Rgba) -> impl IntoElement {
     svg().path("icons/progress-ring.svg").size(px(size)).flex_none().text_color(color).with_animation(

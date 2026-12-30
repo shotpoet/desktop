@@ -42,12 +42,19 @@ pub(in crate::canvas) fn content(parts: &Value) -> InputContent {
     content
 }
 
+pub(in crate::canvas) fn with_slots(parts: &Value) -> InputContent {
+    super::presets::slots(content(parts))
+}
+
 pub(in crate::canvas) fn parts(content: &InputContent) -> Value {
     let text = content.text().to_string();
     let mut parts = Vec::new();
     let mut start = 0;
     for span in content.tokens() {
         let range = span.range();
+        if super::presets::is_slot(span.token()) {
+            continue;
+        }
         if range.start > start {
             parts.push(json!(&text[start..range.start]));
         }

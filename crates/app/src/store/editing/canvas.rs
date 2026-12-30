@@ -10,10 +10,43 @@ pub(crate) use recovery::SaveIssue;
 pub(super) const MAX_ITEMS: usize = 1000;
 const MAX_TRACKS: usize = 10;
 
+/// 从同名粗剪中取最小的空缺序号，保留编号所需的字符
+fn rough_name(name: &str, used: &HashSet<&str>) -> String {
+    let label = t_with("canvas.cut.roughName", &[("name", String::new()), ("number", String::new())]);
+    let label = label.trim();
+    let mut base = name.trim_end();
+    while !label.is_empty() {
+        let stem = base.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end();
+        let Some(previous) = stem.strip_suffix(label) else { break };
+        base = previous.trim_end();
+    }
+    if base.is_empty() {
+        base = name;
+    }
+    let mut number = 1;
+    loop {
+        let suffix = t_with("canvas.cut.roughName", &[("name", String::new()), ("number", number.to_string())]);
+        let mut length = suffix.encode_utf16().count();
+        let prefix: String = base
+            .chars()
+            .take_while(|ch| {
+                length += ch.len_utf16();
+                length <= 80
+            })
+            .collect();
+        let candidate = format!("{}{suffix}", prefix.trim_end());
+        if !used.contains(candidate.as_str()) {
+            return candidate;
+        }
+        number += 1;
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Cuts {
     read: u64,
     reading: bool,
+    pub(super) opening: Option<String>,
     finding: bool,
     searched: HashSet<String>,
     pub(super) file: Option<local::LocalFile>,
@@ -27,6 +60,22 @@ pub(super) struct Cuts {
     pub(super) saved: HashMap<String, Edit>,
     pub(super) blocked: HashMap<String, SaveIssue>,
     pub(super) deleting: HashSet<String>,
+}
+
+// 每套方案单独解析素材，转场重叠时间只计算一次
+pub(super) fn cut_seconds(board: &Board, timeline: &Timeline) -> Option<f64> {
+    let mut sources = HashMap::new();
+    for item in timeline.tracks.iter().flat_map(|track| &track.items) {
+        let Some(id) = item.upload.as_ref() else { continue };
+        let source = board.source_of(item);
+        if item.source_out.unwrap_or_default() == 0. && !source.as_ref().is_some_and(|s| s.kind == SourceKind::Image || s.duration > 0.) {
+            return None;
+        }
+        if let Some(source) = source {
+            sources.insert(id.as_str(), source);
+        }
+    }
+    Some(layout_timeline(timeline, |item| sources.get(item.upload.as_deref()?)).duration)
 }
 
 fn item_count(timeline: &Timeline) -> usize {
@@ -75,6 +124,70 @@ pub(super) async fn rename_cut(client: &Client, board: &str, edit: &Edit, name: 
 }
 
 impl AppStore {
+    // 节点标题与剪辑台名称共用同一套保存顺序。改名期间的时间线修改留到收到新版本后再写
+    pub(super) fn hold_cut_name(&mut self, id: &str, edit: &Edit) {
+        let saver = self.editing.savers.entry(id.to_owned()).or_default();
+        saver.in_flight = true;
+        saver.dirty = false;
+        self.editing.cuts.saved.insert(id.to_owned(), edit.clone());
+        self.editing.held.insert(id.to_owned(), (edit.timeline.clone(), edit.revision));
+    }
+
+    pub(super) fn release_cut_name(&mut self, id: &str, cx: &mut Context<Self>) {
+        let saver = self.editing.savers.entry(id.to_owned()).or_default();
+        saver.in_flight = false;
+        if saver.dirty {
+            self.flush(id, cx);
+        } else {
+            self.editing.held.remove(id);
+            self.editing.cuts.saved.remove(id);
+            for done in std::mem::take(&mut saver.waiters) {
+                done(self, None, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// 等目标方案已有的修改保存完。未打开的方案没有本机时间线，直接按画布节点核对
+    pub(crate) fn queue_cut_name(&mut self, id: &str, cx: &mut Context<Self>) -> Option<futures::channel::oneshot::Receiver<Edit>> {
+        let edit = self.board.as_ref()?.edits.iter().find(|edit| edit.key == id)?.clone();
+        let (send, ready) = futures::channel::oneshot::channel();
+        if self.editing.cuts.blocked.contains_key(id)
+            || self.editing.cuts.deleting.contains(id)
+            || self.editing.savers.get(id).is_some_and(|saver| saver.failures > 0)
+        {
+            return Some(ready);
+        }
+        self.after_cut_saved(
+            edit,
+            move |this, saved, cx| {
+                let id = &saved.key;
+                if this.editing.held.contains_key(id) || this.editing.cuts.deleting.contains(id) || send.is_canceled() {
+                    return;
+                }
+                this.hold_cut_name(id, &saved);
+                let _ = send.send(saved);
+                cx.notify();
+            },
+            cx,
+        );
+        Some(ready)
+    }
+
+    /// 仅改名时版本递增一次。期间队友也写过的方案按原版本继续核对本机修改
+    pub(crate) fn finish_cut_name(&mut self, mut edit: Edit, reply: Option<(&str, i64)>, cx: &mut Context<Self>) {
+        let id = edit.key.clone();
+        if let Some((name, revision)) = reply
+            && edit.revision.and_then(|previous| previous.checked_add(1)) == Some(revision)
+        {
+            edit.name = name.to_owned();
+            edit.revision = Some(revision);
+            self.finish_save(&id, Ok(EditPlan { edit, transcription: None }), cx);
+        } else {
+            self.release_cut_name(&id, cx);
+        }
+    }
+
     pub(super) fn timeline_fits(&mut self, previous: &Timeline, next: &Timeline, cx: &mut Context<Self>) -> bool {
         if self.canvas_board.is_none() {
             return true;
@@ -140,6 +253,18 @@ impl AppStore {
         self.board.iter().flat_map(|board| &board.edits).map(|edit| (edit_id(edit), edit.revision)).collect()
     }
 
+    pub(crate) fn open_canvas_cut(&mut self, key: String, cx: &mut Context<Self>) {
+        self.editing.cuts.opening = None;
+        if self.board.as_ref().is_some_and(|b| b.edits.iter().any(|e| e.key == key)) {
+            if self.current_edit_ref().is_none_or(|e| e.key != key) {
+                self.choose_edit(&key, cx);
+            }
+        } else {
+            self.editing.cuts.opening = Some(key);
+            self.refresh_canvas_cuts(cx);
+        }
+    }
+
     pub(crate) fn refresh_canvas_cuts(&mut self, cx: &mut Context<Self>) {
         if !self.editing.cuts.reading {
             self.edit_reload_board(cx);
@@ -155,6 +280,7 @@ impl AppStore {
         let read = self.editing.cuts.read;
         self.editing.cuts_failed = false;
         let before = self.cut_versions();
+        let opening = self.editing.cuts.opening.clone();
         cx.notify();
 
         cx.spawn(async move |this, cx| {
@@ -176,8 +302,14 @@ impl AppStore {
                     cx.notify();
                     return;
                 };
-                // 请求期间本地保存或删除了方案时，读取的结果可能已过期
-                if before != this.cut_versions() {
+                // 读取期间新收到的跳转可能指向队友刚创建的方案
+                let late_open = this
+                    .editing
+                    .cuts
+                    .opening
+                    .as_ref()
+                    .is_some_and(|key| Some(key) != opening.as_ref() && !plans.iter().any(|plan| &plan.edit.key == key));
+                if late_open || before != this.cut_versions() {
                     this.edit_reload_board(cx);
                     return;
                 }
@@ -212,6 +344,7 @@ impl AppStore {
                         key: String::new(),
                         name: String::new(),
                         episode: String::new(),
+                        created_at: None,
                         revision: None,
                         timeline: empty_timeline(),
                     });
@@ -223,7 +356,18 @@ impl AppStore {
                 }
                 board.edits = edits;
                 state.cut_name_drafts.retain(|id, name| board.edits.iter().any(|edit| edit_id(edit) == *id && edit.name != *name));
+                let missing = state.cuts.opening.take().is_some_and(|id| {
+                    if board.edits.iter().any(|e| e.key == id) {
+                        state.chosen.insert(String::new(), id);
+                        false
+                    } else {
+                        true
+                    }
+                });
                 state.cuts_ready = true;
+                if missing {
+                    this.notify_editing(t("canvas.cut.gone"), false, cx);
+                }
                 this.restore_held_edits();
                 this.rebuild_sources();
                 this.find_cut_files(false, cx);
@@ -307,6 +451,24 @@ impl AppStore {
             self.notify_editing(t(message), false, cx);
             return;
         };
+        self.after_cut_saved(
+            edit,
+            move |this, saved, cx| {
+                if this.current_edit_ref().is_some_and(|current| current.key == saved.key) {
+                    done(this, saved, cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    /// 等指定方案保存完，操作对象不随当前时间线切换
+    pub(super) fn after_cut_saved(
+        &mut self,
+        edit: Edit,
+        done: impl FnOnce(&mut Self, Edit, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let id = edit_id(&edit);
         if self.editing.cuts.blocked.contains_key(&id) || self.editing.cuts.deleting.contains(&id) {
             self.notify_editing(t("canvasCuts.resolveFirst"), false, cx);
@@ -319,9 +481,7 @@ impl AppStore {
         self.editing.held.entry(id.clone()).or_insert((edit.timeline, edit.revision));
         let saver = self.editing.savers.entry(id.clone()).or_default();
         saver.waiters.push(Box::new(move |this, saved, cx| {
-            if let Some(saved) = saved
-                && this.current_edit().is_some_and(|current| current.key == saved.key)
-            {
+            if let Some(saved) = saved {
                 done(this, saved, cx);
             }
         }));
@@ -408,10 +568,8 @@ impl AppStore {
         self.editing.roughing = true;
         self.editing.playing = false;
         cx.notify();
-        let mut name = t_with("canvas.cut.roughName", &[("name", saved.name)]);
-        if name.encode_utf16().count() > 80 {
-            name.clear();
-        }
+        let used = self.board.iter().flat_map(|board| &board.edits).map(|edit| edit.name.as_str()).collect();
+        let name = rough_name(&saved.name, &used);
         let epoch = self.epoch;
         let client = self.client.clone();
         let key = saved.key.clone();
@@ -430,10 +588,11 @@ impl AppStore {
                     this.refresh_speech_credits(cx);
                 }
                 match result {
-                    Ok(Ok(plan)) => {
+                    Ok(Ok((plan, origins))) => {
                         let open = this.current_edit_ref().is_some_and(|edit| edit.key == saved.key && edit.timeline == saved.timeline);
                         let key = plan.edit.key.clone();
                         let name = plan.edit.name.clone();
+                        let comparison = this.board.as_ref().and_then(|board| rough::Comparison::new(board, &saved, &plan.edit, &origins));
                         if let Some(board) = this.board.as_mut()
                             && !board.edits.iter().any(|edit| edit.key == key)
                         {
@@ -441,6 +600,12 @@ impl AppStore {
                         }
                         if open {
                             this.choose_edit(&key, cx);
+                        }
+                        if let Some(comparison) = comparison {
+                            this.editing.comparisons.push(comparison);
+                            if open && this.rough_comparison().is_some() {
+                                cx.emit(rough::Compare);
+                            }
                         }
                         this.notify_editing(t_with("canvas.cut.roughDone", &[("name", name)]), true, cx);
                     }
@@ -460,12 +625,21 @@ impl AppStore {
             return;
         }
         let Some(board) = self.board.as_mut() else { return };
-        let mut ids: HashSet<_> = board.uploads.iter().map(|upload| upload.output.id.clone()).collect();
+        let mut ids: std::collections::HashMap<_, _> =
+            board.uploads.iter().enumerate().map(|(i, upload)| (upload.output.id.clone(), i)).collect();
         for upload in uploads {
             let output = &upload.output;
-            if !ids.insert(output.id.clone()) {
+            if let Some(&index) = ids.get(&output.id) {
+                let saved = &mut board.uploads[index].output;
+                if saved.label.is_empty() {
+                    saved.label.clone_from(&output.label);
+                }
+                if saved.title.is_empty() {
+                    saved.title.clone_from(&output.title);
+                }
                 continue;
             }
+            ids.insert(output.id.clone(), board.uploads.len());
             let kind = match output.kind {
                 MediaKind::Audio => "audio",
                 MediaKind::Image => "image",
@@ -475,6 +649,8 @@ impl AppStore {
                 title: upload.title.clone(),
                 output: shotpoet_core::agent::Output {
                     id: output.id.clone(),
+                    title: output.title.clone(),
+                    label: output.label.clone(),
                     kind: kind.into(),
                     status: output.status.clone(),
                     image: output.image.clone(),

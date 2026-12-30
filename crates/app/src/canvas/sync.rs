@@ -1,11 +1,14 @@
 //! 同一画布的写入按序提交。增量读取与写入交错时从原游标重读，拖动期间保留本机坐标
 
 mod batch;
+mod cover;
 mod creation;
+mod cuts;
 mod document;
 mod movement;
 
 use super::*;
+pub(super) use cover::{Coverage, Offsets};
 
 pub(super) fn editable(client: &shotpoet_core::api::Client, content: &Content) -> bool {
     client.has_session()
@@ -77,10 +80,12 @@ enum Guard {
     Members(manage::groups::Changes),
     Frame(manage::frames::Guard),
     FrameDrag(manage::frames::DragGuard),
+    Cover { keys: HashSet<String>, retried: bool },
     Tidy(edit::Tidy),
     Placement { frames: Vec<Value>, auto: bool, source: Option<String>, inputs: Option<inspector::Launch>, placement: Placement },
     Derive(media::Derivative),
     Replacement(media::Replacement),
+    Redirect(media::Redirect),
     Director(director::output::Source),
     Choice(results::Choice),
     Bypass(inspector::Bypass),
@@ -90,11 +95,14 @@ enum Guard {
 }
 
 impl Guard {
-    fn matches(&self, snapshot: &Snapshot) -> bool {
+    fn matches(&self, snapshot: &Snapshot, body: &Value) -> bool {
         let content = &snapshot.content;
         match self {
             Self::Frame(guard) => guard.matches(content),
             Self::FrameDrag(guard) => guard.matches(snapshot),
+            Self::Cover { keys, .. } => {
+                snapshot.board["mode"] == "free" && cover::changes(&content.frames, &content.nodes, keys).as_ref() == Some(body)
+            }
             Self::Tidy(guard) => guard.matches(snapshot),
             Self::Placement { frames, auto, source, inputs, .. } => {
                 *auto == (snapshot.board["mode"] == "auto")
@@ -116,6 +124,7 @@ impl Guard {
             }
             Self::Derive(source) => source.matches(snapshot),
             Self::Replacement(expected) => expected.matches(snapshot),
+            Self::Redirect(redirect) => redirect.matches(snapshot),
             Self::Director(source) => source.matches(snapshot),
             Self::Choice(choice) => choice.matches(content),
             Self::Bypass(guard) => guard.matches(&content.nodes),
@@ -187,6 +196,10 @@ impl Command {
     fn choice(choice: results::Choice) -> Self {
         let (path, body) = choice.request();
         Self::new(Method::PATCH, path, body).guarded(Guard::Choice(choice))
+    }
+
+    fn redirect(path: String, redirect: media::Redirect) -> Self {
+        Self::new(Method::PATCH, path, Value::Null).guarded(Guard::Redirect(redirect))
     }
 
     fn frame(path: String, guard: manage::frames::Guard) -> Self {
@@ -304,6 +317,7 @@ impl Canvas {
         self.undo.clear();
         self.redo.clear();
         self.drag = None;
+        self.cutter = Default::default();
         self.panel = None;
         self.manage = Default::default();
         self.removal = None;
@@ -345,6 +359,7 @@ impl Canvas {
         let since = self.at;
         let revision = self.revision;
         let epoch = self.access_epoch;
+        let model_revision = self.assistant.model_revision();
         let initial = board.is_empty();
         cx.spawn(async move |this, cx| {
             let reply = shotpoet_core::spawn(async move {
@@ -387,7 +402,7 @@ impl Canvas {
                     return;
                 }
                 match reply {
-                    Ok(Ok(Read::Snapshot(snapshot))) => this.apply_snapshot(snapshot, cx),
+                    Ok(Ok(Read::Snapshot(snapshot))) => this.apply_snapshot(snapshot, model_revision, cx),
                     Ok(Ok(Read::Delta(delta))) => {
                         this.apply_delta(delta, cx);
                     }
@@ -409,12 +424,15 @@ impl Canvas {
         .detach();
     }
 
-    fn apply_snapshot(&mut self, mut snapshot: Snapshot, cx: &mut Context<Self>) {
+    fn apply_snapshot(&mut self, mut snapshot: Snapshot, model_revision: u64, cx: &mut Context<Self>) {
         let first = self.board.is_empty();
         let board = key(&snapshot.board);
         if board.is_empty() || (!first && board != self.board) {
             self.failed = true;
             return;
+        }
+        if !self.guest {
+            self.assistant.read_models(&snapshot.board, model_revision);
         }
         self.title.linked = serde_json::from_value(snapshot.project["agent"].clone()).ok();
         let name = snapshot.project["name"].as_str().unwrap_or_default();
@@ -597,6 +615,7 @@ impl Canvas {
         self.finish_fork(cx);
         self.confirm_history(cx);
         self.relayout();
+        self.grow_frames(cx);
         // 加入时还没有节点，首次收到队友添加的内容时居中
         if matches!(self.opening, Opening::WaitingForContent) && !(self.boxes.is_empty() && self.frame_boxes.is_empty()) {
             self.opening = Opening::Normal;
@@ -737,6 +756,7 @@ impl Canvas {
                     }
                 }
                 if changed {
+                    this.grow_frames(cx);
                     if this.drag.is_none() {
                         this.relayout();
                     }
@@ -880,6 +900,10 @@ impl Canvas {
         self.enqueue(Command::choice(choice), Direction::Normal, cx);
     }
 
+    pub(super) fn send_redirect(&mut self, redirect: media::Redirect, cx: &mut Context<Self>) {
+        self.enqueue(Command::redirect(self.endpoint("nodes"), redirect), Direction::Normal, cx);
+    }
+
     pub(super) fn send_frame(&mut self, guard: manage::frames::Guard, cx: &mut Context<Self>) {
         if self.read_only || !self.realtime() || self.board.is_empty() {
             return;
@@ -911,8 +935,12 @@ impl Canvas {
         } else {
             None
         };
+        let path = self
+            .node(key(&patch))
+            .and_then(|n| n["cut"]["edit"].as_str())
+            .map_or_else(|| self.endpoint("nodes"), |id| format!("/api/canvas/edits/{id}"));
         let body = json!({"nodes":[patch], "layoutVersion":LAYOUT_VERSION});
-        let mut command = Command::new(Method::PATCH, self.endpoint("nodes"), body);
+        let mut command = Command::new(Method::PATCH, path, body);
         command.on_success = edit.map(Box::new);
         self.enqueue(command, Direction::Inspector(id), cx);
     }
@@ -945,6 +973,12 @@ impl Canvas {
             .into_iter()
             .chain(self.writes.iter().filter_map(Queued::command))
             .any(|cmd| cmd.project_rename().is_some())
+    }
+
+    pub(super) fn breaking_down(&self, id: &str) -> bool {
+        self.active_write
+            .as_ref()
+            .is_some_and(|cmd| cmd.path.strip_suffix("/breakdown").and_then(|path| path.strip_prefix("/api/canvas/nodes/")) == Some(id))
     }
 
     /// 连续添加时，排队中和等待回执的节点也占据画布位置
@@ -1032,7 +1066,7 @@ impl Canvas {
     }
 
     pub(super) fn history(&mut self, undo: bool, cx: &mut Context<Self>) {
-        if self.read_only || self.closing || self.denied || self.board.is_empty() {
+        if self.read_only || self.closing || self.denied || self.board.is_empty() || self.retry_pending_text(cx) {
             return;
         }
         self.flush_inspector(cx);
@@ -1048,8 +1082,9 @@ impl Canvas {
         };
         let queued = match command.guard.as_deref() {
             Some(Guard::Choice(choice)) => choice.queued(self),
+            Some(Guard::Redirect(redirect)) => redirect.queued(self),
             Some(Guard::Bypass(guard)) => guard.queued(self),
-            _ => false,
+            _ => command.draft_queued(self),
         };
         if queued {
             (if undo { &mut self.undo } else { &mut self.redo }).push(command);
@@ -1059,6 +1094,7 @@ impl Canvas {
         let pending = match command.guard.as_deref() {
             Some(Guard::Batch(group)) => group.pending(self),
             Some(Guard::Removal(members)) => members.pending(self),
+            Some(Guard::Redirect(redirect)) => redirect.pending(self),
             _ => false,
         };
         if pending {
@@ -1066,7 +1102,10 @@ impl Canvas {
             toast::error(cx, t("canvas.history.changed"));
             return None;
         }
-        if !command.prepare_history(self) {
+        if command.path.ends_with("/layout") && command.body["clearPositions"] == true {
+            command.include_new_positions(self);
+        }
+        if !command.prepare_history(self, cx) {
             self.cancel_pending_history();
             toast::error(cx, t("canvas.history.conflict"));
             return None;
@@ -1122,11 +1161,37 @@ impl Canvas {
         let board = self.board.clone();
         let team = self.store.read(cx).account.workspace.as_ref().map(|team| team.key.clone());
         let collaborative = team.is_some() || self.guest || self.has_peers();
-        let command = std::sync::Arc::new(command);
+        let mut command = std::sync::Arc::new(command);
         self.active_write = Some(command.clone());
+        let queued_name = self.queue_cut_name(&command, cx);
+        let replay = match command.guard.as_deref() {
+            Some(Guard::Members(changes)) if matches!(direction, Direction::Undo | Direction::Redo) => {
+                Some(changes.replay(self, &command.path, cx))
+            }
+            _ => None,
+        };
         cx.spawn(async move |this, cx| {
+            let rename = if let Some((store, ready)) = queued_name {
+                let saved = ready.await;
+                let resume = this.update(cx, |this, cx| {
+                    if this.denied || this.access_epoch != epoch {
+                        return false;
+                    }
+                    if saved.is_err() || this.cut_name_store(cx).as_ref() != Some(&store) {
+                        this.cut_name_blocked(&command, direction, cx);
+                        return false;
+                    }
+                    true
+                });
+                if !matches!(resume, Ok(true)) {
+                    return;
+                }
+                saved.ok().map(|edit| (store, edit))
+            } else {
+                None
+            };
             let request = command.clone();
-            let result = shotpoet_core::spawn(async move {
+            let write = async move {
                 if manage::templates::is_template(&request.path) {
                     return manage::templates::write(&client, &id, request.method.clone(), &request.path, &request.body).await;
                 }
@@ -1156,20 +1221,24 @@ impl Canvas {
                         guard,
                         Guard::Frame(_)
                             | Guard::FrameDrag(_)
+                            | Guard::Cover { .. }
                             | Guard::Placement { .. }
                             | Guard::Batch(_)
                             | Guard::Bypass(_)
+                            | Guard::Redirect(_)
                             | Guard::Removal(_)
                     );
-                    let owner = matches!(guard, Guard::Launch(_) | Guard::Derive(_) | Guard::Director(_) | Guard::Replacement(_))
-                        || matches!(guard, Guard::Batch(batch) if batch.owner_only());
+                    let owner = matches!(
+                        guard,
+                        Guard::Launch(_) | Guard::Derive(_) | Guard::Director(_) | Guard::Replacement(_) | Guard::Redirect(_)
+                    ) || matches!(guard, Guard::Batch(batch) if batch.owner_only());
                     if (owner && client.is_canvas_guest())
                         || (live || owner || matches!(guard, Guard::Choice(_) | Guard::Tidy(_) | Guard::Group(_) | Guard::Members(_)))
                             && (!editable(&client, &snapshot.content) || (live && snapshot.content.at == 0))
                     {
                         return Err(Error::Status { status: 403, message: String::new() });
                     }
-                    if key(&snapshot.board) != board || !guard.matches(&snapshot) {
+                    if key(&snapshot.board) != board || !guard.matches(&snapshot, &request.body) {
                         return Err(Error::Status { status: 409, message: String::new() });
                     }
                     if let Guard::Placement { placement: Placement::First, .. } = guard {
@@ -1180,6 +1249,9 @@ impl Canvas {
                     } else if collaborative && matches!(guard, Guard::Placement { placement: Placement::Continuation, .. }) {
                         occupied = Some(snapshot.content.nodes);
                     }
+                }
+                if let Some(edit) = request.cut_edit() {
+                    ordered = Some(request.rename_cut(edit, &client, &id, &slug, team.as_deref(), &board).await?);
                 }
                 if let Some((project, before, name)) = request.project_rename() {
                     let current = client.canvas_projects().await?;
@@ -1204,6 +1276,9 @@ impl Canvas {
                 if let Some(Guard::Choice(choice)) = request.guard.as_deref() {
                     return choice.write(&client, &id, &board, &slug, team.as_deref()).await;
                 }
+                if let Some(Guard::Redirect(redirect)) = request.guard.as_deref() {
+                    return redirect.write(&client, &id, &board, &slug, team.as_deref()).await;
+                }
                 if let Some(Guard::Members(changes)) = request.guard.as_deref() {
                     return changes.write(&client, &id, &request.path).await;
                 }
@@ -1222,7 +1297,13 @@ impl Canvas {
                         && !delta.removed.iter().any(|id| id == key(patch))
                         && Command::edit_confirmed(patch, &delta.content.nodes)
                     {
-                        return Ok((200, Value::Null));
+                        let node = delta.content.nodes.iter().find(|n| key(n) == key(patch));
+                        let saved = if request.cut_edit().is_some() {
+                            node.map(|n| n["cut"].clone()).unwrap_or_default()
+                        } else {
+                            json!({"nodes":node.into_iter().collect::<Vec<_>>()})
+                        };
+                        return Ok((200, saved));
                     }
                     let mut reply = result?;
                     if let Some(Guard::Batch(group)) = request.guard.as_deref() {
@@ -1237,14 +1318,47 @@ impl Canvas {
                 } else {
                     client.snapshot_write(&id, &slug, request.method.clone(), &request.path, &request.body).await
                 }
-            })
-            .await
+            };
+            let result = if let Some(replay) = replay {
+                shotpoet_core::spawn(replay).await.map(|result| {
+                    result.map(|(prepared, reply)| {
+                        command = std::sync::Arc::new(Command::members(command.path.clone(), prepared));
+                        (200, reply)
+                    })
+                })
+            } else {
+                shotpoet_core::spawn(write).await
+            }
             .unwrap_or_else(|_| Err(Error::Server(t("canvas.layout.saveFailed"))));
             let _ = this.update(cx, |this, cx| {
                 if this.denied || this.access_epoch != epoch {
                     return;
                 }
+                if let Some((store, edit)) = rename
+                    && this.cut_name_store(cx).as_ref() == Some(&store)
+                {
+                    let saved = result.as_ref().ok().and_then(|(_, value)| value["name"].as_str().zip(value["revision"].as_i64()));
+                    store.update(cx, |store, cx| store.finish_cut_name(edit, saved, cx));
+                }
                 if let Err(err) = &result {
+                    // 协作端可能已经调整过画框。重新读取落点，保留队列里的编辑与撤销请求
+                    if let Some(Guard::Cover { keys, retried }) = command.guard.as_deref() {
+                        this.busy = false;
+                        this.active_write = None;
+                        this.relayout();
+                        if matches!(err, Error::Unauthorized) {
+                            this.store.update(cx, |_, cx| cx.emit(SessionExpired));
+                        } else {
+                            if !retried && matches!(err, Error::Status { status: 409, .. }) {
+                                this.manage.cover.retry = Some((keys.clone(), command.body.clone()));
+                            }
+                            this.full_pending = true;
+                            this.refresh_pending = true;
+                            this.run_next(cx);
+                        }
+                        cx.notify();
+                        return;
+                    }
                     if this.retry_move(&command, direction, err, cx) {
                         return;
                     }
@@ -1270,6 +1384,15 @@ impl Canvas {
                 this.busy = false;
                 this.active_write = None;
                 match result {
+                    Ok((_, ref reply))
+                        if matches!(command.guard.as_deref(), Some(Guard::Members(_)))
+                            && matches!(direction, Direction::Undo | Direction::Redo)
+                            && array(reply).is_empty() =>
+                    {
+                        this.writes.push_front(Queued::History { undo: direction == Direction::Undo });
+                        this.refresh_pending = true;
+                        this.run_next(cx);
+                    }
                     Ok((code, reply)) => {
                         if let Direction::Inspector(id) = direction {
                             this.inspector_result(id, None);
@@ -1443,6 +1566,9 @@ impl Canvas {
     }
 
     fn complete(&mut self, command: &Command, direction: Direction, code: u16, reply: &Value, cx: &mut Context<Self>) {
+        if matches!(command.guard.as_deref(), Some(Guard::Cover { .. })) {
+            self.adjust_frame_history(&command.body);
+        }
         if let Some(Completion::Version(id, value)) = command.on_success.as_deref() {
             self.submitted_version(*id, value);
         }
@@ -1473,6 +1599,16 @@ impl Canvas {
             self.relayout();
             self.sync_media(cx);
         }
+        if let Some(Guard::Redirect(redirect)) = command.guard.as_deref() {
+            if reply["partial"] == true {
+                self.cancel_pending_history();
+            }
+            redirect.apply(self, reply, cx);
+            self.sync_media(cx);
+            self.grow_frames(cx);
+            self.refresh_pending = true;
+            return;
+        }
         if let Some(Guard::Members(changes)) = command.guard.as_deref() {
             changes.apply(&mut self.groups, reply);
             if let Some(rest) = changes.remaining(reply) {
@@ -1500,8 +1636,23 @@ impl Canvas {
         if path.ends_with("/motion") {
             self.motion_written(path, &command.body, cx);
         }
-        if path.ends_with("/breakdown") && command.body["dialogue"] == true {
-            self.store.update(cx, |s, cx| s.load_profile(cx));
+        if let Some(id) = path.strip_suffix("/breakdown").and_then(|path| path.strip_prefix("/api/canvas/nodes/")) {
+            if command.body["dialogue"] == true {
+                self.store.update(cx, |s, cx| s.load_profile(cx));
+            }
+            if key(reply) == id
+                && reply["script"].is_object()
+                && let Some(node) = self.nodes.iter_mut().find(|n| key(n) == id && n["kind"] == "script")
+            {
+                // 拆解期间故事可能被其他成员改写，拆解原文和当前故事分别取值
+                node["broken"] = reply["broken"].clone();
+                for field in ["text", "script", "output", "versions"] {
+                    if let Some(value) = reply.get(field) {
+                        node[field] = value.clone();
+                    }
+                }
+                self.relayout();
+            }
         }
         if manage::templates::is_template(path) {
             self.template_changed(&command.method, path, reply, cx);
@@ -1540,11 +1691,21 @@ impl Canvas {
         if let Some(Guard::Replacement(expected)) = command.guard.as_deref() {
             self.apply_replacement(expected, &command.body["asset"], reply, cx);
         }
+        if let Some(edit) = command.cut_edit()
+            && let Some(n) = self.nodes.iter_mut().find(|node| node["cut"]["edit"] == edit)
+        {
+            n["cut"]["name"] = reply["name"].clone();
+            n["cut"]["revision"] = reply["revision"].clone();
+            self.sync_clips(cx);
+        }
         if command.method == Method::PATCH && path.ends_with("/nodes") {
             // 批量接口可以只返回状态码。下一次撤销和连续拖动都使用本次已保存的值
             for (field, items) in [("nodes", &mut self.nodes), ("frames", &mut self.frames)] {
                 for patch in array(&command.body[field]) {
                     let Some(item) = items.iter_mut().find(|v| key(v) == key(patch)) else { continue };
+                    if patch["text"].is_string() && item["script"].is_object() && item["broken"].is_null() {
+                        item["broken"] = json!(item["text"].as_str().unwrap_or_default());
+                    }
                     if let Some(fields) = patch.as_object() {
                         for (name, value) in fields {
                             if !name.starts_with("expect") && !matches!(name.as_str(), "key" | "unplaced") {
@@ -1572,7 +1733,7 @@ impl Canvas {
                 self.relayout();
             }
         }
-        let added = if command.method == Method::POST && path.ends_with("/nodes") {
+        let added = if (command.method == Method::POST && path.ends_with("/nodes")) || command.placing_cut() {
             Some((&command.body, reply))
         } else if matches!(
             command.guard.as_deref(),
@@ -1583,22 +1744,27 @@ impl Canvas {
             None
         };
         if let Some((input, reply)) = added.filter(|(_, node)| !key(node).is_empty()) {
-            self.published(&input["asset"], cx);
+            let film = self.published(&input["asset"], cx);
             let id = key(reply).to_owned();
             self.merge_node(reply.clone());
             self.relayout();
-            let keep_library = self.panel == Some(Panel::Library) && matches!(input["kind"].as_str(), Some("asset" | "generation"));
-            self.select(vec![id.clone()], cx);
-            if keep_library {
-                self.panel = Some(Panel::Library);
-            }
-            if matches!(command.on_success.as_deref(), Some(Completion::InitialDraft)) {
-                self.fit(true);
-            } else {
-                self.bring_into_view();
-            }
-            if reply["kind"] == "tool" {
-                self.open_director(id, cx);
+            if let Some(node) = self.boxes.get(&id).copied() {
+                let keep_library = self.panel == Some(Panel::Library) && matches!(input["kind"].as_str(), Some("asset" | "generation"));
+                self.select(vec![id.clone()], cx);
+                if keep_library {
+                    self.panel = Some(Panel::Library);
+                }
+                if film || command.placing_cut() {
+                    self.locate_node(node);
+                    self.viewport_changed(cx);
+                } else if matches!(command.on_success.as_deref(), Some(Completion::InitialDraft)) {
+                    self.fit(true);
+                } else {
+                    self.bring_into_view();
+                }
+                if reply["scene"].is_object() {
+                    self.open_director(id, cx);
+                }
             }
         } else if let Some(Guard::Batch(group)) = command.guard.as_deref() {
             group.apply(self, reply, cx);
@@ -1660,10 +1826,14 @@ impl Canvas {
             self.store.update(cx, |s, cx| s.load_profile(cx));
         }
         self.refresh_pending = true;
+        self.grow_frames(cx);
     }
 
     /// 只撤回当前操作写过的字段。文本与草稿保留服务端的并发检查
     fn inverse(&self, cmd: &Command, code: u16, reply: &Value) -> Option<Command> {
+        if matches!(cmd.guard.as_deref(), Some(Guard::Cover { .. })) {
+            return None;
+        }
         let path = &cmd.path;
         let body = &cmd.body;
         let remove = |nodes: &[Value], batch: Option<batch::History>| {
@@ -1686,6 +1856,12 @@ impl Canvas {
         if let Some(Guard::Choice(choice)) = cmd.guard.as_deref() {
             return choice.reverse().map(Command::choice);
         }
+        if let Some(Guard::Redirect(redirect)) = cmd.guard.as_deref() {
+            if reply["onlyAdded"] == true {
+                return remove(std::slice::from_ref(&reply["target"]), None);
+            }
+            return Some(Command::redirect(path.clone(), redirect.reverse(self, reply)));
+        }
         if let Some(Guard::Members(changes)) = cmd.guard.as_deref() {
             return Some(Command::members(path.clone(), changes.inverse(reply)));
         }
@@ -1699,9 +1875,6 @@ impl Canvas {
             return match cmd.method {
                 Method::PATCH if body["name"].is_string() => {
                     Some(Command::new(Method::PATCH, path.clone(), json!({"name":group["name"],"expectName":body["name"]})))
-                }
-                Method::PATCH if body["hidden"].is_boolean() && !key(reply).is_empty() => {
-                    Some(Command::new(Method::PATCH, path.clone(), json!({"hidden":group["hidden"]})).guarded(Guard::Group(reply.clone())))
                 }
                 _ => None,
             };
@@ -1731,7 +1904,10 @@ impl Canvas {
         if path.ends_with("/restore") || path.ends_with("/nodes/batch") {
             return remove(array(&reply["nodes"]), None);
         }
-        if path.ends_with("/nodes") && cmd.method == Method::POST && code == 201 {
+        if cmd.cut_edit().is_some() {
+            return Some(cmd.reverse_cut());
+        }
+        if (path.ends_with("/nodes") || cmd.placing_cut()) && cmd.method == Method::POST && code == 201 {
             return remove(std::slice::from_ref(reply), None);
         }
         if path.ends_with("/layout") {
@@ -1759,6 +1935,7 @@ impl Canvas {
         }
         let mut back = json!({"layoutVersion":LAYOUT_VERSION});
         let batch = path.ends_with("/nodes");
+        let drafts: HashMap<_, _> = array(&reply["nodes"]).iter().filter_map(|n| Some((key(n), n.get("draft")?))).collect();
         let mut changes = vec![];
         for change in if batch { array(&body["nodes"]) } else { std::slice::from_ref(body) } {
             let id = if batch { key(change) } else { path.rsplit('/').next()? };
@@ -1812,7 +1989,7 @@ impl Canvas {
             if change.get("draft").is_some() || change.get("inputs").is_some() {
                 let mut expect = json!({"inputs":change.get("inputs").unwrap_or(&node["inputs"])});
                 if node["draft"].is_object() {
-                    expect["draft"] = change.get("draft").unwrap_or(&node["draft"]).clone();
+                    expect["draft"] = drafts.get(id).copied().or_else(|| change.get("draft")).unwrap_or(&node["draft"]).clone();
                     patch["draft"] = node["draft"].clone();
                 }
                 patch["inputs"] = node["inputs"].clone();

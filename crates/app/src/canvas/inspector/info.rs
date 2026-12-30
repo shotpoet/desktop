@@ -6,6 +6,7 @@ use super::super::{
 };
 use super::*;
 use crate::pages::widgets::{cover, date_medium};
+use crate::store::assets::thumb;
 use crate::ui::{number, popup, tooltip};
 use shotpoet_core::api::canvas::new_key;
 
@@ -31,6 +32,30 @@ impl Selection {
 
 fn file(out: &Value) -> &str {
     ["video", "file", "image"].iter().map(|&field| string(&out[field])).find(|path| !path.is_empty()).unwrap_or_default()
+}
+
+fn refunded(out: &Value) -> i64 {
+    out["refundedCredits"].as_i64().unwrap_or_default().max(0)
+}
+
+// 生成记录的积分是实扣，单项产物的积分是退还前的扣除额
+pub(super) fn generation_credits(record: &Value) -> Option<(i64, i64)> {
+    let charged = record["credits"].as_i64().filter(|n| *n >= 0)?;
+    let refund = array(&record["outputs"]).iter().map(refunded).fold(0, i64::saturating_add);
+    Some((charged, refund))
+}
+
+fn result_credits(record: &Value, out: &Value) -> Option<(i64, i64)> {
+    let edit = &record["videoEdit"];
+    let shared = !array(&edit["segments"]).is_empty() || edit["operation"] == "erase";
+    let Some(amount) = out["credits"].as_i64().filter(|n| *n >= 0) else {
+        return generation_credits(record);
+    };
+    if record["kind"] == "audio" || (shared && amount == 0) {
+        return generation_credits(record);
+    }
+    let refund = refunded(out);
+    Some(((amount - refund).max(0), refund))
 }
 
 fn file_type(path: &str, kind: &str) -> String {
@@ -68,7 +93,7 @@ fn created(value: &Value) -> String {
         .unwrap_or_default()
 }
 
-fn timecode(seconds: f64, fraction: bool) -> String {
+pub(super) fn timecode(seconds: f64, fraction: bool) -> String {
     let value = if fraction { (seconds * 10.).round() as u64 } else { seconds.round() as u64 * 10 };
     let base = format!("{:02}:{:02}", value / 600, value / 10 % 60);
     if fraction { format!("{base}.{}", value % 10) } else { base }
@@ -134,7 +159,7 @@ fn references(record: &Value, guest: bool) -> Vec<Reference> {
         let path = string(path);
         items.push(Reference {
             source: path.to_owned(),
-            image: valid_file(path, guest).then(|| thumbnail(path)),
+            image: valid_file(path, guest).then(|| thumb(path, 320)),
             kind: "image",
             label: t_with("composer.mention.image", &[("index", (i + 1).to_string())]),
         });
@@ -142,7 +167,7 @@ fn references(record: &Value, guest: bool) -> Vec<Reference> {
     if let Some(path) = record["endFrame"].as_str().filter(|s| !s.is_empty()) {
         items.push(Reference {
             source: path.to_owned(),
-            image: valid_file(path, guest).then(|| thumbnail(path)),
+            image: valid_file(path, guest).then(|| thumb(path, 320)),
             kind: "image",
             label: t("canvas.edges.end"),
         });
@@ -160,10 +185,6 @@ fn references(record: &Value, guest: bool) -> Vec<Reference> {
     items
 }
 
-fn thumbnail(path: &str) -> String {
-    if path.contains('?') { path.to_owned() } else { format!("{path}?w=144&format=webp") }
-}
-
 impl Canvas {
     pub(in crate::canvas) fn dismiss_node_info(&mut self, cx: &mut Context<Self>) -> bool {
         if self.inspector.info.opened.take().is_none() {
@@ -173,7 +194,11 @@ impl Canvas {
         true
     }
 
-    fn show_node_info(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::canvas) fn info_anchor(&self) -> BoundsCell {
+        self.inspector.info.target.clone()
+    }
+
+    pub(in crate::canvas) fn show_node_info(&mut self, cx: &mut Context<Self>) {
         let Some(node) = self.selected.first().and_then(|key| self.node(key)) else { return };
         if self.denied || self.selected.len() != 1 {
             return;
@@ -289,6 +314,15 @@ impl Canvas {
         self.store.read(cx).acct.models.iter().find(|m| m.id == id).map(|m| m.name.clone()).unwrap_or_else(|| id.to_owned())
     }
 
+    pub(in crate::canvas) fn credit_summary(charged: i64, refunded: i64) -> String {
+        let mut line = t_with("canvas.chat.run.credits", &[("charged", number::integer(charged))]);
+        if refunded > 0 {
+            line.push_str(" · ");
+            line.push_str(&t_with("canvas.chat.run.refunded", &[("refunded", number::integer(refunded))]));
+        }
+        line
+    }
+
     pub(in crate::canvas) fn info_table(&self, node: &Value, out: &Value, author: Option<&str>, cx: &App) -> Div {
         let p = cx.theme();
         let author = author.or_else(|| self.inspector.authors.get(string(&node["generation"]["key"])).and_then(Option::as_deref));
@@ -331,12 +365,12 @@ impl Canvas {
             rows.push(("common.size", bytes(*size)));
         }
         rows.push((if upload { "library.preview.uploaded" } else { "common.created" }, created(&record["createdAt"])));
-        if self.owner() && !upload {
-            let use_total = kind == "audio" || (!array(&record["videoEdit"]["segments"]).is_empty() && out["credits"] == 0);
-            let credits = if use_total { &record["credits"] } else { out.get("credits").unwrap_or(&record["credits"]) };
-            if let Some(count) = credits.as_i64().filter(|n| *n >= 0) {
-                rows.push(("common.credits", format!("-{}", number::integer(count))));
-            }
+        if self.owner()
+            && !upload
+            && let Some((charged, refunded)) = result_credits(record, out)
+        {
+            let amount = if refunded > 0 { Self::credit_summary(charged, refunded) } else { format!("-{}", number::integer(charged)) };
+            rows.push(("common.credits", amount));
         }
         rows.retain(|(_, value)| !value.is_empty());
         div().flex_none().v_flex().children(rows.into_iter().enumerate().map(|(i, (key, value))| {
@@ -358,8 +392,7 @@ impl Canvas {
         let p = cx.theme();
         let out = output(node);
         let record = &node["generation"];
-        let title =
-            [&out["title"], &node["upload"]["title"], &out["id"]].into_iter().map(string).find(|s| !s.is_empty()).unwrap_or_default();
+        let title = crate::canvas::edit::display_name(out).unwrap_or_else(|| string(&out["id"]));
         let viewport = window.viewport_size();
         let mut body = div()
             .id("node-info-body")
@@ -395,7 +428,10 @@ impl Canvas {
                             "video" => "type-video",
                             _ => "music",
                         };
-                        let path = item.source;
+                        let image = item.image.as_deref().and_then(|path| {
+                            [path, &item.source].into_iter().find(|p| matches!(images.get(p), Some(crate::images::Thumb::Ready(_))))
+                        });
+                        let path = item.source.clone();
                         let tile = div()
                             .id(("node-info-reference", index))
                             .flex_none()
@@ -412,8 +448,8 @@ impl Canvas {
                                     .on_click(cx.listener(move |this, _, window, cx| this.view_reference(index, &path, window, cx)))
                             })
                             .tooltip(tooltip::text(item.label));
-                        if let Some(path) = item.image.filter(|path| matches!(images.get(path), Some(crate::images::Thumb::Ready(_)))) {
-                            tile.child(cover(images, Some(&path)))
+                        if let Some(path) = image {
+                            tile.child(cover(images, Some(path)))
                         } else {
                             tile.child(icon(glyph, 18, p.secondary))
                         }
@@ -471,26 +507,31 @@ impl Canvas {
             return None;
         }
         let info = &self.inspector.info;
-        let mut button = surface::tool("canvas-node-info", "info", "common.info", info.opened.is_some(), cx.theme())
-            .relative()
-            .child(info.target.track())
-            .on_click(cx.listener(|this, _, _, cx| this.show_node_info(cx)));
+        let arranged = crate::canvas::media::Asset::selected(self).is_some();
+        if arranged && info.opened.is_none() {
+            return None;
+        }
+        let mut button = div().relative().when(!arranged, |d| {
+            d.child(
+                surface::tool("canvas-node-info", "info", "common.info", info.opened.is_some(), cx.theme())
+                    .relative()
+                    .child(info.target.track())
+                    .on_click(cx.listener(|this, _, _, cx| this.show_node_info(cx))),
+            )
+        });
         if let Some(opened) = &info.opened {
             let content = self.info_body(node, author, opened.expanded, window, cx);
             let target = cx.weak_entity();
-            button = button.child(popup::popup(
-                window,
-                cx,
-                info.target.get(),
-                Place::new(Side::Below, Align::End, 8.),
-                content,
-                move |window, cx| {
-                    let _ = target.update(cx, |this, cx| {
-                        this.dismiss_node_info(cx);
-                        this.focus.focus(window, cx);
-                    });
-                },
-            ));
+            let popup = popup::popup(window, cx, info.target.get(), Place::new(Side::Below, Align::End, 8.), content, move |window, cx| {
+                let _ = target.update(cx, |this, cx| {
+                    this.dismiss_node_info(cx);
+                    this.focus.focus(window, cx);
+                });
+            });
+            if arranged {
+                return Some(popup);
+            }
+            button = button.child(popup);
         }
         Some(button.into_any_element())
     }

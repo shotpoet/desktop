@@ -49,10 +49,9 @@ impl Notes {
     pub(super) fn node(&mut self, base: &Value, current: &Value) {
         self.fields("canvasGuest.name", base, current, &["name"]);
         self.fields("canvasGuest.text", base, current, &["text"]);
-        let prompt = |value: &Value| array(&value["draft"]["prompt"]).iter().filter_map(Value::as_str).collect::<String>();
-        let text = prompt(current);
-        if text != prompt(base) {
-            self.add("canvasGuest.prompt", &text);
+        if current["draft"]["prompt"] != base["draft"]["prompt"] {
+            let content = inspector::prompt::content(&current["draft"]["prompt"]);
+            self.add("canvasGuest.prompt", content.text());
         }
         self.fields("canvasGuest.audio", &base["draft"]["audio"], &current["draft"]["audio"], &["style", "lyrics"]);
         let (base, current) = (&base["script"], &current["script"]);
@@ -80,8 +79,8 @@ impl Canvas {
         self.retain_rename(None, cx);
         let mut notes = std::mem::take(&mut self.guest_notes);
         let previous = notes.entries.len();
-        self.collect_guest_edits(&mut notes);
-        self.collect_guest_scene_names(&mut notes);
+        self.collect_guest_edits(&mut notes, cx);
+        self.collect_guest_scene_names(&mut notes, cx);
         for text in self.comment_draft_texts(cx) {
             notes.add("canvasGuest.comment", &text);
         }

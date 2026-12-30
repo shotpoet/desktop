@@ -727,13 +727,7 @@ impl ChatPanel {
         let busy = self.store.read(cx).chat.busy;
         let reason_key = format!("confirm-{}", content.key);
         let asking = self.cards.reason.get(&reason_key).cloned();
-        let body_text = self
-            .store
-            .read(cx)
-            .board
-            .as_ref()
-            .and_then(|board| board.script.as_ref().map(|script| script.body.clone()))
-            .unwrap_or_default();
+        let body_text = self.store.read(cx).board.as_ref().map(crate::stages::script::preview_body).unwrap_or_default();
         let preview = script_preview(&body_text);
         let card = content.key.clone();
 

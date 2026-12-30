@@ -31,6 +31,13 @@ struct Entry {
 }
 
 impl Entry {
+    fn label_for<'a>(&'a self, node: &'a Value) -> &'a str {
+        if self.track.asset.is_empty() {
+            return &self.label;
+        }
+        outputs(node).get(self.index).and_then(crate::canvas::edit::display_name).unwrap_or(&self.track.asset)
+    }
+
     fn current(&self, node: &Value) -> bool {
         let record = &node["generation"];
         if self.track.asset.is_empty() {
@@ -107,11 +114,7 @@ impl Canvas {
                 let asset = out["id"].as_str().filter(|id| !id.is_empty())?;
                 let path = file(node, out)?;
                 let input = self.playback_input(path, cx)?;
-                let title = [&out["title"], &node["upload"]["title"]]
-                    .into_iter()
-                    .filter_map(Value::as_str)
-                    .find(|s| !s.is_empty())
-                    .unwrap_or(asset);
+                let title = crate::canvas::edit::display_name(out).unwrap_or(asset);
                 let size = (num(&out["width"]), num(&out["height"]));
                 let thumbnail = if kind == "image" {
                     self.store.read(cx).image(path)
@@ -250,10 +253,15 @@ impl Canvas {
         }
         // 队友改选结果时继续浏览，移除的文件不再允许翻到
         let node = node?;
-        if gallery.items.iter().any(|item| !item.current(node)) {
+        if gallery.items.iter().any(|item| !item.current(node) || item.label != item.label_for(node)) {
             view.update(cx, |gallery, cx| {
                 let current = gallery.items[gallery.index].index;
                 gallery.items.retain(|item| item.current(node));
+                for item in &mut gallery.items {
+                    if item.label != item.label_for(node) {
+                        item.label = item.label_for(node).to_owned();
+                    }
+                }
                 gallery.index = gallery.items.iter().position(|item| item.index == current).unwrap_or_default();
                 cx.notify();
             });

@@ -215,6 +215,12 @@ pub struct Output {
     #[serde(default)]
     pub id: String,
     #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default, rename = "aiGenerated")]
+    pub ai_generated: bool,
+    #[serde(default)]
     pub kind: String,
     #[serde(default)]
     pub status: String,
@@ -251,6 +257,8 @@ pub struct Output {
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Generation {
     pub key: String,
+    #[serde(default)]
+    pub title: String,
     /// 生成用的模型，进度按它的平均耗时估算
     #[serde(default)]
     pub model: String,
@@ -271,6 +279,18 @@ pub struct Upload {
     pub title: String,
     #[serde(default)]
     pub output: Output,
+}
+
+impl Output {
+    pub fn display_name(&self) -> Option<&str> {
+        [self.label.as_str(), self.title.as_str()].into_iter().find(|s| !s.is_empty())
+    }
+}
+
+impl Upload {
+    pub fn display_name(&self) -> &str {
+        self.output.display_name().unwrap_or(if self.title.is_empty() { &self.output.id } else { &self.title })
+    }
 }
 
 /// 资产：`kind` 为 `character`、`scene`、`prop`
@@ -405,7 +425,7 @@ impl Workspace {
     pub fn upload_title(&self, item: &Item) -> Option<&str> {
         let name = item.upload.as_deref()?;
 
-        self.uploads.iter().find(|upload| upload.output.id == name).map(|upload| upload.title.as_str()).filter(|title| !title.is_empty())
+        self.uploads.iter().find(|upload| upload.output.id == name).map(Upload::display_name).filter(|title| !title.is_empty())
     }
 
     /// 资产当前版本的预览图地址，当前版本找不到时取最后一个版本
@@ -420,11 +440,16 @@ impl Workspace {
         self.output(media.generation.as_deref(), media.output, media.upload.as_deref())
     }
 
-    /// 镜头的缩略图地址：优先取采用的媒体，其次取最后一个有预览图的媒体
+    /// 镜头优先取视频封面，没有可用视频时取站位图。同类中优先采用版本，其次取最新完成的候选
     pub fn shot_image(&self, shot: &Shot) -> Option<&str> {
-        let preview = |media: &Media| self.output(media.generation.as_deref(), media.output, media.upload.as_deref())?.image.as_deref();
+        let selected = |kind: &str| {
+            shot.media
+                .iter()
+                .filter(|media| media.kind == kind && media.status == "ready")
+                .max_by_key(|media| (media.adopted, media.number))
+        };
 
-        shot.media.iter().find(|media| media.adopted).and_then(preview).or_else(|| shot.media.iter().rev().find_map(preview))
+        self.media_output(selected("video").or_else(|| selected("image"))?)?.image.as_deref()
     }
 }
 

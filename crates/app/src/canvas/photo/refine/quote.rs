@@ -10,6 +10,7 @@ pub(in crate::canvas::photo) enum Tool {
     Image,
     Video,
     Layers,
+    Depth,
 }
 
 impl Tool {
@@ -18,7 +19,8 @@ impl Tool {
             Self::Cutout => "common.refine.cutout",
             Self::Image => "common.refine.image",
             Self::Video => "common.refine.video",
-            Self::Layers => "canvasAgent.layers",
+            Self::Layers => "common.refine.layers",
+            Self::Depth => "common.refine.depth",
         }
     }
 
@@ -33,6 +35,7 @@ impl Tool {
             Self::Cutout => unit(quote, "cutout") > 0,
             Self::Image => !upscalers(quote, out).is_empty(),
             Self::Layers => unit(quote, "layers") > 0,
+            Self::Depth => unit(quote, "depth") > 0,
             Self::Video => false,
         }
     }
@@ -166,6 +169,10 @@ impl Review {
             Tool::Layers => {
                 let price = unit(quote, "layers");
                 (price, price.saturating_mul(self.count), json!({"tool":"layers","count":self.count}))
+            }
+            Tool::Depth => {
+                let price = unit(quote, "depth");
+                (price, price, json!({"tool":"depth"}))
             }
             Tool::Image => {
                 let model = upscalers(quote, &self.output)

@@ -10,7 +10,7 @@ use gpui_kit::*;
 use reqwest::Method;
 use serde_json::{Value, json};
 
-use super::{Canvas, layout::array};
+use super::{AppStore, Canvas, layout::array};
 use crate::i18n::{language, t, t_with};
 use crate::theme::{Palette, ThemeExt as _, Typography as _};
 use crate::ui::{
@@ -19,6 +19,7 @@ use crate::ui::{
     popup::{Align, BoundsCell, Place, Side},
     toast,
 };
+use shotpoet_core::api::models::Model;
 
 mod cancel;
 mod changes;
@@ -34,6 +35,7 @@ pub(super) mod mentions;
 mod motion;
 mod panel;
 pub(super) mod params;
+mod presets;
 pub(super) mod prompt;
 mod recovery;
 mod rename;
@@ -53,7 +55,9 @@ fn string(value: &Value) -> &str {
 pub(super) struct Inspector {
     active: Option<Edit>,
     inline: Option<EntityId>,
+    pub(super) typed: bool,
     mentions: mentions::Picker,
+    presets: presets::State,
     pub(super) pending_reveal: Option<(bool, Task<()>)>,
     enhance: enhance::Enhancement,
     expansion_models: HashMap<String, Value>,
@@ -64,6 +68,7 @@ pub(super) struct Inspector {
     pub(super) focus_new: Option<String>,
     timer: Option<Task<()>>,
     retry: Option<Task<()>>,
+    retry_limit: Option<(std::time::Instant, Duration)>,
     failures: u8,
     pub(super) menu: Option<(Bounds<Pixels>, Entity<MenuView>, Subscription)>,
     held: Vec<Edit>,
@@ -97,11 +102,14 @@ struct Edit {
     name: Entity<InputState>,
     rename: Option<rename::Rename>,
     editor: Entity<TextareaState>,
+    story_prefill: Option<String>,
+    video_notes: bool,
     audio_input: Entity<TextareaState>,
     base: Value,
     value: Value,
     sent: Option<Value>,
     save_error: Option<SaveError>,
+    retrying_text: bool,
     saving: usize,
     selected_parts: Option<HashSet<String>>,
     media: &'static str,
@@ -109,7 +117,8 @@ struct Edit {
 }
 
 pub(super) fn fields(node: &Value) -> Value {
-    let mut value = json!({"name":string(&node["name"]),"text":string(&node["text"]),"inputs":array(&node["inputs"])});
+    let name = node["cut"]["name"].as_str().unwrap_or_else(|| string(&node["name"]));
+    let mut value = json!({"name":name,"text":string(&node["text"]),"inputs":array(&node["inputs"])});
     if node["kind"] == "script" && node["script"].is_object() {
         value["script"] = node["script"].clone();
     }
@@ -123,7 +132,12 @@ pub(super) fn fields(node: &Value) -> Value {
 }
 
 fn display_prompt(value: &Value) -> InputContent {
-    if value["draft"].is_null() { InputContent::new(string(&value["text"]).to_owned()) } else { prompt::content(&value["draft"]["prompt"]) }
+    let draft = &value["draft"];
+    if draft.is_null() {
+        return InputContent::new(string(&value["text"]).to_owned());
+    }
+    let content = prompt::content(&draft["prompt"]);
+    if presets::available(draft) { presets::slots(content) } else { content }
 }
 
 fn audio_key(value: &Value) -> &'static str {
@@ -141,7 +155,7 @@ pub(super) fn restored_script(expected: &Value, target: &Value, current: &Value)
 }
 
 // 草稿的撤销和重做与保存使用同一套参数及素材引用校验
-pub(super) fn restore_draft(patch: &mut Value, node: &Value, retried: bool) -> bool {
+pub(super) fn restore_draft(patch: &mut Value, node: &Value, retried: bool, models: &[Model]) -> bool {
     if node["kind"] != "draft" {
         return false;
     }
@@ -150,7 +164,7 @@ pub(super) fn restore_draft(patch: &mut Value, node: &Value, retried: bool) -> b
     }
     let current = json!({"draft":node["draft"],"inputs":array(&node["inputs"])});
     let mut restored = json!({"draft":patch["draft"],"inputs":patch["inputs"]});
-    if Edit::combine("draft", &mut patch["expect"].clone(), &mut restored, &current, false)
+    if Edit::combine("draft", &mut patch["expect"].clone(), &mut restored, &current, false, models)
         || (restored["draft"] == current["draft"] && restored["inputs"] == current["inputs"])
     {
         return false;
@@ -211,6 +225,9 @@ impl Edit {
 
     fn begin_save(&mut self) -> (EntityId, Value) {
         let patch = self.patch();
+        if patch["text"].is_string() {
+            self.story_prefill = None;
+        }
         if self.kind == "generation" {
             self.base["name"] = self.value["name"].clone();
         } else {
@@ -319,8 +336,12 @@ impl Canvas {
         let base = fields(node);
         let switched = self.inspector.active.as_ref().is_none_or(|e| !e.matches(node));
         if switched {
+            self.inspector.typed = false;
             self.inspector.inline = None;
             self.inspector.mentions = mentions::Picker::default();
+            if let Some(edit) = &mut self.inspector.active {
+                edit.capture_text(cx);
+            }
             if let Some(old) = self.inspector.active.take().filter(Edit::keep) {
                 self.inspector.held.push(old);
             }
@@ -352,7 +373,13 @@ impl Canvas {
                 self.normalize_draft(&mut value, cx);
                 (!string(&value["draft"]["model"]).is_empty()).then_some(value)
             });
+        let video_notes = self.script_video(node);
         if let Some(edit) = self.inspector.active.as_mut() {
+            if video_notes != edit.video_notes {
+                edit.video_notes = video_notes;
+                let placeholder = if video_notes { "canvas.script.notesPlaceholder" } else { "canvas.script.placeholder" };
+                edit.editor.update(cx, |s, cx| s.set_placeholder(t(placeholder), window, cx));
+            }
             if edit.version.is_empty() && !version.is_empty() {
                 edit.version = version.to_owned();
             }
@@ -370,12 +397,14 @@ impl Canvas {
             }
             let changed = edit.base != base || edit.save_error == Some(SaveError::Conflict);
             if changed {
-                edit.reconcile(&base, false, self.inspector.sheet.as_mut(), window, cx);
+                edit.reconcile(&base, false, self.inspector.sheet.as_mut(), &self.store, window, cx);
             }
             if edit.save_error.is_some() {
                 self.inspector.timer = None;
             } else if (switched || changed || initialized) && edit.dirty() && self.inspector.timer.is_none() && !self.read_only {
                 self.schedule_save(cx);
+            } else if kind == "script" && (switched || changed) {
+                self.prefill_story(node, window, cx);
             }
             return;
         }
@@ -383,20 +412,26 @@ impl Canvas {
         if kind == "draft" && value["draft"]["model"].as_str().is_none_or(str::is_empty) {
             self.normalize_draft(&mut value, cx);
         }
-        let name =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t("canvas.node.name")).validate(|text, _| text.chars().count() <= 40));
+        let is_cut = node["cut"].is_object();
+        let limit = if is_cut { 80 } else { 40 };
+        let name = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t("canvas.node.name")).validate(move |text, _| text.chars().count() <= limit)
+        });
         name.update(cx, |input, cx| input.set_value(string(&value["name"]).to_owned(), window, cx));
         let placeholder = match kind {
             "text" => "canvas.text.placeholder",
-            "script" if self.script_video(node) => "canvas.script.notesPlaceholder",
+            "script" if video_notes => "canvas.script.notesPlaceholder",
             "script" => "canvas.script.placeholder",
             _ => "canvas.composer.placeholder",
         };
         let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder(t(placeholder)));
         editor.update(cx, |state, cx| state.set_value(display_prompt(&value), window, cx));
+        if matches!(kind, "draft" | "generation") {
+            self.watch_presets(&editor, window, cx);
+        }
         let audio_input = cx.new(|cx| TextareaState::new(window, cx));
         audio_input.update(cx, |state, cx| state.set_value(string(&value["draft"]["audio"][audio_key(&value)]).to_owned(), window, cx));
-        cx.subscribe_in(&name, window, |this, input, event: &InputEvent, window, cx| {
+        cx.subscribe_in(&name, window, move |this, input, event: &InputEvent, window, cx| {
             let Some(edit) = this.inspector.active.as_mut().filter(|edit| edit.name == *input) else { return };
             if let Some(rename) = &edit.rename {
                 match event {
@@ -412,13 +447,16 @@ impl Canvas {
             }
             match event {
                 InputEvent::Change => {
-                    edit.value["name"] = json!(rename::normalized(&input.read(cx).value()));
+                    let text = input.read(cx).value();
+                    let name = rename::normalized(&text);
+                    edit.value["name"] = if is_cut && name.is_empty() { edit.base["name"].clone() } else { json!(name) };
                     this.schedule_save(cx);
                 }
                 InputEvent::PressEnter { .. } => this.focus.focus(window, cx),
                 InputEvent::Blur => {
                     let text = input.read(cx).value();
                     let name = rename::normalized(&text);
+                    let name = if is_cut && name.is_empty() { string(&edit.base["name"]) } else { name };
                     if text.as_ref() != name && !input.read(cx).is_composing() {
                         input.update(cx, |state, cx| state.set_value(name.to_owned(), window, cx));
                     }
@@ -442,11 +480,14 @@ impl Canvas {
                 };
                 match event {
                     InputEvent::Change => {
+                        if !inline {
+                            this.inspector.typed = true;
+                        }
                         if edit.audio_input == *input {
                             let key = audio_key(&edit.value);
                             edit.value["draft"]["audio"][key] = json!(input.read(cx).value().to_string());
                         } else if edit.value["draft"].is_null() {
-                            edit.value["text"] = json!(input.read(cx).value().to_string());
+                            edit.capture_text(cx);
                         } else {
                             edit.value["draft"]["prompt"] = prompt::parts(&input.read(cx).content());
                             this.update_prompt_picker(window, cx);
@@ -474,16 +515,22 @@ impl Canvas {
             name,
             rename: None,
             editor,
+            story_prefill: None,
+            video_notes,
             audio_input,
             base,
             value,
             sent: None,
             save_error: None,
+            retrying_text: false,
             saving: 0,
             selected_parts: None,
             media: "both",
             portrait: None,
         });
+        if kind == "script" {
+            self.prefill_story(node, window, cx);
+        }
     }
 
     fn schedule_save(&mut self, cx: &mut Context<Self>) {
@@ -515,8 +562,25 @@ impl Canvas {
         self.inspector.active.iter().chain(&self.inspector.held).any(|edit| edit.save_error.is_some() || edit.dirty() || edit.modified())
     }
 
-    pub(super) fn collect_guest_edits(&self, notes: &mut super::guest::Notes) {
-        for edit in self.inspector.active.iter().chain(&self.inspector.held).filter(|edit| edit.keep()) {
+    pub(super) fn collect_guest_edits(&self, notes: &mut super::guest::Notes, cx: &App) {
+        // 输入法组合期间尚未触发 `InputEvent::Change`，原文只保留在本机
+        if let Some(text) = self.inspector.sheet.as_ref().and_then(|sheet| sheet.composing_text(cx)) {
+            notes.add("canvasGuest.script", &text);
+        }
+        for edit in self.inspector.active.iter().chain(&self.inspector.held) {
+            if edit.name.read(cx).is_composing() {
+                notes.add("canvasGuest.name", &edit.name.read(cx).value());
+            }
+            if edit.editor.read(cx).is_composing() {
+                let label = if edit.value["draft"].is_null() { "canvasGuest.text" } else { "canvasGuest.prompt" };
+                notes.add(label, &edit.editor.read(cx).value());
+            }
+            if edit.audio_input.read(cx).is_composing() {
+                notes.add("canvasGuest.audio", &edit.audio_input.read(cx).value());
+            }
+            if !edit.keep() {
+                continue;
+            }
             // 权限变更时，分别核对最后收到的内容和已提交但尚未确认的内容
             notes.node(&edit.base, &edit.value);
             if edit.saving > 0
@@ -532,7 +596,14 @@ impl Canvas {
 
     pub(super) fn flush_inspector(&mut self, cx: &mut Context<Self>) {
         self.inspector.timer = None;
+        if self.close_guard.confirming(cx) {
+            return;
+        }
         let Some(edit) = self.inspector.active.as_mut() else { return };
+        edit.capture_text(cx);
+        if edit.kind == "draft" {
+            params::fixed_fields(&mut edit.value["draft"]);
+        }
         if self.read_only
             || edit.rename.is_some()
             || !edit.dirty()
@@ -574,10 +645,14 @@ impl Canvas {
             return;
         };
         if edit.kind == "script" {
-            if edit.too_long() || (string(&edit.value["text"]).trim().is_empty() && array(&node["inputs"]).is_empty()) {
+            if self.story_blocked(node, edit, cx) {
                 return;
             }
-            if self.script_video(node) {
+            let video = self.script_video(node);
+            let edit = self.inspector.active.as_mut().unwrap();
+            edit.story_prefill = None;
+            edit.capture_text(cx);
+            if video {
                 return self.prepare_watch(cx);
             }
             self.save_and_send(Method::POST, "breakdown", json!({"language":language().code(),"dialogue":false}), cx);
@@ -669,7 +744,14 @@ impl Canvas {
         if !video_edit.is_empty() && !inputs.iter().any(|i| i["role"] == "video") {
             return Some(t("canvas.audio.needsVideo"));
         }
-        if self.video_prompt_enabled(draft)
+        if video_edit == "erase" {
+            let points = array(&draft["videoEdit"]["points"]);
+            if (points.is_empty() && self.prompt_text(value).is_empty())
+                || (!points.is_empty() && points.iter().all(|point| point["keep"] == true))
+            {
+                return Some(t("canvas.videoEdit.needsObject"));
+            }
+        } else if self.video_prompt_enabled(draft)
             && !matches!(video_edit, "swap" | "motion")
             && !inputs.iter().any(|i| i["role"] == "prompt")
             && !array(&draft["prompt"]).iter().any(|p| !string(p).trim().is_empty() || p.is_object())

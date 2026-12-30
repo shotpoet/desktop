@@ -14,12 +14,15 @@ use super::kit::{Kind, menu_item, popup, ring, separator};
 use super::picker;
 use super::viewer::ViewedImage;
 use crate::i18n::{t, t_with};
+use crate::store::assets::characters::{Destination, Picture};
 use crate::store::{
     AppStore,
     assets::{OpenRequest, asset_episodes, current_version},
 };
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::{compact_credits, icon};
+
+mod character;
 
 pub enum DialogEvent {
     Close,
@@ -60,6 +63,8 @@ pub struct AssetDialog {
     editing: bool,
     menu: bool,
     picking: bool,
+    picture: Option<Picture>,
+    character: Option<character::Form>,
     field: Option<Field>,
     field_input: Entity<InputState>,
     prompt_editing: bool,
@@ -120,6 +125,8 @@ impl AssetDialog {
             editing: request.edit,
             menu: false,
             picking: false,
+            picture: None,
+            character: None,
             field: None,
             field_input,
             prompt_input,
@@ -151,6 +158,7 @@ impl AssetDialog {
     fn dismiss_menus(&mut self, cx: &mut Context<Self>) {
         self.menu = false;
         self.picking = false;
+        self.picture = None;
         self.dismissed = Some(std::time::Instant::now());
         cx.notify();
     }
@@ -300,6 +308,7 @@ impl AssetDialog {
 
     fn version_menu(&self, p: Palette, asset: &Asset, selected: Option<&Version>, cx: &mut Context<Self>) -> AnyElement {
         let source = self.store.read(cx);
+        let picture = selected.and_then(|version| source.character_picture(asset, version));
         let mut versions: Vec<&Version> = asset.versions.iter().collect();
 
         versions.sort_by_key(|version| std::cmp::Reverse(version.number));
@@ -373,6 +382,20 @@ impl AssetDialog {
                                     cx.notify();
                                 })),
                         )
+                        .when_some(picture, |list, picture| {
+                            list.child(
+                                menu_item("save-to-characters", p)
+                                    .child(icon("asset-character", 20, p.primary))
+                                    .child(div().flex_1().truncate().child(t("canvasLibrary.saveLook")))
+                                    .child(icon("chevron-right", 16, p.secondary))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.menu = false;
+                                        this.picture = Some(picture.clone());
+                                        this.store.update(cx, |store, cx| store.open_characters(true, cx));
+                                        cx.notify();
+                                    })),
+                            )
+                        })
                         .child(separator(p))
                         .child(
                             menu_item("delete-asset", p)
@@ -649,6 +672,7 @@ impl Render for AssetDialog {
         if asset.current != self.last_current {
             self.last_current = asset.current;
             self.selected = asset.current;
+            self.picture = None;
         }
 
         let kind = Kind::of(&asset.kind);
@@ -681,7 +705,14 @@ impl Render for AssetDialog {
             let probe = source.assets.delete_probe.clone().filter(|(key, _)| key == &asset.key);
             let pending = version.as_ref().is_some_and(|version| version.status == "pending");
 
-            (adoptable, source.assets.adding.contains(&asset.key), source.assets.deleting, appearances, probe, pending)
+            (
+                adoptable,
+                source.assets.adding.contains(&asset.key) || source.assets.characters.saving,
+                source.assets.deleting,
+                appearances,
+                probe,
+                pending,
+            )
         };
 
         if pending_cover {
@@ -822,15 +853,28 @@ impl Render for AssetDialog {
                             } else {
                                 icon("chevron-down", 16, p.secondary).into_any_element()
                             })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if !this.recently_dismissed() {
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if !uploading && !deleting && !this.recently_dismissed() {
                                     this.menu = !this.menu;
                                     this.picking = false;
+                                    this.picture = None;
                                 }
                                 cx.notify();
                             })),
                     )
                     .when(self.menu, |wrapper| wrapper.child(self.version_menu(p, &asset, version.as_ref(), cx)))
+                    .when_some(self.picture.as_ref(), |wrapper, picture| {
+                        let outside = this.clone();
+                        let choose = this.clone();
+                        wrapper.child(picker::characters(
+                            p,
+                            &self.store,
+                            cx,
+                            Some(&picture.image),
+                            move |_, _, cx| outside.update(cx, |this, cx| this.dismiss_menus(cx)),
+                            move |key, window, cx| choose.update(cx, |this, cx| this.choose_character(key, window, cx)),
+                        ))
+                    })
                     .when(self.picking, |wrapper| {
                         let this = this.clone();
                         let outside = this.clone();
@@ -839,16 +883,19 @@ impl Render for AssetDialog {
 
                         wrapper.child(picker::picker(
                             p,
-                            self.store.read(cx),
-                            picker::Side::Below,
-                            100,
+                            &self.store,
+                            cx,
+                            true,
                             move |_, _, cx| outside.update(cx, |this, cx| this.dismiss_menus(cx)),
                             move |image, _, cx| {
                                 this.update(cx, |this, cx| {
+                                    if !this.picking {
+                                        return;
+                                    }
                                     this.picking = false;
+                                    store.update(cx, |store, cx| store.asset_add_version(&key, MediaSource::Library(image.id.clone()), cx));
                                     cx.notify();
                                 });
-                                store.update(cx, |store, cx| store.asset_add_version(&key, MediaSource::Library(image.id.clone()), cx));
                             },
                         ))
                     }),
@@ -1001,6 +1048,20 @@ impl Render for AssetDialog {
                 let key = event.keystroke.key.as_str();
                 let command = event.keystroke.modifiers.platform || event.keystroke.modifiers.control;
 
+                if let Some(form) = &this.character {
+                    if key == "escape" || key == "enter" && command {
+                        cx.stop_propagation();
+                        if form.is_composing(cx) {
+                            return;
+                        }
+                        if key == "escape" {
+                            this.cancel_character(window, cx);
+                        } else {
+                            this.create_character(cx);
+                        }
+                    }
+                    return;
+                }
                 if key == "escape" {
                     cx.stop_propagation();
 
@@ -1008,7 +1069,7 @@ impl Render for AssetDialog {
                         this.cancel_field(cx);
                     } else if this.prompt_editing {
                         this.finish_prompt(window, cx);
-                    } else if this.menu || this.picking {
+                    } else if this.menu || this.picking || this.picture.is_some() {
                         this.dismiss_menus(cx);
                     } else {
                         this.close(cx);
@@ -1041,6 +1102,7 @@ impl Render for AssetDialog {
                     .child(popup_box),
             )
             .when_some(delete, |root, confirm| root.child(confirm))
+            .when_some(self.character.as_ref(), |root, form| root.child(self.character_form(p, form, cx)))
             .into_any_element()
     }
 }

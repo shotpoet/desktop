@@ -378,12 +378,25 @@ pub struct MediaView {
     pub src: String,
     pub poster: Option<String>,
     pub name: String,
+    pub download_name: String,
     pub local: bool,
     pub duration: Option<f64>,
 }
 
-fn file_name(path: &str) -> String {
-    path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned()
+fn file_name(output: &Output, path: &str) -> String {
+    let original = path.split(['?', '#']).next().unwrap_or(path).rsplit(['/', '\\']).next().unwrap_or_default();
+    let name = output.title.replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], " ").replace(char::is_control, " ");
+    let name = name.trim();
+    if name.is_empty() || matches!(name, "." | "..") {
+        return original.to_owned();
+    }
+    if let Some((_, ext)) = original.rsplit_once('.')
+        && matches!(ext.to_ascii_lowercase().as_str(), "mp4" | "mov" | "webm" | "png" | "jpeg" | "jpg" | "webp")
+        && !name.rsplit_once('.').is_some_and(|(_, suffix)| suffix.eq_ignore_ascii_case(ext))
+    {
+        return format!("{name}.{ext}");
+    }
+    name.to_owned()
 }
 
 pub type LocalPaths = std::collections::HashMap<String, std::path::PathBuf>;
@@ -409,17 +422,19 @@ pub fn media_view(board: &Workspace, media: &Media, paths: &LocalPaths) -> Optio
 
     let path = paths.get(&output.id).map(|path| path.to_string_lossy().into_owned());
     let local = path.is_some();
+    let name = output.display_name().unwrap_or(&output.id).to_owned();
 
     if media.kind == "video" {
         let src = path.or_else(|| output.video.clone()).or_else(|| output.file.clone())?;
         let generation = media.generation.as_deref().and_then(|key| board.generations.iter().find(|item| item.key == key));
-        let name = file_name(&src);
+        let download_name = file_name(output, &src);
 
         return Some(MediaView {
             video: true,
             src,
             poster: output.image.clone(),
             name,
+            download_name,
             local,
             duration: generation.map(|item| item.duration).filter(|value| *value > 0.0),
         });
@@ -427,7 +442,7 @@ pub fn media_view(board: &Workspace, media: &Media, paths: &LocalPaths) -> Optio
 
     let src = path.or_else(|| output.image.clone()).or_else(|| output.file.clone())?;
 
-    Some(MediaView { video: false, name: file_name(&src), src, poster: None, local, duration: None })
+    Some(MediaView { video: false, name, download_name: file_name(output, &src), src, poster: None, local, duration: None })
 }
 
 /// 视频是否带声音：生成的视频看生成时的设置，上传的文件不知道
@@ -485,20 +500,21 @@ pub fn apply_patch(shot: &mut Shot, patch: &ShotContentPatch) {
     }
 }
 
-/// 保存失败时用来恢复的修改：只含 `patch` 改过的字段，取值为段落原来的
-pub fn restore_patch(patch: &ShotContentPatch, previous: &Shot) -> ShotContentPatch {
+/// 保存失败时只回滚仍与本次提交一致的字段
+pub fn restore_patch(patch: &ShotContentPatch, previous: &Shot, current: &Shot) -> ShotContentPatch {
     ShotContentPatch {
-        name: patch.name.as_ref().map(|_| previous.name.clone()),
-        prompt: patch.prompt.as_ref().map(|_| previous.prompt.clone()),
-        assets: patch.assets.as_ref().map(|_| previous.assets.clone()),
-        seconds: patch.seconds.map(|_| previous.seconds),
+        name: (patch.name.as_ref() == Some(&current.name)).then(|| previous.name.clone()),
+        prompt: (patch.prompt.as_ref() == Some(&current.prompt)).then(|| previous.prompt.clone()),
+        assets: (patch.assets.as_ref() == Some(&current.assets)).then(|| previous.assets.clone()),
+        seconds: (patch.seconds == Some(current.seconds)).then_some(previous.seconds),
         ..Default::default()
     }
 }
 
-/// 采用一个视频版本：这个段落的视频只有它被采用
+/// 站位图和视频各自只采用一个版本
 pub fn set_adopted(shot: &mut Shot, media: &str) {
-    for item in shot.media.iter_mut().filter(|item| item.kind == "video") {
+    let Some(kind) = shot.media.iter().find(|item| item.key == media).map(|item| item.kind.clone()) else { return };
+    for item in shot.media.iter_mut().filter(|item| item.kind == kind) {
         item.adopted = item.key == media;
     }
 }
@@ -534,24 +550,34 @@ pub fn insert_episode_at(episodes: &mut Vec<Episode>, episode: Episode, index: u
     }
 }
 
-/// 全部生成：范围内还没有视频版本（或最近一次失败）且能报价的段落标识，与它们的积分合计；不知道报价时照常发起，由服务端校验
+pub fn quote_credits(quote: Option<&SegmentQuote>) -> Option<i64> {
+    quote.filter(|q| q.error.as_deref().is_none_or(str::is_empty) && q.credits >= 0).map(|q| q.credits)
+}
+
+pub fn credit_short(board: &Workspace, cost: i64) -> Option<&'static str> {
+    if board.credits < cost {
+        Some("agent.storyboard.notEnoughCredits")
+    } else if board.member_left.is_some_and(|left| left < cost) {
+        Some("agent.cards.memberLimited")
+    } else {
+        None
+    }
+}
+
+/// 范围内没有视频或上次生成失败且本次有报价的段落及总积分
 pub fn pending_generation(
     shots: &[&Shot],
     index: &VideoIndex,
     quotes: Option<&std::collections::HashMap<String, SegmentQuote>>,
 ) -> (Vec<String>, i64) {
     let mut keys = Vec::new();
-    let mut total = 0;
+    let mut total = 0_i64;
 
     for shot in shots {
-        let quote = quotes.and_then(|list| list.get(&shot.key));
-        let state = video_state(shot, index);
-
-        if matches!(state, VideoState::Empty | VideoState::Failed(_))
-            && (quotes.is_none() || quote.is_some_and(|quote| quote.error.as_deref().is_none_or(str::is_empty)))
-        {
+        let Some(cost) = quote_credits(quotes.and_then(|list| list.get(&shot.key))) else { continue };
+        if matches!(video_state(shot, index), VideoState::Empty | VideoState::Failed(_)) {
             keys.push(shot.key.clone());
-            total += quote.map_or(0, |quote| quote.credits);
+            total = total.saturating_add(cost);
         }
     }
 
@@ -590,13 +616,15 @@ mod tests {
     fn patch_applies_and_restores_only_given_fields() {
         let mut item = shot("s1", 1);
         let patch = ShotContentPatch { prompt: Some("new".into()), assets: Some(vec!["a1".into()]), ..Default::default() };
-        let restore = restore_patch(&patch, &item);
+        let before = item.clone();
 
         apply_patch(&mut item, &patch);
         assert_eq!((item.prompt.as_str(), item.assets.len(), item.name.as_str()), ("new", 1, "n"));
 
+        item.prompt = "newer".into();
+        let restore = restore_patch(&patch, &before, &item);
         apply_patch(&mut item, &restore);
-        assert_eq!((item.prompt.as_str(), item.assets.len(), restore.name.is_none()), ("p", 0, true));
+        assert_eq!((item.prompt.as_str(), item.assets.len(), restore.name.is_none()), ("newer", 0, true));
     }
 
     #[test]
@@ -650,7 +678,8 @@ mod tests {
             [quote("s1", 8, None), quote("s2", 10, None), quote("s3", 6, None), quote("s4", 0, Some("no model"))].into_iter().collect();
 
         assert_eq!(pending_generation(&list, &index, Some(&quotes)), (vec!["s1".to_owned(), "s2".to_owned()], 18));
-        // 不知道报价时全部照常发起
-        assert_eq!(pending_generation(&list, &index, None).0, vec!["s1", "s2", "s4"]);
+        assert_eq!(pending_generation(&list, &index, None), (Vec::new(), 0));
+        let free = [quote("s1", 0, None)].into_iter().collect();
+        assert_eq!(pending_generation(&list, &index, Some(&free)), (vec!["s1".to_owned()], 0));
     }
 }

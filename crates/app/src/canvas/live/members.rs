@@ -7,11 +7,13 @@ use crate::i18n::t_with;
 use crate::ui;
 use crate::ui::popup::{self, Align, BoundsCell, Place, Side};
 
+const PEER_EXPIRY: Duration = Duration::from_secs(70);
+
 pub(super) struct Participant {
     pub(super) peer: Peer,
     pub(super) seen: Instant,
     view_seen: Option<Instant>,
-    start: Option<XY>,
+    start: Option<(XY, Instant)>,
     badge: Badge,
 }
 
@@ -40,7 +42,15 @@ impl Participant {
                 view_seen = old.view_seen;
             }
         }
-        let start = previous.and_then(|old| old.point(seen)).filter(|&point| peer.x.zip(peer.y) != Some(point));
+        // 选区、视口和心跳只刷新在场时间，指针目标不变时沿用原来的移动进度
+        let start = previous.and_then(|old| {
+            let end = peer.x.zip(peer.y)?;
+            if old.peer.x.zip(old.peer.y) == Some(end) {
+                return old.start.filter(|_| old.moving(seen));
+            }
+            let from = old.point(seen)?;
+            (from != end).then_some((from, seen))
+        });
         let badge = previous
             .filter(|p| p.peer.name == peer.name)
             .or_else(|| peers.values().find(|p| p.peer.user == peer.user && p.peer.name == peer.name))
@@ -71,18 +81,39 @@ impl Participant {
     }
 
     pub(super) fn moving(&self, now: Instant) -> bool {
-        self.start.is_some() && now.duration_since(self.seen) < PRESENCE_GAP
+        self.start.is_some_and(|(_, start)| now.duration_since(start) < PRESENCE_GAP)
     }
 
     pub(super) fn point(&self, now: Instant) -> Option<XY> {
         let end = self.peer.x.zip(self.peer.y)?;
-        let Some(start) = self.start else { return Some(end) };
-        let progress = (now.duration_since(self.seen).as_secs_f32() / PRESENCE_GAP.as_secs_f32()).min(1.);
-        Some(interpolate(start, end, progress))
+        let Some((from, start)) = self.start else { return Some(end) };
+        let elapsed = now.duration_since(start);
+        if elapsed >= PRESENCE_GAP {
+            return Some(end);
+        }
+        Some(interpolate(from, end, elapsed.as_secs_f32() / PRESENCE_GAP.as_secs_f32()))
     }
 
     pub(super) fn view(&self) -> Option<RoomView> {
         self.peer.view.filter(|view| view.width > 0. && view.height > 0.)
+    }
+}
+
+impl Room {
+    // 收到新消息和定时心跳时清理过期窗口，丢失跟随目标时保留短暂重连机会
+    pub(super) fn expire_peers(&mut self, cx: &Context<Canvas>) -> bool {
+        let now = Instant::now();
+        let before = self.peers.len();
+        let mut lost_target = false;
+        self.peers.retain(|client, peer| {
+            let alive = now.duration_since(peer.seen) < PEER_EXPIRY;
+            lost_target |= !alive && self.members.is_following(client);
+            alive
+        });
+        if lost_target {
+            self.members.disconnected(cx);
+        }
+        self.peers.len() != before
     }
 }
 
@@ -104,24 +135,15 @@ pub(super) struct Follow {
 
 struct Interruption {
     fresh_after: Instant,
-    priority: Option<Task<()>>,
     _timeout: Task<()>,
 }
 
 impl Interruption {
-    fn timer(delay: Duration, finish: bool, cx: &Context<Canvas>) -> Task<()> {
+    fn timer(cx: &Context<Canvas>) -> Task<()> {
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(delay).await;
+            cx.background_executor().timer(Duration::from_secs(15)).await;
             let _ = this.update(cx, |this, cx| {
-                let members = &mut this.room.members;
-                let Some(wait) = members.following.as_mut().and_then(|follow| follow.interrupted.as_mut()) else { return };
-                // 总等待时间先到时仍优先原窗口，避免刚重连就切到同一成员的其他窗口
-                if !finish {
-                    wait.priority = None;
-                }
-                if members.resume(&this.room.peers) {
-                    cx.notify();
-                } else if finish {
+                if this.room.members.following.as_ref().is_some_and(|follow| follow.interrupted.is_some()) {
                     this.stop_following(cx);
                 }
             });
@@ -130,49 +152,29 @@ impl Interruption {
 }
 
 impl Members {
-    pub(super) fn disconnected(&mut self, local: bool, cx: &mut Context<Canvas>) {
+    pub(super) fn disconnected(&mut self, cx: &Context<Canvas>) {
         self.open = false;
         self.glide = None;
         let Some(follow) = &mut self.following else { return };
         let now = Instant::now();
-        let wait = follow.interrupted.get_or_insert_with(|| Interruption {
-            fresh_after: now,
-            priority: None,
-            _timeout: Interruption::timer(Duration::from_secs(15), true, cx),
-        });
+        let wait = follow.interrupted.get_or_insert_with(|| Interruption { fresh_after: now, _timeout: Interruption::timer(cx) });
         wait.fresh_after = now;
-        wait.priority = (!local).then(|| Interruption::timer(DISCONNECT_GRACE, false, cx));
-    }
-
-    pub(super) fn wait_for_window(&mut self, cx: &Context<Canvas>) {
-        if let Some(wait) = self.following.as_mut().and_then(|follow| follow.interrupted.as_mut()) {
-            wait.priority = Some(Interruption::timer(REJOIN_GRACE, false, cx));
-        }
     }
 
     pub(super) fn is_following(&self, client: &str) -> bool {
         self.following.as_ref().is_some_and(|follow| follow.client == client && follow.interrupted.is_none())
     }
 
-    // 优先恢复原窗口，任一端断线后只接续重新收到的视角
-    pub(super) fn resume(&mut self, peers: &BTreeMap<String, Participant>) -> bool {
-        let Some(follow) = &mut self.following else { return false };
-        let Some(wait) = &follow.interrupted else { return false };
-        let fallback = wait.priority.is_none();
-        let next = peers
-            .iter()
-            .filter(|(client, peer)| {
-                (*client == &follow.client || fallback)
-                    && peer.peer.user == follow.user
-                    && peer.view().is_some()
-                    && peer.view_seen.is_some_and(|at| at >= wait.fresh_after)
-            })
-            .max_by_key(|(client, peer)| (*client == &follow.client, peer.view_seen));
-        let Some((client, peer)) = next else { return false };
-        follow.client.clone_from(client);
+    // 断线后只接续原成员在原窗口重新发来的视角
+    pub(super) fn resume(&mut self, peers: &BTreeMap<String, Participant>) {
+        let Some(follow) = &mut self.following else { return };
+        let Some(wait) = &follow.interrupted else { return };
+        let Some(peer) = peers.get(&follow.client) else { return };
+        if peer.peer.user != follow.user || peer.view().is_none() || peer.view_seen.is_none_or(|at| at < wait.fresh_after) {
+            return;
+        }
         follow.badge.clone_from(&peer.badge);
         follow.interrupted = None;
-        true
     }
 
     pub(super) fn stopped_sharing(&self, client: &str, peer: &Peer) -> bool {

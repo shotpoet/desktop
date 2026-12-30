@@ -90,7 +90,7 @@ impl Root {
                             return;
                         }
                         this.switch_workspace(store, team, discard, cx);
-                        if matches!(this.status, Status::Switching) {
+                        if matches!(this.status, Status::Switching { .. }) {
                             this.pending_link = Some(PendingLink::Open(link.clone()));
                         }
                     }
@@ -137,13 +137,12 @@ impl Root {
                         return;
                     }
                     this.guest = None;
-                    if matches!(this.status, Status::Switching) {
-                        this.resume_switch(None, cx);
+                    if matches!(this.status, Status::Switching { .. }) {
+                        this.resume_switch(cx);
                         return;
                     }
-                    if this.shell.is_some() && !crate::workspace::layout::Layout::get(cx).sidebar_collapsed {
-                        toast::set_inset(cx, crate::workspace::layout::SIDEBAR_WIDTH);
-                    }
+                    let sidebar = this.shell.is_some() && !crate::workspace::layout::Layout::get(cx).sidebar_collapsed;
+                    toast::set_inset(cx, if sidebar { crate::workspace::layout::SIDEBAR_WIDTH } else { 0. });
                     cx.notify();
                 })
                 .detach();

@@ -29,6 +29,9 @@ impl Canvas {
             return;
         }
         let Some(node) = self.node(id).filter(|n| n["upload"]["output"]["pending"] != true).cloned() else { return };
+        if node["cut"].is_object() && !self.owner() {
+            return;
+        }
         self.finish_node_name(false, window, cx);
         self.stop_following(cx);
         self.select(vec![id.to_owned()], cx);
@@ -53,7 +56,9 @@ impl Canvas {
     pub(super) fn finish_node_name(&mut self, cancel: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editor) = self.inspector.active.as_mut() else { return };
         let Some(rename) = editor.rename.take() else { return };
-        let name = if cancel { rename.before } else { rename.value(&editor.name.read(cx).value()) };
+        let name = rename.value(&editor.name.read(cx).value());
+        let cut = editor.kind == "tool" && self.nodes.iter().any(|n| editor.matches(n) && n["cut"].is_object());
+        let name = if cancel || (cut && name.is_empty()) { rename.before } else { name };
         editor.value["name"] = json!(name);
         if editor.name.read(cx).value().as_ref() != name {
             editor.name.update(cx, |input, cx| input.set_value(name, window, cx));
@@ -61,7 +66,7 @@ impl Canvas {
         if editor.saving == 0
             && let Some(latest) = self.nodes.iter().find(|node| editor.matches(node))
         {
-            editor.reconcile(&fields(latest), false, None, window, cx);
+            editor.reconcile(&fields(latest), false, None, &self.store, window, cx);
         }
         if !self.read_only && !self.denied {
             self.flush_inspector(cx);
@@ -101,7 +106,9 @@ impl Canvas {
                 }))
                 .into_any_element();
         }
+        let cut = node["cut"].is_object();
         let enabled = !self.read_only
+            && (!cut || self.owner())
             && !self.hand
             && !self.space
             && !self.commenting()
@@ -115,7 +122,7 @@ impl Canvas {
             .child(edit::title(node))
             .when(enabled, |el| {
                 el.cursor_text()
-                    .tooltip(crate::ui::tooltip::text(t("canvas.node.renameHint")))
+                    .when(!cut, |el| el.tooltip(crate::ui::tooltip::text(t("canvas.node.renameHint"))))
                     .hover(|s| s.text_color(p.accent))
                     .on_mouse_down(
                         MouseButton::Left,

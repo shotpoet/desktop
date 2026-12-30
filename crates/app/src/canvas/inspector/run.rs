@@ -1,10 +1,11 @@
 //! 连续生成按选中的草稿报价，服务端按依赖关系调度
 
 mod follow;
+mod prices;
+mod queue;
 
 use super::super::{edit::title, layout::key, sync::Completion};
 use super::*;
-use crate::i18n::translate_server;
 use crate::ui::{dialog, number::integer};
 
 #[derive(Default)]
@@ -16,7 +17,8 @@ pub(super) struct RunState {
     failures: u8,
     again: bool,
     timer: Option<Task<()>>,
-    closed: String,
+    queue: queue::Queue,
+    price_change_at: i64,
     planning: Option<Plan>,
 }
 
@@ -26,128 +28,39 @@ struct Plan {
     review: Launch,
 }
 
+fn versioned(n: &Value) -> bool {
+    n["kind"] == "generation" && n["generation"].is_object() && !tool(n)
+}
+
 impl Canvas {
-    pub(in crate::canvas) fn run_control(&self, cx: &Context<Self>) -> AnyElement {
-        let run = &self.inspector.run.latest;
-        if !self.owner() {
-            return div().into_any_element();
-        }
-        if run.is_null() || key(run) == self.inspector.run.closed {
-            return self.stale_control(cx);
-        }
-        let members = array(&run["members"]);
-        let row = div().h_flex().items_center().gap(px(6.)).t_caption().text_color(cx.theme().secondary);
-        if run["status"] == "running" {
-            let launched = members.iter().filter(|m| m["status"] == "launched").count();
-            let path = format!("/api/canvas/runs/{}/stop", key(run));
-            return row
-                .child(t_with("canvas.run.progress", &[("launched", launched.to_string()), ("total", members.len().to_string())]))
-                .child(
-                    button::outline("stop-canvas-run", t("canvas.run.stop"))
-                        .small()
-                        .disabled(self.busy)
-                        .on_click(cx.listener(move |this, _, _, cx| this.send(Method::POST, path.clone(), Value::Null, cx))),
-                )
-                .into_any_element();
-        }
-        let remaining: Vec<_> = members
-            .iter()
-            .filter(|m| matches!(string(&m["status"]), "failed" | "skipped") && m["reason"] != "stopped")
-            .filter_map(|m| self.node(string(&m["node"])))
-            .filter(|n| n["kind"] == "draft" || !self.stale_sources(n).is_empty())
-            .map(|n| key(n).to_owned())
-            .collect();
-        if remaining.is_empty() {
-            return self.stale_control(cx);
-        }
-        row.child(button::outline("retry-canvas-run", t("canvas.run.reconfirm")).small().disabled(self.busy).on_click(cx.listener(
-            move |this, _, _, cx| {
-                this.plan_nodes(remaining.clone(), cx);
-            },
-        )))
-        .child(
-            div()
-                .id("hide-canvas-run")
-                .p(px(4.))
-                .rounded_full()
-                .cursor_pointer()
-                .hover(|s| s.bg(cx.theme().surface_hover))
-                .child(icon("close", 14, cx.theme().secondary))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.inspector.run.closed = key(&this.inspector.run.latest).to_owned();
-                    cx.notify();
-                })),
-        )
-        .into_any_element()
-    }
-
-    pub(super) fn member_status(&self, id: &str) -> Option<String> {
-        let run = &self.inspector.run.latest;
-        if !self.owner() || key(run) == self.inspector.run.closed {
-            return None;
-        }
-        let member = array(&run["members"]).iter().find(|m| m["node"] == id && m["status"] != "launched" && m["reason"] != "stopped")?;
-        let state = match string(&member["reason"]) {
-            "limited" => "canvas.run.state.limited",
-            "price_changed" => "canvas.run.reconfirm",
-            "changed" => "canvas.run.reason.changed",
-            "error" => "canvas.run.reason.error",
-            "source_failed" => "canvas.run.reason.sourceFailed",
-            "source_skipped" => "canvas.run.reason.sourceSkipped",
-            "source_draft" => "canvas.run.reason.sourceDraft",
-            "stopped" => "canvas.run.reason.stopped",
-            "removed" => "canvas.run.reason.removed",
-            "rejected" if member["message"].is_string() => {
-                return Some(t_with("canvas.run.reason.rejected", &[("message", translate_server(string(&member["message"])))]));
-            }
-            _ => match string(&member["status"]) {
-                "waiting" => "canvas.run.state.waiting",
-                "launching" => "canvas.run.state.launching",
-                "skipped" => "canvas.run.state.skipped",
-                _ => "canvas.run.state.failed",
-            },
-        };
-        Some(t_with("canvas.run.inQueue", &[("state", t(state))]))
-    }
-
-    fn stale_control(&self, cx: &Context<Self>) -> AnyElement {
-        let changed: Vec<_> = self
-            .nodes
-            .iter()
-            .filter(|n| self.boxes.contains_key(key(n)) && !self.stale_sources(n).is_empty())
-            .map(|n| key(n).to_owned())
-            .collect();
-        if changed.is_empty() {
-            return div().into_any_element();
-        }
-        button::outline("refresh-updated-results", t_with("canvas.stale.count", &[("count", changed.len().to_string())]))
-            .small()
-            .icon("sync")
-            .disabled(self.busy)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                let ids = this.descendants(changed.clone(), true);
-                this.plan_nodes(ids, cx);
-            }))
-            .into_any_element()
-    }
-
     pub(in crate::canvas) fn ancestors(&self, id: &str) -> Vec<String> {
+        self.board_order(self.upstream_drafts(vec![id]))
+    }
+
+    fn board_order(&self, mut members: HashSet<String>) -> Vec<String> {
+        self.nodes.iter().filter_map(|node| members.take(key(node))).collect()
+    }
+
+    fn upstream_drafts<'a>(&'a self, mut stack: Vec<&'a str>) -> HashSet<String> {
         let mut found = HashSet::new();
-        let mut stack = vec![id];
         while let Some(id) = stack.pop() {
             let Some(node) = self.node(id).filter(|n| n["kind"] == "draft" && n["bypass"] != true) else { continue };
             if found.insert(id.to_owned()) {
                 stack.extend(array(&node["inputs"]).iter().filter_map(|i| self.input_source(i)).map(|(n, _)| key(n)));
             }
         }
-        found.into_iter().collect()
+        found
     }
 
-    pub(in crate::canvas) fn descendants(&self, mut stack: Vec<String>, versions: bool) -> Vec<String> {
+    pub(in crate::canvas) fn descendants(&self, stack: Vec<String>, versions: bool) -> Vec<String> {
+        self.collect_descendants(stack, versions, true)
+    }
+
+    fn collect_descendants(&self, mut stack: Vec<String>, versions: bool, visible_only: bool) -> Vec<String> {
         let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
         let mut ready = HashSet::new();
         for n in &self.nodes {
-            if versions && (n["kind"] != "generation" || tool(n) || !self.boxes.contains_key(key(n))) {
+            if versions && (!versioned(n) || (visible_only && !self.boxes.contains_key(key(n)))) {
                 continue;
             }
             if versions || (n["kind"] == "draft" && n["bypass"] != true) {
@@ -166,7 +79,7 @@ impl Canvas {
                 found.insert(id);
             }
         }
-        found.into_iter().collect()
+        self.board_order(found)
     }
 
     pub(in crate::canvas) fn request_run(&mut self, cx: &mut Context<Self>) {
@@ -176,7 +89,9 @@ impl Canvas {
     }
 
     pub(in crate::canvas) fn plan_nodes(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
-        self.confirm_run(ids, None, cx);
+        let mut members = self.upstream_drafts(ids.iter().map(String::as_str).collect());
+        members.extend(ids.into_iter().filter(|id| self.node(id).is_some_and(versioned)));
+        self.confirm_run(self.board_order(members), None, cx);
     }
 
     pub(in crate::canvas) fn request_agent_run(&mut self, ids: Vec<String>, card: Value, cx: &mut Context<Self>) {

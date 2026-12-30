@@ -11,6 +11,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use shotpoet_core::api::{
     Client, Error,
+    canvas_live::{Comment, Room},
     canvas_projects::{CanvasProject, LinkedProject},
 };
 
@@ -38,6 +39,7 @@ pub struct CanvasProjects {
     projects: Vec<CanvasProject>,
     link: Entity<LinkEntry>,
     loading: Option<Task<()>>,
+    reload_pending: bool,
     pub(super) failed: bool,
     agent_available: bool,
     writing: bool,
@@ -50,13 +52,16 @@ pub struct CanvasProjects {
 enum Change {
     Create,
     Rename { key: String, previous: String, name: String, keep_on_error: bool },
-    Delete(CanvasProject),
+    ReviewDelete(CanvasProject),
+    Delete(CanvasProject, Arc<[Comment]>),
     Link { key: String, previous: Option<String>, agent: Option<String> },
     OpenLinked { key: String, agent: String },
 }
 
 enum Update {
     Saved(CanvasProject),
+    Review(Vec<Comment>),
+    CommentsChanged,
     Deleted,
     Open,
     Changed(Vec<CanvasProject>),
@@ -67,12 +72,13 @@ fn linked_key(project: &CanvasProject) -> Option<&str> {
 }
 
 impl Change {
-    // 关联变动不更新画布时间，删除时同时核对内容和关联
+    // 关联和评论变动不更新画布时间，删除时分别核对
     fn matches(&self, project: &CanvasProject) -> bool {
         match self {
             Self::Create => true,
-            Self::Delete(before) => {
+            Self::ReviewDelete(before) | Self::Delete(before, _) => {
                 before.key == project.key
+                    && before.board == project.board
                     && before.updated_at == project.updated_at
                     && before.nodes == project.nodes
                     && before.name == project.name
@@ -84,7 +90,14 @@ impl Change {
         }
     }
 
-    async fn apply(&self, client: &Client) -> Result<Update, Error> {
+    async fn comments(client: Arc<Client>, project: &CanvasProject) -> Result<Vec<Comment>, Error> {
+        if project.board.is_empty() {
+            return Ok(Vec::new());
+        }
+        Room::new(client, &project.board, "").comments().await
+    }
+
+    async fn apply(&self, client: Arc<Client>) -> Result<Update, Error> {
         if !matches!(self, Self::Create) {
             let current = client.canvas_projects().await?;
             if !current.iter().any(|project| self.matches(project)) {
@@ -94,7 +107,13 @@ impl Change {
         match self {
             Self::Create => client.create_canvas_project(&t("agent.projects.untitled")).await.map(Update::Saved),
             Self::Rename { key, name, .. } => client.rename_canvas_project(key, name).await.map(Update::Saved),
-            Self::Delete(before) => client.delete_canvas_project(&before.key).await.map(|_| Update::Deleted),
+            Self::ReviewDelete(before) => Self::comments(client, before).await.map(Update::Review),
+            Self::Delete(before, comments) => {
+                if Self::comments(client.clone(), before).await?.as_slice() != comments.as_ref() {
+                    return Ok(Update::CommentsChanged);
+                }
+                client.delete_canvas_project(&before.key).await.map(|_| Update::Deleted)
+            }
             Self::Link { key, agent, .. } => client.link_canvas_project(key, agent.as_deref()).await.map(Update::Saved),
             Self::OpenLinked { .. } => Ok(Update::Open),
         }
@@ -104,7 +123,7 @@ impl Change {
         match self {
             Self::Create => "canvas.projects.createFailed",
             Self::Rename { .. } => "canvas.projects.renameFailed",
-            Self::Delete(_) => "canvas.projects.deleteFailed",
+            Self::ReviewDelete(_) | Self::Delete(..) => "canvas.projects.deleteFailed",
             Self::Link { agent: Some(_), .. } => "canvas.projects.linkFailed",
             Self::Link { agent: None, .. } => "canvas.projects.unlinkFailed",
             Self::OpenLinked { .. } => "canvas.projects.loadFailed",
@@ -138,6 +157,7 @@ impl CanvasProjects {
             store,
             projects: Vec::new(),
             loading: None,
+            reload_pending: false,
             failed: false,
             writing: false,
             menu: None,
@@ -198,13 +218,19 @@ impl CanvasProjects {
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         if self.loading.is_some() || self.writing {
+            self.reload_pending = true;
+            return;
+        }
+        self.reload_pending = false;
+        let source = self.store.read(cx).client.clone();
+        if source.workspace_gone() {
             return;
         }
         self.failed = false;
         cx.notify();
 
-        let client = self.store.read(cx).client.clone();
         self.loading = Some(cx.spawn(async move |this, cx| {
+            let client = source.clone();
             let result = shotpoet_core::spawn(async move {
                 match client.canvas_projects().await {
                     Err(Error::Network(_) | Error::Status { status: 502..=504, .. }) => {
@@ -217,6 +243,14 @@ impl CanvasProjects {
             .await;
             let _ = this.update(cx, |this, cx| {
                 this.loading = None;
+                if source.workspace_gone() || !Arc::ptr_eq(&source, &this.store.read(cx).client) {
+                    return;
+                }
+                // 离开画布时可能仍在读取进入前的列表，合并这段时间的刷新请求并丢弃旧响应
+                if this.reload_pending && !matches!(&result, Ok(Err(Error::Unauthorized))) {
+                    this.reload(cx);
+                    return;
+                }
                 match result {
                     Ok(Ok(projects)) => this.show_projects(projects, cx),
                     Ok(Err(Error::Unauthorized)) => this.store.update(cx, |_, cx| cx.emit(SessionExpired)),
@@ -248,16 +282,17 @@ impl CanvasProjects {
         {
             return;
         }
-        let interrupted = self.loading.take().is_some();
+        self.reload_pending |= self.loading.take().is_some();
         let creating = matches!(change, Change::Create);
         let navigation = self.store.read(cx).start.navigation;
         self.menu = None;
         self.writing = true;
         cx.notify();
-        let client = self.store.read(cx).client.clone();
+        let source = self.store.read(cx).client.clone();
         cx.spawn(async move |this, cx| {
+            let client = source.clone();
             let result = shotpoet_core::spawn(async move {
-                let result = change.apply(&client).await;
+                let result = change.apply(client).await;
                 (change, result)
             })
             .await;
@@ -269,7 +304,10 @@ impl CanvasProjects {
                         cx.notify();
                     });
                 }
-                if interrupted {
+                if source.workspace_gone() || !Arc::ptr_eq(&source, &this.store.read(cx).client) {
+                    return;
+                }
+                if this.reload_pending && !matches!(&result, Ok((_, Err(Error::Unauthorized)))) {
                     this.reload(cx);
                 }
                 cx.notify();
@@ -294,8 +332,17 @@ impl CanvasProjects {
                             this.projects.insert(0, project);
                         }
                     }
+                    Ok(Update::Review(comments)) => {
+                        if let Change::ReviewDelete(before) = change
+                            && this.store.read(cx).start.navigation == navigation
+                            && crate::ui::dialog::current(cx).is_none()
+                        {
+                            this.confirm_delete(before, comments.into(), cx);
+                        }
+                    }
+                    Ok(Update::CommentsChanged) => toast::error(cx, t("canvasCollab.commentsChanged")),
                     Ok(Update::Deleted) => {
-                        if let Change::Delete(before) = change {
+                        if let Change::Delete(before, _) = change {
                             this.rename_drafts.remove(&before.key);
                             this.projects.retain(|item| item.key != before.key);
                         }
@@ -333,7 +380,9 @@ impl CanvasProjects {
                         if !matches!(change, Change::Rename { keep_on_error: true, .. }) {
                             this.editing = None;
                         }
-                        if matches!(error, Error::Network(_) | Error::Decode(_) | Error::Status { status: 404 | 408 | 500.., .. }) {
+                        if this.loading.is_none()
+                            && matches!(error, Error::Network(_) | Error::Decode(_) | Error::Status { status: 404 | 408 | 500.., .. })
+                        {
                             this.reload(cx);
                         }
                         toast::error(cx, failure_text(&error, &t(change.error())));
@@ -382,6 +431,28 @@ impl CanvasProjects {
         });
         self.editing = Some((key.to_owned(), input));
         cx.notify();
+    }
+
+    fn confirm_delete(&self, before: CanvasProject, comments: Arc<[Comment]>, cx: &mut Context<Self>) {
+        let count: usize = comments.iter().map(|thread| 1 + thread.replies.len()).sum();
+        let page = cx.weak_entity();
+        let client = self.store.read(cx).client.clone();
+        confirm(
+            cx,
+            Confirm {
+                title: t("canvas.projects.delete").into(),
+                text: t_with("canvas.projects.deleteText", &[("name", before.name.clone()), ("count", count.to_string())]).into(),
+                ok: t("common.delete").into(),
+                danger: true,
+                on_ok: Rc::new(move |_, cx| {
+                    let _ = page.update(cx, |this, cx| {
+                        if !client.workspace_gone() && Arc::ptr_eq(&client, &this.store.read(cx).client) {
+                            this.write(Change::Delete(before.clone(), comments.clone()), cx);
+                        }
+                    });
+                }),
+            },
+        );
     }
 
     fn menu(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -445,19 +516,7 @@ impl CanvasProjects {
         let delete = {
             let before = project.clone();
             Item::new(t("common.delete"), move |_, cx| {
-                let (page, before) = (page.clone(), before.clone());
-                confirm(
-                    cx,
-                    Confirm {
-                        title: t("canvas.projects.delete").into(),
-                        text: t_with("canvas.projects.deleteText", &[("name", before.name.clone())]).into(),
-                        ok: t("common.delete").into(),
-                        danger: true,
-                        on_ok: Rc::new(move |_, cx| {
-                            let _ = page.update(cx, |this, cx| this.write(Change::Delete(before.clone()), cx));
-                        }),
-                    },
-                );
+                let _ = page.update(cx, |this, cx| this.write(Change::ReviewDelete(before.clone()), cx));
             })
             .icon("delete")
         };

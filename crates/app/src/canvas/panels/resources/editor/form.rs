@@ -158,7 +158,7 @@ impl Canvas {
         fields = fields.child(label("canvasLibrary.sample", p));
         if let Some(item) = &edit.sample {
             let preview = item.clone();
-            let title = text(&item.output["title"]);
+            let title = crate::canvas::edit::display_name(&item.output).unwrap_or_else(|| item.id());
             fields = fields.child(
                 div()
                     .h_flex()
@@ -168,7 +168,7 @@ impl Canvas {
                         tool("sample-preview", "play", "canvasLibrary.preview", false, p)
                             .on_click(cx.listener(move |this, _, _, cx| this.preview_resource(&preview, cx))),
                     )
-                    .child(div().flex_1().min_w_0().truncate().t_body().child(if title.is_empty() { item.id() } else { title }.to_owned()))
+                    .child(div().flex_1().min_w_0().truncate().t_body().child(title.to_owned()))
                     .when(!saving, |el| {
                         el.child(tool("remove-sample", "close", "canvasLibrary.removeSample", false, p).on_click(cx.listener(
                             |this, _, _, cx| {

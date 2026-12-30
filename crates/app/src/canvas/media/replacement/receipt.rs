@@ -2,25 +2,15 @@
 
 use super::*;
 
-fn inputs(node: &Value) -> Vec<Value> {
-    let mut items = array(&node["inputs"]).to_vec();
-    for item in &mut items {
-        if item.is_object() && item["index"].is_null() {
-            item["index"] = json!(0);
-        }
-    }
-    items
-}
-
 fn valid_change(source: &Value, node: &Value, patch: Option<&Value>) -> bool {
     let before = inputs(node);
     let mut pointed = before.clone();
     let mut kept = Vec::new();
-    let mut portrait = false;
+    let mut draft = node["draft"].clone();
     for input in &mut pointed {
         if input["node"] == source["key"] {
             let role = input["role"].as_str().unwrap_or_default();
-            portrait |= role == "ref";
+            input_changed(&mut draft, role);
             let valid = match media(source) {
                 "audio" => role == "audio",
                 "video" if role == "video" => true,
@@ -36,20 +26,20 @@ fn valid_change(source: &Value, node: &Value, patch: Option<&Value>) -> bool {
             kept.push(input.clone());
         }
     }
-    let mut draft = node["draft"].clone();
     if draft.is_object() && kept.len() < pointed.len() {
-        inspector::prompt::remap(&mut draft["prompt"], &pointed, &kept);
-    }
-    if portrait && draft["videoEdit"]["authorized"] == true {
-        draft["videoEdit"]["authorized"] = json!(false);
+        remap_prompt(&mut draft["prompt"], &pointed, &kept);
     }
     let Some(patch) = patch else { return before == kept && draft == node["draft"] };
     if !patch.get("inputs").is_some_and(|i| i.is_array() || i.is_null()) || inputs(patch) != kept {
         return false;
     }
     let mut actual = patch.get("draft").unwrap_or(&node["draft"]).clone();
-    if draft["videoEdit"]["authorized"] == false && actual["videoEdit"].is_object() && actual["videoEdit"]["authorized"].is_null() {
-        actual["videoEdit"]["authorized"] = json!(false);
+    for value in [&mut draft, &mut actual] {
+        if value["videoEdit"]["authorized"] == false
+            && let Some(edit) = value["videoEdit"].as_object_mut()
+        {
+            edit.remove("authorized");
+        }
     }
     draft == actual
 }

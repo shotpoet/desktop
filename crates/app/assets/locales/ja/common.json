@@ -88,7 +88,10 @@
     "confirm": "開始",
     "inpaint": "部分描き直し",
     "erase": "消去",
-    "outpaint": "画像を拡張"
+    "outpaint": "画像を拡張",
+    "depth": "深度マップ",
+    "depthHint": "元画像と同じサイズのグレースケール画像です。明るい部分ほどカメラに近くなります",
+    "layers": "レイヤー分解"
   },
   "eraseSubtitles": "字幕を消去",
   "erasePrecise": "範囲指定消去",
@@ -110,5 +113,6 @@
       "other": "{count} クレジット"
     },
     "confirm": "消去する"
-  }
+  },
+  "teamShared": "{team} のメンバー全員で共有"
 }

@@ -23,7 +23,10 @@ pub struct StoryboardState {
     models_loading: bool,
     /// 段落按当前设置的报价，以段落标识为键；还没读到或读取失败时为空
     pub quotes: Option<HashMap<String, SegmentQuote>>,
+    pub quote_failed: bool,
     quote_id: u64,
+    saving: usize,
+    project_epoch: u64,
     /// 正在发起生成的段落
     pub launching: HashSet<String>,
     /// 正在发送到画布的段落
@@ -34,12 +37,38 @@ pub struct StoryboardState {
     pub syncing: bool,
     /// 视频上传或加入中的段落
     pub uploading: HashSet<String>,
+    /// 正在更换站位图或视频版本的段落
+    pub adopting: HashSet<String>,
     /// 聊天里定位到段落的请求：段落标识与序号，故事板读取后清空
     pub focus: Option<(String, u64)>,
     focus_id: u64,
     /// 提示条：序号与文字
     pub notice: Option<(u64, String)>,
     notice_id: u64,
+}
+
+impl StoryboardState {
+    pub(super) fn reset_requests(&mut self) {
+        self.project_epoch = self.project_epoch.wrapping_add(1);
+        self.saving = 0;
+        self.quotes = None;
+        self.quote_failed = false;
+        self.syncing = false;
+        self.launching.clear();
+        self.uploading.clear();
+        self.adopting.clear();
+    }
+
+    fn invalidate_quotes(&mut self) {
+        self.quote_id = self.quote_id.wrapping_add(1);
+        self.quotes = None;
+        self.quote_failed = false;
+    }
+
+    fn saving_settings(&mut self) {
+        self.saving += 1;
+        self.invalidate_quotes();
+    }
 }
 
 /// 资源库里的一个视频：`id` 是资源库的文件名，`poster` 是封面的站内地址
@@ -70,14 +99,11 @@ impl AppStore {
         request: impl Future<Output = Result<T, Error>> + Send + 'static,
         done: impl FnOnce(&mut AppStore, Result<T, Error>, &mut Context<AppStore>) + 'static,
     ) {
-        let epoch = self.epoch;
-
+        let project_epoch = self.storyboard.project_epoch;
         cx.spawn(async move |this, cx| {
-            let result = shotpoet_core::spawn(request).await;
-            let Ok(result) = result else { return };
-
+            let result = shotpoet_core::spawn(request).await.unwrap_or_else(|_| Err(Error::Server(String::new())));
             let _ = this.update(cx, |this, cx| {
-                if this.epoch != epoch {
+                if this.storyboard.project_epoch != project_epoch {
                     return;
                 }
 
@@ -129,19 +155,36 @@ impl AppStore {
         .detach();
     }
 
-    /// 重新给全部段落报价：只采用最近一次请求的结果，失败时为空
+    fn settings_saved(&mut self, cx: &mut Context<Self>) {
+        self.storyboard.saving -= 1;
+        if self.storyboard.saving == 0 {
+            self.check_board(cx);
+            self.requote(cx);
+        }
+        cx.notify();
+    }
+
+    /// 只采用最新一轮报价，保存设置期间停用生成操作
     pub fn requote(&mut self, cx: &mut Context<Self>) {
         let Some(project) = self.project.clone() else { return };
         let client = self.client.clone();
 
-        self.storyboard.quote_id += 1;
+        if self.storyboard.saving > 0 || self.board.is_none() {
+            return;
+        }
+        self.storyboard.invalidate_quotes();
         let id = self.storyboard.quote_id;
+        cx.notify();
 
         self.run(cx, async move { client.quote_segments(&project).await }, move |this, result, cx| {
             if this.storyboard.quote_id != id {
                 return;
             }
 
+            if matches!(result, Err(Error::Unauthorized)) {
+                cx.emit(SessionExpired);
+            }
+            this.storyboard.quote_failed = result.is_err();
             this.storyboard.quotes = result.ok().map(|list| list.into_iter().map(|quote| (quote.shot.clone(), quote)).collect());
             cx.notify();
         });
@@ -159,6 +202,10 @@ impl AppStore {
         let Some(previous) = self.board.as_ref().and_then(|board| board.shots.iter().find(|shot| shot.key == key)).cloned() else {
             return done(false, self, cx);
         };
+        let reprices = patch.seconds.is_some() || patch.prompt.is_some() || patch.assets.is_some() || patch.scene.is_some();
+        if reprices {
+            self.storyboard.saving_settings();
+        }
         if let Some(shot) = self.shot_mut(key) {
             logic::apply_patch(shot, &patch);
         }
@@ -169,19 +216,23 @@ impl AppStore {
         let sent = patch.clone();
         let key = key.to_owned();
 
-        self.run(cx, async move { client.update_shot(&target, &sent).await }, move |this, result, cx| match result {
-            Ok(()) => {
+        self.run(cx, async move { client.update_shot(&target, &sent).await }, move |this, result, cx| {
+            if reprices {
+                this.settings_saved(cx);
+            } else if result.is_ok() {
                 this.check_board(cx);
-                done(true, this, cx);
             }
-            Err(error) => {
-                if let Some(shot) = this.shot_mut(&key) {
-                    let restore = logic::restore_patch(&patch, &previous);
+            match result {
+                Ok(()) => done(true, this, cx),
+                Err(error) => {
+                    if let Some(shot) = this.shot_mut(&key) {
+                        let restore = logic::restore_patch(&patch, &previous, shot);
 
-                    logic::apply_patch(shot, &restore);
+                        logic::apply_patch(shot, &restore);
+                    }
+                    this.toast(failure_text(&error, &failure), cx);
+                    done(false, this, cx);
                 }
-                this.toast(failure_text(&error, &failure), cx);
-                done(false, this, cx);
             }
         });
     }
@@ -190,6 +241,7 @@ impl AppStore {
     pub fn save_shot_settings(&mut self, key: &str, settings: ShotSettings, cx: &mut Context<Self>) {
         let Some(previous) = self.board.as_ref().and_then(|board| board.shots.iter().find(|shot| shot.key == key)).cloned() else { return };
 
+        self.storyboard.saving_settings();
         if let Some(shot) = self.shot_mut(key) {
             if let Some(model) = &settings.video_model {
                 shot.video_model = Some(model.clone());
@@ -204,15 +256,17 @@ impl AppStore {
         let target = key.to_owned();
         let key = key.to_owned();
 
-        self.run(cx, async move { client.update_shot_settings(&target, &settings).await }, move |this, result, cx| match result {
-            Ok(()) => {
-                this.requote(cx);
-                this.check_board(cx);
-            }
-            Err(error) => {
+        let sent = settings.clone();
+        self.run(cx, async move { client.update_shot_settings(&target, &sent).await }, move |this, result, cx| {
+            this.settings_saved(cx);
+            if let Err(error) = result {
                 if let Some(shot) = this.shot_mut(&key) {
-                    shot.video_model = previous.video_model.clone();
-                    shot.resolution = previous.resolution.clone();
+                    if settings.video_model.is_some() && shot.video_model == settings.video_model {
+                        shot.video_model = previous.video_model;
+                    }
+                    if settings.resolution.is_some() && shot.resolution == settings.resolution {
+                        shot.resolution = previous.resolution;
+                    }
                 }
                 this.toast(failure_text(&error, &t("agent.storyboard.shotSettingsFailed")), cx);
             }
@@ -224,6 +278,7 @@ impl AppStore {
         let Some(project) = self.project.clone() else { return };
         let Some(previous) = self.board.as_ref().map(|board| board.project.clone()) else { return };
 
+        self.storyboard.saving_settings();
         if let Some(board) = self.board.as_mut() {
             if let Some(value) = &patch.video_model {
                 board.project.video_model = value.clone();
@@ -242,17 +297,24 @@ impl AppStore {
 
         let client = self.client.clone();
 
-        self.run(cx, async move { client.update_project(&project, &patch).await }, move |this, result, cx| match result {
-            Ok(_) => {
-                this.requote(cx);
-                this.check_board(cx);
-            }
-            Err(error) => {
+        let sent = patch.clone();
+        self.run(cx, async move { client.update_project(&project, &sent).await }, move |this, result, cx| {
+            this.settings_saved(cx);
+            if let Err(error) = result {
                 if let Some(board) = this.board.as_mut() {
-                    board.project.video_model = previous.video_model;
-                    board.project.ratio = previous.ratio;
-                    board.project.resolution = previous.resolution;
-                    board.project.segment_locked = previous.segment_locked;
+                    let current = &mut board.project;
+                    if patch.video_model.as_ref() == Some(&current.video_model) {
+                        current.video_model = previous.video_model;
+                    }
+                    if patch.ratio.as_ref() == Some(&current.ratio) {
+                        current.ratio = previous.ratio;
+                    }
+                    if patch.resolution.as_ref() == Some(&current.resolution) {
+                        current.resolution = previous.resolution;
+                    }
+                    if patch.segment_locked == Some(current.segment_locked) {
+                        current.segment_locked = previous.segment_locked;
+                    }
                 }
                 this.toast(failure_text(&error, &t("agent.storyboard.settingsFailed")), cx);
             }
@@ -430,15 +492,33 @@ impl AppStore {
         });
     }
 
-    /// 采用视频版本：先改本地再请求，失败时恢复
+    /// 采用站位图或视频版本，失败时只恢复本次改动的采用状态
     pub fn adopt_media(&mut self, shot: &str, media: &str, cx: &mut Context<Self>) {
-        let Some(previous) =
-            self.board.as_ref().and_then(|board| board.shots.iter().find(|item| item.key == shot)).map(|item| item.media.clone())
-        else {
+        if !self.agent_available()
+            || self.storyboard.launching.contains(shot)
+            || self.storyboard.uploading.contains(shot)
+            || self.storyboard.adopting.contains(shot)
+        {
             return;
-        };
+        }
+        let Some(board) = self.board.as_ref() else { return };
+        let Some(item) = board.shots.iter().find(|item| item.key == shot) else { return };
+        let Some(version) = item.media.iter().find(|version| version.key == media) else { return };
+        if version.adopted {
+            return;
+        }
+        if version.status != "ready"
+            || logic::media_view(board, version, &self.assets.paths).is_none()
+            || board.media_output(version).is_some_and(|output| output.deleted_at.is_some() || self.assets.missing.contains(&output.id))
+        {
+            return self.toast(t("agent.storyboard.versionUnavailable"), cx);
+        }
+        let kind = version.kind.clone();
+        let previous = item.media.iter().filter(|m| m.kind == kind && m.adopted).map(|m| m.key.clone()).collect::<Vec<_>>();
         let key = media.to_owned();
 
+        self.storyboard.adopting.insert(shot.to_owned());
+        self.storyboard.saving_settings();
         if let Some(item) = self.shot_mut(shot) {
             logic::set_adopted(item, &key);
         }
@@ -448,14 +528,20 @@ impl AppStore {
         let target = shot.to_owned();
         let shot = shot.to_owned();
 
-        self.run(cx, async move { client.adopt_shot_media(&target, &key).await }, move |this, result, cx| match result {
-            Ok(()) => this.check_board(cx),
-            Err(error) => {
-                if let Some(item) = this.shot_mut(&shot) {
-                    item.media = previous;
+        let sent = key.clone();
+        self.run(cx, async move { client.adopt_shot_media(&target, &sent).await }, move |this, result, cx| {
+            this.storyboard.adopting.remove(&shot);
+            if let Err(error) = result {
+                if let Some(item) = this.shot_mut(&shot)
+                    && item.media.iter().any(|m| m.key == key && m.adopted)
+                {
+                    for version in item.media.iter_mut().filter(|m| m.kind == kind) {
+                        version.adopted = previous.contains(&version.key);
+                    }
                 }
                 this.toast(failure_text(&error, &t("agent.storyboard.adoptFailed")), cx);
             }
+            this.settings_saved(cx);
         });
     }
 
@@ -522,7 +608,22 @@ impl AppStore {
     /// 不经计划卡按当前设置生成这些段落的视频：成功后切到写入生成块的对话并重新读取工作台，结束后重新报价
     pub fn generate_segments(&mut self, keys: Vec<String>, expected: i64, cx: &mut Context<Self>) {
         let Some(project) = self.project.clone() else { return };
-        if keys.is_empty() {
+        let Some(board) = self.board.as_ref() else { return };
+        let Some(quotes) = self.storyboard.quotes.as_ref() else { return };
+        let index = logic::VideoIndex::build(&self.messages);
+        let total = keys.iter().try_fold(0_i64, |sum, key| {
+            let shot = board.shots.iter().find(|shot| &shot.key == key)?;
+            if shot.status == "skipped"
+                || self.storyboard.launching.contains(key)
+                || self.storyboard.adopting.contains(key)
+                || self.storyboard.uploading.contains(key)
+                || matches!(logic::video_state(shot, &index), logic::VideoState::Generating)
+            {
+                return None;
+            }
+            sum.checked_add(logic::quote_credits(quotes.get(key))?)
+        });
+        if keys.is_empty() || total != Some(expected) || logic::credit_short(board, expected).is_some() {
             return;
         }
 
@@ -532,6 +633,7 @@ impl AppStore {
         let client = self.client.clone();
         let session = self.session.as_ref().map(|session| session.key.clone());
         let launched = keys.clone();
+        let epoch = self.epoch;
 
         self.run(
             cx,
@@ -542,6 +644,7 @@ impl AppStore {
                 }
 
                 match result {
+                    Ok(_) if this.epoch != epoch => this.reload_board(cx),
                     Ok(session) => {
                         this.reload_board(cx);
 
@@ -574,8 +677,13 @@ impl AppStore {
         let client = self.client.clone();
         let text = t("agent.storyboard.syncText");
 
-        self.run(cx, async move { client.send_message(&session, &text).await }, |this, result, cx| {
+        let epoch = self.epoch;
+        self.run(cx, async move { client.send_message(&session, &text).await }, move |this, result, cx| {
             this.storyboard.syncing = false;
+            if this.epoch != epoch {
+                cx.notify();
+                return;
+            }
 
             match result {
                 Ok(message) => {
@@ -605,7 +713,9 @@ impl AppStore {
         let input =
             MessageInput { text, mentions: vec![Mention { shot: Some(shot.to_owned()), ..Default::default() }], ..Default::default() };
 
-        self.run(cx, async move { client.post_message(&session, &input, Vec::new()).await }, |this, result, cx| match result {
+        let epoch = self.epoch;
+        self.run(cx, async move { client.post_message(&session, &input, Vec::new()).await }, move |this, result, cx| match result {
+            _ if this.epoch != epoch => {}
             Ok(message) => {
                 if !this.messages.iter().any(|item| item.seq == message.seq) {
                     this.messages.push(message);

@@ -18,7 +18,8 @@
     "edit": "Edit footage",
     "extend": "Extend",
     "swap": "Replace person",
-    "motion": "Transfer motion"
+    "motion": "Transfer motion",
+    "erase": "Erase object"
   },
   "audioUse": "Use",
   "removeVersion": "Generated files stay in your library.",

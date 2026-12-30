@@ -102,15 +102,28 @@ impl Shell {
             } else if this.canvas_busy(cx) || state.workspace_busy() {
                 Some(t("team.busy"))
             } else {
-                this.canvases
-                    .read(cx)
-                    .name_draft_project(cx)
-                    .map(|name| crate::i18n::t_with("account.team.join.nameDraft", &[("project", name.to_owned())]))
+                this.name_draft_warning(cx)
             };
             if request.confirmed && error.is_none() {
                 switch_account(cx);
             } else {
                 request.respond(error, cx);
+            }
+        })
+        .detach();
+        cx.subscribe(&store, |this, source, request: &crate::account::LeaveTeam, cx| {
+            let state = source.read(cx);
+            if !state.client.has_session() || state.client.workspace_gone() {
+                return;
+            }
+            if state.agent_sending() {
+                crate::ui::toast::error(cx, t("agentExit.sending"));
+            } else if this.canvases.read(cx).saving() || state.acct.changing_team || state.acct.removing_devices {
+                crate::ui::toast::error(cx, t("team.busy"));
+            } else if let Some(warning) = this.name_draft_warning(cx) {
+                crate::ui::toast::error(cx, warning);
+            } else {
+                this.footer.update(cx, |footer, cx| footer.leave_team(request, cx));
             }
         })
         .detach();
@@ -152,6 +165,13 @@ impl Shell {
 
     pub fn canvas_busy(&self, cx: &App) -> bool {
         self.canvas.is_some() || self.canvases.read(cx).saving()
+    }
+
+    fn name_draft_warning(&self, cx: &App) -> Option<String> {
+        self.canvases
+            .read(cx)
+            .name_draft_project(cx)
+            .map(|name| crate::i18n::t_with("account.team.join.nameDraft", &[("project", name.to_owned())]))
     }
 
     pub(crate) fn close_targets(&self) -> (Entity<AppStore>, Option<Entity<Canvas>>) {
@@ -259,7 +279,7 @@ impl Shell {
         let canvas = cx.new(|cx| Canvas::new(self.store.clone(), target, window, cx));
         cx.subscribe(&canvas, |this, _, event: &CloseCanvas, cx| {
             this.canvas = None;
-            this.footer.update(cx, |footer, cx| footer.set_dialog_only(false, cx));
+            this.footer.update(cx, |footer, cx| footer.set_canvas(None, cx));
             let collapsed = Layout::get(cx).sidebar_collapsed;
             crate::ui::toast::set_inset(cx, if collapsed { 0. } else { SIDEBAR_WIDTH });
             if let Some(key) = &event.0 {
@@ -271,8 +291,8 @@ impl Shell {
         .detach();
 
         self.choosing = None;
+        self.footer.update(cx, |footer, cx| footer.set_canvas(Some(canvas.downgrade()), cx));
         self.canvas = Some(canvas);
-        self.footer.update(cx, |footer, cx| footer.set_dialog_only(true, cx));
         crate::ui::toast::set_inset(cx, 0.);
         cx.notify();
     }

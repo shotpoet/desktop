@@ -1,5 +1,7 @@
 //! 节点面板按所选节点显示输入、设置与当前版本
 
+use gpui_kit::component::input::{Redo, Undo};
+
 use super::super::layout::{media, output};
 use super::super::results::Source;
 use super::controls::{label, section};
@@ -85,7 +87,7 @@ impl Canvas {
                             .enumerate()
                             .filter_map(|(i, input)| {
                                 let node = self.node(string(&input["node"]))?;
-                                let name = controls::source_name(node, i);
+                                let name = controls::source_name(node, self.input_source(input).map(|(_, out)| out), i);
                                 let role = t(&format!("canvas.edges.menu.{}", string(&input["role"])));
                                 let result = Source::input_label(node, input).map(|s| format!(" {s}")).unwrap_or_default();
                                 Some(format!("{name} · {role}{result}"))
@@ -170,20 +172,22 @@ impl Canvas {
         let blank = string(&edit.value["text"]).trim().is_empty();
         let disabled = self.busy || edit.save_error.is_some() || edit.too_long();
         if edit.kind == "script" {
-            let video = self.script_video(node);
             let script = &edit.value["script"];
-            let action = match (video, script.is_object()) {
-                (true, true) => "canvas.script.fromVideoAgain",
-                (true, false) => "canvas.script.fromVideo",
-                (false, true) => "canvas.script.breakdownAgain",
-                (false, false) => "canvas.script.breakdown",
+            let action = if edit.dirty() || edit.showing_prefill(cx) || self.script_video(node) {
+                self.story_action(node)
+            } else if script.is_object() {
+                "canvas.script.breakdownAgain"
+            } else {
+                "canvas.script.breakdown"
             };
             return section()
-                .child(
-                    button::primary("canvas-breakdown", t(action))
-                        .disabled(disabled || (blank && array(&node["inputs"]).is_empty()))
-                        .on_click(cx.listener(|this, _, _, cx| this.generate_selected(cx))),
-                )
+                .when(self.inspector.inline.is_none(), |d| {
+                    d.child(
+                        button::primary("canvas-breakdown", t(action))
+                            .disabled(self.story_blocked(node, edit, cx))
+                            .on_click(cx.listener(|this, _, _, cx| this.generate_selected(cx))),
+                    )
+                })
                 .when(script.is_object(), |b| b.child(self.script_expansion(script, edit, cx)));
         }
         let tools = ["expand", "polish"].into_iter().map(|action| {
@@ -273,13 +277,36 @@ impl Canvas {
         }
         self.inspector.menu.as_ref().map(|(bounds, view, _)| {
             let target = cx.entity().downgrade();
-            menu::show(window, cx, view, *bounds, Place::new(Side::Below, Align::End, 4.).menu(), move |_, cx| {
+            let id = view.entity_id();
+            menu::show(window, cx, view, *bounds, Place::new(Side::Below, Align::End, 4.).menu(), move |window, cx| {
                 let _ = target.update(cx, |this, cx| {
+                    if !this.inspector.menu.as_ref().is_some_and(|(_, open, _)| open.entity_id() == id) {
+                        return;
+                    }
                     this.inspector.menu = None;
+                    this.focus.focus(window, cx);
                     cx.notify();
                 });
             })
         })
+    }
+
+    // 本次选中尚未输入文字时，撤销和重做归画布处理
+    fn composer_history(&mut self, undo: bool, window: &Window, cx: &mut Context<Self>) {
+        if self.inspector.typed
+            || self.read_only
+            || self.drag.is_some()
+            || self.planning()
+            || self.viewer.is_some()
+            || self.transfer.is_some()
+            || self.studio.active()
+            || self.cut.full()
+            || !self.composer_shortcuts(window, cx)
+        {
+            return;
+        }
+        cx.stop_propagation();
+        self.history(undo, cx);
     }
 
     pub(in crate::canvas) fn inspector(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -318,6 +345,7 @@ impl Canvas {
         let title = match kind {
             "text" => t("canvas.labels.text"),
             "script" => t("canvas.labels.script"),
+            "tool" if node["cut"].is_object() => t("canvas.labels.cut"),
             "tool" => t("canvas.director.label"),
             _ => t(&format!("common.{kind}")),
         };
@@ -330,7 +358,7 @@ impl Canvas {
             .items_center()
             .child(div().t_body_strong().flex_1().truncate().child(title))
             .children(self.selection_badge(&edit.key, p))
-            .children(self.preview_control(&node, cx))
+            .when(crate::canvas::media::Asset::selected(self).is_none(), |header| header.children(self.preview_control(&node, cx)))
             .children(info)
             .when(edit.kind == "draft", |b| b.child(label(t("canvas.labels.draft"), p)))
             .when(self.owner() && self.accepts_inputs(&node), |b| {
@@ -364,10 +392,33 @@ impl Canvas {
             .gap(px(14.))
             .px(px(16.))
             .pb(px(20.));
-        if kind == "tool" {
+        if node["cut"].is_object() {
+            let cut = &node["cut"];
+            let mut specs = Vec::new();
+            if let Some(ratio) = cut["ratio"].as_str().filter(|s| !s.is_empty()) {
+                specs.push(ratio.to_owned());
+            }
+            if let Some(clips) = cut["clips"].as_u64() {
+                specs.push(t_with("canvas.cut.clips", &[("count", clips.to_string())]));
+            }
+            if let Some(seconds) = cut["seconds"].as_f64().filter(|&s| s > 0.) {
+                specs.push(info::timecode(seconds, false));
+            }
+            body = body.child(label(specs.join(" · "), p));
+            if self.owner() {
+                let id = edit.key.clone();
+                body = body.child(
+                    button::outline("open-cut", t("canvas.cut.open"))
+                        .icon("agent-editing")
+                        .fill()
+                        .on_click(cx.listener(move |this, _, window, cx| this.open_cut_node(&id, window, cx))),
+                );
+            }
+        } else if kind == "tool" {
             let id = edit.key.clone();
             body = body.child(
                 button::outline("d-open", t("canvas.director.open"))
+                    .icon("director")
                     .fill()
                     .on_click(cx.listener(move |this, _, _, cx| this.open_director(id.clone(), cx))),
             );
@@ -416,21 +467,30 @@ impl Canvas {
         if !self.read_only && !locked && edit.save_error.is_some() {
             body = body.child(self.conflict(edit, cx));
         }
-        if !self.read_only {
+        if !self.read_only && (!node["cut"].is_object() || self.owner()) {
             body = body.child(section().child(label(t("canvas.node.name"), p)).child(field::input(&edit.name, window, cx)));
         }
         if self.owner() && array(&node["versions"]).len() > 1 {
             body = body.child(self.version_controls(&node, edit, cx));
         }
         body = body.children(self.result_row(&node, locked || edit.save_error.is_some(), cx));
-        if edit.kind == "text" && self.realtime() {
+        if node["generation"]["videoEdit"]["detached"] == true {
+            body = body.child(label(t("canvas.videoEdit.detached"), p));
+        }
+        if edit.kind == "text" && self.realtime() && !self.read_only {
             body = body.child(
                 button::outline("open-motion", t("canvasMotion.title"))
                     .icon("type-video")
                     .on_click(cx.listener(|this, _, window, cx| this.open_motion(window, cx))),
             );
         }
-        if self.read_only || locked || tool(&node) || edit.kind == "asset" || (edit.kind == "generation" && !self.owner()) {
+        if self.read_only
+            || locked
+            || self.breaking_down(&edit.key)
+            || tool(&node)
+            || edit.kind == "asset"
+            || (edit.kind == "generation" && !self.owner())
+        {
             let text = if textual && node["script"].is_object() {
                 script::summary(&node["script"])
             } else if textual {
@@ -441,13 +501,18 @@ impl Canvas {
             if !text.is_empty() {
                 body = body.child(div().flex_none().t_body().child(text));
             }
+            let info = if edit.kind == "asset" {
+                crate::canvas::edit::display_name(output(&node)).unwrap_or_else(|| string(&node["upload"]["title"]))
+            } else {
+                string(&node["generation"]["model"])
+            };
             for (field_name, name) in [
-                (if edit.kind == "asset" { &node["upload"]["title"] } else { &node["generation"]["model"] }, "common.info"),
-                (&output(&node)["resolution"], "common.resolution"),
-                (&node["generation"]["ratio"], "common.ratio"),
+                (info, "common.info"),
+                (string(&output(&node)["resolution"]), "common.resolution"),
+                (string(&node["generation"]["ratio"]), "common.ratio"),
             ] {
-                if !string(field_name).is_empty() {
-                    body = body.child(section().child(label(t(name), p)).child(div().t_body().child(string(field_name).to_owned())));
+                if !field_name.is_empty() {
+                    body = body.child(section().child(label(t(name), p)).child(div().t_body().child(field_name.to_owned())));
                 }
             }
         } else {
@@ -476,6 +541,9 @@ impl Canvas {
                     "common.prompt"
                 };
                 let mut input = Textarea::new(&edit.editor).h(px(if textual { 176. } else { 108. })).token(token_chip);
+                if generation && !fixed {
+                    input = input.on_token_click(cx.listener(|this, event, window, cx| this.click_preset_slot(event, window, cx)));
+                }
                 if generation && self.owner() && self.accepts_inputs(&node) && edit.save_error.is_none() {
                     let canvas = cx.entity().downgrade();
                     let key = edit.key.clone();
@@ -506,6 +574,8 @@ impl Canvas {
         let popup = self.inspector_popup(window, cx);
         div()
             .id("canvas-inspector")
+            .capture_action(cx.listener(|this, _: &Undo, window, cx| this.composer_history(true, window, cx)))
+            .capture_action(cx.listener(|this, _: &Redo, window, cx| this.composer_history(false, window, cx)))
             .when(generation && self.owner() && !locked, |d| {
                 d.capture_action(cx.listener(|this, action: &gpui_kit::component::input::Enter, window, cx| {
                     let Some(edit) = this.inspector.active.as_ref() else { return };
@@ -542,8 +612,7 @@ impl Canvas {
             .text_color(p.primary)
             .occlude()
             .child(header)
-            .children(self.photo_tools(&node, p, cx))
-            .children(self.media_tools(&node, p, cx))
+            .children(self.media_tools(&node, window, p, cx))
             .child(body)
             .when(generation && !locked && (self.owner() || !self.read_only && node["bypass"] == true), |b| {
                 b.child(self.generation_footer(&node, edit, cx))

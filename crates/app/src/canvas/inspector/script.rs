@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::canvas::{
-    layout::{key, media, num},
+    layout::{key, num},
     surface::tool,
 };
 use crate::workspace::chrome;
@@ -106,7 +106,8 @@ fn time(shot: &Value) -> String {
 pub(in crate::canvas) fn summary(script: &Value) -> String {
     let counts = [PEOPLE, SCENES, SHOTS]
         .map(|field| t_with(&format!("canvas.script.count.{field}"), &[("count", array(&script[field]).len().to_string())]));
-    let mut lines = vec![string(&script["title"]).to_owned(), string(&script["style"]).to_owned(), counts.join(" · ")];
+    let mut lines =
+        vec![string(&script["title"]).to_owned(), string(&script["style"]).to_owned(), String::new(), counts.join(" · "), String::new()];
     for (i, shot) in array(&script[SHOTS]).iter().enumerate() {
         let action = string(&shot["action"]);
         let body = if action.is_empty() { mentions(script, string(&shot["image"]), false) } else { action.to_owned() };
@@ -221,8 +222,7 @@ fn assign(script: &mut Value, row: usize, group: &str, value: &str) {
 
 impl Canvas {
     pub(in crate::canvas) fn script_video(&self, node: &Value) -> bool {
-        node["kind"] == "script"
-            && array(&node["inputs"]).iter().any(|i| self.node(string(&i["node"])).is_some_and(|source| media(source) == "video"))
+        node["kind"] == "script" && array(&node["inputs"]).iter().any(|i| self.watch_output(i).is_some())
     }
 
     pub(in crate::canvas) fn open_script(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -478,6 +478,12 @@ impl Sheet {
             CellInput::Text(input) => input.read(cx).is_composing(),
             CellInput::Seconds(input) => input.read(cx).is_composing(),
         })
+    }
+
+    pub(super) fn composing_text(&self, cx: &App) -> Option<SharedString> {
+        let (_, CellInput::Text(input)) = self.input.as_ref()? else { return None };
+        let input = input.read(cx);
+        input.is_composing().then(|| input.value())
     }
 
     pub(super) fn reconcile(&mut self, previous: &Value, doc: &Value, (before, after): (&Value, &Value)) {

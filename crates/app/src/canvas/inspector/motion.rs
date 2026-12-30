@@ -164,6 +164,9 @@ impl Canvas {
     }
 
     pub(in crate::canvas) fn open_motion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only || self.denied {
+            return;
+        }
         let [id] = self.selected.as_slice() else { return };
         let Some(node) = self.node(id).filter(|node| node["kind"] == "text").cloned() else { return };
         self.flush_inspector(cx);

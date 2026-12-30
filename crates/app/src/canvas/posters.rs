@@ -26,6 +26,10 @@ pub(super) struct Posters {
 }
 
 fn video(node: &Value) -> Option<(&str, &str)> {
+    if node["cut"].is_object() {
+        let path = node["cut"]["video"].as_str().filter(|s| s.starts_with("/api/") && preview(node).is_none())?;
+        return Some((path, path));
+    }
     let out = output(node);
     if out["status"] != "succeeded" || !out["deletedAt"].is_null() || out["pending"] == true || preview(node).is_some() {
         return None;
@@ -66,6 +70,17 @@ impl Posters {
 
 impl Canvas {
     pub(super) fn load_video_poster(&mut self, cx: &mut Context<Self>) {
+        self.load_matching_poster(
+            |canvas, node| {
+                let Some(r) = canvas.boxes.get(key(node)) else { return false };
+                let (x, y) = canvas.screen(r.x, r.y);
+                x < canvas.size.0 && y < canvas.size.1 && x + r.w * canvas.scale > 0. && y + r.h * canvas.scale > 0.
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn load_matching_poster(&mut self, visible: impl Fn(&Self, &Value) -> bool, cx: &mut Context<Self>) {
         if self.video_posters.loading.is_some()
             || self.drag.is_some()
             || self.playback.busy(cx)
@@ -74,12 +89,7 @@ impl Canvas {
         {
             return;
         }
-        let Some((asset, path)) = self.nodes.iter().find_map(|n| {
-            let r = self.boxes.get(key(n))?;
-            let (x, y) = self.screen(r.x, r.y);
-            if x >= self.size.0 || y >= self.size.1 || x + r.w * self.scale <= 0. || y + r.h * self.scale <= 0. {
-                return None;
-            }
+        let Some((asset, path)) = self.nodes.iter().filter(|n| visible(self, n)).find_map(|n| {
             let (id, path) = video(n)?;
             let source = (id.to_owned(), path.to_owned());
             (!self.video_posters.frames.contains_key(&source)).then_some(source)
@@ -89,7 +99,7 @@ impl Canvas {
         let input = self.playback_input(&path, cx);
         self.video_posters.loading = Some(cx.spawn(async move |this, cx| {
             let poster = if let Some(input) = input {
-                let source = input.resolve(asset.clone()).await;
+                let source = if asset == path { input.remote } else { input.resolve(asset.clone()).await };
                 shotpoet_player::spawn(move || {
                     let decoder = Decoder::open(source)?;
                     let seconds = decoder.info().duration;

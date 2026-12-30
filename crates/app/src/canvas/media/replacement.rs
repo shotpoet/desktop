@@ -3,7 +3,10 @@
 use super::*;
 
 mod receipt;
+mod redirect;
 mod upload;
+
+pub(in crate::canvas) use redirect::Redirect;
 
 #[derive(Clone)]
 pub(in crate::canvas) struct Replacement {
@@ -15,6 +18,42 @@ pub(in crate::canvas) struct Replacement {
     original: inspector::Launch,
     linked: HashMap<String, Value>,
     uploaded: bool,
+}
+
+fn inputs(node: &Value) -> Vec<Value> {
+    let mut items = array(&node["inputs"]).to_vec();
+    for item in &mut items {
+        if item.is_object() && item["index"].is_null() {
+            item["index"] = json!(0);
+        }
+    }
+    items
+}
+
+fn input_changed(draft: &mut Value, role: &str) {
+    let Some(edit) = draft.get_mut("videoEdit").and_then(Value::as_object_mut) else { return };
+    match role {
+        "ref" if edit.get("authorized").and_then(Value::as_bool) == Some(true) => {
+            edit.remove("authorized");
+        }
+        "video" => {
+            edit.remove("points");
+        }
+        _ => {}
+    }
+}
+
+fn remap_prompt(prompt: &mut Value, pointed: &[Value], kept: &[Value]) {
+    inspector::prompt::remap_copied(prompt, pointed, kept);
+    if let Some(parts) = prompt.as_array_mut() {
+        parts.dedup_by(|part, previous| {
+            if let (Some(a), Some(b)) = (previous.as_str(), part.as_str()) {
+                *previous = json!(format!("{a}{b}"));
+                return true;
+            }
+            false
+        });
+    }
 }
 
 fn linked(nodes: &[Value], frames: &[Value], id: &str) -> HashMap<String, Value> {
@@ -98,7 +137,7 @@ impl Replacement {
 }
 
 impl Canvas {
-    pub(super) fn start_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::canvas) fn start_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.fetching || self.busy || !self.can_import(cx) {
             return;
         }
@@ -149,6 +188,9 @@ impl Canvas {
                 && ((n["kind"] == "asset" && output(n)["id"] == asset)
                     || (n["kind"] == "generation" && array(&n["generation"]["outputs"]).iter().any(|o| o["id"] == asset)))
         }) {
+            if self.realtime() {
+                return self.redirect_to(expected, existing.clone(), asset, false, cx);
+            }
             if self.boxes.contains_key(key(existing)) {
                 self.reveal(key(existing).to_owned(), window, cx);
             }
@@ -157,6 +199,8 @@ impl Canvas {
         }
         if value["entry"]["kind"] == "asset" {
             self.confirm_upload(expected, upload::Source::Library(asset.to_owned()), cx);
+        } else if self.node(&expected.id).is_some_and(|n| n["kind"] == "draft") {
+            self.redirect_to(expected, value["entry"].clone(), asset, true, cx);
         } else {
             self.replace_content(expected, asset.to_owned(), cx);
         }
@@ -164,6 +208,14 @@ impl Canvas {
 
     fn replace_content(&mut self, expected: Replacement, asset: String, cx: &mut Context<Self>) {
         let id = expected.id.clone();
+        if self.realtime()
+            && let Some(existing) = self.nodes.iter().find(|n| key(n) != id && n["kind"] == "asset" && output(n)["id"] == asset)
+        {
+            return self.redirect_to(expected, existing.clone(), &asset, false, cx);
+        }
+        if self.node(&id).is_some_and(|n| n["kind"] == "draft") {
+            return self.redirect_to(expected, json!({"kind":"asset","asset":asset}), &asset, true, cx);
+        }
         if self.node(&id).is_some_and(|n| output(n)["id"] != asset) {
             self.send_replacement(&id, asset, expected, cx);
         }

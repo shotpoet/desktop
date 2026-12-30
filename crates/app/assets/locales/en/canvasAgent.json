@@ -40,7 +40,15 @@
       "one": "Updated {count} frame",
       "other": "Updated {count} frames"
     },
-    "insertedTemplate": "Inserted a template"
+    "insertedTemplate": "Inserted a template",
+    "addedCuts": {
+      "one": "Added {count} cut",
+      "other": "Added {count} cuts"
+    },
+    "updatedCuts": {
+      "one": "Updated {count} cut",
+      "other": "Updated {count} cuts"
+    }
   },
   "composer": {
     "tooMany": "A message can have up to {count} files",
@@ -50,7 +58,7 @@
     "changed": "Node content changed. Review the canvas before sending again.",
     "queueChanged": "A referenced node or input changed. Edit the queued message to review its references before sending.",
     "verifyFailed": "Could not check the canvas or chat. Nothing was sent. Try again later.",
-    "placeholder": "Type @ for nodes, images or videos",
+    "placeholder": "Describe what to set up, \"@\" to point at a node or model",
     "skipped": {
       "one": "{count} file skipped",
       "other": "{count} files skipped"

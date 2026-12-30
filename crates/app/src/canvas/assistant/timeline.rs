@@ -11,10 +11,12 @@ pub(super) use steps::{Log, rows};
 #[derive(Clone)]
 pub(super) enum Target {
     Node(String),
+    Output(String),
     Frame(String),
+    Cut(String),
 }
 
-fn targets(content: &Value) -> Vec<Target> {
+pub(super) fn targets(content: &Value) -> Vec<Target> {
     let items = array(&content["targets"]);
     let items = if items.is_empty() { std::slice::from_ref(&content["target"]) } else { items };
     items
@@ -23,6 +25,7 @@ fn targets(content: &Value) -> Vec<Target> {
             let key = item["key"].as_str()?.to_owned();
             match item["kind"].as_str() {
                 Some("frame") => Some(Target::Frame(key)),
+                Some("cut") => Some(Target::Cut(key)),
                 Some("node") | None => Some(Target::Node(key)),
                 _ => None,
             }
@@ -52,6 +55,8 @@ fn operation(text: &str) -> String {
             ("Updated", "script") => "updatedScripts",
             ("Added", "frame") => "addedFrames",
             ("Updated", "frame") => "updatedFrames",
+            ("Added", "cut") => "addedCuts",
+            ("Updated", "cut") => "updatedCuts",
             _ => return None,
         };
         Some(t_with(&format!("canvasAgent.operations.{key}"), &[("count", count.to_string())]))
@@ -66,7 +71,7 @@ impl Canvas {
         let mut frame = None;
         for target in targets {
             match target {
-                Target::Node(id) if self.boxes.contains_key(id) && !selected.contains(id) => selected.push(id.clone()),
+                Target::Node(id) | Target::Output(id) if self.boxes.contains_key(id) && !selected.contains(id) => selected.push(id.clone()),
                 Target::Frame(id) => {
                     if let Some(rect) = self.frame_boxes.get(id).copied() {
                         frame = Some(frame.map_or(rect, |other: Rect| other.union(rect)));
@@ -79,6 +84,12 @@ impl Canvas {
             return false;
         }
         self.select(selected, cx);
+        // 选中单个节点时，右侧检查器会压缩助手的可用宽度
+        let bounds = self.bounds.get();
+        if bounds.origin.x > px(0.) {
+            let width = f32::from(bounds.origin.x + bounds.size.width);
+            self.size.0 = width - self.assistant.layout.width(width, self.inspector_width());
+        }
         if let Some(frame) = frame {
             let r = self.extent(true).map_or(frame, |rect| rect.union(frame));
             let center = self.center();
@@ -89,6 +100,9 @@ impl Canvas {
             self.fit(true);
         }
         self.viewport_changed(cx);
+        if let [Target::Output(id)] = targets {
+            self.play_agent_video(id, cx);
+        }
         true
     }
 
@@ -97,6 +111,10 @@ impl Canvas {
             return;
         }
         self.assistant.locate = None;
+        if let [Target::Cut(id)] = targets.as_slice() {
+            self.request_cut(id.clone(), cx);
+            return;
+        }
         if !self.focus_targets(&targets, cx) {
             self.assistant.locate = Some((targets, self.selected.clone(), self.camera));
             self.refresh(cx);
@@ -125,12 +143,29 @@ impl Canvas {
 
     pub(super) fn mention_image(&self, id: &str, p: Palette, cx: &App) -> AnyElement {
         let Some(node) = self.node(id) else { return icon("eye-off", 14, p.secondary).into_any_element() };
+        self.chat_thumbnail(node, false, p, cx)
+    }
+
+    pub(super) fn chat_thumbnail(&self, node: &Value, result: bool, p: Palette, cx: &App) -> AnyElement {
         let image = preview(node)
             .and_then(|path| self.store.read(cx).image(path))
             .map(ImageSource::from)
             .or_else(|| self.video_posters.get(node).map(|poster| ImageSource::from(poster.image.clone())));
         if let Some(image) = image {
-            return img(image).size(px(20.)).rounded(px(4.)).object_fit(ObjectFit::Cover).into_any_element();
+            let image = img(image).object_fit(ObjectFit::Cover);
+            if !result {
+                return image.size(px(20.)).rounded(px(4.)).into_any_element();
+            }
+            return div()
+                .relative()
+                .size_full()
+                .child(image.size_full())
+                .when(media(node) == "video", |d| {
+                    d.child(
+                        div().absolute().bottom(px(2.)).left(px(2.)).bg(p.overlay_image).rounded_full().child(icon("play", 16, p.on_image)),
+                    )
+                })
+                .into_any_element();
         }
         let glyph = match media(node) {
             "audio" => "music",
@@ -140,7 +175,7 @@ impl Canvas {
             "text" => "text",
             _ => "type-image",
         };
-        icon(glyph, 14, p.secondary).into_any_element()
+        icon(glyph, if result { 16 } else { 14 }, p.secondary).into_any_element()
     }
 
     fn chat_user(&self, m: &Message, p: Palette, cx: &mut Context<Self>) -> AnyElement {

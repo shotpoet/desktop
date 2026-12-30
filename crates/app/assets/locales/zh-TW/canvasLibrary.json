@@ -50,5 +50,6 @@
   "discard": "捨棄對角色的修改？",
   "leaveUnsaved": "離開畫布會遺失尚未儲存的角色修改。",
   "project": "本專案",
-  "emptyProject": "本專案還沒有內容"
+  "emptyProject": "本專案還沒有內容",
+  "descriptionFailed": "已建立專案角色，描述儲存失敗。"
 }

@@ -13,17 +13,37 @@ use super::inspector::sources::{matches_role, primary_input};
 use super::*;
 use shotpoet_core::api::models::{InputMode, Kind};
 
+fn nonempty(v: &Value) -> Option<&str> {
+    v.as_str().filter(|text| !text.is_empty())
+}
+
+pub(super) fn display_name(out: &Value) -> Option<&str> {
+    nonempty(&out["label"]).or_else(|| nonempty(&out["title"]))
+}
+
+pub(super) fn output_matches(out: &Value, query: &str) -> bool {
+    ["id", "title", "label"].into_iter().any(|k| out[k].as_str().is_some_and(|s| s.to_lowercase().contains(query)))
+}
+
 pub(super) fn custom_title(n: &Value) -> Option<&str> {
-    [
-        &n["name"],
-        &n["upload"]["generation"]["title"],
-        &n["upload"]["title"],
-        &output(n)["title"],
-        &n["script"]["title"],
-        &n["generation"]["title"],
-    ]
-    .into_iter()
-    .find_map(|v| v.as_str().filter(|text| !text.is_empty()))
+    if n["cut"].is_object() {
+        return nonempty(&n["cut"]["name"]);
+    }
+    if let Some(name) = nonempty(&n["name"]) {
+        return Some(name);
+    }
+    if n["kind"] == "asset" {
+        let upload = &n["upload"];
+        return [&upload["output"]["label"], &upload["generation"]["title"], &upload["output"]["title"], &upload["title"]]
+            .into_iter()
+            .find_map(nonempty);
+    }
+    if n["kind"] == "script" {
+        return nonempty(&n["script"]["title"]);
+    }
+    let generation = &n["generation"];
+    let selected = &generation["outputs"][n["chosen"].as_u64().unwrap_or_default() as usize];
+    display_name(selected).or_else(|| nonempty(&generation["title"]))
 }
 
 pub(super) fn title(n: &Value) -> String {
@@ -33,6 +53,7 @@ pub(super) fn title(n: &Value) -> String {
     let base = match media(n) {
         "text" => "canvas.text.new",
         "script" => "canvas.script.new",
+        "tool" if n["cut"].is_object() => "canvas.labels.cut",
         "tool" => "canvas.director.label",
         "video" => "common.video",
         "audio" => "common.audio",
@@ -181,7 +202,16 @@ impl Canvas {
             }
             return;
         }
+        let role = if kind == "audio" {
+            let Some(operation) = role.or_else(|| self.new_audio_operation()) else { return };
+            Some(operation)
+        } else {
+            role
+        };
         let body = self.continuation_draft(&self.sources, kind, role, cx);
+        if (kind == "audio" || body["draft"]["videoEdit"].is_object()) && body["draft"]["model"].as_str().is_none_or(str::is_empty) {
+            return;
+        }
         self.place_branch(body, if first && self.auto { Placement::First } else { Placement::Append }, cx);
     }
 
@@ -189,9 +219,8 @@ impl Canvas {
         let mut inputs: Vec<_> = sources.iter().filter_map(|id| self.node(id)).filter(|n| media(n) != "tool").map(input).collect();
         let main = self.primary_source(sources);
         let mut draft = self.default_draft(kind, cx);
-        if kind == "audio" || role.is_some_and(|op| matches!(op, "extend" | "motion" | "swap" | "edit")) {
+        if let Some(operation) = role.filter(|op| kind == "audio" || Self::VIDEO_EDITS.contains(op)) {
             let field = if kind == "audio" { "audio" } else { "videoEdit" };
-            let operation = role.unwrap_or("speech");
             draft["model"] = json!("");
             draft[field] = json!({"operation":operation});
             inputs.sort_by_key(|i| i["role"] != "video");
@@ -470,8 +499,8 @@ impl Canvas {
     // 菜单和对话框打开时，按键和系统编辑命令都不作用于背后的节点
     pub(super) fn canvas_shortcuts(&self) -> bool {
         match self.panel {
-            None | Some(Panel::Groups) => true,
-            Some(Panel::Nodes) => !self.manage.list.quick,
+            None => true,
+            Some(Panel::Nodes) => !self.manage.list.quick && !self.storyboard_active(),
             _ => false,
         }
     }
@@ -492,6 +521,7 @@ impl Canvas {
             return;
         }
         if k == "escape" && self.inspector_focused(window, cx) {
+            self.inspector.typed = false;
             self.focus.focus(window, cx);
             cx.stop_propagation();
             return;
@@ -509,13 +539,11 @@ impl Canvas {
         if !self.canvas_shortcuts() && !toggle_help {
             return;
         }
-        let duplicate_in_panel = k == "d"
-            && !mods.shift
+        let panel_history = !self.inspector.typed && (k == "z" || (!cfg!(target_os = "macos") && k == "y"));
+        let from_panel = ((k == "d" && !mods.shift) || panel_history)
             && (if cfg!(target_os = "macos") { mods.platform } else { mods.control })
-            && self.panel.is_none()
-            && self.can_duplicate_from_inspector(window, cx);
-        if (!duplicate_in_panel && (!self.focus.is_focused(window) || self.inspector_focused(window, cx)))
-            || (self.drag.is_some() && k != "escape")
+            && self.composer_shortcuts(window, cx);
+        if (!from_panel && (!self.focus.is_focused(window) || self.inspector_focused(window, cx))) || (self.drag.is_some() && k != "escape")
         {
             return;
         }
@@ -535,7 +563,7 @@ impl Canvas {
                 if self.dismiss_live(cx) {
                     return;
                 }
-                if self.panel.take().is_none() {
+                if self.panel.take().is_none() && !self.cutter.deselect() && !self.dismiss_groups() {
                     self.select(vec![], cx);
                 }
                 if self.refresh_pending {
@@ -561,6 +589,10 @@ impl Canvas {
             (false, "enter") => {
                 let Some(id) = self.selected.last().cloned() else { return };
                 let Some(node) = self.node(&id) else { return };
+                if node["cut"].is_object() {
+                    self.open_cut_node(&id, window, cx);
+                    return;
+                }
                 let director = node["kind"] == "tool";
                 if self.selected.len() > 1 {
                     let version = self.owner() && node["kind"] == "generation" && node["generation"]["sending"] != true;
@@ -596,7 +628,14 @@ impl Canvas {
             (false, "f") if mods.shift => self.create_frame(None, cx),
             (false, "space") => self.space = true,
             (false, "?") | (false, "/") if k == "?" || mods.shift => self.open_panel(Panel::Help, window, cx),
-            (false, "backspace" | "delete") if !self.selected.is_empty() => self.open_panel(Panel::Remove, window, cx),
+            (false, "backspace" | "delete") => {
+                if !self.cut_selected_edge(window, cx) {
+                    if self.selected.is_empty() {
+                        return;
+                    }
+                    self.open_panel(Panel::Remove, window, cx);
+                }
+            }
             (false, "tab") | (true, "l") if !self.selected.is_empty() => self.continue_from(cx),
             _ => return,
         }

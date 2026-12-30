@@ -2,6 +2,7 @@
 
 mod members;
 mod menu;
+mod panel;
 use super::*;
 use crate::canvas::{panels::row, surface::named_tool};
 pub(in crate::canvas) use members::{Changes, same_group};
@@ -84,12 +85,14 @@ impl Canvas {
             toast::error(cx, t("canvas.history.changed"));
         }
         // 面板关闭时输入框可能已离开视图，不能依赖失焦事件来保留名称
-        if self.panel != Some(Panel::Groups) && matches!(self.manage.rename, Some((Panel::Groups, _, _))) {
+        if !self.groups_open() && matches!(self.manage.rename, Some((Panel::Groups, _, _))) {
             self.retain_rename(None, cx);
             self.manage.rename = None;
         }
-        if let Some(id) = self.manage.created.take()
-            && self.panel == Some(Panel::Groups)
+        if !self.groups_open() {
+            self.manage.created = None;
+        } else if self.group_panel_rect().is_some()
+            && let Some(id) = self.manage.created.take()
             && !self.read_only
             && self.manage.rename.is_none()
             && let Some(g) = self.groups.iter().find(|g| key(g) == id)
@@ -234,8 +237,7 @@ impl Canvas {
             .child(row("tag-rename", "edit", t("canvas.groups.rename"), p).on_click(cx.listener({
                 let id = id.clone();
                 move |this, _, window, cx| {
-                    this.panel = Some(Panel::Groups);
-                    this.anchor = None;
+                    this.show_groups();
                     this.start_rename(Panel::Groups, id.clone(), name.clone(), window, cx);
                 }
             })))
@@ -265,6 +267,7 @@ impl Canvas {
         let mut list = div().v_flex().gap(px(4.)).flex_none().child(
             div()
                 .h_flex()
+                .flex_wrap()
                 .gap(px(4.))
                 .when(!self.read_only, |line| {
                     line.child(
@@ -294,6 +297,7 @@ impl Canvas {
         }
         let selection = self.group_selection();
         let (members, loose) = self.group_members();
+        let compact = self.group_panel_rect().is_some_and(|rect| rect.w < panel::WIDTH);
         for g in &self.groups {
             let id = key(g).to_owned();
             let tool_id = |action: &str| SharedString::from(format!("group-{}-{action}", key(g)));
@@ -310,6 +314,7 @@ impl Canvas {
                         shown,
                         p,
                     )
+                    .w(px(26.))
                     .on_click(cx.listener({
                         let g = g.clone();
                         move |this, _, _, cx| this.toggle_group(&g, cx)
@@ -383,6 +388,7 @@ impl Canvas {
                         solo,
                         p,
                     )
+                    .w(px(26.))
                     .on_click(cx.listener({
                         let id = id.clone();
                         move |this, _, _, cx| this.solo_group(&id, cx)
@@ -392,12 +398,20 @@ impl Canvas {
                 list = list.child(line);
                 continue;
             }
+            if compact {
+                let more = tool(tool_id("more"), "more", "canvas.tools.title", false, p).w(px(26.)).on_click(
+                    cx.listener(move |this, event: &ClickEvent, window, cx| this.show_group_actions(&id, event.position(), window, cx)),
+                );
+                list = list.child(line.child(more));
+                continue;
+            }
             for add in [true, false] {
                 if let Some(body) = changed_members(g, &selection, add) {
                     let (glyph, label) = member_label(&body, add);
                     let group = g.clone();
                     line = line.child(
                         named_tool(tool_id(glyph), glyph, label, false, p)
+                            .w(px(26.))
                             .on_click(cx.listener(move |this, _, _, cx| this.change_group(&group, &body, cx))),
                     );
                 }
@@ -405,11 +419,12 @@ impl Canvas {
             let clear = json!({"members":[],"expect":g["members"]});
             let group = g.clone();
             list = list.child(
-                line.child(tool(tool_id("rename"), "edit", "canvas.groups.rename", false, p).on_click(
+                line.child(tool(tool_id("rename"), "edit", "canvas.groups.rename", false, p).w(px(26.)).on_click(
                     cx.listener(move |this, _, window, cx| this.start_rename(Panel::Groups, id.clone(), name.clone(), window, cx)),
                 ))
                 .child(
                     tool(tool_id("delete"), "close", "canvas.groups.delete", false, p)
+                        .w(px(26.))
                         .on_click(cx.listener(move |this, _, _, cx| this.change_group(&group, &clear, cx))),
                 ),
             );
@@ -426,6 +441,7 @@ impl Canvas {
                 .items_center()
                 .child(
                     tool("show-ungrouped", if hidden { "eye-off" } else { "eye" }, "canvas.groups.ungrouped", false, p)
+                        .w(px(26.))
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_ungrouped(cx))),
                 )
                 .child(
@@ -457,6 +473,7 @@ impl Canvas {
                         solo,
                         p,
                     )
+                    .w(px(26.))
                     .on_click(cx.listener(|this, _, _, cx| this.solo_group("ungrouped", cx))),
                 ),
         )

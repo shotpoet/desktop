@@ -97,9 +97,15 @@
     "rewindFailed": "Couldn't go back",
     "ago": {
       "now": "now",
-      "minutes": { "other": "{count} min. ago" },
-      "hours": { "other": "{count} hr. ago" },
-      "days": { "other": "{count} days ago" }
+      "minutes": {
+        "other": "{count} min. ago"
+      },
+      "hours": {
+        "other": "{count} hr. ago"
+      },
+      "days": {
+        "other": "{count} days ago"
+      }
     }
   },
   "composer": {
@@ -126,7 +132,9 @@
     "queued": "Sends in order when the Agent finishes",
     "sendNow": "Send now",
     "edit": "Edit",
-    "unqueue": "Remove"
+    "unqueue": "Remove",
+    "context": "{percent}% of context used",
+    "contextNote": "When it's full, earlier messages are condensed into a summary."
   },
   "steps": {
     "thinking": "Thinking",
@@ -252,7 +260,81 @@
       "quote": "Quote",
       "undo": "Undo",
       "redo": "Redo"
-    }
+    },
+    "overview": "Overview",
+    "screenplay": "Screenplay",
+    "dialogue": "Dialogue",
+    "dialogueHint": "Read-only · Extracted from the script; click a line to edit",
+    "backToScript": "Back to script",
+    "noDialogue": "No dialogue in the screenplays yet",
+    "allRoles": "All characters",
+    "narration": "Narration",
+    "downloadDialogue": "Download dialogue",
+    "downloadRole": "Download {name}'s lines",
+    "screenplayPlaceholder": "Start each scene with a heading, then write the action and the lines.",
+    "noEpisodes": "No episodes yet",
+    "scenes": {
+      "one": "{count} scene",
+      "other": "{count} scenes"
+    },
+    "lines": {
+      "one": "{count} line",
+      "other": "{count} lines"
+    },
+    "estimate": "About {duration}",
+    "target": "Target {duration}",
+    "setTarget": "Set target",
+    "fit": {
+      "short": "{percent}% shorter than the target",
+      "long": "{percent}% longer than the target"
+    },
+    "targetTitle": "Target length",
+    "targetPlaceholder": "Seconds, or 1:30",
+    "clearTarget": "Clear",
+    "saveTarget": "Save",
+    "targetFailed": "Couldn't save the target length",
+    "speakerLines": {
+      "one": "{name} · {count} line",
+      "other": "{name} · {count} lines"
+    },
+    "allLines": "All lines",
+    "voiceOver": {
+      "one": "{count} voice-over",
+      "other": "{count} voice-overs"
+    },
+    "changes": {
+      "show": "Show changes since the confirmed version",
+      "hide": "Hide changes",
+      "none": "No confirmed version yet",
+      "empty": "No changes",
+      "count": {
+        "one": "{count} change",
+        "other": "{count} changes"
+      },
+      "position": "Change {index} of {count}",
+      "previous": "Previous change",
+      "next": "Next change"
+    },
+    "issues": {
+      "preamble": "Text before the first scene heading",
+      "longLine": "Line too long; keep it to one breath",
+      "speaker": "\"{name}\" is not a character asset",
+      "run": "More than {count} lines in a row without action",
+      "quoted": "Quoted speech in an action line; write it as dialogue",
+      "noAction": "No action in this scene",
+      "duplicate": "Scene number {scene} is used more than once"
+    },
+    "issueCount": {
+      "one": "{count} issue",
+      "other": "{count} issues"
+    },
+    "sceneSegments": {
+      "one": "{count} segment · {duration}",
+      "other": "{count} segments · {duration}"
+    },
+    "sceneStale": "Out of sync",
+    "sceneStaleTip": "This scene changed after its segments were written",
+    "uncovered": "This line isn't in any segment"
   },
   "assets": {
     "character": "Character",
@@ -429,7 +511,12 @@
     "deleteSegmentText": "The segment will be removed and later segments renumbered. Its generations and uploads stay in your library.",
     "deleteSegmentFailed": "Couldn't delete the segment",
     "failed": "Generation failed",
-    "fileRemoved": "File removed"
+    "fileRemoved": "File removed",
+    "reloadQuote": "Reload price",
+    "quoteFailed": "Couldn't load the price",
+    "layoutFrame": "Layout frame",
+    "layoutVersions": "Layout frame versions",
+    "firstFrame": "First frame"
   },
   "editing": {
     "noExport": "No export yet",
@@ -890,5 +977,20 @@
     "relocateFailed": "Couldn't use that file. Try again",
     "reveal": "Show in folder",
     "referenceMissing": "A referenced file isn't on this device. Locate it first"
+  },
+  "notes": {
+    "title": "Notes",
+    "add": "Note",
+    "heading": "Notes · {count}",
+    "empty": "Select text in the script to add a note",
+    "placeholder": "What to change",
+    "save": "Add note",
+    "addFailed": "Couldn't add the note",
+    "remove": "Remove",
+    "removeFailed": "Couldn't remove the note",
+    "send": "Revise with notes",
+    "sendFailed": "Couldn't send the notes",
+    "message": "Revise the script with these notes:",
+    "messageItem": "{index}. {place} \"{quote}\": {note}"
   }
 }

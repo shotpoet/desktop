@@ -18,13 +18,11 @@ pub struct ShotSettings {
 /// 段落按当前设置生成一段视频的报价：`error` 为不能生成的原因，`sound` 为生成的视频是否带声音
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct SegmentQuote {
-    #[serde(default)]
     pub shot: String,
     #[serde(default)]
     pub model: Option<String>,
     #[serde(default, rename = "modelName")]
     pub model_name: Option<String>,
-    #[serde(default)]
     pub credits: i64,
     #[serde(default)]
     pub sound: bool,

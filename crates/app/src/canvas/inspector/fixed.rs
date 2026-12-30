@@ -2,6 +2,7 @@
 
 mod audio;
 mod catalog;
+mod object;
 mod picker;
 mod quote;
 mod ranges;
@@ -25,6 +26,15 @@ fn choose<'a>(items: &'a [Value], key: &str, value: &Value) -> Option<&'a Value>
     items.iter().find(|item| item[key] == *value).or_else(|| items.first())
 }
 
+// 新草稿沿用该用途上次选用的开放型号，已指定的型号不自动替换
+fn fixed_model<'a>(models: &'a [Value], operation: &str, current: &Value, preferred: &HashMap<String, String>) -> Option<&'a Value> {
+    let mut choices = models.iter().filter(|model| model["operation"] == operation);
+    if !string(current).is_empty() {
+        return choices.find(|model| model["id"] == *current);
+    }
+    preferred.get(operation).and_then(|id| choices.clone().find(|model| model["id"] == *id)).or_else(|| choices.next())
+}
+
 fn audio_text(block: Div, edit: &Edit, cx: &App) -> Div {
     let key = audio_key(&edit.value);
     block.child(label(t(&format!("canvas.audio.{key}")), cx.theme())).child(Textarea::new(&edit.audio_input).h(px(78.)))
@@ -42,9 +52,22 @@ pub(super) fn remove(spec: &mut Value, key: &str) {
 }
 
 impl Canvas {
-    pub(super) fn remember_video_model(&mut self, draft: &Value) {
-        let operation = string(&draft["videoEdit"]["operation"]);
-        self.inspector.ranges.preferred.insert(operation.to_owned(), string(&draft["model"]).to_owned());
+    const AUDIO_OPERATIONS: [&str; 5] = ["speech", "effect", "music", "dub", "separate"];
+    pub(in crate::canvas) const VIDEO_EDITS: [&str; 5] = ["edit", "erase", "extend", "swap", "motion"];
+
+    pub(in crate::canvas) fn new_audio_operation(&self) -> Option<&'static str> {
+        Self::AUDIO_OPERATIONS.into_iter().find(|op| self.operation_available(op, false))
+    }
+
+    pub(super) fn remember_fixed_model(&mut self, draft: &Value) {
+        let (field, preferred) = if draft["audio"].is_object() {
+            ("audio", &mut self.inspector.catalog.preferred_audio)
+        } else if draft["videoEdit"].is_object() {
+            ("videoEdit", &mut self.inspector.ranges.preferred)
+        } else {
+            return;
+        };
+        preferred.insert(string(&draft[field]["operation"]).to_owned(), string(&draft["model"]).to_owned());
     }
 
     pub(super) fn fit_video_model(&self, value: &mut Value) {
@@ -77,9 +100,8 @@ impl Canvas {
             let models = self.inspector.audio.as_deref().unwrap_or_default();
             let operation = string(&draft["audio"]["operation"]);
             let blank = string(&draft["model"]).is_empty();
-            let Some(model) = models.iter().find(|m| m["operation"] == operation && (blank || m["id"] == draft["model"])) else {
-                return;
-            };
+            let model = fixed_model(models, operation, &draft["model"], &self.inspector.catalog.preferred_audio);
+            let Some(model) = model else { return };
             draft["model"] = model["id"].clone();
             if blank {
                 if string(&draft["audio"]["voice"]).is_empty()
@@ -104,15 +126,9 @@ impl Canvas {
         } else if draft["videoEdit"].is_object() {
             let models = self.inspector.video.as_deref().unwrap_or_default();
             let operation = string(&draft["videoEdit"]["operation"]);
-            let preferred = self.inspector.ranges.preferred.get(operation);
-            let mut choices = models.iter().filter(|m| m["operation"] == operation);
-            let model = if string(&draft["model"]).is_empty() {
-                choices.clone().find(|m| preferred.is_some_and(|id| m["id"] == *id)).or_else(|| choices.next())
-            } else {
-                choices.find(|m| m["id"] == draft["model"])
-            };
+            let model = fixed_model(models, operation, &draft["model"], &self.inspector.ranges.preferred);
             let Some(model) = model else { return };
-            params::video_edit_fields(draft);
+            let new_model = string(&draft["model"]).is_empty();
             draft["model"] = model["id"].clone();
             let spec = &mut draft["videoEdit"];
             if let Some(tier) = choose(array(&model["tiers"]), "key", &spec["tier"]) {
@@ -138,7 +154,7 @@ impl Canvas {
                 }
             }
             if model["keepAudio"] == true || !array(&spec["segments"]).is_empty() {
-                if spec["keepAudio"].is_null() {
+                if new_model && spec["keepAudio"].is_null() {
                     spec["keepAudio"] = json!(true);
                 }
             } else {
@@ -149,7 +165,9 @@ impl Canvas {
             }
         } else {
             params::normalize(draft, &inputs, &self.store.read(cx).acct.models);
+            return;
         }
+        params::fixed_fields(draft);
     }
 
     pub(super) fn price_of(&self, value: &Value, cx: &App) -> Option<i64> {
@@ -238,13 +256,13 @@ impl Canvas {
         if models.is_empty() && value == "normal" {
             return None;
         }
-        let ops: &[&str] = if audio { &["speech", "effect", "music", "dub", "separate"] } else { &["edit", "extend", "swap", "motion"] };
+        let ops = if audio { Self::AUDIO_OPERATIONS } else { Self::VIDEO_EDITS };
         let group = if audio { "audioTools" } else { "videoEditTools" };
         let mut choices = Vec::new();
         if !audio {
             choices.push((t("common.video"), json!("normal")));
         }
-        for &op in ops {
+        for op in ops {
             if value != op && !models.iter().any(|m| m["operation"] == op) {
                 continue;
             }
@@ -261,6 +279,9 @@ impl Canvas {
         let audio = draft["kind"] == "audio";
         let models = if audio { self.inspector.audio.as_deref() } else { self.inspector.video.as_deref() }.unwrap_or_default();
         let mut block = section().child(self.pick("model", t("common.model"), &draft["model"], offers(models, draft), cx));
+        if draft["videoEdit"]["operation"] == "erase" {
+            block = block.children(self.object_controls(edit, cx));
+        }
         let model = if audio { self.audio_model(draft) } else { self.video_edit_model(draft) };
         let Some(model) = model else {
             if audio && !string(&draft["audio"][audio_key(&edit.value)]).is_empty() && draft["audio"]["instrumental"] != true {
@@ -341,7 +362,7 @@ impl Canvas {
                 block = block.child(self.pick(
                     "videoEdit.keepAudio",
                     t("canvas.videoEdit.keepAudio"),
-                    &json!(spec["keepAudio"] != false),
+                    &json!(spec["keepAudio"] == true),
                     toggle(),
                     cx,
                 ));

@@ -174,6 +174,11 @@ fn open_main_window(cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity<root::
             return None;
         }
         let bounds = Bounds::new(point(px(rect.x), px(rect.y)), size(px(rect.width), px(rect.height)));
+        // 休眠时 macOS 的活动显示器列表可能为空，隐藏驱动可直接指定全局坐标
+        #[cfg(target_os = "macos")]
+        if hidden && rect.display.is_none() {
+            return Some((None, bounds));
+        }
         let display = cx.displays().into_iter().find(|display| {
             rect.display.as_ref().is_none_or(|id| display.uuid().is_ok_and(|uuid| uuid.to_string() == *id))
                 && display.bounds().intersects(&bounds)

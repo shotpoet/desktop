@@ -2,6 +2,7 @@
 
 mod labels;
 mod locate;
+mod storyboard;
 
 use super::*;
 pub(in crate::canvas) use labels::prompt_text;
@@ -23,6 +24,7 @@ pub(in crate::canvas) struct List {
     status: usize,
     sort: usize,
     pub(super) scroll: ScrollHandle,
+    board: Option<storyboard::Board>,
 }
 
 struct Entry<'a> {
@@ -31,8 +33,18 @@ struct Entry<'a> {
     state: usize,
 }
 
+fn list_media(node: &Value) -> &str {
+    if node["kind"] == "asset" {
+        return output(node)["kind"].as_str().unwrap_or_else(|| media(node));
+    }
+    media(node)
+}
+
 fn category(n: &Value) -> usize {
-    match media(n) {
+    if n["cut"].is_object() {
+        return 2;
+    }
+    match list_media(n) {
         "video" => 2,
         "audio" => 3,
         "text" | "script" => 4,
@@ -78,6 +90,20 @@ fn words(n: &Value) -> String {
     }
 }
 
+fn glyph(node: &Value) -> &'static str {
+    if node["cut"].is_object() {
+        return "agent-editing";
+    }
+    match list_media(node) {
+        "audio" => "music",
+        "video" => "type-video",
+        "tool" => "cube",
+        "script" => "agent-script",
+        "text" => "text",
+        _ => "type-image",
+    }
+}
+
 fn includes(node: &Value, label: &str, query: &str) -> bool {
     let title = edit::title(node);
     if [title, words(node), label.to_owned(), t(KINDS[category(node)])].join(" ").to_lowercase().contains(query) {
@@ -86,7 +112,9 @@ fn includes(node: &Value, label: &str, query: &str) -> bool {
     if node["kind"] == "script" && inspector::sources::source_text(node).is_some_and(|s| s.to_lowercase().contains(query)) {
         return true;
     }
-    array(&node["generation"]["prompt"]).iter().filter_map(|p| p["name"].as_str()).any(|name| name.to_lowercase().contains(query))
+    edit::output_matches(&node["upload"]["output"], query)
+        || array(&node["generation"]["outputs"]).iter().any(|o| o["deletedAt"].is_null() && edit::output_matches(o, query))
+        || array(&node["generation"]["prompt"]).iter().filter_map(|p| p["name"].as_str()).any(|name| name.to_lowercase().contains(query))
 }
 
 fn filter_row(id: &'static str, names: &[&str], selected: usize, p: Palette, cx: &Context<Canvas>) -> Div {
@@ -143,6 +171,7 @@ impl Canvas {
             }
         }
         let variations = labels::variations(&self.nodes);
+        let kind = if self.storyboard_active() { 0 } else { filter.kind };
         let mut found: Vec<_> = self
             .nodes
             .iter()
@@ -151,7 +180,7 @@ impl Canvas {
                     return None;
                 }
                 let state = status(n);
-                if !filter.quick && ((filter.kind != 0 && category(n) != filter.kind) || (filter.status != 0 && state != filter.status)) {
+                if !filter.quick && ((kind != 0 && category(n) != kind) || (filter.status != 0 && state != filter.status)) {
                     return None;
                 }
                 let label = labels::label(self, n, variations.contains(key(n)));
@@ -209,14 +238,7 @@ impl Canvas {
             if !list.quick && matches!(state, 1 | 2) {
                 label = t(STATES[state]);
             }
-            let glyph = match media(node) {
-                "audio" => "music",
-                "video" => "type-video",
-                "tool" => "cube",
-                "script" => "agent-script",
-                "text" => "text",
-                _ => "type-image",
-            };
+            let glyph = glyph(node);
             let image = preview(node)
                 .and_then(|path| self.store.read(cx).image(path))
                 .map(ImageSource::from)

@@ -265,6 +265,22 @@ fn same_specs(before: &Value, after: &Value) -> bool {
     old.keys().chain(next.keys()).all(|k| matches!(k.as_str(), "prompt" | "outputs") || old.get(k) == next.get(k))
 }
 
+// 跨分辨率的并发修改只有在当前模型无需调整任何参数时才能合并
+fn compatible_specs(old: &Value, mine: &Value, remote: &Value, inputs: &Value, models: &[Model]) -> bool {
+    if same_specs(old, mine) || same_specs(old, remote) {
+        return true;
+    }
+    let mut combined = mine.clone();
+    if merge_cells(&mut old.clone(), &mut combined, remote, false, &[])
+        || params::model(&combined, models).is_none_or(|m| m.id != combined["model"])
+    {
+        return false;
+    }
+    let mut checked = combined.clone();
+    params::normalize(&mut checked, inputs, models);
+    checked == combined
+}
+
 // 两边只增删文本连线时，主来源和原有输入的相对顺序不变。同一位置先放已保存的输入
 fn merge_text_inputs(old: &[Value], mine: &[Value], next: &[Value]) -> Option<Vec<Value>> {
     const MAX_INPUTS: usize = 32;
@@ -377,7 +393,7 @@ impl Edit {
         self.name.read(cx).is_composing() || self.editor.read(cx).is_composing() || self.audio_input.read(cx).is_composing()
     }
 
-    pub(super) fn combine(kind: &str, old: &mut Value, mine: &mut Value, remote: &Value, theirs: bool) -> bool {
+    pub(super) fn combine(kind: &str, old: &mut Value, mine: &mut Value, remote: &Value, theirs: bool, models: &[Model]) -> bool {
         let mut conflict = false;
         for field in ["name", "text"] {
             conflict |= merge(&mut old[field], &mut mine[field], &remote[field], theirs);
@@ -396,9 +412,8 @@ impl Edit {
             if same_inputs
                 && visual
                 && same("subjects")
-                && (same("resolution") || same_specs(&old["draft"], &mine["draft"]) || same_specs(&old["draft"], &remote["draft"]))
+                && (same("resolution") || compatible_specs(&old["draft"], &mine["draft"], &remote["draft"], &old["inputs"], models))
             {
-                // 切换分辨率会联动比例、质量和时长，提示词与结果数独立
                 conflict |= merge_cells(&mut old["draft"], &mut mine["draft"], &remote["draft"], theirs, &[]);
             } else if same_inputs && compatible {
                 conflict |= merge(&mut old["draft"]["prompt"], &mut mine["draft"]["prompt"], &remote["draft"]["prompt"], theirs);
@@ -447,16 +462,20 @@ impl Edit {
         remote: &Value,
         theirs: bool,
         sheet: Option<&mut script::Sheet>,
+        store: &Entity<AppStore>,
         window: &mut Window,
         cx: &mut Context<Canvas>,
     ) {
         if !theirs && self.waiting() {
             return;
         }
+        if !theirs {
+            self.capture_text(cx);
+        }
         if let Some(sent) = self.sent.take() {
             // 回执丢失时先合并队友改动的其他单元格或参数，再核对已提交的字段
             let mut merged = self.submitted(&sent);
-            Self::combine(&self.kind, &mut self.base.clone(), &mut merged, remote, false);
+            Self::combine(&self.kind, &mut self.base.clone(), &mut merged, remote, false, &store.read(cx).acct.models);
             for fields in [&["name"][..], &["text"], &["script"], &["draft", "inputs"]] {
                 if sent.get(fields[0]).is_none() || fields.iter().all(|&k| remote[k] == self.base[k]) {
                     continue;
@@ -476,10 +495,18 @@ impl Edit {
         let typed = self.name.read(cx).value();
         let shown = if theirs { typed.as_ref() } else { rename::normalized(&typed) };
         let sync_name = theirs || shown == string(&self.value["name"]);
-        let sync_prompt = theirs || self.editor.read(cx).content() == display_prompt(&self.value);
+        let prefilled = self.showing_prefill(cx);
+        let sync_prompt = theirs || prefilled || presets::same_content(&self.editor.read(cx).content(), &display_prompt(&self.value));
+        if self.story_prefill.is_some()
+            && (theirs
+                || remote["text"] != self.base["text"]
+                || (prefilled && (remote["inputs"] != self.base["inputs"] || remote["script"] != self.base["script"])))
+        {
+            self.story_prefill = None;
+        }
         let sync_audio =
             theirs || self.audio_input.read(cx).value().as_ref() == string(&self.value["draft"]["audio"][audio_key(&self.value)]);
-        let conflict = Self::combine(&self.kind, &mut self.base, &mut self.value, remote, theirs);
+        let conflict = Self::combine(&self.kind, &mut self.base, &mut self.value, remote, theirs, &store.read(cx).acct.models);
         if let Some((sheet, previous, baseline)) = previous {
             // 以队友的实际行序重放历史，撤销本地删除时才能还原队友在被删行后插入的分镜
             let versions = if conflict || theirs { (&previous, &self.value["script"]) } else { (&baseline, &self.base["script"]) };
@@ -497,7 +524,7 @@ impl Edit {
             self.name.update(cx, |s, cx| s.set_value(name.to_owned(), window, cx));
         }
         let prompt = display_prompt(&self.value);
-        if sync_prompt && self.editor.read(cx).content() != prompt {
+        if sync_prompt && !(prefilled && self.story_prefill.is_some()) && !presets::same_content(&self.editor.read(cx).content(), &prompt) {
             self.editor.update(cx, |s, cx| s.set_value(prompt, window, cx));
         }
         let audio = string(&self.value["draft"]["audio"][audio_key(&self.value)]);
@@ -523,6 +550,12 @@ impl Edit {
     }
 }
 
+impl Inspector {
+    fn retry_cooldown(&self) -> Duration {
+        self.retry_limit.map_or(Duration::ZERO, |(start, delay)| delay.saturating_sub(start.elapsed()))
+    }
+}
+
 impl Canvas {
     // 请求发出后继续编辑的内容仍归原版本，切换版本时可另存
     pub(in crate::canvas) fn submitted_version(&mut self, id: EntityId, submitted: &Value) {
@@ -545,6 +578,7 @@ impl Canvas {
         let inspector = &mut self.inspector;
         if let Some(edit) = inspector.active.iter_mut().chain(&mut inspector.held).find(|e| e.editor.entity_id() == id) {
             edit.saving = edit.saving.saturating_sub(1);
+            edit.retrying_text = false;
             if let Some((body, retry)) = failed {
                 edit.failed(&body["nodes"][0], retry);
             } else {
@@ -582,11 +616,16 @@ impl Canvas {
         {
             edit.sent = Some(patch.clone());
         }
+        let remaining = self.inspector.retry_cooldown();
+        if matches!(error, shotpoet_core::api::Error::RateLimited { .. }) && delay > remaining {
+            self.inspector.retry_limit = Some((std::time::Instant::now(), delay));
+        }
         self.inspector.failures = self.inspector.failures.saturating_add(1);
         self.inspector.retry = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(delay).await;
+            cx.background_executor().timer(delay.max(remaining)).await;
             let _ = this.update(cx, |this, cx| {
                 this.inspector.retry = None;
+                this.inspector.retry_limit = None;
                 if this.inspector.active.iter().chain(&this.inspector.held).any(|e| e.save_error == Some(SaveError::Retrying)) {
                     this.load(true, cx);
                 }
@@ -595,9 +634,45 @@ impl Canvas {
         true
     }
 
+    // 重连和手动重试都先读取完整画布，服务端指定的限流时间内保留定时器
+    pub(in crate::canvas) fn wake_inspector_retry(&mut self) -> bool {
+        if self.read_only || self.inspector.retry.is_none() || !self.inspector.retry_cooldown().is_zero() {
+            return false;
+        }
+        self.inspector.retry = None;
+        self.inspector.retry_limit = None;
+        self.full_pending = true;
+        self.refresh_pending = true;
+        true
+    }
+
+    // 文本尚未写入时，本次撤销、重做或删除只催促保存，不把原操作排到重试之后
+    pub(in crate::canvas) fn retry_pending_text(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.inspector.active.iter().chain(&self.inspector.held).any(|edit| {
+            edit.retrying_text
+                || (edit.save_error == Some(SaveError::Retrying)
+                    && (edit.value["text"] != edit.base["text"] || edit.sent.as_ref().is_some_and(|patch| patch["text"].is_string())))
+        }) {
+            return false;
+        }
+        if self.wake_inspector_retry() || self.failed {
+            self.catch_up(cx);
+        }
+        toast::show(cx, t("canvasInspector.retrying"), false);
+        cx.notify();
+        true
+    }
+
     /// 重试前先读取画布，核对版本并合并队友的修改。只重试带有期望值的节点编辑
     pub(in crate::canvas) fn resume_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.read_only || self.failed || self.busy || self.loading || self.refresh_pending || self.inspector.retry.is_some() {
+        if self.read_only
+            || self.failed
+            || self.busy
+            || self.loading
+            || self.refresh_pending
+            || self.inspector.retry.is_some()
+            || self.close_guard.confirming(cx)
+        {
             return;
         }
         let inspector = &mut self.inspector;
@@ -626,9 +701,11 @@ impl Canvas {
                 edit.save_error = Some(SaveError::Failed);
                 continue;
             }
+            let retrying = edit.save_error == Some(SaveError::Retrying);
             edit.save_error = None;
-            edit.reconcile(&latest, false, sheet, window, cx);
+            edit.reconcile(&latest, false, sheet, &self.store, window, cx);
             if edit.save_error.is_none() && edit.dirty() {
+                edit.retrying_text = retrying && edit.value["text"] != edit.base["text"];
                 pending.push(edit.begin_save());
             }
         }
@@ -651,14 +728,14 @@ impl Canvas {
             if let Some(sheet) = self.inspector.sheet.as_mut().filter(|s| s.matches(edit)) {
                 sheet.reset_document();
                 edit.value.clone_from(&edit.base);
-                edit.reconcile(&latest, true, None, window, cx);
+                edit.reconcile(&latest, true, None, &self.store, window, cx);
                 self.focus.focus(window, cx);
             } else {
                 self.inspector.active = None;
                 self.inspector.sheet = None;
             }
         } else {
-            edit.reconcile(&latest, !mine, self.inspector.sheet.as_mut(), window, cx);
+            edit.reconcile(&latest, !mine, self.inspector.sheet.as_mut(), &self.store, window, cx);
             edit.base = latest;
             edit.save_error = None;
             self.flush_inspector(cx);

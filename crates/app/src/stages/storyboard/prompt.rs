@@ -7,11 +7,12 @@ use gpui_kit::*;
 use shotpoet_core::agent::{Asset, Shot, ShotContentPatch, Workspace};
 
 use super::block::{BlockMenu, SegmentBlock};
-use super::kit::{MenuRow, Preview, Tip, alpha, dropdown, modal_layer, popup_box};
+use super::kit::{MenuRow, Preview, Tip, alpha, dropdown, modal_layer, popup_box, progress_ring};
 use super::logic::*;
 use crate::i18n::{t, t_with};
 use crate::images::Thumb;
 use crate::store::AppStore;
+use crate::store::assets::{current_version, media_of};
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
 
@@ -24,6 +25,8 @@ pub struct PromptState {
     saved: String,
     /// 行内编辑器中尚未提交的输入
     dirty: bool,
+    /// 保存失败时保留输入，等待再次编辑
+    pub(super) unsaved: Option<String>,
     signature: String,
     pub count: usize,
     pub enlarged: bool,
@@ -368,6 +371,7 @@ impl PromptState {
             seen: prompt.clone(),
             saved: prompt,
             dirty: false,
+            unsaved: None,
             signature: signature(&assets),
             count,
             enlarged: false,
@@ -380,6 +384,10 @@ impl PromptState {
 
     pub fn focus_end(&mut self, window: &mut Window, cx: &mut Context<SegmentBlock>) {
         self.editor.update(cx, |state, cx| state.focus(window, cx));
+    }
+
+    fn shown<'a>(&'a self, shot: &'a Shot) -> &'a str {
+        self.unsaved.as_deref().unwrap_or(&shot.prompt)
     }
 }
 
@@ -508,12 +516,7 @@ impl SegmentBlock {
     /// `@` 选择面板：停靠在光标处
     fn mention_popup(&mut self, window: &mut Window, p: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let mention = self.prompt.mention.clone()?;
-        let (assets, images, board) = {
-            let store = self.store.read(cx);
-            let board = store.board.as_ref()?;
-
-            (board.assets.clone(), store.images.clone(), slim_assets(board))
-        };
+        let board = slim_assets(self.store.read(cx).board.as_ref()?);
         let editor = if mention.dialog { self.prompt.dialog.clone() } else { self.prompt.editor.clone() };
 
         if !editor.read(cx).focus_handle(cx).is_focused(window) {
@@ -521,16 +524,13 @@ impl SegmentBlock {
         }
 
         let bounds = editor.read(cx).cursor_layout().map(|(bounds, _)| bounds).unwrap_or_default();
-        let items = self.mention_items(&assets);
+        let items = self.mention_items(&board.assets);
         let active = self.prompt.highlight.min(items.len().saturating_sub(1));
         let rows: Vec<AnyElement> = items
             .iter()
             .enumerate()
             .map(|(index, asset)| {
-                let image = board.asset_image(asset).and_then(|path| images.get(path)).and_then(|thumb| match thumb {
-                    Thumb::Ready(image) => Some(ImageSource::Image(image)),
-                    _ => None,
-                });
+                let image = self.reference_image(&board, asset, cx);
                 let picked = asset.clone();
 
                 div()
@@ -573,7 +573,7 @@ impl SegmentBlock {
             })
             .collect();
         let empty = rows.is_empty();
-        let empty_text = t(if assets.is_empty() { "agent.storyboard.noAssets" } else { "agent.storyboard.noMatches" });
+        let empty_text = t(if board.assets.is_empty() { "agent.storyboard.noAssets" } else { "agent.storyboard.noMatches" });
 
         Some(
             deferred(
@@ -608,9 +608,10 @@ impl SegmentBlock {
         }
     }
 
-    /// 编辑后的提示词：超出字数时不保存；保存失败时去掉这一步
+    /// 编辑后的提示词：超出字数时不保存，保存失败的内容保留在编辑器里
     pub(super) fn commit(&mut self, value: String, cx: &mut Context<Self>) -> bool {
         if value == self.prompt.saved {
+            self.prompt.unsaved = None;
             return true;
         }
 
@@ -619,11 +620,13 @@ impl SegmentBlock {
         if prompt_text(&value, &assets).chars().count() > MAX_SEGMENT_PROMPT {
             let text = t_with("agent.storyboard.promptTooLong", &[("count", crate::ui::compact_credits(MAX_SEGMENT_PROMPT as i64))]);
 
+            self.prompt.unsaved = Some(value);
             self.store.update(cx, |store, cx| store.sb_toast(text, cx));
 
             return false;
         }
 
+        self.prompt.unsaved = None;
         self.prompt.saved = value.clone();
         self.prompt.history.truncate(self.prompt.index + 1);
         self.prompt.history.push(value.clone());
@@ -633,6 +636,7 @@ impl SegmentBlock {
         let failure = t("agent.storyboard.saveFailed");
         let block = cx.entity().downgrade();
         let attempted = self.prompt.index;
+        let submitted = value.clone();
 
         self.store.update(cx, |store, cx| {
             store.save_shot(
@@ -643,8 +647,8 @@ impl SegmentBlock {
                     if !ok {
                         let _ = block.update(cx, |this, cx| {
                             let prompt = &mut this.prompt;
-                            if prompt.index == attempted && prompt.history.get(attempted) == Some(&prompt.saved) {
-                                prompt.history.pop();
+                            if prompt.index == attempted && prompt.saved == submitted && prompt.history.get(attempted) == Some(&submitted) {
+                                prompt.unsaved = prompt.history.pop();
                                 prompt.index -= 1;
                                 prompt.saved = prompt.history[prompt.index].clone();
                                 cx.notify();
@@ -674,6 +678,7 @@ impl SegmentBlock {
         let previous = self.prompt.index;
 
         self.prompt.dirty = false;
+        self.prompt.unsaved = None;
         self.prompt.index = index as usize;
         self.prompt.saved = value.clone();
 
@@ -710,6 +715,10 @@ impl SegmentBlock {
     fn sync_prompt(&mut self, shot: &Shot, assets: &[Asset], window: &mut Window, cx: &mut Context<Self>) {
         let state = &mut self.prompt;
 
+        if state.unsaved.as_ref() == Some(&shot.prompt) {
+            state.unsaved = None;
+        }
+
         if shot.prompt != state.seen {
             state.seen = shot.prompt.clone();
 
@@ -736,8 +745,8 @@ impl SegmentBlock {
 
             let current = serialize_prompt(&editor.read(cx).content());
 
-            if current != shot.prompt || state.signature != sig {
-                let content = prompt_content(&shot.prompt, assets);
+            if current != state.shown(shot) || state.signature != sig {
+                let content = prompt_content(state.shown(shot), assets);
 
                 state.count = content.text().chars().count();
                 state.signature = sig;
@@ -747,24 +756,41 @@ impl SegmentBlock {
         }
     }
 
-    fn asset_chip(
-        assets: &[Asset],
-        images: &crate::images::Images,
-        board: &Workspace,
-        p: Palette,
-    ) -> impl Fn(&InlineTokenContext, &mut Window, &mut App) -> AnyElement + 'static {
-        let table: Vec<(String, String, String, Option<ImageSource>)> = assets
+    /// 提示词与参考主体使用资产的当前版本，共用工作台和本机预览图缓存
+    fn reference_image(&self, board: &Workspace, asset: &Asset, cx: &mut Context<Self>) -> Option<ImageSource> {
+        let version = current_version(asset)?;
+        if version.status != "ready" {
+            return None;
+        }
+        let store = self.store.read(cx);
+        let media = media_of(board, &store.assets, version);
+        if media.missing {
+            return None;
+        }
+        let key = media.image_key(320)?;
+        let cached = store.images.get(&key).or_else(|| {
+            let path = media.output.as_ref()?.image.as_deref()?;
+            store.images.get(path).filter(|thumb| !matches!(thumb, Thumb::Failed))
+        });
+        match cached {
+            Some(Thumb::Ready(image)) => Some(ImageSource::Image(image)),
+            Some(_) => None,
+            None => {
+                self.store.update(cx, |store, cx| store.load_image(&key, cx));
+                None
+            }
+        }
+    }
+
+    fn reference_table(&self, board: &Workspace, cx: &mut Context<Self>) -> Vec<ChipAsset> {
+        board
+            .assets
             .iter()
-            .map(|asset| {
-                let image = board.asset_image(asset).and_then(|path| images.get(path)).and_then(|thumb| match thumb {
-                    Thumb::Ready(image) => Some(ImageSource::Image(image)),
-                    _ => None,
-                });
+            .map(|asset| (asset.key.clone(), asset.name.clone(), asset.kind.clone(), self.reference_image(board, asset, cx)))
+            .collect()
+    }
 
-                (asset.key.clone(), asset.name.clone(), asset.kind.clone(), image)
-            })
-            .collect();
-
+    fn asset_chip(table: Vec<ChipAsset>, p: Palette) -> impl Fn(&InlineTokenContext, &mut Window, &mut App) -> AnyElement + 'static {
         move |context, _, _| {
             let id = context.token().id().to_string();
             let found = table.iter().find(|(key, _, _, _)| *key == id);
@@ -775,19 +801,15 @@ impl SegmentBlock {
 
     pub(super) fn render_prompt(&mut self, shot: &Shot, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = cx.theme();
-        let (assets, images, board) = {
-            let store = self.store.read(cx);
-            let Some(board) = store.board.as_ref() else { return div().into_any_element() };
-
-            (board.assets.clone(), store.images.clone(), slim_assets(board))
-        };
-
-        self.sync_prompt(shot, &assets, window, cx);
+        let Some(board) = self.store.read(cx).board.as_ref().map(slim_assets) else { return div().into_any_element() };
+        self.sync_prompt(shot, &board.assets, window, cx);
+        let table = self.reference_table(&board, cx);
+        let references = self.reference_subject(shot, &table, &board.assets, false, p, cx);
 
         let count = self.prompt.count;
         let can_undo = self.prompt.index > 0;
         let can_redo = self.prompt.index + 1 < self.prompt.history.len();
-        let chip = Self::asset_chip(&assets, &images, &board, p);
+        let chip = Self::asset_chip(table, p);
         let panel_button = |id: &'static str, name: &'static str, label: String, enabled: bool| {
             div()
                 .id(id)
@@ -864,7 +886,7 @@ impl SegmentBlock {
                     )
                     .child(counter(count, p)),
             )
-            .child(self.reference_subject(shot, &assets, &images, &board, p, cx))
+            .child(references)
             .children(self.mention_popup(window, p, cx).filter(|_| !self.prompt.mention.as_ref().is_some_and(|mention| mention.dialog)))
             .into_any_element()
     }
@@ -876,24 +898,9 @@ impl SegmentBlock {
         }
 
         let p = cx.theme();
-        let (assets, images, board) = {
-            let store = self.store.read(cx);
-            let board = store.board.as_ref()?;
-
-            (board.assets.clone(), store.images.clone(), slim_assets(board))
-        };
-        let chip = Self::asset_chip(&assets, &images, &board, p);
-        let doc_table: Vec<ChipAsset> = assets
-            .iter()
-            .map(|asset| {
-                let image = board.asset_image(asset).and_then(|path| images.get(path)).and_then(|thumb| match thumb {
-                    Thumb::Ready(image) => Some(ImageSource::Image(image)),
-                    _ => None,
-                });
-
-                (asset.key.clone(), asset.name.clone(), asset.kind.clone(), image)
-            })
-            .collect();
+        let board = slim_assets(self.store.read(cx).board.as_ref()?);
+        let doc_table = self.reference_table(&board, cx);
+        let chip = Self::asset_chip(doc_table.clone(), p);
         let size = window.viewport_size();
         let width = (f32::from(size.width) - 32.).min(800.);
         let height = (f32::from(size.height) - 32.).min(600.);
@@ -997,12 +1004,12 @@ impl SegmentBlock {
                             .id("doc-scroll")
                             .h(px(height - 60. - 40. - 28. - 32. - 24. - 97.))
                             .overflow_y_scroll()
-                            .child(doc_view(&shot.prompt, &doc_table, t("agent.storyboard.promptPlaceholder"), p))
+                            .child(doc_view(self.prompt.shown(shot), &doc_table, t("agent.storyboard.promptPlaceholder"), p))
                             .into_any_element()
                     }),
             )
             .child(counter(self.prompt.count, p))
-            .child(self.reference_subject(shot, &assets, &images, &board, p, cx))
+            .child(self.reference_subject(shot, &doc_table, &board.assets, true, p, cx))
             .children(self.mention_popup(window, p, cx).filter(|_| self.prompt.mention.as_ref().is_some_and(|mention| mention.dialog)));
 
         Some(modal_layer(window, Some(p.overlay_image), close, dialog).into_any_element())
@@ -1027,23 +1034,23 @@ impl SegmentBlock {
     fn reference_subject(
         &mut self,
         shot: &Shot,
+        table: &[ChipAsset],
         assets: &[Asset],
-        images: &crate::images::Images,
-        board: &Workspace,
+        enlarged: bool,
         p: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let writable = self.store.read(cx).agent_available();
+        let image_for = |asset: &Asset| table.iter().find(|entry| entry.0 == asset.key).and_then(|entry| entry.3.clone());
         let referenced: Vec<String> =
-            mentioned_assets(&shot.prompt).into_iter().filter(|key| assets.iter().any(|asset| &asset.key == key)).collect();
+            mentioned_assets(self.prompt.shown(shot)).into_iter().filter(|key| assets.iter().any(|asset| &asset.key == key)).collect();
         let subjects: Vec<&Asset> = shot.assets.iter().filter_map(|key| assets.iter().find(|asset| &asset.key == key)).collect();
         let rest: Vec<&Asset> = assets.iter().filter(|asset| !shot.assets.contains(&asset.key)).collect();
         let out_of_sync = !same_assets(&referenced, &shot.assets);
         let key = self.key.clone();
         let thumb = |asset: &Asset, size: f32, large: bool| -> AnyElement {
-            let image = board.asset_image(asset).and_then(|path| images.get(path)).and_then(|item| match item {
-                Thumb::Ready(image) => Some(ImageSource::Image(image)),
-                _ => None,
-            });
+            let image = image_for(asset);
+            let pending = current_version(asset).is_some_and(|version| version.status == "pending");
 
             div()
                 .w(px(size))
@@ -1058,6 +1065,11 @@ impl SegmentBlock {
                 .text_color(p.tertiary)
                 .map(|el| match image {
                     Some(source) => el.child(img(source).size_full().object_fit(ObjectFit::Cover)),
+                    None if pending => el.child(progress_ring(
+                        SharedString::from(format!("reference-pending-{}", asset.key)),
+                        if large { 20. } else { 16. },
+                        p.accent,
+                    )),
                     None if large => el.child(
                         div().v_flex().items_center().gap(px(2.)).child(icon(asset_kind_icon(&asset.kind), 16, p.tertiary)).child(
                             div()
@@ -1075,97 +1087,107 @@ impl SegmentBlock {
             let key = key.clone();
 
             move |this: &mut Self, keys: Vec<String>, cx: &mut Context<Self>| {
+                if !this.store.read(cx).agent_available() || this.shot(cx).is_none_or(|shot| shot.assets == keys) {
+                    return;
+                }
                 let failure = t("agent.storyboard.saveFailed");
                 let key = key.clone();
 
                 this.store.update(cx, |store, cx| {
-                    store.save_shot(
-                        &key,
-                        ShotContentPatch { assets: Some(keys), ..Default::default() },
-                        failure,
-                        |ok, store, cx| {
-                            if ok {
-                                store.requote(cx);
-                            }
-                        },
-                        cx,
-                    )
+                    store.save_shot(&key, ShotContentPatch { assets: Some(keys), ..Default::default() }, failure, |_, _, _| {}, cx)
                 });
             }
         };
-        let current_assets = shot.assets.clone();
 
         let mut row: Vec<AnyElement> = Vec::new();
 
-        // 添加按钮：列出还没加入的项目资产
-        let add_rows: Vec<AnyElement> = rest
-            .iter()
-            .map(|asset| {
-                let asset_key = asset.key.clone();
-                let current = current_assets.clone();
-                let save = save_assets.clone();
+        let mut layout_row = None;
+        if self.prompt.enlarged == enlarged
+            && let Some(frame) = self.layout_frame(shot, p, cx)
+        {
+            if !enlarged && self.panel_width() < 420. {
+                layout_row = Some(div().mx(px(16.)).mb(px(8.)).flex_none().child(frame));
+            } else {
+                row.push(frame);
+                if writable || !subjects.is_empty() {
+                    row.push(div().flex_none().w(px(1.)).h(px(24.)).bg(p.alpha2).into_any_element());
+                }
+            }
+        }
 
-                MenuRow::new(SharedString::from(format!("ref-add-{}", asset.key)), asset.name.clone())
-                    .leading(thumb(asset, 24., false))
-                    .trail(Some(SharedString::from(t(asset_kind_label(&asset.kind)))))
-                    .on_select(self.action(cx, move |this, cx| {
-                        let mut keys = current.clone();
+        if writable {
+            // 添加按钮：列出还没加入的项目资产
+            let add_rows: Vec<AnyElement> = rest
+                .iter()
+                .map(|asset| {
+                    let asset_key = asset.key.clone();
+                    let save = save_assets.clone();
 
-                        keys.push(asset_key.clone());
-                        this.close_menu(cx);
-                        save(this, keys, cx);
-                    }))
-                    .render(p)
-                    .into_any_element()
-            })
-            .collect();
-        let empty_text = t(if assets.is_empty() { "agent.storyboard.noAssets" } else { "agent.storyboard.allReferenced" });
-        let close = self.action(cx, |this, cx| this.close_menu(cx));
-
-        row.push(
-            div()
-                .relative()
-                .flex_none()
-                .child(
-                    div()
-                        .id("ref-add")
-                        .w(px(40.))
-                        .h(px(40.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(8.))
-                        .bg(if self.menu == Some(BlockMenu::Reference) { p.surface_pressed } else { p.surface_hover })
-                        .cursor_pointer()
-                        .hover(|el| el.bg(p.surface_pressed))
-                        .when(self.menu != Some(BlockMenu::Reference), |el| el.tip(t("agent.storyboard.addReference"), p))
-                        .child(icon("plus", 16, p.secondary))
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(BlockMenu::Reference, cx))),
-                )
-                .when(self.menu == Some(BlockMenu::Reference), |el| {
-                    el.child(dropdown(
-                        false,
-                        false,
-                        40.,
-                        close,
-                        popup_box(p).w(px(256.)).max_h(px(360.)).overflow_hidden().children(add_rows).when(rest.is_empty(), |el| {
-                            el.child(div().px(px(8.)).py(px(6.)).t_caption().text_color(p.tertiary).child(empty_text))
-                        }),
-                    ))
+                    MenuRow::new(SharedString::from(format!("ref-add-{}", asset.key)), asset.name.clone())
+                        .leading(thumb(asset, 24., false))
+                        .trail(Some(SharedString::from(t(asset_kind_label(&asset.kind)))))
+                        .on_select(self.action(cx, move |this, cx| {
+                            this.close_menu(cx);
+                            let Some(mut shot) = this.shot(cx) else { return };
+                            if !shot.assets.contains(&asset_key) {
+                                shot.assets.push(asset_key.clone());
+                                save(this, shot.assets, cx);
+                            }
+                        }))
+                        .render(p)
+                        .into_any_element()
                 })
-                .into_any_element(),
-        );
+                .collect();
+            let empty_text = t(if assets.is_empty() { "agent.storyboard.noAssets" } else { "agent.storyboard.allReferenced" });
+            let close = self.action(cx, |this, cx| this.close_menu(cx));
+
+            row.push(
+                div()
+                    .relative()
+                    .flex_none()
+                    .child(
+                        div()
+                            .id("ref-add")
+                            .w(px(40.))
+                            .h(px(40.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(8.))
+                            .bg(if self.menu == Some(BlockMenu::Reference) { p.surface_pressed } else { p.surface_hover })
+                            .cursor_pointer()
+                            .hover(|el| el.bg(p.surface_pressed))
+                            .when(self.menu != Some(BlockMenu::Reference), |el| el.tip(t("agent.storyboard.addReference"), p))
+                            .child(icon("plus", 16, p.secondary))
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(BlockMenu::Reference, cx))),
+                    )
+                    .when(self.prompt.enlarged == enlarged && self.menu == Some(BlockMenu::Reference), |el| {
+                        el.child(dropdown(
+                            false,
+                            false,
+                            40.,
+                            close,
+                            popup_box(p)
+                                .id("reference-add-list")
+                                .w(px(256.))
+                                .max_h(px(360.))
+                                .overflow_y_scroll()
+                                .children(add_rows)
+                                .when(rest.is_empty(), |el| {
+                                    el.child(div().px(px(8.)).py(px(6.)).t_caption().text_color(p.tertiary).child(empty_text))
+                                }),
+                        ))
+                    })
+                    .into_any_element(),
+            );
+        }
 
         for asset in subjects {
             let asset_key = asset.key.clone();
             let remove_key = asset.key.clone();
-            let current = current_assets.clone();
             let save = save_assets.clone();
             let group = SharedString::from(format!("ref-{}", asset.key));
-            let preview = board.asset_image(asset).and_then(|path| images.get(path)).and_then(|item| match item {
-                Thumb::Ready(image) => Some(ImageSource::Image(image)),
-                _ => None,
-            });
+            let preview = image_for(asset);
 
             row.push(
                 div()
@@ -1191,30 +1213,32 @@ impl SegmentBlock {
                                 let _ = this.host.update(cx, |host, cx| host.open_asset(&key, cx));
                             })),
                     )
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("ref-remove-{}", asset.key)))
-                            .absolute()
-                            .top(px(2.))
-                            .right(px(2.))
-                            .w(px(16.))
-                            .h(px(16.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .bg(p.tertiary)
-                            .cursor_pointer()
-                            .opacity(0.)
-                            .group_hover(group, |el| el.opacity(1.))
-                            .tip(t("agent.storyboard.removeReference"), p)
-                            .child(icon("close", 12, p.on_image))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let keys: Vec<String> = current.iter().filter(|key| **key != remove_key).cloned().collect();
-
-                                save(this, keys, cx);
-                            })),
-                    )
+                    .when(writable, |el| {
+                        el.child(
+                            div()
+                                .id(SharedString::from(format!("ref-remove-{}", asset.key)))
+                                .absolute()
+                                .top(px(2.))
+                                .right(px(2.))
+                                .w(px(16.))
+                                .h(px(16.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_full()
+                                .bg(p.tertiary)
+                                .cursor_pointer()
+                                .opacity(0.)
+                                .group_hover(group, |el| el.opacity(1.))
+                                .tip(t("agent.storyboard.removeReference"), p)
+                                .child(icon("close", 12, p.on_image))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let Some(mut shot) = this.shot(cx) else { return };
+                                    shot.assets.retain(|key| *key != remove_key);
+                                    save(this, shot.assets, cx);
+                                })),
+                        )
+                    })
                     .into_any_element(),
             );
         }
@@ -1239,33 +1263,42 @@ impl SegmentBlock {
                             .text_color(p.secondary)
                             .child(t("agent.storyboard.referenceSubject")),
                     )
-                    .child(
-                        div()
-                            .id("ref-sync")
-                            .relative()
-                            .w(px(24.))
-                            .h(px(24.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .cursor_pointer()
-                            .hover(|el| el.bg(p.alpha1))
-                            .tip(t("agent.storyboard.syncReferences"), p)
-                            .child(icon("sync", 16, p.tertiary))
-                            .when(out_of_sync, |el| {
-                                el.child(div().absolute().top(px(2.)).right(px(2.)).w(px(6.)).h(px(6.)).rounded_full().bg(p.warning))
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let keys = referenced.clone();
-
-                                if keys != this.shot(cx).map(|shot| shot.assets).unwrap_or_default() {
-                                    save_assets(this, keys, cx);
-                                }
-                            })),
-                    ),
+                    .when(writable, |el| {
+                        el.child(
+                            div()
+                                .id("ref-sync")
+                                .relative()
+                                .w(px(24.))
+                                .h(px(24.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_full()
+                                .cursor_pointer()
+                                .hover(|el| el.bg(p.alpha1))
+                                .tip(t("agent.storyboard.syncReferences"), p)
+                                .child(icon("sync", 16, p.tertiary))
+                                .when(out_of_sync, |el| {
+                                    el.child(div().absolute().top(px(2.)).right(px(2.)).w(px(6.)).h(px(6.)).rounded_full().bg(p.warning))
+                                })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    save_assets(this, referenced.clone(), cx);
+                                })),
+                        )
+                    }),
             )
-            .child(div().h_flex().gap(px(8.)).px(px(16.)).pb(px(16.)).overflow_hidden().children(row))
+            .children(layout_row)
+            .child(
+                div()
+                    .id(if enlarged { "enlarged-references" } else { "references" })
+                    .h_flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(16.))
+                    .pb(px(16.))
+                    .overflow_x_scroll()
+                    .children(row),
+            )
             .into_any_element()
     }
 }

@@ -127,6 +127,7 @@ impl AppStore {
         let recover = saver.client_key.is_some();
         let client_key = saver.client_key.get_or_insert_with(shotpoet_core::api::canvas::new_key).clone();
         let name = self.cut_copy_name(&edit);
+        let seconds = self.canvas_seconds(&edit.timeline);
         let client = self.client.clone();
         let epoch = self.epoch;
         let file = self.editing.cuts.file.clone();
@@ -138,10 +139,10 @@ impl AppStore {
                     return file.save(Edit { key: client_key, name, revision: None, ..edit }).await;
                 }
                 if recover {
-                    return client.recover_canvas_edit(&board, &client_key, &name, &edit.timeline).await;
+                    return client.recover_canvas_edit(&board, &client_key, &name, &edit.timeline, seconds).await;
                 }
                 let create = EditCreate { episode: String::new(), name, timeline: Some(edit.timeline), client_key };
-                client.edit_api(true).create_edit(&board, &create).await.map_err(SaveEditError::Api)
+                client.edit_api(true).with_seconds(seconds).create_edit(&board, &create).await.map_err(SaveEditError::Api)
             })
             .await;
             let _ = this.update(cx, |this, cx| {

@@ -1,4 +1,4 @@
-//! 剧本阶段：故事、世界观与故事板三个页签，富文本编辑、版本历史与预览、下载
+//! 剧本阶段的文档、分集、台词本、批注与版本历史
 
 use std::{cell::Cell, rc::Rc, time::Duration};
 
@@ -8,21 +8,31 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use shotpoet_core::agent::{Episode, ScriptPatch, ScriptVersionDetail, ScriptVersionSummary, Shot};
+use shotpoet_core::agent::{Episode, ScriptEpisodePatch, ScriptPatch, ScriptVersionDetail, ScriptVersionSummary, Shot};
 
 use crate::i18n::{t, t_with};
 use crate::stages::Stage;
 use crate::store::{AppStore, script::failure_text};
 use crate::theme::{Palette, ThemeExt, Typography};
-use crate::ui::icon;
+use crate::ui::{button, icon};
 
+mod dialogue;
 mod doc;
 mod editor;
 mod export;
+mod marks;
 mod model;
+mod notes;
+mod review;
+mod scale;
+mod screen;
+mod screenplay;
 mod storyboard;
 
 use editor::{Editor, EditorEvent};
+pub(crate) use export::{append_screenplays, preview_body};
+use scale::{Excerpt, PageScale};
+use screen::{Documents, Sheet};
 
 /// 旧界面的 500 字重：原生字体渲染 500 时偏细，取 600 才与之等重
 pub const MEDIUM: FontWeight = FontWeight(600.);
@@ -32,6 +42,8 @@ enum Tab {
     Story,
     Worldview,
     Storyboard,
+    Screenplay,
+    Dialogue,
 }
 
 impl Tab {
@@ -42,6 +54,8 @@ impl Tab {
             Tab::Story => "agent.script.story",
             Tab::Worldview => "agent.script.worldview",
             Tab::Storyboard => "agent.script.storyboard",
+            Tab::Screenplay => "agent.script.screenplay",
+            Tab::Dialogue => "agent.script.dialogue",
         }
     }
 }
@@ -112,6 +126,11 @@ pub struct ScriptStage {
     store: Entity<AppStore>,
     story: Entity<Editor>,
     worldview: Entity<Editor>,
+    screenplay: Entity<Editor>,
+    docs: Documents,
+    review: review::Review,
+    scale: PageScale,
+    excerpt: Excerpt,
     tab: Tab,
     scroll: ScrollHandle,
     preview: Option<Preview>,
@@ -124,6 +143,7 @@ pub struct ScriptStage {
     /// 项目切换时回到故事页签并关闭预览
     project: Option<String>,
     asking: Option<Ask>,
+    note: Option<notes::Draft>,
 }
 
 /// 选中文字后弹出的「问 Agent」输入框：引用的文字、选区位置与输入内容
@@ -151,9 +171,19 @@ impl ScriptStage {
                 editor.keep = keep;
                 editor
             });
-            cx.subscribe_in(&editor, window, |this, _, event: &EditorEvent, window, cx| match event {
+            cx.subscribe_in(&editor, window, |this, source, event: &EditorEvent, window, cx| match event {
                 EditorEvent::Finish => this.finish(window, cx),
                 EditorEvent::Changed => cx.notify(),
+                EditorEvent::Issue(issue, bounds) => {
+                    if this.writable(cx)
+                        && !this.editing(cx)
+                        && this.saving.is_none()
+                        && this.editor(this.tab).is_some_and(|active| active.entity_id() == source.entity_id())
+                    {
+                        this.ask(issue.quote.clone(), &issue.message, *bounds, window, cx);
+                    }
+                }
+                EditorEvent::SceneShot(key) => this.open_scene_shot(key, cx),
             })
             .detach();
             editor
@@ -161,11 +191,17 @@ impl ScriptStage {
 
         let story = make("agent.script.storyPlaceholder", cx);
         let worldview = make("agent.script.worldviewPlaceholder", cx);
+        let screenplay = make("agent.script.screenplayPlaceholder", cx);
 
         Self {
             store,
             story,
             worldview,
+            screenplay,
+            docs: Documents::default(),
+            review: review::Review::default(),
+            scale: PageScale::NORMAL,
+            excerpt: Excerpt::default(),
             tab: Tab::Story,
             scroll,
             preview: None,
@@ -177,6 +213,7 @@ impl ScriptStage {
             focus: cx.focus_handle(),
             project: None,
             asking: None,
+            note: None,
         }
     }
 
@@ -184,7 +221,8 @@ impl ScriptStage {
         match tab {
             Tab::Story => Some(&self.story),
             Tab::Worldview => Some(&self.worldview),
-            Tab::Storyboard => None,
+            Tab::Screenplay => Some(&self.screenplay),
+            Tab::Storyboard | Tab::Dialogue => None,
         }
     }
 
@@ -220,31 +258,60 @@ impl ScriptStage {
                 return (false, String::new());
             }
             editor.stop(cx);
-            (editor.changed(), editor.markdown())
+            let changed = editor.changed();
+            if !changed {
+                editor.unsaved = false;
+            }
+            (changed, editor.markdown())
         });
 
-        if !changed {
+        if !changed || !self.writable(cx) {
             return;
         }
 
+        let project = self.project.clone();
+        let base = Some(self.docs.base);
+        let saved = editor.read(cx);
+        let markdown = if tab == Tab::Screenplay {
+            let plain = |value: &str| value.replace("\\[", "[").replace("\\]", "]");
+            screenplay::restore_sections(&saved.loaded, &plain(&saved.initial), &plain(&markdown))
+        } else {
+            screenplay::restore_sections(&saved.loaded, &saved.initial, &markdown)
+        };
+        let patch = match tab {
+            Tab::Worldview => ScriptPatch { worldview: Some(markdown.clone()), base, ..Default::default() },
+            Tab::Screenplay => {
+                let Some(key) = self.docs.episode.clone() else { return };
+                if !self.store.read(cx).board.as_ref().is_some_and(|board| board.episodes.iter().any(|ep| ep.key == key)) {
+                    self.notify_failure(t("agent.script.saveFailed"), cx);
+                    return;
+                }
+                let item = ScriptEpisodePatch { key: Some(key), screenplay: Some(markdown.clone()), ..Default::default() };
+                ScriptPatch { episodes: Some(vec![item]), base, ..Default::default() }
+            }
+            _ => ScriptPatch { body: Some(markdown.clone()), base, ..Default::default() },
+        };
         self.saving = Some(tab);
+        editor.update(cx, |editor, _| editor.unsaved = true);
         cx.notify();
 
-        let patch = match tab {
-            Tab::Worldview => ScriptPatch { worldview: Some(markdown.clone()), ..Default::default() },
-            _ => ScriptPatch { body: Some(markdown.clone()), ..Default::default() },
-        };
         let task = self.store.update(cx, |store, cx| store.save_script(patch, cx));
 
         cx.spawn(async move |this, cx| {
             let result = task.await;
 
             let _ = this.update(cx, |this, cx| {
+                if this.project != project || this.saving != Some(tab) {
+                    return;
+                }
                 this.saving = None;
 
                 match result {
                     Ok(_) => {
-                        editor.update(cx, |editor, _| editor.loaded = markdown);
+                        editor.update(cx, |editor, _| {
+                            editor.loaded = markdown;
+                            editor.unsaved = false;
+                        });
                     }
                     Err(error) => this.notify_failure(failure_text(&error, "agent.script.saveFailed"), cx),
                 }
@@ -257,7 +324,7 @@ impl ScriptStage {
 
     /// 只读文档里选中的文字与选区位置：编辑、预览与故事板页签里不提供
     fn picked(&self, cx: &App) -> Option<(String, Bounds<Pixels>)> {
-        if self.preview.is_some() || self.asking.is_some() {
+        if !self.writable(cx) || self.asking.is_some() || self.note.is_some() || self.saving.is_some() || self.docs.sheet.is_some() {
             return None;
         }
 
@@ -273,15 +340,22 @@ impl ScriptStage {
         (!text.is_empty()).then_some((text, bounds))
     }
 
-    fn ask(&mut self, text: String, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+    fn ask(&mut self, text: String, question: &str, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let quote: String =
             if text.chars().count() > MAX_QUOTE { format!("{}…", text.chars().take(MAX_QUOTE).collect::<String>()) } else { text };
         let input = cx.new(|cx| TextareaState::new(window, cx).placeholder(t("agent.workspace.askPlaceholder")));
-        let seed = format!("{} ", t_with("agent.workspace.quote", &[("text", quote)]));
+        let mut seed = format!("{} ", t_with("agent.workspace.quote", &[("text", quote)]));
+        if !question.is_empty() {
+            seed.push_str(question);
+            seed.push(' ');
+        }
 
         input.update(cx, |state, cx| state.set_value(seed, window, cx));
         cx.subscribe_in(&input, window, |this, input, event: &InputEvent, window, cx| {
             if let InputEvent::PressEnter { shift: false, .. } = event {
+                if !this.writable(cx) || !this.asking.as_ref().is_some_and(|ask| ask.input.entity_id() == input.entity_id()) {
+                    return;
+                }
                 let text = input.read(cx).value().to_string();
                 this.asking = None;
                 this.store.update(cx, |store, cx| store.send(text, cx));
@@ -298,6 +372,11 @@ impl ScriptStage {
     }
 
     fn toggle_history(&mut self, cx: &mut Context<Self>) {
+        if self.editing(cx) || self.saving.is_some() {
+            return;
+        }
+        self.clear_script_popups();
+        let project = self.project.clone();
         if !matches!(self.history, History::Closed) {
             self.history = History::Closed;
             cx.notify();
@@ -313,7 +392,7 @@ impl ScriptStage {
             let result = task.await;
 
             let _ = this.update(cx, |this, cx| {
-                if matches!(this.history, History::Closed) {
+                if this.project != project || matches!(this.history, History::Closed) {
                     return;
                 }
 
@@ -332,6 +411,8 @@ impl ScriptStage {
     }
 
     fn open_version(&mut self, number: i64, cx: &mut Context<Self>) {
+        let project = self.project.clone();
+        self.docs.preview_request = Some(number);
         self.history = History::Closed;
         cx.notify();
 
@@ -341,8 +422,13 @@ impl ScriptStage {
             let result = task.await;
 
             let _ = this.update(cx, |this, cx| {
+                if this.project != project || this.docs.preview_request != Some(number) || this.editing(cx) {
+                    return;
+                }
+                this.docs.preview_request = None;
                 match result {
                     Ok(detail) => {
+                        this.clear_script_popups();
                         this.preview = Some(Preview::from(detail));
                         this.scroll.set_offset(point(px(0.), px(0.)));
                     }
@@ -356,6 +442,10 @@ impl ScriptStage {
     }
 
     fn restore(&mut self, cx: &mut Context<Self>) {
+        if self.restoring || !self.permitted(cx) {
+            return;
+        }
+        let project = self.project.clone();
         let Some(number) = self.preview.as_ref().map(|preview| preview.number) else { return };
 
         self.restoring = true;
@@ -367,6 +457,9 @@ impl ScriptStage {
             let result = task.await;
 
             let _ = this.update(cx, |this, cx| {
+                if this.project != project {
+                    return;
+                }
                 this.restoring = false;
 
                 match result {
@@ -387,10 +480,15 @@ impl ScriptStage {
     }
 
     fn select_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
-        if self.editing(cx) || self.tab == tab {
+        if self.editing(cx) || self.saving.is_some() || self.restoring {
             return;
         }
 
+        self.clear_script_popups();
+        self.docs.highlight = None;
+        self.docs.jump = None;
+        self.docs.preview_request = None;
+        self.docs.initialized = true;
         self.tab = tab;
         self.history = History::Closed;
         self.scroll.set_offset(point(px(0.), px(0.)));
@@ -399,12 +497,15 @@ impl ScriptStage {
 
     fn download(&mut self, cx: &mut Context<Self>) {
         let Some(board) = self.store.read(cx).board.clone() else { return };
-        let name = export::file_name(&board.project.name);
+        self.download_markdown(&board.project.name, export::markdown(&board), cx);
+    }
+
+    fn download_markdown(&mut self, title: &str, markdown: String, cx: &mut Context<Self>) {
+        let name = export::file_name(title);
         let directory = directories::UserDirs::new()
             .and_then(|dirs| dirs.download_dir().map(std::path::Path::to_path_buf))
             .unwrap_or_else(|| std::path::PathBuf::from("."));
         let picked = cx.prompt_for_new_path(&directory, Some(&name));
-        let markdown = export::markdown(&board);
 
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(path))) = picked.await else { return };
@@ -445,7 +546,7 @@ impl ScriptStage {
                 .gap_2()
                 .mr_1()
                 .child(div().t_body().text_color(p.secondary).child(t_with("agent.script.viewing", &[("number", number.to_string())])))
-                .when(number != version, |row| {
+                .when(number != version && self.permitted(cx), |row| {
                     row.child(
                         div()
                             .id("script-restore")
@@ -487,15 +588,23 @@ impl ScriptStage {
                 )
         } else {
             let open = !matches!(self.history, History::Closed);
+            let busy = self.editing(cx) || self.saving.is_some();
 
             div()
                 .flex()
                 .items_center()
+                .child(
+                    Self::head_button("script-dialogue", "voice", t("agent.script.dialogue"), busy, p)
+                        .when(self.tab == Tab::Dialogue, |el| el.bg(p.alpha1))
+                        .when(!busy, |el| el.on_click(cx.listener(|this, _, _, cx| this.toggle_dialogue(cx)))),
+                )
+                .when(self.writable(cx), |el| el.child(self.notes_button(p, busy, cx)))
+                .child(self.compare_button(p, busy, cx))
                 .when(version > 0, |row| {
                     row.child(
-                        Self::head_button("script-history", "history", t("agent.script.history"), false, p)
+                        Self::head_button("script-history", "history", t("agent.script.history"), busy, p)
                             .when(open, |el| el.bg(p.alpha1))
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_history(cx))),
+                            .when(!busy, |el| el.on_click(cx.listener(|this, _, _, cx| this.toggle_history(cx)))),
                     )
                 })
                 .child(
@@ -503,31 +612,6 @@ impl ScriptStage {
                         .when(has_script, |el| el.on_click(cx.listener(|this, _, _, cx| this.download(cx)))),
                 )
         }
-    }
-
-    fn tabs(&self, p: Palette, editing: bool, cx: &mut Context<Self>) -> Div {
-        let mut row = div().flex().items_start().gap_4();
-
-        for tab in Tab::ALL {
-            let active = self.tab == tab;
-
-            row = row.child(
-                div()
-                    .id(SharedString::from(format!("script-tab-{}", tab.key())))
-                    .relative()
-                    .h(px(26.))
-                    .flex()
-                    .items_start()
-                    .t_body()
-                    .when(active, |el| el.font_weight(FontWeight::BOLD).text_color(p.accent))
-                    .when(!active, |el| el.text_color(p.secondary).when(!editing, |el| el.hover(move |s| s.text_color(p.primary))))
-                    .when(!editing, |el| el.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.select_tab(tab, cx))))
-                    .child(t(tab.key()))
-                    .child(div().absolute().left_0().right_0().bottom_0().h(px(2.)).bg(p.accent).opacity(if active { 1. } else { 0. })),
-            );
-        }
-
-        row
     }
 
     fn toolbar(&self, p: Palette, editor: &Entity<Editor>, cx: &mut Context<Self>) -> Div {
@@ -728,8 +812,9 @@ impl ScriptStage {
         bar.relative()
     }
 
-    fn skeleton(p: Palette) -> Div {
-        div().v_flex().gap_2().pt_8().pb_10().children(["w-full", "w-[74%]", "w-[90%]", "w-[53%]"].iter().enumerate().map(
+    fn skeleton(&self, p: Palette) -> Div {
+        let scale = self.scale;
+        scale.page().v_flex().gap(scale.px(8.)).children(["w-full", "w-[74%]", "w-[90%]", "w-[53%]"].iter().enumerate().map(
             |(index, width)| {
                 let fraction = match *width {
                     "w-full" => 1.,
@@ -738,7 +823,7 @@ impl ScriptStage {
                     _ => 0.53,
                 };
 
-                div().h(px(16.)).w(relative(fraction)).rounded(px(8.)).bg(p.surface_hover).with_animation(
+                div().h(scale.px(16.)).w(relative(fraction)).rounded(scale.px(8.)).bg(p.surface_hover).with_animation(
                     ("script-skeleton", index),
                     Animation::new(Duration::from_secs(2)).repeat().with_easing(pulsating_between(0.5, 1.)),
                     |el, delta| el.opacity(delta),
@@ -857,6 +942,21 @@ impl Render for ScriptStage {
             self.tab = Tab::Story;
             self.preview = None;
             self.history = History::Closed;
+            self.restoring = false;
+            self.saving = None;
+            self.notice = None;
+            self.docs = Documents::default();
+            self.review = review::Review::default();
+            self.clear_script_popups();
+            self.scroll.set_offset(point(px(0.), px(0.)));
+            for editor in [&self.story, &self.worldview, &self.screenplay] {
+                editor.update(cx, |editor, cx| {
+                    if editor.editable {
+                        editor.stop(cx);
+                    }
+                    editor.load("", cx);
+                });
+            }
         }
 
         let radius = px(20.);
@@ -868,7 +968,7 @@ impl Render for ScriptStage {
             inset: false,
         }];
 
-        let Some(board) = board else {
+        let Some(board) = board.filter(|board| self.project.as_ref() == Some(&board.project.key)) else {
             return div()
                 .w_full()
                 .max_w(px(Stage::Script.width()))
@@ -881,152 +981,93 @@ impl Render for ScriptStage {
                 .justify_center()
                 .t_body()
                 .text_color(p.tertiary)
-                .child(t("common.loading"))
+                .child(t("agent.script.loading"))
                 .into_any_element();
         };
 
         let version = board.project.script_version;
-        let script = board.script.clone().unwrap_or_default();
-        let has_script = !script.body.is_empty() || !script.worldview.is_empty();
-
-        // 编辑器的内容与工作台或预览的版本保持一致，编辑与保存期间不换
-        for (tab, editor) in [(Tab::Story, &self.story), (Tab::Worldview, &self.worldview)] {
-            let shown = match (&self.preview, tab) {
-                (Some(preview), Tab::Story) => preview.body.clone(),
-                (Some(preview), _) => preview.worldview.clone(),
-                (None, Tab::Story) => script.body.clone(),
-                (None, _) => script.worldview.clone(),
-            };
-            let locked = self.preview.is_some();
-            let saving = self.saving == Some(tab);
-
-            editor.update(cx, |editor, cx| {
-                editor.locked = locked;
-                if !editor.editable && !saving && editor.loaded != shown {
-                    editor.load(&shown, cx);
-                }
-            });
-        }
-
+        let has_script = board.script.as_ref().is_some_and(|s| !s.body.trim().is_empty() || !s.worldview.trim().is_empty())
+            || board.episodes.iter().any(|item| !item.screenplay.trim().is_empty());
+        let mut episodes = self.preview.as_ref().map_or_else(|| board.episodes.clone(), |preview| preview.episodes.clone());
+        episodes.sort_by_key(|item| item.number);
+        self.sync_document(&board, &episodes, cx);
+        let episode = episodes.iter().find(|item| self.docs.episode.as_ref() == Some(&item.key));
         let editing = self.editing(cx);
         let preview = self.preview.is_some();
         let current = self.editor(self.tab).cloned();
-        let empty = match self.tab {
-            Tab::Story => script.body.is_empty(),
-            Tab::Worldview => script.worldview.is_empty(),
-            Tab::Storyboard => false,
-        };
-
-        let hint = (current.is_some() && !editing && !preview)
+        let empty = current.as_ref().is_some_and(|editor| editor.read(cx).loaded.trim().is_empty());
+        let hint = (current.is_some() && !editing && self.writable(cx) && self.tab != Tab::Screenplay)
             .then(|| div().mt(px(2.)).ml_auto().t_caption().text_color(p.disabled).truncate().child(t("agent.script.placeholder")));
-        let sticky = p.surface.opacity(0.85);
-        let sticky = Rgba { r: sticky.r + (p.background.r - sticky.r) * 0.0, ..sticky };
-        let _ = sticky;
-
-        let mixed = Rgba {
-            r: p.surface.r * 0.85 + p.background.r * 0.15,
-            g: p.surface.g * 0.85 + p.background.g * 0.15,
-            b: p.surface.b * 0.85 + p.background.b * 0.15,
-            a: 1.,
+        let analysis = match self.tab {
+            Tab::Dialogue => screenplay::analyze(&episodes),
+            Tab::Screenplay => screenplay::analyze(episode),
+            _ => Default::default(),
         };
-
+        self.sync_review(&board, &analysis, cx);
+        let scale = self.scale;
+        let mut excerpt = Excerpt::default();
         let content: AnyElement = match self.tab {
+            Tab::Dialogue => self.dialogue_body(&episodes, &analysis, &mut excerpt, p, cx).into_any_element(),
+            Tab::Screenplay if episode.is_none() => {
+                scale.page().child(scale.body().text_color(p.tertiary).child(t("agent.script.noEpisodes"))).into_any_element()
+            }
             Tab::Storyboard => {
                 let (episodes, shots) = match &self.preview {
                     Some(preview) => (preview.episodes.clone(), preview.shots.clone()),
                     None => (board.episodes.clone(), board.shots.clone()),
                 };
 
-                storyboard::view(&episodes, &shots, &board.assets, p).into_any_element()
+                storyboard::view(&episodes, &shots, &board.assets, scale, &mut excerpt, p).into_any_element()
             }
-            _ if writing && empty && !preview => Self::skeleton(p).into_any_element(),
+            _ if writing && empty && !preview && !editing => self.skeleton(p).into_any_element(),
             _ => {
                 let editor = current.clone().unwrap();
                 let saving = self.saving == Some(self.tab);
 
-                div()
-                    .pt_8()
-                    .pb_10()
-                    .w_full()
-                    .when(saving, |el| el.opacity(0.5))
-                    .when(saving, |el| el.occlude())
-                    .child(editor)
-                    .into_any_element()
+                scale.page().w_full().when(saving, |el| el.opacity(0.5)).when(saving, |el| el.occlude()).child(editor).into_any_element()
             }
         };
 
-        let tabs_row = |tabs: Div, toolbar: Option<Div>, hint: Option<Div>| {
-            div()
+        self.excerpt = excerpt;
+        let toolbar = if editing { current.as_ref().map(|editor| self.toolbar(p, editor, cx)) } else { None };
+        let tabs = if self.tab == Tab::Dialogue {
+            self.dialogue_header(&analysis, p, cx)
+        } else {
+            let row = div()
                 .h(px(51.))
                 .w_full()
-                .flex()
+                .h_flex()
                 .items_start()
                 .gap_4()
                 .pt_6()
-                .border_b_1()
-                .border_color(p.alpha2)
-                .child(tabs)
+                .child(self.tabs(&episodes, p, editing, cx))
                 .children(toolbar)
-                .children(hint)
+                .children(hint);
+            div()
+                .v_flex()
+                .child(row)
+                .when(self.tab == Tab::Screenplay && !editing, |el| {
+                    el.children(episode.map(|episode| self.episode_header(episode, &analysis, p, cx)))
+                })
+                .when(self.tab != Tab::Screenplay, |el| {
+                    el.children(self.review_nav(p, cx).map(|row| row.py(px(8.)).border_t_1().border_color(p.alpha2)))
+                })
         };
+        let body = div().v_flex().size_full().child(div().px(px(48.)).flex_none().border_b_1().border_color(p.alpha2).child(tabs)).child(
+            div()
+                .id("script-scroll")
+                .min_h_0()
+                .flex_1()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .vertical_scrollbar(&self.scroll)
+                .child(div().px(scale.px(48.)).child(content)),
+        );
 
-        let toolbar = if editing { current.as_ref().map(|editor| self.toolbar(p, editor, cx)) } else { None };
-        let overlay_tabs = self.tabs(p, editing, cx);
-        let main_tabs = self.tabs(p, editing, cx);
-        let overlay = toolbar.map(|toolbar| {
-            div().absolute().top_0().left_0().right_0().px(px(48.)).bg(mixed).child(tabs_row(overlay_tabs, Some(toolbar), None))
-        });
-
-        let body = div()
-            .relative()
-            .size_full()
-            .child(
-                div()
-                    .id("script-scroll")
-                    .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .vertical_scrollbar(&self.scroll)
-                    .child(div().px(px(48.)).child(tabs_row(main_tabs, None, hint)).child(content)),
-            )
-            .children(overlay);
-
-        let pill = self.picked(cx).map(|(text, bounds)| {
-            let keep = self.keep.clone();
-            let position = point((bounds.center().x - px(46.)).max(px(8.)), (bounds.top() - px(8.)).max(px(40.)));
-
-            deferred(
-                anchored().position(position).anchor(Anchor::BottomLeft).snap_to_window_with_margin(px(8.)).child(
-                    div()
-                        .id("script-ask")
-                        .h(px(32.))
-                        .pl_2()
-                        .pr_3()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .rounded_full()
-                        .bg(p.surface)
-                        .shadow(p.popover())
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(p.surface_hover))
-                        .t_caption()
-                        .font_weight(MEDIUM)
-                        .text_color(p.primary)
-                        .child(canvas(move |bounds, _, _| keep.set(bounds), |_, _, _, _| {}).absolute().size_full())
-                        .child(icon("nav-agent", 16, p.primary))
-                        .child(t("agent.workspace.askAgent"))
-                        .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                            window.prevent_default();
-                            cx.stop_propagation();
-                        })
-                        .on_click(cx.listener(move |this, _, window, cx| this.ask(text.clone(), bounds, window, cx))),
-                ),
-            )
-            .with_priority(2)
-            .into_any_element()
-        });
-
+        let pill = self.selection_pill(p, cx);
+        let notes = self.notes_popup(&board, p, cx);
+        let note = self.note_popup(p, cx);
+        let controls = self.screen_popup(&analysis, p, cx);
         let composer = self.asking.as_ref().map(|ask| {
             let position = point(ask.bounds.center().x - px(180.), ask.bounds.bottom() + px(8.));
 
@@ -1067,6 +1108,12 @@ impl Render for ScriptStage {
             .track_focus(&self.focus)
             .size_full()
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" && (this.note.is_some() || this.docs.sheet.is_some() || this.asking.is_some()) {
+                    this.clear_script_popups();
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
                 if event.keystroke.key == "escape"
                     && crate::workspace::card::Fullscreen::get(cx)
                     && !this.editing(cx)
@@ -1083,8 +1130,11 @@ impl Render for ScriptStage {
                     .body(body),
             )
             .children(history)
+            .children(controls)
             .children(pill)
             .children(composer)
+            .children(notes)
+            .children(note)
             .children(notice)
             .into_any_element()
     }

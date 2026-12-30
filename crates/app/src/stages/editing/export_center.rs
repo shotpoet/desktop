@@ -209,7 +209,7 @@ fn collect(board: &Board) -> Vec<Entry> {
         });
     }
 
-    if board.script.is_some() {
+    if board.script.is_some() || board.episodes.iter().any(|item| !item.screenplay.trim().is_empty()) {
         entries.push(Entry {
             id: "script".into(),
             category: Category::Script,
@@ -225,7 +225,7 @@ fn collect(board: &Board) -> Vec<Entry> {
     entries
 }
 
-/// 导出用的 Markdown：剧本正文（没有正文时只有项目名标题），其后为世界观，再后为每集故事板段落的附录
+/// 导出用的 Markdown：剧本正文、世界观、分场剧本与每集故事板段落的附录
 fn markdown(board: &Board) -> String {
     let script = board.script.clone().unwrap_or_default();
     let body = script.body.trim();
@@ -237,6 +237,7 @@ fn markdown(board: &Board) -> String {
         lines.push(if worldview.starts_with('#') { worldview.to_owned() } else { format!("# Worldview\n\n{worldview}") });
     }
 
+    crate::stages::script::append_screenplays(&mut lines, board);
     let mut episodes: Vec<_> = board.episodes.iter().collect();
 
     episodes.sort_by_key(|episode| episode.number);
@@ -264,10 +265,11 @@ fn markdown(board: &Board) -> String {
                 .filter_map(|key| board.assets.iter().find(|asset| &asset.key == key).map(|asset| asset.name.clone()))
                 .collect();
             let seconds = shot.seconds.round().max(0.0) as u64;
+            let scene = if shot.scene.is_empty() { String::new() } else { format!(" · {}", shot.scene) };
 
             lines.extend([
                 String::new(),
-                format!("### SEG {} · {:02}:{:02}", two(shot.number), seconds / 60, seconds % 60),
+                format!("### SEG {}{scene} · {:02}:{:02}", two(shot.number), seconds / 60, seconds % 60),
                 String::new(),
                 prompt.trim().to_owned(),
             ]);

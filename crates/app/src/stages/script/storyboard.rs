@@ -5,6 +5,7 @@ use gpui_kit::*;
 use shotpoet_core::agent::{Asset, Episode, Shot};
 
 use super::export::reference_names;
+use super::{Excerpt, PageScale};
 use crate::i18n::t;
 use crate::theme::{Palette, Typography};
 
@@ -75,9 +76,9 @@ pub fn sorted_storyboard<'a>(episodes: &'a [Episode], shots: &'a [Shot]) -> Vec<
         .collect()
 }
 
-pub fn view(episodes: &[Episode], shots: &[Shot], assets: &[Asset], p: Palette) -> Div {
+pub(super) fn view(episodes: &[Episode], shots: &[Shot], assets: &[Asset], scale: PageScale, excerpt: &mut Excerpt, p: Palette) -> Div {
     let list = sorted_storyboard(episodes, shots);
-    let mut column = div().v_flex().w_full().pt_8().pb_10().t_body().text_color(p.primary);
+    let mut column = scale.page().v_flex().w_full().t_body().text_size(scale.px(14.)).line_height(scale.px(20.)).text_color(p.primary);
     let mut first = true;
 
     if list.is_empty() {
@@ -91,27 +92,36 @@ pub fn view(episodes: &[Episode], shots: &[Shot], assets: &[Asset], p: Palette) 
             format!("{} · {}", episode_tag(episode.number), episode.title)
         };
 
+        excerpt.push(&title);
         column = column.child(
-            div().mt(px(if first { 0. } else { 24. })).text_size(px(16.)).line_height(px(24.)).font_weight(super::MEDIUM).child(title),
+            div()
+                .mt(scale.px(if first { 0. } else { 24. }))
+                .text_size(scale.px(16.))
+                .line_height(scale.px(24.))
+                .font_weight(super::MEDIUM)
+                .child(title),
         );
         first = false;
 
         for shot in segments {
             let prompt = prompt_text(&shot.prompt, assets).trim().to_owned();
             let references = reference_names(shot, assets);
+            let label = shot_label(shot);
+            excerpt.push(&label);
+            excerpt.push(&prompt);
 
             column = column.child(
                 div()
-                    .mt(px(16.))
+                    .mt(scale.px(16.))
                     .flex()
                     .items_baseline()
-                    .gap_2()
+                    .gap(scale.px(8.))
                     .font_weight(super::MEDIUM)
-                    .child(div().min_w_0().child(shot_label(shot)))
+                    .child(div().min_w_0().child(label))
                     .child(
-                        div()
+                        scale
+                            .caption()
                             .flex_none()
-                            .t_caption()
                             .text_color(p.tertiary)
                             .font_weight(FontWeight::NORMAL)
                             .child(duration_label(shot.seconds)),
@@ -119,27 +129,27 @@ pub fn view(episodes: &[Episode], shots: &[Shot], assets: &[Asset], p: Palette) 
             );
 
             if !prompt.is_empty() {
-                column = column.child(div().mt(px(8.)).child(prompt));
+                column = column.child(div().mt(scale.px(8.)).child(prompt));
             }
 
             if !references.is_empty() {
                 column = column.child(
                     div()
-                        .mt(px(8.))
+                        .mt(scale.px(8.))
                         .flex()
                         .flex_wrap()
                         .items_center()
-                        .gap(px(6.))
-                        .child(div().mr(px(2.)).t_caption().text_color(p.tertiary).child(t("agent.storyboard.referenceSubject")))
+                        .gap(scale.px(6.))
+                        .child(scale.caption().mr(scale.px(2.)).text_color(p.tertiary).child(t("agent.storyboard.referenceSubject")))
                         .children(references.into_iter().map(|name| {
-                            div()
-                                .h(px(24.))
-                                .px(px(10.))
+                            scale
+                                .caption()
+                                .h(scale.px(24.))
+                                .px(scale.px(10.))
                                 .flex()
                                 .items_center()
                                 .rounded_full()
                                 .bg(p.surface_hover)
-                                .t_caption()
                                 .text_color(p.secondary)
                                 .child(name)
                         })),

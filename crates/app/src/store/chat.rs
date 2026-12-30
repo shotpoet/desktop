@@ -185,6 +185,9 @@ pub struct ChatState {
     pending: usize,
     pub(crate) file_reads: usize,
     dispatching: HashSet<String>,
+    /// 正在汇总批注的项目，以及已送达但尚未从项目移除的批注
+    pub(super) note_requests: HashSet<String>,
+    pub(super) delivered_notes: HashSet<(String, String)>,
     stalled: HashSet<String>,
     pub toasts: Vec<Toast>,
     seq: u64,
@@ -796,7 +799,7 @@ impl AppStore {
         }
         let Some(item) = self.chat.queue_take_first(key) else { return };
         self.chat.dispatching.insert(key.to_owned());
-        self.deliver_to(Some(key.to_owned()), item.input.clone(), None, Some(item), cx);
+        self.deliver_to(Some(key.to_owned()), item.input.clone(), None, Some(item), None, cx);
     }
 
     /// 排进队列
@@ -828,7 +831,7 @@ impl AppStore {
         if self.agent_available()
             && let Some(item) = self.dequeue(session, id, cx)
         {
-            self.deliver_to(Some(session.to_owned()), item.input, Some(item.draft), None, cx);
+            self.deliver_to(Some(session.to_owned()), item.input, Some(item.draft), None, None, cx);
         }
     }
 
@@ -846,7 +849,14 @@ impl AppStore {
     pub fn deliver(&mut self, input: MessageInput, draft: Option<Draft>, cx: &mut Context<Self>) {
         let target = self.session.as_ref().map(|session| session.key.clone());
 
-        self.deliver_to(target, input, draft, None, cx);
+        self.deliver_to(target, input, draft, None, None, cx);
+    }
+
+    pub(super) fn deliver_script_notes(&mut self, text: String, cx: &mut Context<Self>) -> futures::channel::oneshot::Receiver<()> {
+        let (sent, receipt) = futures::channel::oneshot::channel();
+        let target = self.session.as_ref().map(|session| session.key.clone());
+        self.deliver_to(target, MessageInput { text, ..Default::default() }, None, None, Some(sent), cx);
+        receipt
     }
 
     fn deliver_to(
@@ -855,6 +865,7 @@ impl AppStore {
         input: MessageInput,
         draft: Option<Draft>,
         requeue: Option<Queued>,
+        receipt: Option<futures::channel::oneshot::Sender<()>>,
         cx: &mut Context<Self>,
     ) {
         let mut origin = Conversation { project: self.project.clone().unwrap_or_default(), session: target.clone().unwrap_or_default() };
@@ -937,20 +948,32 @@ impl AppStore {
         cx.spawn(async move |this, cx| {
             let destination = target.clone();
             let project_key = project.clone();
+            let bounded = receipt.is_some();
             let result = shotpoet_core::spawn(async move {
-                let session = match destination {
-                    Some(key) => key,
-                    None => {
-                        let project = project_key.ok_or_else(|| Error::Server(String::new()))?;
-                        client.create_session(&project, "").await?.key
-                    }
+                let post = async move {
+                    let session = match destination {
+                        Some(key) => key,
+                        None => {
+                            let project = project_key.ok_or_else(|| Error::Server(String::new()))?;
+                            client.create_session(&project, "").await?.key
+                        }
+                    };
+                    let attachments = files
+                        .iter()
+                        .map(|file| Attachment {
+                            name: file.name.clone(),
+                            mime: FileKind::mime(&file.name),
+                            data: file.data.as_ref().clone(),
+                        })
+                        .collect();
+                    let message = client.post_message(&session, &input, attachments).await;
+                    Ok::<_, Error>((session, message))
                 };
-                let attachments = files
-                    .iter()
-                    .map(|file| Attachment { name: file.name.clone(), mime: FileKind::mime(&file.name), data: file.data.as_ref().clone() })
-                    .collect();
-                let message = client.post_message(&session, &input, attachments).await;
-                Ok::<_, Error>((session, message))
+                if bounded {
+                    tokio::time::timeout(Duration::from_secs(45), post).await.unwrap_or_else(|_| Err(Error::Server(String::new())))
+                } else {
+                    post.await
+                }
             })
             .await
             .unwrap_or_else(|_| Err(Error::Server(String::new())));
@@ -992,6 +1015,7 @@ impl AppStore {
                                 pending: false,
                                 updated_at: String::new(),
                                 rewinds: 0,
+                                context: 0,
                             };
                             this.sessions.insert(0, created);
                         }
@@ -1009,7 +1033,7 @@ impl AppStore {
                         if let (Some(item), Some(key)) = (requeue, target) {
                             this.chat.queue_requeue(&key, item);
                         }
-                        if this.conversation().as_ref() == Some(&origin) {
+                        if receipt.is_none() && this.conversation().as_ref() == Some(&origin) {
                             this.chat_toast(failure_text(&error, &t("agent.composer.sendFailed")), false, cx);
                         }
                         if let Some(draft) = draft {
@@ -1019,6 +1043,9 @@ impl AppStore {
                     }
                 };
 
+                if let Some(sent) = receipt {
+                    let _ = sent.send(());
+                }
                 if this.project != project || active && target.is_none() {
                     return;
                 }
@@ -1549,6 +1576,7 @@ mod tests {
             pending: false,
             updated_at: String::new(),
             rewinds: 0,
+            context: 0,
         }
     }
 

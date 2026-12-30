@@ -31,7 +31,7 @@ fn record(node: &Value) -> &Value {
 fn details(node: &Value) -> Details {
     let out = output(node);
     let record = record(node);
-    let title = [&out["title"], &record["title"]].into_iter().filter_map(Value::as_str).find(|s| !s.is_empty());
+    let title = edit::display_name(out).or_else(|| record["title"].as_str());
     Details {
         file: out["file"].as_str().unwrap_or_default().to_owned(),
         title: title.unwrap_or_default().to_owned(),

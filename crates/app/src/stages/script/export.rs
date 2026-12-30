@@ -1,4 +1,4 @@
-//! 下载剧本：导出为 Markdown，正文之后依次为世界观与各集故事板段落的附录
+//! 下载剧本：导出为 Markdown，正文之后依次为世界观、分场剧本与故事板段落
 
 use shotpoet_core::agent::{Asset, Shot, Workspace};
 
@@ -12,6 +12,36 @@ pub fn file_name(project: &str) -> String {
     format!("{}.md", if cleaned.is_empty() { "script" } else { cleaned })
 }
 
+/// 对话里的剧本卡优先取故事，没有总览时显示有分场剧本的最后一集
+pub(crate) fn preview_body(board: &Workspace) -> String {
+    if let Some(script) = &board.script {
+        if !script.body.trim().is_empty() {
+            return script.body.clone();
+        }
+        if !script.worldview.trim().is_empty() {
+            return format!("# {}\n\n{}", board.project.name, script.worldview);
+        }
+    }
+    let Some(episode) = board.episodes.iter().filter(|item| !item.screenplay.trim().is_empty()).max_by_key(|item| item.number) else {
+        return String::new();
+    };
+    if episode.screenplay.trim_start().starts_with("# ") {
+        return episode.screenplay.trim_start().to_owned();
+    }
+    format!("# {}\n\n{}", super::screen::heading(episode), episode.screenplay)
+}
+
+pub(crate) fn append_screenplays(lines: &mut Vec<String>, board: &Workspace) {
+    let mut episodes = board.episodes.iter().filter(|episode| !episode.screenplay.trim().is_empty()).collect::<Vec<_>>();
+    episodes.sort_by_key(|ep| ep.number);
+    for episode in episodes {
+        lines.push(String::new());
+        lines.push(format!("## Screenplay · {}", super::screen::heading(episode)));
+        lines.push(String::new());
+        lines.push(episode.screenplay.trim().to_owned());
+    }
+}
+
 pub fn markdown(board: &Workspace) -> String {
     let script = board.script.clone().unwrap_or_default();
     let body = script.body.trim();
@@ -23,6 +53,8 @@ pub fn markdown(board: &Workspace) -> String {
         lines.push(if worldview.starts_with('#') { worldview.to_owned() } else { format!("# Worldview\n\n{worldview}") });
     }
 
+    append_screenplays(&mut lines, board);
+
     for (episode, segments) in sorted_storyboard(&board.episodes, &board.shots) {
         let title = if episode.title.is_empty() { String::new() } else { format!(" · {}", episode.title) };
 
@@ -31,7 +63,8 @@ pub fn markdown(board: &Workspace) -> String {
 
         for shot in segments {
             lines.push(String::new());
-            lines.push(format!("### {} · {}", segment_label(shot.number), duration_label(shot.seconds)));
+            let scene = if shot.scene.is_empty() { String::new() } else { format!(" · {}", shot.scene) };
+            lines.push(format!("### {}{scene} · {}", segment_label(shot.number), duration_label(shot.seconds)));
             lines.push(String::new());
             lines.push(prompt_text(&shot.prompt, &board.assets).trim().to_owned());
 

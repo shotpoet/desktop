@@ -94,16 +94,29 @@ pub(in crate::canvas) fn unit_price(model: &Model, draft: &Value, inputs: &Value
     Some(price + extra)
 }
 
-pub(super) fn video_edit_fields(draft: &mut Value) {
-    if let Some(fields) = draft.as_object_mut() {
-        for key in ["duration", "sound", "transparent", "subjects"] {
-            fields.remove(key);
-        }
+// 音频和视频编辑草稿按服务端保存的字段与默认值核对
+pub(super) fn fixed_fields(draft: &mut Value) {
+    let video = draft["videoEdit"].is_object();
+    if !video && !draft["audio"].is_object() {
+        return;
     }
-    draft["ratio"] = json!("auto");
+    if let Some(fields) = draft.as_object_mut() {
+        fields.remove("subjects");
+    }
+    draft["ratio"] = json!("");
     draft["resolution"] = json!("");
     draft["quality"] = json!("");
+    if video || draft["duration"].is_null() {
+        draft["duration"] = json!(0);
+    }
+    draft["sound"] = json!(false);
+    draft["transparent"] = json!(false);
     draft["outputs"] = json!(1);
+    let spec = if video { "videoEdit" } else { "audio" };
+    if let Some(fields) = draft[spec].as_object_mut() {
+        fields
+            .retain(|_, v| !(v.is_null() || *v == false || *v == "" || v.as_f64() == Some(0.) || v.as_array().is_some_and(Vec::is_empty)));
+    }
 }
 
 pub(super) fn from_record(record: &Value) -> Value {
@@ -117,7 +130,7 @@ pub(super) fn from_record(record: &Value) -> Value {
         draft["subjects"] = json!(true);
     }
     if let Some(spec) = draft["videoEdit"].as_object_mut() {
-        for field in ["authorized", "length", "seconds"] {
+        for field in ["authorized", "length", "seconds", "detached", "width", "height"] {
             spec.remove(field);
         }
         if let Some(items) = spec.get_mut("segments").and_then(Value::as_array_mut) {
@@ -129,11 +142,11 @@ pub(super) fn from_record(record: &Value) -> Value {
         }
         let prompt: String = array(&record["prompt"]).iter().filter_map(Value::as_str).collect();
         draft["prompt"] = json!([prompt]);
-        video_edit_fields(&mut draft);
     }
     if let Some(spec) = draft["audio"].as_object_mut() {
         spec.remove("characters");
         spec.remove("seconds");
     }
+    fixed_fields(&mut draft);
     draft
 }

@@ -17,9 +17,12 @@ pub(super) struct Manage {
     pub(super) list: panels::List,
     templates: templates::Templates,
     pub(super) frame: String,
+    pub(super) cover: sync::Coverage,
     created_frame: Option<String>,
     pub(super) group: Option<groups::Menu>,
     pub(super) created: Option<String>,
+    pub(super) groups_open: Option<bool>,
+    pub(super) group_bounds: crate::ui::popup::BoundsCell,
     pub(super) group_scroll: ScrollHandle,
     pub(super) solo: Option<String>,
     pub(super) hide_ungrouped: bool,
@@ -190,34 +193,36 @@ impl Canvas {
                     .on_click(cx.listener(move |this, _, _, cx| this.plan_nodes(ids.clone(), cx))),
             );
         }
+        if self.owner() {
+            let count = self.clips_for(Some(&id)).len();
+            body = body.child(
+                button::outline("cut-frame", crate::canvas::cut::label(count, cx))
+                    .small()
+                    .icon("agent-editing")
+                    .disabled(count == 0)
+                    .on_click(cx.listener({
+                        let id = id.clone();
+                        move |this, _, window, cx| {
+                            let clips = this.clips_for(Some(&id));
+                            if !clips.is_empty() {
+                                this.open_cut(Some(clips), window, cx)
+                            }
+                        }
+                    })),
+            );
+        }
         if items.clone().next().is_some() {
             body = body.child(button::outline("copy-frame", t("canvas.menu.copy")).small().icon("copy").on_click(cx.listener({
                 let id = id.clone();
                 move |this, _, _, cx| this.copy_pieces(Some(&id), cx)
             })));
-            if self.owner() {
-                let count = self.clips_for(Some(&id)).len();
-                if count > 0 {
-                    body = body.child(
-                        button::outline("cut-frame", crate::canvas::cut::label(count, cx)).small().icon("agent-editing").on_click(
-                            cx.listener({
-                                let id = id.clone();
-                                move |this, _, window, cx| {
-                                    let clips = this.clips_for(Some(&id));
-                                    this.open_cut(Some(clips), window, cx)
-                                }
-                            }),
-                        ),
-                    );
-                }
-                if items.clone().any(|n| matches!(n["kind"].as_str(), Some("draft" | "generation" | "script" | "text"))) {
-                    body = body.child(button::outline("template-frame", t("canvas.menu.saveTemplate")).small().icon("cube").on_click(
-                        cx.listener({
-                            let id = id.clone();
-                            move |this, _, _, cx| this.save_template(Some(&id), cx)
-                        }),
-                    ));
-                }
+            if self.owner() && items.clone().any(|n| matches!(n["kind"].as_str(), Some("draft" | "generation" | "script" | "text"))) {
+                body = body.child(button::outline("template-frame", t("canvas.menu.saveTemplate")).small().icon("cube").on_click(
+                    cx.listener({
+                        let id = id.clone();
+                        move |this, _, _, cx| this.save_template(Some(&id), cx)
+                    }),
+                ));
             }
         }
         let shown: Vec<_> = items.filter(|n| self.boxes.contains_key(key(n))).map(|n| key(n).to_owned()).collect();

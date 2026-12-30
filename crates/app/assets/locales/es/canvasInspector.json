@@ -18,7 +18,8 @@
     "edit": "Modificar el contenido",
     "extend": "Continuar",
     "swap": "Sustituir persona",
-    "motion": "Transferir movimiento"
+    "motion": "Transferir movimiento",
+    "erase": "Borrar objeto"
   },
   "audioUse": "Uso",
   "removeVersion": "Los archivos generados se conservarán en la biblioteca.",

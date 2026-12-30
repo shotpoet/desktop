@@ -5,6 +5,12 @@ use std::{collections::BTreeSet, time::Instant};
 use super::*;
 
 #[derive(Default)]
+pub(super) struct Writes {
+    pub(super) frames: Vec<String>,
+    pub(super) cut: Option<(String, bool)>,
+}
+
+#[derive(Default)]
 pub(super) struct Activity {
     listed: bool,
     pub(super) list_failed: bool,
@@ -55,14 +61,29 @@ impl Activity {
         self.latest.remove(id);
     }
 
-    pub(super) fn observe_page(&mut self, id: &str, messages: &[Message]) -> bool {
+    pub(super) fn observe_page(&mut self, id: &str, messages: &[Message]) -> Option<Writes> {
         self.unread.remove(id);
-        let known = self.latest.entry(id.to_owned()).or_default();
-        let fresh = messages.iter().any(|m| m.seq > *known && m.kind == "operation");
-        if let Some(last) = messages.iter().map(|m| m.seq).max() {
-            *known = last.max(*known);
+        let known = self.latest.get(id).copied();
+        let last = messages.iter().map(|m| m.seq).max().unwrap_or_default();
+        self.latest.insert(id.to_owned(), last.max(known.unwrap_or_default()));
+        let mut operations = messages.iter().filter(|m| m.kind == "operation" && known.is_none_or(|last| m.seq > last)).peekable();
+        operations.peek()?;
+        // 首次打开对话只检查最近一次提问之后的画框
+        let since = known.unwrap_or_else(|| messages.iter().rev().find(|m| m.role == "user").map_or(0, |m| m.seq));
+        let mut writes = Writes::default();
+        for message in operations.filter(|m| m.seq > since) {
+            for target in timeline::targets(&message.content) {
+                match target {
+                    timeline::Target::Frame(id) => writes.frames.push(id),
+                    timeline::Target::Cut(id) if known.is_some() => {
+                        let added = message.content["text"].as_str().is_some_and(|text| text.starts_with("Added"));
+                        writes.cut = Some((id, added));
+                    }
+                    _ => {}
+                }
+            }
         }
-        fresh
+        Some(writes)
     }
 }
 

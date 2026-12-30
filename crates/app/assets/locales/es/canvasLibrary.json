@@ -50,5 +50,6 @@
   "discard": "¿Quieres descartar los cambios del personaje?",
   "leaveUnsaved": "Si sales del lienzo, se perderán los cambios sin guardar del personaje.",
   "project": "Proyecto",
-  "emptyProject": "Todavía no hay nada en este proyecto"
+  "emptyProject": "Todavía no hay nada en este proyecto",
+  "descriptionFailed": "Se creó el personaje del proyecto, pero no se pudo guardar su descripción."
 }

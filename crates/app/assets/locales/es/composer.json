@@ -197,5 +197,62 @@
     "noScene": "Sin escena",
     "noCharacters": "Ninguno",
     "separator": ", "
+  },
+  "presets": {
+    "title": "Preajustes de prompt",
+    "saved": "Guardados",
+    "builtin": "Integrados",
+    "save": "Guardar el prompt como preajuste",
+    "manage": "Gestionar preajustes",
+    "create": "Nuevo preajuste",
+    "edit": "Editar preajuste",
+    "name": "Nombre",
+    "text": "Prompt",
+    "blanks": "El texto entre [corchetes] se convierte en un hueco para rellenar",
+    "empty": "No hay preajustes guardados. Crea uno y escribe \"/\" en un prompt para usarlo",
+    "delete": "Eliminar preajuste",
+    "deleteTitle": "¿Eliminar {name}?",
+    "deleteText": "No se puede deshacer. Los prompts ya escritos con él no cambian.",
+    "done": "Preajuste guardado",
+    "loadFailed": "No se pudieron cargar los preajustes",
+    "saveFailed": "No se pudo guardar el preajuste",
+    "deleteFailed": "No se pudo eliminar el preajuste",
+    "items": {
+      "angles": {
+        "name": "Cuadrícula de nueve planos",
+        "text": "Una cuadrícula de 3 × 3 con nueve planos de [sujeto] en [escena], separados por finas líneas blancas. Fila 1: gran plano general, plano general, plano entero. Fila 2: plano medio, plano medio corto, primer plano. Fila 3: primerísimo primer plano, contrapicado, picado. El personaje, la ropa, los objetos y la luz son iguales en todos los planos. Sin texto."
+      },
+      "turnaround": {
+        "name": "Hoja de giro del personaje",
+        "text": "Hoja de giro de [personaje]: vistas frontal, lateral y trasera de cuerpo entero, una junto a otra a la misma altura sobre un fondo liso gris claro. Postura neutra de pie, luz suave y uniforme. La cara, el peinado, la ropa y las proporciones son iguales en las tres vistas. Sin texto."
+      },
+      "pushIn": {
+        "name": "Travelling de acercamiento",
+        "text": "La cámara se acerca lentamente a [sujeto], de un plano general a un primer plano, a velocidad constante."
+      },
+      "pullBack": {
+        "name": "Travelling de alejamiento",
+        "text": "La cámara empieza en un primer plano de [sujeto] y retrocede de forma constante hasta mostrar [escena]."
+      },
+      "orbit": {
+        "name": "Órbita",
+        "text": "La cámara rodea a [sujeto] en un semicírculo suave a la altura de los ojos y lo mantiene en el centro del encuadre."
+      },
+      "tracking": {
+        "name": "Travelling de seguimiento",
+        "text": "La cámara avanza junto a [sujeto] a la misma velocidad y a una distancia constante mientras el fondo queda atrás."
+      },
+      "crane": {
+        "name": "Grúa ascendente",
+        "text": "La cámara sube desde el suelo junto a [sujeto] hasta una vista picada que muestra [escena] abajo."
+      },
+      "pan": {
+        "name": "Paneo",
+        "text": "La cámara permanece fija y panea lentamente de [inicio] a [final]."
+      }
+    },
+    "changed": "Se ha modificado o eliminado este ajuste. Puedes guardar los cambios como un ajuste nuevo.",
+    "saveAsNew": "Guardar como nuevo",
+    "deleteChanged": "Se ha modificado este ajuste. Actualiza la lista antes de eliminarlo."
   }
 }

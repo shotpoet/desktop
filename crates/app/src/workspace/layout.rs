@@ -11,6 +11,9 @@ use serde::{Deserialize, Serialize};
 pub const CHAT_MIN_WIDTH: f32 = 320.;
 pub const CHAT_MAX_WIDTH: f32 = 560.;
 pub const CHAT_DEFAULT_WIDTH: f32 = 400.;
+pub const CUT_DEFAULT_HEIGHT: f32 = 340.;
+pub const CUT_MIN_HEIGHT: f32 = 240.;
+pub const CUT_MAX_HEIGHT: f32 = 900.;
 
 /// 侧栏宽度：`w-62`
 pub const SIDEBAR_WIDTH: f32 = 248.;
@@ -35,6 +38,8 @@ struct Saved {
     #[serde(default = "default_chat_width")]
     chat_width: f32,
     #[serde(default)]
+    cut_height: Option<f32>,
+    #[serde(default)]
     window: Option<WindowRect>,
 }
 
@@ -50,6 +55,7 @@ fn read() -> Saved {
     std::fs::read(file()).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or(Saved {
         sidebar_collapsed: false,
         chat_width: CHAT_DEFAULT_WIDTH,
+        cut_height: None,
         window: None,
     })
 }
@@ -61,6 +67,7 @@ pub struct Layout {
     /// 侧栏开合的次数：过渡动画以它区分每一次开合，首次渲染不播放
     pub toggles: u32,
     pub chat_width: f32,
+    pub cut_height: f32,
     pub window: Option<WindowRect>,
 }
 
@@ -75,13 +82,19 @@ impl Layout {
             sidebar_collapsed: saved.sidebar_collapsed,
             toggles: 0,
             chat_width: if (CHAT_MIN_WIDTH..=CHAT_MAX_WIDTH).contains(&width) { width.round() } else { CHAT_DEFAULT_WIDTH },
+            cut_height: saved.cut_height.filter(|h| (CUT_MIN_HEIGHT..=CUT_MAX_HEIGHT).contains(h)).unwrap_or(CUT_DEFAULT_HEIGHT),
             window: saved.window,
         }
     }
 
     fn save(&self) {
         let path = file();
-        let saved = Saved { sidebar_collapsed: self.sidebar_collapsed, chat_width: self.chat_width, window: self.window.clone() };
+        let saved = Saved {
+            sidebar_collapsed: self.sidebar_collapsed,
+            chat_width: self.chat_width,
+            cut_height: Some(self.cut_height),
+            window: self.window.clone(),
+        };
 
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -113,6 +126,16 @@ impl Layout {
         layout.save();
         cx.set_global(layout);
         cx.refresh_windows();
+    }
+
+    pub fn set_cut_height(height: f32, cx: &mut App) {
+        let mut layout = Self::get(cx);
+        let height = height.round().clamp(CUT_MIN_HEIGHT, CUT_MAX_HEIGHT);
+        if layout.cut_height != height {
+            layout.cut_height = height;
+            layout.save();
+            cx.set_global(layout);
+        }
     }
 
     /// 记下窗口位置与大小

@@ -31,7 +31,13 @@
     "updatedFrames": {
       "other": "更新 {count} 個畫框"
     },
-    "insertedTemplate": "已插入範本"
+    "insertedTemplate": "已插入範本",
+    "addedCuts": {
+      "other": "新增 {count} 套剪輯方案"
+    },
+    "updatedCuts": {
+      "other": "修改 {count} 套剪輯方案"
+    }
   },
   "composer": {
     "tooMany": "一則訊息最多帶 {count} 個檔案",
@@ -41,7 +47,7 @@
     "changed": "節點內容已變更，請核對後再傳送",
     "queueChanged": "引用的節點或輸入已變更，請編輯佇列訊息，核對後再傳送",
     "verifyFailed": "無法核對畫布或對話狀態，訊息未傳送，請稍後重試",
-    "placeholder": "輸入「@」引用節點、圖片或影片",
+    "placeholder": "描述要搭建的內容，輸入「@」引用節點或模型",
     "skipped": {
       "other": "未加入 {count} 個檔案"
     },

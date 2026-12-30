@@ -97,9 +97,15 @@
     "rewindFailed": "No se pudo volver",
     "ago": {
       "now": "ahora",
-      "minutes": { "other": "hace {count} min" },
-      "hours": { "other": "hace {count} h" },
-      "days": { "other": "hace {count} d" }
+      "minutes": {
+        "other": "hace {count} min"
+      },
+      "hours": {
+        "other": "hace {count} h"
+      },
+      "days": {
+        "other": "hace {count} d"
+      }
     }
   },
   "composer": {
@@ -126,7 +132,9 @@
     "queued": "Se envían en orden cuando el agente termine",
     "sendNow": "Enviar ahora",
     "edit": "Editar",
-    "unqueue": "Quitar"
+    "unqueue": "Quitar",
+    "context": "{percent} % del contexto usado",
+    "contextNote": "Cuando se llena, los mensajes anteriores se condensan en un resumen."
   },
   "steps": {
     "thinking": "Pensando",
@@ -252,7 +260,81 @@
       "undo": "Deshacer",
       "redo": "Rehacer"
     },
-    "download": "Descargar guion"
+    "download": "Descargar guion",
+    "overview": "Resumen y ajustes",
+    "screenplay": "Guion literario",
+    "dialogue": "Diálogos",
+    "dialogueHint": "Solo lectura · Extraído del guion; haz clic en una línea para editar",
+    "backToScript": "Volver al guion",
+    "noDialogue": "Todavía no hay diálogos en los guiones",
+    "allRoles": "Todos los personajes",
+    "narration": "Narración",
+    "downloadDialogue": "Descargar diálogos",
+    "downloadRole": "Descargar diálogos de {name}",
+    "screenplayPlaceholder": "Empieza cada escena con un encabezado y escribe después la acción y los diálogos.",
+    "noEpisodes": "Todavía no hay episodios",
+    "scenes": {
+      "one": "{count} escena",
+      "other": "{count} escenas"
+    },
+    "lines": {
+      "one": "{count} parlamento",
+      "other": "{count} parlamentos"
+    },
+    "estimate": "Aprox. {duration}",
+    "target": "Objetivo {duration}",
+    "setTarget": "Fijar objetivo",
+    "fit": {
+      "short": "{percent}% más corto que el objetivo",
+      "long": "{percent}% más largo que el objetivo"
+    },
+    "targetTitle": "Duración objetivo",
+    "targetPlaceholder": "Segundos, o 1:30",
+    "clearTarget": "Quitar",
+    "saveTarget": "Guardar",
+    "targetFailed": "No se pudo guardar la duración objetivo",
+    "speakerLines": {
+      "one": "{name} · {count} parlamento",
+      "other": "{name} · {count} parlamentos"
+    },
+    "allLines": "Todos los parlamentos",
+    "voiceOver": {
+      "one": "{count} voz en off",
+      "other": "{count} voces en off"
+    },
+    "changes": {
+      "show": "Mostrar cambios respecto a la versión confirmada",
+      "hide": "Ocultar cambios",
+      "none": "Todavía no hay una versión confirmada",
+      "empty": "Sin cambios",
+      "count": {
+        "one": "{count} cambio",
+        "other": "{count} cambios"
+      },
+      "position": "Cambio {index} de {count}",
+      "previous": "Cambio anterior",
+      "next": "Cambio siguiente"
+    },
+    "issues": {
+      "preamble": "Hay texto antes del primer encabezado de escena",
+      "longLine": "Parlamento demasiado largo; que se diga de un tirón",
+      "speaker": "«{name}» no es un recurso de personaje",
+      "run": "Más de {count} parlamentos seguidos sin acción",
+      "quoted": "Hay diálogo entre comillas en una acción; escríbelo como parlamento",
+      "noAction": "Esta escena no tiene acción",
+      "duplicate": "El número de escena {scene} está repetido"
+    },
+    "issueCount": {
+      "one": "{count} punto por revisar",
+      "other": "{count} puntos por revisar"
+    },
+    "sceneSegments": {
+      "one": "{count} segmento · {duration}",
+      "other": "{count} segmentos · {duration}"
+    },
+    "sceneStale": "Sin sincronizar",
+    "sceneStaleTip": "Esta escena cambió después de escribir sus segmentos",
+    "uncovered": "Este parlamento no está en ningún segmento"
   },
   "assets": {
     "character": "Personaje",
@@ -429,7 +511,12 @@
     "deleteSegmentText": "Se quitará el segmento y los siguientes se volverán a numerar. Sus generaciones y archivos subidos seguirán en tu biblioteca.",
     "deleteSegmentFailed": "No se pudo eliminar el segmento",
     "failed": "La generación falló",
-    "fileRemoved": "Archivo eliminado"
+    "fileRemoved": "Archivo eliminado",
+    "reloadQuote": "Recargar precio",
+    "quoteFailed": "No se pudo cargar el precio",
+    "layoutFrame": "Composición",
+    "layoutVersions": "Versiones de la composición",
+    "firstFrame": "Primer fotograma"
   },
   "editing": {
     "noExport": "Aún no hay exportación",
@@ -890,5 +977,20 @@
     "relocateFailed": "No se pudo usar ese archivo. Inténtalo de nuevo",
     "reveal": "Mostrar en la carpeta",
     "referenceMissing": "Un archivo de referencia no está en este dispositivo. Búscalo primero"
+  },
+  "notes": {
+    "title": "Notas",
+    "add": "Nota",
+    "heading": "Notas · {count}",
+    "empty": "Selecciona texto del guion para añadir una nota",
+    "placeholder": "Qué cambiar",
+    "save": "Añadir nota",
+    "addFailed": "No se pudo añadir la nota",
+    "remove": "Eliminar",
+    "removeFailed": "No se pudo eliminar la nota",
+    "send": "Revisar con las notas",
+    "sendFailed": "No se pudieron enviar las notas",
+    "message": "Revisa el guion con estas notas:",
+    "messageItem": "{index}. {place} «{quote}»: {note}"
   }
 }

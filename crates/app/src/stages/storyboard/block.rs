@@ -30,6 +30,7 @@ pub enum BlockMenu {
     Model,
     Params,
     Reference,
+    LayoutVersions,
 }
 
 pub struct SegmentBlock {
@@ -46,6 +47,7 @@ pub struct SegmentBlock {
     pub(super) prompt: PromptState,
     pub(super) player: Option<(String, Entity<ShotPlayer>)>,
     pub(super) picking: bool,
+    pub(super) layout_preview: Option<String>,
     flash: Option<Instant>,
     focus_handle: FocusHandle,
     /// 视频文件有没有音轨，按地址缓存
@@ -83,6 +85,7 @@ impl SegmentBlock {
             prompt,
             player: None,
             picking: false,
+            layout_preview: None,
             flash: None,
             focus_handle: cx.focus_handle(),
             audio: Default::default(),
@@ -113,6 +116,11 @@ impl SegmentBlock {
 
     pub(super) fn shot(&self, cx: &App) -> Option<shotpoet_core::agent::Shot> {
         self.store.read(cx).board.as_ref()?.shots.iter().find(|shot| shot.key == self.key).cloned()
+    }
+
+    /// 提示词和视频等宽，视频画面两侧各有 16 的留白
+    pub(super) fn panel_width(&self) -> f32 {
+        f32::from(self.video_measure.size().width) + 32.
     }
 
     pub(super) fn toggle_menu(&mut self, menu: BlockMenu, cx: &mut Context<Self>) {
@@ -210,7 +218,8 @@ impl SegmentBlock {
                     .text_color(p.primary)
                     .cursor_pointer()
                     .hover(|el| el.bg(p.alpha1))
-                    .child(div().truncate().child(shot_label(shot)))
+                    .tip(shot_label(shot), p)
+                    .child(div().min_w_0().truncate().child(shot_label(shot)))
                     .on_click(cx.listener(move |this, _, window, cx| this.start_name_edit(name.clone(), window, cx)))
                     .into_any_element()
             }
@@ -226,7 +235,7 @@ impl SegmentBlock {
                 .t_body_strong()
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(div().flex_none().child(shot_number(shot.number)))
-                .child(div().w(px(160.)).child(Input::new(&input).appearance(false).bordered(false).focus_bordered(false)))
+                .child(div().w(px(160.)).min_w_0().child(Input::new(&input).appearance(false).bordered(false).focus_bordered(false)))
                 .on_key_down(cx.listener({
                     let input = input.clone();
 
@@ -264,6 +273,7 @@ impl SegmentBlock {
 
     fn canvas_actions(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let state = self.store.read(cx);
+        let compact = !self.wide && self.panel_width() < 400.;
         let shots = state.selection.shots(&self.key);
         let sending = shots.iter().any(|key| state.storyboard.sending_to_canvas.contains(key));
         let label = if shots.len() > 1 {
@@ -281,7 +291,6 @@ impl SegmentBlock {
                     div()
                         .id("open-canvas")
                         .h(px(24.))
-                        .px(px(8.))
                         .rounded_full()
                         .h_flex()
                         .items_center()
@@ -289,7 +298,9 @@ impl SegmentBlock {
                         .text_color(p.accent)
                         .cursor_pointer()
                         .hover(|el| el.bg(p.alpha1))
-                        .child(t("agent.storyboard.openCanvas"))
+                        .tip(t("agent.storyboard.openCanvas"), p)
+                        .when(compact, |el| el.w(px(24.)).justify_center().child(icon("arrow-right", 16, p.accent)))
+                        .when(!compact, |el| el.px(px(8.)).child(t("agent.storyboard.openCanvas")))
                         .on_click(cx.listener(move |this, _, _, cx| this.store.update(cx, |_, cx| cx.emit(target.clone())))),
                 )
             })
@@ -304,7 +315,9 @@ impl SegmentBlock {
                     .rounded_full()
                     .tip(label, p)
                     .child(icon("nav-canvas", 16, p.secondary))
-                    .when(shots.len() > 1, |el| el.gap(px(3.)).px(px(6.)).t_caption().text_color(p.accent).child(shots.len().to_string()))
+                    .when(shots.len() > 1 && !compact, |el| {
+                        el.gap(px(3.)).px(px(6.)).t_caption().text_color(p.accent).child(shots.len().to_string())
+                    })
                     .when(sending, |el| el.opacity(0.6))
                     .when(!sending, |el| {
                         el.cursor_pointer().hover(|el| el.bg(p.alpha1)).on_click(cx.listener(|this, _, _, cx| this.send_to_canvas(cx)))
@@ -389,7 +402,9 @@ impl Render for SegmentBlock {
         // 菜单、资源库面板或放大编辑打开时焦点放进详情块，Esc 才能关闭它们（编辑提示词时 Esc 由编辑器自己处理）
         let overlay = self.menu.is_some() || self.picking || self.prompt.enlarged;
 
-        if overlay && !self.prompt.dialog_editing && !self.focus_handle.contains_focused(window, cx) {
+        if self.layout_preview.is_some() && !self.focus_handle.is_focused(window)
+            || overlay && !self.prompt.dialog_editing && !self.focus_handle.contains_focused(window, cx)
+        {
             window.focus(&self.focus_handle, cx);
         }
 
@@ -399,6 +414,7 @@ impl Render for SegmentBlock {
         let prompt_panel = self.render_prompt(&shot, window, cx);
         let video_panel = self.render_video(&shot, window, cx);
         let enlarged = self.render_enlarged(&shot, window, cx);
+        let preview = self.layout_viewer(&shot, window, cx);
         let mention = format!("shot:{}", self.key);
         let selected = self.store.read(cx).selection.contains(&mention);
 
@@ -406,11 +422,14 @@ impl Render for SegmentBlock {
             .id("segment-block")
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key != "escape" || this.prompt.mention.is_some() {
+                if event.keystroke.key != "escape" || (this.prompt.mention.is_some() && this.layout_preview.is_none()) {
                     return;
                 }
 
-                if this.menu.is_some() {
+                if this.layout_preview.take().is_some() {
+                    cx.stop_propagation();
+                    cx.notify();
+                } else if this.menu.is_some() {
                     this.close_menu(cx);
                 } else if this.picking {
                     this.picking = false;
@@ -484,6 +503,7 @@ impl Render for SegmentBlock {
                     .child(video_panel),
             )
             .children(enlarged)
+            .children(preview)
             .child({
                 let heights = self.heights.clone();
                 let key = self.key.clone();

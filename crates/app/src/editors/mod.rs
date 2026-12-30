@@ -51,8 +51,13 @@ impl Tool {
         Self::ALL.into_iter().filter(|tool| tool.available()).map(|tool| (tool, tool.label().into())).collect()
     }
 
+    /// 含工具名称的文案。中文名称与前文之间不留空格
+    pub fn text(self, key: &str, vars: &[(&str, String)]) -> String {
+        t_with(key, &[&[("tool", self.label())], vars].concat()).replace(" 剪映", "剪映")
+    }
+
     pub fn action(self) -> String {
-        t_with("editors.open", &[("tool", self.label())])
+        self.text("editors.open", &[])
     }
 }
 
@@ -150,18 +155,17 @@ impl Settings {
         let result = client.call(name, json!({})).await;
         client.close().await;
         let value = result?;
-        let status = match self.tool {
+        Ok(match self.tool {
             Tool::Concat => {
                 let version = value["concat"].as_str().context(t("editors.protocol"))?;
-                format!("Concat {version}")
+                t_with("editors.ready", &[("tool", format!("Concat {version}"))])
             }
             Tool::Jianying => {
                 ensure!(value["installationStatus"] == "installed", "{}", t("editors.noJianying"));
-                self.tool.label()
+                self.tool.text("editors.ready", &[])
             }
             Tool::ShotPoet => unreachable!(),
-        };
-        Ok(t_with("editors.ready", &[("tool", status)]))
+        })
     }
 
     pub async fn send(&self, project: &Project, progress: &Progress) -> Result<Outcome> {

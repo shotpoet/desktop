@@ -50,5 +50,6 @@
   "discard": "Discard your changes to this character?",
   "leaveUnsaved": "Leaving the canvas will discard unsaved character edits.",
   "project": "Project",
-  "emptyProject": "Nothing in this project yet"
+  "emptyProject": "Nothing in this project yet",
+  "descriptionFailed": "The project character was created, but its description couldn't be saved."
 }

@@ -53,14 +53,13 @@ impl Canvas {
             return false;
         }
         if key(&run.latest) != key(&latest) {
+            run.queue.reset(key(&latest));
             run.settled.clear();
             run.waiting.clear();
         }
         let was_waiting = !run.waiting.is_empty();
         run.latest = latest;
-        if array(&run.latest["members"]).iter().any(|m| m["reason"] == "price_changed") {
-            self.store.update(cx, |s, cx| s.load_models(cx));
-        }
+        self.check_run_prices(cx);
         self.settle_run_nodes(false);
         cx.notify();
         !was_waiting && !self.inspector.run.waiting.is_empty()
