@@ -144,6 +144,12 @@ impl Canvas {
                     let category = media(main);
                     let still = inspector::sources::matches_role(main, "ref", output(main));
                     let audio = self.sources.iter().any(|id| self.node(id).is_some_and(|n| media(n) == "audio"));
+                    let others = self.sources.iter().filter(|id| *id != key(main)).filter_map(|id| self.node(id)).any(|node| {
+                        !matches!(media(node), "audio" | "text" | "script" | "tool")
+                            && self
+                                .input_source(&edit::input(node))
+                                .is_some_and(|(source, result)| inspector::sources::matches_role(source, "ref", result))
+                    });
                     if self.realtime() && still && category == "image" && output(main)["image"].is_string() {
                         body =
                             body.child(item("type-video", "canvasMotion.new").on_click(cx.listener(|this, _, _, cx| this.new_motion(cx))));
@@ -161,7 +167,7 @@ impl Canvas {
                         if !audio {
                             actions.push(("video", "end", "end"));
                         }
-                        if self.sources.len() > 1 {
+                        if others {
                             actions.push(("video", "ref", "ref"));
                         }
                     }

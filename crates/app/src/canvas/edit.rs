@@ -240,6 +240,7 @@ impl Canvas {
                     draft.as_object_mut().unwrap().remove("subjects");
                 }
             }
+            let mut yielded = false;
             for (index, item) in inputs.iter_mut().enumerate() {
                 if item["role"] == "prompt" || item["role"] == "audio" {
                     continue;
@@ -252,14 +253,15 @@ impl Canvas {
                 } else {
                     "ref"
                 };
-                item["role"] = json!(if index == 0 { role.unwrap_or(default) } else { default });
+                let chosen = role.filter(|role| index == 0 && matches_role(source, role, result)).unwrap_or(default);
+                yielded |= default == "start" && chosen != "start";
+                item["role"] = json!(chosen);
             }
             if kind == "video" {
-                if inputs.iter().all(|i| i["role"] != "start")
-                    && let Some(index) = inputs.iter().position(|i| i["role"] == "ref")
-                {
-                    inputs[index]["role"] = json!("start");
-                    inputs[..=index].rotate_right(1);
+                // 主来源让出的首帧由下一张参考图接替，接替的这张排到最前
+                if yielded && let Some(index) = inputs.iter().skip(1).position(|i| i["role"] == "ref") {
+                    inputs[index + 1]["role"] = json!("start");
+                    inputs[..=index + 1].rotate_right(1);
                 }
                 let models = &self.store.read(cx).acct.models;
                 if let Some(best) = models
