@@ -189,10 +189,6 @@ impl AppStore {
     }
 
     pub(super) fn timeline_fits(&mut self, previous: &Timeline, next: &Timeline, cx: &mut Context<Self>) -> bool {
-        if self.canvas_board.is_none() {
-            return true;
-        }
-
         let (key, limit) = if next.tracks.len() > MAX_TRACKS.max(previous.tracks.len()) {
             ("agent.editing.trackLimit", MAX_TRACKS)
         } else if item_count(next) > MAX_ITEMS.max(item_count(previous)) {

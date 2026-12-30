@@ -363,6 +363,14 @@ impl AppStore {
         true
     }
 
+    /// 修改时间线并选中新加入的片段，轨道或片段数超出上限时保留原来的选中
+    fn change_selecting(&mut self, timeline: Timeline, created: Vec<String>, cx: &mut Context<Self>) {
+        if self.try_change(timeline, None, cx) {
+            self.editing.selected = created;
+            cx.notify();
+        }
+    }
+
     pub fn undo(&mut self, cx: &mut Context<Self>) {
         self.step(true, cx);
     }
@@ -1179,9 +1187,7 @@ impl AppStore {
         }
 
         if !created.is_empty() {
-            self.change(next, None, cx);
-            self.editing.selected = created;
-            cx.notify();
+            self.change_selecting(next, created, cx);
         }
     }
 
@@ -1202,9 +1208,7 @@ impl AppStore {
         let sources = self.sources.clone();
 
         if let Some(result) = duplicate_item(&self.current_timeline(), key, |item| sources.get(&item.key)) {
-            self.change(result.timeline, None, cx);
-            self.editing.selected = vec![result.created];
-            cx.notify();
+            self.change_selecting(result.timeline, vec![result.created], cx);
         }
     }
 
@@ -1290,9 +1294,7 @@ impl AppStore {
             }
         }
 
-        self.change(Timeline { tracks, ratio: timeline.ratio }, None, cx);
-        self.editing.selected = created;
-        cx.notify();
+        self.change_selecting(Timeline { tracks, ratio: timeline.ratio }, created, cx);
     }
 
     /// 加入素材：没有 `target` 时视频与图片接在主轨末尾，其余放到播放头处；放到时间轴上时按放下的位置
@@ -1301,9 +1303,7 @@ impl AppStore {
         let layout = self.current_layout(&timeline);
 
         if let Some(result) = shotpoet_editor::insert_material(&timeline, &layout, material, target, self.editing.playhead) {
-            self.change(result.timeline, None, cx);
-            self.editing.selected = vec![result.created];
-            cx.notify();
+            self.change_selecting(result.timeline, vec![result.created], cx);
         }
     }
 
@@ -1312,9 +1312,7 @@ impl AppStore {
         let layout = self.current_layout(&timeline);
         let result = shotpoet_editor::add_overlay(&timeline, &layout, material, self.editing.playhead);
 
-        self.change(result.timeline, None, cx);
-        self.editing.selected = vec![result.created];
-        cx.notify();
+        self.change_selecting(result.timeline, vec![result.created], cx);
     }
 
     pub fn add_text(&mut self, preset: TextPresetKey, cx: &mut Context<Self>) {
@@ -1322,9 +1320,7 @@ impl AppStore {
         let layout = self.current_layout(&timeline);
         let result = shotpoet_editor::add_text(&timeline, &layout, preset, self.editing.playhead);
 
-        self.change(result.timeline, None, cx);
-        self.editing.selected = vec![result.created];
-        cx.notify();
+        self.change_selecting(result.timeline, vec![result.created], cx);
     }
 
     pub fn detach_audio(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -1332,9 +1328,7 @@ impl AppStore {
         let layout = self.current_layout(&timeline);
 
         if let Some(result) = shotpoet_editor::detach_audio(&timeline, &layout, key) {
-            self.change(result.timeline, None, cx);
-            self.editing.selected = vec![result.created];
-            cx.notify();
+            self.change_selecting(result.timeline, vec![result.created], cx);
         }
     }
 
@@ -1627,10 +1621,7 @@ impl AppStore {
             return;
         }
 
-        let count = cues.len();
-
-        self.change(shotpoet_editor::with_subtitles(&timeline, &cues), None, cx);
-        self.notify_editing(t_with("agent.editing.subtitlesCreated", &[("count", count.to_string())]), true, cx);
+        self.write_subtitles(&timeline, &cues, cx);
     }
 
     /// 选取字幕文件期间换了方案时不写入
@@ -1647,9 +1638,12 @@ impl AppStore {
             return;
         }
 
-        let count = cues.len();
+        self.write_subtitles(&self.current_timeline(), &cues, cx);
+    }
 
-        self.change(shotpoet_editor::with_subtitles(&self.current_timeline(), &cues), None, cx);
-        self.notify_editing(t_with("agent.editing.subtitlesCreated", &[("count", count.to_string())]), true, cx);
+    fn write_subtitles(&mut self, timeline: &Timeline, cues: &[shotpoet_editor::Cue], cx: &mut Context<Self>) {
+        if self.try_change(shotpoet_editor::with_subtitles(timeline, cues), None, cx) {
+            self.notify_editing(t_with("agent.editing.subtitlesCreated", &[("count", cues.len().to_string())]), true, cx);
+        }
     }
 }
