@@ -18,7 +18,7 @@ use shotpoet_editor::{Item, Keyframe, SourceInfo, SourceKind, Timeline, TrackKin
 use shotpoet_player::{Canvas as FrameCanvas, Overlay, Player, PlayerOptions, Sequence, Source, probe};
 use smallvec::smallvec;
 
-use super::preview_overlay::{overlays, prepare_timeline};
+use super::preview_overlay::{Still, overlays, prepare_timeline};
 use crate::i18n::t;
 use crate::store::{AppStore, Material, PreviewEvent, PreviewState, material_of};
 use crate::theme::{ThemeExt, Typography};
@@ -63,6 +63,7 @@ struct Engine {
     id: u64,
     player: Arc<Player>,
     overlays: Arc<Mutex<Vec<Box<dyn Overlay>>>>,
+    still: Still,
     canvas: (u32, u32),
     visuals: Arc<Vec<Visual>>,
 }
@@ -70,6 +71,7 @@ struct Engine {
 struct Built {
     player: Player,
     overlays: Vec<Box<dyn Overlay>>,
+    still: Still,
     visuals: Vec<Visual>,
 }
 
@@ -106,7 +108,8 @@ fn build(
     let prepared = prepare_timeline(timeline, &infos);
     let layout = layout_timeline(&prepared, |item| infos.get(&item.key));
     let sequence = Sequence::from_timeline(&prepared, |item| media.get(&item.key).map(Source::path)).map_err(|error| error.to_string())?;
-    let (overlays, sizes) = overlays(&prepared, &layout, canvas, placeholder);
+    let still = Still::default();
+    let (overlays, sizes) = overlays(&prepared, &layout, canvas, placeholder, still.clone());
     let player = Player::open_sequence(sequence, PlayerOptions { canvas: Some(canvas), volume, ..PlayerOptions::default() })
         .map_err(|error| error.to_string())?;
 
@@ -136,7 +139,7 @@ fn build(
         }
     }
 
-    Ok(Built { player, overlays, visuals })
+    Ok(Built { player, overlays, still, visuals })
 }
 
 /// 把一帧与叠加层合成为 GPUI 能显示的图片（BGRA）
@@ -233,8 +236,6 @@ pub struct PreviewView {
     last_area: Size<Pixels>,
     /// 播放前的位置与是否在播放，重新打开播放器后恢复
     resume: Option<(f64, bool)>,
-    /// 需要重画叠加层（选中变化）
-    redraw: bool,
     /// 拖动画面时重新打开播放器的节流
     reload_pending: bool,
 }
@@ -268,7 +269,6 @@ impl PreviewView {
             frame_bounds: Rc::new(Cell::new(Bounds::default())),
             last_area: Size::default(),
             resume: None,
-            redraw: false,
             reload_pending: false,
         }
     }
@@ -344,7 +344,6 @@ impl PreviewView {
     pub fn set_selected(&mut self, key: Option<String>, cx: &mut Context<Self>) {
         if self.selected != key {
             self.selected = key;
-            self.refresh_overlay(cx);
             cx.notify();
         }
     }
@@ -488,7 +487,14 @@ impl PreviewView {
 
         let id = self.serial;
 
-        self.engine = Some(Engine { id, player, overlays: Arc::new(Mutex::new(built.overlays)), canvas, visuals: Arc::new(built.visuals) });
+        self.engine = Some(Engine {
+            id,
+            player,
+            overlays: Arc::new(Mutex::new(built.overlays)),
+            still: built.still,
+            canvas,
+            visuals: Arc::new(built.visuals),
+        });
         self.spawn_loop(id, cx);
         cx.notify();
     }
@@ -502,13 +508,21 @@ impl PreviewView {
 
             loop {
                 let step = this.update(cx, |this, _| {
-                    this.engine
-                        .as_ref()
-                        .filter(|engine| engine.id == id)
-                        .map(|engine| (engine.player.clone(), engine.overlays.clone(), engine.canvas))
+                    this.engine.as_ref().filter(|engine| engine.id == id).map(|engine| {
+                        (engine.player.clone(), engine.overlays.clone(), engine.still.clone(), engine.canvas, this.selected.clone())
+                    })
                 });
-                let Ok(Some((player, overlays, canvas))) = step else { break };
+                let Ok(Some((player, overlays, still, canvas, selected))) = step else { break };
                 let playing = player.is_playing();
+                let shown = selected.filter(|_| !playing);
+
+                {
+                    let mut still = still.lock().unwrap();
+
+                    dirty |= *still != shown;
+                    *still = shown;
+                }
+
                 let position = player.position();
                 let frame = player.frame();
                 let data = frame.as_ref().map_or(0, |frame| Arc::as_ptr(&frame.data) as usize);
@@ -549,11 +563,6 @@ impl PreviewView {
                     });
                 }
 
-                // 选中变化等需要重画叠加层
-                let flagged = this.update(cx, |this, _| std::mem::take(&mut this.redraw)).unwrap_or(false);
-
-                dirty |= flagged;
-
                 cx.background_executor().timer(POLL).await;
             }
         })
@@ -569,7 +578,19 @@ impl PreviewView {
 
     /// 存储里的播放指令：定位、播放、暂停与音量
     fn command(&mut self, event: &PreviewEvent, cx: &mut Context<Self>) {
-        let Some(engine) = self.engine.as_ref() else { return };
+        let Some(engine) = self.engine.as_ref() else {
+            // 播放器打开前收到的定位与播放，打开后执行
+            if let Some((position, playing)) = self.resume.as_mut() {
+                match event {
+                    PreviewEvent::Seek(time) => *position = *time,
+                    PreviewEvent::Play => *playing = true,
+                    PreviewEvent::Pause => *playing = false,
+                    PreviewEvent::Toggle => *playing = !*playing,
+                    PreviewEvent::Changed => {}
+                }
+            }
+            return;
+        };
         let player = engine.player.clone();
 
         match event {
@@ -594,10 +615,6 @@ impl PreviewView {
 
     fn toggle(&mut self, cx: &mut Context<Self>) {
         self.store.update(cx, |store, cx| store.toggle_preview(cx));
-    }
-
-    fn refresh_overlay(&mut self, _: &mut Context<Self>) {
-        self.redraw = true;
     }
 
     // ---------- 画面上的选择与拖动 ----------
@@ -672,7 +689,6 @@ impl PreviewView {
             self.begin(Mode::Move, position, cx);
         } else {
             self.selected = key.clone();
-            self.redraw = true;
             cx.emit(PreviewViewEvent::Select(key));
             cx.notify();
         }
@@ -769,12 +785,13 @@ impl PreviewView {
 
         let local = (self.state.position - start).max(0.0);
 
-        for track in &mut self.timeline.tracks {
-            if let Some(item) = track.items.iter_mut().find(|item| item.key == key) {
-                for (prop, value) in &values {
-                    set_value(item, prop, local, *value);
-                }
-            }
+        let Some(item) = self.timeline.tracks.iter_mut().flat_map(|track| &mut track.items).find(|item| item.key == key) else {
+            self.finish_drag(cx);
+            return;
+        };
+
+        for (prop, value) in &values {
+            set_value(item, prop, local, *value);
         }
 
         cx.emit(PreviewViewEvent::Change { timeline: self.timeline.clone(), tag });

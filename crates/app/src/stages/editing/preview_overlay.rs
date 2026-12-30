@@ -2,6 +2,7 @@
 //! 取值与导出（`shotpoet-exporter`）一致，做不到的转场降级为叠化
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use image::RgbaImage;
 use shotpoet_editor::{
@@ -319,9 +320,13 @@ struct TextEntry {
     track: usize,
 }
 
+/// 暂停时选中的文字片段：不播放入场与出场动画，完整显示
+pub type Still = Arc<Mutex<Option<String>>>;
+
 /// 文字片段与字幕：按画布尺寸渲染成透明图片，随时间叠加入场与出场动画
 pub struct Text {
     entries: Vec<TextEntry>,
+    still: Still,
 }
 
 /// 入场与出场动画在这一刻的不透明度、纵向位移（画面高度的比例）与缩放，与旧版 `textMotion` 一致；`typewriter` 降级为淡入淡出
@@ -365,7 +370,7 @@ pub const EMPTY_OPACITY: f64 = 0.5;
 
 impl Text {
     /// 按画布尺寸渲染时间线里所有文字片段；`placeholder` 为空文字的占位
-    pub fn new(timeline: &Timeline, layout: &Layout, canvas: (u32, u32), placeholder: &str) -> Text {
+    pub fn new(timeline: &Timeline, layout: &Layout, canvas: (u32, u32), placeholder: &str, still: Still) -> Text {
         let mut fonts = FontBook::load();
         let mut entries = Vec::new();
 
@@ -394,12 +399,14 @@ impl Text {
         // 轨道在前的盖住在后的：先画后面的轨道
         entries.sort_by_key(|entry| std::cmp::Reverse(entry.track));
 
-        Text { entries }
+        Text { entries, still }
     }
 }
 
 impl Overlay for Text {
     fn draw(&mut self, time: f64, canvas: &mut Canvas) {
+        let still = self.still.lock().unwrap().clone();
+
         for entry in &self.entries {
             if time < entry.start || time >= entry.start + entry.length {
                 continue;
@@ -407,8 +414,8 @@ impl Overlay for Text {
 
             let local = time - entry.start;
             let (transform, opacity) = transform_at(&entry.item, local);
-            let (fade, dy, grow) =
-                entry.item.animation.as_ref().map_or((1.0, 0.0, 1.0), |animation| motion(animation, local, entry.length));
+            let animation = entry.item.animation.as_ref().filter(|_| still.as_ref() != Some(&entry.item.key));
+            let (fade, dy, grow) = animation.map_or((1.0, 0.0, 1.0), |animation| motion(animation, local, entry.length));
             let scale = transform.scale * grow;
             let (width, height) = (f64::from(canvas.width), f64::from(canvas.height));
 
@@ -508,7 +515,7 @@ fn draw_image(canvas: &mut Canvas, image: &RgbaImage, pose: Pose) {
 pub type OverlaySet = (Vec<Box<dyn Overlay>>, HashMap<String, (u32, u32)>);
 
 /// 预览用的全部叠加层，按绘制顺序：调色、转场黑白场与片头片尾、文字
-pub fn overlays(timeline: &Timeline, layout: &Layout, canvas: (u32, u32), placeholder: &str) -> OverlaySet {
+pub fn overlays(timeline: &Timeline, layout: &Layout, canvas: (u32, u32), placeholder: &str, still: Still) -> OverlaySet {
     let mut list: Vec<Box<dyn Overlay>> = Vec::new();
 
     if let Some(track) = timeline.main_track().filter(|track| track.hidden != Some(true)) {
@@ -567,7 +574,7 @@ pub fn overlays(timeline: &Timeline, layout: &Layout, canvas: (u32, u32), placeh
         }
     }
 
-    let text = Text::new(timeline, layout, canvas, placeholder);
+    let text = Text::new(timeline, layout, canvas, placeholder, still);
     let sizes = text.entries.iter().map(|entry| (entry.item.key.clone(), (entry.image.width(), entry.image.height()))).collect();
 
     if !text.entries.is_empty() {
