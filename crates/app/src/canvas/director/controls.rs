@@ -72,14 +72,7 @@ impl Studio {
             step["position"][0] = json!((num(&step["position"][0]) + 0.6).min(1000.));
         }
         copy.as_object_mut().unwrap().remove("source");
-        let kind = match copy["kind"].as_str() {
-            Some("figure") => "figure",
-            Some("sphere") => "kinds.sphere",
-            Some("cone") => "kinds.cone",
-            Some("cylinder") => "kinds.cylinder",
-            _ => "kinds.box",
-        };
-        copy["name"] = json!(name_for(items, kind));
+        copy["name"] = json!(scene::copy_name(items, copy["name"].as_str().unwrap_or_default()));
         self.item = Some(items.len());
         self.action = 0;
         items.push(copy);
@@ -122,7 +115,7 @@ impl Canvas {
         let id = object["id"].as_str().unwrap_or_default().to_owned();
         if d.naming.as_ref().is_none_or(|(current, _)| current != &id) {
             let name = object["name"].as_str().unwrap_or_default().to_owned();
-            let input = cx.new(|cx| InputState::new(window, cx).default_value(name).validate(|s, _| s.chars().count() <= 40));
+            let input = cx.new(|cx| InputState::new(window, cx).default_value(name).validate(|s, _| s.chars().count() <= scene::NAME_MAX));
             d.naming = Some((id.clone(), input.clone()));
             cx.subscribe_in(&input, window, move |this, input, event: &InputEvent, window, cx| {
                 if this.director.as_ref().and_then(|d| d.naming.as_ref()).is_none_or(|(_, current)| current != input) {
@@ -194,7 +187,7 @@ impl Canvas {
                     .when(d.item == Some(i), |s| s.bg(p.surface_pressed))
                     .hover(|s| s.bg(p.surface_hover))
                     .child(div().size(px(11.)).rounded_full().bg(rgb(color)))
-                    .child(div().min_w_0().flex_1().truncate().t_small().child(item["name"].as_str().unwrap_or_default().to_owned()))
+                    .child(div().min_w_0().flex_1().truncate().t_small().child(scene::item_name(item)))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.focus.focus(window, cx);
                         if let Some(d) = &mut this.director {
@@ -405,7 +398,7 @@ impl Canvas {
             if figure {
                 let mut poses = chips();
                 for name in POSES {
-                    poses = poses.child(choice(name, title(&format!("poses.{name}")), current["pose"] == pose(name), p).on_click(
+                    poses = poses.child(choice(name, title(&format!("poses.{name}")), scene::has_pose(&current["pose"], name), p).on_click(
                         cx.listener(move |this, _, _, cx| {
                             this.edit_scene(cx, |d| motion::step_mut(&mut d.scene["items"][i], d.action)["pose"] = pose(name))
                         }),
@@ -798,7 +791,7 @@ impl Canvas {
                         let item = &d.scene["items"][i];
                         let count = array(&item["steps"]).len();
                         side.child(label(title("name"), p))
-                            .child(item["name"].as_str().unwrap_or_default().to_owned())
+                            .child(scene::item_name(item))
                             .when(item["kind"] == "figure" && !item["source"].is_null(), |side| {
                                 side.child(label(title("character"), p)).child(self.character_picker(item, p, cx))
                             })
