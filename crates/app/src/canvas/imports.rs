@@ -228,7 +228,11 @@ impl Canvas {
         let target = if x >= self.size.0 - self.inspector_width() && self.inspector_width() > 0. {
             self.selected.first().and_then(|id| self.import_target(id))
         } else {
-            self.hit(point, false).and_then(|id| self.import_target(&id))
+            match (self.hit(point, false), self.selected.as_slice()) {
+                (Some(id), _) => self.import_target(&id),
+                (None, [id]) => self.import_target(id),
+                _ => None,
+            }
         };
         if let Some(target) = &target {
             self.select(vec![target.key.clone()], cx);
@@ -448,7 +452,7 @@ impl Canvas {
         if nodes.is_empty() {
             if let Some(target) = target {
                 self.imports.ready = Some(Attachment { target, links, mention });
-            } else {
+            } else if self.selected.is_empty() {
                 self.select(links.iter().filter_map(|i| i["node"].as_str().map(str::to_owned)).collect(), cx);
                 self.bring_into_view();
             }

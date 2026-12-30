@@ -145,6 +145,7 @@ pub(super) enum Completion {
     Draft { retried: bool },
     Version(EntityId, Value),
     Attach(imports::Attachment),
+    Imported,
     MarkedStill,
 }
 
@@ -1011,7 +1012,7 @@ impl Canvas {
     }
 
     pub(super) fn send_import(&mut self, nodes: Vec<Value>, attachment: Option<imports::Attachment>, cx: &mut Context<Self>) {
-        self.enqueue_import(nodes, vec![], attachment.map(Completion::Attach), None, cx);
+        self.enqueue_import(nodes, vec![], Some(attachment.map_or(Completion::Imported, Completion::Attach)), None, cx);
     }
 
     pub(super) fn send_derived(&mut self, nodes: Vec<Value>, source: media::Derivative, marked: bool, cx: &mut Context<Self>) {
@@ -1776,7 +1777,9 @@ impl Canvas {
             let mut attaching = if let Some(Completion::Attach(link)) = command.on_success.as_deref() {
                 self.imports.ready = Some(link.clone());
                 true
-            } else if matches!(command.on_success.as_deref(), Some(Completion::MarkedStill)) {
+            } else if matches!(command.on_success.as_deref(), Some(Completion::MarkedStill))
+                || (matches!(command.on_success.as_deref(), Some(Completion::Imported)) && !self.selected.is_empty())
+            {
                 true
             } else {
                 self.selected = array(&reply["nodes"]).iter().map(|n| key(n).to_owned()).collect();
