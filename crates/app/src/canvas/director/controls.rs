@@ -50,6 +50,15 @@ impl Studio {
         self.playing = None;
     }
 
+    /// 选中当前机位的一个关键帧，画面停在原来的视角
+    fn select_key(&mut self, shot: usize) {
+        self.deselect();
+        self.mode = Mode::Camera;
+        self.shot = shot;
+        self.playing = None;
+        self.last_frame = None;
+    }
+
     fn duplicate_item(&mut self) {
         let Some(i) = self.item else { return };
         let items = self.scene["items"].as_array_mut().unwrap();
@@ -92,10 +101,7 @@ impl Studio {
         let keys = self.camera()["keys"].as_array_mut().unwrap();
         if keys.len() > 1 {
             keys.remove(shot);
-            self.shot = shot.saturating_sub(1);
-            self.item = None;
-            self.mode = Mode::Camera;
-            self.select_view(false);
+            self.select_key(shot.saturating_sub(1));
         }
     }
 
@@ -201,10 +207,7 @@ impl Canvas {
                     cx.listener(move |this, _, window, cx| {
                         this.focus.focus(window, cx);
                         let switch = |d: &mut Studio| {
-                            d.select_view(false);
-                            d.item = None;
-                            d.mode = Mode::Camera;
-                            d.shot = 0;
+                            d.select_key(0);
                             d.scene["active"] = d.scene["cameras"][i]["id"].clone();
                         };
                         if !this.read_only {
@@ -229,11 +232,8 @@ impl Canvas {
                             let name = name_for(array(&d.scene["cameras"]), "camera");
                             let fov = if d.free { 45. } else { num(&active(&d.scene)["fov"]) };
                             let camera = json!({"id":id,"name":name,"fov":fov,"keys":[d.frame(window).0],"seconds":5});
-                            d.select_view(false);
                             d.scene["cameras"].as_array_mut().unwrap().push(camera);
-                            d.item = None;
-                            d.shot = 0;
-                            d.mode = Mode::Camera;
+                            d.select_key(0);
                             d.scene["active"] = json!(id);
                         })
                     },
@@ -536,9 +536,8 @@ impl Canvas {
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.focus.focus(window, cx);
                         if let Some(d) = &mut this.director {
+                            d.select_key(d.shot);
                             d.select_view(false);
-                            d.item = None;
-                            d.mode = Mode::Camera;
                             cx.notify();
                         }
                     })),
@@ -703,10 +702,7 @@ impl Canvas {
                 move |this, _, window, cx| {
                     this.focus.focus(window, cx);
                     if let Some(d) = &mut this.director {
-                        d.shot = i;
-                        d.select_view(false);
-                        d.item = None;
-                        d.mode = Mode::Camera;
+                        d.select_key(i);
                         cx.notify();
                     }
                 },
@@ -721,10 +717,7 @@ impl Canvas {
                         let keys = d.camera()["keys"].as_array_mut().unwrap();
                         if keys.len() < 12 {
                             keys.insert(shot, at.clone());
-                            d.shot = shot;
-                            d.item = None;
-                            d.mode = Mode::Camera;
-                            d.select_view(false);
+                            d.select_key(shot);
                         }
                     })
                 })))
