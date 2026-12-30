@@ -275,6 +275,12 @@ impl Canvas {
                                 item("agent-storyboard", "composer.script.editShots")
                                     .on_click(cx.listener(|this, _, window, cx| this.open_script(window, cx))),
                             );
+                            if self.owner() {
+                                body = body.child(
+                                    item("frame", "canvas.script.expand")
+                                        .on_click(cx.listener(|this, _, window, cx| this.expand_script(window, cx))),
+                                );
+                            }
                         }
                         if has_text {
                             let content = value["text"].as_str().unwrap_or_default().to_owned();
