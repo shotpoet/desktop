@@ -363,7 +363,7 @@ impl Canvas {
         }
         if self.has_comment_drafts() {
             warnings.push(t("canvasComments.leaveUnsaved"));
-        } else if self.unsaved_edits() || self.unsaved_director() {
+        } else if self.unsaved_edits() || self.unsaved_director() || self.unsaved_writes() {
             warnings.push(t("canvasInspector.leaveUnsaved"));
         }
         if self.unsent_assistant(cx) {

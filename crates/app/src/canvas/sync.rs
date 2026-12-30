@@ -4,6 +4,7 @@ mod batch;
 mod cover;
 mod creation;
 mod cuts;
+mod dependents;
 mod document;
 mod movement;
 
@@ -46,6 +47,7 @@ pub(super) enum Queued {
 pub(super) enum PendingHistory {
     Verify { command: std::sync::Arc<Command>, inverse: Command, direction: Direction },
     RetryEdit { command: std::sync::Arc<Command>, direction: Direction },
+    Resume,
 }
 
 impl Queued {
@@ -410,6 +412,9 @@ impl Canvas {
                         this.failed = true;
                         if !initial && let Ok(Err(err)) = result {
                             this.retry_live(full, err, cx);
+                        }
+                        if this.closing && this.writes_stalled() {
+                            this.close(cx);
                         }
                     }
                 }
@@ -1131,6 +1136,15 @@ impl Canvas {
         self.writes.retain(|entry| matches!(entry, Queued::Write(..)));
     }
 
+    /// 写入在等待连接恢复，关闭画布时不再等候
+    pub(super) fn writes_stalled(&self) -> bool {
+        self.failed && !self.busy && self.pending_history.is_some()
+    }
+
+    pub(super) fn unsaved_writes(&self) -> bool {
+        self.writes.iter().filter_map(Queued::command).any(|command| !command.body["viewport"].is_object())
+    }
+
     fn run_next(&mut self, cx: &mut Context<Self>) {
         if self.busy {
             return;
@@ -1455,7 +1469,6 @@ impl Canvas {
                             cx.notify();
                             return;
                         }
-                        this.reshoot_pending.clear();
                         this.cancel_close();
                         let conflict = matches!(err, Error::Status { status: 409, .. });
                         let project_conflict = conflict && command.project_rename().is_some();
@@ -1478,35 +1491,56 @@ impl Canvas {
                         };
                         let derived = matches!(command.guard.as_deref(), Some(Guard::Derive(_) | Guard::Director(_)))
                             && command.body["nodes"][0]["kind"] == "asset";
+                        // 权限变化和整板升级失败时，队列中的写入都不能再提交
+                        let fatal = matches!(err, Error::Unauthorized | Error::WorkspaceGone | Error::Status { status: 403, .. })
+                            || (this.legacy_layout && command.body["upgrade"] == true);
+                        let dropped = if fatal {
+                            std::mem::take(&mut this.writes)
+                                .into_iter()
+                                .filter_map(|entry| match entry {
+                                    Queued::Write(command, direction) => Some((command, direction)),
+                                    Queued::History { .. } => None,
+                                })
+                                .collect()
+                        } else {
+                            dependents::take(&mut this.writes, &command, direction)
+                        };
+                        let failed = || std::iter::once(command.as_ref()).chain(dropped.iter().map(|(command, _)| command));
                         let sent = match direction {
                             Direction::Inspector(id) => Some((id, &command.body["nodes"][0])),
                             _ => None,
                         };
-                        let retry = this.retry_inspector(&err, sent, cx);
+                        let edits = sent.is_some() || dropped.iter().any(|(_, origin)| matches!(origin, Direction::Inspector(_)));
+                        let retry = edits && this.retry_inspector(&err, sent, cx);
                         if realtime
                             && matches!(err, Error::Network(_) | Error::Status { status: 408 | 500..=599, .. })
                             && (command.move_attempt.is_some() || command.edit_patch(direction).is_some())
                             && let Some(inverse) = this.inverse(&command, 200, &Value::Null)
                         {
                             this.pending_history = Some(Box::new(PendingHistory::Verify { command: command.clone(), inverse, direction }));
+                        } else if !this.writes.is_empty()
+                            && matches!(err, Error::Network(_) | Error::Decode(_) | Error::Status { status: 404 | 408 | 500..=599, .. })
+                        {
+                            // 连接恢复并读到最新画布后再提交其余写入
+                            this.pending_history = Some(Box::new(PendingHistory::Resume));
                         }
-                        this.director_error(&err, array(&command.body["nodes"]), cx);
-                        if matches!(command.on_success.as_deref(), Some(Completion::MarkedStill)) {
+                        if failed().any(|command| this.saves_director(command)) {
+                            this.director_error(&err, array(&command.body["nodes"]), cx);
+                        }
+                        if failed().any(|command| matches!(command.on_success.as_deref(), Some(Completion::MarkedStill))) {
                             this.finish_marked_still(&[], cx);
                         }
+                        if let Some(first) = this.reshoot_pending.first()
+                            && failed().any(|command| key(&command.body["nodes"][0]) == first)
+                        {
+                            this.reshoot_pending.clear();
+                        }
                         let edit_conflict = conflict && matches!(direction, Direction::Inspector(_));
-                        this.retain_pending_renames();
-                        for queued in std::mem::take(&mut this.writes).into_iter().rev() {
-                            let Queued::Write(pending, origin) = queued else { continue };
-                            if edit_conflict && pending.move_attempt.is_some() {
-                                this.writes.push_front(Queued::Write(pending, origin));
-                                continue;
-                            }
-                            if matches!(pending.on_success.as_deref(), Some(Completion::MarkedStill)) {
-                                this.finish_marked_still(&[], cx);
-                            }
+                        let launch_dropped = dropped.iter().any(|(command, _)| matches!(command.guard.as_deref(), Some(Guard::Launch(_))));
+                        for (pending, origin) in dropped.iter().rev() {
+                            pending.retain_rename(&mut this.guest_notes);
                             if let Direction::Inspector(id) = origin {
-                                this.inspector_result(id, Some((&pending.body, retry)));
+                                this.inspector_result(*id, Some((&pending.body, retry)));
                             }
                         }
                         match direction {
@@ -1544,11 +1578,19 @@ impl Canvas {
                             translate_server(&err.to_string())
                         };
                         if retry && matches!(direction, Direction::Inspector(_)) {
+                            if launch_dropped {
+                                toast::show(cx, t("canvasInspector.retrying"), false);
+                            }
+                            if this.pending_history.is_none() && !this.writes.is_empty() {
+                                this.run_next(cx);
+                            }
                             cx.notify();
                             return;
                         }
                         if !edit_conflict {
                             toast::error(cx, message);
+                        } else if launch_dropped {
+                            toast::error(cx, t("canvas.run.reason.changed"));
                         }
                         if this.writes.is_empty() {
                             this.load(true, cx);

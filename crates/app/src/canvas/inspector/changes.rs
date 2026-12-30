@@ -597,12 +597,12 @@ impl Canvas {
         sent: Option<(EntityId, &Value)>,
         cx: &mut Context<Self>,
     ) -> bool {
-        // 冲突响应会立即触发画布重读。只核对实际发出的请求，其余排队的节点按新内容续存
+        // 冲突响应会立即触发画布重读，按最新内容核对后再续存
         if let Some((id, _)) = sent
             && matches!(error, shotpoet_core::api::Error::Status { status: 409, .. })
         {
-            for edit in self.inspector.active.iter_mut().chain(&mut self.inspector.held).filter(|e| e.saving > 0) {
-                edit.save_error = Some(if edit.editor.entity_id() == id { SaveError::Rechecking } else { SaveError::Retrying });
+            if let Some(edit) = self.inspector.active.iter_mut().chain(&mut self.inspector.held).find(|e| e.editor.entity_id() == id) {
+                edit.save_error = Some(SaveError::Rechecking);
             }
             return false;
         }
@@ -626,7 +626,9 @@ impl Canvas {
             let _ = this.update(cx, |this, cx| {
                 this.inspector.retry = None;
                 this.inspector.retry_limit = None;
-                if this.inspector.active.iter().chain(&this.inspector.held).any(|e| e.save_error == Some(SaveError::Retrying)) {
+                if this.pending_history.is_some()
+                    || this.inspector.active.iter().chain(&this.inspector.held).any(|e| e.save_error == Some(SaveError::Retrying))
+                {
                     this.load(true, cx);
                 }
             });

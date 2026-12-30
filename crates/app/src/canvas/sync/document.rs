@@ -21,6 +21,15 @@ impl Command {
         .then_some(patch)
     }
 
+    /// 未指定节点时查找另存场景的新节点
+    pub(in crate::canvas) fn saves_scene(&self, id: Option<&str>) -> bool {
+        let scene = |node: &Value| node["scene"].is_object();
+        match id {
+            Some(id) => array(&self.body["nodes"]).iter().any(|node| key(node) == id && scene(node)),
+            None => self.method == Method::POST && (scene(&self.body) || array(&self.body["nodes"]).iter().any(scene)),
+        }
+    }
+
     pub(super) fn edit_confirmed(patch: &Value, nodes: &[Value]) -> bool {
         let id = key(patch);
         let Some(node) = nodes.iter().find(|n| key(n) == id) else { return false };
@@ -117,6 +126,7 @@ impl Canvas {
         let Some(pending) = self.pending_history.take() else { return };
         let (command, inverse, direction) = match *pending {
             PendingHistory::Verify { command, inverse, direction } => (command, inverse, direction),
+            PendingHistory::Resume => return self.run_next(cx),
             PendingHistory::RetryEdit { command, direction } => {
                 // 发出请求后队友又编辑了节点。只在新版本上合并并重试一次
                 let mut command = std::sync::Arc::unwrap_or_clone(command);

@@ -172,7 +172,7 @@ impl Canvas {
             return;
         }
         if self.busy
-            || !self.writes.is_empty()
+            || (!self.writes.is_empty() && !self.writes_stalled())
             || self.fetching
             || self.comment_saving()
             || self.assistant_saving()
