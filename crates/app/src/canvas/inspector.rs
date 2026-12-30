@@ -754,7 +754,7 @@ impl Canvas {
         } else if self.video_prompt_enabled(draft)
             && !matches!(video_edit, "swap" | "motion")
             && !inputs.iter().any(|i| i["role"] == "prompt")
-            && !array(&draft["prompt"]).iter().any(|p| !string(p).trim().is_empty() || p.is_object())
+            && array(&draft["prompt"]).iter().all(|p| string(p).trim().is_empty())
         {
             return Some(t("canvas.run.blocked.prompt"));
         }
