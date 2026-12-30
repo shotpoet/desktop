@@ -70,6 +70,12 @@ impl Canvas {
         preferred.insert(string(&draft[field]["operation"]).to_owned(), string(&draft["model"]).to_owned());
     }
 
+    // 型号目录还没有读到时无法判断，返回空
+    pub(super) fn offers_sound(&self, draft: &Value) -> Option<bool> {
+        let model = self.video_edit_model(draft)?;
+        Some(model["keepAudio"] == true || !array(&draft["videoEdit"]["segments"]).is_empty())
+    }
+
     pub(super) fn fit_video_model(&self, value: &mut Value) {
         let Some(model) = self.video_edit_model(&value["draft"]) else { return };
         let duration = self.media_length(value).unwrap_or(f64::INFINITY);

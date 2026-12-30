@@ -391,6 +391,10 @@ impl Canvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let before = self.inspector.active.as_ref().and_then(|edit| self.offers_sound(&edit.value["draft"]));
+        if before == Some(false) && self.offers_sound(&value["draft"]) == Some(true) {
+            value["draft"]["videoEdit"]["keepAudio"] = json!(true);
+        }
         let edit = self.inspector.active.as_mut().unwrap();
         wiring::clear_replaced_points(array(&edit.value["inputs"]), &mut value);
         edit.value = value;
