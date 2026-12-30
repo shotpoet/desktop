@@ -925,7 +925,7 @@ impl EditingStage {
             ));
         }
 
-        field(label, None, content, p).into_any_element()
+        field(label, None, content, p).relative().child(self.measure(&format!("transition:{which}"))).into_any_element()
     }
 
     fn set_transition(&mut self, target: &TransitionTarget, transition: Option<Transition>, tag: &str, cx: &mut Context<Self>) {

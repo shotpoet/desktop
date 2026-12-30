@@ -23,6 +23,10 @@ use crate::ui::icon;
 /// 拖动或框选时指针离两端多近开始滚动，与每次滚动的距离
 const EDGE_ZONE: f32 = 32.;
 const EDGE_STEP: f32 = 8.;
+/// 指针停在两端时每隔这么久滚动一步
+const EDGE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(16);
+/// 播放时跟随滚动后，播放头离可见区域左端的距离
+const FOLLOW_MARGIN: f32 = 48.;
 
 pub fn lane_height(track: &Track) -> f32 {
     if track.is_main() {
@@ -163,21 +167,90 @@ impl EditingStage {
         self.edge_scroll(position, cx);
     }
 
-    /// 指针靠近两端时滚动时间轴
+    /// 指针靠近两端时持续滚动时间轴，指针不动时也按原位置继续拖动
     fn edge_scroll(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
-        let Some(area) = self.bounds_of("tl-area") else { return };
+        self.edge_pointer = position;
+
+        if self.edge_delta(cx) == 0. {
+            self.edge_task = None;
+            return;
+        }
+        if self.edge_task.is_some() {
+            return;
+        }
+
+        self.edge_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(EDGE_INTERVAL).await;
+
+                let rolling = this.update(cx, |this, cx| {
+                    let delta = this.edge_delta(cx);
+
+                    if this.gesture.is_none() || delta == 0. {
+                        this.edge_task = None;
+                        return false;
+                    }
+
+                    this.scroll.x += delta;
+                    this.drag_to(this.edge_pointer, Modifiers::default(), cx);
+                    cx.notify();
+                    this.edge_task.is_some()
+                });
+
+                if !rolling.unwrap_or(false) {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// 指针停在两端时这一步的滚动量，已到头时为 0
+    fn edge_delta(&self, cx: &App) -> f32 {
+        let Some(area) = self.bounds_of("tl-area") else { return 0. };
         let left = area.origin.x + px(HEADER);
-        let delta = if position.x < left + px(EDGE_ZONE) {
-            -EDGE_STEP
-        } else if position.x > area.origin.x + area.size.width - px(EDGE_ZONE) {
-            EDGE_STEP
+
+        if self.edge_pointer.x < left + px(EDGE_ZONE) {
+            -EDGE_STEP.min(self.scroll.x)
+        } else if self.edge_pointer.x > area.origin.x + area.size.width - px(EDGE_ZONE) {
+            EDGE_STEP.min((self.max_scroll_x(cx) - self.scroll.x).max(0.))
         } else {
             0.
         };
 
-        if delta != 0. {
-            self.scroll.x = (self.scroll.x + delta).max(0.0);
-            cx.notify();
+    /// 时间轴最多能横向滚动的距离
+    fn max_scroll_x(&self, cx: &App) -> f32 {
+        let view = self.bounds_of("tl-area").map_or(800., |bounds| f32::from(bounds.size.width)) - HEADER;
+
+        (INSET + (self.snapshot(cx).1.duration * self.pps(cx)) as f32 + TAIL - view).max(0.)
+    }
+
+    /// 播放时播放头走出可见区域，时间轴逐步滚动到播放头靠左的位置；拖动期间不跟随
+    pub(super) fn follow_playhead(&mut self, cx: &mut Context<Self>) {
+        let store = self.store.read(cx);
+
+        if !store.editing.playing || store.editing.version.is_some() || self.gesture.is_some() {
+            self.follow = None;
+            return;
+        }
+
+        let Some(area) = self.bounds_of("tl-area") else { return };
+        let position = INSET + (store.editing.playhead * store.editing.zoom) as f32;
+        let view = self.follow.unwrap_or(self.scroll.x);
+        let visible = f32::from(area.size.width) - HEADER;
+
+        if position < view + INSET || position > view + visible - EDGE_ZONE {
+            self.follow = Some((position - FOLLOW_MARGIN).clamp(0., self.max_scroll_x(cx)));
+        }
+
+        if let Some(target) = self.follow {
+            let rest = target - self.scroll.x;
+
+            if rest.abs() < 1. {
+                self.scroll.x = target;
+                self.follow = None;
+            } else {
+                self.scroll.x += rest * 0.25;
+            }
         }
     }
 
@@ -538,6 +611,8 @@ impl EditingStage {
     // —— 滚轮 ——
 
     pub(super) fn on_timeline_scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+        self.follow = None;
+
         let delta = event.delta.pixel_delta(px(16.));
         let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
 
@@ -1308,10 +1383,36 @@ impl EditingStage {
                             _ => shotpoet_editor::TransitionPlace::Join,
                         };
                         this.store.update(cx, |store, cx| store.select_items(vec![key], cx));
+                        this.reveal_transition(place, cx);
                     }))
                     .into_any_element(),
             );
         }
+    }
+
+    /// 属性面板换成选中片段的内容后，滚动到这处转场
+    fn reveal_transition(&self, place: &'static str, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(60)).await;
+
+            let _ = this.update(cx, |this, cx| {
+                let Some(field) = this.bounds_of(&format!("transition:{place}")) else { return };
+                let view = this.inspector_scroll.bounds();
+                let mut offset = this.inspector_scroll.offset();
+
+                if field.top() < view.top() {
+                    offset.y += view.top() - field.top();
+                } else if field.bottom() > view.bottom() {
+                    offset.y -= field.bottom() - view.bottom();
+                } else {
+                    return;
+                }
+
+                this.inspector_scroll.set_offset(offset);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// 轨道头：类型图标，视频与文字轨可隐藏，视频与音频轨可静音，各轨可锁定；非主轨悬停时出现删除按钮

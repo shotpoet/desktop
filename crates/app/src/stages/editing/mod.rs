@@ -133,6 +133,11 @@ pub struct EditingStage {
     pub(crate) all_joins: bool,
     /// 时间轴的滚动位置与高度
     pub(crate) scroll: Point<f32>,
+    /// 播放时跟随播放头要滚动到的位置
+    follow: Option<f32>,
+    /// 拖动到时间轴两端时持续滚动的任务与指针位置
+    edge_task: Option<Task<()>>,
+    edge_pointer: Point<Pixels>,
     pub(crate) timeline_height: Option<f32>,
     pub(crate) trimming: Option<(String, bool)>,
     pub(crate) inspector_scroll: ScrollHandle,
@@ -214,6 +219,7 @@ impl EditingStage {
             }
 
             this.synced_playing = state.playing;
+            this.follow_playhead(cx);
 
             if this.painted.elapsed() >= std::time::Duration::from_millis(33) {
                 this.painted = std::time::Instant::now();
@@ -262,6 +268,9 @@ impl EditingStage {
             place: shotpoet_editor::TransitionPlace::Join,
             all_joins: false,
             scroll: point(0., 0.),
+            follow: None,
+            edge_task: None,
+            edge_pointer: Point::default(),
             timeline_height: None,
             trimming: None,
             inspector_scroll: ScrollHandle::new(),
@@ -580,6 +589,12 @@ impl EditingStage {
     }
 
     fn gesture_move(&mut self, position: Point<Pixels>, modifiers: Modifiers, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = window;
+
+        self.drag_to(position, modifiers, cx);
+    }
+
+    fn drag_to(&mut self, position: Point<Pixels>, modifiers: Modifiers, cx: &mut Context<Self>) {
         match self.gesture.as_ref() {
             Some(Gesture::Slider(_)) => self.slider_move(position, cx),
             Some(Gesture::Scrub) => self.scrub_to(position, cx),
@@ -590,12 +605,12 @@ impl EditingStage {
             Some(Gesture::Material(_)) => self.material_move(position, cx),
             None => {}
         }
-
-        let _ = window;
     }
 
     pub(crate) fn gesture_end(&mut self, position: Point<Pixels>, cancel: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(gesture) = self.gesture.take() else { return };
+
+        self.edge_task = None;
 
         match gesture {
             Gesture::Clip(drag) => self.clip_end(drag, cancel, cx),
