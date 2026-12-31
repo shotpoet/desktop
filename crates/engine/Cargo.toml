@@ -7,15 +7,15 @@ publish.workspace = true
 
 # 仅本模块引用 Concat，提交与工作区 `Cargo.toml` 的 `[patch.crates-io]` 一致
 [dependencies]
-concat = { git = 'https://github.com/shotpoet/Concat', rev = 'ba4956555756190885b35a8a452ca8e7070cf5b9', features = ['embedded'] }
-concat-api = { git = 'https://github.com/shotpoet/Concat', rev = 'ba4956555756190885b35a8a452ca8e7070cf5b9' }
-concat-core = { git = 'https://github.com/shotpoet/Concat', rev = 'ba4956555756190885b35a8a452ca8e7070cf5b9' }
-concat-doc = { git = 'https://github.com/shotpoet/Concat', rev = 'ba4956555756190885b35a8a452ca8e7070cf5b9' }
-concat-effects = { git = 'https://github.com/shotpoet/Concat', rev = 'ba4956555756190885b35a8a452ca8e7070cf5b9' }
-concat-export = { git = 'https://github.com/shotpoet/Concat', rev = 'ba4956555756190885b35a8a452ca8e7070cf5b9', features = ['gpu'] }
-concat-host = { git = 'https://github.com/shotpoet/Concat', rev = 'ba4956555756190885b35a8a452ca8e7070cf5b9', features = ['gpu'] }
-concat-media = { git = 'https://github.com/shotpoet/Concat', rev = 'ba4956555756190885b35a8a452ca8e7070cf5b9' }
-concat-vision = { git = 'https://github.com/shotpoet/Concat', rev = 'ba4956555756190885b35a8a452ca8e7070cf5b9' }
+concat = { git = 'https://github.com/shotpoet/Concat', rev = 'b357482e9953fd4c0111acd5b426fd69fef45a71', features = ['embedded'] }
+concat-api = { git = 'https://github.com/shotpoet/Concat', rev = 'b357482e9953fd4c0111acd5b426fd69fef45a71' }
+concat-core = { git = 'https://github.com/shotpoet/Concat', rev = 'b357482e9953fd4c0111acd5b426fd69fef45a71' }
+concat-doc = { git = 'https://github.com/shotpoet/Concat', rev = 'b357482e9953fd4c0111acd5b426fd69fef45a71' }
+concat-effects = { git = 'https://github.com/shotpoet/Concat', rev = 'b357482e9953fd4c0111acd5b426fd69fef45a71' }
+concat-export = { git = 'https://github.com/shotpoet/Concat', rev = 'b357482e9953fd4c0111acd5b426fd69fef45a71', features = ['gpu'] }
+concat-host = { git = 'https://github.com/shotpoet/Concat', rev = 'b357482e9953fd4c0111acd5b426fd69fef45a71', features = ['gpu'] }
+concat-media = { git = 'https://github.com/shotpoet/Concat', rev = 'b357482e9953fd4c0111acd5b426fd69fef45a71' }
+concat-vision = { git = 'https://github.com/shotpoet/Concat', rev = 'b357482e9953fd4c0111acd5b426fd69fef45a71' }
 shotpoet-editor = { path = '../editor' }
 ab_glyph = '0.2'
 fontdb = '0.24'

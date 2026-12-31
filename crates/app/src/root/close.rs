@@ -12,9 +12,7 @@ enum Target {
     Quit,
 }
 
-#[cfg(target_os = "macos")]
 struct Active(WeakEntity<Root>);
-#[cfg(target_os = "macos")]
 impl Global for Active {}
 
 type Prompt = Weak<dyn Fn(&mut Window, &mut App)>;
@@ -27,7 +25,6 @@ pub(super) struct Guard {
 impl Guard {
     pub(super) fn new(window: &Window, cx: &mut Context<Root>) -> Self {
         let root = cx.weak_entity();
-        #[cfg(target_os = "macos")]
         cx.set_global(Active(root.clone()));
         let handle = window.window_handle();
         #[cfg(target_os = "macos")]
@@ -61,6 +58,14 @@ pub(crate) struct NativeExit {
 }
 
 impl Root {
+    /// 客户端绘制的关闭按钮也要先保存工程、处理画布与待发送消息
+    pub(crate) fn close_window(window: &mut Window, cx: &mut App) {
+        let root = cx.try_global::<Active>().and_then(|active| active.0.upgrade());
+        if root.is_some_and(|root| root.update(cx, |root, cx| root.request_exit(Target::Window(window.window_handle()), cx))) {
+            window.remove_window();
+        }
+    }
+
     #[cfg(target_os = "macos")]
     pub(crate) fn quit(cx: &mut App) {
         let root = cx.try_global::<Active>().and_then(|active| active.0.upgrade());

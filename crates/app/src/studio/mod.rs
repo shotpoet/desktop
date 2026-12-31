@@ -11,7 +11,7 @@ use std::{cell::Cell, rc::Rc, sync::Arc, time::Duration};
 use crate::i18n::{Language, language, t};
 use crate::store::AppStore;
 use crate::theme::{ThemeExt, Typography};
-use crate::ui::{TRAFFIC_LIGHTS, button, toast};
+use crate::ui::{button, toast};
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -336,9 +336,12 @@ impl Studio {
 }
 
 impl Render for Studio {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.theme();
-        if self.editor.is_some() && self.error.is_none() {
+        if let Some(editor) = &self.editor
+            && self.error.is_none()
+        {
+            editor.set_window_buttons(chrome::window_buttons(window));
             return div()
                 .relative()
                 .size_full()
@@ -351,24 +354,16 @@ impl Render for Studio {
                 .when_some(self.projects.as_ref(), |d, entries| d.child(self.projects_panel(entries, cx)))
                 .into_any_element();
         }
-        let bar = div()
-            .h_flex()
+        let bar = gpui_kit::component::TitleBar::new()
             .h(px(42.))
-            .pl(px(TRAFFIC_LIGHTS + 12.))
-            .pr_4()
-            .gap_3()
-            .items_center()
-            .flex_none()
-            .border_b_1()
             .border_color(p.alpha2)
             .bg(p.surface)
+            .on_close_window(|_, window, cx| crate::root::Root::close_window(window, cx))
             .child(button::outline("studio-back", t("studio.back")).small().icon("chevron-left").on_click(|_, _, cx| {
                 leave(cx);
             }))
-            .child(
-                div().flex_1().min_w_0().truncate().t_body_strong().window_control_area(WindowControlArea::Drag).child(self.title.clone()),
-            )
-            .child(div().t_body().text_color(p.secondary).child(t("studio.local")));
+            .child(div().flex_1().min_w_0().px_3().truncate().t_body_strong().child(self.title.clone()))
+            .child(div().pr_4().t_body().text_color(p.secondary).child(t("studio.local")));
         let body = if let Some(error) = &self.error {
             div()
                 .v_flex()

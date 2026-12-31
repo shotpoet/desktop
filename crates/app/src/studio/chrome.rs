@@ -2,7 +2,20 @@
 
 use super::*;
 use crate::{store::ExportPhase, theme::Palette};
-use studio::{Action, Color, HostBar, HostColors};
+use studio::{Action, Color, HostBar, HostColors, WindowButtons};
+
+pub(super) fn window_buttons(window: &Window) -> Option<WindowButtons> {
+    let client = cfg!(windows) || (cfg!(target_os = "linux") && matches!(window.window_decorations(), Decorations::Client { .. }));
+    if !client || window.is_fullscreen() {
+        return None;
+    }
+    let controls = window.window_controls();
+    Some(WindowButtons {
+        minimize: window.is_minimizable() && controls.minimize,
+        maximize: window.is_resizable() && controls.maximize,
+        maximized: window.is_maximized(),
+    })
+}
 
 fn color(value: Rgba) -> Color {
     let byte = |c: f32| (c * 255.).round() as u8;
@@ -57,6 +70,8 @@ impl Studio {
             }),
             Action::MoveWindow => window.start_window_move(),
             Action::ZoomWindow => window.zoom_window(),
+            Action::MinimizeWindow => window.minimize_window(),
+            Action::CloseWindow => window.defer(cx, crate::root::Root::close_window),
             Action::Projects => self.open_projects(cx),
             Action::OpenProject(path) => self.switch_project(Some(path), window, cx),
             Action::Media => self.open_library(cx),

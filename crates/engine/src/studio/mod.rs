@@ -2,7 +2,9 @@
 
 use std::path::Path;
 
-pub use concat::embedded::{Action, Button, Color, Cursor, Editor, Event, Frame, HostBar, HostColors, InputMethod, Key, Point, worker};
+pub use concat::embedded::{
+    Action, Button, Color, Cursor, Editor, Event, Frame, HostBar, HostColors, InputMethod, Key, Point, WindowButtons, worker,
+};
 
 pub use concat_host::projects::folder_name as file_name;
 
