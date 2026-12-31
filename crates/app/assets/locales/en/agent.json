@@ -532,6 +532,7 @@
     "export": "Export MP4",
     "exportFailed": "Export failed",
     "exportWriteFailed": "Couldn't write the video to the local folder",
+    "retryUpload": "Retry upload",
     "retry": "Retry",
     "checkTitle": "Export MP4",
     "output": "Output",

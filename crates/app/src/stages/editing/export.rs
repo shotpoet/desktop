@@ -227,10 +227,7 @@ impl ExportDialog {
             normalize: self.normalize,
         };
 
-        self.store.update(cx, |store, cx| {
-            store.dismiss_export(cx);
-            store.start_export(request, cx);
-        });
+        self.store.update(cx, |store, cx| store.start_export(request, cx));
     }
 }
 
@@ -400,7 +397,13 @@ impl Render for ExportDialog {
         let right = solid_button(
             "export-run",
             p,
-            t(if failed.is_some() { "agent.editing.retry" } else { "agent.editing.confirmExport" }),
+            t(if failed.is_none() {
+                "agent.editing.confirmExport"
+            } else if self.store.read(cx).retries_upload(self.resolution, self.fps, self.normalize) {
+                "agent.editing.retryUpload"
+            } else {
+                "agent.editing.retry"
+            }),
             !can_run,
         )
         .when(can_run, |button| button.on_click(cx.listener(|this, _, _, cx| this.run(cx))));

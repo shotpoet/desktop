@@ -191,6 +191,15 @@ impl AppStore {
             .or_else(|| self.board.as_ref()?.upload_title(item))
     }
 
+    /// 片段素材的名称：段落为编号与名称，其余为素材名
+    pub(crate) fn clip_name(&self, item: &Item) -> String {
+        if let Some(shot) = item.shot.as_deref().and_then(|key| self.board.as_ref()?.shots.iter().find(|shot| shot.key == key)) {
+            return format!("{:02} {}", shot.number, shot.name.trim()).trim_end().to_owned();
+        }
+
+        self.clip_title(item).map_or_else(|| t("agent.editing.library"), str::to_owned)
+    }
+
     pub(crate) fn merge_cut_records(&mut self, records: &Value, cx: &mut Context<Self>) {
         merge_sources(self, array(records).iter().flat_map(|g| uploads(g, array(&g["outputs"]))), false, cx);
     }

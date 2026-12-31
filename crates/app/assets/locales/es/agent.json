@@ -532,6 +532,7 @@
     "export": "Exportar MP4",
     "exportFailed": "La exportación falló",
     "exportWriteFailed": "No se pudo guardar el video en la carpeta local",
+    "retryUpload": "Reintentar subida",
     "retry": "Reintentar",
     "checkTitle": "Exportar MP4",
     "output": "Salida",

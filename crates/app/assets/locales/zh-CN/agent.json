@@ -521,6 +521,7 @@
     "export": "导出 MP4",
     "exportFailed": "导出失败",
     "exportWriteFailed": "成片无法写入本地文件夹",
+    "retryUpload": "重新上传",
     "retry": "重试",
     "checkTitle": "导出 MP4",
     "output": "输出",

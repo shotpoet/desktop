@@ -521,6 +521,7 @@
     "export": "匯出 MP4",
     "exportFailed": "匯出失敗",
     "exportWriteFailed": "成片無法寫入本機資料夾",
+    "retryUpload": "重新上傳",
     "retry": "重試",
     "checkTitle": "匯出 MP4",
     "output": "輸出",

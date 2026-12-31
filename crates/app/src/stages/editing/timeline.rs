@@ -727,22 +727,7 @@ impl EditingStage {
             return if text.is_empty() { t("agent.editing.textClip") } else { text.clone() };
         }
 
-        let store = self.store.read(cx);
-
-        if let Some(shot) =
-            item.shot.as_deref().and_then(|key| store.board.as_ref().and_then(|board| board.shots.iter().find(|shot| shot.key == key)))
-        {
-            return if shot.name.trim().is_empty() {
-                format!("{:02}", shot.number)
-            } else {
-                format!("{:02} {}", shot.number, shot.name.trim())
-            };
-        }
-
-        match store.clip_title(item) {
-            Some(title) => title.to_owned(),
-            None => t("agent.editing.library"),
-        }
+        self.store.read(cx).clip_name(item)
     }
 
     /// 时间轴面板
