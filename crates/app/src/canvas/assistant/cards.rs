@@ -1,3 +1,4 @@
+use super::super::inspector;
 use super::*;
 use timeline::Target;
 
@@ -200,7 +201,8 @@ impl Canvas {
                 .filter_map(|id| {
                     let key = id.as_str()?;
                     let node = self.node(key)?;
-                    let eligible = node["kind"] == "draft" || (node["kind"] == "generation" && array(&data["versions"]).contains(id));
+                    let eligible = node["kind"] == "draft"
+                        || (node["kind"] == "generation" && !inspector::tool(node) && array(&data["versions"]).contains(id));
                     (eligible && node["bypass"] != true).then(|| key.to_owned())
                 })
                 .collect();
