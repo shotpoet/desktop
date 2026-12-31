@@ -89,6 +89,8 @@ fn main() {
 
     let app = gpui_kit::application().with_assets(assets::Assets::new());
     #[cfg(target_os = "macos")]
+    platform::terminate::install();
+    #[cfg(target_os = "macos")]
     let raise = {
         let sender = messages.clone();
         let raise = move || {

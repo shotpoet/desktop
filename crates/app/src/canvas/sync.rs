@@ -968,6 +968,14 @@ impl Canvas {
         }
     }
 
+    /// 有内容修改正在保存或排队，只记录视口的请求除外
+    #[cfg(target_os = "macos")]
+    pub(super) fn writing_content(&self) -> bool {
+        let content = |command: &Command| command.body["viewport"].is_null();
+        (self.busy && self.active_write.as_deref().is_none_or(content))
+            || self.writes.iter().any(|entry| entry.command().is_none_or(content))
+    }
+
     pub(super) fn saving_title(&self) -> bool {
         self.active_write
             .as_deref()

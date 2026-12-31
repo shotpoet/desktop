@@ -30,6 +30,8 @@ impl Guard {
         #[cfg(target_os = "macos")]
         cx.set_global(Active(root.clone()));
         let handle = window.window_handle();
+        #[cfg(target_os = "macos")]
+        crate::platform::terminate::attach(handle, cx);
         window.on_window_should_close(cx, move |_, cx| {
             root.update(cx, |root, cx| root.request_exit(Target::Window(handle), cx)).unwrap_or(true)
         });
@@ -63,8 +65,28 @@ impl Root {
     pub(crate) fn quit(cx: &mut App) {
         let root = cx.try_global::<Active>().and_then(|active| active.0.upgrade());
         if root.is_none_or(|root| root.update(cx, |root, cx| root.request_exit(Target::Quit, cx))) {
-            cx.quit();
+            crate::platform::terminate::quit(cx);
         }
+    }
+
+    /// 立即退出会丢失内容或中断保存，此时由 `request_exit` 等待保存或请用户确认
+    #[cfg(target_os = "macos")]
+    pub(crate) fn unsaved(&self, cx: &App) -> bool {
+        let (store, canvas) = self.close_targets(cx);
+        let agent = store.is_some_and(|store| {
+            let state = store.read(cx);
+            state.client.has_session() && !state.client.workspace_gone() && (state.agent_sending() || state.unsent_agent(cx))
+        });
+        agent || canvas.is_some_and(|canvas| canvas.read(cx).unsaved(cx))
+    }
+
+    /// 主工作区与当前显示的画布，访客画布优先
+    fn close_targets(&self, cx: &App) -> (Option<Entity<AppStore>>, Option<Entity<crate::canvas::Canvas>>) {
+        let (store, canvas) = self.shell.as_ref().map_or((None, None), |shell| {
+            let (store, canvas) = shell.read(cx).close_targets();
+            (Some(store), canvas)
+        });
+        (store, self.guest.clone().or(canvas))
     }
 
     /// 只有可以直接关闭时才允许系统执行默认操作
@@ -72,10 +94,7 @@ impl Root {
         if dialog::current(cx).is_some() {
             return false;
         }
-        let (store, canvas) = self.shell.as_ref().map_or((None, None), |shell| {
-            let (store, canvas) = shell.read(cx).close_targets();
-            (Some(store), canvas)
-        });
+        let (store, canvas) = self.close_targets(cx);
         if store.as_ref().is_some_and(|store| store.read(cx).acct.removing_devices) {
             return false;
         }
@@ -87,7 +106,7 @@ impl Root {
         if !exit.ready(cx) {
             return false;
         }
-        if let Some(canvas) = self.guest.clone().or(canvas) {
+        if let Some(canvas) = canvas {
             canvas.update(cx, |canvas, cx| canvas.native_close(exit, cx));
             return false;
         }
@@ -145,7 +164,7 @@ impl NativeExit {
                 .detach();
             }
             #[cfg(target_os = "macos")]
-            Target::Quit => cx.quit(),
+            Target::Quit => crate::platform::terminate::quit(cx),
         }
     }
 }

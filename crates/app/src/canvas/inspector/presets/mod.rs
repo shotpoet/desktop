@@ -270,8 +270,12 @@ impl Canvas {
         self.inspector.presets.session.as_ref().is_some_and(|s| !matches!(s.stage, Stage::Pick { .. }))
     }
 
+    pub(in crate::canvas) fn preset_writing(&self) -> bool {
+        self.inspector.presets.session.as_ref().is_some_and(|s| s.writing)
+    }
+
     pub(in crate::canvas) fn block_preset_exit(&self, cx: &mut App) -> bool {
-        if self.inspector.presets.session.as_ref().is_some_and(|s| s.writing) {
+        if self.preset_writing() {
             toast::show(cx, t("canvasGeneration.saving"), false);
             return true;
         }
