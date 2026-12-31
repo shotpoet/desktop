@@ -286,9 +286,13 @@ impl Canvas {
             self.cancel_drag(cx);
         }
         let pos = self.local(event.position);
-        let world = self.world(pos.0, pos.1);
         self.presence(Some(pos));
         self.scrub(event, cx);
+        self.drag_to(pos, cx);
+    }
+
+    fn drag_to(&mut self, pos: XY, cx: &mut Context<Self>) {
+        let world = self.world(pos.0, pos.1);
         match &mut self.drag {
             None => return,
             Some(Drag::Pan { last, moved, .. }) => {
@@ -339,6 +343,23 @@ impl Canvas {
             }
         }
         cx.notify();
+    }
+
+    // 拖动途中指针位于检查器、小地图等浮层上时，画布收不到移动，由窗口转交
+    fn drag_tracker(&self, cx: &Context<Self>) -> impl IntoElement {
+        let view = cx.entity();
+        canvas(
+            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |_, hitbox, window, _| {
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture && event.pressed_button.is_some() && !hitbox.is_hovered(window) {
+                        view.update(cx, |this, cx| this.drag_to(this.local(event.position), cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_full()
     }
 
     fn wire_sources(&self, source: &str, port: Port) -> Vec<String> {
@@ -736,7 +757,8 @@ impl Canvas {
                 cx.stop_propagation();
             }))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| this.drop_files(paths, window, cx)))
-            .child(self.backdrop(p, lines.clone()));
+            .child(self.backdrop(p, lines.clone()))
+            .when(self.drag.is_some(), |stage| stage.child(self.drag_tracker(cx)));
         for button in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
             let lines = lines.clone();
             stage = stage
