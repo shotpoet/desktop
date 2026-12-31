@@ -34,6 +34,30 @@ pub(in crate::canvas) fn matches_role(source: &Value, role: &str, result: &Value
     }
 }
 
+// 引用的角色与场景换成名称，没有对应的内容时保留括号里的文字
+fn named(text: &str, elements: &[&Value]) -> String {
+    let mut result = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("@[") {
+        let (before, tail) = rest.split_at(start);
+        result.push_str(before);
+        let inner = &tail[2..];
+        match inner.find(['[', ']']) {
+            Some(end) if end > 0 && inner[end..].starts_with(']') => {
+                let key = inner[..end].trim();
+                let found = elements.iter().find(|item| item["id"] == key || item["name"] == key);
+                result.push_str(found.map_or(key, |item| string(&item["name"])));
+                rest = &inner[end + 1..];
+            }
+            _ => {
+                result.push_str("@[");
+                rest = inner;
+            }
+        }
+    }
+    result + rest
+}
+
 pub(in crate::canvas) fn source_text(node: &Value) -> Option<String> {
     if node["kind"] == "text" {
         return node["text"].as_str().map(str::to_owned);
@@ -43,21 +67,17 @@ pub(in crate::canvas) fn source_text(node: &Value) -> Option<String> {
         return None;
     }
     let mut lines: Vec<_> = ["title", "style"].iter().map(|field| string(&script[field]).to_owned()).filter(|s| !s.is_empty()).collect();
-    let mut names = Vec::new();
+    let mut elements = Vec::new();
     for field in ["characters", "scenes"] {
         lines.push(String::new());
         for item in array(&script[field]) {
-            let name = string(&item["name"]);
-            names.push((format!("@[{}]", string(&item["id"])), name));
-            lines.push(format!("- {name}: {}", string(&item["prompt"])));
+            elements.push(item);
+            lines.push(format!("- {}: {}", string(&item["name"]), string(&item["prompt"])));
         }
     }
     lines.push(String::new());
     for (i, shot) in array(&script["shots"]).iter().enumerate() {
-        let mut image = string(&shot["image"]).to_owned();
-        for (token, name) in &names {
-            image = image.replace(token, name);
-        }
+        let image = named(string(&shot["image"]), &elements);
         lines.push(format!("{}. ({}s) {image} {}", i + 1, shot["seconds"], string(&shot["video"])).trim().to_owned());
         if let Some(text) = shot["dialogue"].as_str().filter(|s| !s.is_empty()) {
             lines.push(text.to_owned());

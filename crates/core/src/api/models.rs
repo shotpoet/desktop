@@ -1,7 +1,7 @@
 //! 模型目录与生成开放状态：`GET /api/models`、`/api/generation-availability`、`/api/enhancement` 均不要求登录，
 //! 数据形状与站点 `internal/server/models.go`、`internal/upstream/provider.go` 一致，计价规则与旧前端 `ui/src/models.ts` 一致
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::LazyLock};
 
 use reqwest::header;
 use serde::Deserialize;
@@ -124,6 +124,8 @@ pub struct Capabilities {
     pub max_prompt: i64,
 }
 
+static UNSUPPORTED: LazyLock<Capabilities> = LazyLock::new(Capabilities::default);
+
 /// 产品端可见的模型：`pricing` 的键见 `pricing_key`，图片按张计、视频按秒计，只含已开放的键
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Model {
@@ -203,7 +205,7 @@ impl Model {
         self.pricing.values().copied().filter(|price| *price > 0).min()
     }
 
-    /// 草稿给出参考文件时取对应生成方式的参数，没有分方式的参数时取模型整体的参数
+    /// 草稿给出参考文件时取对应生成方式的参数，没有分方式的参数时取模型整体的参数。模型不能以该方式生成时各项为空
     pub fn capabilities_of(&self, mode: Option<InputMode>) -> &Capabilities {
         let Some(mode) = mode else { return &self.capabilities };
 
@@ -218,7 +220,7 @@ impl Model {
             _ => None,
         };
 
-        by.get(&mode).or(fallback).unwrap_or(&self.capabilities)
+        by.get(&mode).or(fallback).unwrap_or(&UNSUPPORTED)
     }
 
     /// 分辨率已定价的质量档位，按上游顺序排列；模型没有质量档位时为空
