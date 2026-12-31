@@ -21,6 +21,7 @@ use crate::i18n::{t, t_or, t_with};
 use crate::store::{Analysis, PreviewEvent};
 use crate::theme::{Palette, Typography};
 use crate::ui::icon;
+use crate::ui::segmented::segmented_grid;
 
 /// 参数的写入：参数名与新的取值
 type ParamApply = Rc<dyn Fn(&mut EditingStage, &str, f64, &mut Context<EditingStage>)>;
@@ -146,17 +147,18 @@ impl EditingStage {
         self.load_packs(cx);
 
         let kind = self.effects.kind;
-        let tabs = segmented(
-            "effects-kind",
-            KINDS.iter().map(|(value, key)| (t(key), *value == kind)).collect(),
-            p,
-            |index, this, _, cx| {
-                this.effects.kind = KINDS[index].0;
+        let labels: Vec<(PackKind, SharedString)> = KINDS.iter().map(|(value, key)| (*value, t(key).into())).collect();
+        // 一行四项只放得下两个字的名称，更长的排成两行
+        let columns = if labels.iter().any(|(_, label)| label.chars().count() > 2) { 2 } else { KINDS.len() };
+        let stage = cx.entity();
+        let tabs = segmented_grid("effects-kind", labels, &[], &kind, columns, cx, move |kind, _, cx| {
+            stage.update(cx, |this, cx| {
+                this.effects.kind = kind;
                 this.material_scroll.set_offset(point(px(0.), px(0.)));
                 cx.notify();
-            },
-            cx,
-        );
+            });
+        })
+        .into_any_element();
         let basic = match kind {
             PackKind::Transition => Some(self.basic_transitions(p, cx)),
             PackKind::Filter => Some(self.basic_filters(p, cx)),
