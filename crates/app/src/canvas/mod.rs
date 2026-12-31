@@ -178,6 +178,8 @@ pub struct Canvas {
     reshoot_pending: Vec<String>,
     studio: photo::Studio,
     samples: HashMap<String, (String, String)>,
+    // 截取片段时选好但未保存的时段，按视频结果保留
+    segments: HashMap<String, Vec<(f64, f64)>>,
     watch: Option<Task<()>>,
     cut: cut::Cut,
     controls: controls::Controls,
@@ -318,6 +320,7 @@ impl Canvas {
             reshoot_pending: vec![],
             studio: photo::Studio::for_target(target),
             samples: HashMap::new(),
+            segments: HashMap::new(),
             watch: None,
             cut: Default::default(),
             controls: Default::default(),

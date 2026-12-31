@@ -68,6 +68,7 @@ pub(super) struct Studio {
     quoting: Option<Task<()>>,
     quote_failed: bool,
     review: Option<refine::Review>,
+    settings: HashMap<(String, Tool), refine::Settings>,
     last_focus: Option<FocusHandle>,
     sent: Option<(Value, Option<repaint::Prepare>, String)>,
     camera_settings: Value,
@@ -366,7 +367,14 @@ impl Canvas {
         if let Some(Editor::Marks(editor)) = self.studio.editor() {
             editor.update(cx, |s, cx| s.close(cx));
         }
-        self.studio.review = None;
+        if let Some(review) = self.studio.review.take() {
+            let (key, settings) = review.settings(cx);
+            if done {
+                self.studio.settings.remove(&key);
+            } else {
+                self.studio.settings.insert(key, settings);
+            }
+        }
         self.studio.chosen = Default::default();
         if let Some(target) = self.studio.active.take()
             && done

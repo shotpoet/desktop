@@ -292,6 +292,7 @@ impl Canvas {
     fn reset_editors(&mut self, cx: &mut Context<Self>) {
         self.studio = Default::default();
         self.samples.clear();
+        self.segments.clear();
         self.stop_gallery(cx);
         self.viewer = None;
         self.public_share = None;

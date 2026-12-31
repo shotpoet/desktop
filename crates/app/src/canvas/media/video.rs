@@ -142,7 +142,19 @@ impl Canvas {
                     this.submit_extract(video, Some(source), vec![action], None, cx);
                     return;
                 }
-                let display = cx.new(|cx| picker::Picker::new(video, source.clone(), (image, size.w / size.h), duration, clip, start, cx));
+                let segments = this.segments.get(&video.output).cloned();
+                let display = cx.new(|cx| {
+                    let poster = (image, size.w / size.h);
+                    picker::Picker::new(video, source.clone(), poster, duration, clip, start, cx).with_segments(segments)
+                });
+                cx.observe(&display, |this, picker, cx| {
+                    if this.viewer.as_ref().is_some_and(|view| view.entity_id() == picker.entity_id())
+                        && let Some((output, segments)) = picker.read(cx).picked()
+                    {
+                        this.segments.insert(output, segments);
+                    }
+                })
+                .detach();
                 cx.subscribe(&display, move |this, picker, event: &Vec<Extract>, cx| {
                     if !picker.read(cx).saving && !this.fetching {
                         let original = picker.read(cx).original.clone();
@@ -191,6 +203,8 @@ impl Canvas {
             cx.notify();
             return;
         }
+        let clips = jobs.iter().any(|job| matches!(job, Extract::Clip(_, _)));
+        let asset = video.output.clone();
         self.flush_inspector(cx);
         if let Some(editor) = &editor {
             editor.update(cx, |editor, cx| editor.set_saving(true, cx));
@@ -227,6 +241,9 @@ impl Canvas {
             video,
             work,
             move |this, done, saved, cx| {
+                if done && clips {
+                    this.segments.remove(&asset);
+                }
                 if let Some(editor) = editor {
                     if done && this.viewer.as_ref().is_some_and(|view| view.entity_id() == editor.entity_id()) {
                         this.viewer = None;
