@@ -78,6 +78,7 @@ pub enum Menu {
     Compare,
     Choice(Choice),
     Color(color::ColorPick),
+    Library,
 }
 
 /// 选中某一项后的回调：参数为选项的值
@@ -911,6 +912,7 @@ impl EditingStage {
         let panel = timeline::panel_height(&timeline);
         let height = self.timeline_height.unwrap_or_else(|| (panel + 16.0).clamp(248.0, (body_height - 52.0 - 280.0 - 16.0).max(248.0)));
         let preview = self.preview_pane();
+        self.measure_clips(&timeline, cx);
         self.sync_preview(&timeline, cx);
         if self.cut_view == CutView::Dock {
             let root = self.bounds_of("editing-root");

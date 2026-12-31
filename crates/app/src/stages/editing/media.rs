@@ -3,6 +3,7 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
 
 use gpui_kit::*;
+use shotpoet_editor::{SourceKind, Timeline};
 use shotpoet_player::{Frame, MediaInfo, Source, filmstrip_async, probe_async, waveform_async};
 
 use super::EditingStage;
@@ -64,6 +65,27 @@ impl EditingStage {
                 result = start(source) => result.ok().filter(|_| files.active()),
             }
         })
+    }
+
+    /// 读取时间线里没有时长的视频与音频，读到后片段按实际时长排列
+    pub(super) fn measure_clips(&mut self, timeline: &Timeline, cx: &mut Context<Self>) {
+        let store = self.store.read(cx);
+        let files: Vec<_> = timeline
+            .tracks
+            .iter()
+            .flat_map(|track| &track.items)
+            .filter(|item| store.sources.get(&item.key).is_some_and(|source| source.kind != SourceKind::Image && source.duration <= 0.0))
+            .filter_map(|item| file_of(store, item))
+            .collect();
+        let measured: Vec<_> = files
+            .iter()
+            .filter_map(|file| Some((file.id.clone(), self.media_info(file, false, cx)?.duration)))
+            .filter(|(_, seconds)| *seconds > 0.0)
+            .collect();
+
+        if !measured.is_empty() {
+            self.store.update(cx, |store, cx| store.set_media_seconds(measured, cx));
+        }
     }
 
     /// 素材的探测结果，没有读过时在后台读取

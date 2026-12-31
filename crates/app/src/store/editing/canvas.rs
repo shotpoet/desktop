@@ -366,7 +366,6 @@ impl AppStore {
                 this.find_cut_files(false, cx);
                 this.load_audios(cx);
                 this.prefetch_clip_images(cx);
-                this.place_pending_material(cx);
                 if previous.is_some() && previous != this.current_edit_ref().map(edit_id) {
                     this.editing_reset_view(cx);
                 }
@@ -613,10 +612,7 @@ impl AppStore {
         true
     }
 
-    pub(super) fn add_canvas_uploads(&mut self, uploads: &[Upload]) {
-        if self.canvas_board.is_none() {
-            return;
-        }
+    pub(super) fn add_uploads(&mut self, uploads: &[Upload]) {
         let Some(board) = self.board.as_mut() else { return };
         let mut ids: std::collections::HashMap<_, _> =
             board.uploads.iter().enumerate().map(|(i, upload)| (upload.output.id.clone(), i)).collect();

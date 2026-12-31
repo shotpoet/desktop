@@ -380,7 +380,18 @@ impl Workspace {
         (output.deleted_at.is_none()).then_some(output)
     }
 
-    /// 剪辑片段的素材信息：段落媒体按标识在镜头里找，上传文件按产物标识找；文字片段与找不到的素材为 `None`。
+    /// 按产物标识找资源库的文件：先找上传文件，再找生成的产物
+    pub fn file_output(&self, id: &str) -> Option<(Option<&Generation>, &Output)> {
+        if let Some(upload) = self.uploads.iter().find(|upload| upload.output.id == id) {
+            return Some((None, &upload.output));
+        }
+
+        self.generations
+            .iter()
+            .find_map(|generation| generation.outputs.iter().find(|output| output.id == id).map(|output| (Some(generation), output)))
+    }
+
+    /// 剪辑片段的素材信息：段落媒体按标识在镜头里找，资源库的文件按产物标识找；文字片段与找不到的素材为 `None`。
     /// 时长取产物自己的时长，没有时取生成请求的时长；`src` 为预览图地址
     pub fn source_of(&self, item: &Item) -> Option<SourceInfo> {
         let (generation, output) = if let Some(key) = item.media.as_deref() {
@@ -388,8 +399,7 @@ impl Workspace {
             let generation = media.generation.as_deref().and_then(|generation| self.generations.iter().find(|item| item.key == generation));
             (generation, self.output(media.generation.as_deref(), media.output, media.upload.as_deref())?)
         } else {
-            let name = item.upload.as_deref()?;
-            (None, &self.uploads.iter().find(|upload| upload.output.id == name)?.output)
+            self.file_output(item.upload.as_deref()?)?
         };
 
         let kind = match output.kind.as_str() {
@@ -414,8 +424,7 @@ impl Workspace {
             let media = self.shots.iter().flat_map(|shot| shot.media.iter()).find(|media| media.key == key)?;
             self.output(media.generation.as_deref(), media.output, media.upload.as_deref())?
         } else {
-            let name = item.upload.as_deref()?;
-            &self.uploads.iter().find(|upload| upload.output.id == name)?.output
+            self.file_output(item.upload.as_deref()?)?.1
         };
 
         output.file.clone().or_else(|| output.image.clone())
@@ -424,8 +433,14 @@ impl Workspace {
     /// 上传文件的名称
     pub fn upload_title(&self, item: &Item) -> Option<&str> {
         let name = item.upload.as_deref()?;
+        let title = match self.uploads.iter().find(|upload| upload.output.id == name) {
+            Some(upload) => upload.display_name(),
+            None => self.file_output(name).map(|(generation, output)| {
+                output.display_name().unwrap_or_else(|| generation.map_or("", |generation| generation.title.as_str()))
+            })?,
+        };
 
-        self.uploads.iter().find(|upload| upload.output.id == name).map(Upload::display_name).filter(|title| !title.is_empty())
+        Some(title).filter(|title| !title.is_empty())
     }
 
     /// 资产当前版本的预览图地址，当前版本找不到时取最后一个版本

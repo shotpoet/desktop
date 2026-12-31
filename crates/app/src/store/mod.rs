@@ -516,6 +516,7 @@ impl AppStore {
     pub fn rebuild_sources(&mut self) {
         self.sources_revision = self.sources_revision.wrapping_add(1);
         self.sources.clear();
+        self.fill_seconds();
 
         let Some(board) = self.board.as_ref() else { return };
         self.selection.prune(board);

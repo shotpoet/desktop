@@ -241,6 +241,7 @@ impl EditingStage {
             Menu::Compare => "pill:compare".to_owned(),
             Menu::Choice(choice) => choice.anchor.clone(),
             Menu::Color(pick) => pick.anchor.clone(),
+            Menu::Library => "material-add".to_owned(),
         };
         let bounds = self.bounds_of(&anchor)?;
         let position = point(bounds.origin.x, bounds.origin.y + bounds.size.height + px(4.));
@@ -252,6 +253,7 @@ impl EditingStage {
             Menu::Compare => (360., self.comparison_menu(p, cx)),
             Menu::Choice(choice) => (f32::from(bounds.size.width).max(120.), self.choice_menu(choice, p, cx)),
             Menu::Color(pick) => (232., self.color_menu(&pick, p, cx)),
+            Menu::Library => (320., self.library_menu(p, cx)),
         };
 
         let panel = div()

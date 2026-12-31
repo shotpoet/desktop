@@ -118,7 +118,7 @@ fn clip(node: &Value, posters: &super::posters::Posters) -> Option<Material> {
     Some(Material { kind, item, seconds })
 }
 
-fn uploads(record: &Value, outputs: &[Value]) -> impl Iterator<Item = Upload> {
+pub(crate) fn outputs_of(record: &Value, outputs: &[Value]) -> impl Iterator<Item = Upload> {
     outputs.iter().filter_map(move |o| {
         let mut out: Output = serde_json::from_value(o.clone()).ok()?;
         if out.id.is_empty() || out.status != "succeeded" || out.deleted_at.is_some() || o["pending"] == true {
@@ -201,7 +201,7 @@ impl AppStore {
     }
 
     pub(crate) fn merge_cut_records(&mut self, records: &Value, cx: &mut Context<Self>) {
-        merge_sources(self, array(records).iter().flat_map(|g| uploads(g, array(&g["outputs"]))), false, cx);
+        merge_sources(self, array(records).iter().flat_map(|g| outputs_of(g, array(&g["outputs"]))), false, cx);
     }
 }
 
@@ -345,7 +345,7 @@ impl Canvas {
             missing.extend(
                 outputs.iter().filter(|out| !out["deletedAt"].is_null() || out["pending"] == true).filter_map(|out| out["id"].as_str()),
             );
-            for mut upload in uploads(record, outputs) {
+            for mut upload in outputs_of(record, outputs) {
                 if upload.output.kind == "video"
                     && output(n)["id"] == upload.output.id
                     && layout::output_seconds(output(n)).is_none()
