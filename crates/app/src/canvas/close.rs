@@ -66,7 +66,7 @@ impl Guard {
                 && matches!(key, "enter" | "escape" | "tab" | "up" | "down")
                 && (mods == Modifiers::default() || (key == "tab" && mods == Modifiers { shift: true, ..Default::default() }))
                 && ui::dialog::current(app).is_none()
-                && canvas.update(app, |this, cx| this.preset_key(key, mods.shift, window, cx))
+                && canvas.update(app, |this, cx| this.preset_key(key, mods.shift, window, cx) || this.additions_key(key, window, cx))
             {
                 app.stop_propagation();
             }

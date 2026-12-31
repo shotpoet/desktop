@@ -413,6 +413,20 @@ impl Canvas {
             .map(|n| key(n).to_owned())
     }
 
+    pub(in crate::canvas::panels) fn add_resource(&mut self, item: &Item, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.owner() || self.denied || self.closing {
+            return;
+        }
+        if let Some(id) = self.placed_resource(item) {
+            self.panel = None;
+            self.anchor = None;
+            self.reveal(id, window, cx);
+            toast::show(cx, t("canvas.alreadyHere"), false);
+        } else {
+            self.place_resource(item.entry(), &item.kind, &item.output, cx);
+        }
+    }
+
     fn choose_resource(&mut self, panel: Panel, item: &Item, at: Option<XY>, window: &mut Window, cx: &mut Context<Self>) {
         if !self.owner() || self.denied || self.panel != Some(panel) || self.closing {
             return;

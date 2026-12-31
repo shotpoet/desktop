@@ -236,6 +236,8 @@ impl Canvas {
                 self.anchor = Some(pos);
             } else {
                 self.add_menu(vec![], Some(pos), cx);
+                self.search_additions(window, cx);
+                window.prevent_default();
             }
         } else {
             if !multi {

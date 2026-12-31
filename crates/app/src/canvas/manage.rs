@@ -15,7 +15,7 @@ pub(super) fn member_frame<'a>(node: &'a Value, pending: &HashMap<&str, &'a str>
 #[derive(Default)]
 pub(super) struct Manage {
     pub(super) list: panels::List,
-    templates: templates::Templates,
+    pub(super) templates: templates::Templates,
     pub(super) frame: String,
     pub(super) cover: sync::Coverage,
     created_frame: Option<String>,
