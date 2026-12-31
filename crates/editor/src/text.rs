@@ -1,6 +1,6 @@
 //! 文字片段：字体、样式预设、入场与出场动画的效果；字号、行距与文字框宽度都按画面尺寸换算，与分辨率无关
 
-use crate::model::{Item, TextAnimation, TextStyle, Transform};
+use crate::model::{Item, TextAnimation, TextStyle, Transform, Transition, TransitionKind};
 use crate::ops::new_key;
 
 /// 字体：系统字体，按无衬线、衬线、圆体与等宽四类给出字体栈
@@ -180,6 +180,82 @@ pub fn text_item(preset: TextPresetKey, start: f64) -> Item {
     }
 }
 
+/// 片头模板里的一段文字
+#[derive(Clone, Debug, PartialEq)]
+pub struct OpeningText {
+    pub role: TextPresetKey,
+    pub start: f64,
+    pub duration: f64,
+    pub style: TextStyle,
+    pub transform: Transform,
+    pub animation: TextAnimation,
+}
+
+/// 片头模板：一组错开入场、一起退场的文字，与主轨的片头转场
+#[derive(Clone, Debug, PartialEq)]
+pub struct Opening {
+    pub key: &'static str,
+    pub intro: Transition,
+    pub texts: [OpeningText; 2],
+}
+
+pub fn openings() -> [Opening; 4] {
+    let base = TextStyle { stroke: Some(0.0), ..default_text_style() };
+    let styled = |font: &str, size: f64, weight: u16| TextStyle { font: font.into(), size, weight, ..base.clone() };
+    let label = |style: TextStyle, background: &str| TextStyle {
+        color: "#111111".into(),
+        shadow: Some(false),
+        background: Some(background.into()),
+        ..style
+    };
+    let left = |style: TextStyle| TextStyle { align: "left".into(), ..style };
+    let text = |role, (start, duration): (f64, f64), style, y: f64, (enter, out, seconds): (&str, &str, f64)| OpeningText {
+        role,
+        start,
+        duration,
+        style,
+        transform: Transform { y, ..Transform::IDENTITY },
+        animation: TextAnimation { enter: enter.into(), out: out.into(), duration: seconds },
+    };
+    let intro = |kind, duration| Transition { kind, duration };
+    use TextPresetKey::{Subtitle, Title};
+
+    [
+        Opening {
+            key: "cinema",
+            intro: intro(TransitionKind::Black, 1.5),
+            texts: [
+                text(Title, (0.6, 3.4), styled("serif", 0.085, 700), -0.04, ("fade", "fade", 1.0)),
+                text(Subtitle, (1.4, 2.6), styled("serif", 0.032, 400), 0.06, ("fade", "fade", 0.8)),
+            ],
+        },
+        Opening {
+            key: "impact",
+            intro: intro(TransitionKind::White, 0.4),
+            texts: [
+                text(Title, (0.2, 2.3), TextStyle { line_height: 1.1, ..styled("sans", 0.1, 700) }, -0.02, ("pop", "zoom", 0.35)),
+                text(Subtitle, (0.6, 1.9), label(styled("sans", 0.036, 700), "#ffffff"), 0.1, ("rise", "fade", 0.35)),
+            ],
+        },
+        Opening {
+            key: "typewriter",
+            intro: intro(TransitionKind::Black, 0.6),
+            texts: [
+                text(Title, (0.4, 3.6), left(styled("mono", 0.05, 700)), 0.24, ("typewriter", "fade", 1.2)),
+                text(Subtitle, (1.7, 2.3), left(styled("mono", 0.03, 400)), 0.32, ("typewriter", "fade", 0.9)),
+            ],
+        },
+        Opening {
+            key: "chapter",
+            intro: intro(TransitionKind::Black, 0.8),
+            texts: [
+                text(Subtitle, (0.3, 3.2), label(styled("rounded", 0.032, 700), "#ffd84d"), -0.1, ("pop", "fade", 0.4)),
+                text(Title, (0.6, 2.9), styled("rounded", 0.075, 700), 0.0, ("rise", "fade", 0.5)),
+            ],
+        },
+    ]
+}
+
 /// 片段的文字样式
 pub fn style_of(item: &Item) -> TextStyle {
     item.style.clone().unwrap_or_else(default_text_style)
@@ -194,8 +270,13 @@ pub struct TextMotion {
     pub reveal: f64,
 }
 
+impl TextMotion {
+    /// 没有动画或动画已经播放完
+    pub const DONE: TextMotion = TextMotion { opacity: 1.0, dy: 0.0, scale: 1.0, reveal: 1.0 };
+}
+
 pub fn text_motion(item: &Item, local: f64, length: f64) -> TextMotion {
-    let mut result = TextMotion { opacity: 1.0, dy: 0.0, scale: 1.0, reveal: 1.0 };
+    let mut result = TextMotion::DONE;
     let Some(animation) = &item.animation else { return result };
 
     let duration = (if animation.duration != 0.0 { animation.duration } else { 0.4 }).min(length / 2.0).max(0.05);

@@ -1,6 +1,8 @@
 //! `shotpoet.com` 的成片标识：上传到站点的成片由站点标识，存在本机的一份由客户端补上
 
-use super::{Board, ExportPhase, ExportRequest, Failure, Path, Pipeline, Resolution, Shared, client_key, material_of, media_output, set};
+use super::{
+    Board, ExportPhase, ExportRequest, Failure, Film, PathBuf, Pipeline, Resolution, Shared, client_key, material_of, media_output, set,
+};
 use crate::i18n::t;
 use shotpoet_editor::{Item, Timeline, TrackKind};
 
@@ -33,39 +35,45 @@ pub fn has_generated(board: &Board, timeline: &Timeline) -> bool {
     })
 }
 
-/// 需要标识时把 `film` 换成带标识的副本，失败时删除 `film`
-pub(super) async fn apply(context: &Pipeline, request: &ExportRequest, shared: &Shared, film: &Path) -> Result<(), Failure> {
-    if !context.generated {
-        return Ok(());
+/// 把成片换成带标识的一份，已经换过时不再处理
+pub(super) async fn apply(context: &Pipeline, request: &ExportRequest, shared: &Shared, film: &mut Film) -> Result<(), Failure> {
+    if let Some(copy) = copy(context, request, shared, film).await? {
+        std::fs::rename(copy, &film.path).map_err(|_| Failure::Message(t("agent.editing.exportWriteFailed")))?;
+        film.marked = true;
+    }
+
+    Ok(())
+}
+
+/// 另存一份带标识的副本并返回它的位置，成片保持原样；不需要标识时返回 `None`
+pub(super) async fn copy(context: &Pipeline, request: &ExportRequest, shared: &Shared, film: &Film) -> Result<Option<PathBuf>, Failure> {
+    if !context.generated || film.marked {
+        return Ok(None);
     }
 
     let resolution = Resolution::parse(&request.resolution).unwrap_or(Resolution::P1080);
-    let (input, output) = (film.to_owned(), film.with_extension("marked.mp4"));
+    let output = film.path.with_extension("marked.mp4");
+    let (input, target) = (film.path.clone(), output.clone());
     let (fps, progress, cancel) = (request.fps, shared.clone(), context.cancel.clone());
 
     set(shared, ExportPhase::Rendering(0.0));
 
-    let marked = tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         shotpoet_exporter::mark_generated(
             &input,
-            &output,
+            &target,
             &client_key(),
             resolution,
             fps,
             move |state| set(&progress, ExportPhase::Rendering(state.fraction())),
             &cancel,
-        )?;
-        std::fs::rename(&output, &input).map_err(shotpoet_exporter::ExportError::Io)
+        )
     })
     .await
-    .map_err(|_| Failure::Message(t("agent.editing.exportFailed")))
-    .and_then(|result| result.map_err(Failure::from));
+    .map_err(|_| Failure::Message(t("agent.editing.exportFailed")))?
+    .map_err(Failure::from)?;
 
-    if marked.is_err() {
-        let _ = std::fs::remove_file(film);
-    }
-
-    marked
+    Ok(Some(output))
 }
 
 #[cfg(test)]

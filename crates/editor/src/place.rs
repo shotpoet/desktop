@@ -1,10 +1,10 @@
 //! 把片段放进时间线：找空闲轨道、加入素材与文字、分离原声、设置主轨转场
 
 use crate::interaction::{DropTarget, DropTrack, MaterialKind};
-use crate::layout::Layout;
+use crate::layout::{Layout, Placement};
 use crate::model::{Item, Timeline, Track, TrackKind, Transform, Transition, TransitionKind};
 use crate::ops::{Edited, find_item, new_key};
-use crate::text::{TextPresetKey, text_item};
+use crate::text::{Opening, TextPresetKey, text_item};
 
 /// 叠加轨上的视频与图片（画中画）默认缩小到 40% 放在右上角
 pub const OVERLAY_TRANSFORM: Transform = Transform { x: 0.25, y: -0.25, scale: 0.4, rotation: 0.0, flip_x: None, flip_y: None };
@@ -133,6 +133,57 @@ pub fn add_text(timeline: &Timeline, layout: &Layout, preset: TextPresetKey, now
     let created = item.key.clone();
 
     Edited { timeline: place_on_track(timeline, TrackKind::Text, item, DEFAULT_SECONDS, layout), created }
+}
+
+/// 加入片头模板：各段文字从时间线开头起放到空闲的文字轨，主轨换上模板的片头转场；主轨比片头短时，文字在主轨结尾处结束，至少留 1 秒。
+/// `label` 给出各段文字的内容；返回标题片段与文字都已显示的一刻
+pub fn add_opening(timeline: &Timeline, layout: &Layout, opening: &Opening, label: impl Fn(TextPresetKey) -> String) -> (Edited, f64) {
+    let mut next = timeline.clone();
+    let mut layout = layout.clone();
+    let mut end = f64::INFINITY;
+
+    // 有素材的时长还没读到时不按主轨的长度截短
+    let measured = timeline
+        .tracks
+        .iter()
+        .flat_map(|track| &track.items)
+        .all(|item| layout.placements.get(&item.key).is_some_and(|place| place.length > 0.0));
+
+    if let Some(track) = next.tracks.iter_mut().find(|track| track.is_main() && !track.items.is_empty()) {
+        track.intro = Some(opening.intro);
+
+        if measured {
+            end = track.items.iter().map(|item| layout.placements[&item.key]).map(|place| place.start + place.length).fold(0.0, f64::max);
+        }
+    }
+
+    let mut created = String::new();
+    let mut shown: f64 = 0.0;
+
+    for text in &opening.texts {
+        let length = text.duration.min((end - text.start).max(1.0));
+        let item = Item {
+            key: new_key(),
+            text: Some(label(text.role)),
+            style: Some(text.style.clone()),
+            transform: Some(text.transform),
+            animation: Some(text.animation.clone()),
+            duration: Some(length),
+            start: Some(text.start),
+            ..Default::default()
+        };
+        let key = item.key.clone();
+
+        place_in(&mut next.tracks, TrackKind::Text, item, length, &layout);
+        layout.placements.insert(key.clone(), Placement { start: text.start, length, track: 0, index: 0, overlap: 0.0 });
+        shown = shown.max(text.start + text.animation.duration);
+
+        if text.role == TextPresetKey::Title {
+            created = key;
+        }
+    }
+
+    (Edited { timeline: next, created }, shown)
 }
 
 /// 分离原声：视频片段静音，同一素材的声音成为音频轨上的片段，起点、入出点、速度、音量（含音量关键帧）与淡入淡出相同
@@ -417,5 +468,27 @@ mod tests {
 
         assert!(cleared.tracks[0].intro.is_none());
         assert!(edge_transition_kinds().len() == 10 && overlay_transition_kinds().len() == 9);
+    }
+
+    #[test]
+    fn opening_ends_with_the_main_track() {
+        let mut timeline = empty_timeline();
+
+        timeline.tracks[0].items = vec![Item { duration: Some(3.0), ..clip("a", 3.0) }];
+
+        let layout = Layout {
+            placements: [("a".to_owned(), Placement { start: 0.0, length: 3.0, track: 0, index: 0, overlap: 0.0 })].into(),
+            duration: 3.0,
+        };
+        let [cinema, ..] = crate::text::openings();
+        let (edited, shown) = add_opening(&timeline, &layout, &cinema, |role| role.as_str().to_owned());
+        let tracks = &edited.timeline.tracks;
+
+        // 标题与副标题时间重叠，分在两条文字轨上，都在主轨结尾处结束
+        assert_eq!(tracks.iter().map(|track| track.kind).collect::<Vec<_>>(), [TrackKind::Text, TrackKind::Text, TrackKind::Video]);
+        assert_eq!((tracks[1].items[0].text.as_deref(), tracks[1].items[0].duration), (Some("title"), Some(2.4)));
+        assert_eq!((tracks[0].items[0].text.as_deref(), tracks[0].items[0].duration), (Some("subtitle"), Some(1.6)));
+        assert_eq!((tracks[2].intro, tracks[1].items[0].key == edited.created), (Some(cinema.intro), true));
+        assert!((shown - 2.2).abs() < 1e-9);
     }
 }

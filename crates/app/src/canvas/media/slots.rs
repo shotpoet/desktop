@@ -4,7 +4,6 @@ use std::rc::{Rc, Weak};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(in crate::canvas) enum Op {
-    Import,
     Audio,
     Extract,
     Picture,

@@ -5,15 +5,16 @@ use gpui_kit::component::input::Textarea;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use shotpoet_editor::{
-    ColorField, CropSide, Item, KeyframeProp, Layout, SourceKind, TEXT_COLORS, TEXT_MOTIONS, TEXT_OUT_MOTIONS, TRANSITION_KINDS,
-    TextAnimation, TextStyle, Timeline, TrackKind, Transform, Transition, TransitionKind, edge_transition_kinds, find_item, has_keyframes,
-    keyframe_at, overlay_transition_kinds, remove_keyframe, set_keyframe, set_value, value_at,
+    ColorField, CropSide, FILTER_PRESETS, Item, KeyframeProp, Layout, SourceKind, TEXT_COLORS, TEXT_MOTIONS, TEXT_OUT_MOTIONS,
+    TRANSITION_KINDS, TextAnimation, TextStyle, Timeline, TrackKind, Transform, Transition, TransitionKind, edge_transition_kinds,
+    find_item, has_keyframes, keyframe_at, overlay_transition_kinds, remove_keyframe, set_keyframe, set_value, value_at,
 };
 
-use super::EditingStage;
-use super::panels::{FILTER_PRESETS, parse_color};
+use super::color::{ColorCallback, ColorPick, color_wheel};
+use super::panels::parse_color;
 use super::timeline::{diamond, transition_label, transition_value};
 use super::widgets::{Tip as _, chip, field, inset_ring, reset_button, section, segmented, switch};
+use super::{EditingStage, Menu};
 use crate::i18n::{t, t_with};
 use crate::theme::{Palette, Typography};
 use crate::ui::icon;
@@ -925,7 +926,7 @@ impl EditingStage {
             ));
         }
 
-        field(label, None, content, p).into_any_element()
+        field(label, None, content, p).relative().child(self.measure(&format!("transition:{which}"))).into_any_element()
     }
 
     fn set_transition(&mut self, target: &TransitionTarget, transition: Option<Transition>, tag: &str, cx: &mut Context<Self>) {
@@ -1519,7 +1520,7 @@ impl EditingStage {
         cx: &mut Context<Self>,
         on_pick: impl Fn(&mut EditingStage, Option<String>, &mut Context<EditingStage>) + 'static,
     ) -> AnyElement {
-        let on_pick = std::rc::Rc::new(on_pick);
+        let on_pick: ColorCallback = std::rc::Rc::new(on_pick);
         let mut row = div().h_flex().flex_wrap().gap(px(6.)).items_center();
 
         if none {
@@ -1559,7 +1560,29 @@ impl EditingStage {
             );
         }
 
-        row.into_any_element()
+        // 色板之外的颜色
+        let anchor = format!("{id}-custom");
+        let custom = value.as_deref().is_some_and(|value| !TEXT_COLORS.contains(&value));
+        let current = value.unwrap_or_else(|| "#ffffff".to_owned());
+
+        row.child(
+            div()
+                .id(SharedString::from(anchor.clone()))
+                .relative()
+                .size(px(24.))
+                .rounded_full()
+                .cursor_pointer()
+                .child(color_wheel())
+                .when(custom, |swatch| {
+                    swatch.child(div().absolute().top_0().left_0().size_full().rounded_full().border_2().border_color(p.accent))
+                })
+                .child(self.measure(&anchor))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.menu = Some(Menu::Color(ColorPick::new(anchor.clone(), &current, on_pick.clone())));
+                    cx.notify();
+                })),
+        )
+        .into_any_element()
     }
 }
 

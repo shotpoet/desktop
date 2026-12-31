@@ -199,6 +199,7 @@ pub struct Trimmed {
 
 /// 修剪片段：`delta` 为指针相对按下时的位移（时间线上的秒）。`item` 取按下时的片段与布局，每次移动都从它算起。
 /// 视频与音频调入点与出点（按 24 帧对齐、出点不超过文件、至少 `MIN_LENGTH` 秒时间线长度），图片、文字与素材未知的片段调时长；
+/// 已经不足 `MIN_LENGTH` 秒的片段左端只能向左拉长；
 /// 非主轨调入点时起点跟着移动、右端不动；出点到文件末尾时记为 0
 pub fn trim_item<'a>(
     timeline: &Timeline,
@@ -230,7 +231,7 @@ pub fn trimmed_clip(item: &Item, place: Placement, main: bool, source: Option<&S
 
         match side {
             TrimSide::In => {
-                let value = clamp(snap_to_frame(span.0 + delta * speed, EDITOR_FPS), 0.0, span.1 - MIN_LENGTH * speed);
+                let value = clamp(snap_to_frame(span.0 + delta * speed, EDITOR_FPS), 0.0, span.0.max(span.1 - MIN_LENGTH * speed));
 
                 patch.source_in = Some(round3(value));
                 shift = (value - span.0) / speed;
@@ -253,7 +254,7 @@ pub fn trimmed_clip(item: &Item, place: Placement, main: bool, source: Option<&S
     } else {
         match side {
             TrimSide::In => {
-                let change = clamp(delta, if main { f64::NEG_INFINITY } else { -place.start }, place.length - MIN_LENGTH);
+                let change = clamp(delta, if main { f64::NEG_INFINITY } else { -place.start }, (place.length - MIN_LENGTH).max(0.0));
 
                 patch.duration = Some(round3(place.length - change));
                 shift = change;
@@ -390,5 +391,41 @@ mod tests {
         let text = &result.timeline.tracks[2].items[0];
 
         assert_eq!((text.start, text.duration), (Some(0.0), Some(3.0)));
+    }
+
+    #[test]
+    fn trimming_short_clips_never_goes_negative() {
+        let (mut timeline, sources) = setup();
+        let resolve = |item: &Item| sources.get(&item.key);
+
+        timeline.tracks[1].items[0].source_out = Some(0.3);
+        timeline.tracks[1].items[1] = Item { source_in: Some(2.0), speed: Some(4.0), ..clip("b", 2.8) };
+        timeline.tracks[0].items[0] = Item { start: Some(0.0), ..clip("o", 0.3) };
+        timeline.tracks[2].items[0] = Item { start: Some(0.0), duration: Some(0.3), ..timeline.tracks[2].items[0].clone() };
+
+        let layout = layout_timeline(&timeline, resolve);
+
+        for (key, start) in [("a", 0.0), ("b", 2.0), ("o", 0.0)] {
+            for delta in [-0.2, 0.0, 0.2] {
+                let result = trim_item(&timeline, &layout, resolve, key, TrimSide::In, delta).unwrap();
+                let item = crate::ops::find_item(&result.timeline, key).unwrap().1;
+                let value = item.source_in.unwrap();
+
+                assert!(value >= 0.0 && value <= start && item.start.unwrap_or(0.0) >= 0.0, "{key} {delta}: {value}");
+                assert!(result.shift <= 0.0);
+            }
+        }
+
+        // 原地按下不改变长度
+        let result = trim_item(&timeline, &layout, resolve, "b", TrimSide::In, 0.0).unwrap();
+
+        assert_eq!((result.timeline.tracks[1].items[1].source_in, result.shift), (Some(2.0), 0.0));
+
+        for delta in [-0.2, 0.0, 0.2] {
+            let result = trim_item(&timeline, &layout, resolve, "x", TrimSide::In, delta).unwrap();
+            let text = &result.timeline.tracks[2].items[0];
+
+            assert_eq!((text.start, text.duration), (Some(0.0), Some(0.3)));
+        }
     }
 }

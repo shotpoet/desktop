@@ -3,17 +3,33 @@
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use shotpoet_editor::{TRANSITION_KINDS, TransitionPlace, edge_transition_kinds, text_presets};
+use shotpoet_editor::{
+    FILTER_PRESETS, FontKey, OpeningText, TRANSITION_KINDS, TextPresetKey, TextStyle, TransitionPlace, edge_transition_kinds, openings,
+    text_presets,
+};
 
 use super::EditingStage;
 use super::timeline::{transition_label, transition_value};
 use super::widgets::{segmented, switch};
-use crate::i18n::t;
+use crate::i18n::{t, t_with};
 use crate::theme::{Palette, Typography};
 use crate::ui::icon;
 
-/// 滤镜预设
-pub const FILTER_PRESETS: [&str; 8] = ["vivid", "warm", "cool", "mono", "noir", "vintage", "film", "fade"];
+/// 素材栏里示意文字样式用的字体
+fn sample_font(style: &TextStyle) -> Font {
+    let (family, others): (&'static str, &[&str]) = match FontKey::parse(&style.font) {
+        FontKey::Sans => (crate::theme::FONT, &[]),
+        FontKey::Serif => ("Times New Roman", &["Songti SC", "SimSun"]),
+        FontKey::Rounded => ("SF Pro Rounded", &["Hiragino Maru Gothic ProN", "Yuanti SC"]),
+        FontKey::Mono => ("Menlo", &["PingFang SC"]),
+    };
+
+    Font {
+        fallbacks: Some(FontFallbacks::from_fonts(others.iter().map(|name| (*name).to_owned()).collect())),
+        weight: FontWeight(f32::from(style.weight)),
+        ..font(family)
+    }
+}
 
 fn chip(id: impl Into<ElementId>, label: String, p: Palette) -> Stateful<Div> {
     div()
@@ -142,7 +158,7 @@ impl EditingStage {
             .into_any_element()
     }
 
-    /// 文字页：上方为文字样式预设，点击放到播放头处；下方为字幕
+    /// 文字页：上方为文字样式预设，点击放到播放头处；其下为片头模板，点击加到时间线开头；最下方为字幕
     pub(super) fn text_tab(&mut self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let store = self.store.read(cx);
         let transcribing = store.editing.transcribing;
@@ -192,6 +208,63 @@ impl EditingStage {
                 }))
         });
 
+        // 片头模板的卡片：16:9 的示意画面，标题与副标题按模板的字体、颜色、上下次序与高低排列，下方为名称
+        let openings = openings().into_iter().map(|opening| {
+            let mut texts = opening.texts.clone();
+
+            texts.sort_by(|a, b| a.transform.y.total_cmp(&b.transform.y));
+
+            let low = texts[0].transform.y > 0.2;
+            let group = SharedString::from(format!("opening-{}", opening.key));
+
+            div()
+                .id(group.clone())
+                .group(group.clone())
+                .v_flex()
+                .min_w_0()
+                .gap_1()
+                .cursor_pointer()
+                .child(
+                    div()
+                        .v_flex()
+                        .w_full()
+                        .aspect_ratio(16. / 9.)
+                        .items_center()
+                        .map(|card| if low { card.justify_end() } else { card.justify_center() })
+                        .gap(px(2.))
+                        .p_2()
+                        .overflow_hidden()
+                        .rounded(px(12.))
+                        .bg(p.overlay_image)
+                        .group_hover(group, |style| style.opacity(0.85))
+                        .children(texts.into_iter().map(|OpeningText { role, style, .. }| {
+                            let size = if role == TextPresetKey::Title { (style.size * 180.).round().max(12.) as f32 } else { 9. };
+
+                            div()
+                                .max_w_full()
+                                .truncate()
+                                .font(sample_font(&style))
+                                .text_size(px(size))
+                                .line_height(px(size * 1.25))
+                                .text_color(parse_color(&style.color))
+                                .when_some(style.background.as_deref().map(parse_color), |label, background| {
+                                    label.bg(background).rounded(px(3.)).px(px(4.))
+                                })
+                                .child(t(&format!("agent.editing.preset.{}", role.as_str())))
+                        })),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .truncate()
+                        .px_1()
+                        .t_caption()
+                        .text_color(p.secondary)
+                        .child(t(&format!("agent.editing.openings.{}", opening.key))),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.store.update(cx, |store, cx| store.add_opening(&opening, cx))))
+        });
+
         let action = |id: &'static str, name: &'static str, label: String, trail: Option<String>, enabled: bool, busy: bool| {
             div()
                 .id(id)
@@ -223,6 +296,13 @@ impl EditingStage {
             .child(
                 div()
                     .v_flex()
+                    .gap_2()
+                    .child(div().px_2().t_caption_strong().text_color(p.secondary).child(t("agent.editing.opening")))
+                    .child(div().grid().grid_cols(2).gap_2().children(openings)),
+            )
+            .child(
+                div()
+                    .v_flex()
                     .gap_1()
                     .child(div().px_2().pb_1().t_caption_strong().text_color(p.secondary).child(t("agent.editing.subtitles")))
                     .when(!scope.is_empty(), |column| {
@@ -247,7 +327,7 @@ impl EditingStage {
                                     t("agent.editing.transcribe")
                                 },
                                 (!transcribing && !resume && !written)
-                                    .then(|| crate::i18n::t_with("agent.editing.perMinute", &[("credits", price.to_string())])),
+                                    .then(|| t_with("agent.editing.perMinute", &[("credits", price.to_string())])),
                                 !transcribing,
                                 transcribing,
                             )
@@ -283,6 +363,7 @@ impl EditingStage {
     }
 
     fn import_srt(&mut self, cx: &mut Context<Self>) {
+        let Some(cut) = self.store.read(cx).open_cut_id() else { return };
         let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
 
         cx.spawn(async move |this, cx| {
@@ -290,7 +371,7 @@ impl EditingStage {
             let Some(path) = paths.into_iter().next() else { return };
             let text = std::fs::read(&path).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).unwrap_or_default();
 
-            let _ = this.update(cx, |this, cx| this.store.update(cx, |store, cx| store.import_srt(&text, cx)));
+            let _ = this.update(cx, |this, cx| this.store.update(cx, |store, cx| store.import_srt(&text, &cut, cx)));
         })
         .detach();
     }
@@ -320,10 +401,16 @@ impl EditingStage {
         let picked = cx.prompt_for_new_path(&directory, Some(&format!("{name}.srt")));
         let text = shotpoet_editor::format_srt(&cues);
 
-        cx.spawn(async move |_, _| {
+        cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(path))) = picked.await else { return };
 
-            let _ = std::fs::write(path, text);
+            if std::fs::write(&path, text).is_err() {
+                let _ = this.update(cx, |this, cx| {
+                    let message = t_with("agent.editing.srtWriteFailed", &[("path", path.display().to_string())]);
+
+                    this.store.update(cx, |store, cx| store.notify_editing(message, false, cx));
+                });
+            }
         })
         .detach();
     }

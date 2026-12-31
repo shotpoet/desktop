@@ -1,5 +1,6 @@
 //! 剪辑方案：时间线的数据模型、布局与取值规则，与旧客户端 `ui/src/agent/editor/timeline.ts` 一致，保存的 JSON 可互相读写
 
+pub mod grade;
 pub mod inspector;
 pub mod interaction;
 pub mod keyframes;
@@ -11,6 +12,7 @@ pub mod subtitles;
 pub mod text;
 pub mod transcribe;
 
+pub use grade::{FILTER_PRESETS, Grade};
 pub use inspector::*;
 pub use interaction::*;
 pub use keyframes::*;

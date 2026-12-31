@@ -189,10 +189,6 @@ impl AppStore {
     }
 
     pub(super) fn timeline_fits(&mut self, previous: &Timeline, next: &Timeline, cx: &mut Context<Self>) -> bool {
-        if self.canvas_board.is_none() {
-            return true;
-        }
-
         let (key, limit) = if next.tracks.len() > MAX_TRACKS.max(previous.tracks.len()) {
             ("agent.editing.trackLimit", MAX_TRACKS)
         } else if item_count(next) > MAX_ITEMS.max(item_count(previous)) {
@@ -356,15 +352,12 @@ impl AppStore {
                 }
                 board.edits = edits;
                 state.cut_name_drafts.retain(|id, name| board.edits.iter().any(|edit| edit_id(edit) == *id && edit.name != *name));
-                let missing = state.cuts.opening.take().is_some_and(|id| {
-                    if board.edits.iter().any(|e| e.key == id) {
-                        state.chosen.insert(String::new(), id);
-                        false
-                    } else {
-                        true
-                    }
-                });
+                let opening = state.cuts.opening.take();
+                let missing = opening.as_ref().is_some_and(|id| !board.edits.iter().any(|edit| edit.key == *id));
                 state.cuts_ready = true;
+                if let Some(id) = opening.filter(|_| !missing) {
+                    this.set_chosen_cut(String::new(), id);
+                }
                 if missing {
                     this.notify_editing(t("canvas.cut.gone"), false, cx);
                 }
@@ -373,7 +366,6 @@ impl AppStore {
                 this.find_cut_files(false, cx);
                 this.load_audios(cx);
                 this.prefetch_clip_images(cx);
-                this.place_pending_material(cx);
                 if previous.is_some() && previous != this.current_edit_ref().map(edit_id) {
                     this.editing_reset_view(cx);
                 }
@@ -620,10 +612,7 @@ impl AppStore {
         true
     }
 
-    pub(super) fn add_canvas_uploads(&mut self, uploads: &[Upload]) {
-        if self.canvas_board.is_none() {
-            return;
-        }
+    pub(super) fn add_uploads(&mut self, uploads: &[Upload]) {
         let Some(board) = self.board.as_mut() else { return };
         let mut ids: std::collections::HashMap<_, _> =
             board.uploads.iter().enumerate().map(|(i, upload)| (upload.output.id.clone(), i)).collect();

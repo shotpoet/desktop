@@ -1,6 +1,6 @@
 //! 独立画布的原生编辑器。每次打开创建一个视图、一个协作房间和一条有序写入队列
 mod angle;
-mod cut;
+pub(crate) mod cut;
 mod director;
 mod photo;
 mod repaint;

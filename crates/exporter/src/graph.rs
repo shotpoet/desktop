@@ -10,15 +10,16 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use shotpoet_editor::{
-    Item, Layout, Placement, SourceKind, TextAnimation, TextStyle, Timeline, Track, TrackKind, TransitionKind, edge_length, source_span,
-    speed_of,
+    ColorAdjust, Grade, Item, Layout, Placement, SourceKind, TextAnimation, TextStyle, Timeline, Track, TrackKind, Transition,
+    TransitionKind, edge_length, source_span, speed_of,
 };
 
-use crate::color::{adjust_filters, preset_filters};
+use crate::color;
 use crate::error::ExportError;
 use crate::expr::{Ex, keyframes, num};
 use crate::source::Source;
 use crate::text::{self, FontBook};
+use crate::transition::{self, xfade};
 
 pub struct Params {
     pub width: u32,
@@ -63,20 +64,12 @@ impl Plan {
     }
 }
 
-/// 转场在 `xfade` 里的名字
-pub fn xfade_name(kind: TransitionKind) -> &'static str {
+/// 黑场与白场转场经过的颜色，其余转场为 `None`
+fn dip_color(kind: TransitionKind) -> Option<&'static str> {
     match kind {
-        TransitionKind::Fade => "fade",
-        TransitionKind::Black => "fadeblack",
-        TransitionKind::White => "fadewhite",
-        TransitionKind::SlideLeft => "slideleft",
-        TransitionKind::SlideRight => "slideright",
-        TransitionKind::SlideUp => "slideup",
-        TransitionKind::SlideDown => "slidedown",
-        TransitionKind::WipeLeft => "wipeleft",
-        TransitionKind::WipeRight => "wiperight",
-        TransitionKind::Circle => "circleopen",
-        TransitionKind::Zoom => "zoomin",
+        TransitionKind::Black => Some("black"),
+        TransitionKind::White => Some("white"),
+        _ => None,
     }
 }
 
@@ -232,10 +225,6 @@ impl Builder<'_> {
         out
     }
 
-    fn warn(&mut self, message: String) {
-        self.warnings.push(message);
-    }
-
     /// 片段的输入序号：同一个片段的画面与声音共用一个输入
     fn input(&mut self, item: &Item, source: &Source, length: f64) -> usize {
         if let Some(index) = self.input_of.get(&item.key) {
@@ -313,30 +302,31 @@ impl Builder<'_> {
     fn compose_main(&mut self) -> Result<Option<String>, ExportError> {
         let Some(track) = self.timeline.main_track().filter(|track| track.hidden != Some(true)) else { return Ok(None) };
         let fps = f64::from(self.params.fps);
+        // 片段与后一段的转场，重叠不足一帧时按硬切
+        let join =
+            |item: &Item, place: &Placement| item.transition.map(|found| (found.kind, place.overlap)).filter(|found| found.1 >= 1.0 / fps);
         let mut groups: Vec<String> = Vec::new();
         let mut current: Option<(String, f64)> = None;
-        let mut previous: Option<(&Item, Placement)> = None;
+        let mut incoming: Option<(TransitionKind, f64)> = None;
 
         for (index, item) in track.items.iter().enumerate() {
             let Some(place) = self.layout.placements.get(&item.key).copied().filter(|place| place.length > 0.0) else { continue };
-            let segment = self.main_segment(track, index, item, &place)?;
+            let outgoing = join(item, &place);
+            let segment = self.main_segment(track, index, item, &place, incoming, outgoing)?;
 
-            current = match (current.take(), previous) {
-                (Some((label, group_start)), Some((before, before_place)))
-                    if before_place.overlap >= 1.0 / fps && before.transition.is_some() =>
-                {
-                    let transition = before.transition.unwrap();
-                    let out = self.join(
-                        &[&label, &segment],
-                        &format!(
-                            "xfade=transition={}:duration={}:offset={}",
-                            xfade_name(transition.kind),
-                            num(before_place.overlap),
-                            num(place.start - group_start)
-                        ),
+            current = match (current.take(), incoming) {
+                (Some((label, group_start)), Some((kind, span))) => {
+                    let (w, h) = (self.params.width, self.params.height);
+                    // 黑场与白场：前段已淡出、后段已去掉转场的前一半并淡入，在转场中点换段
+                    let (span, offset) = if dip_color(kind).is_some() { (1.0 / fps, span / 2.0) } else { (span, 0.0) };
+                    let filter = format!(
+                        "xfade=transition={}:duration={}:offset={}",
+                        xfade(kind, w, h, false, None),
+                        num(span),
+                        num(place.start - group_start + offset)
                     );
 
-                    Some((out, group_start))
+                    Some((self.join(&[&label, &segment], &filter), group_start))
                 }
                 (Some((label, _)), _) => {
                     groups.push(label);
@@ -345,7 +335,7 @@ impl Builder<'_> {
                 }
                 (None, _) => Some((segment, place.start)),
             };
-            previous = Some((item, place));
+            incoming = outgoing;
         }
 
         if let Some((label, _)) = current {
@@ -363,13 +353,22 @@ impl Builder<'_> {
         })
     }
 
-    /// 主轨的一个片段：合成成片尺寸的画面，补足或截齐到时间线上的长度，再加上片头与片尾
-    fn main_segment(&mut self, track: &Track, index: usize, item: &Item, place: &Placement) -> Result<String, ExportError> {
+    /// 主轨的一个片段：合成成片尺寸的画面，补足或截齐到时间线上的长度，再加上片头与片尾；
+    /// `incoming`、`outgoing` 为与前一段、后一段的转场，黑场、白场与缩放先在片段自己的画面上处理
+    fn main_segment(
+        &mut self,
+        track: &Track,
+        index: usize,
+        item: &Item,
+        place: &Placement,
+        incoming: Option<(TransitionKind, f64)>,
+        outgoing: Option<(TransitionKind, f64)>,
+    ) -> Result<String, ExportError> {
         let length = place.length;
         let source =
             self.sources.get(&item.key).filter(|source| matches!(source.info.kind, SourceKind::Video | SourceKind::Image)).cloned();
         let picture = match &source {
-            Some(source) => self.main_picture(item, source, length),
+            Some(source) => self.main_picture(item, source, length)?,
             // 没有画面的片段（音频文件、缺素材）以黑场占位，保持时间线不错位
             None => self.blank("black", length),
         };
@@ -383,18 +382,48 @@ impl Builder<'_> {
         );
 
         if index == 0 {
-            label = self.main_edge(label, track.intro, length, true);
+            label = self.edge(label, track.intro, length, true, false);
         }
 
         if index + 1 == track.items.len() {
-            label = self.main_edge(label, track.outro, length, false);
+            label = self.edge(label, track.outro, length, false, false);
+        }
+
+        if let Some((kind, span)) = outgoing {
+            if let Some(color) = dip_color(kind) {
+                label = self.step(&label, &format!("fade=t=out:st={}:d={}:color={color}", num(length - span), num(span / 2.0)));
+            } else if kind == TransitionKind::Zoom {
+                label = self.magnify(label, &format!("(t-{})/{}", num(length - span), num(span)), length, false);
+            }
+        }
+
+        if let Some((color, half)) = incoming.and_then(|(kind, span)| Some((dip_color(kind)?, num(span / 2.0)))) {
+            label = self.step(&label, &format!("trim=start={half},setpts=PTS-STARTPTS,fade=t=in:st=0:d={half}:color={color}"));
         }
 
         Ok(label)
     }
 
-    /// 片头与片尾：叠化、黑场与白场用 `fade` 从纯色进出，其余转场用 `xfade` 与黑场衔接
-    fn main_edge(&mut self, label: String, transition: Option<shotpoet_editor::Transition>, length: f64, entering: bool) -> String {
+    /// 以画面中心为原点放大：`progress` 为 0 到 1 的表达式（超出时取两端）
+    fn magnify(&mut self, label: String, progress: &str, length: f64, layered: bool) -> String {
+        let (w, h) = (self.params.width, self.params.height);
+        let size = |edge: u32| format!("2*round({edge}*(1+{}*clip({progress},0,1))/2)", num(transition::ZOOM));
+        let scaled = self.step(&label, &format!("scale=w='{}':h='{}':eval=frame", size(w), size(h)));
+        let base = if layered { self.clear(length) } else { self.blank("black", length) };
+
+        self.join(&[&base, &scaled], "overlay=x='(main_w-overlay_w)/2':y='(main_h-overlay_h)/2':format=auto:shortest=1")
+    }
+
+    /// 透明的整幅画面
+    fn clear(&mut self, length: f64) -> String {
+        let blank = self.blank("black@0", length);
+
+        self.step(&blank, "format=rgba")
+    }
+
+    /// 片段开头或结尾的转场：主轨的叠化、黑场与白场用 `fade` 从纯色进出，其余转场用 `xfade` 与空白衔接；
+    /// `layered` 为整幅的叠加画面，空白是透明的，主轨的空白是黑场
+    fn edge(&mut self, label: String, transition: Option<Transition>, length: f64, entering: bool, layered: bool) -> String {
         let Some(transition) = transition else { return label };
         let span = edge_length(Some(transition), length);
 
@@ -402,27 +431,45 @@ impl Builder<'_> {
             return label;
         }
 
-        match transition.kind {
-            TransitionKind::Fade | TransitionKind::Black | TransitionKind::White => {
-                let color = if transition.kind == TransitionKind::White { "white" } else { "black" };
-                let line = if entering {
-                    format!("fade=t=in:st=0:d={}:color={color}", num(span))
-                } else {
-                    format!("fade=t=out:st={}:d={}:color={color}", num(length - span), num(span))
-                };
+        let kind = transition.kind;
 
-                self.step(&label, &line)
+        if kind.dissolves() {
+            if layered {
+                return self.step(&label, &alpha_fade(entering, span, length));
             }
-            kind => {
-                let blank = self.blank("black", span);
-                let name = xfade_name(kind);
 
-                if entering {
-                    self.join(&[&blank, &label], &format!("xfade=transition={name}:duration={}:offset=0", num(span)))
-                } else {
-                    self.join(&[&label, &blank], &format!("xfade=transition={name}:duration={}:offset={}", num(span), num(length - span)))
-                }
-            }
+            let color = dip_color(kind).unwrap_or("black");
+            let line = if entering {
+                format!("fade=t=in:st=0:d={}:color={color}", num(span))
+            } else {
+                format!("fade=t=out:st={}:d={}:color={color}", num(length - span), num(span))
+            };
+
+            return self.step(&label, &line);
+        }
+
+        let mut label = label;
+
+        if kind == TransitionKind::Zoom {
+            let progress = if entering { format!("1-t/{}", num(span)) } else { format!("(t-{})/{}", num(length - span), num(span)) };
+
+            label = self.magnify(label, &progress, length, layered);
+        }
+
+        let mut blank = if layered { self.clear(span) } else { self.blank("black", span) };
+
+        if layered {
+            label = self.step(&label, "format=gbrap");
+            blank = self.step(&blank, "format=gbrap");
+        }
+
+        let solid = layered.then_some(if entering { 'B' } else { 'A' });
+        let name = xfade(kind, self.params.width, self.params.height, kind.reversed(entering), solid);
+
+        if entering {
+            self.join(&[&blank, &label], &format!("xfade=transition={name}:duration={}:offset=0", num(span)))
+        } else {
+            self.join(&[&label, &blank], &format!("xfade=transition={name}:duration={}:offset={}", num(span), num(length - span)))
         }
     }
 
@@ -441,53 +488,21 @@ impl Builder<'_> {
         self.step(&format!("{input}:v"), &filters)
     }
 
-    /// 调色：基础调节加滤镜预设（`strength` 小于 1 时与原画面按比例混合）
-    fn color(&mut self, label: String, color: &shotpoet_editor::ColorAdjust) -> String {
-        let mut cur = label;
+    /// 调色：写一张查找表，用 `lut3d` 套用
+    fn color(&mut self, label: String, color: Option<&ColorAdjust>) -> Result<String, ExportError> {
+        let Some(grade) = color.and_then(Grade::of) else { return Ok(label) };
+        let path = self.workdir.join(format!("grade-{}.cube", self.counter));
 
-        if let Some(filters) = adjust_filters(color) {
-            cur = self.step(&cur, &filters);
-        }
+        std::fs::write(&path, color::cube(&grade))?;
 
-        let Some(name) = color.filter.as_deref().filter(|name| !name.is_empty()) else { return cur };
-        let Some(filters) = preset_filters(name) else {
-            self.warn(format!("filter preset {name} is not supported and was skipped"));
-
-            return cur;
-        };
-
-        if name == "film" {
-            self.warn("filter preset film is approximated with a color balance".into());
-        }
-
-        let strength = color.strength.unwrap_or(1.0).clamp(0.0, 1.0);
-
-        if strength >= 0.999 {
-            return self.step(&cur, &filters);
-        }
-
-        if strength <= 0.001 {
-            return cur;
-        }
-
-        let (a, b) = (self.label("v"), self.label("v"));
-
-        self.video.push(format!("[{cur}]split=2[{a}][{b}]"));
-
-        let graded = self.step(&b, &filters);
-
-        self.join(&[&a, &graded], &format!("blend=all_expr='A*{}+B*{}'", num(1.0 - strength), num(strength)))
+        Ok(self.step(&label, &format!("lut3d=file={}", color::escape(&path))))
     }
 
     /// 主轨片段的画面：不动不缩放的直接铺满（完整显示时背景为同一画面放大模糊），其余按画面参数叠在背景上
-    fn main_picture(&mut self, item: &Item, source: &Source, length: f64) -> String {
+    fn main_picture(&mut self, item: &Item, source: &Source, length: f64) -> Result<String, ExportError> {
         let (w, h) = (self.params.width, self.params.height);
-        let mut cur = self.prepare(item, source, length);
-
-        if let Some(color) = &item.color {
-            cur = self.color(cur, color);
-        }
-
+        let prepared = self.prepare(item, source, length);
+        let cur = self.color(prepared, item.color.as_ref())?;
         let fit = if item.fit.as_deref() == Some("cover") { Fit::Cover } else { Fit::Contain };
         let mut geo = Geo::of(item);
 
@@ -497,14 +512,14 @@ impl Builder<'_> {
 
         if geo.is_identity() && crop.is_none() {
             if fit == Fit::Cover {
-                return self.step(&cur, &format!("scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"));
+                return Ok(self.step(&cur, &format!("scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}")));
             }
 
             // 画幅与成片一致时不需要背景
             let (sw, sh) = (f64::from(source.info.width), f64::from(source.info.height));
 
             if sw > 0.0 && sh > 0.0 && (sw / sh - f64::from(w) / f64::from(h)).abs() < 0.002 {
-                return self.step(&cur, &format!("scale={w}:{h}"));
+                return Ok(self.step(&cur, &format!("scale={w}:{h}")));
             }
 
             let (bg_src, fg_src) = (self.label("v"), self.label("v"));
@@ -514,7 +529,7 @@ impl Builder<'_> {
             let bg = self.blurred(&bg_src);
             let fg = self.step(&fg_src, &format!("scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2"));
 
-            return self.join(&[&bg, &fg], "overlay=x='(main_w-overlay_w)/2':y='(main_h-overlay_h)/2':shortest=1");
+            return Ok(self.join(&[&bg, &fg], "overlay=x='(main_w-overlay_w)/2':y='(main_h-overlay_h)/2':shortest=1"));
         }
 
         let opaque = geo.opacity == Ex::Const(1.0);
@@ -532,7 +547,7 @@ impl Builder<'_> {
         let pos = overlay_position(&geo, w, h, "t");
 
         // 背景要随不透明度一起变淡，所以不透明度不为 1 时背景与画面分别叠在黑场上
-        match (background, opaque) {
+        Ok(match (background, opaque) {
             (Some(bg), true) => self.join(&[&bg, &fg], &format!("overlay={pos}:shortest=1")),
             (bg, _) => {
                 let mut base = self.blank("black", length);
@@ -545,7 +560,7 @@ impl Builder<'_> {
 
                 self.join(&[&base, &fg], &format!("overlay={pos}:shortest=1"))
             }
-        }
+        })
     }
 
     /// 完整显示时的背景：画面铺满后缩到约 1/12 大小，模糊，再放大铺满成片
@@ -635,24 +650,13 @@ impl Builder<'_> {
         let mut geo = Geo::of(item);
         let mut motion = Motion::default();
         let (mut cur, fit) = if item.text.is_some() && !item.has_source() {
-            let Some(image) = self.text_picture(item)? else { return Ok(base) };
-
             if let Some(animation) = &item.animation {
                 motion = self.text_motion(animation, length);
             }
 
-            let path = self.workdir.join(format!("text-{}.png", self.inputs.len()));
+            let Some(label) = self.text_input(item, length)? else { return Ok(base) };
 
-            image.save(&path).map_err(|error| ExportError::Io(std::io::Error::other(error)))?;
-            self.inputs.push(
-                ["-loop", "1", "-framerate", &self.params.fps.to_string(), "-t", &num(length), "-i", &path.to_string_lossy()]
-                    .map(str::to_owned)
-                    .into(),
-            );
-
-            let input = self.inputs.len() - 1;
-
-            (self.step(&format!("{input}:v"), &format!("fps={},setsar=1,trim=duration={}", self.params.fps, num(length))), Fit::None)
+            (label, Fit::None)
         } else {
             let Some(source) =
                 self.sources.get(&item.key).filter(|source| matches!(source.info.kind, SourceKind::Video | SourceKind::Image)).cloned()
@@ -664,11 +668,8 @@ impl Builder<'_> {
                 return Ok(base);
             }
 
-            let mut cur = self.prepare(item, &source, length);
-
-            if let Some(color) = &item.color {
-                cur = self.color(cur, color);
-            }
+            let prepared = self.prepare(item, &source, length);
+            let cur = self.color(prepared, item.color.as_ref())?;
 
             geo.image_zoom(item, source.info.kind, length);
 
@@ -688,28 +689,20 @@ impl Builder<'_> {
         }
 
         let crop = item.crop.filter(|crop| crop.left != 0.0 || crop.top != 0.0 || crop.right != 0.0 || crop.bottom != 0.0);
-        let mut fades = Vec::new();
+        // 入场与出场：叠加画面从透明进出，渐变直接作用于画面，其余形状在整幅画面上做
+        let edges = [(item.enter, true), (item.exit, false)].map(|(transition, entering)| {
+            (transition.filter(|_| track.kind == TrackKind::Video && edge_length(transition, length) > 0.0), entering)
+        });
+        let shaped = edges.iter().any(|(transition, _)| transition.is_some_and(|found| !found.kind.dissolves()));
+        let mut fades: Vec<String> = Vec::new();
 
-        // 入场与出场：叠加画面从透明进出；淡入淡出以外的转场降级为淡入淡出
-        let edges = [(item.enter, true), (item.exit, false)];
-
-        for (transition, entering) in edges {
-            let Some(transition) = transition else { continue };
-            let span = edge_length(Some(transition), length);
-
-            if span <= 0.0 {
-                continue;
-            }
-
-            if !matches!(transition.kind, TransitionKind::Fade | TransitionKind::Black | TransitionKind::White) {
-                self.warn(format!(
-                    "overlay {} transition {} is approximated with a fade",
-                    if entering { "enter" } else { "exit" },
-                    xfade_name(transition.kind)
-                ));
-            }
-
-            fades.push(alpha_fade(entering, span, length));
+        if !shaped {
+            fades.extend(
+                edges
+                    .iter()
+                    .filter(|edge| edge.0.is_some())
+                    .map(|(found, entering)| alpha_fade(*entering, edge_length(*found, length), length)),
+            );
         }
 
         if motion.fade_in > 0.0 {
@@ -722,6 +715,22 @@ impl Builder<'_> {
 
         let mut filters = self.picture_filters(&geo, crop, fit, fades);
 
+        if shaped {
+            let picture = self.step(&cur, &filters.join(","));
+            let canvas = self.clear(length);
+            let position = overlay_position(&geo, w, h, "t");
+
+            cur = self.join(&[&canvas, &picture], &format!("overlay={position}:shortest=1:format=auto"));
+
+            for (transition, entering) in edges {
+                cur = self.edge(cur, transition, length, entering, true);
+            }
+
+            cur = self.step(&cur, &format!("setpts=PTS+{}/TB", num(place.start)));
+
+            return Ok(self.join(&[&base, &cur], "overlay=x=0:y=0:eof_action=pass:repeatlast=0:format=auto"));
+        }
+
         filters.push(format!("setpts=PTS+{}/TB", num(place.start)));
         cur = self.step(&cur, &filters.join(","));
 
@@ -731,7 +740,8 @@ impl Builder<'_> {
         Ok(self.join(&[&base, &cur], &format!("overlay={position}:eof_action=pass:repeatlast=0:format=auto")))
     }
 
-    fn text_picture(&mut self, item: &Item) -> Result<Option<image::RgbaImage>, ExportError> {
+    /// 文字画成图片作为输入，内容为空时为 `None`；打字机入场为逐步显示的一组图片，停在完整的文字上
+    fn text_input(&mut self, item: &Item, length: f64) -> Result<Option<String>, ExportError> {
         let style = item.style.clone().unwrap_or_else(default_text_style);
         let text = item.text.clone().unwrap_or_default();
 
@@ -739,14 +749,48 @@ impl Builder<'_> {
             return Ok(None);
         }
 
+        let (width, height, fps) = (self.params.width, self.params.height, self.params.fps);
+        let total = text.chars().count();
+        let typing =
+            item.animation.as_ref().filter(|animation| animation.enter == "typewriter").map(|animation| motion_length(animation, length));
+        // 每一步多显示几个字，步数不超过这段时间的帧数
+        let steps = typing.map_or(0, |span| total.min((span * f64::from(fps)).ceil() as usize));
+        let index = self.inputs.len();
         let fonts = self.fonts.get_or_insert_with(FontBook::load);
 
-        text::render(fonts, &text, &style, self.params.width, self.params.height)
+        for step in 0..=steps {
+            let shown = (total * step).checked_div(steps).unwrap_or(total);
+            let Some(image) = text::render_shown(fonts, &text, &style, width, height, shown)? else { return Ok(None) };
+
+            image
+                .save(self.workdir.join(format!("text-{index}-{step:05}.png")))
+                .map_err(|error| ExportError::Io(std::io::Error::other(error)))?;
+        }
+
+        let filters = match typing {
+            Some(span) => {
+                let path = self.workdir.join(format!("text-{index}-%05d.png")).to_string_lossy().into_owned();
+                let rate = format!("{}/{}", steps * 1000, (span * 1000.0).round());
+
+                self.inputs.push(["-framerate", &rate, "-i", &path].map(str::to_owned).into());
+
+                format!("fps={fps}:round=up,tpad=stop_mode=clone:stop_duration={}", num(length))
+            }
+            None => {
+                let path = self.workdir.join(format!("text-{index}-00000.png")).to_string_lossy().into_owned();
+
+                self.inputs.push(["-loop", "1", "-framerate", &fps.to_string(), "-t", &num(length), "-i", &path].map(str::to_owned).into());
+
+                format!("fps={fps}")
+            }
+        };
+
+        Ok(Some(self.step(&format!("{index}:v"), &format!("{filters},setsar=1,trim=duration={}", num(length)))))
     }
 
-    /// 文字的入场与出场动画：`fade`、`rise`、`zoom`、`pop` 按旧版的曲线折算成表达式与淡入淡出；`typewriter` 降级为淡入淡出
+    /// 文字的入场与出场动画：`fade`、`rise`、`zoom`、`pop` 折算成表达式与淡入淡出；`typewriter` 入场在 `text_input` 里处理，出场为淡出
     fn text_motion(&mut self, animation: &TextAnimation, length: f64) -> Motion {
-        let duration = if animation.duration > 0.0 { animation.duration } else { 0.4 }.min(length / 2.0).max(0.05);
+        let duration = motion_length(animation, length);
         let mut motion = Motion::default();
         let mut warnings: Vec<String> = Vec::new();
 
@@ -776,7 +820,8 @@ impl Builder<'_> {
                     )));
                     fade = duration / 3.0;
                 }
-                "typewriter" => warnings.push("text animation typewriter is approximated with a fade".into()),
+                "typewriter" if entering => continue,
+                "typewriter" => {}
                 other => {
                     warnings.push(format!("text animation {other} is not supported"));
 
@@ -898,6 +943,11 @@ impl Builder<'_> {
             format!("{heads}amix=inputs={}:duration=longest:normalize=0:dropout_transition=0[mix]", labels.len())
         });
     }
+}
+
+/// 文字入场或出场动画的时长
+fn motion_length(animation: &TextAnimation, length: f64) -> f64 {
+    if animation.duration > 0.0 { animation.duration } else { 0.4 }.min(length / 2.0).max(0.05)
 }
 
 fn scale_filter(base: Option<String>, scale: &Ex) -> String {

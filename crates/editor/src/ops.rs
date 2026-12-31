@@ -4,7 +4,8 @@ use std::collections::HashSet;
 
 use rand::Rng as _;
 
-use crate::layout::{Placement, SourceInfo, SourceKind, item_length, layout_timeline, source_span, speed_of};
+use crate::keyframes::same_time;
+use crate::layout::{Placement, SourceInfo, SourceKind, item_length, key_value, layout_timeline, source_span, speed_of};
 use crate::model::{Item, Keyframe, Keyframes, MIN_LENGTH, Timeline, Track};
 
 /// 一次编辑的结果：新时间线与新建片段的标识
@@ -92,28 +93,33 @@ pub fn length_of<'a>(item: &Item, resolve: impl Fn(&Item) -> Option<&'a SourceIn
     item_length(item, if item.has_source() { resolve(item) } else { None })
 }
 
-/// 把关键帧按 `[from, to]` 切出一段，时间改为相对这一段的起点；切空的参数不保留
-fn cut_keyframes(keyframes: &Option<Keyframes>, from: f64, to: f64) -> Option<Keyframes> {
-    let keyframes = keyframes.as_ref()?;
+/// 关键帧在片段的 `at` 处切开，取前一段或后一段（`tail`）：分割点上没有关键帧时补一个取插值的，缓动沿用前一帧的；后一段的时间改为相对分割点
+fn cut_frames(frames: &[Keyframe], at: f64, tail: bool) -> Vec<Keyframe> {
+    let edge = frames.iter().find(|frame| same_time(frame.t, at)).copied().unwrap_or_else(|| Keyframe {
+        t: at,
+        v: key_value(Some(frames), at, 0.0),
+        ease: frames.iter().rev().find(|frame| frame.t < at).and_then(|frame| frame.ease),
+    });
+    let rest = frames.iter().filter(|frame| !same_time(frame.t, at) && (frame.t > at) == tail).copied();
+    let edge = std::iter::once(Keyframe { t: at, ..edge });
+    let list: Vec<_> = if tail { edge.chain(rest).collect() } else { rest.chain(edge).collect() };
+
+    list.into_iter().map(|frame| Keyframe { t: round3(if tail { frame.t - at } else { frame.t }), ..frame }).collect()
+}
+
+fn cut_keyframes(keyframes: &Option<Keyframes>, at: f64, tail: bool) -> Option<Keyframes> {
     let cut: Keyframes = keyframes
         .iter()
-        .map(|(prop, frames)| {
-            (
-                prop.clone(),
-                frames
-                    .iter()
-                    .filter(|frame| frame.t >= from && frame.t <= to)
-                    .map(|frame| Keyframe { t: frame.t - from, ..*frame })
-                    .collect::<Vec<_>>(),
-            )
-        })
+        .flatten()
         .filter(|(_, frames)| !frames.is_empty())
+        .map(|(prop, frames)| (prop.clone(), cut_frames(frames, at, tail)))
         .collect();
 
     if cut.is_empty() { None } else { Some(cut) }
 }
 
-/// 在时间线的某一刻分割片段：前一段保留到这一刻，后一段从这一刻接着开始；关键帧按两段各自的时间切开，转场留在后一段末尾；
+/// 在时间线的某一刻分割片段：前一段保留到这一刻，后一段从这一刻接着开始；关键帧在分割点切开，两段在分割点各有一个取插值的关键帧；
+/// 图片的缓推缓拉在分割点接上；入场转场与文字的入场动画留在前一段，出场留在后一段，主轨的转场留在后一段末尾；
 /// 离片段两端不足 `MIN_LENGTH / 2` 时不分割
 pub fn split_item<'a>(timeline: &Timeline, key: &str, time: f64, resolve: impl Fn(&Item) -> Option<&'a SourceInfo>) -> Option<Edited> {
     let (track_index, item) = find_item(timeline, key)?;
@@ -126,9 +132,9 @@ pub fn split_item<'a>(timeline: &Timeline, key: &str, time: f64, resolve: impl F
 
     let source = if item.has_source() { resolve(item) } else { None };
     let created = new_key();
-    let mut first = Item { fade_out: Some(0.0), transition: None, keyframes: cut_keyframes(&item.keyframes, 0.0, local), ..item.clone() };
+    let mut first = Item { fade_out: Some(0.0), transition: None, keyframes: cut_keyframes(&item.keyframes, local, false), ..item.clone() };
     let mut second =
-        Item { key: created.clone(), fade_in: Some(0.0), keyframes: cut_keyframes(&item.keyframes, local, place.length), ..item.clone() };
+        Item { key: created.clone(), fade_in: Some(0.0), keyframes: cut_keyframes(&item.keyframes, local, true), ..item.clone() };
 
     first.exit = None;
     second.enter = None;
@@ -336,12 +342,49 @@ mod tests {
         assert_eq!(items.len(), 4);
         assert_eq!((items[1].source_out, items[2].source_in), (Some(1.0), Some(1.0)));
         assert_eq!(items[2].key, result.created);
-        assert_eq!(items[1].keyframes.as_ref().unwrap()["opacity"].len(), 1);
-        assert_eq!(items[2].keyframes.as_ref().unwrap()["opacity"][0], Keyframe { t: 2.0, v: 1.0, ease: Some(Ease::InOut) });
+        // 分割点上补一帧插值，两段在这里的值相同
+        let frame = |t, v, ease| Keyframe { t, v, ease };
+        let third = 1.0 / 3.0;
+
+        assert_eq!(items[1].keyframes.as_ref().unwrap()["opacity"], [frame(0.0, 0.0, None), frame(1.0, third, None)]);
+        assert_eq!(items[2].keyframes.as_ref().unwrap()["opacity"], [frame(0.0, third, None), frame(2.0, 1.0, Some(Ease::InOut))]);
         assert_eq!((items[1].fade_out, items[2].fade_in), (Some(0.0), Some(0.0)));
 
         // 离端点太近时不分割
         assert!(split_item(&timeline, "b", 4.1, |item| sources.get(&item.key)).is_none());
+    }
+
+    #[test]
+    fn cut_frames_keeps_the_edge() {
+        let frame = |t, v, ease| Keyframe { t, v, ease };
+        let frames = [frame(0.5, 1.0, Some(Ease::InOut)), frame(2.5, 3.0, Some(Ease::Linear))];
+
+        // 补上的一帧沿用前一帧的缓动，时间取到毫秒
+        assert_eq!(cut_frames(&frames, 1.50004, false)[1].ease, Some(Ease::InOut));
+        assert_eq!(cut_frames(&frames, 1.50004, true)[1], frame(1.0, 3.0, Some(Ease::Linear)));
+        // 分割点 1/48 秒以内已有关键帧时用这一帧，不重复
+        assert_eq!(cut_frames(&frames, 2.51, false), [frames[0], frame(2.51, 3.0, Some(Ease::Linear))]);
+        assert_eq!(cut_frames(&frames, 2.51, true), [frame(0.0, 3.0, Some(Ease::Linear))]);
+        // 分割点在全部关键帧之前或之后：两段都保持原来的值
+        assert_eq!(cut_frames(&frames, 0.25, false), [frame(0.25, 1.0, None)]);
+        assert_eq!(cut_frames(&frames, 4.0, true), [frame(0.0, 3.0, Some(Ease::Linear))]);
+    }
+
+    #[test]
+    fn split_keeps_edges_and_zoom() {
+        let mut sources = sources();
+        let mut timeline = timeline();
+        let fade = Some(Transition { kind: TransitionKind::Zoom, duration: 0.5 });
+
+        sources.get_mut("o").unwrap().kind = SourceKind::Image;
+        timeline.tracks[0].items[0] =
+            Item { duration: Some(4.0), zoom: Some(1.4), enter: fade, exit: fade, ..timeline.tracks[0].items[0].clone() };
+
+        let items = &split_item(&timeline, "o", 6.0, |item| sources.get(&item.key)).unwrap().timeline.tracks[0].items;
+
+        assert_eq!((items[0].enter, items[0].exit, items[1].enter, items[1].exit), (fade, None, None, fade));
+        assert_eq!((items[0].zoom, items[1].zoom_from, items[1].zoom), (Some(1.1), Some(1.1), Some(1.4)));
+        assert_eq!((items[0].duration, items[1].duration), (Some(1.0), Some(3.0)));
     }
 
     #[test]

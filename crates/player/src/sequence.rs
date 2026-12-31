@@ -3,7 +3,8 @@
 use std::collections::HashMap;
 
 use shotpoet_editor::{
-    Item, Keyframes, SourceInfo, SourceKind, Timeline, TrackKind, Transform, key_value, layout_timeline, source_span, speed_of,
+    Crop, Grade, Item, Keyframes, SourceInfo, SourceKind, Timeline, TrackKind, Transform, Transition, edge_length, key_value,
+    layout_timeline, source_span, speed_of,
 };
 
 use crate::{
@@ -48,6 +49,20 @@ pub struct Clip {
     pub fade_out: f64,
     /// 图片在时间线上的时长，默认 3 秒
     pub duration: Option<f64>,
+    pub crop: Option<Crop>,
+    pub grade: Option<Grade>,
+    /// 图片缓推缓拉：缩放从前一个值匀速变到后一个值
+    pub zoom: Option<(f64, f64)>,
+    /// 主轨片段：完整显示时垫模糊背景，开头与结尾从黑场或白场进出；其余片段从透明进出
+    pub main: bool,
+    /// 开头与结尾的转场，时长不超过片段的一半
+    pub enter: Option<Transition>,
+    pub exit: Option<Transition>,
+    /// 与后一个主轨片段的转场，时长为两段重叠的时间
+    pub join: Option<Transition>,
+    /// 转场期间声音渐强与渐弱的时长，与 `fade_in`、`fade_out` 相乘
+    pub cross_in: f64,
+    pub cross_out: f64,
 }
 
 impl Clip {
@@ -68,6 +83,15 @@ impl Clip {
             fade_in: 0.0,
             fade_out: 0.0,
             duration: None,
+            crop: None,
+            grade: None,
+            zoom: None,
+            main: false,
+            enter: None,
+            exit: None,
+            join: None,
+            cross_in: 0.0,
+            cross_out: 0.0,
         }
     }
 }
@@ -100,14 +124,15 @@ impl Entry {
         self.src_in + (time - self.start) * self.speed
     }
 
-    /// 片段此刻的音量：音量（关键帧优先）乘以淡入淡出
+    /// 片段此刻的音量：音量（关键帧优先）乘以淡入淡出与转场的渐强渐弱
     pub fn gain_at(&self, local: f64) -> f64 {
         let clip = &self.clip;
         let volume = key_value(clip.keyframes.get("volume").map(Vec::as_slice), local, clip.volume);
-        let fade_in = if clip.fade_in > 0.0 { (local / clip.fade_in).min(1.0) } else { 1.0 };
-        let fade_out = if clip.fade_out > 0.0 { ((self.length - local) / clip.fade_out).min(1.0) } else { 1.0 };
+        let ramp = |elapsed: f64, seconds: f64| if seconds > 0.0 { (elapsed / seconds).clamp(0.0, 1.0) } else { 1.0 };
+        let rest = self.length - local;
+        let fade = ramp(local, clip.fade_in).min(ramp(rest, clip.fade_out));
 
-        (volume * fade_in.min(fade_out).clamp(0.0, 1.0)).max(0.0)
+        (volume * fade * ramp(local, clip.cross_in) * ramp(rest, clip.cross_out)).max(0.0)
     }
 }
 
@@ -175,7 +200,7 @@ impl Sequence {
     }
 
     /// 由编辑器的时间线生成：`resolve` 把片段解析成素材来源（返回 `None` 的片段跳过）。
-    /// 主轨转场只保留重叠的时间，不做转场效果；调色、文字与裁剪不处理
+    /// 文字片段不处理，由上层通过 `Overlay` 叠加
     pub fn from_timeline(timeline: &Timeline, resolve: impl Fn(&Item) -> Option<Source>) -> Result<Sequence> {
         let mut resolved: HashMap<&str, Source> = HashMap::new();
 
@@ -211,19 +236,37 @@ impl Sequence {
                 continue;
             }
 
-            for item in &track.items {
-                let (Some(source), Some(place)) = (resolved.get(item.key.as_str()), layout.placements.get(&item.key)) else { continue };
+            let main = track.is_main();
+            let mut before = 0.0;
+
+            for (index, item) in track.items.iter().enumerate() {
+                let Some(place) = layout.placements.get(&item.key) else { continue };
+                // 与后一段、前一段重叠的时间
+                let overlap = if main { place.overlap } else { 0.0 };
+                let shared = std::mem::replace(&mut before, overlap);
+                let Some(source) = resolved.get(item.key.as_str()) else { continue };
                 let info = infos[&source.key()].clone();
                 let (src_in, end) = source_span(item, source_infos.get(&item.key));
                 let muted = track.muted == Some(true) || item.muted == Some(true);
+                let edge = |transition: Option<Transition>| {
+                    let duration = edge_length(transition, place.length);
+
+                    transition.filter(|_| duration > 0.0).map(|found| Transition { duration, ..found })
+                };
+                let (enter, exit) = if main {
+                    (edge(track.intro.filter(|_| index == 0)), edge(track.outro.filter(|_| index + 1 == track.items.len())))
+                } else {
+                    (edge(item.enter), edge(item.exit))
+                };
+                let seconds = |transition: Option<Transition>| transition.filter(|_| main).map_or(0.0, |found| found.duration);
                 let clip = Clip {
                     source: source.clone(),
                     in_point: src_in,
                     out_point: end,
                     speed: speed_of(item),
                     start_on_timeline: place.start,
-                    // 轨道在前的盖住在后的
-                    layer: (timeline.tracks.len() - track_index) as i32,
+                    // 主轨在最下面，其余轨道在前的盖住在后的
+                    layer: if main { 0 } else { (timeline.tracks.len() - track_index) as i32 },
                     opacity: item.opacity.unwrap_or(1.0),
                     fit: if item.fit.as_deref() == Some("cover") { Fit::Cover } else { Fit::Contain },
                     transform: item.transform.unwrap_or(Transform::IDENTITY),
@@ -233,6 +276,15 @@ impl Sequence {
                     fade_in: item.fade_in.unwrap_or(0.0),
                     fade_out: item.fade_out.unwrap_or(0.0),
                     duration: Some(place.length),
+                    crop: item.crop.filter(|crop| [crop.left, crop.top, crop.right, crop.bottom].iter().any(|side| *side > 0.0)),
+                    grade: item.color.as_ref().and_then(Grade::of),
+                    zoom: Some(item.zoom_range()).filter(|zoom| info.is_image && *zoom != (1.0, 1.0)),
+                    main,
+                    enter,
+                    exit,
+                    join: item.transition.filter(|_| overlap > 0.0).map(|found| Transition { duration: overlap, ..found }),
+                    cross_in: seconds(enter).max(shared),
+                    cross_out: seconds(exit).max(overlap),
                 };
 
                 entries.push(Entry {

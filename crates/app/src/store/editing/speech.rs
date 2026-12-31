@@ -151,15 +151,8 @@ impl AppStore {
                     && self.sources.get(&item.key).is_none_or(|source| source.kind != shotpoet_editor::SourceKind::Image)
             });
         }
-        let names: HashMap<_, _> = timeline
-            .tracks
-            .iter()
-            .flat_map(|track| &track.items)
-            .map(|item| {
-                let title = self.clip_title(item).or(item.upload.as_deref()).or(item.media.as_deref()).unwrap_or(&item.key);
-                (item.key.clone(), title.to_owned())
-            })
-            .collect();
+        let names: HashMap<_, _> =
+            timeline.tracks.iter().flat_map(|track| &track.items).map(|item| (item.key.clone(), self.clip_name(item))).collect();
         self.editing.transcribing = true;
         self.editing.playing = false;
         cx.notify();

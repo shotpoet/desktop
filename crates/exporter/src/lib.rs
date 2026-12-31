@@ -12,6 +12,7 @@ mod run;
 mod source;
 pub mod text;
 mod tools;
+mod transition;
 
 pub use error::ExportError;
 pub use export::{ExportReport, export};

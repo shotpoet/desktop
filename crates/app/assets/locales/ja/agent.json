@@ -521,6 +521,7 @@
     "export": "MP4 を書き出し",
     "exportFailed": "書き出しに失敗しました",
     "exportWriteFailed": "ローカルフォルダに動画を書き込めませんでした",
+    "retryUpload": "再アップロード",
     "retry": "再試行",
     "checkTitle": "MP4 を書き出し",
     "output": "出力",
@@ -627,10 +628,18 @@
       "caption": "字幕",
       "label": "ラベル"
     },
+    "opening": "オープニング",
+    "openings": {
+      "cinema": "シネマ",
+      "impact": "インパクト",
+      "typewriter": "タイプライター",
+      "chapter": "チャプター"
+    },
     "subtitles": "字幕",
     "fromDialogue": "セリフから字幕を作成",
     "importSrt": "SRT を読み込む",
     "exportSrt": "SRT を書き出す",
+    "srtWriteFailed": "字幕を {path} に書き込めませんでした。別の場所に書き出してください。",
     "noDialogue": "セグメントのプロンプトに引用符付きのセリフがありません",
     "subtitlesCreated": "字幕を {count} 件作成しました",
     "srtInvalid": "このファイルに字幕がありません",

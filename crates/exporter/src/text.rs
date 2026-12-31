@@ -1,7 +1,7 @@
 //! 文字片段渲染：按成片尺寸排版并画成透明 PNG，与旧客户端 `text.ts` 的 `layoutText`、`drawText` 同一套规则（字号为画面高度的比例，描边、阴影、背景条、对齐、行高与文字框宽度换行）
 
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use ab_glyph::{Font, FontVec, GlyphId, PxScale, ScaleFont, point};
 use fontdb::{Database, Family, Query, Stretch, Style, Weight};
@@ -44,7 +44,7 @@ const FALLBACKS: [&str; 14] = [
 /// 系统字体库：第一次用到文字时才加载
 pub struct FontBook {
     db: Database,
-    loaded: HashMap<fontdb::ID, Option<Rc<FontVec>>>,
+    loaded: HashMap<fontdb::ID, Option<Arc<FontVec>>>,
 }
 
 impl FontBook {
@@ -56,17 +56,17 @@ impl FontBook {
         Self { db, loaded: HashMap::new() }
     }
 
-    fn face(&mut self, id: fontdb::ID) -> Option<Rc<FontVec>> {
+    fn face(&mut self, id: fontdb::ID) -> Option<Arc<FontVec>> {
         self.loaded
             .entry(id)
             .or_insert_with(|| {
-                self.db.with_face_data(id, |data, index| FontVec::try_from_vec_and_index(data.to_vec(), index).ok().map(Rc::new)).flatten()
+                self.db.with_face_data(id, |data, index| FontVec::try_from_vec_and_index(data.to_vec(), index).ok().map(Arc::new)).flatten()
             })
             .clone()
     }
 
     /// 样式对应的字体链：先是指定字体栈，再是回退字体；同一个面只留一份
-    fn chain(&mut self, style: &TextStyle) -> Vec<Rc<FontVec>> {
+    fn chain(&mut self, style: &TextStyle) -> Vec<Arc<FontVec>> {
         let mut ids: Vec<fontdb::ID> = Vec::new();
         let wanted = stack(&style.font);
 
@@ -174,7 +174,7 @@ fn tokens(text: &str) -> Vec<String> {
 
 /// 带回退的量字：每个字符取字体链里第一个有这个字的字体
 struct Face<'a> {
-    fonts: &'a [Rc<FontVec>],
+    fonts: &'a [Arc<FontVec>],
     pixels: f32,
 }
 
@@ -393,6 +393,18 @@ fn rounded_rect(width: usize, height: usize, radius: f32) -> Mask {
 
 /// 文字片段在 `width x height` 的成片里的样子：透明底的图片，大小含背景条与描边的留白；内容为空时为 `None`
 pub fn render(fonts: &mut FontBook, text: &str, style: &TextStyle, width: u32, height: u32) -> Result<Option<RgbaImage>, ExportError> {
+    render_shown(fonts, text, style, width, height, usize::MAX)
+}
+
+/// 同 `render`，只画出前 `shown` 个字，排版与图片大小按全部文字
+pub fn render_shown(
+    fonts: &mut FontBook,
+    text: &str,
+    style: &TextStyle,
+    width: u32,
+    height: u32,
+    shown: usize,
+) -> Result<Option<RgbaImage>, ExportError> {
     if text.trim().is_empty() {
         return Ok(None);
     }
@@ -420,6 +432,7 @@ pub fn render(fonts: &mut FontBook, text: &str, style: &TextStyle, width: u32, h
     let primary = &chain[0];
     let scaled = primary.as_scaled(face.scale(primary));
     let middle = (scaled.ascent() + scaled.descent()) / 2.0;
+    let mut budget = shown;
 
     for (index, line) in lines.iter().enumerate() {
         let left = padding
@@ -431,7 +444,11 @@ pub fn render(fonts: &mut FontBook, text: &str, style: &TextStyle, width: u32, h
         let baseline = padding + line_height * (index as f32 + 0.5) + middle;
         let mut cursor = left;
 
-        for ch in line.chars() {
+        let visible = budget;
+
+        budget = budget.saturating_sub(line.chars().count());
+
+        for ch in line.chars().take(visible) {
             let (font_index, id) = face.pick(ch);
             let font = &chain[font_index];
             let scale = face.scale(font);

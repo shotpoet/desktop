@@ -36,7 +36,7 @@ impl Transform {
 }
 
 /// 裁去的比例：四边各自占素材宽高的比例
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Crop {
     pub left: f64,
     pub top: f64,
@@ -58,6 +58,18 @@ pub enum TransitionKind {
     WipeRight,
     Circle,
     Zoom,
+}
+
+impl TransitionKind {
+    /// 只改变明暗或不透明度、不改变形状的转场，片段开头与结尾按渐变处理
+    pub fn dissolves(self) -> bool {
+        matches!(self, TransitionKind::Fade | TransitionKind::Black | TransitionKind::White)
+    }
+
+    /// 片段开头的缩放与结尾的圆形反向播放：画面由放大收回，圆形向中心收拢
+    pub fn reversed(self, entering: bool) -> bool {
+        self == if entering { TransitionKind::Zoom } else { TransitionKind::Circle }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

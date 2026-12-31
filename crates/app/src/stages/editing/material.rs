@@ -10,8 +10,9 @@ use super::widgets::Tip as _;
 use super::{Choice, EditingStage, Gesture, MaterialTab, Menu};
 use crate::i18n::{t, t_with};
 use crate::images::Thumb;
+use crate::store::editing::library::library_preview;
 use crate::theme::{Palette, Typography};
-use crate::ui::icon;
+use crate::ui::{button, icon};
 
 /// 素材栏里的一项：`poster` 为预览图地址，`item` 为加入时间线时的片段（不含标识）
 #[derive(Clone)]
@@ -170,6 +171,11 @@ impl EditingStage {
     }
 
     pub(super) fn material_end(&mut self, drag: MaterialDrag, position: Point<Pixels>, cancel: bool, cx: &mut Context<Self>) {
+        if cancel {
+            self.incoming = None;
+            return;
+        }
+
         if !drag.started {
             // 点击：视频与图片接在主轨末尾，其余放到播放头处
             let material = drag.material.material();
@@ -177,7 +183,7 @@ impl EditingStage {
             return;
         }
 
-        let target = if cancel { None } else { self.drop_at(position, drag.material.kind, drag.material.seconds, cx) };
+        let target = self.drop_at(position, drag.material.kind, drag.material.seconds, cx);
 
         self.incoming = None;
 
@@ -260,12 +266,13 @@ impl EditingStage {
 
     fn pick_file(&self, cx: &mut Context<Self>) {
         let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
+        let cut = self.store.read(cx).open_cut_id();
 
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else { return };
             let Some(path) = paths.into_iter().next() else { return };
 
-            let _ = this.update(cx, |this, cx| this.store.update(cx, |store, cx| store.upload_material(path, cx)));
+            let _ = this.update(cx, |this, cx| this.store.update(cx, |store, cx| store.upload_material(path, cut, cx)));
         })
         .detach();
     }
@@ -320,7 +327,6 @@ impl EditingStage {
                 .child(self.measure("material-add"))
                 .tip(t("agent.editing.add"))
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.store.update(cx, |store, cx| store.load_library_media(cx));
                     let options =
                         vec![(t("agent.editing.fromLibrary"), "library".to_owned()), (t("agent.editing.upload"), "upload".to_owned())];
                     let choice = Choice {
@@ -329,7 +335,10 @@ impl EditingStage {
                         current: String::new(),
                         on_pick: std::rc::Rc::new(|this, value, cx| match value {
                             "upload" => this.pick_file(cx),
-                            _ => this.show_library(cx),
+                            _ => {
+                                this.store.update(cx, |store, cx| store.load_media_library(cx));
+                                this.menu = Some(Menu::Library);
+                            }
                         }),
                     };
 
@@ -342,43 +351,100 @@ impl EditingStage {
         div().id("material-grid").grid().grid_cols(2).gap_2().children(cards).into_any_element()
     }
 
-    /// 资源库里的视频与图片：列成菜单，选中后加入时间线
-    fn show_library(&mut self, cx: &mut Context<Self>) {
-        let items = self.store.read(cx).editing.library_media.clone();
-        let options: Vec<(String, String)> =
-            items.iter().map(|upload| (upload.display_name().to_owned(), upload.output.id.clone())).collect();
+    /// 资源库弹层：生成与上传的图片、视频，新的在前，每行 4 个，选中后加入时间线
+    pub(super) fn library_menu(&self, p: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let store = self.store.read(cx);
+        let library = &store.editing.library;
+        let title = div().px(px(8.)).pt(px(4.)).pb(px(8.)).t_caption().text_color(p.tertiary).child(t("composer.mention.library"));
 
-        if options.is_empty() {
-            return;
+        if library.items.is_empty() {
+            let status = if library.failed {
+                button::outline("reload-library", t("common.retry"))
+                    .small()
+                    .on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |store, cx| store.load_media_library(cx))))
+                    .into_any_element()
+            } else {
+                let label = if library.loading { "canvas.addTo.loading" } else { "composer.library.empty" };
+
+                div().px(px(8.)).pb(px(4.)).t_caption().text_color(p.tertiary).child(t(label)).into_any_element()
+            };
+
+            return vec![title.into_any_element(), status];
         }
 
-        let choice = Choice {
-            anchor: "material-add".to_owned(),
-            options,
-            current: String::new(),
-            on_pick: std::rc::Rc::new(move |this, value, cx| {
-                let Some(upload) = items.iter().find(|upload| upload.output.id == value) else { return };
-                let video = upload.output.kind == shotpoet_core::api::library::MediaKind::Video;
+        let more = library.count < library.items.len();
+        let scroll = library.scroll.clone();
+        let cells: Vec<_> = library
+            .items
+            .iter()
+            .take(library.count)
+            .map(|file| {
+                let video = file.output.kind == "video";
+                let name = file.display_name().to_owned();
+                let image = library_preview(file).and_then(|path| store.images.get(&path)).and_then(|thumb| match thumb {
+                    Thumb::Ready(image) => Some(image),
+                    _ => None,
+                });
+                let color = if image.is_some() { p.on_image } else { p.secondary };
+                let id = file.output.id.clone();
                 let material = Material {
                     kind: if video { MaterialKind::Video } else { MaterialKind::Image },
                     item: if video {
-                        Item { upload: Some(value.to_owned()), source_in: Some(0.0), ..Item::default() }
+                        Item { upload: Some(id.clone()), source_in: Some(0.0), ..Item::default() }
                     } else {
-                        Item { upload: Some(value.to_owned()), duration: Some(3.0), ..Item::default() }
+                        Item { upload: Some(id.clone()), duration: Some(3.0), ..Item::default() }
                     },
-                    seconds: upload.output.duration as f64,
+                    seconds: file.output.duration,
                 };
 
-                this.store.update(cx, |store, cx| store.insert_material(&material, None, cx));
-            }),
-        };
+                div()
+                    .id(SharedString::from(format!("library-{id}")))
+                    .relative()
+                    .size(px(73.))
+                    .flex_none()
+                    .overflow_hidden()
+                    .rounded(px(8.))
+                    .bg(p.surface_hover)
+                    .cursor_pointer()
+                    .map(|cell| match image {
+                        Some(image) => cell.child(img(ImageSource::Image(image)).size_full().object_fit(ObjectFit::Cover)),
+                        None => cell.child(
+                            div()
+                                .size_full()
+                                .flex()
+                                .items_end()
+                                .p(px(6.))
+                                .t_caption()
+                                .text_color(p.secondary)
+                                .child(div().w_full().max_h(px(32.)).overflow_hidden().child(name.clone())),
+                        ),
+                    })
+                    .when(video, |cell| cell.child(div().absolute().top(px(4.)).left(px(4.)).child(icon("play", 12, color))))
+                    .tip(name)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.menu = None;
+                        this.store.update(cx, |store, cx| store.insert_material(&material, None, cx));
+                        cx.notify();
+                    }))
+            })
+            .collect();
 
-        cx.defer(move |cx| {
-            let _ = cx;
-        });
-
-        self.menu = Some(Menu::Choice(choice));
-        cx.notify();
+        vec![
+            title.into_any_element(),
+            div()
+                .id("library-grid")
+                .max_h(px(344.))
+                .overflow_y_scroll()
+                .track_scroll(&scroll)
+                .h_flex()
+                .flex_wrap()
+                .gap(px(4.))
+                .children(cells)
+                .when(more, |grid| {
+                    grid.on_scroll(cx.listener(|this, _, _, cx| this.store.update(cx, |store, cx| store.next_media_page(cx))))
+                })
+                .into_any_element(),
+        ]
     }
 
     fn material_card(&mut self, material: MaterialView, height: f32, held: Option<&str>, p: Palette, cx: &mut Context<Self>) -> AnyElement {

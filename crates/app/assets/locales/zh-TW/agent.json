@@ -521,6 +521,7 @@
     "export": "匯出 MP4",
     "exportFailed": "匯出失敗",
     "exportWriteFailed": "成片無法寫入本機資料夾",
+    "retryUpload": "重新上傳",
     "retry": "重試",
     "checkTitle": "匯出 MP4",
     "output": "輸出",
@@ -627,10 +628,18 @@
       "caption": "字幕",
       "label": "標籤"
     },
+    "opening": "片頭",
+    "openings": {
+      "cinema": "電影",
+      "impact": "衝擊",
+      "typewriter": "打字機",
+      "chapter": "章節"
+    },
     "subtitles": "字幕",
     "fromDialogue": "由台詞生成字幕",
     "importSrt": "匯入 SRT",
     "exportSrt": "匯出 SRT",
+    "srtWriteFailed": "字幕無法寫入 {path}，請換個位置重新匯出",
     "noDialogue": "段落提示詞裡沒有引號中的台詞",
     "subtitlesCreated": "已生成 {count} 條字幕",
     "srtInvalid": "這個檔案裡沒有可用的字幕",

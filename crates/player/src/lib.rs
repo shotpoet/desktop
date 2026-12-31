@@ -3,6 +3,7 @@
 
 pub mod audio;
 pub mod compositor;
+mod effects;
 pub mod error;
 pub mod filmstrip;
 pub mod frame;

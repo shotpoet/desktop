@@ -8,16 +8,19 @@ use std::time::Instant;
 
 use shotpoet_core::agent::{EditCreate, EditPlan, SaveEditError, TranscriptionQuote};
 use shotpoet_editor::{
-    DropTarget, Edit, Item, Layout, Material, MaterialKind, TextPresetKey, Timeline, Track, TrackKind, TransitionKind, TransitionPlace,
-    apply_transition, duplicate_item, empty_timeline, layout_timeline, main_track, new_key, place_in, remove_items, split_item,
+    DropTarget, Edit, Item, Layout, Material, MaterialKind, Opening, TextPresetKey, Timeline, Track, TrackKind, TransitionKind,
+    TransitionPlace, apply_transition, duplicate_item, empty_timeline, layout_timeline, main_track, new_key, place_in, remove_items,
+    split_item,
 };
 
 use super::*;
 use crate::i18n::{t, t_with, translate_server};
 
 mod canvas;
+mod chosen;
 mod erase;
 mod jobs;
+pub mod library;
 mod local;
 mod review;
 pub(crate) mod rough;
@@ -120,14 +123,14 @@ pub struct EditingState {
     cuts: canvas::Cuts,
     /// 资源库里上传的音频，新的在前
     pub audios: Vec<shotpoet_core::api::library::Upload>,
-    pub library_media: Vec<shotpoet_core::api::library::Upload>,
+    pub library: library::MediaLibrary,
+    /// 读文件得到的素材时长（秒），键为产物标识，用于站点没有给出时长的文件
+    seconds: HashMap<String, f64>,
     pub audios_loaded: bool,
     /// 分享与导出按钮的点击次数，由预览与导出一侧读取
     pub share_requests: u64,
     pub export_requests: u64,
     pub uploading: usize,
-    /// 上传完成后等着放进时间线的素材
-    pending_material: Option<Material>,
 }
 
 impl EditingState {
@@ -165,12 +168,12 @@ impl Default for EditingState {
             cuts: canvas::Cuts::default(),
             cut_name_drafts: HashMap::new(),
             audios: Vec::new(),
-            library_media: Vec::new(),
+            library: library::MediaLibrary::default(),
+            seconds: HashMap::new(),
             audios_loaded: false,
             share_requests: 0,
             export_requests: 0,
             uploading: 0,
-            pending_material: None,
         }
     }
 }
@@ -260,6 +263,16 @@ impl AppStore {
                 && !self.board.iter().flat_map(|board| &board.edits).any(|other| edit_id(other) == id))
     }
 
+    /// 读文件、上传等异步操作开始时记下的方案，完成后用 `cut_is_open` 核对
+    pub(crate) fn open_cut_id(&self) -> Option<String> {
+        self.current_edit_ref().map(edit_id)
+    }
+
+    /// 默认方案首次保存换了标识，仍是同一套方案
+    pub(crate) fn cut_is_open(&self, id: &str) -> bool {
+        self.current_edit_ref().is_some_and(|edit| self.cut_matches(edit, id))
+    }
+
     pub fn current_timeline(&self) -> Timeline {
         self.current_edit_ref().map(|edit| edit.timeline.clone()).unwrap_or_else(empty_timeline)
     }
@@ -278,7 +291,7 @@ impl AppStore {
     pub fn choose_edit(&mut self, id: &str, cx: &mut Context<Self>) {
         self.flush_all(cx);
         let scope = self.editing_scope();
-        self.editing.chosen.insert(scope, id.to_owned());
+        self.set_chosen_cut(scope, id.to_owned());
         if self.canvas_board.is_some() {
             self.editing.cuts.opening = None;
             self.rebuild_sources();
@@ -350,6 +363,18 @@ impl AppStore {
         self.editing.version = None;
         self.apply_timeline(&id, timeline, cx);
         true
+    }
+
+    /// 修改时间线并选中新加入的片段，轨道或片段数超出上限时保留原来的选中
+    fn change_selecting(&mut self, timeline: Timeline, created: Vec<String>, cx: &mut Context<Self>) -> bool {
+        let changed = self.try_change(timeline, None, cx);
+
+        if changed {
+            self.editing.selected = created;
+            cx.notify();
+        }
+
+        changed
     }
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
@@ -677,10 +702,9 @@ impl AppStore {
         if let Some(draft) = self.editing.cut_name_drafts.remove(from) {
             self.editing.cut_name_drafts.insert(to.to_owned(), draft);
         }
-        for chosen in self.editing.chosen.values_mut() {
-            if chosen == from {
-                *chosen = to.to_owned();
-            }
+        let scopes: Vec<_> = self.editing.chosen.iter().filter(|(_, id)| *id == from).map(|(scope, _)| scope.clone()).collect();
+        for scope in scopes {
+            self.set_chosen_cut(scope, to.to_owned());
         }
 
         if let Some(history) = self.editing.histories.remove(from) {
@@ -719,7 +743,6 @@ impl AppStore {
                     this.rebuild_sources();
                     this.prefetch(cx);
                     this.prefetch_clip_images(cx);
-                    this.place_pending_material(cx);
                     cx.notify();
                 }
             });
@@ -836,7 +859,7 @@ impl AppStore {
                             board.edits.push(plan.edit);
                         }
 
-                        this.editing.chosen.insert(scope, id);
+                        this.set_chosen_cut(scope, id);
                         this.editing_reset_view(cx);
                         this.edit_reload_board(cx);
                     }
@@ -1169,9 +1192,7 @@ impl AppStore {
         }
 
         if !created.is_empty() {
-            self.change(next, None, cx);
-            self.editing.selected = created;
-            cx.notify();
+            self.change_selecting(next, created, cx);
         }
     }
 
@@ -1192,9 +1213,7 @@ impl AppStore {
         let sources = self.sources.clone();
 
         if let Some(result) = duplicate_item(&self.current_timeline(), key, |item| sources.get(&item.key)) {
-            self.change(result.timeline, None, cx);
-            self.editing.selected = vec![result.created];
-            cx.notify();
+            self.change_selecting(result.timeline, vec![result.created], cx);
         }
     }
 
@@ -1280,31 +1299,29 @@ impl AppStore {
             }
         }
 
-        self.change(Timeline { tracks, ratio: timeline.ratio }, None, cx);
-        self.editing.selected = created;
-        cx.notify();
+        self.change_selecting(Timeline { tracks, ratio: timeline.ratio }, created, cx);
     }
 
     /// 加入素材：没有 `target` 时视频与图片接在主轨末尾，其余放到播放头处；放到时间轴上时按放下的位置
     pub fn insert_material(&mut self, material: &Material, target: Option<&DropTarget>, cx: &mut Context<Self>) {
+        self.register_source(&material.item);
+
         let timeline = self.current_timeline();
         let layout = self.current_layout(&timeline);
 
         if let Some(result) = shotpoet_editor::insert_material(&timeline, &layout, material, target, self.editing.playhead) {
-            self.change(result.timeline, None, cx);
-            self.editing.selected = vec![result.created];
-            cx.notify();
+            self.change_selecting(result.timeline, vec![result.created], cx);
         }
     }
 
     pub fn add_overlay(&mut self, material: &Material, cx: &mut Context<Self>) {
+        self.register_source(&material.item);
+
         let timeline = self.current_timeline();
         let layout = self.current_layout(&timeline);
         let result = shotpoet_editor::add_overlay(&timeline, &layout, material, self.editing.playhead);
 
-        self.change(result.timeline, None, cx);
-        self.editing.selected = vec![result.created];
-        cx.notify();
+        self.change_selecting(result.timeline, vec![result.created], cx);
     }
 
     pub fn add_text(&mut self, preset: TextPresetKey, cx: &mut Context<Self>) {
@@ -1312,9 +1329,19 @@ impl AppStore {
         let layout = self.current_layout(&timeline);
         let result = shotpoet_editor::add_text(&timeline, &layout, preset, self.editing.playhead);
 
-        self.change(result.timeline, None, cx);
-        self.editing.selected = vec![result.created];
-        cx.notify();
+        self.change_selecting(result.timeline, vec![result.created], cx);
+    }
+
+    /// 加入片头模板，选中标题并定位到文字都已显示的一刻
+    pub fn add_opening(&mut self, opening: &Opening, cx: &mut Context<Self>) {
+        let timeline = self.current_timeline();
+        let layout = self.current_layout(&timeline);
+        let label = |role: TextPresetKey| t(&format!("agent.editing.preset.{}", role.as_str()));
+        let (result, shown) = shotpoet_editor::add_opening(&timeline, &layout, opening, label);
+
+        if self.change_selecting(result.timeline, vec![result.created], cx) {
+            self.seek(shown, cx);
+        }
     }
 
     pub fn detach_audio(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -1322,9 +1349,7 @@ impl AppStore {
         let layout = self.current_layout(&timeline);
 
         if let Some(result) = shotpoet_editor::detach_audio(&timeline, &layout, key) {
-            self.change(result.timeline, None, cx);
-            self.editing.selected = vec![result.created];
-            cx.notify();
+            self.change_selecting(result.timeline, vec![result.created], cx);
         }
     }
 
@@ -1496,13 +1521,12 @@ impl AppStore {
                     let usable: Vec<_> =
                         uploads.into_iter().filter(|upload| upload.output.file.is_some() && upload.output.deleted_at.is_none()).collect();
 
-                    this.add_canvas_uploads(&usable);
                     if this.canvas_board.is_some() {
+                        this.add_uploads(&usable);
                         this.resume_cut_saves(cx);
                         this.prefetch_clip_images(cx);
                     }
-                    this.editing.audios = usable.iter().filter(|upload| upload.output.kind == MediaKind::Audio).cloned().collect();
-                    this.editing.library_media = usable.into_iter().filter(|upload| upload.output.kind != MediaKind::Audio).collect();
+                    this.editing.audios = usable.into_iter().filter(|upload| upload.output.kind == MediaKind::Audio).collect();
                     cx.notify();
                 }
                 _ => this.editing.audios_loaded = false,
@@ -1511,12 +1535,8 @@ impl AppStore {
         .detach();
     }
 
-    pub fn load_library_media(&mut self, cx: &mut Context<Self>) {
-        self.load_audios(cx);
-    }
-
-    /// 上传本机文件到资源库并加入时间线
-    pub fn upload_material(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+    /// 上传本机文件到资源库并加入方案 `cut` 的时间线，上传期间换了方案时只存入资源库
+    pub fn upload_material(&mut self, path: std::path::PathBuf, cut: Option<String>, cx: &mut Context<Self>) {
         let client = self.client.clone();
         let epoch = self.epoch;
         self.editing.uploading += 1;
@@ -1553,21 +1573,15 @@ impl AppStore {
                             seconds: upload.output.duration as f64,
                         };
 
-                        this.add_canvas_uploads(std::slice::from_ref(&upload));
+                        this.add_uploads(std::slice::from_ref(&upload));
                         if kind == MediaKind::Audio {
                             this.editing.audios.insert(0, upload);
-                        } else {
-                            this.editing.library_media.insert(0, upload);
                         }
 
-                        if this.canvas_board.is_some() {
+                        if cut.is_some_and(|cut| this.cut_is_open(&cut)) {
                             this.insert_material(&material, None, cx);
-                            return;
                         }
-
-                        // 片段的素材在工作台的上传文件里，读到后才能放进时间线
-                        this.editing.pending_material = Some(material);
-                        this.edit_reload_board(cx);
+                        cx.notify();
                     }
                     Ok(Err(error)) => this.failure(&error, "agent.editing.uploadFailed", cx),
                     Err(_) => {}
@@ -1575,13 +1589,6 @@ impl AppStore {
             });
         })
         .detach();
-    }
-
-    /// 工作台重新读取后，把等着加入的素材放进时间线
-    pub fn place_pending_material(&mut self, cx: &mut Context<Self>) {
-        if let Some(material) = self.editing.pending_material.take() {
-            self.insert_material(&material, None, cx);
-        }
     }
 
     // —— 字幕 ——
@@ -1640,13 +1647,16 @@ impl AppStore {
             return;
         }
 
-        let count = cues.len();
-
-        self.change(shotpoet_editor::with_subtitles(&timeline, &cues), None, cx);
-        self.notify_editing(t_with("agent.editing.subtitlesCreated", &[("count", count.to_string())]), true, cx);
+        self.write_subtitles(&timeline, &cues, cx);
     }
 
-    pub fn import_srt(&mut self, content: &str, cx: &mut Context<Self>) {
+    /// 选取字幕文件期间换了方案时不写入
+    pub fn import_srt(&mut self, content: &str, cut: &str, cx: &mut Context<Self>) {
+        if !self.cut_is_open(cut) {
+            self.notify_editing(t("canvasCuts.review"), false, cx);
+            return;
+        }
+
         let cues = shotpoet_editor::parse_srt(content);
 
         if cues.is_empty() {
@@ -1654,9 +1664,12 @@ impl AppStore {
             return;
         }
 
-        let count = cues.len();
+        self.write_subtitles(&self.current_timeline(), &cues, cx);
+    }
 
-        self.change(shotpoet_editor::with_subtitles(&self.current_timeline(), &cues), None, cx);
-        self.notify_editing(t_with("agent.editing.subtitlesCreated", &[("count", count.to_string())]), true, cx);
+    fn write_subtitles(&mut self, timeline: &Timeline, cues: &[shotpoet_editor::Cue], cx: &mut Context<Self>) {
+        if self.try_change(shotpoet_editor::with_subtitles(timeline, cues), None, cx) {
+            self.notify_editing(t_with("agent.editing.subtitlesCreated", &[("count", cues.len().to_string())]), true, cx);
+        }
     }
 }

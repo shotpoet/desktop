@@ -65,6 +65,15 @@ impl Env {
         probe(&self.tools, &path, name).unwrap()
     }
 
+    /// 纯色图片
+    pub fn solid(&self, name: &str, color: &str, size: &str) -> Source {
+        let path = self.path(name);
+
+        self.ffmpeg(&["-f", "lavfi", "-i", &format!("color={color}:s={size}:d=1"), "-frames:v", "1", path.to_str().unwrap()]);
+
+        probe(&self.tools, &path, name).unwrap()
+    }
+
     pub fn sound(&self, name: &str, seconds: f64) -> Source {
         let path = self.path(name);
         let source = format!("sine=frequency=880:sample_rate=48000:d={seconds}");

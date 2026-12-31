@@ -519,9 +519,16 @@ impl Reader {
     }
 }
 
-/// 对应 `SWS_CS_*` 的系数表编号；标记缺失时按画面高度猜：高清用 BT.709，其余用 BT.601
+/// 对应 `SWS_CS_*` 的系数表编号；标记缺失时按画面高度猜：高清用 BT.709，其余用 BT.601。
+/// RGB 图片用默认系数，与输出一侧相同，颜色不变
 fn colorspace_of(frame: &frame::Video) -> i32 {
     use ffmpeg::color::Space;
+
+    let descriptor = unsafe { ffmpeg::ffi::av_pix_fmt_desc_get(frame.format().into()) };
+
+    if !descriptor.is_null() && unsafe { (*descriptor).flags } & ffmpeg::ffi::AV_PIX_FMT_FLAG_RGB as u64 != 0 {
+        return ffmpeg::ffi::SWS_CS_DEFAULT;
+    }
 
     match frame.color_space() {
         Space::BT709 => 1,

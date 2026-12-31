@@ -17,6 +17,7 @@ use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
 
 mod bar;
+mod color;
 mod cut;
 pub(crate) mod erase;
 mod external;
@@ -65,6 +66,7 @@ pub enum Gesture {
     Marquee(Marquee),
     Splitter { origin: f32, start: f32 },
     Material(Box<MaterialDrag>),
+    Color { hue: bool },
 }
 
 /// 弹出的菜单
@@ -75,6 +77,8 @@ pub enum Menu {
     Updates,
     Compare,
     Choice(Choice),
+    Color(color::ColorPick),
+    Library,
 }
 
 /// 选中某一项后的回调：参数为选项的值
@@ -123,6 +127,7 @@ pub struct EditingStage {
     pub(crate) dialog: Option<Dialog>,
     pub(crate) renaming: Option<CutRename>,
     pub(crate) name_input: Entity<InputState>,
+    pub(super) color_input: Entity<InputState>,
     pub(crate) text_input: Entity<TextareaState>,
     /// 文字输入框现在显示的片段
     pub(crate) text_for: Option<String>,
@@ -133,6 +138,11 @@ pub struct EditingStage {
     pub(crate) all_joins: bool,
     /// 时间轴的滚动位置与高度
     pub(crate) scroll: Point<f32>,
+    /// 播放时跟随播放头要滚动到的位置
+    follow: Option<f32>,
+    /// 拖动到时间轴两端时持续滚动的任务与指针位置
+    edge_task: Option<Task<()>>,
+    edge_pointer: Point<Pixels>,
     pub(crate) timeline_height: Option<f32>,
     pub(crate) trimming: Option<(String, bool)>,
     pub(crate) inspector_scroll: ScrollHandle,
@@ -214,6 +224,7 @@ impl EditingStage {
             }
 
             this.synced_playing = state.playing;
+            this.follow_playhead(cx);
 
             if this.painted.elapsed() >= std::time::Duration::from_millis(33) {
                 this.painted = std::time::Instant::now();
@@ -255,6 +266,7 @@ impl EditingStage {
             dialog: None,
             renaming: None,
             name_input,
+            color_input: Self::color_input(window, cx),
             text_input,
             text_for: None,
             text_syncing: false,
@@ -262,6 +274,9 @@ impl EditingStage {
             place: shotpoet_editor::TransitionPlace::Join,
             all_joins: false,
             scroll: point(0., 0.),
+            follow: None,
+            edge_task: None,
+            edge_pointer: Point::default(),
             timeline_height: None,
             trimming: None,
             inspector_scroll: ScrollHandle::new(),
@@ -294,6 +309,8 @@ impl EditingStage {
             |_, _, _, _| {},
         )
         .absolute()
+        .top_0()
+        .left_0()
         .size_full()
     }
 
@@ -437,12 +454,22 @@ impl EditingStage {
     /// 空格播放暂停，S 分割，Delete 与 Backspace 删除，⌘D 复制一份，⌘C、⌘V 复制与粘贴，⌘Z 撤销，⇧⌘Z 重做，左右键逐帧（Shift 加左右键一秒），Home、End 到两端，J、K、L 倒放、暂停、播放
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.keystroke.key == "escape" && self.menu.is_some() {
-            if matches!(self.menu, Some(Menu::Compare)) {
-                cx.stop_propagation();
-            }
+            cx.stop_propagation();
             self.finish_rename(None, cx);
             self.menu = None;
             cx.notify();
+            return;
+        }
+
+        if event.keystroke.key == "escape"
+            && match self.gesture.as_ref() {
+                Some(Gesture::Clip(drag)) => drag.started,
+                Some(Gesture::Material(drag)) => drag.started,
+                _ => false,
+            }
+        {
+            self.gesture_end(Point::default(), true, window, cx);
+            cx.stop_propagation();
             return;
         }
 
@@ -568,6 +595,12 @@ impl EditingStage {
     }
 
     fn gesture_move(&mut self, position: Point<Pixels>, modifiers: Modifiers, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = window;
+
+        self.drag_to(position, modifiers, cx);
+    }
+
+    fn drag_to(&mut self, position: Point<Pixels>, modifiers: Modifiers, cx: &mut Context<Self>) {
         match self.gesture.as_ref() {
             Some(Gesture::Slider(_)) => self.slider_move(position, cx),
             Some(Gesture::Scrub) => self.scrub_to(position, cx),
@@ -576,14 +609,15 @@ impl EditingStage {
             Some(Gesture::Marquee(_)) => self.marquee_move(position, cx),
             Some(Gesture::Splitter { .. }) => self.splitter_move(position, cx),
             Some(Gesture::Material(_)) => self.material_move(position, cx),
+            Some(Gesture::Color { hue }) => self.color_move(*hue, position, cx),
             None => {}
         }
-
-        let _ = window;
     }
 
     pub(crate) fn gesture_end(&mut self, position: Point<Pixels>, cancel: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(gesture) = self.gesture.take() else { return };
+
+        self.edge_task = None;
 
         match gesture {
             Gesture::Clip(drag) => self.clip_end(drag, cancel, cx),
@@ -706,6 +740,7 @@ impl Render for EditingStage {
         self.handle_requests(window, cx);
         self.show_confirm(cx);
 
+        self.sync_color_input(window, cx);
         let menu = self.render_menu(p, cx);
         let ghost = self.material_ghost(p, cx);
         let focus = self.focus.clone();
@@ -877,6 +912,7 @@ impl EditingStage {
         let panel = timeline::panel_height(&timeline);
         let height = self.timeline_height.unwrap_or_else(|| (panel + 16.0).clamp(248.0, (body_height - 52.0 - 280.0 - 16.0).max(248.0)));
         let preview = self.preview_pane();
+        self.measure_clips(&timeline, cx);
         self.sync_preview(&timeline, cx);
         if self.cut_view == CutView::Dock {
             let root = self.bounds_of("editing-root");

@@ -532,6 +532,7 @@
     "export": "Exportar MP4",
     "exportFailed": "La exportación falló",
     "exportWriteFailed": "No se pudo guardar el video en la carpeta local",
+    "retryUpload": "Reintentar subida",
     "retry": "Reintentar",
     "checkTitle": "Exportar MP4",
     "output": "Salida",
@@ -642,10 +643,18 @@
       "caption": "Subtítulo de diálogo",
       "label": "Etiqueta"
     },
+    "opening": "Aperturas",
+    "openings": {
+      "cinema": "Cine",
+      "impact": "Impacto",
+      "typewriter": "Máquina de escribir",
+      "chapter": "Capítulo"
+    },
     "subtitles": "Subtítulos",
     "fromDialogue": "Subtítulos a partir de los diálogos",
     "importSrt": "Importar SRT",
     "exportSrt": "Exportar SRT",
+    "srtWriteFailed": "No se pudieron guardar los subtítulos en {path}. Expórtalos a otra ubicación.",
     "noDialogue": "No hay diálogos entre comillas en los prompts de los segmentos",
     "subtitlesCreated": {
       "one": "Se añadió {count} subtítulo",

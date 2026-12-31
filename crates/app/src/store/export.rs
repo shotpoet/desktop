@@ -13,7 +13,7 @@ use shotpoet_core::{
     agent::{ExportRecord, ExportUpload, LocalExportRecord, Workspace as Board},
     api::Error as ApiError,
 };
-use shotpoet_editor::{Export, Item, Timeline, layout_timeline};
+use shotpoet_editor::{Export, Item, SourceKind, Timeline, TrackKind, layout_timeline};
 use shotpoet_exporter::{
     CancellationToken, ExportError, ExportOptions, Resolution, Source as FileSource, Toolchain, export, export_bitrate, probe, source_id,
 };
@@ -96,6 +96,37 @@ pub struct ExportHub {
     pub volume: f32,
     pub muted: bool,
     pub job: Option<ExportJob>,
+    /// 已合成但没有发布成功的成片，设置相同时再次导出只重新发布
+    film: Option<Film>,
+}
+
+/// 合成好的成片，`keep` 为假时用完删除
+struct Film {
+    path: PathBuf,
+    width: u32,
+    height: u32,
+    resolution: String,
+    fps: u32,
+    normalize: bool,
+    /// 文件里已有 AI 标识
+    marked: bool,
+    keep: bool,
+    /// 已存到磁盘资源库或下载目录
+    saved: bool,
+}
+
+impl Film {
+    fn fits(&self, resolution: &str, fps: u32, normalize: bool) -> bool {
+        self.resolution == resolution && self.fps == fps && self.normalize == normalize && self.path.is_file()
+    }
+}
+
+impl Drop for Film {
+    fn drop(&mut self) {
+        if !self.keep {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
 }
 
 impl ExportHub {
@@ -481,6 +512,8 @@ impl Drop for PartialDownload {
 enum Failure {
     Cancelled,
     Message(String),
+    /// 成片已合成，发布没有成功
+    Publish(String, Box<Film>),
 }
 
 impl From<ExportError> for Failure {
@@ -514,6 +547,11 @@ fn api_failure(error: &ApiError) -> Failure {
         }
         _ => Failure::Message(t("agent.editing.exportFailed")),
     }
+}
+
+/// 提示后附上成片在本机的位置
+fn retained(key: &str, output: &Path) -> Failure {
+    Failure::Message(format!("{}\n{}", t(key), output.display()))
 }
 
 fn with_path(error: &ApiError, output: &Path) -> Failure {
@@ -605,6 +643,8 @@ pub struct CanvasFilm {
 impl gpui_kit::EventEmitter<CanvasFilm> for AppStore {}
 
 struct Pipeline {
+    /// 各片段读取失败时的提示，键为片段标识
+    unreadable: HashMap<String, String>,
     canvas: bool,
     local_canvas: bool,
     /// 存在本机的成片要补上 AI 标识
@@ -615,10 +655,32 @@ struct Pipeline {
     destination: Option<(Arc<Workspace>, String)>,
 }
 
-async fn run(context: Pipeline, request: ExportRequest, shared: Shared, cancel: CancellationToken) -> Result<Done, Failure> {
+async fn run(
+    context: Pipeline,
+    request: ExportRequest,
+    film: Option<Film>,
+    shared: Shared,
+    cancel: CancellationToken,
+) -> Result<Done, Failure> {
+    let mut film = match film {
+        Some(film) => film,
+        None => render(&context, &request, &shared, cancel).await?,
+    };
+
+    if !context.materials.files.active() {
+        return Err(Failure::Cancelled);
+    }
+
+    match publish(&context, &request, &shared, &mut film).await {
+        Err(Failure::Message(message)) => Err(Failure::Publish(message, Box::new(film))),
+        result => result,
+    }
+}
+
+async fn render(context: &Pipeline, request: &ExportRequest, shared: &Shared, cancel: CancellationToken) -> Result<Film, Failure> {
     let resolution = Resolution::parse(&request.resolution).unwrap_or(Resolution::P1080);
 
-    set(&shared, ExportPhase::Preparing { done: 0, total: 0 });
+    set(shared, ExportPhase::Preparing { done: 0, total: 0 });
 
     // 素材：本机产物与缓存的云端文件
     let progress = shared.clone();
@@ -634,7 +696,8 @@ async fn run(context: Pipeline, request: ExportRequest, shared: Shared, cancel: 
 
     for item in request.timeline.tracks.iter().flat_map(|track| &track.items).filter(|item| item.has_source()) {
         let Some(id) = source_id(item) else { continue };
-        let Some(path) = files.get(&item.key) else { return Err(Failure::from(ExportError::Missing(id.to_owned()))) };
+        let unreadable = || Failure::Message(context.unreadable.get(&item.key).cloned().unwrap_or_else(|| t("agent.editing.exportFailed")));
+        let Some(path) = files.get(&item.key) else { return Err(unreadable()) };
 
         if !sources.contains_key(id) {
             let tools = tools.clone();
@@ -642,7 +705,13 @@ async fn run(context: Pipeline, request: ExportRequest, shared: Shared, cancel: 
             let source = tokio::task::spawn_blocking(move || probe(&tools, &path, &name))
                 .await
                 .map_err(|_| Failure::Message(t("agent.editing.exportFailed")))?
-                .map_err(Failure::from)?;
+                .map_err(|error| match error {
+                    ExportError::Missing(reason) => {
+                        eprintln!("export source: {reason}");
+                        unreadable()
+                    }
+                    error => error.into(),
+                })?;
 
             sources.insert(id.to_owned(), source);
         }
@@ -665,7 +734,7 @@ async fn run(context: Pipeline, request: ExportRequest, shared: Shared, cancel: 
     let render_cancel = cancel.clone();
     let render_output = output.clone();
 
-    set(&shared, ExportPhase::Rendering(0.0));
+    set(shared, ExportPhase::Rendering(0.0));
 
     let report = tokio::task::spawn_blocking(move || {
         export(
@@ -692,64 +761,43 @@ async fn run(context: Pipeline, request: ExportRequest, shared: Shared, cancel: 
         eprintln!("export warning: {warning}");
     }
 
-    if !context.materials.files.active() {
-        let _ = std::fs::remove_file(&output);
-        return Err(Failure::Cancelled);
-    }
-    let result = publish(&context, &request, &shared, &tools, &output, &report.width, &report.height).await;
-    let remove = if context.destination.is_some() {
-        matches!(result, Err(Failure::Cancelled))
-    } else if context.canvas {
-        result.as_ref().is_ok_and(|done| done.manual.as_ref() != Some(&output))
-    } else {
-        true
-    };
-    if remove {
-        let _ = std::fs::remove_file(&output);
-    }
-
-    result
+    Ok(Film {
+        path: output,
+        width: report.width,
+        height: report.height,
+        resolution: request.resolution.clone(),
+        fps: request.fps,
+        normalize: request.normalize,
+        marked: false,
+        keep: false,
+        saved: false,
+    })
 }
 
-async fn publish(
-    context: &Pipeline,
-    request: &ExportRequest,
-    shared: &Shared,
-    tools: &Toolchain,
-    output: &Path,
-    width: &u32,
-    height: &u32,
-) -> Result<Done, Failure> {
-    let retained = |key: &str| Failure::Message(format!("{}\n{}", t(key), output.display()));
-    let video = || {
-        std::fs::read(output).map_err(|_| {
-            if context.destination.is_some() || context.canvas {
-                retained("agent.editing.exportWriteFailed")
-            } else {
-                Failure::Message(t("agent.editing.exportWriteFailed"))
-            }
-        })
-    };
-
+async fn publish(context: &Pipeline, request: &ExportRequest, shared: &Shared, film: &mut Film) -> Result<Done, Failure> {
     if context.canvas {
-        let bytes = if context.local_canvas { None } else { Some(video()?) };
-        return canvas::publish(context, request, shared, output, bytes).await;
+        return canvas::publish(context, request, shared, film).await;
     }
     if let Some((workspace, library)) = &context.destination {
-        mark::apply(context, request, shared, output).await?;
+        mark::apply(context, request, shared, film).await?;
         set(shared, ExportPhase::Saving);
 
+        // 登记后由磁盘资源库处理这份文件，没有登记成功时留在提示的位置
+        film.keep = true;
+
+        let output = film.path.as_path();
         let poster_path = output.with_extension("jpg");
-        let poster = poster_of(tools, output, &poster_path);
+        let tools = Toolchain::locate(None).map_err(Failure::from)?;
+        let poster = poster_of(&tools, output, &poster_path);
         let _ = std::fs::remove_file(&poster_path);
-        let poster = poster.ok_or_else(|| retained("agent.editing.exportFailed"))?;
+        let poster = poster.ok_or_else(|| retained("agent.editing.exportFailed", output))?;
 
         let input = LocalExportRecord {
             timeline: request.timeline.clone(),
             resolution: request.resolution.clone(),
             fps: f64::from(request.fps),
-            width: *width,
-            height: *height,
+            width: film.width,
+            height: film.height,
             poster,
             client_key: client_key(),
         };
@@ -781,7 +829,7 @@ async fn publish(
 
     set(shared, ExportPhase::Uploading);
 
-    let video = video()?;
+    let video = std::fs::read(&film.path).map_err(|_| Failure::Message(t("agent.editing.exportWriteFailed")))?;
     let record = context
         .client
         .upload_export(
@@ -793,15 +841,19 @@ async fn publish(
         .map_err(|error| api_failure(&error))?;
 
     // 云端成片同时存一份到本机下载目录，文件名为资源库里的文件名
-    if mark::apply(context, request, shared, output).await.is_ok()
-        && let Some(directory) = downloads()
+    if let Some(directory) = downloads()
+        && let Ok(copy) = mark::copy(context, request, shared, film).await
     {
         let _ = std::fs::create_dir_all(&directory);
         let name = record.title.clone().filter(|title| !title.is_empty()).unwrap_or_else(|| format!("{}.mp4", record.name));
         let target = directory.join(shotpoet_local::workspace::export_name(&name, 1));
 
         if !target.exists() {
-            let _ = std::fs::copy(output, target);
+            let _ = std::fs::copy(copy.as_ref().unwrap_or(&film.path), target);
+        }
+
+        if let Some(copy) = copy {
+            let _ = std::fs::remove_file(copy);
         }
     }
 
@@ -889,8 +941,27 @@ impl AppStore {
         }
 
         let Some(materials) = self.materials() else { return };
+        let film = self.export.film.take().filter(|film| film.fits(&request.resolution, request.fps, request.normalize));
+        let phase = if film.is_some() { ExportPhase::Uploading } else { ExportPhase::Preparing { done: 0, total: 0 } };
+        let unreadable = request
+            .timeline
+            .tracks
+            .iter()
+            .flat_map(|track| track.items.iter().map(move |item| (track, item)))
+            .filter(|(_, item)| item.has_source())
+            .map(|(track, item)| {
+                let kind = match self.sources.get(&item.key).map(|source| source.kind) {
+                    Some(SourceKind::Image) => "image",
+                    Some(SourceKind::Audio) => "sound",
+                    None if track.kind == TrackKind::Audio => "sound",
+                    _ => "video",
+                };
+
+                (item.key.clone(), t_with(&format!("agent.editing.sourceFailed.{kind}"), &[("name", self.clip_name(item))]))
+            })
+            .collect();
         let cancel = CancellationToken::new();
-        let shared: Shared = Arc::new(Mutex::new(ExportPhase::Preparing { done: 0, total: 0 }));
+        let shared: Shared = Arc::new(Mutex::new(phase.clone()));
         let root = self.root.clone();
         let client = self.client.clone();
         let canvas = self.canvas_board.is_some();
@@ -898,10 +969,9 @@ impl AppStore {
         let generated = client.is_com() && has_generated(&materials.board, &request.timeline);
         let epoch = self.epoch;
 
-        self.export.job = Some(ExportJob { phase: ExportPhase::Preparing { done: 0, total: 0 }, cancel: cancel.clone() });
+        self.export.job = Some(ExportJob { phase, cancel: cancel.clone() });
         cx.notify();
 
-        let resolution = request.resolution.clone();
         let progress = shared.clone();
         let handle = shotpoet_core::spawn(async move {
             let destination = if let Some(root) = root {
@@ -912,13 +982,9 @@ impl AppStore {
             } else {
                 None
             };
-            run(
-                Pipeline { canvas, local_canvas, generated, cancel: cancel.clone(), materials, client, destination },
-                request,
-                progress,
-                cancel,
-            )
-            .await
+            let context = Pipeline { unreadable, canvas, local_canvas, generated, cancel: cancel.clone(), materials, client, destination };
+
+            run(context, request, film, progress, cancel).await
         });
 
         cx.spawn(async move |this, cx| {
@@ -954,12 +1020,15 @@ impl AppStore {
                     cx.notify();
                 }
                 failure => {
+                    let (message, film) = match failure {
+                        Ok(Err(Failure::Message(message))) => (message, None),
+                        Ok(Err(Failure::Publish(message, film))) => (message, Some(*film)),
+                        _ => (t("agent.editing.exportFailed"), None),
+                    };
+
                     if let Some(job) = this.export.job.as_mut() {
-                        let message = match failure {
-                            Ok(Err(Failure::Message(message))) => message,
-                            _ => t_with("agent.editing.exportFailed", &[("resolution", resolution.clone())]),
-                        };
                         job.phase = ExportPhase::Failed(message);
+                        this.export.film = film;
                     }
 
                     cx.notify();
@@ -984,8 +1053,6 @@ impl AppStore {
                     true,
                     cx,
                 );
-            } else if record.error.is_some() {
-                self.notify_export(t_with("agent.editing.exportUploadFailed", &[("name", name.clone())]), false, cx);
             }
             if let Some(upload) = record.upload {
                 cx.emit(CanvasFilm { edit: record.edit, upload, name });
@@ -1022,6 +1089,12 @@ impl AppStore {
         self.reload_board(cx);
     }
 
+    /// 成片已合成、上传没有成功，按同样的设置导出时只重新上传
+    pub fn retries_upload(&self, resolution: &str, fps: u32, normalize: bool) -> bool {
+        (self.root.is_none() || self.canvas_board.is_some())
+            && self.export.film.as_ref().is_some_and(|film| film.fits(resolution, fps, normalize))
+    }
+
     /// 停止导出
     pub fn cancel_export(&mut self, cx: &mut Context<Self>) {
         if let Some(job) = self.export.job.as_ref().filter(|job| job.busy()) {
@@ -1035,6 +1108,7 @@ impl AppStore {
     pub fn dismiss_export(&mut self, cx: &mut Context<Self>) {
         if self.export.job.as_ref().is_some_and(|job| !job.busy()) {
             self.export.job = None;
+            self.export.film = None;
             cx.notify();
         }
     }

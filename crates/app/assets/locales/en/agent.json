@@ -532,6 +532,7 @@
     "export": "Export MP4",
     "exportFailed": "Export failed",
     "exportWriteFailed": "Couldn't write the video to the local folder",
+    "retryUpload": "Retry upload",
     "retry": "Retry",
     "checkTitle": "Export MP4",
     "output": "Output",
@@ -642,10 +643,18 @@
       "caption": "Caption",
       "label": "Label"
     },
+    "opening": "Openers",
+    "openings": {
+      "cinema": "Cinema",
+      "impact": "Impact",
+      "typewriter": "Typewriter",
+      "chapter": "Chapter"
+    },
     "subtitles": "Subtitles",
     "fromDialogue": "Subtitles from the dialogue",
     "importSrt": "Import SRT",
     "exportSrt": "Export SRT",
+    "srtWriteFailed": "Couldn't write subtitles to {path}. Export to another location.",
     "noDialogue": "No quoted dialogue found in the segment prompts",
     "subtitlesCreated": {
       "one": "Added {count} subtitle",
