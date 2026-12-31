@@ -1082,9 +1082,14 @@ impl Canvas {
 
     // 之前的写入成功后才有对应的逆操作
     fn history_command(&mut self, undo: bool, cx: &mut Context<Self>) -> Option<(Command, Direction)> {
-        let Some(mut command) = (if undo { self.undo.pop() } else { self.redo.pop() }) else {
-            toast::error(cx, t(if undo { "canvas.history.noUndo" } else { "canvas.history.noRedo" }));
-            return None;
+        let mut command = loop {
+            let Some(mut command) = (if undo { self.undo.pop() } else { self.redo.pop() }) else {
+                toast::error(cx, t(if undo { "canvas.history.noUndo" } else { "canvas.history.noRedo" }));
+                return None;
+            };
+            if !command.skip_launched(&self.nodes) {
+                break command;
+            }
         };
         let queued = match command.guard.as_deref() {
             Some(Guard::Choice(choice)) => choice.queued(self),

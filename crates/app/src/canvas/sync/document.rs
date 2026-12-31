@@ -51,6 +51,24 @@ impl Command {
                 .any(|patch| (patch["draft"].is_object() || patch["inputs"].is_array()) && canvas.in_run(key(patch)))
     }
 
+    /// 草稿发起生成后，参数、素材引用与跳过状态不再恢复。返回这一步是否已没有可以恢复的内容
+    pub(super) fn skip_launched(&mut self, nodes: &[Value]) -> bool {
+        if self.method != Method::PATCH || !self.path.ends_with("/nodes") {
+            return false;
+        }
+        let Some(patches) = self.body["nodes"].as_array_mut() else { return false };
+        let count = patches.len();
+        patches.retain_mut(|patch| {
+            let launched = nodes.iter().any(|node| key(node) == key(patch) && node["kind"] != "draft");
+            let Some(fields) = patch.as_object_mut().filter(|_| launched) else { return true };
+            let before = fields.len();
+            fields.retain(|field, _| !matches!(field.as_str(), "draft" | "inputs" | "bypass" | "expect"));
+            fields.len() == before || fields.len() > 1
+        });
+        let skipped = patches.len() < count && patches.is_empty();
+        skipped && array(&self.body["frames"]).is_empty()
+    }
+
     pub(super) fn prepare_history(&mut self, canvas: &Canvas, cx: &App) -> bool {
         let (output, retried) = match self.on_success.as_deref() {
             Some(Completion::Script { output, retried, .. }) => (output, retried),
@@ -137,7 +155,9 @@ impl Canvas {
                 if let Some(Completion::Script { retried, .. } | Completion::Draft { retried }) = command.on_success.as_deref_mut() {
                     *retried = true;
                 }
-                if !self.read_only && command.draft_queued(self) {
+                if !self.read_only && command.skip_launched(&self.nodes) {
+                    self.writes.push_front(Queued::History { undo: direction == Direction::Undo });
+                } else if !self.read_only && command.draft_queued(self) {
                     let stack = if direction == Direction::Undo { &mut self.undo } else { &mut self.redo };
                     stack.push(command);
                     self.cancel_pending_history();
@@ -169,6 +189,41 @@ impl Canvas {
         }
         if !self.writes.is_empty() {
             self.run_next(cx);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    fn step(patch: Value) -> Command {
+        Command::new(Method::PATCH, "/api/canvas/boards/b/nodes".to_owned(), json!({"nodes":[patch],"frames":[]}))
+    }
+
+    #[test]
+    fn launched_drafts_are_skipped_without_losing_other_changes() {
+        let nodes = [json!({"key":"made","kind":"generation"}), json!({"key":"open","kind":"draft"}), json!({"key":"text","kind":"text"})];
+        let content = |id: &str| json!({"key":id,"draft":{"prompt":"a"},"inputs":[],"expect":{"draft":{"prompt":"b"},"inputs":[]}});
+        assert!(step(content("made")).skip_launched(&nodes));
+        assert!(step(json!({"key":"made","bypass":false,"expect":{}})).skip_launched(&nodes));
+
+        // 同一步还改了名称时只恢复名称
+        let mut renamed = content("made");
+        renamed["name"] = json!("old");
+        renamed["expectName"] = json!("new");
+        let mut renamed = step(renamed);
+        assert!(!renamed.skip_launched(&nodes));
+        assert_eq!(renamed.body["nodes"], json!([{"key":"made","name":"old","expectName":"new"}]));
+
+        // 仍是草稿、已被移出画布的节点和其他改动照常核对
+        for patch in
+            [content("open"), content("gone"), json!({"key":"text","text":"a","expectText":"b"}), json!({"key":"made","x":1,"y":2})]
+        {
+            let mut command = step(patch.clone());
+            assert!(!command.skip_launched(&nodes));
+            assert_eq!(command.body["nodes"], json!([patch]));
         }
     }
 }
