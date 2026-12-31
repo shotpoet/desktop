@@ -975,10 +975,16 @@ impl Canvas {
             .any(|cmd| cmd.project_rename().is_some())
     }
 
-    pub(super) fn breaking_down(&self, id: &str) -> bool {
-        self.active_write
-            .as_ref()
-            .is_some_and(|cmd| cmd.path.strip_suffix("/breakdown").and_then(|path| path.strip_prefix("/api/canvas/nodes/")) == Some(id))
+    /// 对话模型正在处理节点的文字时画面上的说明
+    pub(super) fn text_work(&self, id: &str) -> Option<&'static str> {
+        let (_, action) =
+            self.active_write.as_ref()?.path.strip_prefix("/api/canvas/nodes/")?.split_once('/').filter(|(key, _)| *key == id)?;
+        match action {
+            "breakdown" => Some("canvas.script.running"),
+            "describe" => Some("canvas.text.describing"),
+            "write" => Some("canvas.text.writing"),
+            _ => None,
+        }
     }
 
     /// 连续添加时，排队中和等待回执的节点也占据画布位置

@@ -124,7 +124,7 @@ impl Canvas {
             return None;
         }
         if story
-            && (self.breaking_down(key(node))
+            && (self.text_work(key(node)).is_some()
                 || self
                     .inspector
                     .active

@@ -118,7 +118,7 @@ impl Canvas {
         if self.denied
             || self.closing
             || self.commenting()
-            || self.breaking_down(layout::key(node))
+            || self.text_work(layout::key(node)).is_some()
             || !self.boxes.contains_key(layout::key(node))
         {
             return;
@@ -360,8 +360,8 @@ impl Canvas {
         let pad = 24. * self.scale;
         let font = px((16. * self.scale).max(5.));
         let line = px((24. * self.scale).max(7.));
-        if self.breaking_down(layout::key(node)) {
-            let label = if self.script_video(node) { "canvas.script.watching" } else { "canvas.script.running" };
+        if let Some(label) = self.text_work(layout::key(node)) {
+            let label = if self.script_video(node) { "canvas.script.watching" } else { label };
             return div()
                 .size_full()
                 .flex()

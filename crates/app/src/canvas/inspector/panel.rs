@@ -487,7 +487,7 @@ impl Canvas {
         }
         if self.read_only
             || locked
-            || self.breaking_down(&edit.key)
+            || self.text_work(&edit.key).is_some()
             || tool(&node)
             || edit.kind == "asset"
             || (edit.kind == "generation" && !self.owner())
