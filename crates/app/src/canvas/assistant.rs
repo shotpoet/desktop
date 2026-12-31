@@ -532,7 +532,6 @@ impl Canvas {
                 cx.stop_propagation();
                 this.attach_files(Some(paths.paths().to_vec()), cx);
             }))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_scroll(cx.listener(|_, _, _, cx| {
                 cx.stop_propagation();
                 cx.notify();
