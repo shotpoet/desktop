@@ -1,5 +1,6 @@
 //! 同一画布的写入按序提交。增量读取与写入交错时从原游标重读，拖动期间保留本机坐标
 
+mod arrange;
 mod batch;
 mod cover;
 mod creation;
@@ -40,6 +41,7 @@ pub(super) struct Command {
     guard: Option<Box<Guard>>,
     on_success: Option<Box<Completion>>,
     move_attempt: Option<u8>,
+    arrangement: Option<Box<arrange::Arrangement>>,
 }
 
 pub(super) enum Queued {
@@ -218,7 +220,7 @@ impl Command {
     }
 
     fn new(method: Method, path: String, body: Value) -> Self {
-        Self { method, path, body, guard: None, on_success: None, move_attempt: None }
+        Self { method, path, body, guard: None, on_success: None, move_attempt: None, arrangement: None }
     }
 
     fn guarded(mut self, guard: Guard) -> Self {
@@ -470,6 +472,7 @@ impl Canvas {
             return;
         }
         let changed = self.drag_target_changed(&snapshot.content.nodes, snapshot.board["mode"] == "auto");
+        self.note_moves(&snapshot.content.nodes, &snapshot.content.frames);
         self.name = name.to_owned();
         self.title.project = key(&snapshot.project).to_owned();
         self.board = board.to_owned();
@@ -587,6 +590,7 @@ impl Canvas {
             return false;
         }
         let changed = self.drag_target_changed(&delta.content.nodes, delta.mode == "auto");
+        self.note_moves(&delta.content.nodes, &delta.content.frames);
         self.name = delta.name;
         self.auto = delta.mode == "auto";
         if !removed.is_empty() {
@@ -868,14 +872,6 @@ impl Canvas {
         self.enqueue(command, Direction::Normal, cx);
     }
 
-    pub(super) fn send_tidy(&mut self, body: Value, guard: edit::Tidy, cx: &mut Context<Self>) {
-        if self.read_only || self.board.is_empty() {
-            return;
-        }
-        let command = Command::new(Method::PATCH, self.endpoint("nodes"), body).guarded(Guard::Tidy(guard));
-        self.enqueue(command, Direction::Normal, cx);
-    }
-
     pub(super) fn send_placed_node(
         &mut self,
         mut node: Value,
@@ -1144,6 +1140,11 @@ impl Canvas {
     fn next_write(&mut self, cx: &mut Context<Self>) -> Option<(Command, Direction)> {
         while let Some(entry) = self.writes.pop_front() {
             match entry {
+                Queued::Write(command, direction) if command.arrangement.is_some() => {
+                    if let Some(command) = self.settle_arrangement(command, cx) {
+                        return Some((command, direction));
+                    }
+                }
                 Queued::Write(command, direction) => return Some((command, direction)),
                 Queued::History { undo } => {
                     if let Some(next) = self.history_command(undo, cx) {
@@ -1174,6 +1175,9 @@ impl Canvas {
         if self.busy {
             return;
         }
+        if self.arrangement_outdated() {
+            self.pending_history = Some(Box::new(PendingHistory::Resume));
+        }
         if self.pending_history.is_some() {
             if !self.loading {
                 self.load(true, cx);
@@ -1202,6 +1206,9 @@ impl Canvas {
         let collaborative = team.is_some() || self.guest || self.has_peers();
         let mut command = std::sync::Arc::new(command);
         self.active_write = Some(command.clone());
+        if command.arrangement.is_some() {
+            self.relayout();
+        }
         let queued_name = self.queue_cut_name(&command, cx);
         let replay = match command.guard.as_deref() {
             Some(Guard::Members(changes)) if matches!(direction, Direction::Undo | Direction::Redo) => {
@@ -1448,6 +1455,9 @@ impl Canvas {
                 }
                 this.busy = false;
                 this.active_write = None;
+                if result.is_err() && command.arrangement.is_some() {
+                    this.relayout();
+                }
                 match result {
                     Ok((_, ref reply))
                         if matches!(command.guard.as_deref(), Some(Guard::Members(_)))

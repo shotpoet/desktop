@@ -43,7 +43,7 @@ fn placed(node: &Value) -> Value {
 }
 
 // 连续拖动时，后一次操作以写入队列里的最后落点和画框归属为准
-fn frame_of(placement: &Value) -> &str {
+pub(in crate::canvas) fn frame_of(placement: &Value) -> &str {
     placement["frame"].as_str().or_else(|| placement["expectFrame"].as_str()).unwrap_or_default()
 }
 
@@ -302,21 +302,21 @@ impl Canvas {
     }
 
     pub(super) fn tidy_frame(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(frame) = self.frames.iter().find(|f| key(f) == id) else { return };
-        if self.read_only
-            || self.busy
-            || self.closing
-            || !self.realtime()
-            || self.auto
-            || frame["locked"] == true
-            || frame["collapsed"] == true
-        {
-            return;
+        self.panel = None;
+        self.anchor = None;
+        self.arrange(edit::Arrange::Frame(id.to_owned()), cx);
+        cx.notify();
+    }
+
+    pub(in crate::canvas) fn tidied_frame(&self, id: &str) -> Option<Value> {
+        let frame = self.frames.iter().find(|f| key(f) == id)?;
+        if !self.realtime() || frame["locked"] == true || frame["collapsed"] == true {
+            return None;
         }
         let members: Vec<_> = self.visible_nodes().into_iter().filter(|n| n["frame"] == id).collect();
         let all: Vec<_> = self.nodes.iter().filter(|n| n["frame"] == id).collect();
         let positions = layout::frame_members(&all, &members, &mut layout::NodeSizes::new(&self.nodes));
-        let Some(outer) = positions.values().copied().reduce(Rect::union).map(Rect::around) else { return };
+        let outer = positions.values().copied().reduce(Rect::union).map(Rect::around)?;
         let current = bounds(frame);
         let mut nodes = vec![];
         let mut changed = false;
@@ -333,20 +333,16 @@ impl Canvas {
         }
         let next = (current.w != outer.w || current.h != outer.h).then_some(Rect { w: outer.w, h: outer.h, ..current });
         let patch = geometry(frame, next);
-        self.panel = None;
-        self.anchor = None;
-        if changed || next.is_some() {
-            self.apply_tidy(json!({"nodes":nodes,"frames":[patch]}), edit::TidyScope::Frame(id.to_owned()), cx);
-        }
+        (changed || next.is_some()).then(|| json!({"nodes":nodes,"frames":[patch]}))
     }
 
-    pub(in crate::canvas) fn tidy_frames(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::canvas) fn tidied_frames(&self) -> Option<Value> {
         let frames: Vec<_> = self.frames.iter().filter(|f| f["collapsed"] != true && f["locked"] != true).cloned().collect();
         let visible: Vec<_> = self.visible_nodes().into_iter().filter(|n| !self.pinned(n)).collect();
         let (mut positions, mut rects) = layout::arrange_frames(&self.nodes, &visible, &frames, false);
         let old = visible.iter().filter_map(|n| self.boxes.get(key(n)).copied()).chain(frames.iter().map(bounds)).reduce(Rect::union);
         let new = positions.values().chain(rects.values()).copied().reduce(Rect::union);
-        let (Some(old), Some(new)) = (old, new) else { return };
+        let (old, new) = (old?, new?);
         // 保持左上角不变，遇到锁定的画框时将整块排版移到它下方
         let fixed: Vec<_> =
             self.frames.iter().filter(|f| f["locked"] == true).filter_map(|f| self.frame_boxes.get(key(f))).copied().collect();
@@ -380,8 +376,6 @@ impl Canvas {
             changed |= next.is_some();
             patches.push(geometry(frame, next));
         }
-        if changed {
-            self.apply_tidy(json!({"nodes":nodes,"frames":patches}), edit::TidyScope::All { frames: self.frames.len() }, cx);
-        }
+        changed.then(|| json!({"nodes":nodes,"frames":patches}))
     }
 }

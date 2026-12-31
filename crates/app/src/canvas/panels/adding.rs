@@ -268,7 +268,7 @@ impl Canvas {
             lines.push(item("tidy", "canvas.menu.tidyAll", |this, _, cx| {
                 this.panel = None;
                 this.anchor = None;
-                this.tidy_trees(true, cx);
+                this.arrange(edit::Arrange::All, cx);
             }));
         }
         if self.manage.solo.is_some()

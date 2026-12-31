@@ -4,6 +4,7 @@ use super::*;
 use crate::ui::popup::BoundsCell;
 pub(super) mod arrange;
 mod selection;
+pub(super) use selection::Alignment;
 
 const EDGE: f32 = 16.;
 const TOP: f32 = 12.;

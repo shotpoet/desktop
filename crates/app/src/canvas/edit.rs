@@ -6,7 +6,7 @@ mod tidy;
 mod watch;
 pub(super) use placement::Landing;
 pub(super) use removal::{Members, Removal};
-pub(super) use tidy::{Scope as TidyScope, Tidy};
+pub(super) use tidy::{Arrange, Tidy};
 pub(super) use watch::Watch;
 
 use super::inspector::sources::{matches_role, primary_input};

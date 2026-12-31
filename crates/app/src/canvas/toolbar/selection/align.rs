@@ -7,18 +7,18 @@ use crate::ui::{
 };
 
 #[derive(Clone, Copy, PartialEq)]
-enum Layout {
+pub(in crate::canvas) enum Alignment {
     Left,
     Top,
     Middle,
     Distribute,
 }
 
-const ITEMS: [(Layout, &str); 4] = [
-    (Layout::Left, "canvas.menu.alignLeft"),
-    (Layout::Top, "canvas.menu.alignTop"),
-    (Layout::Middle, "canvas.menu.alignMiddle"),
-    (Layout::Distribute, "canvas.menu.distribute"),
+const ITEMS: [(Alignment, &str); 4] = [
+    (Alignment::Left, "canvas.menu.alignLeft"),
+    (Alignment::Top, "canvas.menu.alignTop"),
+    (Alignment::Middle, "canvas.menu.alignMiddle"),
+    (Alignment::Distribute, "canvas.menu.distribute"),
 ];
 
 #[derive(PartialEq)]
@@ -30,7 +30,7 @@ pub(in crate::canvas::toolbar) struct Target {
     height: f64,
 }
 
-impl Layout {
+impl Alignment {
     fn enough(self, count: usize) -> bool {
         count >= if self == Self::Distribute { 3 } else { 2 }
     }
@@ -69,37 +69,40 @@ pub(in crate::canvas::toolbar) struct AlignmentMenu {
 }
 
 impl Canvas {
-    pub(super) fn alignment_targets(&self) -> Vec<Target> {
-        self.selected
-            .iter()
+    /// 位置与归属以排队中的落点为准
+    pub(super) fn alignment_targets(&self, ids: &[String]) -> Vec<Target> {
+        ids.iter()
             .filter_map(|id| {
                 let node = self.node(id)?;
                 let rect = self.boxes.get(id)?;
+                let place = self.pending_move(id).unwrap_or(node);
+                let point = manage::frames::point_of(place);
                 (!self.pinned(node)).then(|| Target {
                     key: id.clone(),
-                    frame: node["frame"].as_str().unwrap_or_default().to_owned(),
-                    x: node["x"].as_f64().unwrap_or(rect.x as f64),
-                    y: node["y"].as_f64().unwrap_or(rect.y as f64),
+                    frame: manage::frames::frame_of(place).to_owned(),
+                    x: point["x"].as_f64().unwrap_or(rect.x as f64),
+                    y: point["y"].as_f64().unwrap_or(rect.y as f64),
                     height: rect.h as f64,
                 })
             })
             .collect()
     }
 
-    fn align_nodes(&mut self, how: Layout, before: &[Target], cx: &mut Context<Self>) {
+    pub(in crate::canvas) fn aligned(&self, how: Alignment, ids: &[String]) -> Option<Value> {
+        self.placement_changes(how.positions(self, self.alignment_targets(ids))?)
+    }
+
+    fn align_nodes(&mut self, how: Alignment, before: &[Target], cx: &mut Context<Self>) {
         self.panel = None;
         self.anchor = None;
         cx.notify();
-        if self.auto || self.read_only || self.busy || self.closing || self.drag.is_some() {
+        if self.auto || self.read_only || self.closing || self.drag.is_some() {
             return;
         }
-        let targets = self.alignment_targets();
-        if targets != before {
+        if self.alignment_targets(&self.selected) != before {
             return toast::error(cx, t("canvas.history.changed"));
         }
-        let Some(changes) = how.positions(self, targets).and_then(|positions| self.placement_changes(positions)) else { return };
-        self.flush_inspector(cx);
-        self.change(changes, cx);
+        self.arrange(edit::Arrange::Align(how, before.iter().map(|target| target.key.clone()).collect()), cx);
     }
 
     pub(in crate::canvas) fn alignment_rows(&self, p: Palette, cx: &Context<Self>) -> Vec<Stateful<Div>> {
@@ -108,7 +111,7 @@ impl Canvas {
             .into_iter()
             .map(|(how, label)| {
                 let row = panels::row(label, "more-lines", t(label), p);
-                if !self.busy && how.enough(before.len()) {
+                if how.enough(before.len()) {
                     let before = before.clone();
                     row.on_click(cx.listener(move |this, _, _, cx| this.align_nodes(how, &before, cx)))
                 } else {
@@ -134,10 +137,10 @@ impl Canvas {
     }
 
     pub(super) fn open_align(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        if self.read_only || self.auto || self.busy || self.closing {
+        if self.read_only || self.auto || self.closing {
             return;
         }
-        let before = Rc::new(self.alignment_targets());
+        let before = Rc::new(self.alignment_targets(&self.selected));
         if before.len() < 2 {
             return;
         }

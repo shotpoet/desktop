@@ -5,7 +5,7 @@ use std::borrow::Cow;
 
 impl Command {
     pub(super) fn moves(&self) -> &[Value] {
-        if self.move_attempt.is_some() || matches!(self.guard.as_deref(), Some(Guard::Cover { .. })) {
+        if self.move_attempt.is_some() || self.arrangement.is_some() || matches!(self.guard.as_deref(), Some(Guard::Cover { .. })) {
             array(&self.body["nodes"])
         } else {
             &[]
@@ -114,9 +114,9 @@ impl Canvas {
     pub(in crate::canvas) fn current_frame<'a>(&self, frame: &'a Value) -> Cow<'a, Value> {
         let patch = self
             .pending_commands()
-            .filter(|cmd| matches!(cmd.guard.as_deref(), Some(Guard::FrameDrag(_) | Guard::Cover { .. })))
+            .filter(|cmd| cmd.arrangement.is_some() || matches!(cmd.guard.as_deref(), Some(Guard::FrameDrag(_) | Guard::Cover { .. })))
             .flat_map(|cmd| array(&cmd.body["frames"]))
-            .find(|patch| key(patch) == key(frame));
+            .find(|patch| key(patch) == key(frame) && layout::positioned(patch));
         let Some(patch) = patch else { return Cow::Borrowed(frame) };
         let mut next = frame.clone();
         for field in ["x", "y", "w", "h"] {

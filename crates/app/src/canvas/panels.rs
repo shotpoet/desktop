@@ -252,28 +252,34 @@ impl Canvas {
                                 cx.notify();
                             })));
                         }
-                        if self.owner() && !self.busy && !working {
+                        if self.owner() && !working {
+                            // 保存完成前不能提交，选项保留在原位
+                            let busy = self.busy;
+                            let action = |row: Stateful<Div>, click: fn(&mut Canvas, &mut Context<Canvas>)| {
+                                if busy {
+                                    return row.opacity(0.4).cursor_default();
+                                }
+                                row.on_click(cx.listener(move |this, _, _, cx| {
+                                    this.panel = None;
+                                    click(this, cx);
+                                }))
+                            };
                             if !script {
                                 if has_text {
-                                    for (action, label) in [("expand", "canvas.text.expand"), ("polish", "canvas.text.polish")] {
-                                        body = body.child(item("edit", label).on_click(cx.listener(move |this, _, _, cx| {
-                                            this.panel = None;
-                                            this.save_and_send(Method::POST, "write", json!({"action":action}), cx);
-                                        })));
-                                    }
+                                    body = body
+                                        .child(action(item("edit", "canvas.text.expand"), |this, cx| {
+                                            this.save_and_send(Method::POST, "write", json!({"action":"expand"}), cx);
+                                        }))
+                                        .child(action(item("edit", "canvas.text.polish"), |this, cx| {
+                                            this.save_and_send(Method::POST, "write", json!({"action":"polish"}), cx);
+                                        }));
                                     body = body.child(item("agent-script", "canvas.script.fromText").on_click(source("script")));
                                 }
                                 if !array(&node["inputs"]).is_empty() {
-                                    body =
-                                        body.child(item("retry", "canvas.text.describeAgain").on_click(cx.listener(|this, _, _, cx| {
-                                            this.panel = None;
-                                            this.save_and_send(
-                                                Method::POST,
-                                                "describe",
-                                                json!({"language":crate::i18n::language().code()}),
-                                                cx,
-                                            );
-                                        })));
+                                    body = body.child(action(item("retry", "canvas.text.describeAgain"), |this, cx| {
+                                        let language = crate::i18n::language().code();
+                                        this.save_and_send(Method::POST, "describe", json!({"language":language}), cx);
+                                    }));
                                 }
                             } else if has_text || !array(&node["inputs"]).is_empty() {
                                 let label = match (self.script_video(node), value["script"].is_object()) {
@@ -282,10 +288,7 @@ impl Canvas {
                                     (false, true) => "canvas.script.breakdownAgain",
                                     (false, false) => "canvas.script.breakdown",
                                 };
-                                body = body.child(item("agent-script", label).on_click(cx.listener(|this, _, _, cx| {
-                                    this.panel = None;
-                                    this.generate_selected(cx);
-                                })));
+                                body = body.child(action(item("agent-script", label), |this, cx| this.generate_selected(cx)));
                             }
                         }
                     } else if node["cut"].is_object() {
