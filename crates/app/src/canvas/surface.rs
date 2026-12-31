@@ -123,7 +123,7 @@ impl Canvas {
     }
 
     fn movable(&self, id: &str) -> bool {
-        !self.read_only && !self.auto && self.node(id).is_some_and(|n| !self.locked(n) && n["upload"]["output"]["pending"] != true)
+        !self.read_only && !self.auto && self.node(id).is_some_and(|n| !self.pinned(n) && n["upload"]["output"]["pending"] != true)
     }
 
     fn open_card(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {

@@ -88,7 +88,7 @@ impl Canvas {
             Some(Drag::Move { original, .. }) => {
                 !self.read_only
                     && !self.auto
-                    && original.keys().all(|id| self.boxes.contains_key(id) && self.node(id).is_some_and(|node| !self.locked(node)))
+                    && original.keys().all(|id| self.boxes.contains_key(id) && self.node(id).is_some_and(|node| !self.pinned(node)))
             }
             Some(Drag::Frame(drag)) => drag.valid(self),
             Some(Drag::Wire { source, sources, .. }) => {

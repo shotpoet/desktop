@@ -314,9 +314,6 @@ impl Canvas {
             return;
         }
         let members: Vec<_> = self.visible_nodes().into_iter().filter(|n| n["frame"] == id).collect();
-        if members.iter().any(|n| self.in_run(key(n))) {
-            return toast::error(cx, t("canvas.run.locked"));
-        }
         let all: Vec<_> = self.nodes.iter().filter(|n| n["frame"] == id).collect();
         let positions = layout::frame_members(&all, &members, &mut layout::NodeSizes::new(&self.nodes));
         let Some(outer) = positions.values().copied().reduce(Rect::union).map(Rect::around) else { return };
@@ -344,28 +341,15 @@ impl Canvas {
     }
 
     pub(in crate::canvas) fn tidy_frames(&mut self, cx: &mut Context<Self>) {
-        let running: HashSet<_> =
-            self.nodes.iter().filter(|n| self.in_run(key(n))).filter_map(|n| n["frame"].as_str().filter(|id| !id.is_empty())).collect();
-        let frames: Vec<_> =
-            self.frames.iter().filter(|f| f["collapsed"] != true && f["locked"] != true && !running.contains(key(f))).cloned().collect();
-        let visible: Vec<_> = self
-            .visible_nodes()
-            .into_iter()
-            .filter(|n| !self.locked(n) && n["frame"].as_str().is_none_or(|f| !running.contains(f)))
-            .collect();
+        let frames: Vec<_> = self.frames.iter().filter(|f| f["collapsed"] != true && f["locked"] != true).cloned().collect();
+        let visible: Vec<_> = self.visible_nodes().into_iter().filter(|n| !self.pinned(n)).collect();
         let (mut positions, mut rects) = layout::arrange_frames(&self.nodes, &visible, &frames, false);
         let old = visible.iter().filter_map(|n| self.boxes.get(key(n)).copied()).chain(frames.iter().map(bounds)).reduce(Rect::union);
         let new = positions.values().chain(rects.values()).copied().reduce(Rect::union);
         let (Some(old), Some(new)) = (old, new) else { return };
-        // 保持左上角不变，遇到锁定框或运行中的内容时将整块排版移到固定区域下方
-        let fixed: Vec<_> = self
-            .frames
-            .iter()
-            .filter(|f| f["locked"] == true || running.contains(key(f)))
-            .filter_map(|f| self.frame_boxes.get(key(f)))
-            .chain(self.nodes.iter().filter(|n| frame_of(n).is_empty() && self.in_run(key(n))).filter_map(|n| self.boxes.get(key(n))))
-            .copied()
-            .collect();
+        // 保持左上角不变，遇到锁定的画框时将整块排版移到它下方
+        let fixed: Vec<_> =
+            self.frames.iter().filter(|f| f["locked"] == true).filter_map(|f| self.frame_boxes.get(key(f))).copied().collect();
         let (dx, mut dy) = (old.x - new.x, old.y - new.y);
         if fixed.iter().any(|area| positions.values().chain(rects.values()).any(|r| area.overlaps(Rect { x: r.x + dx, y: r.y + dy, ..*r })))
         {

@@ -441,7 +441,12 @@ impl Canvas {
     }
 
     pub(super) fn locked(&self, n: &Value) -> bool {
-        self.in_run(key(n)) || self.frames.iter().any(|f| f["key"] == n["frame"] && f["locked"] == true)
+        self.in_run(key(n)) || self.pinned(n)
+    }
+
+    /// 位置只受所在画框的锁定限制，等待生成的节点仍可移动
+    pub(super) fn pinned(&self, n: &Value) -> bool {
+        self.frames.iter().any(|f| f["key"] == n["frame"] && f["locked"] == true)
     }
 
     pub(super) fn select_all(&mut self, cx: &mut Context<Self>) {

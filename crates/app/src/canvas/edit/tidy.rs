@@ -119,7 +119,7 @@ impl Canvas {
             return self.tidy_frames(cx);
         }
         let visible = self.visible_nodes();
-        let fixed = visible.iter().filter(|n| self.locked(n)).map(|n| key(n)).collect();
+        let fixed = visible.iter().filter(|n| self.pinned(n)).map(|n| key(n)).collect();
         let occupied = self
             .frames
             .iter()
@@ -158,7 +158,7 @@ impl Canvas {
         }
         let selected: HashSet<_> = self.selected.iter().cloned().collect();
         let mut visible = self.visible_nodes();
-        visible.retain(|n| selected.contains(key(n)) && !self.locked(n));
+        visible.retain(|n| selected.contains(key(n)) && !self.pinned(n));
         let extent = visible.iter().filter_map(|n| self.boxes.get(key(n))).copied().reduce(Rect::union);
         let Some(rect) = extent else { return };
         let layout = layout::arrange(&self.nodes, &visible, None);

@@ -75,7 +75,7 @@ impl Canvas {
             .filter_map(|id| {
                 let node = self.node(id)?;
                 let rect = self.boxes.get(id)?;
-                (!self.locked(node)).then(|| Target {
+                (!self.pinned(node)).then(|| Target {
                     key: id.clone(),
                     frame: node["frame"].as_str().unwrap_or_default().to_owned(),
                     x: node["x"].as_f64().unwrap_or(rect.x as f64),
@@ -122,7 +122,7 @@ impl Canvas {
         self.selected
             .iter()
             .filter_map(|id| self.node(id))
-            .filter(|node| self.boxes.contains_key(key(node)) && !self.locked(node))
+            .filter(|node| self.boxes.contains_key(key(node)) && !self.pinned(node))
             .take(3)
             .count()
     }
