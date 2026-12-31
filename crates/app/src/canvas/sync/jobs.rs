@@ -93,9 +93,13 @@ fn unconfirmed(error: &Error) -> bool {
 }
 
 /// 模型只改写内容和版本，等待期间的移动、改名和归框保持不变
-fn merge(node: &mut Value, reply: &Value) {
+pub(super) fn merge(node: &mut Value, reply: &Value) {
+    let Some(fields) = node.as_object_mut() else { return };
     for field in ["text", "script", "broken", "output", "versions"] {
-        node[field] = reply[field].clone();
+        match reply.get(field) {
+            Some(value) => fields.insert(field.to_owned(), value.clone()),
+            None => fields.remove(field),
+        };
     }
 }
 
@@ -188,8 +192,15 @@ impl Canvas {
         self.revision += 1;
         match result {
             Ok((_, reply)) if key(&reply) == id => {
+                let endpoint = self.endpoint("nodes");
                 if let Some(node) = self.nodes.iter_mut().find(|node| key(node) == id) {
+                    // 新版本可能已随画布同步先到
+                    let before = if node["output"] == reply["output"] { std::mem::take(&mut job.started) } else { node.clone() };
                     merge(node, &reply);
+                    if let Some(undo) = written::undo(&before, node, endpoint) {
+                        document::push_history(&mut self.undo, undo);
+                        self.redo.clear();
+                    }
                     self.relayout();
                     self.grow_frames(cx);
                 }

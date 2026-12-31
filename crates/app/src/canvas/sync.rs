@@ -8,6 +8,7 @@ mod dependents;
 mod document;
 mod jobs;
 mod movement;
+mod written;
 
 use super::*;
 pub(super) use cover::{Coverage, Offsets};
@@ -94,6 +95,7 @@ enum Guard {
     Choice(results::Choice),
     Bypass(inspector::Bypass),
     Launch(inspector::Launch),
+    Written(written::Written),
     Removal(edit::Members),
     Batch(batch::History),
 }
@@ -133,6 +135,7 @@ impl Guard {
             Self::Choice(choice) => choice.matches(content),
             Self::Bypass(guard) => guard.matches(&content.nodes),
             Self::Launch(review) => review.matches(&content.nodes),
+            Self::Written(written) => written.matches(&content.nodes),
             Self::Removal(members) => members.matches(content),
             Self::Batch(batch) => batch.matches(content),
             Self::Group(group) => content.groups.iter().any(|g| manage::groups::same_group(group, g)),
@@ -1087,6 +1090,7 @@ impl Canvas {
             Some(Guard::Choice(choice)) => choice.queued(self),
             Some(Guard::Redirect(redirect)) => redirect.queued(self),
             Some(Guard::Bypass(guard)) => guard.queued(self),
+            Some(Guard::Written(written)) => written.queued(self),
             _ => command.draft_queued(self),
         };
         if queued {
@@ -1242,7 +1246,12 @@ impl Canvas {
                     );
                     let owner = matches!(
                         guard,
-                        Guard::Launch(_) | Guard::Derive(_) | Guard::Director(_) | Guard::Replacement(_) | Guard::Redirect(_)
+                        Guard::Launch(_)
+                            | Guard::Written(_)
+                            | Guard::Derive(_)
+                            | Guard::Director(_)
+                            | Guard::Replacement(_)
+                            | Guard::Redirect(_)
                     ) || matches!(guard, Guard::Batch(batch) if batch.owner_only());
                     if (owner && client.is_canvas_guest())
                         || (live || owner || matches!(guard, Guard::Choice(_) | Guard::Tidy(_) | Guard::Group(_) | Guard::Members(_)))
@@ -1320,6 +1329,23 @@ impl Canvas {
                             json!({"nodes":node.into_iter().collect::<Vec<_>>()})
                         };
                         return Ok((200, saved));
+                    }
+                    if let Some(Guard::Written(written)) = request.guard.as_deref() {
+                        match &result {
+                            // 旧版本已从节点中删除
+                            Err(Error::Status { status: 404, .. }) => {
+                                return Err(Error::Status { status: 409, message: String::new() });
+                            }
+                            Err(Error::Network(_) | Error::Status { status: 408 | 500..=599, .. }) => {
+                                if let Ok(delta) = client.canvas_delta(&id, &board, since).await
+                                    && editable(&client, &delta.content)
+                                    && let Some(saved) = written.confirmed(&delta.content.nodes)
+                                {
+                                    return Ok((200, saved));
+                                }
+                            }
+                            _ => {}
+                        }
                     }
                     let mut reply = result?;
                     if let Some(Guard::Batch(group)) = request.guard.as_deref() {
@@ -1715,6 +1741,12 @@ impl Canvas {
             }
             self.relayout();
         }
+        if matches!(command.guard.as_deref(), Some(Guard::Written(_)))
+            && let Some(node) = self.nodes.iter_mut().find(|node| key(node) == key(&reply["node"]))
+        {
+            jobs::merge(node, &reply["node"]);
+            self.relayout();
+        }
         if let Some(Guard::Replacement(expected)) = command.guard.as_deref() {
             self.apply_replacement(expected, &command.body["asset"], reply, cx);
         }
@@ -1882,6 +1914,9 @@ impl Canvas {
         }
         if let Some(Guard::Choice(choice)) = cmd.guard.as_deref() {
             return choice.reverse().map(Command::choice);
+        }
+        if let Some(Guard::Written(written)) = cmd.guard.as_deref() {
+            return Some(written.reversed().command());
         }
         if let Some(Guard::Redirect(redirect)) = cmd.guard.as_deref() {
             if reply["onlyAdded"] == true {

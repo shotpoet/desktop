@@ -105,10 +105,14 @@ impl Command {
         } else if matches!(self.on_success.as_deref(), Some(Completion::Draft { .. })) {
             inverse.on_success = Some(Box::new(Completion::Draft { retried: false }));
         }
-        stack.push(inverse);
-        if stack.len() > 200 {
-            stack.remove(0);
-        }
+        push_history(stack, inverse);
+    }
+}
+
+pub(super) fn push_history(stack: &mut Vec<Command>, command: Command) {
+    stack.push(command);
+    if stack.len() > 200 {
+        stack.remove(0);
     }
 }
 
