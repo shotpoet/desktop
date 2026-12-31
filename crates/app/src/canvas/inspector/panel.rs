@@ -225,7 +225,7 @@ impl Canvas {
                     })),
             );
         }
-        let value = self.launch_fields(edit);
+        let value = self.sending_fields(edit, cx);
         let problem = self.blocked(&value, cx);
         if edit.kind == "draft" && problem.is_some() {
             let ids = self.ancestors(&edit.key);
@@ -258,6 +258,7 @@ impl Canvas {
             .when(edit.modified(), |b| {
                 b.child(button::outline("canvas-discard", t("canvas.composer.discard")).small().on_click(cx.listener(|this, _, _, cx| {
                     this.flush_inspector(cx);
+                    this.discard_extra();
                     this.inspector.active = None;
                     cx.notify();
                 })))

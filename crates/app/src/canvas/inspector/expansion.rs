@@ -215,6 +215,7 @@ impl Canvas {
                     &plan.body[kind],
                     &inputs,
                     true,
+                    None,
                     cx,
                 ));
             }
