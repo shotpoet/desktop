@@ -1,5 +1,6 @@
 {
   "renameUnconfirmed": "無法確認名稱是否已儲存。重新開啟名稱輸入框即可查看草稿。",
+  "resultUnconfirmed": "結果未確認，請核對節點內容後再試。",
   "retryMove": "正在確認節點位置和畫框，尚未儲存的調整將自動重試。",
   "templateChanged": "範本已重新命名或刪除。請核對清單後重試。",
   "commentsChanged": "畫布留言有變動，專案未刪除。請查看留言後重試。",

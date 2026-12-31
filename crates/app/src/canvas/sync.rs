@@ -6,10 +6,12 @@ mod creation;
 mod cuts;
 mod dependents;
 mod document;
+mod jobs;
 mod movement;
 
 use super::*;
 pub(super) use cover::{Coverage, Offsets};
+pub(super) use jobs::Job;
 
 pub(super) fn editable(client: &shotpoet_core::api::Client, content: &Content) -> bool {
     client.has_session()
@@ -316,6 +318,7 @@ impl Canvas {
         self.active_write = None;
         self.pending_history = None;
         self.writes.clear();
+        self.jobs.clear();
         self.undo.clear();
         self.redo.clear();
         self.drag = None;
@@ -618,6 +621,7 @@ impl Canvas {
         self.update_live_access(cx);
         self.failed = false;
         self.finish_fork(cx);
+        self.settle_jobs(cx);
         self.confirm_history(cx);
         self.relayout();
         self.grow_frames(cx);
@@ -980,12 +984,6 @@ impl Canvas {
             .any(|cmd| cmd.project_rename().is_some())
     }
 
-    pub(super) fn breaking_down(&self, id: &str) -> bool {
-        self.active_write
-            .as_ref()
-            .is_some_and(|cmd| cmd.path.strip_suffix("/breakdown").and_then(|path| path.strip_prefix("/api/canvas/nodes/")) == Some(id))
-    }
-
     /// 连续添加时，排队中和等待回执的节点也占据画布位置
     pub(super) fn pending_nodes(&self) -> impl Iterator<Item = &Value> {
         self.active_write.as_deref().into_iter().chain(self.writes.iter().filter_map(Queued::command)).flat_map(|command| {
@@ -1296,6 +1294,10 @@ impl Canvas {
                 if let Some(Guard::Members(changes)) = request.guard.as_deref() {
                     return changes.write(&client, &id, &request.path).await;
                 }
+                // 核对通过后转到队列外等待结果
+                if realtime && request.model_work().is_some() {
+                    return Ok((202, Value::Null));
+                }
                 if realtime {
                     let body = ordered.as_ref().unwrap_or(&request.body);
                     let mut result = client.canvas_write(&id, request.method.clone(), &request.path, body).await;
@@ -1405,6 +1407,10 @@ impl Canvas {
                     {
                         this.writes.push_front(Queued::History { undo: direction == Direction::Undo });
                         this.refresh_pending = true;
+                        this.run_next(cx);
+                    }
+                    Ok(_) if realtime && command.model_work().is_some() => {
+                        this.start_job(&command, cx);
                         this.run_next(cx);
                     }
                     Ok((code, reply)) => {
@@ -1674,27 +1680,6 @@ impl Canvas {
                 self.groups.sort_by_key(|g| g["sort"].as_i64());
             }
             self.relayout();
-        }
-        if path.ends_with("/motion") {
-            self.motion_written(path, &command.body, cx);
-        }
-        if let Some(id) = path.strip_suffix("/breakdown").and_then(|path| path.strip_prefix("/api/canvas/nodes/")) {
-            if command.body["dialogue"] == true {
-                self.store.update(cx, |s, cx| s.load_profile(cx));
-            }
-            if key(reply) == id
-                && reply["script"].is_object()
-                && let Some(node) = self.nodes.iter_mut().find(|n| key(n) == id && n["kind"] == "script")
-            {
-                // 拆解期间故事可能被其他成员改写，拆解原文和当前故事分别取值
-                node["broken"] = reply["broken"].clone();
-                for field in ["text", "script", "output", "versions"] {
-                    if let Some(value) = reply.get(field) {
-                        node[field] = value.clone();
-                    }
-                }
-                self.relayout();
-            }
         }
         if manage::templates::is_template(path) {
             self.template_changed(&command.method, path, reply, cx);
