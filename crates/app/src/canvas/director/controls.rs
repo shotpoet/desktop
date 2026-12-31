@@ -128,7 +128,7 @@ impl Canvas {
                     if this.read_only {
                         return;
                     }
-                    let Some(d) = this.director.as_mut().filter(|d| d.finish.is_none() && !d.forking) else { return };
+                    let Some(d) = this.director.as_mut().filter(|d| !d.locked()) else { return };
                     let value = input.read(cx).value().to_string();
                     d.edit_as(Token::Name(id.clone()), |d| {
                         let target = if let Some(n) = d.item { &mut d.scene["items"][n] } else { d.camera() };
@@ -413,7 +413,7 @@ impl Canvas {
                             .icon("type-video")
                             .small()
                             .fill()
-                            .disabled(d.finish.is_some() || d.forking || d.issue.is_some())
+                            .disabled(d.locked() || d.issue.is_some())
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.focus.focus(window, cx);
                                 this.open_pose(cx);
@@ -612,8 +612,7 @@ impl Canvas {
             }
             header = header.child(tool(glyph, glyph, label, false, p).on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(d) = &mut this.director
-                    && !d.forking
-                    && d.finish.is_none()
+                    && !d.locked()
                     && d.drag.is_none()
                     && d.slider.is_none()
                 {
@@ -627,13 +626,12 @@ impl Canvas {
         }
         if editable {
             header = header.child(
-                button::outline("d-save", t("common.save"))
-                    .small()
-                    .disabled(d.finish.is_some() || d.forking || d.retry.is_some() || conflict)
-                    .on_click(cx.listener(|this, _, window, cx| {
+                button::outline("d-save", t("common.save")).small().disabled(d.locked() || d.retry.is_some() || conflict).on_click(
+                    cx.listener(|this, _, window, cx| {
                         this.focus.focus(window, cx);
                         this.save_director(Some(false), cx);
-                    })),
+                    }),
+                ),
             );
         }
         let mut ratios = chips();
@@ -800,9 +798,12 @@ impl Canvas {
                     })
             })
             .when(owner, |side| {
+                if let Some(status) = self.render_status(p, cx) {
+                    return side.child(status);
+                }
                 side.child(choices).child(
                     button::primary("d-render", t_with("canvas.director.renderCount", &[("count", d.outputs.len().to_string())]))
-                        .disabled(d.outputs.is_empty() || d.finish.is_some() || self.fetching || d.issue.is_some() || d.failures > 0)
+                        .disabled(d.outputs.is_empty() || d.locked() || self.fetching || d.issue.is_some() || d.failures > 0)
                         .fill()
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.focus.focus(window, cx);
@@ -853,7 +854,7 @@ impl Canvas {
                     (false, "left" | "right") if d.item.is_some() => {
                         d.select_step(if key.key == "left" { d.action.saturating_sub(1) } else { d.action + 1 });
                     }
-                    _ if this.read_only => return,
+                    _ if this.read_only || d.job.is_some() => return,
                     (true, "z") => {
                         d.step(!key.modifiers.shift);
                         if d.issue.is_some() {

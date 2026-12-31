@@ -3,7 +3,10 @@
 use super::*;
 use motion::Frame;
 use scene::{aspect, camera_index, vector};
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::{Arc, atomic::AtomicUsize},
+    time::Instant,
+};
 
 mod capture;
 mod characters;
@@ -82,6 +85,8 @@ pub(super) struct Studio {
     submitted: Option<Value>,
     forking: bool,
     finish: Option<bool>,
+    // 由这次打开发起的渲染，进行期间不改动场景
+    job: Option<Arc<AtomicUsize>>,
     issue: Option<Issue>,
     failures: u8,
     retry: Option<Task<()>>,
@@ -143,6 +148,7 @@ impl Studio {
             submitted: None,
             forking: false,
             finish: None,
+            job: None,
             issue: None,
             failures: 0,
             retry: None,
@@ -155,6 +161,11 @@ impl Studio {
             last_frame: None,
             rendering: None,
         }
+    }
+
+    /// 保存、另存或渲染期间不接受改动
+    fn locked(&self) -> bool {
+        self.forking || self.finish.is_some() || self.job.is_some()
     }
 
     fn normalize(&mut self) {
@@ -302,7 +313,9 @@ impl Canvas {
         self.pause_cut(cx);
         self.panel = None;
         self.drag = None;
-        self.director = Some(Studio::new(id, scene));
+        let mut studio = Studio::new(id, scene);
+        studio.job = self.director_job.as_ref().filter(|job| job.node == studio.id).map(output::Job::ticket);
+        self.director = Some(studio);
         cx.notify();
     }
 
@@ -340,7 +353,7 @@ impl Canvas {
         if self.read_only {
             return;
         }
-        let Some(d) = self.director.as_mut().filter(|d| d.finish.is_none() && !d.forking) else { return };
+        let Some(d) = self.director.as_mut().filter(|d| !d.locked()) else { return };
         let old = d.scene.clone();
         edit(d);
         d.checkpoint(old);
@@ -379,9 +392,11 @@ impl Canvas {
             let patch = json!({"nodes":[{"key":d.id,"scene":d.scene,"expectScene":d.original}]});
             self.change(patch, cx);
         } else if let Some(export) = d.finish {
-            let d = self.director.take().unwrap();
+            d.finish = None;
             if self.owner() && export {
-                self.render_director(d, cx);
+                self.render_director(cx);
+            } else {
+                self.director = None;
             }
         }
         cx.notify();

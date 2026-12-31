@@ -129,7 +129,7 @@ impl Field {
 
 impl Target {
     fn current(&self, d: &Studio) -> bool {
-        if *self != self.field.target(d) || d.forking || d.finish.is_some() {
+        if *self != self.field.target(d) || d.locked() {
             return false;
         }
         match self.field {

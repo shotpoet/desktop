@@ -163,7 +163,7 @@ impl Canvas {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let d = self.director.as_ref().unwrap();
-        let lines = Rc::new(Gizmo::new(d, width, height).lines(d, !self.read_only));
+        let lines = Rc::new(Gizmo::new(d, width, height).lines(d, !self.read_only && d.job.is_none()));
         let hover = lines.clone();
         let active = camera_index(&d.scene);
         let highlight = d
@@ -239,6 +239,7 @@ impl Canvas {
         if d.forking || d.finish.is_some() {
             return;
         }
+        let fixed = self.read_only || d.job.is_some();
         d.playing = None;
         let cursor = d.cursor(e.position);
         let gizmo = d.gizmo();
@@ -248,8 +249,11 @@ impl Canvas {
             Gesture::Pan
         } else if e.modifiers.alt {
             Gesture::Orbit
-        } else if let Some(hit) = Line::pick(&gizmo.lines(d, !self.read_only), cursor) {
+        } else if let Some(hit) = Line::pick(&gizmo.lines(d, !fixed), cursor) {
             if let Hit::Camera(index, shot, target) = hit {
+                if d.job.is_some() {
+                    return;
+                }
                 let old = d.scene.clone();
                 d.deselect();
                 d.mode = Mode::Camera;
@@ -277,7 +281,7 @@ impl Canvas {
                 d.joint = joint;
                 d.mode = Mode::Joint;
             }
-            if self.read_only {
+            if fixed {
                 cx.notify();
                 return;
             }
@@ -285,7 +289,7 @@ impl Canvas {
         } else {
             Gesture::Orbit
         };
-        if self.read_only && !d.free {
+        if fixed && !d.free {
             cx.notify();
             return;
         }
