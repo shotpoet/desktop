@@ -366,6 +366,11 @@ impl Canvas {
         }
     }
 
+    /// 正在编辑的场景由这次写入保存或另存
+    pub(super) fn saves_director(&self, command: &super::sync::Command) -> bool {
+        self.director.as_ref().is_some_and(|d| command.saves_scene((!d.forking).then_some(d.id.as_str())))
+    }
+
     pub(super) fn director_error(&mut self, error: &Error, sent: &[Value], cx: &mut Context<Self>) {
         let Some(d) = &mut self.director else { return };
         if d.forking {

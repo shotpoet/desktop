@@ -621,7 +621,7 @@ impl Canvas {
 
     pub(super) fn save_and_send(&mut self, method: Method, action: &str, body: Value, cx: &mut Context<Self>) {
         let Some(edit) = self.inspector.active.as_ref() else { return };
-        if self.busy || !self.owner() || edit.save_error.is_some() || edit.too_long() {
+        if self.busy || self.working(&edit.key) || !self.owner() || edit.save_error.is_some() || edit.too_long() {
             return;
         }
         let path = format!("/api/canvas/nodes/{}/{action}", edit.key);

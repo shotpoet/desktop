@@ -176,6 +176,7 @@ impl Canvas {
             && !self.failed
             && !self.closing
             && !self.in_run(string(&node["key"]))
+            && !self.working(string(&node["key"]))
             && !running(node)
             && node["generation"]["sending"] != true
             && self.inspector.sheet.is_none()
@@ -302,6 +303,7 @@ impl Canvas {
         !self.busy
             && !self.failed
             && !self.in_run(&review.key)
+            && !self.working(&review.key)
             && self.node(&review.key).is_some_and(|n| !running(n))
             && self.inspector.active.as_ref().is_some_and(|edit| {
                 edit.saving == 0
