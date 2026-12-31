@@ -149,7 +149,20 @@ impl Canvas {
         if modifiers.alt || modifiers.platform || modifiers.control || modifiers.shift {
             return false;
         }
-        self.mention_key(keystroke.key.as_str(), window, cx)
+        let key = keystroke.key.as_str();
+        if self.mention_key(key, window, cx) {
+            return true;
+        }
+        let chat = &self.assistant;
+        // 引用面板没有打开时 Esc 停止 Agent
+        if key == "escape"
+            && chat.busy()
+            && let Some(turn) = context::Turn::capture(chat)
+        {
+            self.assistant_action(ChatAction::Stop(turn), window, cx);
+            return true;
+        }
+        false
     }
 
     fn compose(&self, cx: &mut Context<Self>) -> Option<(MessageInput, Draft)> {
