@@ -11,6 +11,49 @@ publish = false
 [profile.test.package.shotpoet-player]
 opt-level = 2
 
+# 引擎在没有显卡的机器上由 CPU 绘制画面，开发与测试构建同样开启优化
+[profile.dev.package.concat-core]
+opt-level = 2
+
+[profile.dev.package.concat-doc]
+opt-level = 2
+
+[profile.dev.package.concat-effects]
+opt-level = 2
+
+[profile.dev.package.concat-export]
+opt-level = 2
+
+[profile.dev.package.concat-host]
+opt-level = 2
+
+[profile.dev.package.concat-media]
+opt-level = 2
+
+[profile.dev.package.concat-render]
+opt-level = 2
+
+[profile.dev.package.concat-sched]
+opt-level = 2
+
+[profile.dev.package.concat-stretch]
+opt-level = 2
+
+[profile.dev.package.concat-vision]
+opt-level = 2
+
+[profile.dev.package.naga]
+opt-level = 2
+
+[profile.dev.package.wgpu-core]
+opt-level = 2
+
+[profile.dev.package.image]
+opt-level = 2
+
+[profile.dev.package.rayon]
+opt-level = 2
+
 # Concat 引擎用到的 wgpu 修订，标签与 `crates/engine/Cargo.toml` 一致
 [patch.crates-io]
 wgpu-core = { git = 'https://github.com/jub0t/Concat', tag = 'v0.2.15' }
