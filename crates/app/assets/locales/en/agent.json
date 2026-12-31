@@ -653,6 +653,7 @@
     "fromDialogue": "Subtitles from the dialogue",
     "importSrt": "Import SRT",
     "exportSrt": "Export SRT",
+    "srtWriteFailed": "Couldn't write subtitles to {path}. Export to another location.",
     "noDialogue": "No quoted dialogue found in the segment prompts",
     "subtitlesCreated": {
       "one": "Added {count} subtitle",

@@ -638,6 +638,7 @@
     "fromDialogue": "由台词生成字幕",
     "importSrt": "导入 SRT",
     "exportSrt": "导出 SRT",
+    "srtWriteFailed": "字幕无法写入 {path}，请换个位置重新导出",
     "noDialogue": "段落提示词里没有引号中的台词",
     "subtitlesCreated": "已生成 {count} 条字幕",
     "srtInvalid": "这个文件里没有可用的字幕",

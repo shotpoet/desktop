@@ -10,7 +10,7 @@ use shotpoet_editor::{
 use super::EditingStage;
 use super::timeline::{transition_label, transition_value};
 use super::widgets::{segmented, switch};
-use crate::i18n::t;
+use crate::i18n::{t, t_with};
 use crate::theme::{Palette, Typography};
 use crate::ui::icon;
 
@@ -329,7 +329,7 @@ impl EditingStage {
                                     t("agent.editing.transcribe")
                                 },
                                 (!transcribing && !resume && !written)
-                                    .then(|| crate::i18n::t_with("agent.editing.perMinute", &[("credits", price.to_string())])),
+                                    .then(|| t_with("agent.editing.perMinute", &[("credits", price.to_string())])),
                                 !transcribing,
                                 transcribing,
                             )
@@ -397,10 +397,16 @@ impl EditingStage {
         let picked = cx.prompt_for_new_path(&directory, Some(&format!("{name}.srt")));
         let text = shotpoet_editor::format_srt(&cues);
 
-        cx.spawn(async move |_, _| {
+        cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(path))) = picked.await else { return };
 
-            let _ = std::fs::write(path, text);
+            if std::fs::write(&path, text).is_err() {
+                let _ = this.update(cx, |this, cx| {
+                    let message = t_with("agent.editing.srtWriteFailed", &[("path", path.display().to_string())]);
+
+                    this.store.update(cx, |store, cx| store.notify_editing(message, false, cx));
+                });
+            }
         })
         .detach();
     }
