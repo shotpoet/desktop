@@ -2,7 +2,8 @@
 
 use super::*;
 use std::sync::Arc;
-use stream::{Face, Input, Wave};
+pub(super) use stream::Input;
+use stream::{Face, Wave};
 use tokio::sync::Semaphore;
 
 mod controls;

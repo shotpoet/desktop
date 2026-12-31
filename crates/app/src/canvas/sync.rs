@@ -33,6 +33,7 @@ pub(super) struct Command {
     method: Method,
     path: String,
     body: Value,
+    stills: Vec<inspector::stills::Still>,
     guard: Option<Box<Guard>>,
     on_success: Option<Box<Completion>>,
     move_attempt: Option<u8>,
@@ -208,7 +209,7 @@ impl Command {
     }
 
     fn new(method: Method, path: String, body: Value) -> Self {
-        Self { method, path, body, guard: None, on_success: None, move_attempt: None }
+        Self { method, path, body, stills: vec![], guard: None, on_success: None, move_attempt: None }
     }
 
     fn guarded(mut self, guard: Guard) -> Self {
@@ -953,10 +954,23 @@ impl Canvas {
         completion: Option<Completion>,
         cx: &mut Context<Self>,
     ) {
+        self.send_generation(path, body, vec![], review, completion, cx);
+    }
+
+    pub(super) fn send_generation(
+        &mut self,
+        path: String,
+        body: Value,
+        stills: Vec<inspector::stills::Still>,
+        review: inspector::Launch,
+        completion: Option<Completion>,
+        cx: &mut Context<Self>,
+    ) {
         if !self.owner() || self.denied || self.board.is_empty() {
             return;
         }
         let mut command = Command::new(Method::POST, path, body).guarded(Guard::Launch(review));
+        command.stills = stills;
         command.on_success = completion.map(Box::new);
         self.enqueue(command, Direction::Normal, cx);
     }
@@ -1201,6 +1215,12 @@ impl Canvas {
                 if manage::templates::is_template(&request.path) {
                     return manage::templates::write(&client, &id, request.method.clone(), &request.path, &request.body).await;
                 }
+                // 取帧较慢，在核对节点之前完成
+                let attached = if request.stills.is_empty() {
+                    None
+                } else {
+                    Some(inspector::stills::attach(request.body.clone(), request.stills.clone()).await)
+                };
                 let mut ordered = None;
                 let mut occupied = None;
                 if request.move_attempt.is_some_and(|attempt| attempt > 0) {
@@ -1287,6 +1307,9 @@ impl Canvas {
                 }
                 if let Some(Guard::Members(changes)) = request.guard.as_deref() {
                     return changes.write(&client, &id, &request.path).await;
+                }
+                if let Some((body, files)) = attached {
+                    return client.canvas_generate(&id, &body, &files).await;
                 }
                 if realtime {
                     let body = ordered.as_ref().unwrap_or(&request.body);

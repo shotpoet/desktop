@@ -45,6 +45,7 @@ mod run;
 pub(super) mod script;
 pub(super) mod sources;
 mod stale;
+pub(super) mod stills;
 pub(super) mod wiring;
 pub(super) use launch::{Bypass, Launch};
 pub(super) use motion::Source as MotionSource;
@@ -715,9 +716,10 @@ impl Canvas {
             };
             let submission =
                 (edit.kind == "generation").then(|| super::sync::Completion::Version(edit.editor.entity_id(), edit.value.clone()));
+            let stills = if visual { self.stills(&value["inputs"], cx) } else { vec![] };
             let review = Launch::capture(self, [edit.key.as_str()]);
             self.flush_inspector(cx);
-            self.send_launch(path, body, review, submission, cx);
+            self.send_generation(path, body, stills, review, submission, cx);
         } else {
             let mut body = json!({});
             if let Some(price) = price {
