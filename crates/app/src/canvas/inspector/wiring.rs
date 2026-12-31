@@ -1,6 +1,7 @@
 //! 草稿的连线随内容保存，生成节点的连线在发起新版本时提交
 
 use super::super::layout::media;
+use super::direct::{Files, request_prompt};
 use super::sources::matches_role;
 use super::*;
 
@@ -297,11 +298,23 @@ impl Canvas {
 }
 
 impl Canvas {
-    pub(super) fn version_payload(&self, node: &Value, edit: &Edit, price: Option<i64>) -> Option<Value> {
+    /// 新版本与单独发起的草稿共用的请求。草稿的版本为空，节点已在别处发起时服务端拒绝且不扣积分
+    pub(super) fn generation_payload(&self, node: &Value, edit: &Edit, value: &Value, price: Option<i64>, cx: &App) -> Option<Value> {
         let record = &node["generation"];
-        let mut body = edit.value["draft"].clone();
-        let inputs = &edit.value["inputs"];
-        body["canvas"] = json!({"node":node["key"],"version":record["key"],"inputs":inputs});
+        let mut body = value["draft"].clone();
+        let inputs = &value["inputs"];
+        let draft = edit.kind == "draft";
+        body["canvas"] = if draft {
+            json!({"node":node["key"],"version":""})
+        } else {
+            json!({"node":node["key"],"version":record["key"],"inputs":inputs})
+        };
+        if self.previewing(edit, value, cx) {
+            body["draft"] = json!(true);
+        }
+        if let Some(record) = self.enhancement(edit) {
+            body["enhancement"] = json!(record);
+        }
         body["requestId"] = json!(format!(
             "{}-{}",
             self.client_key,
@@ -310,7 +323,7 @@ impl Canvas {
         if let Some(price) = price {
             body["maxUnitCredits"] = json!(price);
         }
-        if *inputs == edit.base["inputs"] && array(inputs).iter().all(|link| link["role"] == "prompt") {
+        if !draft && *inputs == edit.base["inputs"] && array(inputs).iter().all(|link| link["role"] == "prompt") {
             for field in ["refs", "audios", "videos"] {
                 body[field] = Value::Array(array(&record[field]).iter().filter_map(Value::as_str).map(|url| json!({"url":url})).collect());
             }
@@ -353,6 +366,17 @@ impl Canvas {
             {
                 sources.push(id);
             }
+        }
+
+        if draft {
+            let urls = |files: &[Value]| files.iter().map(|file| string(&file["url"]).to_owned()).collect();
+            let files = Files { refs: urls(&refs), videos: videos.len(), audios: audios.len(), end_frame: !body["endFrame"].is_null() };
+            let texts: Vec<_> = array(inputs)
+                .iter()
+                .filter(|link| link["role"] == "prompt")
+                .map(|link| self.node(string(&link["node"])).and_then(super::sources::source_text).unwrap_or_default())
+                .collect();
+            body["prompt"] = json!(request_prompt(&body["prompt"], &texts, &files));
         }
 
         // 从资源库带入的版本可能含独立的文件，只有画布连线对应的文件随输入替换

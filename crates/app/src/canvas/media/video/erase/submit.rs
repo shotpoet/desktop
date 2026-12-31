@@ -21,7 +21,7 @@ impl Scope {
 impl Canvas {
     pub(super) fn confirm_erase(&mut self, cx: &mut Context<Self>) {
         let Some(editor) = &self.eraser.active else { return };
-        if self.fetching || self.closing || !editor.valid(self) {
+        if self.erasing() || self.closing || !editor.valid(self) {
             return;
         }
         let Some(request) = editor.dialog.read(cx).request(cx) else { return };
@@ -29,7 +29,7 @@ impl Canvas {
         let epoch = self.access_epoch;
         let preview = scope.clone();
         self.eraser.quoting = None;
-        self.fetching = true;
+        let slot = self.slots.take(&editor.video.node, Op::Erase);
         editor.dialog.update(cx, |dialog, cx| dialog.set_pending(true, None, cx));
         cx.spawn(async move |this, cx| {
             let review = shotpoet_core::spawn(async move { preview.erase_review().await })
@@ -64,6 +64,7 @@ impl Canvas {
                 if epoch != this.access_epoch {
                     return;
                 }
+                drop(slot);
                 if !scope.current(this, cx) {
                     return this.erasure_failed(Error::WorkspaceGone, cx);
                 }
@@ -94,7 +95,7 @@ impl Canvas {
 
     fn prepare_erase(&mut self, request: Request, review: Review, cx: &mut Context<Self>) -> Result<Value, Error> {
         self.verify_erase_source(review.snapshot, cx)?;
-        if self.closing || self.busy || self.failed {
+        if self.closing || self.failed {
             self.refresh(cx);
             return Err(Error::Server(t("canvasErase.retry")));
         }
@@ -124,7 +125,6 @@ impl Canvas {
     }
 
     fn erasure_failed(&mut self, error: Error, cx: &mut Context<Self>) {
-        self.fetching = false;
         self.cancel_close();
         if matches!(error, Error::WorkspaceGone) {
             if !self.denied {
@@ -149,7 +149,6 @@ impl Canvas {
     }
 
     fn finish_erase(&mut self, reply: &Value, snapshot: Result<Snapshot, Error>, cx: &mut Context<Self>) {
-        self.fetching = false;
         let generation = &reply["generation"];
         let id = key(generation);
         let present = snapshot.as_ref().is_ok_and(|snapshot| snapshot.content.nodes.iter().any(|node| node["generation"]["key"] == id));

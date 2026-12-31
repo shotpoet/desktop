@@ -76,6 +76,14 @@ impl Composer {
             || self.decline.as_ref().is_some_and(|(_, input)| !input.read(cx).value().trim().is_empty())
     }
 
+    pub(super) fn texts(&self, cx: &App) -> Vec<String> {
+        let mut texts: Vec<_> = self.queue.iter().map(|item| item.input.text.clone()).collect();
+        texts.extend(self.unsent_replies.iter().cloned());
+        texts.extend(self.decline.iter().map(|(_, input)| input.read(cx).value().to_string()));
+        texts.extend(self.input.iter().map(|input| input.read(cx).value().to_string()));
+        texts
+    }
+
     pub(super) fn empty(&self, cx: &App) -> bool {
         self.files.is_empty() && self.input.as_ref().is_none_or(|i| i.read(cx).value().trim().is_empty())
     }

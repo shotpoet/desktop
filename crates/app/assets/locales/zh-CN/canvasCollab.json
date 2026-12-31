@@ -1,5 +1,6 @@
 {
   "renameUnconfirmed": "无法确认名称是否已保存。重新打开名称输入框可查看草稿。",
+  "resultUnconfirmed": "结果未确认，请核对节点内容后再试。",
   "retryMove": "正在核对节点位置和画框，未保存的调整将自动重试。",
   "templateChanged": "模板已改名或删除。请核对列表后重试。",
   "commentsChanged": "画布评论有变动，项目未删除。请查看评论后重试。",

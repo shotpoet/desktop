@@ -4,11 +4,15 @@ mod batch;
 mod cover;
 mod creation;
 mod cuts;
+mod dependents;
 mod document;
+mod jobs;
 mod movement;
+mod written;
 
 use super::*;
 pub(super) use cover::{Coverage, Offsets};
+pub(super) use jobs::Job;
 
 pub(super) fn editable(client: &shotpoet_core::api::Client, content: &Content) -> bool {
     client.has_session()
@@ -33,6 +37,7 @@ pub(super) struct Command {
     method: Method,
     path: String,
     body: Value,
+    stills: Vec<inspector::stills::Still>,
     guard: Option<Box<Guard>>,
     on_success: Option<Box<Completion>>,
     move_attempt: Option<u8>,
@@ -46,6 +51,7 @@ pub(super) enum Queued {
 pub(super) enum PendingHistory {
     Verify { command: std::sync::Arc<Command>, inverse: Command, direction: Direction },
     RetryEdit { command: std::sync::Arc<Command>, direction: Direction },
+    Resume,
 }
 
 impl Queued {
@@ -90,6 +96,7 @@ enum Guard {
     Choice(results::Choice),
     Bypass(inspector::Bypass),
     Launch(inspector::Launch),
+    Written(written::Written),
     Removal(edit::Members),
     Batch(batch::History),
 }
@@ -129,6 +136,7 @@ impl Guard {
             Self::Choice(choice) => choice.matches(content),
             Self::Bypass(guard) => guard.matches(&content.nodes),
             Self::Launch(review) => review.matches(&content.nodes),
+            Self::Written(written) => written.matches(&content.nodes),
             Self::Removal(members) => members.matches(content),
             Self::Batch(batch) => batch.matches(content),
             Self::Group(group) => content.groups.iter().any(|g| manage::groups::same_group(group, g)),
@@ -208,7 +216,7 @@ impl Command {
     }
 
     fn new(method: Method, path: String, body: Value) -> Self {
-        Self { method, path, body, guard: None, on_success: None, move_attempt: None }
+        Self { method, path, body, stills: vec![], guard: None, on_success: None, move_attempt: None }
     }
 
     fn guarded(mut self, guard: Guard) -> Self {
@@ -255,6 +263,7 @@ impl Canvas {
     }
 
     pub(super) fn deny_access(&mut self, cx: &mut Context<Self>) {
+        self.keep_unsaved_text(cx);
         self.failed = true;
         self.denied = true;
         self.transfer = None;
@@ -292,14 +301,15 @@ impl Canvas {
     fn reset_editors(&mut self, cx: &mut Context<Self>) {
         self.studio = Default::default();
         self.samples.clear();
+        self.segments.clear();
         self.stop_gallery(cx);
         self.viewer = None;
         self.public_share = None;
-        self.playback.clear(cx);
+        self.playback.reset(cx);
         self.access_epoch += 1;
         self.busy = false;
         self.loading = false;
-        self.fetching = false;
+        self.slots = Default::default();
         self.cancel_close();
         if self.guest && ui::dialog::current(cx).is_some() {
             ui::dialog::cancel(cx);
@@ -314,6 +324,7 @@ impl Canvas {
         self.active_write = None;
         self.pending_history = None;
         self.writes.clear();
+        self.jobs.clear();
         self.undo.clear();
         self.redo.clear();
         self.drag = None;
@@ -410,6 +421,9 @@ impl Canvas {
                         this.failed = true;
                         if !initial && let Ok(Err(err)) = result {
                             this.retry_live(full, err, cx);
+                        }
+                        if this.closing && this.writes_stalled() {
+                            this.close(cx);
                         }
                     }
                 }
@@ -613,6 +627,7 @@ impl Canvas {
         self.update_live_access(cx);
         self.failed = false;
         self.finish_fork(cx);
+        self.settle_jobs(cx);
         self.confirm_history(cx);
         self.relayout();
         self.grow_frames(cx);
@@ -953,10 +968,23 @@ impl Canvas {
         completion: Option<Completion>,
         cx: &mut Context<Self>,
     ) {
+        self.send_generation(path, body, vec![], review, completion, cx);
+    }
+
+    pub(super) fn send_generation(
+        &mut self,
+        path: String,
+        body: Value,
+        stills: Vec<inspector::stills::Still>,
+        review: inspector::Launch,
+        completion: Option<Completion>,
+        cx: &mut Context<Self>,
+    ) {
         if !self.owner() || self.denied || self.board.is_empty() {
             return;
         }
         let mut command = Command::new(Method::POST, path, body).guarded(Guard::Launch(review));
+        command.stills = stills;
         command.on_success = completion.map(Box::new);
         self.enqueue(command, Direction::Normal, cx);
     }
@@ -967,18 +995,20 @@ impl Canvas {
         }
     }
 
+    /// 有内容修改正在保存或排队，只记录视口的请求除外
+    #[cfg(target_os = "macos")]
+    pub(super) fn writing_content(&self) -> bool {
+        let content = |command: &Command| command.body["viewport"].is_null();
+        (self.busy && self.active_write.as_deref().is_none_or(content))
+            || self.writes.iter().any(|entry| entry.command().is_none_or(content))
+    }
+
     pub(super) fn saving_title(&self) -> bool {
         self.active_write
             .as_deref()
             .into_iter()
             .chain(self.writes.iter().filter_map(Queued::command))
             .any(|cmd| cmd.project_rename().is_some())
-    }
-
-    pub(super) fn breaking_down(&self, id: &str) -> bool {
-        self.active_write
-            .as_ref()
-            .is_some_and(|cmd| cmd.path.strip_suffix("/breakdown").and_then(|path| path.strip_prefix("/api/canvas/nodes/")) == Some(id))
     }
 
     /// 连续添加时，排队中和等待回执的节点也占据画布位置
@@ -1076,14 +1106,20 @@ impl Canvas {
 
     // 之前的写入成功后才有对应的逆操作
     fn history_command(&mut self, undo: bool, cx: &mut Context<Self>) -> Option<(Command, Direction)> {
-        let Some(mut command) = (if undo { self.undo.pop() } else { self.redo.pop() }) else {
-            toast::error(cx, t(if undo { "canvas.history.noUndo" } else { "canvas.history.noRedo" }));
-            return None;
+        let mut command = loop {
+            let Some(mut command) = (if undo { self.undo.pop() } else { self.redo.pop() }) else {
+                toast::error(cx, t(if undo { "canvas.history.noUndo" } else { "canvas.history.noRedo" }));
+                return None;
+            };
+            if !command.skip_launched(&self.nodes) {
+                break command;
+            }
         };
         let queued = match command.guard.as_deref() {
             Some(Guard::Choice(choice)) => choice.queued(self),
             Some(Guard::Redirect(redirect)) => redirect.queued(self),
             Some(Guard::Bypass(guard)) => guard.queued(self),
+            Some(Guard::Written(written)) => written.queued(self),
             _ => command.draft_queued(self),
         };
         if queued {
@@ -1131,6 +1167,15 @@ impl Canvas {
         self.writes.retain(|entry| matches!(entry, Queued::Write(..)));
     }
 
+    /// 写入在等待连接恢复，关闭画布时不再等候
+    pub(super) fn writes_stalled(&self) -> bool {
+        self.failed && !self.busy && self.pending_history.is_some()
+    }
+
+    pub(super) fn unsaved_writes(&self) -> bool {
+        self.writes.iter().filter_map(Queued::command).any(|command| !command.body["viewport"].is_object())
+    }
+
     fn run_next(&mut self, cx: &mut Context<Self>) {
         if self.busy {
             return;
@@ -1142,7 +1187,7 @@ impl Canvas {
             return;
         }
         let Some((command, direction)) = self.next_write(cx) else {
-            if self.closing && !self.fetching {
+            if self.closing && !self.slots.active() {
                 self.close(cx);
             } else if self.refresh_pending {
                 self.refresh(cx);
@@ -1195,6 +1240,12 @@ impl Canvas {
                 if manage::templates::is_template(&request.path) {
                     return manage::templates::write(&client, &id, request.method.clone(), &request.path, &request.body).await;
                 }
+                // 取帧较慢，在核对节点之前完成
+                let attached = if request.stills.is_empty() {
+                    None
+                } else {
+                    Some(inspector::stills::attach(request.body.clone(), request.stills.clone()).await)
+                };
                 let mut ordered = None;
                 let mut occupied = None;
                 if request.move_attempt.is_some_and(|attempt| attempt > 0) {
@@ -1230,7 +1281,12 @@ impl Canvas {
                     );
                     let owner = matches!(
                         guard,
-                        Guard::Launch(_) | Guard::Derive(_) | Guard::Director(_) | Guard::Replacement(_) | Guard::Redirect(_)
+                        Guard::Launch(_)
+                            | Guard::Written(_)
+                            | Guard::Derive(_)
+                            | Guard::Director(_)
+                            | Guard::Replacement(_)
+                            | Guard::Redirect(_)
                     ) || matches!(guard, Guard::Batch(batch) if batch.owner_only());
                     if (owner && client.is_canvas_guest())
                         || (live || owner || matches!(guard, Guard::Choice(_) | Guard::Tidy(_) | Guard::Group(_) | Guard::Members(_)))
@@ -1282,9 +1338,16 @@ impl Canvas {
                 if let Some(Guard::Members(changes)) = request.guard.as_deref() {
                     return changes.write(&client, &id, &request.path).await;
                 }
+                // 核对通过后转到队列外等待结果
+                if realtime && request.model_work().is_some() {
+                    return Ok((202, Value::Null));
+                }
+                if let Some((body, files)) = attached {
+                    return client.canvas_generate(&id, &body, &files).await;
+                }
                 if realtime {
                     let body = ordered.as_ref().unwrap_or(&request.body);
-                    let mut result = client.canvas_write(&id, request.method.clone(), &request.path, body).await;
+                    let mut result = request.send(&client, &id, body).await;
                     if request.method == Method::POST {
                         request.confirm_creation(&client, &id, &board, since, occupied, &mut result).await;
                     }
@@ -1304,6 +1367,23 @@ impl Canvas {
                             json!({"nodes":node.into_iter().collect::<Vec<_>>()})
                         };
                         return Ok((200, saved));
+                    }
+                    if let Some(Guard::Written(written)) = request.guard.as_deref() {
+                        match &result {
+                            // 旧版本已从节点中删除
+                            Err(Error::Status { status: 404, .. }) => {
+                                return Err(Error::Status { status: 409, message: String::new() });
+                            }
+                            Err(Error::Network(_) | Error::Status { status: 408 | 500..=599, .. }) => {
+                                if let Ok(delta) = client.canvas_delta(&id, &board, since).await
+                                    && editable(&client, &delta.content)
+                                    && let Some(saved) = written.confirmed(&delta.content.nodes)
+                                {
+                                    return Ok((200, saved));
+                                }
+                            }
+                            _ => {}
+                        }
                     }
                     let mut reply = result?;
                     if let Some(Guard::Batch(group)) = request.guard.as_deref() {
@@ -1393,6 +1473,10 @@ impl Canvas {
                         this.refresh_pending = true;
                         this.run_next(cx);
                     }
+                    Ok(_) if realtime && command.model_work().is_some() => {
+                        this.start_job(&command, cx);
+                        this.run_next(cx);
+                    }
                     Ok((code, reply)) => {
                         if let Direction::Inspector(id) = direction {
                             this.inspector_result(id, None);
@@ -1455,7 +1539,6 @@ impl Canvas {
                             cx.notify();
                             return;
                         }
-                        this.reshoot_pending.clear();
                         this.cancel_close();
                         let conflict = matches!(err, Error::Status { status: 409, .. });
                         let project_conflict = conflict && command.project_rename().is_some();
@@ -1478,35 +1561,56 @@ impl Canvas {
                         };
                         let derived = matches!(command.guard.as_deref(), Some(Guard::Derive(_) | Guard::Director(_)))
                             && command.body["nodes"][0]["kind"] == "asset";
+                        // 权限变化和整板升级失败时，队列中的写入都不能再提交
+                        let fatal = matches!(err, Error::Unauthorized | Error::WorkspaceGone | Error::Status { status: 403, .. })
+                            || (this.legacy_layout && command.body["upgrade"] == true);
+                        let dropped = if fatal {
+                            std::mem::take(&mut this.writes)
+                                .into_iter()
+                                .filter_map(|entry| match entry {
+                                    Queued::Write(command, direction) => Some((command, direction)),
+                                    Queued::History { .. } => None,
+                                })
+                                .collect()
+                        } else {
+                            dependents::take(&mut this.writes, &command, direction)
+                        };
+                        let failed = || std::iter::once(command.as_ref()).chain(dropped.iter().map(|(command, _)| command));
                         let sent = match direction {
                             Direction::Inspector(id) => Some((id, &command.body["nodes"][0])),
                             _ => None,
                         };
-                        let retry = this.retry_inspector(&err, sent, cx);
+                        let edits = sent.is_some() || dropped.iter().any(|(_, origin)| matches!(origin, Direction::Inspector(_)));
+                        let retry = edits && this.retry_inspector(&err, sent, cx);
                         if realtime
                             && matches!(err, Error::Network(_) | Error::Status { status: 408 | 500..=599, .. })
                             && (command.move_attempt.is_some() || command.edit_patch(direction).is_some())
                             && let Some(inverse) = this.inverse(&command, 200, &Value::Null)
                         {
                             this.pending_history = Some(Box::new(PendingHistory::Verify { command: command.clone(), inverse, direction }));
+                        } else if !this.writes.is_empty()
+                            && matches!(err, Error::Network(_) | Error::Decode(_) | Error::Status { status: 404 | 408 | 500..=599, .. })
+                        {
+                            // 连接恢复并读到最新画布后再提交其余写入
+                            this.pending_history = Some(Box::new(PendingHistory::Resume));
                         }
-                        this.director_error(&err, array(&command.body["nodes"]), cx);
-                        if matches!(command.on_success.as_deref(), Some(Completion::MarkedStill)) {
+                        if failed().any(|command| this.saves_director(command)) {
+                            this.director_error(&err, array(&command.body["nodes"]), cx);
+                        }
+                        if failed().any(|command| matches!(command.on_success.as_deref(), Some(Completion::MarkedStill))) {
                             this.finish_marked_still(&[], cx);
                         }
+                        if let Some(first) = this.reshoot_pending.first()
+                            && failed().any(|command| key(&command.body["nodes"][0]) == first)
+                        {
+                            this.reshoot_pending.clear();
+                        }
                         let edit_conflict = conflict && matches!(direction, Direction::Inspector(_));
-                        this.retain_pending_renames();
-                        for queued in std::mem::take(&mut this.writes).into_iter().rev() {
-                            let Queued::Write(pending, origin) = queued else { continue };
-                            if edit_conflict && pending.move_attempt.is_some() {
-                                this.writes.push_front(Queued::Write(pending, origin));
-                                continue;
-                            }
-                            if matches!(pending.on_success.as_deref(), Some(Completion::MarkedStill)) {
-                                this.finish_marked_still(&[], cx);
-                            }
+                        let launch_dropped = dropped.iter().any(|(command, _)| matches!(command.guard.as_deref(), Some(Guard::Launch(_))));
+                        for (pending, origin) in dropped.iter().rev() {
+                            pending.retain_rename(&mut this.guest_notes);
                             if let Direction::Inspector(id) = origin {
-                                this.inspector_result(id, Some((&pending.body, retry)));
+                                this.inspector_result(*id, Some((&pending.body, retry)));
                             }
                         }
                         match direction {
@@ -1544,11 +1648,19 @@ impl Canvas {
                             translate_server(&err.to_string())
                         };
                         if retry && matches!(direction, Direction::Inspector(_)) {
+                            if launch_dropped {
+                                toast::show(cx, t("canvasInspector.retrying"), false);
+                            }
+                            if this.pending_history.is_none() && !this.writes.is_empty() {
+                                this.run_next(cx);
+                            }
                             cx.notify();
                             return;
                         }
                         if !edit_conflict {
                             toast::error(cx, message);
+                        } else if launch_dropped {
+                            toast::error(cx, t("canvas.run.reason.changed"));
                         }
                         if this.writes.is_empty() {
                             this.load(true, cx);
@@ -1633,27 +1745,6 @@ impl Canvas {
             }
             self.relayout();
         }
-        if path.ends_with("/motion") {
-            self.motion_written(path, &command.body, cx);
-        }
-        if let Some(id) = path.strip_suffix("/breakdown").and_then(|path| path.strip_prefix("/api/canvas/nodes/")) {
-            if command.body["dialogue"] == true {
-                self.store.update(cx, |s, cx| s.load_profile(cx));
-            }
-            if key(reply) == id
-                && reply["script"].is_object()
-                && let Some(node) = self.nodes.iter_mut().find(|n| key(n) == id && n["kind"] == "script")
-            {
-                // 拆解期间故事可能被其他成员改写，拆解原文和当前故事分别取值
-                node["broken"] = reply["broken"].clone();
-                for field in ["text", "script", "output", "versions"] {
-                    if let Some(value) = reply.get(field) {
-                        node[field] = value.clone();
-                    }
-                }
-                self.relayout();
-            }
-        }
         if manage::templates::is_template(path) {
             self.template_changed(&command.method, path, reply, cx);
             return;
@@ -1686,6 +1777,12 @@ impl Canvas {
                     }
                 }
             }
+            self.relayout();
+        }
+        if matches!(command.guard.as_deref(), Some(Guard::Written(_)))
+            && let Some(node) = self.nodes.iter_mut().find(|node| key(node) == key(&reply["node"]))
+        {
+            jobs::merge(node, &reply["node"]);
             self.relayout();
         }
         if let Some(Guard::Replacement(expected)) = command.guard.as_deref() {
@@ -1773,10 +1870,13 @@ impl Canvas {
         } else if let Some(source) = path.strip_suffix("/expand").and_then(|p| p.rsplit('/').next()) {
             self.expansion_created(source, reply, cx);
         } else if path.ends_with("/nodes/batch") || path.ends_with("/restore") {
+            let reshoot = self.reshoot_pending.first().is_some_and(|id| id == key(&command.body["nodes"][0]));
             let mut attaching = if let Some(Completion::Attach(link)) = command.on_success.as_deref() {
                 self.imports.ready = Some(link.clone());
                 true
-            } else if matches!(command.on_success.as_deref(), Some(Completion::MarkedStill)) {
+            } else if matches!(command.on_success.as_deref(), Some(Completion::MarkedStill))
+                || matches!(command.guard.as_deref(), Some(Guard::Derive(source)) if !reshoot && !source.watched(self))
+            {
                 true
             } else {
                 self.selected = array(&reply["nodes"]).iter().map(|n| key(n).to_owned()).collect();
@@ -1795,7 +1895,7 @@ impl Canvas {
                 if !attaching {
                     self.bring_into_view();
                 }
-                if self.reshoot_pending.first().is_some_and(|id| id == key(&command.body["nodes"][0])) {
+                if reshoot {
                     self.reshoot_pending.clear();
                     self.close_photo(true, cx);
                     if matches!(command.guard.as_deref(), Some(Guard::Derive(source)) if source.current(self)) {
@@ -1855,6 +1955,9 @@ impl Canvas {
         }
         if let Some(Guard::Choice(choice)) = cmd.guard.as_deref() {
             return choice.reverse().map(Command::choice);
+        }
+        if let Some(Guard::Written(written)) = cmd.guard.as_deref() {
+            return Some(written.reversed().command());
         }
         if let Some(Guard::Redirect(redirect)) = cmd.guard.as_deref() {
             if reply["onlyAdded"] == true {
@@ -1985,6 +2088,9 @@ impl Canvas {
             }
             if change["bypass"].is_boolean() && change["expect"].is_object() {
                 patch["expect"] = change["expect"].clone();
+            }
+            if change["bypass"].is_boolean() && change["expectBypass"].is_boolean() {
+                patch["expectBypass"] = change["bypass"].clone();
             }
             if change.get("draft").is_some() || change.get("inputs").is_some() {
                 let mut expect = json!({"inputs":change.get("inputs").unwrap_or(&node["inputs"])});

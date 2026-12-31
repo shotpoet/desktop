@@ -188,7 +188,7 @@ impl Canvas {
     }
 
     pub(super) fn pick_files(&mut self, for_input: bool, cx: &mut Context<Self>) {
-        if !self.can_import(cx) || self.fetching {
+        if !self.can_import(cx) || self.slots.held("", media::Op::Import) {
             return;
         }
         let target = self.imports.picker.take().filter(|_| for_input);
@@ -220,7 +220,7 @@ impl Canvas {
     }
 
     pub(super) fn drop_files(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_import(cx) || self.fetching {
+        if !self.can_import(cx) || self.slots.held("", media::Op::Import) {
             return;
         }
         let (x, y) = self.local(window.mouse_position());
@@ -263,7 +263,7 @@ impl Canvas {
         wire: Option<edit::Landing>,
         cx: &mut Context<Self>,
     ) {
-        if self.fetching || !self.can_import(cx) {
+        if self.slots.held("", media::Op::Import) || !self.can_import(cx) {
             return;
         }
         let count = files.len();
@@ -275,7 +275,7 @@ impl Canvas {
             return;
         }
         let epoch = self.access_epoch;
-        self.fetching = true;
+        let slot = self.slots.take("", media::Op::Import);
         self.panel = None;
         cx.notify();
         let total = files.len();
@@ -337,7 +337,7 @@ impl Canvas {
                 if this.access_epoch != epoch {
                     return;
                 }
-                this.fetching = false;
+                drop(slot);
                 this.imports.progress = None;
                 if this.owner() && !this.denied && !this.client(cx).workspace_gone() {
                     this.import_media(entries, origin, target, wire, None, cx);

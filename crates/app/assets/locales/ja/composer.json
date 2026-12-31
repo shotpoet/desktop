@@ -153,7 +153,8 @@
     "noImages": "一致する画像はありません",
     "noVideos": "一致する動画はありません",
     "replace": "{name} を差し替え",
-    "enlarge": "拡大表示"
+    "enlarge": "拡大表示",
+    "typedNumber": "手入力の画像番号「{text}」は参照画像を指しません。@ で参照してください"
   },
   "slot": {
     "next": "次の空欄",

@@ -75,8 +75,7 @@ impl Capture {
         let i = array(&studio.scene["items"]).iter().position(|v| v["id"] == self.item["id"])?;
         let item = &studio.scene["items"][i];
         (studio.issue.is_none()
-            && studio.finish.is_none()
-            && !studio.forking
+            && !studio.locked()
             && merge::same_fields(camera, &self.camera, &["id", "seconds", "fov"])
             && merge::same_fields(item, &self.item, &["kind", "pose", "steps", "position", "rotation"]))
         .then_some(i)
@@ -108,7 +107,7 @@ impl Canvas {
     pub(super) fn open_pose(&mut self, cx: &mut Context<Self>) {
         let Some(d) = &mut self.director else { return };
         let Some(i) = d.item else { return };
-        if self.read_only || d.finish.is_some() || d.issue.is_some() || d.forking || d.scene["items"][i]["kind"] != "figure" {
+        if self.read_only || d.locked() || d.issue.is_some() || d.scene["items"][i]["kind"] != "figure" {
             return;
         }
         d.playing = None;
@@ -236,8 +235,8 @@ impl Canvas {
                     .background_executor()
                     .spawn(async move {
                         let key = motion::camera_at(active(&source), t);
-                        let mut world = render::World::new(&source, Frame::At(t));
-                        preview(&mut world, &source, &key, aspect(&source), 520., false)
+                        let world = render::World::new(&source, Frame::At(t));
+                        preview(&world, &source, &key, aspect(&source), 520., false, false)
                     })
                     .await;
                 let more = this

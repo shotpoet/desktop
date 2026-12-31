@@ -22,7 +22,10 @@ mod members;
 mod share;
 
 const PRESENCE_GAP: Duration = Duration::from_millis(120);
-const DISCONNECT_GRACE: Duration = Duration::from_secs(10);
+/// 在场信息被限流且服务端没有给出等待时间时，隔该时长重发最后的位置
+const PRESENCE_RETRY: Duration = Duration::from_millis(1500);
+/// 断线通知在事件流中断约 5 秒后才发出，合计保留约 10 秒
+const DISCONNECT_GRACE: Duration = Duration::from_secs(5);
 const REJOIN_GRACE: Duration = Duration::from_secs(5);
 
 #[derive(Default, PartialEq)]
@@ -193,17 +196,19 @@ impl Canvas {
                     }
                     Ok(Err(error)) => {
                         let limited = matches!(error, Error::RateLimited { .. });
-                        if (failures < 3 || limited)
-                            && let Some(delay) = super::sync::save_retry_delay(&error, failures)
-                        {
+                        let delay = match &error {
+                            Error::RateLimited { retry_after: None, .. } => Some(PRESENCE_RETRY),
+                            _ => super::sync::save_retry_delay(&error, failures).filter(|_| failures < 3 || limited),
+                        };
+                        if let Some(delay) = delay {
                             // 限流期间只保留最后一次变化，其他重试可由新状态提前接替
                             let mut newer = updates.clone();
                             tokio::select! {
                                 _ = cx.background_executor().timer(delay) => {},
                                 _ = newer.changed(), if !limited => {},
                             }
-                            if failures < 3 && matches!(updates.has_changed(), Ok(false)) {
-                                failures += 1;
+                            if (failures < 3 || limited) && matches!(updates.has_changed(), Ok(false)) {
+                                failures += u8::from(!limited);
                                 let _ = this.update(cx, |this, _| this.announce(true));
                                 continue;
                             }
@@ -289,9 +294,18 @@ impl Canvas {
             cx.background_executor().timer(delay).await;
             let _ = this.update(cx, |this, cx| {
                 this.room.peer_expiry = None;
-                let before = this.room.peers.len();
-                this.room.peers.retain(|_, peer| peer.seen >= since);
-                if this.room.peers.len() != before {
+                let Room { peers, members, .. } = &mut this.room;
+                let before = peers.len();
+                let mut lost_target = false;
+                peers.retain(|client, peer| {
+                    let alive = peer.seen >= since;
+                    lost_target |= !alive && members.is_following(client);
+                    alive
+                });
+                if peers.len() != before {
+                    if lost_target {
+                        members.disconnected(cx);
+                    }
                     cx.notify();
                 }
             });
@@ -302,9 +316,11 @@ impl Canvas {
         let join = matches!(signal, Signal::Join { .. });
         match signal {
             Signal::Connected | Signal::Sync => {
+                if matches!(signal, Signal::Connected) {
+                    self.expire_peers_after(REJOIN_GRACE, cx);
+                }
                 if self.room.online == Some(false) {
                     self.wake_inspector_retry();
-                    self.expire_peers_after(REJOIN_GRACE, cx);
                 }
                 self.room.online = Some(true);
                 self.catch_up(cx);

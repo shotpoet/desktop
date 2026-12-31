@@ -506,7 +506,13 @@ impl Edit {
         }
         let sync_audio =
             theirs || self.audio_input.read(cx).value().as_ref() == string(&self.value["draft"]["audio"][audio_key(&self.value)]);
+        let hints = hints::Hints::of(&self.value["draft"]["prompt"]);
         let conflict = Self::combine(&self.kind, &mut self.base, &mut self.value, remote, theirs, &store.read(cx).acct.models);
+        // 队友写明的参数由队友一侧套用
+        let latest = hints::Hints::of(&self.value["draft"]["prompt"]);
+        if latest != hints {
+            self.hints = latest;
+        }
         if let Some((sheet, previous, baseline)) = previous {
             // 以队友的实际行序重放历史，撤销本地删除时才能还原队友在被删行后插入的分镜
             let versions = if conflict || theirs { (&previous, &self.value["script"]) } else { (&baseline, &self.base["script"]) };
@@ -597,12 +603,12 @@ impl Canvas {
         sent: Option<(EntityId, &Value)>,
         cx: &mut Context<Self>,
     ) -> bool {
-        // 冲突响应会立即触发画布重读。只核对实际发出的请求，其余排队的节点按新内容续存
+        // 冲突响应会立即触发画布重读，按最新内容核对后再续存
         if let Some((id, _)) = sent
             && matches!(error, shotpoet_core::api::Error::Status { status: 409, .. })
         {
-            for edit in self.inspector.active.iter_mut().chain(&mut self.inspector.held).filter(|e| e.saving > 0) {
-                edit.save_error = Some(if edit.editor.entity_id() == id { SaveError::Rechecking } else { SaveError::Retrying });
+            if let Some(edit) = self.inspector.active.iter_mut().chain(&mut self.inspector.held).find(|e| e.editor.entity_id() == id) {
+                edit.save_error = Some(SaveError::Rechecking);
             }
             return false;
         }
@@ -626,7 +632,9 @@ impl Canvas {
             let _ = this.update(cx, |this, cx| {
                 this.inspector.retry = None;
                 this.inspector.retry_limit = None;
-                if this.inspector.active.iter().chain(&this.inspector.held).any(|e| e.save_error == Some(SaveError::Retrying)) {
+                if this.pending_history.is_some()
+                    || this.inspector.active.iter().chain(&this.inspector.held).any(|e| e.save_error == Some(SaveError::Retrying))
+                {
                     this.load(true, cx);
                 }
             });
@@ -704,7 +712,7 @@ impl Canvas {
             let retrying = edit.save_error == Some(SaveError::Retrying);
             edit.save_error = None;
             edit.reconcile(&latest, false, sheet, &self.store, window, cx);
-            if edit.save_error.is_none() && edit.dirty() {
+            if edit.save_error.is_none() && edit.dirty() && !edit.broken() {
                 edit.retrying_text = retrying && edit.value["text"] != edit.base["text"];
                 pending.push(edit.begin_save());
             }

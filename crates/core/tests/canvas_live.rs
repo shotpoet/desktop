@@ -2,7 +2,13 @@
 
 mod common;
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::{Duration, Instant},
+};
 
 use common::{Canned, Mock};
 use serde_json::json;
@@ -38,7 +44,7 @@ async fn joins_canvas_and_shares_selected_nodes() {
         assert!(matches!(events.recv().await, Some(Signal::Workspace)));
         assert!(matches!(events.recv().await, Some(Signal::Sync)));
         assert!(matches!(events.recv().await, Some(Signal::Leave { client }) if client=="other"));
-        assert!(matches!(events.recv().await, Some(Signal::Disconnected)));
+        assert!(matches!(events.recv().await, Some(Signal::Connected)));
     })
     .await
     .unwrap();
@@ -52,6 +58,23 @@ async fn joins_canvas_and_shares_selected_nodes() {
             .iter()
             .all(|req| req.header("x-canvas-client") == Some("viewer") && req.header("cookie") == Some("sp_session=test-token"))
     );
+}
+
+#[tokio::test]
+async fn reports_disconnection_only_after_quiet_reconnects_fail() {
+    let visits = AtomicUsize::new(0);
+    let mock = Mock::start(move |_| match visits.fetch_add(1, Ordering::Relaxed) {
+        0 => Canned::bytes("text/event-stream", b"retry: 2000\n\n"),
+        _ => Canned::empty(503),
+    })
+    .await;
+    let mut events = Room::new(Arc::new(mock.client()), "board1", "viewer").events();
+    assert!(matches!(events.recv().await, Some(Signal::Connected)));
+    let lost = Instant::now();
+    let signal = tokio::time::timeout(Duration::from_secs(8), events.recv()).await.unwrap();
+    assert!(matches!(signal, Some(Signal::Disconnected)));
+    assert!(lost.elapsed() >= Duration::from_millis(4900));
+    assert!(mock.requests().len() >= 3);
 }
 
 #[tokio::test]

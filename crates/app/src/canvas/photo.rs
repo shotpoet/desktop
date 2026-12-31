@@ -6,7 +6,7 @@ mod tools;
 
 use super::*;
 use crate::ui::{menu, popup::BoundsCell};
-use media::Original;
+use media::{Op, Original};
 use refine::Tool;
 use repaint::Picture;
 use std::sync::Arc;
@@ -68,6 +68,7 @@ pub(super) struct Studio {
     quoting: Option<Task<()>>,
     quote_failed: bool,
     review: Option<refine::Review>,
+    settings: HashMap<(String, Tool), refine::Settings>,
     last_focus: Option<FocusHandle>,
     sent: Option<(Value, Option<repaint::Prepare>, String)>,
     camera_settings: Value,
@@ -234,7 +235,7 @@ impl Canvas {
     }
 
     fn open_photo(&mut self, mode: &'static str, index: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.owner() || self.fetching || self.studio.saving || self.studio.active() || self.closing {
+        if !self.owner() || self.studio.saving || self.studio.active() || self.closing {
             return;
         }
         let Some(mut node) = self.selected.first().and_then(|id| self.node(id)).cloned() else { return };
@@ -354,6 +355,18 @@ impl Canvas {
         cx.notify();
     }
 
+    /// 正在提交图片编辑，或打开的编辑里已有标注、涂抹
+    #[cfg(target_os = "macos")]
+    pub(super) fn photo_unsaved(&self, cx: &App) -> bool {
+        self.studio.saving
+            || !self.reshoot_pending.is_empty()
+            || match self.studio.editor() {
+                Some(Editor::Marks(marks)) => marks.read(cx).edited(),
+                Some(Editor::Paint(paint)) => paint.read(cx).edited(),
+                Some(Editor::Camera(_)) | None => false,
+            }
+    }
+
     pub(super) fn close_photo(&mut self, done: bool, cx: &mut Context<Self>) {
         if !done && (self.studio.saving || !self.reshoot_pending.is_empty()) {
             return;
@@ -366,7 +379,14 @@ impl Canvas {
         if let Some(Editor::Marks(editor)) = self.studio.editor() {
             editor.update(cx, |s, cx| s.close(cx));
         }
-        self.studio.review = None;
+        if let Some(review) = self.studio.review.take() {
+            let (key, settings) = review.settings(cx);
+            if done {
+                self.studio.settings.remove(&key);
+            } else {
+                self.studio.settings.insert(key, settings);
+            }
+        }
         self.studio.chosen = Default::default();
         if let Some(target) = self.studio.active.take()
             && done
@@ -669,7 +689,8 @@ impl Canvas {
             self.selected.first().and_then(|id| self.node(id))
         }
         .and_then(Original::picture);
-        let Some(original) = original.filter(|_| self.owner() && !self.fetching && !self.studio.saving) else {
+        let Some(original) = original.filter(|image| self.owner() && !self.studio.saving && !self.slots.held(&image.node, Op::Picture))
+        else {
             if let Some(editor) = paint {
                 editor.update(cx, |paint, cx| paint.reset_busy(cx));
             }
@@ -714,10 +735,11 @@ impl Canvas {
         };
         self.derive_media(
             original,
+            Op::Picture,
             work,
             move |this, done, saved, cx| {
-                this.studio.saving = false;
                 if let Some(editor) = paint {
+                    this.studio.saving = false;
                     editor.update(cx, |paint, cx| {
                         if !done {
                             paint.skip_uploaded(saved);

@@ -88,6 +88,7 @@
     "sourceFps": "Keep original",
     "smoothFps": "{count} fps",
     "confirm": "Start",
+    "rights": "Only edit images you have the right to change",
     "inpaint": "Inpaint",
     "erase": "Erase",
     "outpaint": "Expand image",

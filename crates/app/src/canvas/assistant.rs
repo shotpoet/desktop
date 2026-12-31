@@ -169,6 +169,16 @@ impl Canvas {
             || self.assistant.drafts.values().any(|draft| draft.unsent(cx))
     }
 
+    pub(super) fn collect_assistant_text(&self, notes: &mut crate::canvas::guest::Notes, cx: &App) {
+        let chat = &self.assistant;
+        for composer in std::iter::once(&chat.composer).chain(chat.drafts.values()).chain(chat.saved.values().map(|draft| &draft.composer))
+        {
+            for text in composer.texts(cx) {
+                notes.add("nav.agent", &text);
+            }
+        }
+    }
+
     fn init_assistant(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.board.is_empty() || !self.agent_enabled(cx) {
             return;

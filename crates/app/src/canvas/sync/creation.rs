@@ -55,6 +55,31 @@ fn avoid_overlap(mut nodes: Vec<Value>, delta: Delta, id: &str) -> Option<Value>
 }
 
 impl Command {
+    pub(super) async fn send(&self, client: &Client, id: &str, body: &Value) -> Result<(u16, Value), Error> {
+        if self.placing_cut() || self.new_node().is_some() {
+            client.canvas_create(id, &self.path, body).await
+        } else {
+            client.canvas_write(id, self.method.clone(), &self.path, body).await
+        }
+    }
+
+    /// 回执丢失后能按标识核对的新节点
+    fn new_node(&self) -> Option<&Value> {
+        if self.method != Method::POST {
+            return None;
+        }
+        let batch = self.path.ends_with("/nodes/batch")
+            && matches!(
+                self.guard.as_deref(),
+                Some(Guard::Placement { placement: Placement::Append | Placement::First | Placement::Version(_), .. })
+            );
+        if !batch && !self.path.ends_with("/nodes") {
+            return None;
+        }
+        let input = if batch { &self.body["nodes"][0] } else { &self.body };
+        (!key(input).is_empty() && matches!(input["kind"].as_str(), Some("draft" | "text" | "script"))).then_some(input)
+    }
+
     pub(super) async fn confirm_creation(
         &self,
         client: &Client,
@@ -81,18 +106,7 @@ impl Command {
             }
             return;
         }
-        let batch = self.path.ends_with("/nodes/batch")
-            && matches!(
-                self.guard.as_deref(),
-                Some(Guard::Placement { placement: Placement::Append | Placement::First | Placement::Version(_), .. })
-            );
-        if !batch && !self.path.ends_with("/nodes") {
-            return;
-        }
-        let input = if batch { &self.body["nodes"][0] } else { &self.body };
-        if key(input).is_empty() || !matches!(input["kind"].as_str(), Some("draft" | "text" | "script")) {
-            return;
-        }
+        let Some(input) = self.new_node() else { return };
         let limit = Duration::from_secs(if lost { 6 } else { 2 });
         let Ok(Ok(delta)) = timeout(limit, client.canvas_delta(id, board, since)).await else { return };
         if delta.content.at < since || !editable(client, &delta.content) {
@@ -100,7 +114,7 @@ impl Command {
         }
         let Some(node) = created(&delta, input) else { return };
         if lost {
-            *result = Ok((201, if batch { json!({"nodes":[node]}) } else { node.clone() }));
+            *result = Ok((201, if self.path.ends_with("/batch") { json!({"nodes":[node]}) } else { node.clone() }));
         }
         let Some(patch) = occupied.and_then(|known| avoid_overlap(known, delta, key(input))) else { return };
         let Ok((_, reply)) = result else { return };
@@ -124,5 +138,31 @@ impl Command {
         // 创建和自动避让共用一条撤销记录
         reply["x"] = moved["x"].clone();
         reply["y"] = moved["y"].clone();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn post(path: &str, body: Value) -> Command {
+        Command::new(Method::POST, format!("/api/canvas/boards/board/{path}"), body)
+    }
+
+    #[::core::prelude::v1::test]
+    fn only_verifiable_creations_share_the_edit_time_limit() {
+        let draft = json!({"key":"n1", "kind":"draft"});
+        let placed = |placement| Guard::Placement { frames: Vec::new(), auto: false, source: None, inputs: None, placement };
+        let batch = || post("nodes/batch", json!({"nodes":[draft]}));
+        assert!(post("nodes", draft.clone()).new_node().is_some());
+        assert!(batch().guarded(placed(Placement::Append)).new_node().is_some());
+
+        assert!(batch().guarded(placed(Placement::Import)).new_node().is_none());
+        assert!(batch().new_node().is_none());
+        assert!(post("nodes", json!({"kind":"draft"})).new_node().is_none());
+        assert!(post("nodes", json!({"key":"n1", "kind":"generation"})).new_node().is_none());
+        for path in ["/api/generations", "/api/canvas/nodes/n1/launch", "/api/canvas/nodes/n1/breakdown", "/api/canvas/nodes/n1/motion"] {
+            assert!(Command::new(Method::POST, path.to_owned(), draft.clone()).new_node().is_none());
+        }
     }
 }

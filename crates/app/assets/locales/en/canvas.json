@@ -297,6 +297,7 @@
     "reload": "Reload page",
     "progress": "Generate in sequence: {launched} of {total} started",
     "removedNode": "Removed node",
+    "reading": "Reading length",
     "freeShort": "Free credits don't work on some of these models or settings",
     "locked": "Waiting to start in a sequence. It can't be edited until it starts",
     "inQueue": "In sequence: {state}",

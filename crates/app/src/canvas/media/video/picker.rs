@@ -30,6 +30,8 @@ pub(super) struct Picker {
     duration: f64,
     segments: Vec<Range>,
     initialized: bool,
+    // 时段由用户选出，读到时长后不再换成默认的一段
+    picked: bool,
     playing: Option<usize>,
     frames: Vec<Arc<RenderImage>>,
     strip: BoundsCell,
@@ -62,6 +64,7 @@ impl Picker {
             duration,
             segments: vec![],
             initialized: false,
+            picked: false,
             playing: None,
             frames: vec![],
             strip: BoundsCell::default(),
@@ -73,6 +76,19 @@ impl Picker {
             this.load_strip(cx);
         }
         this
+    }
+
+    pub(super) fn with_segments(mut self, segments: Option<Vec<(f64, f64)>>) -> Self {
+        if let Some(segments) = segments {
+            self.picked = true;
+            self.segments = segments.into_iter().map(|(start, end)| Range { start, end }).collect();
+        }
+        self
+    }
+
+    /// 用户选出的时段与所属的视频结果，还是默认时段时为空
+    pub(super) fn picked(&self) -> Option<(String, Vec<(f64, f64)>)> {
+        self.picked.then(|| (self.original.output.clone(), self.segments.iter().map(|s| (s.start, s.end)).collect()))
     }
 
     fn load_strip(&mut self, cx: &mut Context<Self>) {
@@ -102,9 +118,14 @@ impl Picker {
             self.duration = duration;
             self.drag = None;
             self.playing = None;
-            self.segments.clear();
-            if duration >= MIN {
-                self.segments.push(Range { start: 0., end: duration.min(5.) });
+            if self.picked {
+                self.segments.iter_mut().for_each(|s| s.end = s.end.min(duration));
+                self.segments.retain(|s| s.end - s.start >= MIN - 1e-6);
+            } else {
+                self.segments.clear();
+                if duration >= MIN {
+                    self.segments.push(Range { start: 0., end: duration.min(5.) });
+                }
             }
         }
         if let Some(index) = self.playing
@@ -137,10 +158,13 @@ impl Picker {
         cx.notify();
     }
 
-    pub(super) fn retry_segments(&mut self, saved: usize, cx: &mut Context<Self>) {
-        if saved > 0 && saved < self.segments.len() {
-            self.segments.drain(..saved);
-            self.seek(self.segments[0].start, cx);
+    /// 移除已保存的时段，保留其余的供重试
+    pub(super) fn retry_segments(&mut self, saved: &[(f64, f64)], cx: &mut Context<Self>) {
+        self.segments.retain(|s| !saved.contains(&(s.start, s.end)));
+        if !saved.is_empty()
+            && let Some(first) = self.segments.first()
+        {
+            self.seek(first.start, cx);
         }
         self.set_saving(false, cx);
     }
@@ -163,6 +187,7 @@ impl Picker {
         }
         let before = if i == 0 { 0. } else { self.segments[i - 1].end };
         let after = self.segments.get(i + 1).map_or(self.duration, |s| s.start);
+        self.picked = true;
         let s = &mut self.segments[i];
         let round = |time: f64| (time * 10.).round() / 10.;
         let tidy = |time: f64| (time * 1000.).round() / 1000.;
@@ -272,6 +297,7 @@ impl Picker {
                     if !this.saving
                         && let Some((i, range)) = this.vacant(Some(this.at(event.position.x)))
                     {
+                        this.picked = true;
                         this.segments.insert(i, range);
                         this.drag = Some(Drag::End(i));
                         this.seek(range.start, cx);
@@ -368,6 +394,7 @@ impl Picker {
                     .child(div().t_caption().child(format!("{} – {}", time(s.start, 1), time(s.end, 1))))
                     .child(tool(("remove-extract", i), "close", "common.delete", false, p).on_click(cx.listener(move |this, _, _, cx| {
                         if !this.saving && i < this.segments.len() {
+                            this.picked = true;
                             this.segments.remove(i);
                             let time = this.segments.get(i).map_or(this.player.read(cx).transport().0, |s| s.start);
                             this.seek(time, cx);
@@ -379,6 +406,7 @@ impl Picker {
             actions = actions.child(tool("extract-more", "plus", "canvas.videoEdit.segments.add", false, p).on_click(cx.listener(
                 move |this, _, _, cx| {
                     if !this.saving {
+                        this.picked = true;
                         this.segments.insert(i, range);
                         this.seek(range.start, cx);
                     }

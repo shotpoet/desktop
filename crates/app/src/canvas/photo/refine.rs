@@ -32,6 +32,23 @@ pub(super) struct Review {
     error: Option<String>,
 }
 
+/// 关闭窗口后仍保留的设置，再次打开同一结果的同一工具时沿用，提交成功后清除
+#[derive(Clone)]
+pub(super) struct Settings {
+    prompt: SharedString,
+    version: String,
+    factor: u64,
+    resolution: String,
+    smooth: bool,
+    count: i64,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { prompt: SharedString::default(), version: String::new(), factor: 2, resolution: String::new(), smooth: false, count: 4 }
+    }
+}
+
 pub(super) fn selected(node: &Value, index: Option<u64>) -> Option<&Value> {
     let out = match (node["kind"].as_str()?, index) {
         ("asset", None | Some(0)) | ("generation", None) => output(node),
@@ -46,6 +63,19 @@ fn poster(out: &Value) -> Option<&str> {
 }
 
 impl Review {
+    pub(super) fn settings(&self, cx: &App) -> ((String, Tool), Settings) {
+        let id = self.output["id"].as_str().unwrap_or_default().to_owned();
+        let settings = Settings {
+            prompt: self.prompt.read(cx).value(),
+            version: self.version.clone(),
+            factor: self.factor,
+            resolution: self.resolution.clone(),
+            smooth: self.smooth,
+            count: self.count,
+        };
+        ((id, self.tool), settings)
+    }
+
     fn valid(&self, canvas: &Canvas) -> bool {
         if !canvas.owner()
             || canvas.board != self.board
@@ -102,12 +132,15 @@ impl Review {
 
 impl Canvas {
     pub(super) fn open_refine_dialog(&mut self, tool: Tool, index: Option<u64>, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.owner() || self.studio.active() || self.studio.saving || self.fetching || self.closing || self.selected.len() != 1 {
+        if !self.owner() || self.studio.active() || self.studio.saving || self.closing || self.selected.len() != 1 {
             return false;
         }
         let Some(node) = self.node(&self.selected[0]).filter(|node| !self.in_run(key(node))) else { return false };
         let Some(out) = selected(node, index).filter(|out| tool.available(out, &self.studio.quote)) else { return false };
-        let prompt = cx.new(|cx| TextareaState::new(window, cx).placeholder(t("common.refine.keepPlaceholder")));
+        let id = out["id"].as_str().unwrap_or_default().to_owned();
+        let Settings { prompt, version, factor, resolution, smooth, count } =
+            self.studio.settings.get(&(id, tool)).cloned().unwrap_or_default();
+        let prompt = cx.new(|cx| TextareaState::new(window, cx).placeholder(t("common.refine.keepPlaceholder")).default_value(prompt));
         cx.subscribe(&prompt, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 if let Some(review) = &mut this.studio.review {
@@ -126,11 +159,11 @@ impl Canvas {
             index,
             output: out.clone(),
             prompt,
-            version: String::new(),
-            factor: 2,
-            resolution: String::new(),
-            smooth: false,
-            count: 4,
+            version,
+            factor,
+            resolution,
+            smooth,
+            count,
             seconds: None,
             loading: None,
             player: None,

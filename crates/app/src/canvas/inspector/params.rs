@@ -1,7 +1,7 @@
 //! 根据参考输入选择模型开放的规格，按生成方式取单价上限
 
 use serde_json::{Value, json};
-use shotpoet_core::api::models::{InputCounts, InputMode, Kind, Model, pricing_key};
+use shotpoet_core::api::models::{Capabilities, InputCounts, InputMode, Kind, Model, pricing_key};
 
 use super::{array, string};
 
@@ -37,12 +37,18 @@ pub(super) fn model<'a>(draft: &Value, models: &'a [Model]) -> Option<&'a Model>
     matching.clone().find(|m| m.id == draft["model"]).or_else(|| matching.clone().find(|m| m.is_default)).or_else(|| matching.next())
 }
 
-pub(super) fn defaults(media: &str, models: &[Model]) -> Value {
+/// 新草稿的内容：`last` 为该类型上次选用的模型与参数，型号已下架时改用默认型号。参数按各生成方式的合集修正，放入输入后再按生成方式修正
+pub(super) fn defaults(media: &str, last: &Value, models: &[Model]) -> Value {
     let mut result = json!({"kind":media,"model":"","prompt":[],"ratio":"16:9","resolution":"","quality":"","outputs":1});
     if media == "audio" {
         result["audio"] = json!({"operation":"speech"});
     } else {
-        normalize(&mut result, &Value::Null, models);
+        if let (Some(fields), Some(last)) = (result.as_object_mut(), last.as_object()) {
+            fields.extend(last.clone());
+        }
+        if let Some(model) = model(&result, models) {
+            fit(&mut result, model, model.capabilities_of(None));
+        }
     }
     result
 }
@@ -52,22 +58,30 @@ pub(in crate::canvas) fn normalize(draft: &mut Value, inputs: &Value, models: &[
         return;
     }
     let Some(model) = model(draft, models) else { return };
+    let mode = mode(draft, inputs);
+    fit(draft, model, model.capabilities_of(Some(mode)));
+}
+
+fn fit(draft: &mut Value, model: &Model, specs: &Capabilities) {
     draft["model"] = json!(model.id);
-    let specs = model.capabilities_of(Some(mode(draft, inputs)));
-    let pick = |options: &[String], current: &Value, preferred: &str| {
+    // 型号不能以当前的生成方式使用，换掉输入或型号前保留原来的参数
+    if specs.resolutions.is_empty() {
+        return;
+    }
+    let pick = |options: &[String], current: &Value, preferred: &[&str]| {
         options
             .iter()
             .find(|s| *s == current)
-            .or_else(|| options.iter().find(|s| *s == preferred))
+            .or_else(|| preferred.iter().find_map(|value| options.iter().find(|s| s == value)))
             .or_else(|| options.first())
             .cloned()
             .unwrap_or_default()
     };
-    let resolution = pick(&specs.resolutions, &draft["resolution"], "");
+    let resolution = pick(&specs.resolutions, &draft["resolution"], &[]);
     let ratios = specs.ratios_by_resolution.get(&resolution).unwrap_or(&specs.ratios);
     let qualities = model.qualities_of(&resolution, specs);
-    draft["ratio"] = json!(pick(ratios, &draft["ratio"], "16:9"));
-    draft["quality"] = json!(pick(&qualities, &draft["quality"], "medium"));
+    draft["ratio"] = json!(pick(ratios, &draft["ratio"], &["16:9", "1:1"]));
+    draft["quality"] = json!(pick(&qualities, &draft["quality"], &["medium"]));
     draft["resolution"] = json!(resolution);
     draft["outputs"] = json!(draft["outputs"].as_i64().unwrap_or(1).clamp(1, 4));
     if model.kind == Kind::Video {

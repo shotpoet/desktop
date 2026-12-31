@@ -86,6 +86,11 @@ fn order(inputs: &[Value], field: &str) -> Vec<usize> {
     roles.iter().flat_map(|role| inputs.iter().enumerate().filter_map(move |(i, input)| (input["role"] == **role).then_some(i))).collect()
 }
 
+/// 第 `number` 个同类输入在输入列表中的位置
+pub(super) fn position(inputs: &[Value], field: &str, number: u64) -> Option<usize> {
+    order(inputs, field).get((number as usize).checked_sub(1)?).copied()
+}
+
 pub(super) fn mention(inputs: &[Value], index: usize, name: &str) -> Option<Value> {
     for field in ["ref", "video", "audio", "text"] {
         if let Some(position) = order(inputs, field).iter().position(|&i| i == index) {

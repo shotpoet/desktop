@@ -1,5 +1,9 @@
 {
   "extendedAt": "延長した時点",
+  "result": "結果",
+  "detached": "元の動画とつながっておらず、追加部分のみ",
+  "composited": "物体の部分のみ置き換え",
+  "regenerated": "画面全体を再生成",
   "edited": "編集した区間",
   "segment": "区間",
   "failed": "{range}（失敗、元の映像のまま）",

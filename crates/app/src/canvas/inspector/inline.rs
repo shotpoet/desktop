@@ -118,7 +118,7 @@ impl Canvas {
         if self.denied
             || self.closing
             || self.commenting()
-            || self.breaking_down(layout::key(node))
+            || self.working(layout::key(node))
             || !self.boxes.contains_key(layout::key(node))
         {
             return;
@@ -210,6 +210,7 @@ impl Canvas {
                 || self.read_only
                 || self.denied
                 || self.in_run(&edit.key)
+                || self.working(&edit.key)
                 || self.inspector.sheet.is_some()
                 || self.inspector.motion.is_some()
                 || self.director.is_some()
@@ -296,6 +297,7 @@ impl Canvas {
         self.busy
             || self.failed
             || self.closing
+            || self.working(&edit.key)
             || edit.too_long()
             || edit.save_error.is_some()
             || edit.composing(cx)
@@ -360,8 +362,7 @@ impl Canvas {
         let pad = 24. * self.scale;
         let font = px((16. * self.scale).max(5.));
         let line = px((24. * self.scale).max(7.));
-        if self.breaking_down(layout::key(node)) {
-            let label = if self.script_video(node) { "canvas.script.watching" } else { "canvas.script.running" };
+        if let Some(label) = self.work_label(node) {
             return div()
                 .size_full()
                 .flex()

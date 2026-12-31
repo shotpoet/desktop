@@ -88,6 +88,7 @@
     "sourceFps": "Mantener original",
     "smoothFps": "{count} fps",
     "confirm": "Iniciar",
+    "rights": "Edita solo imágenes que tengas derecho a modificar",
     "inpaint": "Redibujar zona",
     "erase": "Borrar",
     "outpaint": "Ampliar imagen",

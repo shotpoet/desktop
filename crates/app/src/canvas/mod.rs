@@ -52,6 +52,7 @@ mod sync;
 mod title;
 mod toolbar;
 mod transfer;
+pub(crate) use guest::{UnsavedEntry, text_panel};
 use layout::{HEAD, Rect, XY, array, key, media, num, output, preview, prompt, snap};
 use sync::{Command, Placement, Queued};
 
@@ -110,6 +111,8 @@ pub struct Canvas {
     denied: bool,
     access_epoch: u64,
     guest_notes: guest::Notes,
+    /// 失去访问权限时尚未保存的文字，由根视图在切换工作区时取走
+    unsaved_text: Vec<UnsavedEntry>,
     client_key: String,
     board: String,
     name: String,
@@ -132,6 +135,7 @@ pub struct Canvas {
     active_write: Option<std::sync::Arc<Command>>,
     pending_history: Option<Box<sync::PendingHistory>>,
     writes: VecDeque<Queued>,
+    jobs: HashMap<String, sync::Job>,
     undo: Vec<Command>,
     redo: Vec<Command>,
     closing: bool,
@@ -168,7 +172,7 @@ pub struct Canvas {
     library: panels::Library,
     results: Option<results::Picker>,
     imports: imports::Imports,
-    fetching: bool,
+    slots: media::Slots,
     chat_open: bool,
     assistant: assistant::Assistant,
     viewer: Option<AnyView>,
@@ -178,6 +182,8 @@ pub struct Canvas {
     reshoot_pending: Vec<String>,
     studio: photo::Studio,
     samples: HashMap<String, (String, String)>,
+    // 截取片段时选好但未保存的时段，按视频结果保留
+    segments: HashMap<String, Vec<(f64, f64)>>,
     watch: Option<Task<()>>,
     cut: cut::Cut,
     controls: controls::Controls,
@@ -247,6 +253,7 @@ impl Canvas {
             denied: false,
             access_epoch: 0,
             guest_notes: Default::default(),
+            unsaved_text: Vec::new(),
             selected: {
                 let mut seen = HashSet::new();
                 target.selected.iter().filter(|key| seen.insert(key.as_str())).cloned().collect()
@@ -272,6 +279,7 @@ impl Canvas {
             active_write: None,
             pending_history: None,
             writes: VecDeque::new(),
+            jobs: HashMap::new(),
             undo: vec![],
             redo: vec![],
             closing: false,
@@ -308,7 +316,7 @@ impl Canvas {
             library: Default::default(),
             results: None,
             imports: imports::Imports::default(),
-            fetching: false,
+            slots: Default::default(),
             chat_open: false,
             assistant: Default::default(),
             viewer: None,
@@ -318,6 +326,7 @@ impl Canvas {
             reshoot_pending: vec![],
             studio: photo::Studio::for_target(target),
             samples: HashMap::new(),
+            segments: HashMap::new(),
             watch: None,
             cut: Default::default(),
             controls: Default::default(),
@@ -363,7 +372,7 @@ impl Canvas {
         }
         if self.has_comment_drafts() {
             warnings.push(t("canvasComments.leaveUnsaved"));
-        } else if self.unsaved_edits() || self.unsaved_director() {
+        } else if self.unsaved_edits() || self.unsaved_director() || self.unsaved_writes() {
             warnings.push(t("canvasInspector.leaveUnsaved"));
         }
         if self.unsent_assistant(cx) {

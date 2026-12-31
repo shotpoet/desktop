@@ -1,17 +1,18 @@
 //! 每次预览或输出独占一个绘制进程。预览只保留当前播放位置，输出逐帧写入编码器
 
 use super::*;
+use crate::canvas::repaint;
 use anyhow::{Context as _, Result, ensure};
 use futures::SinkExt as _;
 use shotpoet_core::api::Client;
 use shotpoet_exporter::Toolchain;
 use shotpoet_motion::{FPS, Reference, Worker};
-use std::io::Cursor;
 use std::process::Stdio;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::watch;
 
 pub(super) enum Event {
+    Images(Arc<Vec<Reference>>),
     Frame(f64, Vec<u8>),
     Progress(u32),
     Video(Vec<u8>),
@@ -26,26 +27,27 @@ pub(super) struct Clock {
     pub since: Option<Instant>,
 }
 
-fn decode(bytes: Vec<u8>) -> Result<Reference> {
-    let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+fn decode(bytes: &[u8]) -> Result<Reference> {
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(16384);
     limits.max_image_height = Some(16384);
     limits.max_alloc = Some(256 * 1024 * 1024);
-    reader.limits(limits);
-    let image = reader.decode()?;
+    let (image, _) = repaint::upright(bytes, limits)?;
     let image = if image.width().max(image.height()) > 2048 { image.thumbnail(2048, 2048) } else { image };
     let buffer = image.into_rgba8();
     Ok(Reference { width: buffer.width(), height: buffer.height(), rgba: buffer.into_raw() })
 }
 
-async fn load(client: &Client, source: &Source, preview: bool) -> Result<Worker> {
+// 读不出的图片不计入，其余按连入顺序编号
+async fn load(client: &Client, source: &Source, sender: &mut Sender) -> Result<Arc<Vec<Reference>>> {
     let mut images = Vec::new();
     for picture in &source.images {
-        let (data, _) = client.bytes(&picture.path).await?;
-        images.push(tokio::task::spawn_blocking(move || decode(data)).await??);
+        let Ok((data, _)) = client.bytes(&picture.path).await else { continue };
+        images.extend(tokio::task::spawn_blocking(move || decode(&data)).await?.ok());
     }
-    Worker::open(&source.code, preview, &images).await
+    let images = Arc::new(images);
+    sender.send(Event::Images(images.clone())).await?;
+    Ok(images)
 }
 
 async fn preview(mut worker: Worker, duration: f64, mut clock: watch::Receiver<Clock>, sender: &mut Sender) -> Result<()> {
@@ -151,15 +153,26 @@ async fn encode(mut worker: Worker, settings: Settings, sender: &mut Sender) -> 
     Ok(())
 }
 
-pub(super) async fn run(client: Arc<Client>, source: Source, clock: Option<watch::Receiver<Clock>>, mut sender: Sender) {
-    let settings = Settings::read(&source.code);
-    let result = match load(&client, &source, clock.is_some()).await {
-        Ok(worker) => match clock {
+pub(super) async fn run(
+    client: Arc<Client>,
+    source: Source,
+    images: Option<Arc<Vec<Reference>>>,
+    clock: Option<watch::Receiver<Clock>>,
+    mut sender: Sender,
+) {
+    let result = async {
+        let images = match images {
+            Some(images) => images,
+            None => load(&client, &source, &mut sender).await?,
+        };
+        let settings = Settings::read(&source.code);
+        let worker = Worker::open(&source.code, clock.is_some(), &images).await?;
+        match clock {
             Some(receiver) => preview(worker, f64::from(settings.seconds), receiver, &mut sender).await,
             None => encode(worker, settings, &mut sender).await,
-        },
-        Err(e) => Err(e),
-    };
+        }
+    }
+    .await;
     if let Err(error) = result {
         let _ = sender.send(Event::Error(error.to_string())).await;
     }

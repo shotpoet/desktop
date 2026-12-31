@@ -1,5 +1,9 @@
 {
   "extendedAt": "Extended from",
+  "result": "Result",
+  "detached": "Not joined to the original, added part only",
+  "composited": "Only the area of the object replaced",
+  "regenerated": "Whole frame regenerated",
   "edited": "Edited parts",
   "segment": "Part",
   "failed": "{range} (failed, original kept)",

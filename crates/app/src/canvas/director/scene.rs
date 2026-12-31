@@ -2,6 +2,7 @@
 
 use super::*;
 
+pub(super) const NAME_MAX: usize = 40;
 pub(super) const RATIOS: [&str; 8] = ["21:9", "16:9", "3:2", "4:3", "1:1", "3:4", "2:3", "9:16"];
 pub(super) const COLORS: [&str; 9] = ["#d9483b", "#3b78d9", "#e0b02c", "#3f9e5c", "#8a56c9", "#e07d2c", "#2fa9b5", "#d9629f", "#b9b4aa"];
 pub(super) const JOINTS: [&str; 11] =
@@ -12,6 +13,12 @@ pub(super) const MOVES: [&str; 8] = ["push", "pull", "left", "right", "rise", "f
 pub(super) fn pose(name: &str) -> Value {
     static TABLE: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| serde_json::from_str(include_str!("poses.json")).unwrap());
     TABLE[name].clone()
+}
+
+/// 没有列出的关节角度为零
+pub(super) fn has_pose(pose: &Value, name: &str) -> bool {
+    let preset = self::pose(name);
+    JOINTS.iter().all(|&joint| vector(&pose[joint]) == vector(&preset[joint]))
 }
 
 pub(super) fn vector(v: &Value) -> [f32; 3] {
@@ -31,9 +38,27 @@ pub(super) fn aspect(scene: &Value) -> f32 {
         .unwrap_or(16. / 9.)
 }
 
-pub(super) fn name_for(list: &[Value], kind: &str) -> String {
-    let base = t(&format!("canvas.director.{kind}"));
+fn free_name(list: &[Value], base: &str) -> String {
     (1..).map(|n| format!("{base} {n}")).find(|s| list.iter().all(|i| i["name"] != *s)).unwrap()
+}
+
+pub(super) fn name_for(list: &[Value], kind: &str) -> String {
+    free_name(list, &title(kind))
+}
+
+/// 复制时沿用原名并换成空闲的编号
+pub(super) fn copy_name(list: &[Value], name: &str) -> String {
+    let base = name.rsplit_once(' ').filter(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).map_or(name, |(base, _)| base);
+    free_name(list, base).chars().take(NAME_MAX).collect()
+}
+
+/// 名称清空时显示类型名
+pub(super) fn item_name(item: &Value) -> String {
+    match (item["name"].as_str().unwrap_or_default(), item["kind"].as_str().unwrap_or("box")) {
+        ("", "figure") => title("figure"),
+        ("", kind) => title(&format!("kinds.{kind}")),
+        (name, _) => name.to_owned(),
+    }
 }
 
 pub(super) fn add_object(scene: &mut Value, kind: &str) {

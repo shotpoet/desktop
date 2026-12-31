@@ -13,9 +13,23 @@ mod source;
 pub(in crate::canvas) use source::Source;
 
 pub(in crate::canvas) struct Job {
+    pub(super) node: String,
     cancel: CancellationToken,
     progress: Arc<AtomicUsize>,
     uploading: bool,
+}
+
+impl Job {
+    pub(super) fn ticket(&self) -> Arc<AtomicUsize> {
+        self.progress.clone()
+    }
+
+    fn label(&self) -> String {
+        if self.uploading {
+            return t("agent.editing.uploading");
+        }
+        format!("{} {}%", title("rendering"), self.progress.load(Ordering::Relaxed))
+    }
 }
 
 impl Drop for Job {
@@ -44,14 +58,14 @@ fn files(
     let key = array(&camera["keys"]).get(shot).unwrap_or(&camera["keys"][0]);
     let name = camera["name"].as_str().unwrap_or_default();
     let (w, h) = frame_size(f64::from(aspect(scene)), Resolution::P1080);
-    let mut world = render::World::new(scene, frame);
+    let world = render::World::new(scene, frame);
     let mut files = Vec::new();
     for (i, kind) in kinds.iter().enumerate() {
         anyhow::ensure!(!cancel.is_cancelled());
         let report = |frame: f32| progress.store(((i as f32 + frame) * 100. / kinds.len() as f32) as usize, Ordering::Relaxed);
         let (extension, bytes) = match kind.as_str() {
-            "video" | "bones" => ("mp4", render::video::video(&mut world, scene, kind == "bones", cancel, report)?),
-            "color" | "depth" | "skeleton" => ("png", world.draw(scene, key, kind, w, h).encode_png()?),
+            "video" | "bones" => ("mp4", render::video::video(&world, scene, kind == "bones", cancel, report)?),
+            "color" | "depth" | "skeleton" => ("png", world.picture(scene, key, kind, w, h).encode_png()?),
             _ => continue,
         };
         let label = label(kind);
@@ -77,10 +91,12 @@ impl Canvas {
         kinds.iter().any(|kind| matches!(kind.as_str(), "color" | "video") && scene_model(models, kind == "video").is_some())
     }
 
-    pub(super) fn render_director(&mut self, studio: Studio, cx: &mut Context<Self>) {
-        let frame = studio.still();
-        let Studio { id, scene, shot, outputs: kinds, drafts, .. } = studio;
-        if self.fetching || !self.owner() || self.node(&id).is_none() || kinds.is_empty() {
+    /// 编辑器停在原处并锁定场景，成功后关闭，失败或取消后可以再次渲染
+    pub(super) fn render_director(&mut self, cx: &mut Context<Self>) {
+        let Some(studio) = &self.director else { return };
+        let (frame, shot, drafts) = (studio.still(), studio.shot, studio.drafts);
+        let (id, scene, kinds) = (studio.id.clone(), studio.scene.clone(), studio.outputs.clone());
+        if self.director_job.is_some() || !self.owner() || self.node(&id).is_none() || kinds.is_empty() {
             return;
         }
         let drafts = drafts && self.director_draftable(&kinds, cx);
@@ -88,10 +104,15 @@ impl Canvas {
             return toast::error(cx, t("canvas.history.changed"));
         };
         let scope = media::Scope::new(self, cx);
-        self.fetching = true;
+        let slot = self.slots.take(&id, media::Op::Render);
         let cancel = CancellationToken::new();
         let progress = Arc::new(AtomicUsize::new(0));
-        self.director_job = Some(Job { cancel: cancel.clone(), progress: progress.clone(), uploading: false });
+        self.director_job = Some(Job { node: id, cancel: cancel.clone(), progress: progress.clone(), uploading: false });
+        if let Some(d) = &mut self.director {
+            d.job = Some(progress.clone());
+            d.playing = None;
+            d.number = None;
+        }
         cx.notify();
         let watch = cancel.clone();
         cx.spawn(async move |this, cx| {
@@ -183,7 +204,12 @@ impl Canvas {
                 }
                 let cancelled = cancel.is_cancelled();
                 this.director_job = None;
-                this.fetching = false;
+                drop(slot);
+                let mut opened = this.director.as_mut().filter(|d| d.job.as_ref().is_some_and(|job| Arc::ptr_eq(job, &ticket)));
+                if let Some(d) = &mut opened {
+                    d.job = None;
+                }
+                let opened = opened.is_some();
                 cx.notify();
                 if !Arc::ptr_eq(&scope.client, &this.client(cx)) {
                     return;
@@ -198,6 +224,9 @@ impl Canvas {
                     this.cancel_close();
                     this.load(true, cx);
                     return toast::error(cx, t("canvas.extract.detached"));
+                }
+                if opened && error.is_none() && !cancelled && !this.unsaved_director() {
+                    this.director = None;
                 }
                 let drafts = drafts && error.is_none();
                 if let Some(reason) = error {
@@ -218,8 +247,6 @@ impl Canvas {
     pub(in crate::canvas) fn director_progress(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let job = self.director_job.as_ref()?;
         let p = cx.theme();
-        let progress = job.progress.load(Ordering::Relaxed);
-        let text = if job.uploading { t("agent.editing.uploading") } else { format!("{} {progress}%", title("rendering")) };
         Some(
             div()
                 .absolute()
@@ -242,22 +269,41 @@ impl Canvas {
                         .gap(px(12.))
                         .t_body()
                         .text_color(p.primary)
-                        .child(text)
-                        .when(!job.uploading, |d| {
-                            d.child(
-                                button::outline("director-stop-render", t("common.cancel"))
-                                    .small()
-                                    .disabled(job.cancel.is_cancelled())
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        if let Some(job) = &this.director_job {
-                                            job.cancel.cancel();
-                                        }
-                                        cx.notify();
-                                    })),
-                            )
-                        }),
+                        .child(job.label())
+                        .children(self.stop_render(cx)),
                 )
                 .into_any_element(),
+        )
+    }
+
+    fn stop_render(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let job = self.director_job.as_ref().filter(|job| !job.uploading)?;
+        let stop = button::outline("director-stop-render", t("common.cancel")).small().disabled(job.cancel.is_cancelled()).on_click(
+            cx.listener(|this, _, _, cx| {
+                if let Some(job) = &this.director_job {
+                    job.cancel.cancel();
+                }
+                cx.notify();
+            }),
+        );
+        Some(stop.into_any_element())
+    }
+
+    /// 编辑器里的渲染进度，占用渲染按钮的位置
+    pub(super) fn render_status(&self, p: Palette, cx: &Context<Self>) -> Option<Div> {
+        let d = self.director.as_ref()?;
+        let job = self.director_job.as_ref().filter(|job| d.job.as_ref().is_some_and(|ticket| Arc::ptr_eq(ticket, &job.progress)))?;
+        Some(
+            div()
+                .h_flex()
+                .items_center()
+                .flex_none()
+                .min_h(px(36.))
+                .gap(px(8.))
+                .t_body()
+                .text_color(p.primary)
+                .child(div().flex_1().min_w_0().tabular().child(job.label()))
+                .children(self.stop_render(cx)),
         )
     }
 

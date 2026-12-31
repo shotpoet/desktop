@@ -644,6 +644,13 @@ fn render_main(shared: Arc<Shared>, mut compositor: Compositor, fps: f64) {
     }
 }
 
+static SILENT: AtomicBool = AtomicBool::new(false);
+
+/// 本进程的所有播放器只输出静音，播放时钟照常推进
+pub fn silence() {
+    SILENT.store(true, Ordering::Relaxed);
+}
+
 /// 音频线程：打开输出设备并保持流（`cpal::Stream` 不是 `Send`，只能留在这个线程里），同时负责解码混音填充环形缓冲
 fn audio_main(shared: Arc<Shared>, ready: mpsc::SyncSender<Result<()>>) {
     let opened = open_output(&shared);
@@ -757,7 +764,8 @@ where
             config,
             move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
                 let timestamp = info.timestamp();
-                let volume = if shared.muted.load(Ordering::Relaxed) { 0.0 } else { f32::from_bits(shared.volume.load(Ordering::Relaxed)) };
+                let muted = SILENT.load(Ordering::Relaxed) || shared.muted.load(Ordering::Relaxed);
+                let volume = if muted { 0.0 } else { f32::from_bits(shared.volume.load(Ordering::Relaxed)) };
                 let mut ring = shared.ring.lock().unwrap();
 
                 ring.latency = timestamp.playback.duration_since(timestamp.callback).as_secs_f64();

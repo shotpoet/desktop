@@ -140,13 +140,7 @@ impl Canvas {
     pub(in crate::canvas::inspector) fn preset_sources(&self) -> HashMap<String, (String, Value)> {
         let mut sources = HashMap::new();
         let Some(edit) = &self.inspector.active else { return sources };
-        if self.studio.active()
-            || self.loading
-            || self.failed
-            || self.busy
-            || self.fetching
-            || params::counts(&edit.value["inputs"]).end_frame
-        {
+        if self.studio.active() || self.loading || self.failed || self.busy || params::counts(&edit.value["inputs"]).end_frame {
             return sources;
         }
         let mut seen = HashSet::new();
@@ -228,6 +222,9 @@ impl Canvas {
 
     pub(super) fn prompt_accepts(&self, kind: &str, cx: &App) -> bool {
         let Some(edit) = &self.inspector.active else { return false };
+        if let Some(target) = &self.inspector.mentions.replace {
+            return kind == target.media();
+        }
         let mut trial = edit.value.clone();
         let role = if kind == "image" { "ref" } else { kind };
         self.append_role(&mut trial, json!({}), role, role == "ref", cx).is_ok()
@@ -261,7 +258,16 @@ impl Canvas {
                 .collect();
         }
         let linked = self.mention_project(cx);
-        let prior = (0..array(&edit.value["inputs"]).len()).filter_map(|i| self.prior_input(&edit.value, i)).collect::<Vec<_>>();
+        let inputs = array(&edit.value["inputs"]);
+        // 替换时只列出同类的其他输入
+        let replacing = picker.replace.as_ref().map(|target| (target.field, target.input(inputs)));
+        let prior = (0..inputs.len())
+            .filter(|&i| {
+                replacing
+                    .is_none_or(|(field, old)| old != Some(i) && prompt::mention(inputs, i, "").is_some_and(|part| part[field].is_u64()))
+            })
+            .filter_map(|i| self.prior_input(&edit.value, i))
+            .collect::<Vec<_>>();
         let invalid = self.excluded_sources(&edit.key);
         let image = self.prompt_accepts("image", cx);
         let video = self.prompt_accepts("video", cx);

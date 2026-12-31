@@ -51,6 +51,35 @@ pub(super) fn sum(model: &Value, spec: &Value, length: Option<f64>) -> Option<St
     ))
 }
 
+// 裁剪接受的最大画面与原片体积，与服务端一致
+const CUT_PIXELS: f64 = 4096. * 2304.;
+const CUT_BYTES: f64 = 512. * 1048576.;
+
+// 原片的画面、帧率或体积不合型号要求的原因。修改部分时段或从中间续写时先切出片段，长边与体积不受型号限制；另存了预览文件时记录的体积不是原片的，不判断；没有记录的项不判断
+fn frame_issue(model: &Value, spec: &Value, movie: &Value) -> Option<String> {
+    let read = |value: &Value| value.as_f64().filter(|n| *n > 0.);
+    let cut = !array(&spec["segments"]).is_empty() || read(&spec["at"]).is_some();
+    if let (Some(width), Some(height)) = (read(&movie["width"]), read(&movie["height"])) {
+        if (cut || spec["operation"] == "erase") && width * height > CUT_PIXELS {
+            return Some(t("errors.generation.videoPixels"));
+        }
+        if read(&model["minEdge"]).is_some_and(|min| width.min(height) < min)
+            || (!cut && read(&model["maxEdge"]).is_some_and(|max| width.max(height) > max))
+        {
+            return Some(t("errors.generation.videoEditFrame"));
+        }
+    }
+    if let Some(fps) = read(&movie["fps"])
+        && (read(&model["minFps"]).is_some_and(|min| fps < min - 0.1) || read(&model["maxFps"]).is_some_and(|max| fps > max + 0.1))
+    {
+        return Some(t("errors.generation.videoEditFrame"));
+    }
+    let original = string(&movie["file"]).is_empty() || string(&movie["video"]).is_empty() || movie["file"] == movie["video"];
+    let limit = if cut { Some(CUT_BYTES) } else { read(&model["maxBytes"]) }?;
+    (original && read(&movie["storageBytes"]).is_some_and(|bytes| bytes > limit))
+        .then(|| t_with("errors.generation.videoEditSize", &[("size", ((limit / 1048576.) as i64).to_string())]))
+}
+
 impl Canvas {
     pub(super) fn video_edit_model(&self, draft: &Value) -> Option<&Value> {
         self.inspector.video.as_deref()?.iter().find(|m| m["id"] == draft["model"] && m["operation"] == draft["videoEdit"]["operation"])
@@ -158,6 +187,6 @@ impl Canvas {
                 return Some(t_with("canvas.audio.sourceLength", &[("min", number(limits.min)), ("max", number(limits.max))]));
             }
         }
-        None
+        self.input_source(video).and_then(|(_, movie)| frame_issue(model, spec, movie))
     }
 }

@@ -1,13 +1,32 @@
 //! 画布实时协作、评论与分享链接
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    future::Future,
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
 
-use reqwest::{Method, RequestBuilder};
+use reqwest::{Method, RequestBuilder, Response};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tokio::sync::mpsc;
+use tokio::{sync::mpsc, time::Instant};
 
 use super::{Client, Error};
+
+/// 已建立的事件流中断后重新连接的间隔，与站点给浏览器的重连间隔一致
+const RECONNECT_GAP: Duration = Duration::from_secs(2);
+
+/// 事件流中断后先静默重连，超过该时长仍未连上才通知断线
+const SILENT_RECONNECT: Duration = Duration::from_secs(5);
+
+/// 站点每隔 15 秒发送心跳，超过该时长没有数据视为连接已断开
+const STREAM_SILENCE: Duration = Duration::from_secs(45);
+
+/// 读取事件流时核对系统时间的间隔
+const CLOCK_CHECK: Duration = Duration::from_secs(5);
+
+/// 系统时间比单调时钟多走的时长超过该值时，视为电脑休眠过
+const SLEEP_GAP: Duration = Duration::from_secs(10);
 
 /// 同一页面的事件订阅、位置、评论与分享请求使用同一个客户端标识
 #[derive(Clone)]
@@ -141,36 +160,54 @@ impl Room {
         crate::spawn(async move {
             tokio::select! {
                 _ = sender.closed() => {},
-                _ = async {
-                    loop {
-                        let delay = match room.listen(&sender).await {
-                            Ok(()) => 2,
-                            Err(Error::Unauthorized) => {
-                                let _ = sender.send(Signal::SessionExpired).await;
-                                break;
-                            }
-                            Err(Error::Status { status: 403 | 404, .. }) => {
-                                let _ = sender.send(Signal::Denied).await;
-                                break;
-                            }
-                            Err(Error::RateLimited { retry_after, .. }) => retry_after.unwrap_or(60).max(1),
-                            Err(_) => 5,
-                        };
-                        if sender.send(Signal::Disconnected).await.is_err() {
-                            break;
-                        }
-                        tokio::time::sleep(Duration::from_secs(delay)).await;
-                    }
-                } => {}
+                _ = room.follow(&sender) => {},
             }
         });
         receiver
     }
 
-    async fn listen(&self, sender: &mpsc::Sender<Signal>) -> Result<(), Error> {
+    async fn follow(&self, sender: &mpsc::Sender<Signal>) {
+        let mut quiet = None;
+        loop {
+            let delay = match until_quiet_ends(&mut quiet, sender, self.connect()).await {
+                Ok(Some(response)) => {
+                    if sender.send(Signal::Connected).await.is_err() {
+                        return;
+                    }
+                    let slept = matches!(self.listen(response, sender).await, Ok(Ended::Slept));
+                    quiet = Some(Instant::now() + SILENT_RECONNECT);
+                    if slept { Duration::ZERO } else { RECONNECT_GAP }
+                }
+                Err(Error::Unauthorized) => {
+                    let _ = sender.send(Signal::SessionExpired).await;
+                    return;
+                }
+                Err(Error::Status { status: 403 | 404, .. }) => {
+                    let _ = sender.send(Signal::Denied).await;
+                    return;
+                }
+                failed => {
+                    if quiet.is_none() && sender.send(Signal::Disconnected).await.is_err() {
+                        return;
+                    }
+                    match failed {
+                        Ok(_) => RECONNECT_GAP,
+                        Err(Error::RateLimited { retry_after, .. }) => Duration::from_secs(retry_after.unwrap_or(60).max(1)),
+                        // 静默期内沿用较短的间隔，断线后放慢
+                        Err(_) if quiet.is_some() => RECONNECT_GAP,
+                        Err(_) => Duration::from_secs(5),
+                    }
+                }
+            };
+            until_quiet_ends(&mut quiet, sender, tokio::time::sleep(delay)).await;
+        }
+    }
+
+    /// 打开事件流，站点没有及时响应时返回空
+    async fn connect(&self) -> Result<Option<Response>, Error> {
         let request = self.request(Method::GET, "live")?.query(&[("client", &self.key)]).header("Accept", "text/event-stream");
-        let Ok(response) = tokio::time::timeout(Duration::from_secs(20), self.client.send(request)).await else { return Ok(()) };
-        let mut response = response?;
+        let Ok(response) = tokio::time::timeout(Duration::from_secs(20), self.client.send(request)).await else { return Ok(None) };
+        let response = response?;
         if !response.status().is_success() {
             let status = response.status();
             let headers = response.headers().clone();
@@ -188,31 +225,44 @@ impl Room {
         {
             return Err(Error::Server("expected an event stream".to_owned()));
         }
+        Ok(Some(response))
+    }
 
-        if sender.send(Signal::Connected).await.is_err() {
-            return Ok(());
-        }
-
-        // 站点每隔 15 秒发送心跳，每条消息占一行，网络分块可能在任意字节截断
+    async fn listen(&self, mut response: Response, sender: &mpsc::Sender<Signal>) -> Result<Ended, Error> {
+        // 每条消息占一行，网络分块可能在任意字节截断
         let mut line = Vec::new();
-        while let Ok(chunk) = tokio::time::timeout(Duration::from_secs(45), response.chunk()).await {
-            let Some(bytes) = chunk? else { break };
-            for part in bytes.split_inclusive(|&byte| byte == b'\n') {
-                line.extend_from_slice(part);
-                if line.len() > 64 * 1024 {
-                    return Ok(());
-                }
-                if line.ends_with(b"\n") {
-                    if let Some(message) = line.strip_prefix(b"data:")
-                        && sender.send(serde_json::from_slice(message)?).await.is_err()
-                    {
-                        return Ok(());
+        let mut heard = Instant::now();
+        let mut clock = (Instant::now(), SystemTime::now());
+        loop {
+            match tokio::time::timeout(CLOCK_CHECK, response.chunk()).await {
+                Ok(chunk) => {
+                    let Some(bytes) = chunk? else { return Ok(Ended::Closed) };
+                    heard = Instant::now();
+                    for part in bytes.split_inclusive(|&byte| byte == b'\n') {
+                        line.extend_from_slice(part);
+                        if line.len() > 64 * 1024 {
+                            return Ok(Ended::Closed);
+                        }
+                        if line.ends_with(b"\n") {
+                            if let Some(message) = line.strip_prefix(b"data:")
+                                && sender.send(serde_json::from_slice(message)?).await.is_err()
+                            {
+                                return Ok(Ended::Closed);
+                            }
+                            line.clear();
+                        }
                     }
-                    line.clear();
                 }
+                Err(_) if heard.elapsed() >= STREAM_SILENCE => return Ok(Ended::Closed),
+                Err(_) => {}
             }
+            // 休眠期间单调时钟不走，读取超时会推迟到唤醒后才计满
+            let now = (Instant::now(), SystemTime::now());
+            if slept(now.0 - clock.0, now.1.duration_since(clock.1).unwrap_or_default()) {
+                return Ok(Ended::Slept);
+            }
+            clock = now;
         }
-        Ok(())
     }
 
     pub async fn presence(&self, point: Option<(f32, f32)>, nodes: &[String]) -> Result<(), Error> {
@@ -275,5 +325,42 @@ impl Room {
             Link::Revoke => self.request(Method::DELETE, "share")?,
         };
         self.client.json(request.timeout(Duration::from_secs(20))).await
+    }
+}
+
+enum Ended {
+    Closed,
+    Slept,
+}
+
+/// 等待 `work` 完成，静默期在此期间结束时通知断线
+async fn until_quiet_ends<T>(quiet: &mut Option<Instant>, sender: &mpsc::Sender<Signal>, work: impl Future<Output = T>) -> T {
+    tokio::pin!(work);
+    if let Some(end) = *quiet {
+        tokio::select! {
+            biased;
+            value = &mut work => return value,
+            _ = tokio::time::sleep_until(end) => {},
+        }
+        *quiet = None;
+        let _ = sender.send(Signal::Disconnected).await;
+    }
+    work.await
+}
+
+fn slept(monotonic: Duration, wall: Duration) -> bool {
+    wall.saturating_sub(monotonic) > SLEEP_GAP
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_system_sleep_from_clock_gap() {
+        let tick = CLOCK_CHECK;
+        assert!(slept(tick, tick + Duration::from_secs(60)));
+        assert!(!slept(tick, tick + Duration::from_secs(1)));
+        assert!(!slept(tick, Duration::ZERO));
     }
 }

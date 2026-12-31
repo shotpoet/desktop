@@ -99,13 +99,30 @@ pub(super) fn timecode(seconds: f64, fraction: bool) -> String {
     if fraction { format!("{base}.{}", value % 10) } else { base }
 }
 
-fn segment_row(record: &Value, out: &Value) -> Option<(&'static str, String)> {
+// 视频编辑结果的说明：擦除物体注明替换的范围，续写列出时间点，没有接上原片时注明，只改部分时段的列出各段
+fn segment_rows(record: &Value, out: &Value) -> Vec<(&'static str, String)> {
     let edit = &record["videoEdit"];
-    if let Some(at) = edit["at"].as_f64().filter(|at| *at > 0.) {
-        return Some(("canvasInfo.extendedAt", timecode(at, true)));
+    // 结果标识以序号结尾，第一项是接回原片的
+    let index = string(&out["id"]).rsplit_once('_').and_then(|(_, number)| number.parse::<usize>().ok()).unwrap_or(1).saturating_sub(1);
+    if edit["operation"] == "erase" {
+        let key = if index == 0 { "canvasInfo.composited" } else { "canvasInfo.regenerated" };
+        return vec![("canvasInfo.result", t(key))];
     }
+    let mut rows = vec![];
+    if let Some(at) = edit["at"].as_f64().filter(|at| *at > 0.) {
+        rows.push(("canvasInfo.extendedAt", timecode(at, true)));
+    }
+    if edit["detached"] == true {
+        rows.push(("canvasInfo.result", t("canvasInfo.detached")));
+    }
+    if rows.is_empty() {
+        rows.extend(ranges_row(edit, index));
+    }
+    rows
+}
+
+fn ranges_row(edit: &Value, index: usize) -> Option<(&'static str, String)> {
     let segments = array(&edit["segments"]);
-    let index = array(&record["outputs"]).iter().position(|result| result["id"] == out["id"])?;
     let mut ranges = vec![];
     for (i, item) in segments.iter().enumerate() {
         if index != 0 && i + 1 != index {
@@ -342,7 +359,7 @@ impl Canvas {
             } else {
                 if let Some(op) = record["videoEdit"]["operation"].as_str() {
                     rows.push(("canvasInspector.audioUse", t(&format!("canvasInspector.videoEditTools.{op}"))));
-                    rows.extend(segment_row(record, out));
+                    rows.extend(segment_rows(record, out));
                 }
                 rows.push(("common.quality", quality(record)));
                 let ratio = string(&record["ratio"]);

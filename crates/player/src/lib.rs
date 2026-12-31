@@ -20,7 +20,7 @@ pub use error::{Error, Result};
 pub use filmstrip::{filmstrip, filmstrip_async};
 pub use frame::{Frame, Size};
 pub use media::{MediaInfo, probe, probe_async};
-pub use player::{Player, PlayerOptions, PlayerState, PlayerStats};
+pub use player::{Player, PlayerOptions, PlayerState, PlayerStats, silence};
 pub use sequence::{Clip, Fit, Sequence};
 pub use source::Source;
 pub use task::{Pending, spawn};

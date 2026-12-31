@@ -92,7 +92,7 @@ impl Canvas {
     }
 
     fn prepare_extraction(&mut self, id: String, clip: bool, frame: Option<&'static str>, cx: &mut Context<Self>) {
-        if !self.owner() || self.fetching {
+        if !self.owner() {
             return;
         }
         let Some(node) = self.node(&id) else { return };
@@ -131,7 +131,6 @@ impl Canvas {
                 if !this.owner()
                     || this.viewer.is_some()
                     || this.closing
-                    || this.fetching
                     || this.access_epoch != epoch
                     || !this.selected.contains(&id)
                     || !video.present(this)
@@ -142,9 +141,21 @@ impl Canvas {
                     this.submit_extract(video, Some(source), vec![action], None, cx);
                     return;
                 }
-                let display = cx.new(|cx| picker::Picker::new(video, source.clone(), (image, size.w / size.h), duration, clip, start, cx));
+                let segments = this.segments.get(&video.output).cloned();
+                let display = cx.new(|cx| {
+                    let poster = (image, size.w / size.h);
+                    picker::Picker::new(video, source.clone(), poster, duration, clip, start, cx).with_segments(segments)
+                });
+                cx.observe(&display, |this, picker, cx| {
+                    if this.viewer.as_ref().is_some_and(|view| view.entity_id() == picker.entity_id())
+                        && let Some((output, segments)) = picker.read(cx).picked()
+                    {
+                        this.segments.insert(output, segments);
+                    }
+                })
+                .detach();
                 cx.subscribe(&display, move |this, picker, event: &Vec<Extract>, cx| {
-                    if !picker.read(cx).saving && !this.fetching {
+                    if !picker.read(cx).saving {
                         let original = picker.read(cx).original.clone();
                         this.submit_extract(original, Some(source.clone()), event.clone(), Some(picker.clone()), cx);
                     }
@@ -182,7 +193,8 @@ impl Canvas {
         editor: Option<Entity<picker::Picker>>,
         cx: &mut Context<Self>,
     ) {
-        if self.fetching || jobs.is_empty() {
+        let op = if jobs.iter().any(|job| matches!(job, Extract::Audio)) { Op::Audio } else { Op::Extract };
+        if jobs.is_empty() || op == Op::Audio && self.slots.held(&video.node, op) {
             return;
         }
         if !video.present(self) {
@@ -191,6 +203,8 @@ impl Canvas {
             cx.notify();
             return;
         }
+        let ranges: Vec<_> = jobs.iter().map(|job| if let Extract::Clip(start, end) = job { Some((*start, *end)) } else { None }).collect();
+        let asset = video.output.clone();
         self.flush_inspector(cx);
         if let Some(editor) = &editor {
             editor.update(cx, |editor, cx| editor.set_saving(true, cx));
@@ -207,6 +221,7 @@ impl Canvas {
         }
         let work = async move {
             let mut assets = Vec::new();
+            let mut error = None;
             let local = if native {
                 match local::Video::prepare(&original, &client, workspace).await {
                     Ok(video) => Some(video),
@@ -218,20 +233,32 @@ impl Canvas {
             for (index, action) in jobs.into_iter().enumerate() {
                 match original.extract(action, &client, source.clone(), local.as_ref()).await {
                     Ok(upload) => assets.push((index, upload)),
-                    Err(e) => return (assets, Some(e)),
+                    Err(e @ (Error::Unauthorized | Error::WorkspaceGone)) => return (assets, Some(e)),
+                    Err(e) => {
+                        error.get_or_insert(e);
+                    }
                 }
             }
-            (assets, None)
+            (assets, error)
         };
         self.derive_media(
             video,
+            op,
             work,
             move |this, done, saved, cx| {
+                let saved: Vec<_> = saved.iter().filter_map(|index| ranges[*index]).collect();
+                // 已保存的时段不再保留，没有存好的留待重试
+                if let Some(kept) = this.segments.get_mut(&asset) {
+                    kept.retain(|range| !saved.contains(range));
+                    if kept.is_empty() {
+                        this.segments.remove(&asset);
+                    }
+                }
                 if let Some(editor) = editor {
                     if done && this.viewer.as_ref().is_some_and(|view| view.entity_id() == editor.entity_id()) {
                         this.viewer = None;
                     } else {
-                        editor.update(cx, |editor, cx| editor.retry_segments(saved.len(), cx));
+                        editor.update(cx, |editor, cx| editor.retry_segments(&saved, cx));
                     }
                 }
             },

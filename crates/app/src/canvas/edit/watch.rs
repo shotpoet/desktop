@@ -76,7 +76,7 @@ impl Canvas {
 
     fn watch_target(&self) -> Option<Target> {
         let [id] = self.selected.as_slice() else { return None };
-        if !self.owner() || !self.realtime() || self.closing || self.denied || self.in_run(id) {
+        if !self.owner() || !self.realtime() || self.closing || self.denied || self.in_run(id) || self.working(id) {
             return None;
         }
         let node = self.node(id)?;

@@ -24,6 +24,16 @@ impl Canvas {
         self.inspector.active.as_ref().filter(|e| e.rename.is_some()).map(|e| &e.name)
     }
 
+    /// 节点标题已改动但尚未提交，或文字停在输入法组合中
+    #[cfg(target_os = "macos")]
+    pub(in crate::canvas) fn typing_node(&self, cx: &App) -> bool {
+        self.inspector.sheet.as_ref().is_some_and(|sheet| sheet.composing(cx))
+            || self.inspector.active.as_ref().is_some_and(|edit| {
+                let changed = |rename: &Rename| rename.value(&edit.name.read(cx).value()) != rename.before;
+                edit.composing(cx) || edit.rename.as_ref().is_some_and(changed)
+            })
+    }
+
     fn edit_node_name(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.read_only || self.closing || self.denied || self.in_run(id) || self.commenting() {
             return;

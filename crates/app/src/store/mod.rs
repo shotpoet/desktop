@@ -18,6 +18,7 @@ mod account;
 pub use account::{AccountState, Load};
 pub mod assets;
 pub mod chat;
+mod choices;
 pub mod editing;
 mod export;
 pub mod script;

@@ -180,7 +180,7 @@ impl Card {
                 )
             });
         }
-        if w < 92. || h < 54. {
+        if !roomy(self.size) {
             return base.flex().items_center().justify_center().when(w > 38. && h > 38., |d| d.child(self.button(Some(Action::Toggle), p)));
         }
         let play = self.button(Some(Action::Toggle), p);

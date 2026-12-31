@@ -4,7 +4,7 @@ use super::*;
 use std::borrow::Cow;
 
 impl Command {
-    fn moves(&self) -> &[Value] {
+    pub(super) fn moves(&self) -> &[Value] {
         if self.move_attempt.is_some() || matches!(self.guard.as_deref(), Some(Guard::Cover { .. })) {
             array(&self.body["nodes"])
         } else {
@@ -12,7 +12,7 @@ impl Command {
         }
     }
 
-    fn moved_frames(&self) -> impl Iterator<Item = &str> {
+    pub(super) fn moved_frames(&self) -> impl Iterator<Item = &str> {
         array(&self.body["frames"]).iter().filter(|f| layout::positioned(f)).map(key)
     }
 
@@ -175,20 +175,7 @@ impl Canvas {
     }
 
     pub(super) fn move_conflict(&mut self, command: &Command, direction: Direction, cx: &mut Context<Self>) {
-        // 同批节点的后续拖动依赖这次落点，其他节点的操作仍可提交
-        let mut affected: HashSet<_> = command.moves().iter().map(|n| key(n).to_owned()).collect();
-        let mut frames: HashSet<_> = command.moved_frames().map(str::to_owned).collect();
-        self.writes.retain(|entry| {
-            let Some(pending) = entry.command() else { return false };
-            if pending.moves().iter().any(|n| affected.contains(key(n)))
-                || (pending.move_attempt.is_some() && array(&pending.body["frames"]).iter().any(|f| frames.contains(key(f))))
-            {
-                affected.extend(pending.moves().iter().map(|n| key(n).to_owned()));
-                frames.extend(pending.moved_frames().map(str::to_owned));
-                return false;
-            }
-            true
-        });
+        dependents::take(&mut self.writes, command, direction);
         self.cancel_close();
         self.full_pending = true;
         self.refresh_pending = true;

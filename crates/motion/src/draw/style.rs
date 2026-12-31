@@ -7,8 +7,47 @@ fn color(value: &Value) -> Option<Color> {
     if text.eq_ignore_ascii_case("transparent") {
         return Some(Color::TRANSPARENT);
     }
+    if let Some(c) = oklab(text) {
+        return Some(c);
+    }
     let c: svgtypes::Color = text.parse().ok()?;
     Some(Color::from_rgba8(c.red, c.green, c.blue, c.alpha))
+}
+
+/// 解析 `oklab()` 与 `oklch()`，超出 sRGB 的分量直接截断
+fn oklab(text: &str) -> Option<Color> {
+    let (name, args) = text.strip_suffix(')')?.split_once('(')?;
+    let polar = name.eq_ignore_ascii_case("oklch");
+    if !polar && !name.eq_ignore_ascii_case("oklab") {
+        return None;
+    }
+    let args = args.split(|c: char| c.is_whitespace() || c == '/').filter(|s| !s.is_empty()).collect::<Vec<_>>();
+    if !matches!(args.len(), 3 | 4) {
+        return None;
+    }
+    let number = |i: usize, full: f32| match args.get(i) {
+        None => Some(1.),
+        Some(&"none") => Some(0.),
+        Some(s) => match s.strip_suffix('%') {
+            Some(percent) => percent.parse::<f32>().ok().map(|v| v / 100. * full),
+            None => s.strip_suffix("deg").unwrap_or(s).parse().ok(),
+        },
+    };
+    let (light, mut a, mut b) = (number(0, 1.)?.clamp(0., 1.), number(1, 0.4)?, number(2, 0.4)?);
+    if polar {
+        let (sin, cos) = b.to_radians().sin_cos();
+        (a, b) = (a.max(0.) * cos, a.max(0.) * sin);
+    }
+    let l = (light + 0.396_337_78 * a + 0.215_803_76 * b).powi(3);
+    let m = (light - 0.105_561_346 * a - 0.063_854_17 * b).powi(3);
+    let s = (light - 0.089_484_18 * a - 1.291_485_5 * b).powi(3);
+    let encode = |v: f32| if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1. / 2.4) - 0.055 }.clamp(0., 1.);
+    Color::from_rgba(
+        encode(4.076_741_7 * l - 3.307_711_6 * m + 0.230_969_94 * s),
+        encode(-1.268_438 * l + 2.609_757_4 * m - 0.341_319_4 * s),
+        encode(-0.004_196_086_3 * l - 0.703_418_6 * m + 1.707_614_7 * s),
+        number(3, 1.)?.clamp(0., 1.),
+    )
 }
 
 #[derive(Clone)]

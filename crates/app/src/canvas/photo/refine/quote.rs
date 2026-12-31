@@ -4,7 +4,7 @@ use super::*;
 
 const SMOOTH: u32 = 60;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(in crate::canvas::photo) enum Tool {
     Cutout,
     Image,

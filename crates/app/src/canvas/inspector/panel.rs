@@ -170,7 +170,7 @@ impl Canvas {
 
     fn text_actions(&self, node: &Value, edit: &Edit, cx: &Context<Self>) -> Div {
         let blank = string(&edit.value["text"]).trim().is_empty();
-        let disabled = self.busy || edit.save_error.is_some() || edit.too_long();
+        let disabled = self.busy || self.working(&edit.key) || edit.save_error.is_some() || edit.too_long();
         if edit.kind == "script" {
             let script = &edit.value["script"];
             let action = if edit.dirty() || edit.showing_prefill(cx) || self.script_video(node) {
@@ -225,7 +225,7 @@ impl Canvas {
                     })),
             );
         }
-        let value = self.launch_fields(edit);
+        let value = self.sending_fields(edit, cx);
         let problem = self.blocked(&value, cx);
         if edit.kind == "draft" && problem.is_some() {
             let ids = self.ancestors(&edit.key);
@@ -258,6 +258,7 @@ impl Canvas {
             .when(edit.modified(), |b| {
                 b.child(button::outline("canvas-discard", t("canvas.composer.discard")).small().on_click(cx.listener(|this, _, _, cx| {
                     this.flush_inspector(cx);
+                    this.discard_extra();
                     this.inspector.active = None;
                     cx.notify();
                 })))
@@ -366,7 +367,7 @@ impl Canvas {
                     button::outline("append-input", t("canvas.wire.addInput"))
                         .small()
                         .icon("plus")
-                        .disabled(self.fetching || edit.save_error.is_some())
+                        .disabled(edit.save_error.is_some())
                         .on_click(cx.listener(|this, _, window, cx| this.open_inputs(false, window, cx))),
                 )
             })
@@ -438,8 +439,8 @@ impl Canvas {
         if self.guest && generation && edit.too_long() {
             body = body.child(div().t_small().text_color(p.warning).child(t("canvasFixed.tooLong")));
         }
-        if textual && edit.too_long() {
-            body = body.child(div().t_small().text_color(p.warning).child(t("canvasText.tooLong")));
+        if textual && let Some(reason) = edit.withheld() {
+            body = body.child(div().t_small().text_color(p.warning).child(reason));
         }
         if let Some(status) = self.member_status(&edit.key) {
             body = body.child(label(status, p));
@@ -481,12 +482,13 @@ impl Canvas {
             body = body.child(
                 button::outline("open-motion", t("canvasMotion.title"))
                     .icon("type-video")
+                    .busy(self.working(&edit.key))
                     .on_click(cx.listener(|this, _, window, cx| this.open_motion(window, cx))),
             );
         }
         if self.read_only
             || locked
-            || self.breaking_down(&edit.key)
+            || self.working(&edit.key)
             || tool(&node)
             || edit.kind == "asset"
             || (edit.kind == "generation" && !self.owner())
@@ -542,7 +544,7 @@ impl Canvas {
                 };
                 let mut input = Textarea::new(&edit.editor).h(px(if textual { 176. } else { 108. })).token(token_chip);
                 if generation && !fixed {
-                    input = input.on_token_click(cx.listener(|this, event, window, cx| this.click_preset_slot(event, window, cx)));
+                    input = input.on_token_click(cx.listener(|this, event, window, cx| this.click_token(event, window, cx)));
                 }
                 if generation && self.owner() && self.accepts_inputs(&node) && edit.save_error.is_none() {
                     let canvas = cx.entity().downgrade();
@@ -556,7 +558,14 @@ impl Canvas {
                     .justify_between()
                     .child(label(t(label_text), p))
                     .when(generation && !fixed && !locked, |d| d.children(self.enhancement_controls(cx)));
-                body = body.child(section().child(heading).child(input).children(self.prompt_picker(p, cx)));
+                let typed = (generation && !fixed).then(|| hints::typed_reference(&edit.value)).flatten();
+                body = body.child(
+                    section()
+                        .child(heading)
+                        .child(input)
+                        .children(self.prompt_picker(p, window, cx))
+                        .children(typed.map(|text| label(text, p))),
+                );
             }
             if edit.value["script"].is_object() {
                 body = body.child(

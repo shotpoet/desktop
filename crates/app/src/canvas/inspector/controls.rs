@@ -59,7 +59,8 @@ fn parameter_state(id: &str, value: &Value) -> Vec<Value> {
     fields.extend(["kind", "model", "subjects", "videoEdit", "audio", id].map(|k| draft[k].clone()));
     if rewires || id == "model" {
         fields.extend(["resolution", "ratio", "quality", "duration", "sound", "transparent", "outputs"].map(|k| draft[k].clone()));
-    } else if id == "resolution" {
+    } else if matches!(id, "resolution" | "preview") {
+        fields.push(draft["resolution"].clone());
         fields.extend(["ratio", "quality", "duration"].map(|k| draft[k].clone()));
     } else if matches!(id, "ratio" | "quality" | "duration") {
         fields.push(draft["resolution"].clone());
@@ -298,6 +299,7 @@ impl Canvas {
         let mut value = edit.value.clone();
         let mut reset_text = false;
         let mut reset_extra = false;
+        let preview = (id == "preview").then_some(choice == true);
         if let Some(index) = id.strip_prefix("result-").and_then(|s| s.parse::<usize>().ok()) {
             if value["inputs"][index].is_null() || value["inputs"][index]["index"] == choice {
                 return;
@@ -367,6 +369,10 @@ impl Canvas {
                 fixed::remove(&mut value["draft"][root], "at");
             }
             value["draft"][root][key] = choice;
+        } else if id == "preview" {
+            if preview == Some(true) {
+                value["draft"]["resolution"] = json!(direct::PREVIEW);
+            }
         } else {
             value["draft"][id] = choice;
         }
@@ -380,7 +386,17 @@ impl Canvas {
         if id != "outputs" {
             self.normalize_draft(&mut value, cx);
         }
+        let picked =
+            matches!(id, "model" | "ratio" | "resolution" | "quality" | "duration" | "sound" | "transparent" | "outputs" | "preview")
+                && value["draft"]["audio"].is_null()
+                && value["draft"]["videoEdit"].is_null();
+        if picked {
+            self.store.update(cx, |store, _| store.remember_choice(&value["draft"]));
+        }
         self.set_parameters(value, reset_text, reset_extra, window, cx);
+        if let Some(on) = preview {
+            self.set_preview(on);
+        }
     }
 
     pub(super) fn set_parameters(
@@ -391,6 +407,10 @@ impl Canvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let before = self.inspector.active.as_ref().and_then(|edit| self.offers_sound(&edit.value["draft"]));
+        if before == Some(false) && self.offers_sound(&value["draft"]) == Some(true) {
+            value["draft"]["videoEdit"]["keepAudio"] = json!(true);
+        }
         let edit = self.inspector.active.as_mut().unwrap();
         wiring::clear_replaced_points(array(&edit.value["inputs"]), &mut value);
         edit.value = value;
@@ -405,10 +425,12 @@ impl Canvas {
     }
 
     pub(super) fn visual_controls(&self, edit: &Edit, cx: &Context<Self>) -> Div {
-        self.spec_controls(&edit.value["draft"], &edit.value["inputs"], false, cx)
+        let preview = self.preview_offered(&edit.value, cx).then(|| self.previewing(edit, &edit.value, cx));
+        self.spec_controls(&edit.value["draft"], &edit.value["inputs"], false, preview, cx)
     }
 
-    pub(super) fn spec_controls(&self, draft: &Value, inputs: &Value, expansion: bool, cx: &Context<Self>) -> Div {
+    // `preview` 为样片预览的开关状态，型号不支持时为空
+    pub(super) fn spec_controls(&self, draft: &Value, inputs: &Value, expansion: bool, preview: Option<bool>, cx: &Context<Self>) -> Div {
         let pick = |field: &str, title: String, value: &Value, choices| {
             if expansion {
                 self.pick(&format!("expand.{}.{field}", string(&draft["kind"])), title, value, choices, cx)
@@ -429,7 +451,16 @@ impl Canvas {
             let ratios = ratios.iter().map(|r| (if r == "auto" { t("common.ratioAuto") } else { r.to_owned() }, json!(r))).collect();
             box_ = box_.child(pick("ratio", t("common.ratio"), &draft["ratio"], ratios));
         }
-        box_ = box_.child(pick("resolution", t("common.resolution"), &draft["resolution"], options(&caps.resolutions)));
+        let mut resolutions = options(&caps.resolutions);
+        if preview == Some(true) {
+            resolutions.retain(|(_, value)| value == direct::PREVIEW);
+        }
+        box_ = box_.child(pick("resolution", t("common.resolution"), &draft["resolution"], resolutions));
+        if let Some(on) = preview {
+            box_ = box_
+                .child(pick("preview", t("composer.draft.title"), &json!(on), toggle()))
+                .child(label(t("composer.draft.hint"), cx.theme()));
+        }
         if !qualities.is_empty() {
             let choices = qualities.iter().map(|q| (quality_label(q), json!(q))).collect();
             box_ = box_.child(pick("quality", t("common.quality"), &draft["quality"], choices));

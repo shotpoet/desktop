@@ -121,7 +121,7 @@ fn history(stack: &mut Vec<Value>, base: &Value, remote: &Value) {
 
 impl Studio {
     pub(super) fn replace_scene(&mut self, next: Value) -> Value {
-        self.last_number = None;
+        self.last_edit = None;
         let editing = self.editing_number();
         if let Some(i) = self.item {
             let selected = &self.scene["items"][i];

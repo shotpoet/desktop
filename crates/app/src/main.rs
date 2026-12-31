@@ -89,6 +89,8 @@ fn main() {
 
     let app = gpui_kit::application().with_assets(assets::Assets::new());
     #[cfg(target_os = "macos")]
+    platform::terminate::install();
+    #[cfg(target_os = "macos")]
     let raise = {
         let sender = messages.clone();
         let raise = move || {
@@ -168,6 +170,9 @@ fn open_main_window(cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity<root::
     let hidden = cfg!(all(feature = "driver", debug_assertions))
         && std::env::var_os("GPUI_KIT_DRIVER").is_some()
         && std::env::var_os("SHOTPOET_DRIVER_HIDDEN").is_some_and(|value| value == "1");
+    if hidden {
+        shotpoet_player::silence();
+    }
     // 窗口坐标可以相对于显示器，恢复时一并核对显示器标识
     let saved = workspace::layout::Layout::load().window.and_then(|rect| {
         if rect.width < 1024. || rect.height < 640. {

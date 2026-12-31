@@ -15,6 +15,16 @@ pub(super) struct Wave {
 }
 
 impl Wave {
+    /// 读取整段声音的波形，没有声音或读不到时为空。丢弃这个任务会停止解码
+    pub async fn load(input: Input, asset: String) -> Option<Self> {
+        let source = input.resolve(asset).await;
+        let alive = Arc::new(());
+        let watch = Arc::downgrade(&alive);
+        let wave = shotpoet_player::spawn(move || Self::read(&source, watch)).await.ok();
+        drop(alive);
+        wave
+    }
+
     fn read(source: &Source, alive: Weak<()>) -> shotpoet_player::Result<Self> {
         const RATE: usize = 8000;
         let mut reader = AudioReader::open(source, RATE as u32, 1, 1.)?;
@@ -92,46 +102,35 @@ pub(super) struct Face {
     stream: Option<Stream>,
     sound: bool,
     wave: Option<Task<()>>,
-    alive: Arc<()>,
 }
 
 impl Face {
     pub fn new(ui: Card, input: Input, cx: &mut Context<Self>) -> Self {
         cx.on_release(|this, cx| this.stop(cx)).detach();
-        let mut this = Self {
-            ui,
-            input,
-            manual: false,
-            frame: None,
-            seeking: None,
-            playback: None,
-            stream: None,
-            sound: false,
-            wave: None,
-            alive: Arc::new(()),
-        };
-        if this.ui.track.audio && this.ui.wave.is_none() {
+        let mut this =
+            Self { ui, input, manual: false, frame: None, seeking: None, playback: None, stream: None, sound: false, wave: None };
+        // 画布上的波形由画布统一读取
+        if this.ui.track.audio && matches!(this.ui.controller, Controller::Preview(_)) {
             let input = this.input.clone();
             let id = this.ui.track.asset.clone();
-            let alive = Arc::downgrade(&this.alive);
             this.wave = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(Duration::from_millis(120)).await;
-                let source = input.resolve(id).await;
-                let Ok(wave) = shotpoet_player::spawn(move || Wave::read(&source, alive)).await else { return };
-                let _ = this.update(cx, |this, cx| {
-                    if this.stream.is_none() {
-                        this.ui.duration = wave.duration;
-                    }
-                    this.ui.wave = Some(wave);
-                    cx.notify();
-                });
+                let Some(wave) = Wave::load(input, id).await else { return };
+                let _ = this.update(cx, |this, cx| this.set_wave(wave, cx));
             }));
         }
         this
     }
 
+    pub fn set_wave(&mut self, wave: Wave, cx: &mut Context<Self>) {
+        if self.stream.is_none() {
+            self.ui.duration = wave.duration;
+        }
+        self.ui.wave = Some(wave);
+        cx.notify();
+    }
+
     pub fn stop(&mut self, cx: &mut App) {
-        self.alive = Arc::new(());
         self.seeking = None;
         self.wave = None;
         self.playback = None;

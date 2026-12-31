@@ -1,5 +1,6 @@
 {
   "renameUnconfirmed": "Could not confirm whether the name was saved. Reopen the name field to see your draft.",
+  "resultUnconfirmed": "The result is unconfirmed. Check the node before trying again.",
   "retryMove": "Checking node positions and frames. Unsaved changes will retry automatically.",
   "templateChanged": "This template was renamed or deleted. Check the list and try again.",
   "commentsChanged": "The project wasn’t deleted because the canvas comments changed. Review them and try again.",
