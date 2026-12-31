@@ -276,7 +276,7 @@ impl Canvas {
         let models = if audio { self.inspector.audio.as_deref() } else { self.inspector.video.as_deref() }.unwrap_or_default();
         let mut block = section().child(self.pick("model", t("common.model"), &draft["model"], offers(models, draft), cx));
         if draft["videoEdit"]["operation"] == "erase" {
-            block = block.children(self.object_controls(edit, cx));
+            block = block.children(self.object_controls(edit, cx)).child(label(t("common.erase.rights"), cx.theme()));
         }
         let model = if audio { self.audio_model(draft) } else { self.video_edit_model(draft) };
         let Some(model) = model else {

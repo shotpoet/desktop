@@ -1,5 +1,9 @@
 {
   "extendedAt": "Extendido desde",
+  "result": "Resultado",
+  "detached": "Sin unir al original, solo la parte añadida",
+  "composited": "Solo se ha sustituido la zona del objeto",
+  "regenerated": "Imagen completa regenerada",
   "edited": "Partes editadas",
   "segment": "Parte",
   "failed": "{range} (falló, se conserva el original)",
