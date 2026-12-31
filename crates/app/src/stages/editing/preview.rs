@@ -20,9 +20,9 @@ use smallvec::smallvec;
 
 use super::preview_overlay::{overlays, prepare_timeline};
 use crate::i18n::t;
-use crate::store::{AppStore, Material, PreviewEvent, PreviewState, material_of};
+use crate::store::{AppStore, Material, PreviewEvent, PreviewState, has_generated, material_of};
 use crate::theme::{ThemeExt, Typography};
-use crate::ui::icon;
+use crate::ui::{ai_label, icon};
 
 /// 画布长边的档位：按显示尺寸选最接近的一档，显示尺寸变化不大时不重新打开播放器
 const TIERS: [u32; 3] = [640, 960, 1280];
@@ -892,6 +892,12 @@ impl PreviewView {
                     cx.listener(|this, event: &MouseDownEvent, _, cx| this.press(event.position, event.click_count, cx)),
                 ),
         );
+
+        let store = self.store.read(cx);
+
+        if store.client.is_com() && store.board.as_ref().is_some_and(|board| has_generated(board, &self.timeline)) {
+            frame = frame.child(ai_label::mixed(p).absolute().top(px(8.)).right(px(8.)));
+        }
 
         if self.guides.0 {
             frame = frame.child(div().absolute().top_0().bottom_0().left(px(box_w / 2.)).w(px(1.)).bg(p.accent));

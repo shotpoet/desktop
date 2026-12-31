@@ -992,5 +992,8 @@
     "sendFailed": "Couldn't send the notes",
     "message": "Revise the script with these notes:",
     "messageItem": "{index}. {place} \"{quote}\": {note}"
+  },
+  "end": {
+    "unfinished": "Unfinished to-dos"
   }
 }

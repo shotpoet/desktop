@@ -22,6 +22,8 @@ impl Resize {
 
 pub(super) struct Layout {
     pub(super) restore: Option<bool>,
+    /// 发送方式：为真时 ⇧↩ 或 ⌘↩ 发送、↩ 换行，否则 ↩ 发送、⇧↩ 换行
+    pub(super) modifier: bool,
     width: f32,
     drag: Option<Resize>,
 }
@@ -30,7 +32,7 @@ impl Default for Layout {
     fn default() -> Self {
         let state: Value = std::fs::read(Self::file()).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
         let width = state["width"].as_f64().map_or(DEFAULT_WIDTH, |w| (w as f32).round().clamp(MIN_WIDTH, MAX_WIDTH));
-        Self { restore: Some(state["collapsed"] == false), width, drag: None }
+        Self { restore: Some(state["collapsed"] == false), modifier: state["sendKey"] == "modifier", width, drag: None }
     }
 }
 
@@ -39,12 +41,14 @@ impl Layout {
         shotpoet_core::paths::data_dir().join("canvas-chat.json")
     }
 
-    fn save(&self, open: bool) {
+    pub(super) fn save(&self, open: bool) {
         let file = Self::file();
         if let Some(parent) = file.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let _ = std::fs::write(file, json!({"width":self.width,"collapsed":!open}).to_string());
+        let key = if self.modifier { "modifier" } else { "enter" };
+        let state = json!({ "width": self.width, "collapsed": !open, "sendKey": key });
+        let _ = std::fs::write(file, state.to_string());
     }
 
     pub(super) fn width(&self, viewport: f32, inspector: f32) -> f32 {

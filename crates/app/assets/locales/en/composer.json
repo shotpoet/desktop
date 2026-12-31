@@ -4,6 +4,8 @@
     "video": "Describe the video you want to generate..."
   },
   "generate": "Generate",
+  "sendKey": "Send shortcut",
+  "sendWith": "Send with {key}",
   "notEnoughCredits": "Not enough credits",
   "freeCreditsUnavailable": "Free credits don't work on this model",
   "freeCreditsTier": "Free credits don't work at this resolution or quality",

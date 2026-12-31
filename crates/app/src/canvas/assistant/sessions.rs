@@ -59,7 +59,9 @@ impl Canvas {
         };
         let session_request = verify || matches!(action, ChatAction::Stop(_));
         let submitted = if let ChatAction::Send(_, files, None) = &action {
-            chat.composer.input.as_ref().map(|input| (input.read(cx).value().to_string(), files.iter().map(|f| f.id).collect::<Vec<_>>()))
+            chat.composer.input.as_ref().map(|input| {
+                (input.read(cx).value().to_string(), files.iter().map(|f| f.id).collect::<Vec<_>>(), chat.composer.skill.clone())
+            })
         } else {
             None
         };
@@ -222,7 +224,8 @@ impl Canvas {
                                 if let Some(id) = queued {
                                     chat.composer.remove_queued(id);
                                 }
-                                if let Some((text, files)) = submitted {
+                                if let Some((text, files, skill)) = submitted {
+                                    chat.composer.skill.take_if(|current| Some(&*current) == skill.as_ref());
                                     chat.composer.files.retain(|file| !files.contains(&file.id));
                                     chat.composer.file_issues.clear();
                                     if let Some(input) = chat.composer.input.as_ref()
@@ -371,9 +374,13 @@ impl Canvas {
                     .child(session_title(session))
                     .on_click(cx.listener(move |this, _, _, cx| this.choose_conversation(id.clone(), cx))),
             );
-            if session.busy() {
-                item = item.child(div().t_caption().text_color(p.accent).child(step(session)));
-            }
+            item = item.child(if session.busy() {
+                div().flex_none().t_caption().text_color(p.accent).child(step(session))
+            } else if session.status == "idle" {
+                div().flex_none().t_caption().text_color(p.tertiary).child(crate::chat::time::ago(&session.updated_at))
+            } else {
+                div().flex_none().size(px(6.)).rounded_full().bg(p.accent)
+            });
             if self.assistant.activity.unread.contains(&session.key) {
                 item = item.child(div().t_caption().text_color(p.accent).child(t("canvasAgent.activity.badge")));
             }
@@ -389,7 +396,7 @@ impl Canvas {
                         .on_click(cx.listener(|this, _, window, cx| this.rename_conversation(window, cx))),
                 );
             }
-            if selected && !session.busy() {
+            if selected {
                 let title = session_title(session);
                 let initial = session.clone();
                 item = item.child(live::action("board-session-delete", "delete", "agent.chat.delete", p).on_click(cx.listener(

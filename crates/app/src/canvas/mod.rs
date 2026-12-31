@@ -925,12 +925,19 @@ impl Render for Canvas {
                 && self.canvas_shortcuts()
                 && self.drag.is_none(),
             |canvas| {
-                use gpui_kit::base::input;
+                use gpui_kit::base::{TextSelection, input};
 
                 canvas.on_action(cx.listener(|this, _: &input::SelectAll, _, cx| this.select_all(cx))).when(!self.read_only, |canvas| {
                     canvas
                         .when(!self.selected.is_empty(), |el| {
-                            el.on_action(cx.listener(|this, _: &input::Copy, _, cx| this.copy_selection(cx)))
+                            el.on_action(cx.listener(|this, _: &input::Copy, window, cx| {
+                                // 选中了对话里的文字时由窗口复制文字
+                                if TextSelection::has_selection(window, cx) {
+                                    cx.propagate();
+                                } else {
+                                    this.copy_selection(cx);
+                                }
+                            }))
                         })
                         .on_action(cx.listener(|this, _: &input::Paste, _, cx| this.paste(cx)))
                         .when(self.busy || !self.undo.is_empty() || self.unsaved_edits(), |el| {

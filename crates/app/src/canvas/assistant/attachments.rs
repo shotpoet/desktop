@@ -224,7 +224,10 @@ impl Canvas {
                     .p(px(5.))
                     .bg(p.surface)
                     .t_caption()
-                    .tooltip(tooltip::text(t_with("agent.composer.remove", &[("name", file.name.clone())])))
+                    .map(|d| match &file.image {
+                        Some(image) => d.tooltip(crate::chat::preview(self.store.clone(), Large::Image(image.clone()))),
+                        None => d.tooltip(tooltip::text(t_with("agent.composer.remove", &[("name", file.name.clone())]))),
+                    })
                     .when_some(file.image.clone(), |d, im| d.child(img(im).size(px(20.)).object_fit(ObjectFit::Cover).rounded(px(4.))))
                     .when(file.image.is_none(), |d| d.child(icon(glyph, 14, p.secondary)))
                     .child(div().min_w_0().truncate().child(file.name.clone()))

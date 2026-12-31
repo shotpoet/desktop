@@ -1,6 +1,7 @@
 //! 共用的界面部件：图标等；优先用已套用品牌主题的 gpui-component 部件（Button、Dialog、PopupMenu、Switch、Slider、Tooltip、Notification 等），
 //! 没有现成部件的再在本目录新增，一个部件一个文件
 
+pub mod ai_label;
 pub mod avatar;
 pub mod button;
 pub mod dialog;

@@ -74,7 +74,7 @@ fn resolve_sources(timeline: &Timeline, resolver: &dyn SourceResolver) -> Result
     Ok(sources)
 }
 
-fn encoder_args(encoder: &str, bitrate: u64, fps: u32) -> Vec<String> {
+pub(crate) fn encoder_args(encoder: &str, bitrate: u64, fps: u32) -> Vec<String> {
     let rate = bitrate.to_string();
     let mut args: Vec<String> =
         vec!["-c:v".into(), encoder.into(), "-b:v".into(), rate, "-pix_fmt".into(), "yuv420p".into(), "-g".into(), (fps * 2).to_string()];

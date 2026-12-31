@@ -481,6 +481,7 @@ impl Canvas {
     ) -> Div {
         let side = ((width + 4.) / columns as f32 - 4.).floor().max(30.);
         let p = cx.theme();
+        let com = self.client(cx).is_com();
         let items: Vec<_> = items.collect();
         div().v_flex().gap(px(4.)).children(items.chunks(columns).enumerate().map(|(row, items)| {
             div().h_flex().gap(px(4.)).flex_none().children(items.iter().enumerate().map(|(column, item)| {
@@ -504,6 +505,32 @@ impl Canvas {
                     .cursor_pointer()
                     .tooltip(ui::tooltip::text(title))
                     .child(self.resource_cover(&item, p, cx))
+                    .child(
+                        div()
+                            .absolute()
+                            .bottom(px(4.))
+                            .left(px(4.))
+                            .v_flex()
+                            .items_start()
+                            .gap(px(2.))
+                            .when(com && item.ai_generated, |el| el.child(ui::ai_label::generated(p)))
+                            .when(item.kind == "video", |el| {
+                                let seconds = num(&item.output["duration"]) as u32;
+                                el.child(
+                                    div()
+                                        .h_flex()
+                                        .items_center()
+                                        .gap(px(3.))
+                                        .rounded(px(5.))
+                                        .px(px(4.))
+                                        .bg(p.overlay_image)
+                                        .text_color(p.on_image)
+                                        .t_caption()
+                                        .child(icon("play", 12, p.on_image))
+                                        .when(seconds > 0, |el| el.child(format!("{}:{:02}", seconds / 60, seconds % 60))),
+                                )
+                            }),
+                    )
                     .when(panel == Panel::Library && self.library.picker(panel).is_none() && self.can_import(cx), |el| {
                         let entry = item.entry();
                         let id = item.id().to_owned();
@@ -528,25 +555,6 @@ impl Canvas {
                                     cx.stop_propagation();
                                     this.open_transfer(None, entry.clone(), id.clone(), window, cx);
                                 })),
-                        )
-                    })
-                    .when(item.kind == "video", |el| {
-                        let seconds = num(&item.output["duration"]) as u32;
-                        el.child(
-                            div()
-                                .absolute()
-                                .bottom(px(4.))
-                                .left(px(4.))
-                                .h_flex()
-                                .items_center()
-                                .gap(px(3.))
-                                .rounded(px(5.))
-                                .px(px(4.))
-                                .bg(p.overlay_image)
-                                .text_color(p.on_image)
-                                .t_caption()
-                                .child(icon("play", 12, p.on_image))
-                                .when(seconds > 0, |el| el.child(format!("{}:{:02}", seconds / 60, seconds % 60))),
                         )
                     })
                     .when(placed, |el| {

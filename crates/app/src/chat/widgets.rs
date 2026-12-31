@@ -1,13 +1,18 @@
 //! 对话栏共用的小部件：转圈、按钮、菜单、提示与缩略图
 
-use std::{sync::Arc, time::Duration};
+use std::{rc::Rc, sync::Arc, time::Duration};
 
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use shotpoet_core::agent::AgentSkill;
 
-use crate::theme::{Palette, Typography};
+use crate::store::{AppStore, assets::thumb as thumb_url};
+use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
+
+/// 悬停大图的最大边长
+const PREVIEW: f32 = 200.;
 
 pub fn alpha(color: Rgba, value: f32) -> Hsla {
     let color: Hsla = color.into();
@@ -225,6 +230,74 @@ pub fn menu_item(id: impl Into<ElementId>, name: Option<&'static str>, label: im
         .child(div().min_w_0().flex_1().truncate().child(label.into()))
 }
 
+/// 技能菜单：宽 288、最高 360，每项为名称与至多两行的说明；选中已选的技能时取消选择
+pub fn skill_menu(
+    skills: &[AgentSkill],
+    selected: Option<&str>,
+    p: Palette,
+    on_pick: impl Fn(Option<String>, &mut Window, &mut App) + 'static,
+) -> Div {
+    let on_pick = Rc::new(on_pick);
+
+    popup(p).w(px(288.)).max_h(px(360.)).child(
+        div()
+            .id("skills-list")
+            .v_flex()
+            .overflow_y_scroll()
+            .when(skills.is_empty(), |s| {
+                s.child(div().px(px(8.)).py(px(8.)).t_body().text_color(p.tertiary).child(crate::i18n::t("agent.composer.noSkills")))
+            })
+            .children(skills.iter().map(|skill| {
+                let selected = selected == Some(skill.key.as_str());
+                let key = skill.key.clone();
+                let on_pick = on_pick.clone();
+
+                div()
+                    .id(SharedString::from(format!("skill-{}", skill.key)))
+                    .flex_none()
+                    .h_flex()
+                    .items_start()
+                    .gap(px(8.))
+                    .px(px(8.))
+                    .py(px(8.))
+                    .rounded(px(12.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(p.surface_hover))
+                    .child(div().mt(px(1.)).child(icon("skill", 20, p.secondary)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .v_flex()
+                            .child(div().t_body().text_color(p.primary).truncate().child(skill.name.clone()))
+                            .when(!skill.description.is_empty(), |s| {
+                                s.child(div().mt(px(2.)).t_caption().text_color(p.tertiary).line_clamp(2).child(skill.description.clone()))
+                            }),
+                    )
+                    .when(selected, |s| s.child(icon("check", 16, p.accent)))
+                    .on_click(move |_, window, cx| on_pick((!selected).then(|| key.clone()), window, cx))
+            })),
+    )
+}
+
+/// 技能胶囊：高 24、强调色淡底，图标后接技能名称
+pub fn skill_chip(name: impl Into<SharedString>, p: Palette) -> Div {
+    div()
+        .h(px(24.))
+        .max_w_full()
+        .h_flex()
+        .items_center()
+        .gap(px(4.))
+        .rounded_full()
+        .bg(alpha(p.accent, 0.08))
+        .pl(px(6.))
+        .pr(px(8.))
+        .t_caption()
+        .text_color(p.accent)
+        .child(icon("skill", 16, p.accent))
+        .child(div().min_w_0().truncate().child(name.into()))
+}
+
 pub fn menu_separator(p: Palette) -> Div {
     div().h(px(1.)).mx(px(8.)).my(px(8.)).bg(p.surface_hover)
 }
@@ -266,4 +339,68 @@ pub fn thumb(image: Option<Arc<Image>>, width: Pixels, height: Pixels, radius: f
 /// 复制到剪贴板
 pub fn copy_text(text: &str, cx: &mut App) {
     cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+}
+
+/// 悬停大图的来源：已解码的图、视频首帧，或站点上的图片地址
+#[derive(Clone)]
+pub enum Large {
+    Image(Arc<Image>),
+    Frame(Arc<RenderImage>),
+    Path(String),
+}
+
+struct Preview {
+    store: Entity<AppStore>,
+    image: Large,
+    _loaded: Subscription,
+}
+
+impl Preview {
+    /// 图片地址去掉缩略参数后的原图地址
+    fn original(path: &str) -> &str {
+        path.split_once("?w=").map_or(path, |(url, _)| url)
+    }
+}
+
+impl Render for Preview {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = cx.theme();
+        let image = match &self.image {
+            Large::Image(image) => Some(image.clone()),
+            Large::Path(path) => {
+                let store = self.store.read(cx);
+                store.image(&thumb_url(Self::original(path), PREVIEW as u32 * 2)).or_else(|| store.image(path))
+            }
+            Large::Frame(_) => None,
+        };
+        let frame = match (&self.image, image) {
+            (Large::Frame(frame), _) => Some(frame.clone()),
+            (_, Some(image)) => image.use_render_image(window, cx),
+            _ => None,
+        };
+        let content = match frame {
+            Some(frame) => {
+                let size = frame.size(0);
+                let (w, h) = (size.width.0.max(1) as f32, size.height.0.max(1) as f32);
+                let scale = (PREVIEW / w.max(h)).min(1.);
+                img(frame).w(px(w * scale)).h(px(h * scale)).rounded(px(12.)).into_any_element()
+            }
+            None => div().size(px(120.)).rounded(px(12.)).bg(p.surface_hover).into_any_element(),
+        };
+
+        div().p(px(4.)).rounded(px(16.)).bg(p.surface).shadow(p.popover()).child(content)
+    }
+}
+
+/// 悬停时显示大图：按原比例放进 200 x 200，读到前先用已有的缩略图
+pub fn preview(store: Entity<AppStore>, image: Large) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |_, cx| {
+        if let Large::Path(path) = &image {
+            let path = thumb_url(Preview::original(path), PREVIEW as u32 * 2);
+            store.update(cx, |store, cx| store.ensure_images(vec![path], cx));
+        }
+        let (store, image) = (store.clone(), image.clone());
+
+        cx.new(|cx| Preview { _loaded: cx.observe(&store, |_, _, cx| cx.notify()), store, image }).into()
+    }
 }

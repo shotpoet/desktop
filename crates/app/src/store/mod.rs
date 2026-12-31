@@ -197,11 +197,32 @@ impl AppStore {
     pub fn new(client: Arc<Client>, account: Account, cx: &mut Context<Self>) -> Self {
         let mut this = Self::blank(client, account);
         this.watch_workspace(cx);
+        this.check_com(cx);
         this.load_projects(cx);
         this.poll(cx);
         this.start_local(cx);
         this.start_account(cx);
         this
+    }
+
+    /// 核对是否为 `shotpoet.com`，读取失败时每 10 秒重试
+    fn check_com(&self, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            loop {
+                let client = client.clone();
+                let result = shotpoet_core::spawn(async move { client.check_com().await }).await;
+                if matches!(result, Ok(Ok(_))) {
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_secs(10)).await;
+                if this.upgrade().is_none() {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     /// 工作区失效可能来自前台请求、本机保存或后台协作。访客与剪辑子视图共用主工作区的监听

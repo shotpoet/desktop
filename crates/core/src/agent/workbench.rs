@@ -272,13 +272,31 @@ pub struct Generation {
     pub outputs: Vec<Output>,
 }
 
-/// 上传文件
+/// 上传文件，接口里与 `output` 同级的 `aiGenerated` 记在 `output.ai_generated`
 #[derive(Clone, Debug, Default, Deserialize)]
+#[serde(from = "UploadRecord")]
 pub struct Upload {
-    #[serde(default)]
     pub title: String,
-    #[serde(default)]
     pub output: Output,
+}
+
+#[derive(Deserialize)]
+struct UploadRecord {
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    output: Output,
+    #[serde(default, rename = "aiGenerated")]
+    ai_generated: Option<bool>,
+}
+
+impl From<UploadRecord> for Upload {
+    fn from(record: UploadRecord) -> Self {
+        let mut output = record.output;
+        output.ai_generated |= record.ai_generated == Some(true);
+
+        Self { title: record.title, output }
+    }
 }
 
 impl Output {

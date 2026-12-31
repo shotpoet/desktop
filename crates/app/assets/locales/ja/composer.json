@@ -4,6 +4,8 @@
     "video": "生成したい動画を説明してください…"
   },
   "generate": "生成",
+  "sendKey": "送信ショートカット",
+  "sendWith": "{key} で送信",
   "notEnoughCredits": "クレジット不足",
   "freeCreditsUnavailable": "無料クレジットはこのモデルでは使えません",
   "freeCreditsTier": "無料クレジットはこの解像度または品質では使えません",

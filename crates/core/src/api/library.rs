@@ -93,6 +93,9 @@ pub struct Upload {
     #[serde(default, rename = "createdAt")]
     pub created_at: String,
     pub output: Output,
+    /// 是否含有生成的内容，来源不明时为 `None`
+    #[serde(default, rename = "aiGenerated")]
+    pub ai_generated: Option<bool>,
 }
 
 impl Upload {

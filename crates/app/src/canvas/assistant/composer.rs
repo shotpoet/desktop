@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::store::chat::{Attached, Draft};
+use crate::ui::popup::{Align, BoundsCell, Place, Side, popup};
 use gpui_kit::component::input::InlineToken;
 
 const MENTIONS: usize = 20;
@@ -15,6 +16,13 @@ pub(super) struct Queued {
     pub(super) references: context::References,
 }
 
+/// 输入框上方打开的菜单
+#[derive(Default)]
+pub(super) struct Menu {
+    pub(super) open: bool,
+    anchor: BoundsCell,
+}
+
 #[derive(Default)]
 pub(super) struct Composer {
     pub(super) input: Option<Entity<TextareaState>>,
@@ -22,6 +30,7 @@ pub(super) struct Composer {
     pub(super) decline: Option<(String, Entity<InputState>)>,
     pub(super) unsent_replies: Vec<String>,
     pub(super) files: Vec<Attached>,
+    pub(super) skill: Option<String>,
     pub(super) reading: bool,
     pub(super) attachment_request: u64,
     pub(super) queue: Vec<Queued>,
@@ -29,6 +38,16 @@ pub(super) struct Composer {
     pub(super) picker: references::Picker,
     pub(super) file_issues: Vec<(String, String)>,
     placeholder: String,
+}
+
+/// 发送方式的按键文字
+fn send_keys(modifier: bool) -> &'static str {
+    match (modifier, cfg!(target_os = "macos")) {
+        (false, true) => "↩",
+        (true, true) => "⇧↩ / ⌘↩",
+        (false, false) => "Enter",
+        (true, false) => "Shift+Enter / Ctrl+Enter",
+    }
 }
 
 impl Assistant {
@@ -85,7 +104,11 @@ impl Composer {
     }
 
     pub(super) fn empty(&self, cx: &App) -> bool {
-        self.files.is_empty() && self.input.as_ref().is_none_or(|i| i.read(cx).value().trim().is_empty())
+        self.files.is_empty() && self.skill.is_none() && self.blank(cx)
+    }
+
+    fn blank(&self, cx: &App) -> bool {
+        self.input.as_ref().is_none_or(|i| i.read(cx).value().trim().is_empty())
     }
 
     pub(super) fn file_refs(&self, cx: &App) -> std::collections::HashSet<String> {
@@ -154,10 +177,126 @@ impl Canvas {
             self.enqueue_assistant(window, cx);
             return true;
         }
+        let modifier = self.assistant.layout.modifier;
+        if keystroke.key == "enter" {
+            input.clone().update(cx, |editor, cx| editor.set_submit_on_enter(!modifier, cx));
+        }
+        if modifier && keystroke.key == "enter" && !modifiers.alt && (modifiers.shift || modifiers.platform || modifiers.control) {
+            self.ask_assistant(window, cx);
+            return true;
+        }
         if modifiers.alt || modifiers.platform || modifiers.control || modifiers.shift {
             return false;
         }
-        self.mention_key(keystroke.key.as_str(), window, cx)
+        let key = keystroke.key.as_str();
+        if self.mention_key(key, window, cx) {
+            return true;
+        }
+        let chat = &mut self.assistant;
+        // 引用面板没有打开时 Esc 停止 Agent
+        if key == "escape"
+            && chat.busy()
+            && let Some(turn) = context::Turn::capture(chat)
+        {
+            self.assistant_action(ChatAction::Stop(turn), window, cx);
+            return true;
+        }
+        // 输入框为空时输入「/」打开技能菜单
+        if key == "/" && chat.composer.blank(cx) && self.store.read(cx).chat.skills.as_ref().is_some_and(|skills| !skills.is_empty()) {
+            chat.skills.open = true;
+            cx.notify();
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn assistant_skills_popup(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.assistant.skills.open {
+            return None;
+        }
+        let p = cx.theme();
+        let skills = self.store.read(cx).chat.skills.clone().unwrap_or_default();
+        let this = cx.weak_entity();
+        let close = this.clone();
+        let menu = crate::chat::skill_menu(&skills, self.assistant.composer.skill.as_deref(), p, move |skill, window, cx| {
+            let _ = this.update(cx, |this, cx| {
+                if !this.assistant.saving {
+                    this.assistant.composer.skill = skill;
+                }
+                this.dismiss_menus(window, cx);
+            });
+        });
+        let place = Place::new(Side::Above, Align::Start, 8.).menu();
+        Some(popup(window, cx, self.assistant.skills.anchor.get(), place, menu, move |window, cx| {
+            let _ = close.update(cx, |this, cx| this.dismiss_menus(window, cx));
+        }))
+    }
+
+    fn send_key_button(&self, p: Palette, cx: &Context<Self>) -> impl IntoElement {
+        div()
+            .id("canvas-chat-send-key")
+            .relative()
+            .size(px(28.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .cursor_pointer()
+            .hover(|d| d.bg(p.surface_hover))
+            .child(icon("keyboard", 16, p.secondary))
+            .child(self.assistant.send_key.anchor.track())
+            .tooltip(tooltip::text(format!("{}  {}", t("composer.sendKey"), send_keys(self.assistant.layout.modifier))))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.assistant.send_key.open = true;
+                cx.notify();
+            }))
+    }
+
+    pub(super) fn send_key_popup(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.assistant.send_key.open {
+            return None;
+        }
+        let p = cx.theme();
+        let options = [false, true].map(|modifier| {
+            let label = t_with("composer.sendWith", &[("key", send_keys(modifier).to_owned())]);
+            crate::chat::menu_item(("canvas-chat-send-with", usize::from(modifier)), None, label, p)
+                .when(self.assistant.layout.modifier == modifier, |d| d.child(icon("check", 16, p.accent)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.assistant.layout.modifier = modifier;
+                    this.assistant.layout.save(this.chat_open);
+                    this.dismiss_menus(window, cx);
+                }))
+        });
+        let menu = div()
+            .v_flex()
+            .p(px(8.))
+            .min_w(px(200.))
+            .rounded(px(20.))
+            .bg(p.surface)
+            .shadow(p.popover())
+            .occlude()
+            .child(div().px(px(8.)).pt(px(4.)).pb(px(8.)).t_caption().text_color(p.tertiary).child(t("composer.sendKey")))
+            .children(options);
+        let this = cx.weak_entity();
+        let place = Place::new(Side::Above, Align::End, 8.).menu();
+        Some(popup(window, cx, self.assistant.send_key.anchor.get(), place, menu, move |window, cx| {
+            let _ = this.update(cx, |this, cx| this.dismiss_menus(window, cx));
+        }))
+    }
+
+    fn dismiss_menus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.assistant.skills.open = false;
+        self.assistant.send_key.open = false;
+        if let Some(input) = &self.assistant.composer.input {
+            input.update(cx, |editor, cx| editor.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    fn skill_name(&self, key: &str, cx: &App) -> String {
+        let name = self.store.read(cx).skill_name(key);
+        if name.is_empty() { key.to_owned() } else { name }
     }
 
     fn compose(&self, cx: &mut Context<Self>) -> Option<(MessageInput, Draft)> {
@@ -174,6 +313,7 @@ impl Canvas {
                 .map(|span| (span.range(), span.token().id().to_string(), span.token().label().to_string()))
                 .collect(),
             files: composer.files.clone(),
+            skill: composer.skill.clone(),
             ..Default::default()
         };
         let mut mentions = vec![];
@@ -213,7 +353,8 @@ impl Canvas {
             toast::error(cx, t_with("canvasAgent.composer.tooManyMentions", &[("count", MENTIONS.to_string())]));
             return None;
         }
-        Some((MessageInput { text: draft.text.trim().to_owned(), mentions, ..Default::default() }, draft))
+        let skill = draft.skill.clone().unwrap_or_default();
+        Some((MessageInput { text: draft.text.trim().to_owned(), mentions, skill, ..Default::default() }, draft))
     }
 
     pub(super) fn ask_assistant(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -236,6 +377,7 @@ impl Canvas {
             composer.pause_queue();
         }
         composer.files.clear();
+        composer.skill = None;
         composer.file_issues.clear();
         if let Some(editor) = &composer.input {
             editor.update(cx, |e, cx| e.set_value(String::new(), window, cx));
@@ -263,6 +405,7 @@ impl Canvas {
             }
         }
         composer.files = item.draft.files;
+        composer.skill = item.draft.skill;
         composer.file_issues.clear();
         editor.update(cx, |e, cx| {
             e.set_value(content, window, cx);
@@ -300,10 +443,12 @@ impl Canvas {
             .child(div().text_color(if composer.paused.is_some() { p.warning } else { p.secondary }).child(t(hint)))
             .children(composer.queue.iter().map(|item| {
                 let id = item.id;
-                let text = if item.input.text.is_empty() {
+                let text = if !item.input.text.is_empty() {
+                    item.input.text.clone()
+                } else if !item.draft.files.is_empty() {
                     item.draft.files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join(", ")
                 } else {
-                    item.input.text.clone()
+                    self.skill_name(&item.input.skill, cx)
                 };
                 let label = div().flex_1().min_w_0().truncate().when(item.unconfirmed, |d| d.text_color(p.warning)).child(text);
                 div().h_flex().items_center().gap(px(4.)).min_w_0().child(label).when(!self.assistant.saving, |d| {
@@ -334,7 +479,7 @@ impl Canvas {
 
     pub(super) fn assistant_composer(&self, editor: &Entity<TextareaState>, running: bool, p: Palette, cx: &mut Context<Self>) -> Div {
         let composer = &self.assistant.composer;
-        let mut wrapper = div().m(px(12.)).v_flex().gap(px(6.)).flex_none().bg(p.background).rounded(px(18.)).p(px(8.));
+        let mut wrapper = div().relative().m(px(12.)).v_flex().gap(px(6.)).flex_none().bg(p.background).rounded(px(18.)).p(px(8.));
         if let Some(choices) = self.mention_picker(p, cx) {
             wrapper = wrapper.child(choices);
         } else {
@@ -351,6 +496,34 @@ impl Canvas {
         if !composer.files.is_empty() {
             wrapper = wrapper.child(self.attachments(p, cx));
         }
+        if let Some(key) = &composer.skill {
+            let name = self.skill_name(key, cx);
+            let label = t_with("agent.composer.remove", &[("name", name.clone())]);
+            wrapper = wrapper.child(
+                div().h_flex().child(
+                    crate::chat::skill_chip(name, p).pr(px(2.)).child(
+                        div()
+                            .id("canvas-chat-skill-remove")
+                            .size(px(20.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .cursor_pointer()
+                            .hover(|d| d.bg(p.accent.opacity(0.16)))
+                            .tooltip(tooltip::text(label))
+                            .child(icon("close", 12, p.accent))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if !this.assistant.saving {
+                                    this.assistant.composer.skill = None;
+                                    cx.notify();
+                                }
+                            })),
+                    ),
+                ),
+            );
+        }
         if !self.selected.is_empty() {
             let refs = self.selected.iter().take(20).enumerate().map(|(i, id)| {
                 let id = id.clone();
@@ -366,6 +539,7 @@ impl Canvas {
                     .py(px(4.))
                     .cursor_pointer()
                     .t_caption()
+                    .when_some(self.node_preview(&id), |d, image| d.tooltip(crate::chat::preview(self.store.clone(), image)))
                     .child(self.mention_image(&id, p, cx))
                     .child(div().min_w_0().truncate().child(self.assistant_node_name(&id)))
                     .child(icon("close", 12, p.secondary))
@@ -415,13 +589,16 @@ impl Canvas {
                 });
         }
         bar = bar.children(crate::chat::context_usage(self.assistant.session().map_or(0, |s| s.context), p));
+        if !running {
+            bar = bar.child(self.send_key_button(p, cx));
+        }
         let paste_target = cx.entity().downgrade();
         let input = Textarea::new(editor)
             .disabled(self.assistant.saving)
             .appearance(false)
             .bordered(false)
             .on_paste(move |item, _, cx| paste_target.update(cx, |this, cx| this.paste_attachment(item, cx)).unwrap_or(false));
-        wrapper.child(input).child(
+        wrapper.child(self.assistant.skills.anchor.track()).child(input).child(
             bar.child(
                 div()
                     .id("canvas-chat-send")
@@ -432,7 +609,11 @@ impl Canvas {
                     .items_center()
                     .justify_center()
                     .child(icon("arrow-up", 16, p.inverse))
-                    .tooltip(tooltip::text(t(if running { "agent.composer.steer" } else { "agent.composer.send" })))
+                    .tooltip(tooltip::text(format!(
+                        "{}  {}",
+                        t(if running { "agent.composer.steer" } else { "agent.composer.send" }),
+                        send_keys(self.assistant.layout.modifier)
+                    )))
                     .when(!send, |el| el.opacity(0.35))
                     .when(send, |el| el.cursor_pointer().on_click(cx.listener(|this, _, window, cx| this.ask_assistant(window, cx)))),
             ),

@@ -1,7 +1,7 @@
 //! 公开链接只在打开的作品和工作区内生效，写入前核对当前链接和权限
 
 use super::*;
-use shotpoet_core::api::{Client, Error};
+use shotpoet_core::api::Error;
 
 #[derive(Clone, Copy)]
 pub(super) enum LinkOp {
@@ -12,21 +12,6 @@ pub(super) enum LinkOp {
 
 fn failed() -> Error {
     Error::Server(t("share.failed"))
-}
-
-async fn declaration_required(client: &Client) -> Result<bool, Error> {
-    match client.site().host_str() {
-        Some("shotpoet.com" | "www.shotpoet.com") => Ok(true),
-        Some("shotpoet.ai" | "www.shotpoet.ai") => Ok(false),
-        _ => {
-            let config: serde_json::Value = client.get("/api/site-config").await?;
-            match config["legalVariant"].as_str() {
-                Some("com") => Ok(true),
-                Some("ai") => Ok(false),
-                _ => Err(failed()),
-            }
-        }
-    }
 }
 
 fn signature(link: &ShareLink) -> (&str, bool, bool, bool) {
@@ -127,7 +112,7 @@ impl ShareDialog {
                 let reader = client.clone();
                 let id = asset.clone();
                 let (com, link) = shotpoet_core::spawn(async move {
-                    let com = declaration_required(&reader).await?;
+                    let com = reader.check_com().await?.ok_or_else(failed)?;
                     let link = reader.share_link(&id).await?;
                     Ok::<_, Error>((com, link))
                 })

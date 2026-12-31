@@ -42,7 +42,7 @@ pub enum Kind {
     Timeline,
 }
 
-/// 对话流里的一条：用户消息、Agent 的文字或时间线行（思路、操作记录、事件与卡片）；`steps` 为合成一组的连续步骤，键沿用第一步的键；`working` 为 Agent 工作中的一行
+/// 对话流里的一条：用户消息、Agent 的文字或时间线行（思路、操作记录、事件与卡片）；`steps` 为合成一组的连续思路，键沿用第一步的键；`working` 为 Agent 工作中的一行
 pub struct Entry {
     pub key: String,
     pub kind: Kind,
@@ -56,7 +56,7 @@ fn is_event(message: &Message) -> bool {
 }
 
 fn is_step(message: &Message) -> bool {
-    message.kind == "thought" || message.kind == "operation"
+    message.kind == "thought"
 }
 
 fn text_of(message: &Message) -> String {
@@ -78,7 +78,7 @@ fn message_key(snap: &Snap, message: &Message) -> String {
     }
 }
 
-/// 对话流的各条：画布上的编辑事件与已由卡片的时间线行表示的事件不显示；连续的步骤合成一组；Agent 工作时末尾加一行当前步骤
+/// 对话流的各条：画布上的编辑事件与已由卡片的时间线行表示的事件不显示；连续的思路合成一组，操作记录各占一行；Agent 工作时末尾加一行当前步骤
 pub fn entries_of(snap: &Snap) -> Vec<Entry> {
     let mut entries: Vec<Entry> = Vec::new();
 

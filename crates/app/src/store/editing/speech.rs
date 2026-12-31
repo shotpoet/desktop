@@ -56,7 +56,7 @@ impl AppStore {
             self.notify_editing(t("canvasCuts.subtitleLocked"), false, cx);
             return false;
         }
-        let first = shotpoet_editor::Cue { start: 0., end: 1., text: String::new() };
+        let first = shotpoet_editor::Cue { end: 1., ..Default::default() };
         self.timeline_fits(timeline, &shotpoet_editor::with_subtitles(timeline, &[first]), cx)
     }
 
@@ -424,6 +424,7 @@ impl AppStore {
     fn write_transcription(&mut self, target: String, key: String, found: Transcription, follow: Follow, cx: &mut Context<Self>) {
         let Some(edit) = self.board.as_ref().and_then(|board| board.edits.iter().find(|edit| edit.key == target)).cloned() else { return };
         let latest = edit.timeline;
+        let ai_generated = self.client.is_com();
         let total = found.segments.len();
         let occupied: usize = latest.tracks.iter().filter(|track| track.subtitles != Some(true)).map(|track| track.items.len()).sum();
         let count = total.min(canvas::MAX_ITEMS.saturating_sub(occupied).max(1));
@@ -431,7 +432,12 @@ impl AppStore {
             .segments
             .into_iter()
             .take(count)
-            .map(|segment| shotpoet_editor::Cue { start: segment.start, end: segment.end.max(segment.start + 0.3), text: segment.text })
+            .map(|segment| shotpoet_editor::Cue {
+                start: segment.start,
+                end: segment.end.max(segment.start + 0.3),
+                text: segment.text,
+                ai_generated,
+            })
             .collect();
         let next = shotpoet_editor::with_subtitles(&latest, &cues);
         if !self.timeline_fits(&latest, &next, cx) {

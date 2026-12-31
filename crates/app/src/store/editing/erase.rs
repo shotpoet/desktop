@@ -326,6 +326,7 @@ impl AppStore {
         if output.file.is_none() {
             output.file = output.video.clone();
         }
+        output.ai_generated = true;
         let history = self.editing.histories.entry(id.clone()).or_insert_with(|| History::new(edit.revision));
         history.past.push(edit.timeline.clone());
         if history.past.len() > HISTORY_LIMIT {

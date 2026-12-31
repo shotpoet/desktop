@@ -279,7 +279,10 @@ mod tests {
 
     #[test]
     fn apply_subtitle_style_to_all() {
-        let cues = vec![Cue { start: 0.0, end: 1.0, text: "a".into() }, Cue { start: 1.0, end: 2.0, text: "b".into() }];
+        let cues = vec![
+            Cue { start: 0.0, end: 1.0, text: "a".into(), ..Default::default() },
+            Cue { start: 1.0, end: 2.0, text: "b".into(), ..Default::default() },
+        ];
         let timeline = with_subtitles(&empty_timeline(), &cues);
         let mut source = timeline.tracks[0].items[0].clone();
 

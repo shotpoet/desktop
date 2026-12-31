@@ -146,6 +146,14 @@ impl Canvas {
         self.chat_thumbnail(node, false, p, cx)
     }
 
+    /// 节点封面的悬停大图，没有封面时为空
+    pub(super) fn node_preview(&self, id: &str) -> Option<Large> {
+        let node = self.node(id)?;
+        preview(node)
+            .map(|path| Large::Path(path.to_owned()))
+            .or_else(|| self.video_posters.get(node).map(|poster| Large::Frame(poster.image.clone())))
+    }
+
     pub(super) fn chat_thumbnail(&self, node: &Value, result: bool, p: Palette, cx: &App) -> AnyElement {
         let image = preview(node)
             .and_then(|path| self.store.read(cx).image(path))
@@ -180,11 +188,13 @@ impl Canvas {
 
     fn chat_user(&self, m: &Message, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         div()
-            .my(px(10.))
+            .group("canvas-message")
+            .mt(px(10.))
             .v_flex()
             .items_end()
             .gap(px(4.))
             .child(self.user_content(m, p, cx))
+            .children(self.copy_action(m, p, cx))
             .when(self.assistant.read_next.contains(&m.seq), |d| {
                 d.child(div().t_caption().text_color(p.tertiary).child(t("agent.chat.readNext")))
             })
@@ -224,13 +234,17 @@ impl Canvas {
                     .into_any_element();
             }
             return div()
-                .my(px(12.))
+                .group("canvas-message")
+                .mt(px(12.))
+                .v_flex()
+                .gap(px(4.))
                 .min_w_0()
                 .t_body()
                 .child(TextView::markdown(
                     SharedString::from(format!("board-answer-{}-{}", self.assistant.current, m.seq)),
                     text.to_owned(),
                 ))
+                .children(self.copy_action(m, p, cx).map(|action| action.ml(px(-4.))))
                 .into_any_element();
         }
         if pending(m) {
@@ -240,26 +254,7 @@ impl Canvas {
             return self.assistant_card(m, p, cx);
         }
         if m.kind == "todo" {
-            let items = array(&m.content["items"]);
-            let completed = items.iter().filter(|v| v["status"] == "completed").count();
-            return div()
-                .v_flex()
-                .gap(px(5.))
-                .my(px(8.))
-                .t_caption()
-                .child(div().text_color(p.secondary).child(format!("{}  {completed}/{}", t("agent.timeline.todos"), items.len())))
-                .children(items.iter().enumerate().filter_map(|(index, item)| {
-                    let title = item["title"].as_str()?;
-                    let mark = match item["status"].as_str() {
-                        Some("completed") => icon("checkbox-checked", 14, p.success).into_any_element(),
-                        Some("in_progress") if self.assistant.log.active_todo == Some(m.seq) => {
-                            steps::spinner(("canvas-todo", index), p.accent).into_any_element()
-                        }
-                        _ => icon("checkbox", 14, p.secondary).into_any_element(),
-                    };
-                    Some(div().h_flex().gap(px(6.)).items_center().child(mark).child(div().min_w_0().child(title.to_owned())))
-                }))
-                .into_any_element();
+            return self.todo_row(m, p, cx);
         }
         let label = match m.kind.as_str() {
             "operation" => operation(text),

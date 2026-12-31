@@ -55,7 +55,12 @@ pub fn can_transcribe(duration: f64) -> bool {
 pub fn cues_from_segments(segments: &[TranscriptSegment]) -> Vec<Cue> {
     segments
         .iter()
-        .map(|segment| Cue { start: segment.start, end: segment.end.max(segment.start + 0.3), text: segment.text.clone() })
+        .map(|segment| Cue {
+            start: segment.start,
+            end: segment.end.max(segment.start + 0.3),
+            text: segment.text.clone(),
+            ..Default::default()
+        })
         .collect()
 }
 

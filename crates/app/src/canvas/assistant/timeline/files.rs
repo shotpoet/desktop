@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::images::Thumb;
+use gpui_kit::base::SelectableText;
 use std::collections::{HashMap, HashSet};
 
 struct File {
@@ -82,6 +83,10 @@ impl Canvas {
 
     fn chat_file(&self, id: &str) -> Option<&File> {
         self.assistant.files.visible.get(id)?.as_ref()
+    }
+
+    fn file_preview(&self, id: &str) -> Option<Large> {
+        self.chat_file(id)?.cover.clone().map(Large::Path)
     }
 
     fn file_thumb(&self, id: &str, size: f32, p: Palette, cx: &App) -> AnyElement {
@@ -223,7 +228,10 @@ impl Canvas {
                     .p(px(4.))
                     .rounded(px(8.))
                     .bg(p.surface)
-                    .tooltip(tooltip::text(name.clone()))
+                    .map(|d| match self.file_preview(id) {
+                        Some(image) => d.tooltip(crate::chat::preview(self.store.clone(), image)),
+                        None => d.tooltip(tooltip::text(name.clone())),
+                    })
                     .child(self.file_thumb(id, 44., p, cx))
                     .when(caption, |d| d.child(div().t_caption().min_w_0().truncate().child(name))),
             );
@@ -232,26 +240,49 @@ impl Canvas {
             bubble = bubble.child(media);
         }
         if !text.is_empty() {
-            let body = StyledText::new(text.to_owned()).with_highlights(highlights);
-            if ranges.is_empty() {
-                bubble = bubble.child(body);
-            } else {
+            let body = SelectableText::new(SharedString::from(format!("board-user-{}-{}", self.assistant.current, m.seq)), text.to_owned())
+                .highlights(highlights);
+            let mut body = div().relative().cursor_text().child(body);
+            if !ranges.is_empty() {
                 let this = cx.weak_entity();
                 let session = self.assistant.current.clone();
-                bubble = bubble.child(InteractiveText::new(("board-user", m.seq as usize), body).on_click(ranges, move |index, _, cx| {
-                    let _ = this.update(cx, |this, cx| {
-                        if this.can_read_chat_files(cx) && this.assistant.current == session {
-                            this.locate_targets(vec![Target::Node(nodes[index].clone())], cx);
-                        }
+                let store = self.store.clone();
+                let spots: Vec<_> = ranges.iter().cloned().zip(nodes.iter().map(|id| self.node_preview(id))).collect();
+                // 透明的同一段文字盖在可选文字上，只负责引用的点击与悬停大图
+                let links = InteractiveText::new(("board-user", m.seq as usize), StyledText::new(text.to_owned()))
+                    .tooltip(move |at, window, cx| {
+                        let image = spots.iter().find(|(range, _)| range.contains(&at))?.1.clone()?;
+                        Some(crate::chat::preview(store.clone(), image)(window, cx))
+                    })
+                    .on_click(ranges, move |index, _, cx| {
+                        let _ = this.update(cx, |this, cx| {
+                            if this.can_read_chat_files(cx) && this.assistant.current == session {
+                                this.locate_targets(vec![Target::Node(nodes[index].clone())], cx);
+                            }
+                        });
                     });
-                }));
+                body = body.child(div().absolute().inset_0().text_color(transparent_black()).child(links));
             }
+            bubble = bubble.child(body);
         }
         for (i, (target, token)) in mentions.into_iter().enumerate() {
             if inline.contains(&target) {
                 continue;
             }
-            let row = div().h_flex().min_w_0().items_center().gap(px(5.)).text_color(p.accent).t_caption();
+            let row = div()
+                .id(SharedString::from(format!("ref-{}-{i}", m.seq)))
+                .h_flex()
+                .min_w_0()
+                .items_center()
+                .gap(px(5.))
+                .text_color(p.accent)
+                .t_caption();
+            let image = match target {
+                Reference::File(id) => self.file_preview(id),
+                Reference::Node(id) => self.node_preview(id),
+                Reference::Model(_) => None,
+            };
+            let row = row.when_some(image, |d, image| d.tooltip(crate::chat::preview(self.store.clone(), image)));
             let label = div().truncate().min_w_0().child(token);
             match target {
                 Reference::File(id) if !shown.contains(id) => {
@@ -261,8 +292,7 @@ impl Canvas {
                 Reference::Node(id) => {
                     let id = id.to_owned();
                     bubble = bubble.child(
-                        row.id(SharedString::from(format!("ref-{}-{i}", m.seq)))
-                            .cursor_pointer()
+                        row.cursor_pointer()
                             .child(self.mention_image(&id, p, cx))
                             .child(label)
                             .on_click(cx.listener(move |this, _, _, cx| this.locate_targets(vec![Target::Node(id.clone())], cx))),
@@ -270,6 +300,10 @@ impl Canvas {
                 }
                 _ => {}
             }
+        }
+        let skill = &m.content["skill"];
+        if let Some(name) = [&skill["name"], &skill["key"]].into_iter().filter_map(Value::as_str).find(|name| !name.is_empty()) {
+            bubble = bubble.child(div().h_flex().child(crate::chat::skill_chip(name.to_owned(), p)));
         }
         bubble
     }

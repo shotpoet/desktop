@@ -27,8 +27,8 @@ mod widgets;
 
 use cards::CardUi;
 use composer::{Composer, ComposerEvent, ResultsRef};
+pub(crate) use widgets::{Large, context_usage, copy_text, menu_item, model_row, preview, skill_chip, skill_menu};
 use widgets::{alpha, backdrop};
-pub(crate) use widgets::{context_usage, model_row};
 
 /// 对话栏向外框与工作台发出的事件，外框订阅 `ChatPanel`（`cx.subscribe(&chat, ..)`）后处理
 pub enum ChatEvent {
@@ -408,6 +408,7 @@ impl Render for ChatPanel {
             self.render_starters(p, cx).into_any_element()
         };
         let _ = alpha;
+        let com = self.store.read(cx).client.is_com();
 
         div()
             .id("chat-panel")
@@ -424,7 +425,17 @@ impl Render for ChatPanel {
             .child(self.render_header(&snap, p, cx))
             .children(self.orphan_notice(p, cx))
             .child(body)
-            .child(div().id("chat-dock").v_flex().flex_none().gap(px(8.)).px(px(12.)).pb(px(12.)).child(dock))
+            .child(
+                div()
+                    .id("chat-dock")
+                    .v_flex()
+                    .flex_none()
+                    .gap(px(8.))
+                    .px(px(12.))
+                    .pb(px(12.))
+                    .child(dock)
+                    .children(com.then(|| crate::ui::ai_label::assistant(p))),
+            )
             .when(self.popup.is_some(), |panel| panel.child(self.render_popup(&snap, p, cx)))
             .when_some(self.confirm.clone(), |panel, confirm| panel.child(self.render_confirm(confirm, p, cx)))
             .child(self.render_toasts(&snap, p))

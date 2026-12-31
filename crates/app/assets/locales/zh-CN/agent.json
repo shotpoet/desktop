@@ -958,5 +958,8 @@
     "sendFailed": "批注发送失败",
     "message": "请按以下批注修改剧本：",
     "messageItem": "{index}. {place}「{quote}」：{note}"
+  },
+  "end": {
+    "unfinished": "未完成的待办"
   }
 }

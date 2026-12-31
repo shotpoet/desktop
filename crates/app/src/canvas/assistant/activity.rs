@@ -91,7 +91,8 @@ impl ChatAction {
     pub(super) fn applies_to(&self, current: Option<&Session>) -> bool {
         match self {
             Self::Rename(old, _) => current.is_some_and(|s| s.key == old.key && s.title == old.title),
-            Self::Delete(old) => current.is_some_and(|s| s.key == old.key && !s.busy() && !changed(old, s)),
+            // 运行中的对话一直在更新，确认后直接删除
+            Self::Delete(old) => current.is_some_and(|s| s.key == old.key && (old.busy() || !(s.busy() || changed(old, s)))),
             _ => true,
         }
     }

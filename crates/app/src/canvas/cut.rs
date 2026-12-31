@@ -123,6 +123,8 @@ fn uploads(record: &Value, outputs: &[Value]) -> impl Iterator<Item = Upload> {
         if out.kind.is_empty() {
             out.kind = record["kind"].as_str()?.to_owned();
         }
+        // 生成记录的产物在 `outputs`，上传记录另带 `aiGenerated`
+        out.ai_generated = record["outputs"].is_array() || record["aiGenerated"] == true;
         out.duration = layout::output_seconds(o).or_else(|| layout::output_seconds(record)).unwrap_or_default();
         let file = out.file.take().filter(|s| !s.is_empty());
         out.file = match out.kind.as_str() {

@@ -6,6 +6,7 @@ mod error;
 mod export;
 mod expr;
 pub mod graph;
+mod mark;
 mod options;
 mod run;
 mod source;
@@ -14,6 +15,7 @@ mod tools;
 
 pub use error::ExportError;
 pub use export::{ExportReport, export};
+pub use mark::mark_generated;
 pub use options::{AUDIO_BITRATE, ExportOptions, Progress, Resolution, export_bitrate, frame_size};
 pub use source::{Source, SourceResolver, probe, source_id};
 pub use tokio_util::sync::CancellationToken;

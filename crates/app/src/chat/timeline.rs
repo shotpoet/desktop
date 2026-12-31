@@ -195,15 +195,11 @@ impl ChatPanel {
         )
     }
 
-    /// 连续的思路与操作记录合成的一组：默认收起，标题为步骤数，收起时其后为最后一步的文字；展开后逐条列出
+    /// 连续的思路合成的一组：默认收起，标题为步骤数，收起时其后为最后一步的文字；展开后逐条列出
     pub(super) fn steps_row(&self, snap: &Snap, entry: &Entry, connect: bool, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let steps: Vec<&Message> = entry.steps.iter().map(|index| &snap.messages[*index]).collect();
         let last = steps[steps.len() - 1];
-        let latest = if last.kind == "thought" {
-            last.text().unwrap_or_default().to_owned()
-        } else {
-            operation_text(last.text().unwrap_or_default())
-        };
+        let latest = last.text().unwrap_or_default().to_owned();
         let key = format!("steps-{}", entry.key);
         let open = self.is_open(&key, false);
         let count = steps.len();
@@ -211,11 +207,7 @@ impl ChatPanel {
         let body = div().v_flex().children(steps.iter().enumerate().map(|(index, message)| {
             let next = index + 1 < count;
 
-            if message.kind == "thought" {
-                self.thought_row(message.text().unwrap_or_default(), next, p).into_any_element()
-            } else {
-                self.operation_row(message, next, p, cx).into_any_element()
-            }
+            self.thought_row(message.text().unwrap_or_default(), next, p)
         }));
 
         self.timeline_row(
