@@ -296,7 +296,7 @@ impl Canvas {
         self.stop_gallery(cx);
         self.viewer = None;
         self.public_share = None;
-        self.playback.clear(cx);
+        self.playback.reset(cx);
         self.access_epoch += 1;
         self.busy = false;
         self.loading = false;

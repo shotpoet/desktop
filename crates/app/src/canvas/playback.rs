@@ -1,7 +1,7 @@
 //! 节点共用一条播放通道。播放状态和波形只属于当前画布，不进入协作写入或撤销队列
 
 use super::*;
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 use stream::{Face, Input, Wave};
 use tokio::sync::Semaphore;
 
@@ -15,6 +15,11 @@ struct Track {
     asset: String,
     path: String,
     audio: bool,
+}
+
+/// 节点在屏幕上的尺寸够不够显示波形与按钮
+fn roomy((w, h): XY) -> bool {
+    w >= 92. && h >= 54.
 }
 
 impl Track {
@@ -46,6 +51,11 @@ enum Gesture {
     Seek(Rc<Track>, Bounds<Pixels>),
 }
 
+/// 同时读取的波形数，读取会解码整段声音
+const READS: usize = 2;
+/// 读取失败的波形隔这么久后再试
+const RETRY: Duration = Duration::from_secs(30);
+
 fn fraction(x: Pixels, bounds: Bounds<Pixels>) -> f64 {
     (f64::from(f32::from(x - bounds.origin.x)) / f64::from(f32::from(bounds.size.width).max(1.))).clamp(0., 1.)
 }
@@ -75,6 +85,8 @@ pub(super) struct Playback {
     face: Option<Entity<Face>>,
     gate: std::cell::OnceCell<Arc<Semaphore>>,
     waves: HashMap<Rc<Track>, Wave>,
+    reading: HashMap<Rc<Track>, Task<()>>,
+    unread: HashMap<Rc<Track>, Instant>,
     gesture: Option<Gesture>,
     board: String,
     epoch: u64,
@@ -88,19 +100,21 @@ impl Playback {
 
     fn stop(&mut self, cx: &mut App) {
         if let Some(view) = self.face.take() {
-            view.update(cx, |face, cx| {
-                if let Some(wave) = face.ui.wave {
-                    self.waves.insert(face.ui.track.clone(), wave);
-                }
-                face.stop(cx);
-            });
+            view.update(cx, |face, cx| face.stop(cx));
         }
     }
 
     pub(super) fn clear(&mut self, cx: &mut App) {
         self.stop(cx);
-        self.waves.clear();
         self.gesture = None;
+    }
+
+    /// 换画布或访问权限变化时丢弃已读取的波形
+    pub(super) fn reset(&mut self, cx: &mut App) {
+        self.clear(cx);
+        self.reading.clear();
+        self.unread.clear();
+        self.waves.clear();
     }
 
     pub(super) fn focus(&mut self, active: bool, cx: &mut App) {
@@ -147,16 +161,61 @@ impl Canvas {
             && ui::dialog::current(cx).is_none()
     }
 
-    fn track_size(&self, track: &Track) -> Option<XY> {
-        let r = self.boxes.get(&track.node)?;
+    /// 节点在屏幕上的尺寸，隐藏或在视野外时为空
+    fn shown_size(&self, id: &str) -> Option<XY> {
+        let r = self.boxes.get(id)?;
         let (x, y) = self.screen(r.x, r.y);
         let (w, h) = (r.w * self.scale, r.h * self.scale);
-        (x + w > 0.
-            && y + h > 0.
-            && x < self.visible_size().0
-            && y < self.size.1
-            && Track::from(self.node(&track.node)?).as_ref() == Some(track))
-        .then_some((w, h))
+        (x + w > 0. && y + h > 0. && x < self.visible_size().0 && y < self.size.1).then_some((w, h))
+    }
+
+    fn track_size(&self, track: &Track) -> Option<XY> {
+        let size = self.shown_size(&track.node)?;
+        (Track::from(self.node(&track.node)?).as_ref() == Some(track)).then_some(size)
+    }
+
+    /// 依次读取视野内音频节点的波形，选中的节点优先
+    fn read_waves(&mut self, cx: &mut Context<Self>) {
+        let free = READS.saturating_sub(self.playback.reading.len());
+        if free == 0 {
+            return;
+        }
+        let state = &self.playback;
+        let mut found: Vec<_> = self
+            .nodes
+            .iter()
+            .filter(|node| media(node) == "audio" && self.shown_size(key(node)).is_some_and(roomy))
+            .filter_map(Track::from)
+            .filter(|track| {
+                !state.waves.contains_key(track)
+                    && !state.reading.contains_key(track)
+                    && state.unread.get(track).is_none_or(|at| at.elapsed() > RETRY)
+            })
+            .collect();
+        found.sort_by_key(|track| !self.selected.contains(&track.node));
+        for track in found.into_iter().take(free) {
+            let Some(input) = self.playback_input(&track.path, cx) else { continue };
+            let track = Rc::new(track);
+            let ticket = track.clone();
+            let read = cx.spawn(async move |this, cx| {
+                let wave = Wave::load(input, track.asset.clone()).await;
+                let _ = this.update(cx, |this, cx| {
+                    let state = &mut this.playback;
+                    state.reading.remove(&track);
+                    if let Some(wave) = wave {
+                        if let Some(face) = state.current(&track, cx).cloned() {
+                            face.update(cx, |face, cx| face.set_wave(wave, cx));
+                        }
+                        state.unread.remove(&track);
+                        state.waves.insert(track, wave);
+                    } else {
+                        state.unread.insert(track, Instant::now());
+                    }
+                    cx.notify();
+                });
+            });
+            self.playback.reading.insert(ticket, read);
+        }
     }
 
     fn playback_card(&self, node: &Value, track: Rc<Track>, size: XY, selected: bool, cx: &Context<Self>) -> Card {
@@ -320,7 +379,7 @@ impl Canvas {
 
     pub(super) fn sync_playback(&mut self, cx: &mut Context<Self>) {
         if self.playback.board != self.board || self.playback.epoch != self.access_epoch {
-            self.playback.clear(cx);
+            self.playback.reset(cx);
             self.playback.board.clone_from(&self.board);
             self.playback.epoch = self.access_epoch;
         }
@@ -328,6 +387,9 @@ impl Canvas {
             self.playback.stop(cx);
             self.playback.gesture = None;
             return;
+        }
+        if self.drag.is_none() {
+            self.read_waves(cx);
         }
         if let Some(view) = &self.playback.face {
             let face = view.read(cx);
@@ -347,14 +409,6 @@ impl Canvas {
                 return;
             }
             self.playback.stop(cx);
-        }
-        if self.drag.is_none()
-            && let [id] = self.selected.as_slice()
-            && let Some(track) = self.node(id).and_then(Track::from)
-            && track.audio
-            && !self.playback.waves.contains_key(&track)
-        {
-            self.activate_track(Rc::new(track), cx);
         }
     }
 
