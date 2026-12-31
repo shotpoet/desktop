@@ -9,7 +9,7 @@ use shotpoet_core::{
         billing::{CreditLots, LogFilter, LogPage, OrderPage},
         channels::{Channel, ChannelInput, OwnModel, OwnModelInput, Provider},
         mcp::{AuthorizedApp, CreatedToken, Grant, Limits},
-        models::Model,
+        models::{Availability, Model},
         referral::Referral,
         site::SupportLinks,
         teams::Member,
@@ -62,6 +62,7 @@ pub struct AccountState {
     pub models: Vec<Model>,
     pub(crate) models_loaded_at: i64,
     pub(crate) models_loading: bool,
+    availability: Option<Availability>,
     pub lots: Load<CreditLots>,
     pub logs: Load<LogPage>,
     pub orders: Load<OrderPage>,
@@ -121,6 +122,7 @@ impl AppStore {
         self.load_profile(cx);
         self.load_models(cx);
         self.check_update(cx);
+        self.watch_availability(cx);
 
         let client = self.client.clone();
         self.task(cx, async move { client.support_links().await }, |this, result, cx| {
@@ -270,6 +272,36 @@ impl AppStore {
             }
         })
         .detach();
+    }
+
+    /// 每 30 秒读取一次生成的开放状态，读取失败时保留上次的状态
+    fn watch_availability(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            while let Ok(client) = this.read_with(cx, |this, _| this.client.clone()) {
+                let result = shotpoet_core::spawn(async move { client.generation_availability().await }).await;
+                if let Ok(Ok(state)) = result {
+                    let _ = this.update(cx, |this, cx| {
+                        if this.acct.availability.as_ref() != Some(&state) {
+                            this.acct.availability = Some(state);
+                            cx.notify();
+                        }
+                    });
+                }
+                cx.background_executor().timer(Duration::from_secs(30)).await;
+            }
+        })
+        .detach();
+    }
+
+    /// 不能生成时的说明。暂停时依次取当前语言与英文的维护说明，都没有填写时用默认说明
+    pub(crate) fn generation_notice(&self) -> Option<String> {
+        let state = self.acct.availability.as_ref().filter(|state| !state.available)?;
+        if !state.paused {
+            return Some(t("system.generation.unavailable"));
+        }
+        let message =
+            [crate::i18n::language().code(), "en"].into_iter().filter_map(|code| state.messages.get(code)).find(|m| !m.is_empty());
+        Some(message.cloned().unwrap_or_else(|| t("system.generation.paused")))
     }
 
     pub fn generation_balance(&self) -> i64 {

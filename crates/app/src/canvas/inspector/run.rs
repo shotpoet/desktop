@@ -233,6 +233,9 @@ impl Canvas {
         {
             return Some(t("canvasAgent.activity.changed"));
         }
+        if let Some(notice) = self.store.read(cx).generation_notice() {
+            return Some(notice);
+        }
         let ready = rows.iter().filter(|row| row.blocked.is_none());
         if self.inspector.run.latest["status"] == "running" {
             return Some(t("canvas.run.active"));
@@ -352,7 +355,7 @@ impl Canvas {
             list = list.child(div().t_body().text_color(p.secondary).child(t("canvas.run.removedNode")));
         }
         let issue = self.plan_issue(&rows, cx);
-        let reading = rows.iter().any(|row| row.reading);
+        let waiting = issue.is_some();
         let disabled = issue.is_some() || self.busy || self.loading || self.inspector.catalog.pending.is_some();
         let panel = div()
             .v_flex()
@@ -392,7 +395,7 @@ impl Canvas {
                         panel.child(
                             button::dark("confirm-plan", t_with("canvas.run.start", &[("count", count.to_string())]))
                                 .disabled(disabled)
-                                .busy(reading)
+                                .busy(waiting)
                                 .on_click(cx.listener(move |this, _, _, cx| this.start_plan(&rows, cx))),
                         )
                     }),

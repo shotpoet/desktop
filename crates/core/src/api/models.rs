@@ -267,7 +267,7 @@ pub fn default_model(models: &[Model], kind: Kind) -> Option<&Model> {
 }
 
 /// 生成的开放状态：`paused` 为暂停受理，`messages` 为各语言的维护说明
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 pub struct Availability {
     #[serde(default)]
     pub available: bool,

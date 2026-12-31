@@ -717,7 +717,10 @@ impl Canvas {
     }
 
     fn blocked(&self, value: &Value, cx: &App) -> Option<String> {
-        self.blocked_draft(value, &[], cx)
+        self.store
+            .read(cx)
+            .generation_notice()
+            .or_else(|| self.blocked_draft(value, &[], cx))
             .or_else(|| self.reading_length(value, cx).map(|_| t("canvas.run.reading")))
             .or_else(|| self.credit_issue(std::iter::once(value), cx))
     }
