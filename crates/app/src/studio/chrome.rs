@@ -47,7 +47,7 @@ impl Studio {
         let p = cx.theme();
         editor.set_colors(p.dark, palette(p));
         let store = self.store.read(cx);
-        let progress = match store.export.job.as_ref().map(|job| &job.phase) {
+        let progress = match self.cut.as_ref().and(store.export.job.as_ref()).map(|job| &job.phase) {
             Some(ExportPhase::Rendering(share)) => format!("{:.0}% · {}", share * 100., t("common.cancel")),
             Some(ExportPhase::Uploading | ExportPhase::Saving | ExportPhase::Preparing { .. }) => t("common.cancel"),
             _ => String::new(),
@@ -56,9 +56,9 @@ impl Studio {
             back: t("studio.back").into(),
             local: t("studio.local").into(),
             saving: t("studio.saving").into(),
-            media: t("studio.media").into(),
+            media: t(if self.cut.is_none() { "studio.importFiles" } else { "studio.media" }).into(),
             projects: t("studio.projects").into(),
-            publish: t("studio.publish").into(),
+            publish: t(if self.cut.is_none() { "studio.newProject" } else { "studio.publish" }).into(),
             progress: progress.into(),
         });
     }
@@ -74,7 +74,9 @@ impl Studio {
             Action::CloseWindow => window.defer(cx, crate::root::Root::close_window),
             Action::Projects => self.open_projects(cx),
             Action::OpenProject(path) => self.switch_project(Some(path), window, cx),
+            Action::Media if self.cut.is_none() => self.import_files(cx),
             Action::Media => self.open_library(cx),
+            Action::Publish if self.cut.is_none() => self.switch_project(None, window, cx),
             Action::Publish if self.store.read(cx).export.job.as_ref().is_some_and(|j| j.busy()) => {
                 self.store.update(cx, AppStore::cancel_export)
             }

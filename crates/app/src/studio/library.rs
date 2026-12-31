@@ -87,6 +87,23 @@ impl Entry {
 }
 
 impl Studio {
+    pub(super) fn import_files(&self, cx: &mut Context<Self>) {
+        let project = self.path.clone();
+        let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                if this.path == project
+                    && this.available(this.store.read(cx))
+                    && let Some(editor) = &this.editor
+                {
+                    editor.import(paths);
+                }
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn open_library(&mut self, cx: &mut Context<Self>) {
         if self.library.visible {
             return;
@@ -148,7 +165,7 @@ impl Studio {
             let _ = this.update(cx, |this, cx| {
                 this.library.pending = None;
                 match result {
-                    Ok(paths) if this.store.read(cx).media_files().active() && this.store.read(cx).cut_is_open(&this.cut) => {
+                    Ok(paths) if this.available(this.store.read(cx)) => {
                         if let Some(editor) = &this.editor {
                             editor.import(paths);
                         }

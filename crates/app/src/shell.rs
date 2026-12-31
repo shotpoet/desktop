@@ -584,6 +584,29 @@ impl Shell {
                             .child(div().truncate().child(t("nav.canvas")))
                             .on_click(cx.listener(|this, _, _, cx| this.canvas_projects(cx))),
                     )
+                    .child(
+                        div()
+                            .id("sidebar-editing")
+                            .h(px(32.))
+                            .h_flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .px(px(8.))
+                            .rounded(px(8.))
+                            .t_body()
+                            .cursor_pointer()
+                            .text_color(p.secondary)
+                            .hover(|item| item.bg(p.alpha1).text_color(p.primary))
+                            .child(icon("agent-editing", 16, p.secondary))
+                            .child(div().truncate().child(t("nav.editing")))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                if !this.store.read(cx).acct.removing_devices {
+                                    this.choosing = None;
+                                    this.store.update(cx, |store, _| store.start.navigation += 1);
+                                    crate::studio::open_local(this.store.clone(), window, cx);
+                                }
+                            })),
+                    )
                     .child(div().mt(px(16.)).mb(px(4.)).px(px(8.)).t_caption().text_color(p.tertiary).child(t("desktop.sidebar.projects")))
                     .child(
                         div()

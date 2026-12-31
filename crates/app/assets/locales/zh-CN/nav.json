@@ -5,6 +5,7 @@
   "library": "资源库",
   "agent": "Agent",
   "canvas": "画布",
+  "editing": "剪辑",
   "beta": "beta",
   "buyCredits": "购买积分",
   "buyCreditsDiscount": "购买积分，立减 {discount}%",

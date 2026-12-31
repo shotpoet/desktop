@@ -5,6 +5,7 @@
   "library": "Biblioteca",
   "agent": "Agente",
   "canvas": "Lienzo",
+  "editing": "Edición",
   "beta": "beta",
   "buyCredits": "Comprar créditos",
   "buyCreditsDiscount": "Comprar créditos, {discount}% de descuento",

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use sha2::{Digest, Sha256};
-use shotpoet_editor::{Edit, Layout};
+use shotpoet_editor::{Layout, Timeline, empty_timeline};
 use shotpoet_engine::studio::{Media, Project};
 use shotpoet_exporter::{CancellationToken, Resolution, frame_size};
 
@@ -14,19 +14,38 @@ use crate::store::{AppStore, EditFormat, Materials, default_resolution};
 
 pub(super) struct Source {
     pub folder: PathBuf,
-    pub edit: Edit,
-    pub format: EditFormat,
-    pub materials: Materials,
+    pub name: String,
+    pub cut: Option<String>,
+    timeline: Timeline,
+    format: EditFormat,
+    materials: Option<Materials>,
     names: std::collections::HashMap<String, String>,
 }
 
+pub(super) fn local_root(store: &AppStore) -> PathBuf {
+    let scope = Sha256::digest(store.storage_scope());
+    shotpoet_core::paths::data_dir().join("studio/local").join(format!("{scope:x}"))
+}
+
 impl Source {
+    pub fn local(store: &AppStore) -> Self {
+        Self {
+            folder: local_root(store),
+            name: format!("{} 1", t("nav.editing")),
+            cut: None,
+            timeline: empty_timeline(),
+            format: EditFormat { ratio: 16. / 9., ratio_label: "16:9".into(), resolution: "1080p".into() },
+            materials: None,
+            names: Default::default(),
+        }
+    }
+
     pub fn of(store: &AppStore) -> Option<Self> {
         let board = store.board.as_ref()?;
         let edit = store.current_edit()?;
         let format = store.cut_format(board, &edit.episode, &edit.timeline);
-        let key =
-            serde_json::to_vec(&(store.storage_scope(), &store.project, &store.canvas_board, &edit.episode, store.open_cut_id()?)).ok()?;
+        let cut = store.open_cut_id()?;
+        let key = serde_json::to_vec(&(store.storage_scope(), &store.project, &store.canvas_board, &edit.episode, &cut)).ok()?;
         let folder = shotpoet_core::paths::data_dir().join("studio/projects").join(format!("{:x}", Sha256::digest(key)));
         let names = edit
             .timeline
@@ -36,7 +55,7 @@ impl Source {
             .filter(|item| item.has_source())
             .map(|item| (item.key.clone(), store.clip_name(item)))
             .collect();
-        Some(Self { folder, edit, format, names, materials: store.materials()? })
+        Some(Self { folder, name: edit.name, cut: Some(cut), timeline: edit.timeline, format, names, materials: Some(store.materials()?) })
     }
 
     pub async fn prepare(self, folder: PathBuf, cancel: CancellationToken, progress: editors::Progress) -> Result<PathBuf> {
@@ -50,10 +69,10 @@ impl Source {
             );
             return Ok(folder);
         }
-        let edit = self.edit;
-        let project = if edit.timeline.tracks.iter().any(|track| !track.items.is_empty()) {
+        let project = if self.timeline.tracks.iter().any(|track| !track.items.is_empty()) {
+            let materials = self.materials.context("Missing project media")?;
             Some(
-                editors::Project::prepare(edit.name.clone(), edit.timeline.clone(), false, self.format.clone(), self.materials, &progress)
+                editors::Project::prepare(self.name.clone(), self.timeline.clone(), false, self.format.clone(), materials, &progress)
                     .await?,
             )
         } else {
@@ -87,9 +106,9 @@ impl Source {
                 }
             }
             Project {
-                name: &edit.name,
+                name: &self.name,
                 size,
-                timeline: project.as_ref().map_or(&edit.timeline, |p| &p.timeline),
+                timeline: project.as_ref().map_or(&self.timeline, |p| &p.timeline),
                 layout: project.as_ref().map_or(&layout, |p| &p.layout),
                 media: &media,
                 indices,

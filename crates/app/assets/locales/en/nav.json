@@ -5,6 +5,7 @@
   "library": "Library",
   "agent": "Agent",
   "canvas": "Canvas",
+  "editing": "Video editor",
   "beta": "beta",
   "buyCredits": "Buy credits",
   "buyCreditsDiscount": "Buy credits, {discount}% off",

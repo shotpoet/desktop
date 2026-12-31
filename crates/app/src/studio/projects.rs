@@ -1,4 +1,4 @@
-//! 当前方案下的本机工程，包括从时间线和模板各自创建的版本
+//! 侧栏和各剪辑方案分别管理本机工程
 
 use super::*;
 use crate::ui::icon;
@@ -41,10 +41,7 @@ impl Studio {
     }
 
     pub(super) fn switch_project(&mut self, path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
-        let store = self.store.read(cx);
-        let Some(mut source) =
-            project::Source::of(store).filter(|s| self.path.parent() == Some(s.folder.as_path()) && store.cut_is_open(&self.cut))
-        else {
+        let Some(mut source) = self.source(cx) else {
             toast::error(cx, t("studio.closed"));
             return;
         };
@@ -62,14 +59,14 @@ impl Studio {
                 return;
             }
             None => {
-                let count = self.projects.as_ref().map_or(0, Vec::len);
-                source.edit.name = format!("{} · {}", source.edit.name, count + 1);
+                let next = self.projects.as_ref().map_or_else(|| entries(&source.folder).len(), Vec::len) + 1;
+                source.name =
+                    if self.cut.is_none() { format!("{} {next}", t("nav.editing")) } else { format!("{} · {next}", source.name) };
                 source.folder.join(shotpoet_editor::new_key())
             }
         };
         if self.finish(cx) {
             self.path = target;
-            self.title = source.edit.name.clone();
             self.start(source, window, cx);
         }
     }
@@ -121,7 +118,7 @@ impl Studio {
                     .gap_2()
                     .p_5()
                     .child(div().t_heading().child(t("studio.projects")))
-                    .child(div().t_body().text_color(p.secondary).child(t("studio.projectHint"))),
+                    .when(self.cut.is_some(), |d| d.child(div().t_body().text_color(p.secondary).child(t("studio.projectHint")))),
             )
             .child(list)
             .child(
@@ -134,11 +131,14 @@ impl Studio {
                         this.projects = None;
                         cx.notify();
                     })))
-                    .child(button::primary("studio-project-new", t("studio.new")).small().icon("plus").on_click(cx.listener(
-                        |this, _, window, cx| {
-                            this.switch_project(None, window, cx);
-                        },
-                    ))),
+                    .child(
+                        button::primary("studio-project-new", t(if self.cut.is_some() { "studio.new" } else { "studio.newProject" }))
+                            .small()
+                            .icon("plus")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.switch_project(None, window, cx);
+                            })),
+                    ),
             );
         div().absolute().inset_0().occlude().flex().items_center().justify_center().bg(p.overlay_image).child(panel).into_any_element()
     }

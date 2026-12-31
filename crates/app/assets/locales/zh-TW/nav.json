@@ -5,6 +5,7 @@
   "library": "資源庫",
   "agent": "Agent",
   "canvas": "畫布",
+  "editing": "剪輯",
   "beta": "beta",
   "buyCredits": "購買點數",
   "buyCreditsDiscount": "購買點數，省 {discount}%",

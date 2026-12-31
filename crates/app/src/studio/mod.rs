@@ -56,6 +56,19 @@ pub(crate) fn open(store: Entity<AppStore>, window: &mut Window, cx: &mut App) {
         return;
     }
     let Some(source) = project::Source::of(store.read(cx)) else { return };
+    launch(store, source, window, cx);
+}
+
+/// 侧栏入口使用当前工作区的本机工程，与已选项目的剪辑方案分开
+pub(crate) fn open_local(store: Entity<AppStore>, window: &mut Window, cx: &mut App) {
+    if active(cx).is_some() {
+        return;
+    }
+    let source = project::Source::local(store.read(cx));
+    launch(store, source, window, cx);
+}
+
+fn launch(store: Entity<AppStore>, source: project::Source, window: &mut Window, cx: &mut App) {
     store.update(cx, |s, cx| {
         s.editing.playing = false;
         s.pause_preview(cx);
@@ -115,7 +128,7 @@ pub(crate) struct Studio {
     store: Entity<AppStore>,
     editor: Option<Rc<Editor>>,
     title: String,
-    cut: String,
+    cut: Option<String>,
     path: std::path::PathBuf,
     error: Option<String>,
     focus: FocusHandle,
@@ -153,8 +166,8 @@ impl Studio {
         let mut view = Self {
             store,
             editor: None,
-            title: source.edit.name.clone(),
-            cut: crate::store::editing::edit_id(&source.edit),
+            title: String::new(),
+            cut: source.cut.clone(),
             path: project::current(&source.folder),
             error: None,
             focus: cx.focus_handle(),
@@ -174,6 +187,11 @@ impl Studio {
 
     fn start(&mut self, source: project::Source, window: &mut Window, cx: &mut Context<Self>) {
         self.error = None;
+        self.title = if self.path.is_symlink() {
+            source.name.clone()
+        } else {
+            studio::describe(&self.path).map_or_else(|| source.name.clone(), |(name, _, _)| name)
+        };
         window.focus(&self.focus, cx);
         let media = self.store.read(cx).media_files();
         let path = self.path.clone();
@@ -207,9 +225,27 @@ impl Studio {
         cx.notify();
     }
 
-    fn mount(&mut self, path: &std::path::Path, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+    fn available(&self, store: &AppStore) -> bool {
+        store.media_files().active()
+            && match &self.cut {
+                Some(cut) => store.cut_is_open(cut),
+                None => self.path.parent() == Some(project::local_root(store).as_path()),
+            }
+    }
+
+    fn source(&self, cx: &App) -> Option<project::Source> {
         let store = self.store.read(cx);
-        if !store.media_files().active() || !store.cut_is_open(&self.cut) {
+        if !self.available(store) {
+            return None;
+        }
+        match &self.cut {
+            Some(_) => project::Source::of(store).filter(|s| self.path.parent() == Some(s.folder.as_path())),
+            None => Some(project::Source::local(store)),
+        }
+    }
+
+    fn mount(&mut self, path: &std::path::Path, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+        if !self.available(self.store.read(cx)) {
             return Err(t("studio.closed"));
         }
         let editor = if let Some(current) = &cx.global::<Workspace>().editor {
@@ -290,7 +326,7 @@ impl Studio {
             return;
         };
         let store = self.store.read(cx);
-        if !store.cut_is_open(&self.cut) {
+        if self.cut.is_none() || !self.available(store) {
             toast::error(cx, t("canvasCuts.review"));
             return;
         }
@@ -379,7 +415,7 @@ impl Render for Studio {
                 })))
                 .when(self.editor.is_none(), |d| {
                     d.child(button::primary("studio-retry", t("studio.retry")).on_click(cx.listener(|this, _, window, cx| {
-                        if let Some(source) = project::Source::of(this.store.read(cx)) {
+                        if let Some(source) = this.source(cx) {
                             this.start(source, window, cx)
                         }
                     })))
