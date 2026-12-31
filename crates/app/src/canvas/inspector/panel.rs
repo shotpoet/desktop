@@ -366,7 +366,7 @@ impl Canvas {
                     button::outline("append-input", t("canvas.wire.addInput"))
                         .small()
                         .icon("plus")
-                        .disabled(self.fetching || edit.save_error.is_some())
+                        .disabled(edit.save_error.is_some())
                         .on_click(cx.listener(|this, _, window, cx| this.open_inputs(false, window, cx))),
                 )
             })

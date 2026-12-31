@@ -111,7 +111,7 @@ impl Canvas {
     }
 
     pub(in crate::canvas) fn cancel_action(&self, node: &Value, p: Palette, cx: &Context<Self>) -> Option<Stateful<Div>> {
-        if self.busy || self.fetching {
+        if self.busy {
             return None;
         }
         let cancel = self.cancellation(node, cx)?;
@@ -152,7 +152,7 @@ impl Canvas {
             }
             footer = footer.child(
                 button::outline("canvas-cancel-generation", t("agent.assets.cancelGeneration"))
-                    .disabled(self.busy || self.fetching)
+                    .disabled(self.busy)
                     .on_click(cx.listener(move |this, _, _, cx| this.cancel_generation(cancel.clone(), cx))),
             );
         }
@@ -161,7 +161,7 @@ impl Canvas {
 
     fn cancel_generation(&mut self, cancel: Cancel, cx: &mut Context<Self>) {
         self.panel = None;
-        if self.busy || self.fetching || !cancel.current(self, cx) {
+        if self.busy || !cancel.current(self, cx) {
             cx.notify();
             return;
         }

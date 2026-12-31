@@ -158,10 +158,13 @@ impl Picker {
         cx.notify();
     }
 
-    pub(super) fn retry_segments(&mut self, saved: usize, cx: &mut Context<Self>) {
-        if saved > 0 && saved < self.segments.len() {
-            self.segments.drain(..saved);
-            self.seek(self.segments[0].start, cx);
+    /// 移除已保存的时段，保留其余的供重试
+    pub(super) fn retry_segments(&mut self, saved: &[(f64, f64)], cx: &mut Context<Self>) {
+        self.segments.retain(|s| !saved.contains(&(s.start, s.end)));
+        if !saved.is_empty()
+            && let Some(first) = self.segments.first()
+        {
+            self.seek(first.start, cx);
         }
         self.set_saving(false, cx);
     }

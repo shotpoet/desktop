@@ -395,7 +395,9 @@ impl Canvas {
                     if let Some(label) = self.existing_label(node, cx) {
                         body = body.child(
                             item("replace", label)
-                                .when(self.busy || self.fetching || self.in_run(key(node)), |row| row.opacity(0.5).cursor_default())
+                                .when(self.busy || self.slots.held(key(node), media::Op::Replace) || self.in_run(key(node)), |row| {
+                                    row.opacity(0.5).cursor_default()
+                                })
                                 .on_click(cx.listener(|this, _, window, cx| this.start_replace(window, cx))),
                         );
                     }

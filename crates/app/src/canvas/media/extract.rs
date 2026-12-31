@@ -93,6 +93,14 @@ impl Derivative {
         })
     }
 
+    /// 用户仍停在原节点上，没有选中其他节点，也没有打开编辑窗口
+    pub(in crate::canvas) fn watched(&self, canvas: &Canvas) -> bool {
+        canvas.selected.iter().all(|id| *id == self.placement.id)
+            && canvas.viewer.is_none()
+            && !canvas.studio.active()
+            && !canvas.eraser.active()
+    }
+
     pub(in crate::canvas) fn matches(&self, snapshot: &Snapshot) -> bool {
         self.placement.remote(snapshot).is_some_and(|node| match &self.source {
             Source::Media(original) => original.matches(node),
@@ -105,6 +113,7 @@ impl Canvas {
     pub(in crate::canvas) fn derive_media(
         &mut self,
         original: impl Into<Source>,
+        op: Op,
         work: impl Future<Output = (Vec<(usize, Upload)>, Option<Error>)> + Send + 'static,
         finish: impl FnOnce(&mut Self, bool, &[usize], &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
@@ -115,7 +124,7 @@ impl Canvas {
         };
         let scope = Scope::new(self, cx);
         let epoch = self.access_epoch;
-        self.fetching = true;
+        let slot = self.slots.take(&source.placement.id, op);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let verify = scope.clone();
@@ -152,7 +161,7 @@ impl Canvas {
                 if this.access_epoch != epoch {
                     return;
                 }
-                this.fetching = false;
+                drop(slot);
                 if !scope.current(this, cx) || matches!(error, Some(Error::WorkspaceGone | Error::Unauthorized)) {
                     if matches!(error, Some(Error::Unauthorized)) {
                         this.store.update(cx, |_, cx| cx.emit(SessionExpired));

@@ -98,13 +98,20 @@ impl Canvas {
         if self.closing || self.failed {
             return true;
         }
+        let id = crate::canvas::key(node);
+        let busy = |op| self.slots.held(id, op);
         match key {
             "history" => array(&node["versions"]).len() < 2 || !array(&node["versions"]).contains(&node["generation"]["key"]),
             "download" => !self.can_download_selection(),
             "timeline" => self.clips().is_empty(),
             "more" | "arrange" | "info" | "fullscreen" => false,
-            "finalize" | "replace" | "source" => self.fetching || self.busy || self.loading,
-            _ => self.fetching,
+            "finalize" => busy(Op::Finalize) || self.busy || self.loading,
+            "replace" => self.slots.on(id) || self.busy || self.loading,
+            "source" => self.replaceable_source(node).is_some_and(|n| self.slots.on(crate::canvas::key(n))) || self.busy || self.loading,
+            _ if busy(Op::Replace) => true,
+            "audio" => busy(Op::Audio),
+            "crop" | "split" | "turnLeft" | "turnRight" | "flipHorizontal" | "flipVertical" => busy(Op::Picture),
+            _ => false,
         }
     }
 
@@ -196,7 +203,7 @@ impl Canvas {
                             toast::error(cx, t("canvas.history.changed"));
                             return;
                         }
-                        if this.realtime() && this.operation_available(op, true) && !this.fetching && !this.closing {
+                        if this.realtime() && this.operation_available(op, true) && !this.closing {
                             this.sources = this.selected.clone();
                             this.anchor = None;
                             this.create("video", Some(op), cx);

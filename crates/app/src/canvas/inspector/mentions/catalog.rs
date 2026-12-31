@@ -140,13 +140,7 @@ impl Canvas {
     pub(in crate::canvas::inspector) fn preset_sources(&self) -> HashMap<String, (String, Value)> {
         let mut sources = HashMap::new();
         let Some(edit) = &self.inspector.active else { return sources };
-        if self.studio.active()
-            || self.loading
-            || self.failed
-            || self.busy
-            || self.fetching
-            || params::counts(&edit.value["inputs"]).end_frame
-        {
+        if self.studio.active() || self.loading || self.failed || self.busy || params::counts(&edit.value["inputs"]).end_frame {
             return sources;
         }
         let mut seen = HashSet::new();

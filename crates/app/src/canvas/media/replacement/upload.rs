@@ -47,7 +47,7 @@ impl Canvas {
     }
 
     pub(super) fn confirm_upload(&mut self, expected: Replacement, source: Source, cx: &mut Context<Self>) {
-        if !expected.selected(self, cx) || self.busy || self.fetching {
+        if !expected.selected(self, cx) || self.busy {
             return toast::error(cx, t("canvasReplace.changed"));
         }
         let mut warnings = Vec::new();
@@ -76,14 +76,14 @@ impl Canvas {
     }
 
     fn apply_upload(&mut self, mut expected: Replacement, source: Source, cx: &mut Context<Self>) {
-        if !self.can_import(cx) || !expected.selected(self, cx) || self.busy || self.fetching {
+        if !self.can_import(cx) || !expected.selected(self, cx) || self.busy {
             return toast::error(cx, t("canvasReplace.changed"));
         }
         let file = match source {
             Source::Library(asset) => return self.replace_content(expected, asset, cx),
             Source::Local(file) => file,
         };
-        self.fetching = true;
+        let slot = self.slots.take(&expected.id, Op::Replace);
         cx.notify();
         let epoch = self.access_epoch;
         cx.spawn(async move |this, cx| {
@@ -98,7 +98,7 @@ impl Canvas {
                     this.store.update(cx, |_, cx| cx.emit(SessionExpired));
                 }
                 match this.check_media_access(snapshot, cx) {
-                    Ok(s) if !this.busy && expected.selected(this, cx) && expected.matches(&s) => {
+                    Ok(s) if expected.current(this, cx) && !expected.unsaved(this) && expected.matches(&s) => {
                         toast::show(cx, t_with("library.tile.uploading", &[("name", file.name.clone())]), false);
                         return true;
                     }
@@ -124,11 +124,15 @@ impl Canvas {
             } else {
                 None
             };
+            // 其他节点的写入进行中时等它结束，再提交这次替换
+            while this.update(cx, |this, _| this.access_epoch == epoch && this.busy).unwrap_or_default() {
+                cx.background_executor().timer(Duration::from_millis(60)).await;
+            }
             let _ = this.update(cx, |this, cx| {
                 if this.access_epoch != epoch {
                     return;
                 }
-                this.fetching = false;
+                drop(slot);
                 let Some(result) = result else {
                     this.cancel_close();
                     cx.notify();
@@ -148,7 +152,7 @@ impl Canvas {
                             && json!(item.kind) == expected.kind =>
                     {
                         this.save_uploaded(&item, cx);
-                        if !this.busy && expected.selected(this, cx) {
+                        if expected.settled(this, cx) {
                             expected.uploaded = true;
                             this.replace_content(expected, item.output.id, cx);
                             None

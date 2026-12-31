@@ -132,7 +132,7 @@ impl Review {
 
 impl Canvas {
     pub(super) fn open_refine_dialog(&mut self, tool: Tool, index: Option<u64>, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.owner() || self.studio.active() || self.studio.saving || self.fetching || self.closing || self.selected.len() != 1 {
+        if !self.owner() || self.studio.active() || self.studio.saving || self.closing || self.selected.len() != 1 {
             return false;
         }
         let Some(node) = self.node(&self.selected[0]).filter(|node| !self.in_run(key(node))) else { return false };

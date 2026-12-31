@@ -20,6 +20,12 @@ struct Resume {
     sent: Option<(Value, String)>,
 }
 
+impl EraseState {
+    pub(in crate::canvas) fn active(&self) -> bool {
+        self.active.is_some()
+    }
+}
+
 struct Editor {
     board: String,
     video: Original,
@@ -100,7 +106,7 @@ impl Canvas {
     }
 
     pub(in crate::canvas) fn open_erase(&mut self, precise: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.owner() || self.closing || self.fetching || self.eraser.active.is_some() || self.studio.active() || self.viewer.is_some() {
+        if !self.owner() || self.closing || self.eraser.active.is_some() || self.studio.active() || self.viewer.is_some() {
             return;
         }
         let [id] = self.selected.as_slice() else { return };
@@ -123,13 +129,13 @@ impl Canvas {
             .unwrap_or_else(|| Resume { draft: Draft::new(precise, time), sent: None });
         let dialog = cx.new(|cx| EraseDialog::from_source(self.store.clone(), video.name.clone(), source, quote, draft, cx));
         cx.subscribe_in(&dialog, window, |this, view, _: &Close, window, cx| {
-            if this.current_erase(view) && !this.fetching {
+            if this.current_erase(view) && !this.erasing() {
                 this.dismiss_erase(window, cx);
             }
         })
         .detach();
         cx.subscribe_in(&dialog, window, move |this, view, action: &Action, window, cx| {
-            if !this.current_erase(view) || this.fetching {
+            if !this.current_erase(view) || this.erasing() {
                 return;
             }
             match action {
@@ -149,6 +155,11 @@ impl Canvas {
         self.eraser.active = Some(Editor { board: self.board.clone(), video, version, chosen, precise, dialog, sent });
         self.store.update(cx, |store, cx| store.load_profile(cx));
         cx.notify();
+    }
+
+    /// 擦除窗口的请求正在提交
+    fn erasing(&self) -> bool {
+        self.eraser.active.as_ref().is_some_and(|editor| self.slots.held(&editor.video.node, Op::Erase))
     }
 
     fn current_erase(&self, view: &Entity<EraseDialog>) -> bool {
@@ -175,7 +186,7 @@ impl Canvas {
             self.fetch_erase_quote(cx);
         }
         let editor = self.eraser.active.as_ref()?;
-        if !self.fetching && !editor.valid(self) {
+        if !self.erasing() && !editor.valid(self) {
             self.eraser.active = None;
             if self.owner() {
                 toast::error(cx, t("canvas.history.changed"));

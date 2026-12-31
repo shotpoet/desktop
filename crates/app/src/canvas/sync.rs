@@ -300,7 +300,7 @@ impl Canvas {
         self.access_epoch += 1;
         self.busy = false;
         self.loading = false;
-        self.fetching = false;
+        self.slots = Default::default();
         self.cancel_close();
         if self.guest && ui::dialog::current(cx).is_some() {
             ui::dialog::cancel(cx);
@@ -1143,7 +1143,7 @@ impl Canvas {
             return;
         }
         let Some((command, direction)) = self.next_write(cx) else {
-            if self.closing && !self.fetching {
+            if self.closing && !self.slots.active() {
                 self.close(cx);
             } else if self.refresh_pending {
                 self.refresh(cx);
@@ -1774,10 +1774,13 @@ impl Canvas {
         } else if let Some(source) = path.strip_suffix("/expand").and_then(|p| p.rsplit('/').next()) {
             self.expansion_created(source, reply, cx);
         } else if path.ends_with("/nodes/batch") || path.ends_with("/restore") {
+            let reshoot = self.reshoot_pending.first().is_some_and(|id| id == key(&command.body["nodes"][0]));
             let mut attaching = if let Some(Completion::Attach(link)) = command.on_success.as_deref() {
                 self.imports.ready = Some(link.clone());
                 true
-            } else if matches!(command.on_success.as_deref(), Some(Completion::MarkedStill)) {
+            } else if matches!(command.on_success.as_deref(), Some(Completion::MarkedStill))
+                || matches!(command.guard.as_deref(), Some(Guard::Derive(source)) if !reshoot && !source.watched(self))
+            {
                 true
             } else {
                 self.selected = array(&reply["nodes"]).iter().map(|n| key(n).to_owned()).collect();
@@ -1796,7 +1799,7 @@ impl Canvas {
                 if !attaching {
                     self.bring_into_view();
                 }
-                if self.reshoot_pending.first().is_some_and(|id| id == key(&command.body["nodes"][0])) {
+                if reshoot {
                     self.reshoot_pending.clear();
                     self.close_photo(true, cx);
                     if matches!(command.guard.as_deref(), Some(Guard::Derive(source)) if source.current(self)) {

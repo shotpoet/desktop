@@ -175,7 +175,7 @@ impl Canvas {
         cx: &mut Context<Self>,
     ) -> Result<(Value, Vec<UploadFile>), Error> {
         let snapshot = self.check_media_access(check.snapshot, cx)?;
-        if !scope.current(self, cx) || !self.studio.saving || self.busy || self.closing || self.failed || !order.valid(self, &snapshot) {
+        if !scope.current(self, cx) || !self.studio.saving || self.closing || self.failed || !order.valid(self, &snapshot) {
             self.load(true, cx);
             return Err(changed());
         }

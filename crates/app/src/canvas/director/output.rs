@@ -96,7 +96,7 @@ impl Canvas {
         let Some(studio) = &self.director else { return };
         let (frame, shot, drafts) = (studio.still(), studio.shot, studio.drafts);
         let (id, scene, kinds) = (studio.id.clone(), studio.scene.clone(), studio.outputs.clone());
-        if self.fetching || !self.owner() || self.node(&id).is_none() || kinds.is_empty() {
+        if self.director_job.is_some() || !self.owner() || self.node(&id).is_none() || kinds.is_empty() {
             return;
         }
         let drafts = drafts && self.director_draftable(&kinds, cx);
@@ -104,7 +104,7 @@ impl Canvas {
             return toast::error(cx, t("canvas.history.changed"));
         };
         let scope = media::Scope::new(self, cx);
-        self.fetching = true;
+        let slot = self.slots.take(&id, media::Op::Render);
         let cancel = CancellationToken::new();
         let progress = Arc::new(AtomicUsize::new(0));
         self.director_job = Some(Job { node: id, cancel: cancel.clone(), progress: progress.clone(), uploading: false });
@@ -204,7 +204,7 @@ impl Canvas {
                 }
                 let cancelled = cancel.is_cancelled();
                 this.director_job = None;
-                this.fetching = false;
+                drop(slot);
                 let mut opened = this.director.as_mut().filter(|d| d.job.as_ref().is_some_and(|job| Arc::ptr_eq(job, &ticket)));
                 if let Some(d) = &mut opened {
                     d.job = None;

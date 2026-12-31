@@ -803,7 +803,7 @@ impl Canvas {
                 }
                 side.child(choices).child(
                     button::primary("d-render", t_with("canvas.director.renderCount", &[("count", d.outputs.len().to_string())]))
-                        .disabled(d.outputs.is_empty() || d.locked() || self.fetching || d.issue.is_some() || d.failures > 0)
+                        .disabled(d.outputs.is_empty() || d.locked() || self.director_job.is_some() || d.issue.is_some() || d.failures > 0)
                         .fill()
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.focus.focus(window, cx);

@@ -6,7 +6,7 @@ mod tools;
 
 use super::*;
 use crate::ui::{menu, popup::BoundsCell};
-use media::Original;
+use media::{Op, Original};
 use refine::Tool;
 use repaint::Picture;
 use std::sync::Arc;
@@ -235,7 +235,7 @@ impl Canvas {
     }
 
     fn open_photo(&mut self, mode: &'static str, index: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.owner() || self.fetching || self.studio.saving || self.studio.active() || self.closing {
+        if !self.owner() || self.studio.saving || self.studio.active() || self.closing {
             return;
         }
         let Some(mut node) = self.selected.first().and_then(|id| self.node(id)).cloned() else { return };
@@ -677,7 +677,8 @@ impl Canvas {
             self.selected.first().and_then(|id| self.node(id))
         }
         .and_then(Original::picture);
-        let Some(original) = original.filter(|_| self.owner() && !self.fetching && !self.studio.saving) else {
+        let Some(original) = original.filter(|image| self.owner() && !self.studio.saving && !self.slots.held(&image.node, Op::Picture))
+        else {
             if let Some(editor) = paint {
                 editor.update(cx, |paint, cx| paint.reset_busy(cx));
             }
@@ -722,10 +723,11 @@ impl Canvas {
         };
         self.derive_media(
             original,
+            Op::Picture,
             work,
             move |this, done, saved, cx| {
-                this.studio.saving = false;
                 if let Some(editor) = paint {
+                    this.studio.saving = false;
                     editor.update(cx, |paint, cx| {
                         if !done {
                             paint.skip_uploaded(saved);
