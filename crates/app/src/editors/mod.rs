@@ -1,21 +1,17 @@
-//! 本机剪辑工具偏好与外部编辑器入口
+//! 本机剪辑工具偏好与剪映入口
 
 use std::{
     env, fs,
     path::{Path, PathBuf},
-    process::Stdio,
-    time::Duration,
 };
 
-use anyhow::{Context as _, Result, bail, ensure};
+use anyhow::Result;
 use gpui_kit::{App, Global, SharedString};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use tokio::process::Command;
 
 use crate::i18n::{t, t_with};
 
-mod concat;
 mod jianying;
 mod mcp;
 mod project;
@@ -29,17 +25,15 @@ pub(crate) enum Tool {
     #[default]
     ShotPoet,
     Jianying,
-    Concat,
 }
 
 impl Tool {
-    pub const ALL: [Self; 3] = [Self::ShotPoet, Self::Jianying, Self::Concat];
+    pub const ALL: [Self; 2] = [Self::ShotPoet, Self::Jianying];
 
     pub fn label(self) -> String {
         match self {
             Self::ShotPoet => t("editors.builtin"),
             Self::Jianying => t("editors.jianying"),
-            Self::Concat => "Concat".into(),
         }
     }
 
@@ -61,11 +55,10 @@ impl Tool {
     }
 }
 
-#[derive(Clone, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default)]
 pub(crate) struct Settings {
     pub tool: Tool,
-    pub concat: Option<PathBuf>,
 }
 
 impl Global for Settings {}
@@ -106,123 +99,18 @@ impl Settings {
         cx.refresh_windows();
         Ok(())
     }
-
-    pub fn concat_program(&self) -> Option<PathBuf> {
-        if let Some(path) = self.concat.as_deref() {
-            return concat_binary(path);
-        }
-        let mut candidates = Vec::new();
-        #[cfg(target_os = "macos")]
-        {
-            candidates.push(PathBuf::from("/Applications/Concat.app"));
-            if let Some(dirs) = directories::UserDirs::new() {
-                candidates.push(dirs.home_dir().join("Applications/Concat.app"));
-            }
-        }
-        #[cfg(windows)]
-        {
-            if let Some(dir) = env::var_os("LOCALAPPDATA") {
-                candidates.push(PathBuf::from(dir).join("Programs/Concat/concat.exe"));
-            }
-            if let Some(dir) = env::var_os("ProgramFiles") {
-                candidates.push(PathBuf::from(dir).join("Concat/concat.exe"));
-            }
-        }
-        candidates.extend(search_paths().map(|path| path.join(if cfg!(windows) { "concat.exe" } else { "concat" })));
-        candidates.iter().find_map(|p| concat_binary(p))
-    }
-
-    async fn connect(&self) -> Result<Mcp> {
-        match self.tool {
-            Tool::ShotPoet => bail!(t("editors.builtin")),
-            Tool::Jianying => Mcp::start(jianying::command()?, jianying::TOOLS).await,
-            Tool::Concat => {
-                let executable = self.concat_program().context(t("editors.noConcat"))?;
-                let mut command = local_command(&executable);
-                command.args(["--mcp", "headless"]).env_remove("CONCAT_API_ADDRESS").env_remove("CONCAT_API_TOKEN");
-                Mcp::start(command, concat::TOOLS).await
-            }
-        }
-    }
-
-    pub async fn check(&self) -> Result<String> {
-        let mut client = self.connect().await?;
-        let name = match self.tool {
-            Tool::Concat => "concat_version",
-            Tool::Jianying => "get_jianying_installation",
-            Tool::ShotPoet => unreachable!(),
-        };
-        let result = client.call(name, json!({})).await;
-        client.close().await;
-        let value = result?;
-        Ok(match self.tool {
-            Tool::Concat => {
-                let version = value["concat"].as_str().context(t("editors.protocol"))?;
-                t_with("editors.ready", &[("tool", format!("Concat {version}"))])
-            }
-            Tool::Jianying => {
-                ensure!(value["installationStatus"] == "installed", "{}", t("editors.noJianying"));
-                self.tool.text("editors.ready", &[])
-            }
-            Tool::ShotPoet => unreachable!(),
-        })
-    }
-
-    pub async fn send(&self, project: &Project, progress: &Progress) -> Result<Outcome> {
-        let mut client = self.connect().await?;
-        let result = match self.tool {
-            Tool::Concat => concat::create(&mut client, project, progress).await.map(Outcome::Concat),
-            Tool::Jianying => jianying::submit(&mut client, project, progress).await.map(Outcome::Jianying),
-            Tool::ShotPoet => unreachable!(),
-        };
-        client.close().await;
-        result
-    }
-
-    pub async fn open_concat(&self, project: &Path) -> Result<()> {
-        let program = self.concat_program().context(t("editors.noConcat"))?;
-        let mut child = local_command(&program)
-            .arg("--project")
-            .arg(project)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()?;
-        if let Ok(status) = tokio::time::timeout(Duration::from_millis(600), child.wait()).await {
-            ensure!(status?.success(), "{}", t("editors.openFailed"));
-        }
-        Ok(())
-    }
 }
 
 pub(crate) type Progress = tokio::sync::watch::Sender<String>;
 
-pub(crate) enum Outcome {
-    Concat(PathBuf),
-    Jianying(String),
-}
+/// 把工程交给剪映，返回任务结束时的说明
+pub(crate) async fn send(project: &Project, progress: &Progress) -> Result<String> {
+    let mut client = Mcp::start(jianying::command()?, jianying::TOOLS).await?;
+    let result = jianying::submit(&mut client, project, progress).await;
 
-pub(crate) fn concat_binary(path: &Path) -> Option<PathBuf> {
-    if !path.is_absolute() {
-        return None;
-    }
-    #[cfg(target_os = "macos")]
-    if path.extension().is_some_and(|ext| ext == "app") {
-        return concat_binary(&path.join("Contents/MacOS/concat"));
-    }
-    #[cfg(windows)]
-    if !path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("exe")) {
-        return None;
-    }
-    let metadata = path.metadata().ok()?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if metadata.permissions().mode() & 0o111 == 0 {
-            return None;
-        }
-    }
-    metadata.is_file().then(|| path.to_owned())
+    client.close().await;
+
+    result
 }
 
 fn search_paths() -> impl Iterator<Item = PathBuf> {

@@ -13,7 +13,7 @@ use std::{
 };
 
 use common::*;
-use shotpoet_player::{Clip, Decoder, Player, PlayerOptions, PlayerState, Sequence, Size, Source};
+use shotpoet_player::{Decoder, Player, PlayerOptions, PlayerState, Size, Source};
 
 fn options(audio: bool) -> PlayerOptions {
     PlayerOptions { audio, volume: 0.0, ..PlayerOptions::default() }
@@ -48,7 +48,7 @@ fn count_frames(player: &Player) -> Arc<AtomicUsize> {
 fn play_one_second(audio: bool) {
     let tmp = Tmp::new();
     let path = make_av(&tmp);
-    let player = Player::open_sequence(Sequence::single(&path).unwrap(), options(audio)).unwrap();
+    let player = Player::open_with(&path, options(audio)).unwrap();
 
     assert_eq!(player.canvas_size(), (640, 360));
     assert!((player.duration() - 4.0).abs() < 0.05);
@@ -133,7 +133,7 @@ fn seek_shows_the_right_frame() {
 
     let tmp = Tmp::new();
     let path = make_av(&tmp);
-    let player = Player::open_sequence(Sequence::single(&path).unwrap(), options(false)).unwrap();
+    let player = Player::open_with(&path, options(false)).unwrap();
 
     for time in [2.0, 0.8, 3.4, 0.0] {
         player.seek(time);
@@ -167,7 +167,7 @@ fn ends_and_replays() {
 
     let tmp = Tmp::new();
     let path = make_video_only(&tmp, "short.mp4", "320x180", 25, 1);
-    let player = Player::open_sequence(Sequence::single(&path).unwrap(), options(false)).unwrap();
+    let player = Player::open_with(&path, options(false)).unwrap();
     let states = Arc::new(Mutex::new(Vec::new()));
     let log = states.clone();
 
@@ -195,7 +195,7 @@ fn rate_changes_speed() {
 
     let tmp = Tmp::new();
     let path = make_av(&tmp);
-    let player = Player::open_sequence(Sequence::single(&path).unwrap(), options(false)).unwrap();
+    let player = Player::open_with(&path, options(false)).unwrap();
 
     player.set_rate(2.0);
     player.play();
@@ -210,71 +210,13 @@ fn rate_changes_speed() {
     assert_eq!(player.rate(), 2.0);
 }
 
-/// 两个片段首尾相接：前一段红色，后一段（从 0.5 秒起截取、2 倍速）绿色
-#[test]
-fn multi_clip_playback_and_seek() {
-    require_ffmpeg!();
-
-    let tmp = Tmp::new();
-    let solid = |name: &str, color: &str| {
-        tmp.make(
-            name,
-            &[
-                "-f",
-                "lavfi",
-                "-i",
-                &format!("color=c={color}:s=320x180:r=25:d=2"),
-                "-c:v",
-                "libx264",
-                "-preset",
-                "ultrafast",
-                "-pix_fmt",
-                "yuv420p",
-            ],
-        )
-    };
-    let red = solid("red.mp4", "red");
-    let green = solid("green.mp4", "lime");
-    let mut second = Clip::new(&green);
-
-    second.in_point = 0.5;
-    second.out_point = 2.0;
-    second.speed = 2.0;
-    second.start_on_timeline = 2.0;
-
-    let player = Player::open_clips(vec![Clip::new(&red), second], options(false)).unwrap();
-
-    assert!((player.duration() - 2.75).abs() < 0.1, "总时长 {}", player.duration());
-    assert!(wait_for(Duration::from_secs(2), || player.frame().is_some()));
-
-    for (time, red_expected) in [(0.5, true), (2.3, false), (1.9, true), (2.7, false)] {
-        player.seek(time);
-
-        assert!(wait_for(Duration::from_secs(3), || player.frame().is_some_and(|frame| (frame.time - time).abs() < 0.01)));
-
-        let pixel = player.frame().unwrap().pixel(160, 90);
-
-        if red_expected {
-            assert!(pixel[0] > 240 && pixel[1] < 20, "t={time} {pixel:?}");
-        } else {
-            assert!(pixel[1] > 240 && pixel[0] < 20, "t={time} {pixel:?}");
-        }
-    }
-
-    // 连续播放越过片段边界
-    player.seek(1.7);
-    player.play();
-
-    assert!(wait_for(Duration::from_secs(3), || player.state() == PlayerState::Ended));
-}
-
 #[test]
 fn state_changes_and_watch_channel() {
     require_ffmpeg!();
 
     let tmp = Tmp::new();
     let path = make_av(&tmp);
-    let player = Player::open_sequence(Sequence::single(&path).unwrap(), options(false)).unwrap();
+    let player = Player::open_with(&path, options(false)).unwrap();
     let mut frames = player.frames();
     let mut states = player.state_changes();
 

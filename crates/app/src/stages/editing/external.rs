@@ -1,7 +1,5 @@
 //! 工作台与画布上的外部剪辑操作
 
-use std::path::PathBuf;
-
 use shotpoet_editor::Material;
 use shotpoet_exporter::CancellationToken;
 
@@ -10,7 +8,7 @@ use super::{
     *,
 };
 use crate::{
-    editors::{Outcome, Project, Settings, Tool},
+    editors::{self, Project, Settings, Tool},
     i18n::t_with,
     ui::{button, dialog, toast},
 };
@@ -20,7 +18,6 @@ pub(super) struct Transfer {
     message: String,
     cancel: Option<CancellationToken>,
     _watch: Task<()>,
-    project: Option<PathBuf>,
     failed: bool,
 }
 
@@ -79,7 +76,7 @@ impl EditingStage {
     }
 
     pub(crate) fn request_editor(&mut self, selection: Option<Vec<Material>>, cx: &mut Context<Self>) {
-        let settings = cx.global::<Settings>().clone();
+        let settings = *cx.global::<Settings>();
         if settings.tool == Tool::ShotPoet || self.sending() {
             return;
         }
@@ -101,12 +98,11 @@ impl EditingStage {
         let format = store.cut_format(board, &store.editing_scope(), &timeline);
         let key = store.project.clone();
         let view = cx.weak_entity();
-        let hint = if settings.tool == Tool::Jianying { "editors.confirmJianying" } else { "editors.confirmConcat" };
         dialog::confirm(
             cx,
             dialog::Confirm {
                 title: settings.tool.action().into(),
-                text: t_with(hint, &[("name", name.clone()), ("count", count.to_string())]).into(),
+                text: t_with("editors.confirmJianying", &[("name", name.clone()), ("count", count.to_string())]).into(),
                 ok: t("editors.send").into(),
                 danger: false,
                 on_ok: Rc::new(move |_, cx| {
@@ -114,7 +110,7 @@ impl EditingStage {
                         if this.sending() || this.store.read(cx).project != key || *cx.global::<Settings>() != settings {
                             return;
                         }
-                        this.send_project(settings.clone(), name.clone(), timeline.clone(), from_canvas, format.clone(), cx);
+                        this.send_project(settings.tool, name.clone(), timeline.clone(), from_canvas, format.clone(), cx);
                     });
                 }),
             },
@@ -123,7 +119,7 @@ impl EditingStage {
 
     fn send_project(
         &mut self,
-        settings: Settings,
+        tool: Tool,
         name: String,
         timeline: Timeline,
         selection: bool,
@@ -136,7 +132,6 @@ impl EditingStage {
         let cancel = CancellationToken::new();
         let initial = t("editors.starting");
         let (progress, mut status) = tokio::sync::watch::channel(initial.clone());
-        let tool = settings.tool;
         let stop = cancel.clone();
         self.store.update(cx, |s, cx| s.pause_preview(cx));
 
@@ -148,13 +143,7 @@ impl EditingStage {
                 result = async {
                     let project = Project::prepare(name, timeline, selection, format, materials, &progress).await?;
                     progress.send_replace(t("editors.connecting"));
-                    let outcome = settings.send(&project, &progress).await?;
-                    let launched = if let Outcome::Concat(path) = &outcome {
-                        settings.open_concat(path).await.is_ok()
-                    } else {
-                        true
-                    };
-                    anyhow::Ok(Some((outcome, launched)))
+                    anyhow::Ok(Some(editors::send(&project, &progress).await?))
                 } => result,
             }
         });
@@ -178,13 +167,8 @@ impl EditingStage {
                 let Some(job) = &mut this.transfer else { return };
                 job.cancel = None;
                 match result {
-                    Ok(Ok(Some((Outcome::Concat(path), opened)))) => {
-                        job.message = t(if opened { "editors.concatDone" } else { "editors.openFailed" });
-                        job.project = Some(path);
-                        job.failed = !opened;
-                    }
-                    Ok(Ok(Some((Outcome::Jianying(message), _)))) => job.message = message,
-                    Ok(Ok(None)) => job.message = t(if job.tool == Tool::Jianying { "editors.stopped" } else { "editors.cancelled" }),
+                    Ok(Ok(Some(message))) => job.message = message,
+                    Ok(Ok(None)) => job.message = t("editors.stopped"),
                     Ok(Err(error)) => {
                         job.failed = true;
                         job.message = error.to_string();
@@ -197,7 +181,7 @@ impl EditingStage {
                 cx.notify();
             });
         });
-        self.transfer = Some(Transfer { tool, message: initial, cancel: Some(stop), _watch: watch, project: None, failed: false });
+        self.transfer = Some(Transfer { tool, message: initial, cancel: Some(stop), _watch: watch, failed: false });
         cx.notify();
     }
 
@@ -215,12 +199,8 @@ impl EditingStage {
                 .tip(job.message.clone())
                 .child(job.message.clone()),
         );
-        if let Some(path) = job.project.clone() {
-            row = row.child(button::outline("show-concat", t("editors.reveal")).small().on_click(move |_, _, cx| cx.reveal_path(&path)));
-        }
         if let Some(cancel) = job.cancel.clone() {
-            let label = t(if job.tool == Tool::Jianying { "editors.stop" } else { "common.cancel" });
-            row = row.child(button::outline("stop-editor", label).small().on_click(move |_, _, _| cancel.cancel()));
+            row = row.child(button::outline("stop-editor", t("editors.stop")).small().on_click(move |_, _, _| cancel.cancel()));
         } else {
             row = row.child(tool_button("dismiss-editor", "close", t("common.close"), None, false, false, p).on_click(cx.listener(
                 |this, _, _, cx| {

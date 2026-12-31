@@ -67,7 +67,7 @@ fn plain_concat() {
     .unwrap();
 
     assert_video(&env, &output, 5.0, (1280, 720), 30.0);
-    assert_eq!((report.width, report.height, report.encoder.is_empty()), (1280, 720, false));
+    assert_eq!((report.width, report.height), (1280, 720));
     assert!(ticks.load(Ordering::Relaxed) >= 2 && (last.get() - 1.0).abs() < 1e-9);
     assert!(!env.path("concat.mp4.part").exists());
 }
@@ -168,11 +168,10 @@ fn overlay_and_text() {
         track("a1", TrackKind::Audio, false, vec![bgm]),
     ]);
     let output = env.path("overlay.mp4");
-    let report = export(&plan, &library, &options(), &output, |_| {}, CancellationToken::new()).unwrap();
+    export(&plan, &library, &options(), &output, |_| {}, CancellationToken::new()).unwrap();
 
     // 背景音乐 0.5 秒起、长 4 秒，成片 4.5 秒
     assert_video(&env, &output, 4.5, (1280, 720), 30.0);
-    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
 
     // 文字出现在画面下方：红字像素存在于 t=1.5 秒的下三分之一
     let frame = env.frame(&output, 1.5, 320, 180);
@@ -346,10 +345,9 @@ fn main_track_transform_and_text_animations() {
         track("main", TrackKind::Video, true, vec![moved, tall]),
     ]);
     let output = env.path("transform.mp4");
-    let report = export(&plan, &library, &options(), &output, |_| {}, CancellationToken::new()).unwrap();
+    export(&plan, &library, &options(), &output, |_| {}, CancellationToken::new()).unwrap();
 
     assert_video(&env, &output, 6.0, (1280, 720), 30.0);
-    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
 }
 
 /// 颜色接近时为真，编码与色度取样会带来少量误差

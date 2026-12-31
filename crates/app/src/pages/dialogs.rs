@@ -138,7 +138,7 @@ impl SettingsDialog {
         }
 
         let editor = self.editor;
-        let apply_editor = move |cx: &mut App| editor.is_none_or(|tool| Settings { tool, ..cx.global::<Settings>().clone() }.apply(cx));
+        let apply_editor = move |cx: &mut App| editor.is_none_or(|tool| Settings { tool }.apply(cx));
 
         if self.ratio == self.initial.0 && self.resolution == self.initial.1 && self.own_channel == self.initial.2 {
             if apply_editor(cx) {

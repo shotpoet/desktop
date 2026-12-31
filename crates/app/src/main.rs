@@ -172,7 +172,11 @@ fn open_main_window(cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity<root::
         && std::env::var_os("SHOTPOET_DRIVER_HIDDEN").is_some_and(|value| value == "1");
     if hidden {
         shotpoet_player::silence();
+        shotpoet_engine::silence();
     }
+
+    shotpoet_engine::set_dir(store::cache_dir().join("engine"));
+
     // 窗口坐标可以相对于显示器，恢复时一并核对显示器标识
     let saved = workspace::layout::Layout::load().window.and_then(|rect| {
         if rect.width < 1024. || rect.height < 640. {

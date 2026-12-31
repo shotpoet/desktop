@@ -19,9 +19,22 @@ pub enum ExportError {
     /// ffmpeg 失败，内容为它输出的尾部日志
     #[error("ffmpeg failed: {0}")]
     Ffmpeg(String),
+    /// 引擎渲染失败
+    #[error("{0}")]
+    Engine(String),
     /// 调用方取消
     #[error("the export was cancelled")]
     Cancelled,
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
+}
+
+impl From<shotpoet_engine::Error> for ExportError {
+    fn from(error: shotpoet_engine::Error) -> Self {
+        match error {
+            shotpoet_engine::Error::Cancelled => ExportError::Cancelled,
+            shotpoet_engine::Error::Font => ExportError::Unsupported(error.to_string()),
+            other => ExportError::Engine(other.to_string()),
+        }
+    }
 }

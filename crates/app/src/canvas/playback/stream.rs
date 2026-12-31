@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::stages::storyboard::player::render_image;
-use shotpoet_player::{AudioReader, Player, PlayerOptions, PlayerState, Sequence, Source};
+use shotpoet_player::{AudioReader, Player, PlayerOptions, PlayerState, Source};
 use std::sync::{Arc, Weak};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
@@ -238,7 +238,7 @@ impl Face {
             let source = input.resolve(id).await;
             let result = shotpoet_player::spawn(move || {
                 let options = PlayerOptions { max_edge, fps: Some(30.), audio: sound, ..Default::default() };
-                let player = Player::open_sequence(Sequence::single(source)?, options)?;
+                let player = Player::open_with(source, options)?;
                 Ok(Stream(Some((player, permit))))
             })
             .await;

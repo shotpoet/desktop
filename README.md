@@ -36,13 +36,12 @@ In Manage account → MCP, turn on Include Canvas when creating a personal acces
 
 ## Video editors
 
-Open the account menu and choose **Video editor** to set the default for all projects and canvases on this device. You can also change it in **Project settings**. Use **Check connection** to test an external editor.
+Open the account menu and choose **Video editor** to set the default for all projects and canvases on this device. You can also change it in **Project settings**.
 
-- **ShotPoet** is the default. Add canvas selections to the built-in timeline, edit clips and captions, and export MP4.
+- **ShotPoet** is the default. Add canvas selections to the built-in timeline, edit clips and captions, and export MP4. Preview and export share one GPU compositing engine built on the open-source [Concat](https://github.com/jub0t/Concat) engine, with nothing else to install.
 - **[Jianying MCP](https://jianying.com/jianying-pc-mcp.md)** requires macOS or Windows x64, Node.js 18.17 or later and a signed-in copy of Jianying Pro 11.9.1 or later. On first use, `npx` downloads `@capcut/jianying-mcp@0.8.123`. Jianying creates a multitrack draft from the media and editing instructions. Tasks use Jianying credits. The connector accepts up to 2,999 characters of instructions. More than 10 files are imported in batches into the same draft. Stopping progress tracking leaves submitted tasks in Jianying.
-- **[Concat](https://github.com/jub0t/Concat/releases)** runs locally. ShotPoet looks for Concat in standard locations and on `PATH`. You can also choose the app, executable or AppImage. Each transfer creates a separate project with its own media under `ShotPoet/Concat` in your Videos or Movies folder, or in your home directory if that folder is unavailable.
 
-With an external editor selected, choose **Send to** in the editing toolbar or on a canvas selection or frame. Confirm to send the current timeline or just the selected clips. Review effects, transitions and text in the external editor. Changes there stay in the new project. MP4 export remains available in ShotPoet.
+With Jianying selected, choose **Send to** in the editing toolbar or on a canvas selection or frame. Confirm to send the current timeline or just the selected clips. Review effects, transitions and text in Jianying. Changes there stay in the new draft. MP4 export remains available in ShotPoet.
 
 ## Native Canvas
 

@@ -120,6 +120,8 @@ fn instructions(project: &Project) -> Result<String> {
 pub(super) async fn submit(client: &mut Mcp, project: &Project, progress: &Progress) -> Result<String> {
     let request = instructions(project)?;
     ensure!(request.encode_utf16().count() < 3000, "{}", t("editors.tooLong"));
+    let found = client.call("get_jianying_installation", json!({})).await?;
+    ensure!(found["installationStatus"] == "installed", "{}", t("editors.noJianying"));
     let files: Vec<_> = project.media.iter().enumerate().map(|(i, f)| json!({"path":f.path,"name":f.name(i)})).collect();
     let conversation = new_key();
     let mut draft = None;

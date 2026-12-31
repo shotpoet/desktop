@@ -6,7 +6,6 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-shotpoet-editor = { path = '../editor' }
 cpal = '0.18'
 ffmpeg-the-third = { version = '6', default-features = false, features = ['codec', 'filter', 'format', 'software-resampling', 'software-scaling'] }
 libc = '0.2'

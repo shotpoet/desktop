@@ -1,21 +1,14 @@
 //! 素材：调用方把时间线片段的 `media`、`upload` 标识解析成本地文件；导出器不下载文件
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 use shotpoet_editor::{Item, SourceInfo, SourceKind};
+use shotpoet_engine::Source;
 
 use crate::error::ExportError;
 use crate::tools::Toolchain;
-
-/// 一个可读的本地素材：`info` 为类型、时长（秒，图片为 0）与宽高，`has_audio` 为文件带不带声音
-#[derive(Clone, Debug)]
-pub struct Source {
-    pub path: PathBuf,
-    pub info: SourceInfo,
-    pub has_audio: bool,
-}
 
 /// 把片段的素材标识解析成本地文件；解析不到时返回 `None`，导出报 `Missing`
 pub trait SourceResolver {

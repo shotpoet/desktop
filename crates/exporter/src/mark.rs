@@ -5,6 +5,7 @@ use std::path::Path;
 
 use image::{Rgba, RgbaImage, imageops};
 use shotpoet_editor::TextStyle;
+use shotpoet_engine::text::{FontBook, render};
 use tokio_util::sync::CancellationToken;
 
 use crate::error::ExportError;
@@ -12,7 +13,6 @@ use crate::export::encoder_args;
 use crate::options::{Progress, Resolution, export_bitrate};
 use crate::run::run;
 use crate::source::probe;
-use crate::text::{FontBook, render};
 use crate::tools::Toolchain;
 
 const TEXT: &str = "含 AI 生成内容";

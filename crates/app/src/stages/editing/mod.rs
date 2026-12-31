@@ -39,7 +39,6 @@ mod material;
 mod media;
 mod panels;
 pub mod preview;
-pub mod preview_overlay;
 mod timeline;
 mod widgets;
 

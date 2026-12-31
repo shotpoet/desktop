@@ -127,8 +127,4 @@ impl Project {
     pub fn index(&self, item: &Item) -> Option<usize> {
         self.indices.get(&item.key).copied()
     }
-
-    pub fn count(&self) -> usize {
-        self.layout.placements.len()
-    }
 }

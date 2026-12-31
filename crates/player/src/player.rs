@@ -1,8 +1,8 @@
-//! 播放器：后台线程解码与合成画面，音频经 `cpal` 输出；有音频时以音频时钟为准（画面追赶声音），
+//! 播放器：播放单个素材，后台线程解码画面，音频经 `cpal` 输出；有音频时以音频时钟为准（画面追赶声音），
 //! 没有音频设备或没有声音时降级为墙钟。画面通过 `tokio::sync::watch` 或回调推送最新一帧（落后就丢帧，不积压）
 
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::VecDeque,
     sync::{
         Arc, Condvar, Mutex,
         atomic::{AtomicBool, AtomicU32, Ordering},
@@ -20,20 +20,17 @@ use tokio::sync::watch;
 
 use crate::{
     audio::AudioReader,
-    compositor::Compositor,
     error::{Error, Result},
-    frame::Frame,
-    sequence::{Clip, Entry, Sequence},
+    frame::{Frame, Size},
+    media::{MediaInfo, probe},
     source::Source,
-    task::{self, Pending},
+    video::Decoder,
 };
 
 /// 音频环形缓冲里保持的缓冲时长（秒）
 const AUDIO_BUFFER: f64 = 0.3;
-/// 每次混音的帧数
+/// 每次解码的帧数
 const AUDIO_CHUNK: usize = 1024;
-/// 提前打开多少秒内要出现的音频片段
-const AUDIO_PREFETCH: f64 = 1.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlayerState {
@@ -46,21 +43,18 @@ pub enum PlayerState {
 
 #[derive(Clone, Debug)]
 pub struct PlayerOptions {
-    /// 画布长边上限，默认 1920；只在没有指定 `canvas` 时用于取第一个画面片段的尺寸
+    /// 画面长边上限，默认 1920，不放大
     pub max_edge: u32,
-    /// 画布尺寸，默认取第一个画面片段的尺寸
-    pub canvas: Option<(u32, u32)>,
-    /// 画面帧率，默认取素材里最高的帧率（限制在 10 到 60 之间），没有时为 30
+    /// 画面帧率，默认取素材的帧率（限制在 10 到 60 之间），没有时为 30
     pub fps: Option<f64>,
     /// 是否输出声音；关闭时只用墙钟同步
     pub audio: bool,
     pub volume: f32,
-    pub background: [u8; 4],
 }
 
 impl Default for PlayerOptions {
     fn default() -> Self {
-        PlayerOptions { max_edge: 1920, canvas: None, fps: None, audio: true, volume: 1.0, background: [0, 0, 0, 255] }
+        PlayerOptions { max_edge: 1920, fps: None, audio: true, volume: 1.0 }
     }
 }
 
@@ -69,13 +63,13 @@ impl Default for PlayerOptions {
 pub struct PlayerStats {
     /// 已推送的画面数
     pub frames_shown: u64,
-    /// 累计播放的时间线时间（秒）
+    /// 累计播放的素材时间（秒）
     pub played_seconds: f64,
     /// 按素材帧率应当显示的帧数
     pub frames_expected: f64,
     /// 应显示而没有显示的帧数
     pub frames_dropped: f64,
-    /// 每次合成的平均耗时（毫秒）
+    /// 每次取画面的平均耗时（毫秒）
     pub render_ms_avg: f64,
     pub audio_clock: bool,
 }
@@ -90,7 +84,7 @@ struct Stats {
 
 struct Ctl {
     playing: bool,
-    /// 锚点位置（时间线秒）：播放时间 = 锚点 + 锚点之后经过的时间 x 倍速
+    /// 锚点位置（秒）：播放时间 = 锚点 + 锚点之后经过的时间 x 倍速
     pos: f64,
     rate: f64,
     wall: Instant,
@@ -129,7 +123,8 @@ struct Shared {
     state_callbacks: Mutex<Vec<StateCallback>>,
     frame_callbacks: Mutex<Vec<FrameCallback>>,
     stats: Mutex<Stats>,
-    sequence: Arc<Sequence>,
+    source: Source,
+    info: MediaInfo,
     duration: f64,
     canvas: (u32, u32),
 }
@@ -216,31 +211,21 @@ pub struct Player {
 }
 
 impl Player {
-    /// 打开单个素材（本机路径、URL 或 `Source`），默认选项；会探测素材并打开音频设备，阻塞调用线程
+    /// 打开素材（本机路径、URL 或 `Source`），默认选项；会探测素材并打开音频设备，阻塞调用线程
     pub fn open(source: impl Into<Source>) -> Result<Player> {
-        Player::open_sequence(Sequence::single(source)?, PlayerOptions::default())
+        Player::open_with(source, PlayerOptions::default())
     }
 
-    /// 按片段序列播放：片段可以叠放多层、各自有入点、出点与倍速
-    pub fn open_clips(clips: Vec<Clip>, options: PlayerOptions) -> Result<Player> {
-        Player::open_sequence(Sequence::new(clips)?, options)
-    }
+    pub fn open_with(source: impl Into<Source>, options: PlayerOptions) -> Result<Player> {
+        let source = source.into();
+        let info = probe(&source)?;
 
-    /// 在后台线程打开，返回可 `.await` 的句柄
-    pub fn open_async(clips: Vec<Clip>, options: PlayerOptions) -> Pending<Player> {
-        task::spawn(move || Player::open_clips(clips, options))
-    }
-
-    pub fn open_sequence(sequence: impl Into<Arc<Sequence>>, options: PlayerOptions) -> Result<Player> {
-        let sequence: Arc<Sequence> = sequence.into();
-
-        if sequence.duration() <= 0.0 {
+        if info.is_image || info.duration <= 0.0 {
             return Err(Error::Invalid("没有可播放的内容".into()));
         }
 
-        let canvas = options.canvas.or_else(|| sequence.default_canvas(options.max_edge)).unwrap_or((2, 2));
-        let fps =
-            options.fps.unwrap_or_else(|| if sequence.fps() > 0.0 { sequence.fps().clamp(10.0, 60.0) } else { 30.0 }).clamp(1.0, 240.0);
+        let canvas = canvas_of(&info, options.max_edge);
+        let fps = options.fps.unwrap_or_else(|| if info.fps > 0.0 { info.fps.clamp(10.0, 60.0) } else { 30.0 }).clamp(1.0, 240.0);
         let (frame_tx, _) = watch::channel(None);
         let (state_tx, _) = watch::channel(PlayerState::Paused);
         let shared = Arc::new(Shared {
@@ -273,13 +258,14 @@ impl Player {
             state_callbacks: Mutex::new(Vec::new()),
             frame_callbacks: Mutex::new(Vec::new()),
             stats: Mutex::new(Stats::default()),
-            duration: sequence.duration(),
+            duration: info.duration,
             canvas,
-            sequence: sequence.clone(),
+            source,
+            info,
         });
         let mut threads = Vec::new();
 
-        if options.audio && sequence.has_audio() {
+        if options.audio && shared.info.has_audio {
             let (ready_tx, ready_rx) = mpsc::sync_channel(1);
             let audio_shared = shared.clone();
 
@@ -296,16 +282,13 @@ impl Player {
             }
         }
 
-        let mut compositor = Compositor::new(sequence, canvas.0, canvas.1);
-
-        compositor.set_background(options.background);
-
+        let decoder = if shared.info.has_video { Some(Decoder::open(shared.source.clone())?) } else { None };
         let render_shared = shared.clone();
 
         threads.push(
             thread::Builder::new()
                 .name("shotpoet-render".into())
-                .spawn(move || render_main(render_shared, compositor, fps))
+                .spawn(move || render_main(render_shared, decoder, fps))
                 .map_err(|error| Error::Invalid(error.to_string()))?,
         );
 
@@ -491,7 +474,7 @@ impl Player {
             played += (shared.position_locked(&ctl) - ctl.pos).max(0.0);
         }
 
-        let fps = shared.sequence.fps();
+        let fps = if shared.info.has_video { shared.info.fps } else { 0.0 };
         let expected = played * fps;
 
         PlayerStats {
@@ -555,10 +538,10 @@ fn wait_for_frame(timer: &std::os::fd::OwnedFd, delay: Duration) {
     }
 }
 
-fn render_main(shared: Arc<Shared>, mut compositor: Compositor, fps: f64) {
+fn render_main(shared: Arc<Shared>, decoder: Option<Decoder>, fps: f64) {
     #[cfg(target_os = "macos")]
     let timer = frame_timer();
-    let has_video = shared.sequence.has_video();
+    let mut last: Option<Frame> = None;
     // 按帧率的两倍轮询，帧没变时不重画也不推送，画面最多晚半帧
     let period = Duration::from_secs_f64(1.0 / (fps * 2.0).clamp(10.0, 240.0));
     let mut next = Instant::now();
@@ -587,11 +570,13 @@ fn render_main(shared: Arc<Shared>, mut compositor: Compositor, fps: f64) {
 
         drop(ctl);
 
-        if has_video {
+        if let Some(decoder) = &decoder {
             let started = Instant::now();
+            // 恰好在末尾时取最后一刻
+            let at = time.min((shared.duration - 1e-6).max(0.0));
 
-            match compositor.render_changed(time) {
-                Ok((frame, changed)) => {
+            match decoder.request(at, Size::Exact(shared.canvas.0, shared.canvas.1)).wait() {
+                Ok(frame) => {
                     {
                         let mut stats = shared.stats.lock().unwrap();
 
@@ -599,8 +584,11 @@ fn render_main(shared: Arc<Shared>, mut compositor: Compositor, fps: f64) {
                         stats.render_count += 1;
                     }
 
-                    if changed || refresh {
-                        shared.publish(frame);
+                    let same = last.as_ref().is_some_and(|last| Arc::ptr_eq(&last.data, &frame.data));
+
+                    if !same || refresh {
+                        last = Some(frame.clone());
+                        shared.publish(Frame { time: at, ..frame });
                     }
                 }
                 Err(error) => {
@@ -651,7 +639,7 @@ pub fn silence() {
     SILENT.store(true, Ordering::Relaxed);
 }
 
-/// 音频线程：打开输出设备并保持流（`cpal::Stream` 不是 `Send`，只能留在这个线程里），同时负责解码混音填充环形缓冲
+/// 音频线程：打开输出设备并保持流（`cpal::Stream` 不是 `Send`，只能留在这个线程里），同时负责解码填充环形缓冲
 fn audio_main(shared: Arc<Shared>, ready: mpsc::SyncSender<Result<()>>) {
     let opened = open_output(&shared);
     let (stream, rate, channels) = match opened {
@@ -672,7 +660,7 @@ fn audio_main(shared: Arc<Shared>, ready: mpsc::SyncSender<Result<()>>) {
 
     let _ = ready.send(Ok(()));
 
-    let mut feeder = Feeder { readers: HashMap::new(), failed: HashSet::new(), write_time: 0.0, epoch: u64::MAX };
+    let mut feeder = Feeder { reader: None, failed: false, write_time: 0.0, epoch: u64::MAX };
     let mut running = false;
 
     loop {
@@ -724,7 +712,7 @@ fn audio_main(shared: Arc<Shared>, ready: mpsc::SyncSender<Result<()>>) {
             continue;
         }
 
-        let chunk = feeder.mix(&shared.sequence.entries, player_rate, rate, channels);
+        let chunk = feeder.read(&shared, player_rate, rate, channels);
         let mut ring = shared.ring.lock().unwrap();
 
         if ring.epoch == epoch {
@@ -784,111 +772,56 @@ where
         .map_err(|error| Error::Audio(error.to_string()))
 }
 
-/// 混音器：按时间线时间逐块解码各片段的音轨并相加
+/// 按播放位置逐块解码音轨
 struct Feeder {
-    readers: HashMap<usize, AudioReader>,
-    /// 打开或解码失败的片段，此后按静音处理
-    failed: HashSet<usize>,
-    /// 下一块起点的时间线时间
+    reader: Option<AudioReader>,
+    /// 打开或解码失败，此后按静音处理
+    failed: bool,
+    /// 下一块起点的素材时间
     write_time: f64,
     epoch: u64,
 }
 
 impl Feeder {
     fn reset(&mut self, epoch: u64, position: f64) {
-        self.readers.clear();
+        self.reader = None;
         self.epoch = epoch;
         self.write_time = position;
     }
 
-    fn mix(&mut self, entries: &[Entry], player_rate: f64, out_rate: u32, channels: u16) -> Vec<f32> {
-        let channel_count = usize::from(channels);
-        let frames = AUDIO_CHUNK;
-        // 每个输出帧对应的时间线时间
-        let step = player_rate / f64::from(out_rate);
-        let (from, to) = (self.write_time, self.write_time + frames as f64 * step);
-        let mut mixed = vec![0f32; frames * channel_count];
-        let mut buffer = Vec::new();
+    fn read(&mut self, shared: &Shared, player_rate: f64, out_rate: u32, channels: u16) -> Vec<f32> {
+        let length = AUDIO_CHUNK * usize::from(channels);
+        let mut chunk = Vec::with_capacity(length);
+        let from = self.write_time;
 
-        for (index, entry) in entries.iter().enumerate().filter(|(_, entry)| entry.audible) {
-            if entry.end() <= from {
-                self.readers.remove(&index);
+        self.write_time += AUDIO_CHUNK as f64 * player_rate / f64::from(out_rate);
 
-                continue;
+        if !self.failed && from < shared.duration {
+            if self.reader.is_none() {
+                self.reader = AudioReader::open(&shared.source, out_rate, channels, player_rate)
+                    .and_then(|mut reader| reader.seek(from).map(|()| reader))
+                    .ok();
             }
 
-            if self.failed.contains(&index) {
-                continue;
-            }
-
-            // 提前打开即将开始的片段并定位到入点
-            if entry.start >= to {
-                if entry.start < to + AUDIO_PREFETCH && !self.readers.contains_key(&index) {
-                    self.open(index, entry, entry.src_in, out_rate, channels, player_rate);
-                }
-
-                continue;
-            }
-
-            let first = (((entry.start - from) / step).ceil().max(0.0) as usize).min(frames);
-            let last = (((entry.end() - from) / step).ceil().max(0.0) as usize).min(frames);
-
-            if last <= first {
-                continue;
-            }
-
-            if !self.readers.contains_key(&index) {
-                self.open(index, entry, entry.source_time(from + first as f64 * step), out_rate, channels, player_rate);
-            }
-
-            let Some(reader) = self.readers.get_mut(&index) else { continue };
-
-            buffer.clear();
-
-            if reader.read(last - first, &mut buffer).is_err() {
-                self.readers.remove(&index);
-                self.failed.insert(index);
-
-                continue;
-            }
-
-            // 音量在块内线性过渡，避免关键帧与淡入淡出产生阶梯
-            let start_gain = entry.gain_at(from + first as f64 * step - entry.start);
-            let end_gain = entry.gain_at(from + last as f64 * step - entry.start);
-            let span = (last - first) as f64;
-
-            for (offset, frame) in buffer.chunks_exact(channel_count).enumerate() {
-                let gain = (start_gain + (end_gain - start_gain) * offset as f64 / span) as f32;
-                let target = &mut mixed[(first + offset) * channel_count..(first + offset + 1) * channel_count];
-
-                for (target, sample) in target.iter_mut().zip(frame) {
-                    *target += sample * gain;
-                }
-            }
+            self.failed = !self.reader.as_mut().is_some_and(|reader| reader.read(AUDIO_CHUNK, &mut chunk).is_ok());
         }
 
-        for sample in &mut mixed {
-            *sample = sample.clamp(-1.0, 1.0);
-        }
+        chunk.resize(length, 0.0);
 
-        self.write_time = to;
+        chunk
+    }
+}
 
-        mixed
+/// 画面尺寸：素材的尺寸，长边不超过 `max_edge`，取偶数；没有画面时为 2 x 2
+fn canvas_of(info: &MediaInfo, max_edge: u32) -> (u32, u32) {
+    if !info.has_video || info.width == 0 || info.height == 0 {
+        return (2, 2);
     }
 
-    fn open(&mut self, index: usize, entry: &Entry, source_time: f64, out_rate: u32, channels: u16, player_rate: f64) {
-        let opened = AudioReader::open(&entry.clip.source, out_rate, channels, entry.speed * player_rate)
-            .and_then(|mut reader| reader.seek(source_time).map(|()| reader));
+    let scale = (f64::from(max_edge.max(2)) / f64::from(info.width.max(info.height))).min(1.0);
+    let even = |value: u32| (((f64::from(value) * scale).round() as u32).max(2) / 2 * 2).max(2);
 
-        match opened {
-            Ok(reader) => {
-                self.readers.insert(index, reader);
-            }
-            Err(_) => {
-                self.failed.insert(index);
-            }
-        }
-    }
+    (even(info.width), even(info.height))
 }
 
 #[allow(dead_code)]
@@ -897,93 +830,4 @@ fn _assert_send_sync() {
 
     check::<Player>();
     check::<crate::video::Decoder>();
-}
-
-#[cfg(test)]
-mod tests {
-    use std::process::Command;
-
-    use super::*;
-
-    fn rms(samples: &[f32]) -> f64 {
-        (samples.iter().map(|sample| f64::from(*sample).powi(2)).sum::<f64>() / samples.len().max(1) as f64).sqrt()
-    }
-
-    /// 混音：片段从 1 秒处开始，之前是静音；音量与倍速生效；交错的声道数与帧数正确
-    #[test]
-    fn feeder_mixes_clips_on_the_timeline() {
-        let dir = std::env::temp_dir().join(format!("shotpoet-player-mix-{}", std::process::id()));
-        let path = dir.join("sine.wav");
-
-        std::fs::create_dir_all(&dir).unwrap();
-
-        let made = Command::new("ffmpeg")
-            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=3:sample_rate=44100"])
-            .arg(&path)
-            .status();
-
-        if !made.is_ok_and(|status| status.success()) {
-            eprintln!("跳过：没有 ffmpeg 命令行");
-            let _ = std::fs::remove_dir_all(&dir);
-
-            return;
-        }
-
-        let mut clip = Clip::new(&path);
-
-        clip.start_on_timeline = 1.0;
-        clip.volume = 0.5;
-
-        let sequence = Sequence::new(vec![clip]).unwrap();
-        let mut feeder = Feeder { readers: HashMap::new(), failed: HashSet::new(), write_time: 0.0, epoch: 0 };
-        let (rate, channels) = (48000u32, 2u16);
-        let mut head = Vec::new();
-        let mut body = Vec::new();
-
-        // 前 0.9 秒、片段内 1.2 到 2.2 秒
-        while feeder.write_time < 0.9 {
-            head.extend(feeder.mix(&sequence.entries, 1.0, rate, channels));
-        }
-
-        while feeder.write_time < 1.2 {
-            feeder.mix(&sequence.entries, 1.0, rate, channels);
-        }
-
-        while feeder.write_time < 2.2 {
-            body.extend(feeder.mix(&sequence.entries, 1.0, rate, channels));
-        }
-
-        assert!(rms(&head) < 1e-6, "片段开始前应为静音：{}", rms(&head));
-        // 振幅 1/8 的正弦有效值 0.0884，音量 0.5 后约 0.0442，单声道升立体声保持原音量
-        assert!((rms(&body) - 0.0442).abs() < 0.004, "片段内有效值 {}", rms(&body));
-
-        // 2 倍速：同样长度的时间线时间里消耗双倍素材，片段在时间线上只占一半
-        let mut fast = Clip::new(&path);
-
-        fast.speed = 2.0;
-
-        let sequence = Sequence::new(vec![fast]).unwrap();
-
-        assert!((sequence.duration() - 1.5).abs() < 0.05);
-
-        let mut feeder = Feeder { readers: HashMap::new(), failed: HashSet::new(), write_time: 0.0, epoch: 0 };
-        let mut all = Vec::new();
-
-        while feeder.write_time < 2.0 {
-            all.extend(feeder.mix(&sequence.entries, 1.0, rate, channels));
-        }
-
-        let audible = all
-            .chunks(2)
-            .take_while(|_| true)
-            .enumerate()
-            .filter(|(_, frame)| frame[0].abs() > 1e-4)
-            .map(|(index, _)| index)
-            .max()
-            .unwrap_or(0);
-
-        assert!((audible as f64 / f64::from(rate) - 1.5).abs() < 0.1, "2 倍速片段在时间线上持续到 {} 秒", audible as f64 / f64::from(rate));
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }

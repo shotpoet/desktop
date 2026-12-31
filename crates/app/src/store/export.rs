@@ -313,8 +313,8 @@ pub fn material_of_output(output: &shotpoet_core::agent::Output) -> Option<Mater
     Some(Material { id: output.id.clone(), file })
 }
 
-/// 云端成片的临时导出目录
-fn cache_dir() -> PathBuf {
+/// 应用的缓存目录，存放云端成片的临时导出与剪辑引擎的文件
+pub(crate) fn cache_dir() -> PathBuf {
     directories::ProjectDirs::from("ai", "shotpoet", "ShotPoet")
         .map_or_else(|| std::env::temp_dir().join("shotpoet"), |dirs| dirs.cache_dir().to_path_buf())
 }
@@ -756,10 +756,6 @@ async fn render(context: &Pipeline, request: &ExportRequest, shared: &Shared, ca
             return Err(error.into());
         }
     };
-
-    for warning in &report.warnings {
-        eprintln!("export warning: {warning}");
-    }
 
     Ok(Film {
         path: output,

@@ -11,8 +11,14 @@
 - ShotPoet 桌面客户端的 Rust 原生实现，界面用 GPUI（`gpui-kit`），不含 Web 技术栈。工具链固定在 `rust-toolchain.toml`，`gpui` 要求高于 1.96 的 Rust。
 - `crates/core` 是与界面无关的逻辑：站点配置、交接登录、会话、钥匙串与渠道凭证；`crates/app` 是 GPUI 界面与深链接入口。
 - `crates/runner` 是进程内的本地执行器：直连各上游生成图片与视频并把产物写入本机目录（`Runner::check`、`execute`、`cancel`），上游适配在 `upstream/`，预览图与视频抽帧在 `thumbnail`，视频解码依赖系统的 FFmpeg 库；`localrun` 的 JSON 字段名与协议版本（任务协议 3、执行器协议 2）和旧客户端一致。
-- `crates/exporter` 是剪辑方案时间线到 MP4 的导出引擎：把时间线翻译成 ffmpeg 的 `filter_complex` 并调用 ffmpeg 可执行文件渲染，不链接 libav；ffmpeg 依次取显式指定的路径、环境变量 `SHOTPOET_FFMPEG`、应用可执行文件旁的 `ffmpeg`、`PATH` 里的 `ffmpeg`；ffprobe 取 `SHOTPOET_FFPROBE`、ffmpeg 同目录、`PATH`。素材由调用方通过 `SourceResolver` 准备成本地文件，导出器不下载。文字片段用系统字体渲染成透明 PNG 叠加。端到端测试用 `lavfi` 生成素材，没有 ffmpeg 时自动跳过，设 `SHOTPOET_TEST_KEEP=<目录>` 可保留成片。
-- `crates/editor` 是剪辑方案的时间线模型与规则（保存的 JSON 与旧客户端互通）：布局、关键帧取值、分割、复制、修剪、吸附、字幕与转写辅助；`crates/player` 是与界面无关的媒体解码与播放引擎（`probe`、`Decoder`、`Player`、`Compositor`、`waveform`、`filmstrip`），依赖系统 FFmpeg 库与 `cpal`；`crates/local` 是本地任务：工作目录与资产索引、云端产物下载、任务认领与回报循环。
+- `crates/engine` 是剪辑方案的合成引擎，预览、播放和导出共用：把 `crates/editor` 的时间线翻译成 Concat 引擎的片段（`Scene`），由它解码、在显卡上合成、混音和编码。`effects/` 是自带的效果包（`effect.toml` 与 `effect.wgsl`），编入程序，启动后写入缓存目录的 `engine/`。文字片段用系统字体渲染成透明 PNG 叠加。
+- Concat 的源码按版本标签从官方仓库 `https://github.com/jub0t/Concat` 引用，不修改也不复制进本仓库，只有 `crates/engine` 可以引用 `concat_*`。升级步骤：
+  1. 把 `crates/engine/Cargo.toml` 中各 `concat-*` 依赖和根 `Cargo.toml` 中 `[patch.crates-io]` 的标签改成新版本，运行 `cargo update -p concat-host`。
+  2. 编译报错只在 `crates/engine` 内修改。`wgpu-core`、`wgpu-hal` 的补丁与上游 `src/Cargo.toml` 的 `[patch.crates-io]` 保持一致。
+  3. 对照上游 `scripts/ci/deps.lock` 更新 `packaging/onnx/versions.env`，对照上游 `ffmpeg-the-third` 的版本更新工作区依赖。
+  4. 运行 `cargo test --workspace`，在剪辑台核对预览、播放和导出。
+- `crates/exporter` 把剪辑方案导出成 MP4：画面与声音由 `crates/engine` 渲染，再调用 ffmpeg 可执行文件统一响度并封装，AI 标识也由它写入。ffmpeg 依次取显式指定的路径、环境变量 `SHOTPOET_FFMPEG`、应用可执行文件旁的 `ffmpeg`、`PATH` 里的 `ffmpeg`；ffprobe 取 `SHOTPOET_FFPROBE`、ffmpeg 同目录、`PATH`。素材由调用方通过 `SourceResolver` 准备成本地文件，导出器不下载。端到端测试用 `lavfi` 生成素材，没有 ffmpeg 时自动跳过，设 `SHOTPOET_TEST_KEEP=<目录>` 可保留成片。
+- `crates/editor` 是剪辑方案的时间线模型与规则（保存的 JSON 与旧客户端互通）：布局、关键帧取值、分割、复制、修剪、吸附、字幕与转写辅助；`crates/player` 是单个素材的解码与播放（`probe`、`Decoder`、`Player`、`waveform`、`filmstrip`），与界面无关，依赖系统 FFmpeg 库与 `cpal`；`crates/local` 是本地任务：工作目录与资产索引、云端产物下载、任务认领与回报循环。
 - `crates/app/src` 按区域分模块：`root`、`login`、`shell`（侧栏与页面切换）、`workspace/`（工作台外框与阶段卡外壳）、`chat/`（对话栏）、`stages/{script,assets,storyboard,editing}`（画布的四个阶段，各自一个视图实体）、`pages/`（起始页与项目管理）、`account/`（账户菜单与设置）、`ui/`（共用部件）、`store/`（`AppStore`，各区域的状态与云端动作写在 `store/<区域>.rs`）、`theme`（色板与字号，深浅色以 gpui-component 的主题模式为准）、`i18n`（语言包取自旧客户端）。界面还原与验证的做法见 `UI-GUIDE.md`。
 - 与主站共享的 `/api/desktop/*`、`/api/agent/local-tasks/*` 接口只增字段，保留现有语义；协议版本与Electron 客户端 `~/projects/shotpoet/desktop-electron` 一致。
 - 用户数据目录一律取 `shotpoet_core::paths::data_dir()`（命令行 `--user-data-dir=<目录>` 可换成指定目录，用于隔离数据与实例），不要直接用 `ProjectDirs`；日志目录取 `paths::log_dir()`，未捕获的 panic 写入其中的 `crash.log`。
@@ -29,6 +35,7 @@
   - Linux：`packaging/linux/build.sh [--arch x64|arm64]` 生成 `ShotPoet-<版本>[-arm64].AppImage` 与 `shotpoet_<版本>_<amd64|arm64>.deb`，必须在对应架构的机器上构建。布局为 `bin/{shotpoet,ffmpeg,ffprobe}` 与 `lib/*.so*`，rpath 为 `$ORIGIN/../lib`。deb 的 `.desktop` 带 `MimeType=x-scheme-handler/shotpoet`；AppImage 启动时由 `platform::protocol` 把指向 `$APPIMAGE` 的 `.desktop` 写入用户目录并登记协议。
 - 图标在 `packaging/icons/`，由 `icon.svg` 经 `generate.sh` 生成（需要 `rsvg-convert`、ImageMagick、`iconutil`），改图标后重新生成并提交。
 - ffmpeg 只分发 LGPL 构建，脚本、版本与许可证说明在 `packaging/ffmpeg/`：`fetch.sh <目标>` 准备 `out/<目标>/`（macOS 从官方源码构建，Windows 与 Linux 下载固定标签的 BtbN LGPL 共享库构建，均校验 SHA-256），打包脚本把 `ffmpeg`、`ffprobe` 与共享库放进安装包；macOS 用 `install_name_tool` 把库收集到 `Contents/Frameworks` 并改成 `@rpath`。升级 ffmpeg 时同步改 `versions.env`，并确认 `ffmpeg-the-third` 支持新的主版本。发布构建中，macOS 与 Windows 设 `FFMPEG_DIR=<out>`，Linux 设 `PKG_CONFIG_PATH=<out>/lib/pkgconfig`。macOS 最低支持 macOS 15，由 `Info.plist.in` 声明。主程序、媒体工具与动态库要求的系统版本不能高于它，打包脚本会检查。
+- ONNX Runtime 由 `crates/engine` 的依赖带入，脚本、版本与校验和在 `packaging/onnx/`：`fetch.sh <目标>` 从微软的 NuGet 包取出 `out/<目标>/lib/`。Windows 与 Linux 编译时设 `ORT_LIB_LOCATION=<out>/lib` 和 `ORT_PREFER_DYNAMIC_LINK=1`，动态库随包安装。macOS x64 的动态库放在 `Contents/Frameworks/libonnxruntime.dylib`，首次使用时加载。macOS arm64 静态链接，不需要准备。Concat 与 ONNX Runtime 的来源和许可见 `packaging/engine/NOTICE.md`。
 - 单实例与链接转交在 `crates/app/src/platform/single_instance.rs`：第一个实例持有锁文件并监听本地套接字，后启动的实例把命令行转交后退出，套接字与锁按数据目录区分。调试构建默认不启用，设 `SHOTPOET_SINGLE_INSTANCE=1` 开启。macOS 的链接走 `open-url`。
 - 更新的非界面部分在 `crates/core/src/update_install.rs`：`plan` 选安装包与方式，`Downloader::download` 带进度、取消与断点续传并校验大小与 SHA-256，`install` 启动脱离当前进程的安装步骤，调用后界面应立即退出应用；macOS 只用 `open_release_page` 打开发布页。发布工作流同时上传 `SHA256SUMS.txt`。
 - 格式：根目录 `rustfmt.toml`（edition 2024、`max_width = 140`、`use_small_heuristics = "Max"`），提交前 `cargo fmt --all`。

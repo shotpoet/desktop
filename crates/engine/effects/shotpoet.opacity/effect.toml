@@ -1,0 +1,20 @@
+format = 2
+
+[effect]
+id = "shotpoet.opacity"
+name = "Opacity"
+kind = "effect"
+category = "ShotPoet"
+order = 4
+description = "Opacity as mixed on the display, over a middle grey."
+
+[[param]]
+key = "opacity"
+label = "opacity"
+min = 0
+max = 1
+default = 1
+
+[wgsl]
+entry = "effect.wgsl"
+space = "display"

@@ -8,7 +8,7 @@ use fontdb::{Database, Family, Query, Stretch, Style, Weight};
 use image::RgbaImage;
 use shotpoet_editor::TextStyle;
 
-use crate::error::ExportError;
+use crate::error::{Error, Result};
 
 /// 无衬线、衬线、圆体与等宽四类字体栈，与旧客户端一致（只列 macOS、Windows 与常见 Linux 上的字体）
 fn stack(name: &str) -> Vec<String> {
@@ -392,7 +392,7 @@ fn rounded_rect(width: usize, height: usize, radius: f32) -> Mask {
 }
 
 /// 文字片段在 `width x height` 的成片里的样子：透明底的图片，大小含背景条与描边的留白；内容为空时为 `None`
-pub fn render(fonts: &mut FontBook, text: &str, style: &TextStyle, width: u32, height: u32) -> Result<Option<RgbaImage>, ExportError> {
+pub fn render(fonts: &mut FontBook, text: &str, style: &TextStyle, width: u32, height: u32) -> Result<Option<RgbaImage>> {
     render_shown(fonts, text, style, width, height, usize::MAX)
 }
 
@@ -404,7 +404,7 @@ pub fn render_shown(
     width: u32,
     height: u32,
     shown: usize,
-) -> Result<Option<RgbaImage>, ExportError> {
+) -> Result<Option<RgbaImage>> {
     if text.trim().is_empty() {
         return Ok(None);
     }
@@ -412,7 +412,7 @@ pub fn render_shown(
     let chain = fonts.chain(style);
 
     if chain.is_empty() {
-        return Err(ExportError::Unsupported("no usable system font for text".into()));
+        return Err(Error::Font);
     }
 
     let pixels = (style.size as f32 * height as f32).max(4.0);

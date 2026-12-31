@@ -1,0 +1,41 @@
+format = 2
+
+[effect]
+id = "shotpoet.transition"
+name = "Transition"
+kind = "transition"
+category = "ShotPoet"
+order = 3
+description = "Transitions of the ShotPoet editor, mixed as displayed."
+
+[[param]]
+key = "shape"
+label = "shape"
+min = 0
+max = 10
+default = 0
+
+[[param]]
+key = "from_blank"
+label = "from_blank"
+min = -1
+max = 1
+default = -1
+
+[[param]]
+key = "to_blank"
+label = "to_blank"
+min = -1
+max = 1
+default = -1
+
+[[param]]
+key = "reversed"
+label = "reversed"
+min = 0
+max = 1
+default = 0
+
+[transition]
+entry = "effect.wgsl"
+fallback = "cross-fade"

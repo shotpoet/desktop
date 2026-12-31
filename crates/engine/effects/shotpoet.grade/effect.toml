@@ -1,0 +1,76 @@
+format = 2
+
+[effect]
+id = "shotpoet.grade"
+name = "Grade"
+kind = "effect"
+category = "ShotPoet"
+order = 1
+description = "Colour controls and looks of the ShotPoet editor."
+
+[[param]]
+key = "brightness"
+label = "brightness"
+min = -1
+max = 1
+default = 0
+
+[[param]]
+key = "contrast"
+label = "contrast"
+min = -1
+max = 1
+default = 0
+
+[[param]]
+key = "saturation"
+label = "saturation"
+min = -1
+max = 1
+default = 0
+
+[[param]]
+key = "temperature"
+label = "temperature"
+min = -1
+max = 1
+default = 0
+
+[[param]]
+key = "tint"
+label = "tint"
+min = -1
+max = 1
+default = 0
+
+[[param]]
+key = "highlights"
+label = "highlights"
+min = -1
+max = 1
+default = 0
+
+[[param]]
+key = "shadows"
+label = "shadows"
+min = -1
+max = 1
+default = 0
+
+[[param]]
+key = "look"
+label = "look"
+min = 0
+max = 8
+default = 0
+
+[[param]]
+key = "strength"
+label = "strength"
+min = 0
+max = 1
+default = 1
+
+[wgsl]
+entry = "effect.wgsl"
+space = "display"

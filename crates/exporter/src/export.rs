@@ -1,42 +1,20 @@
-//! 导出入口：解析素材、算布局与码率、生成滤镜图并调用 ffmpeg 渲染成 MP4
+//! 导出入口：解析素材、算画面尺寸与码率，引擎渲染画面与声音，ffmpeg 统一响度并封装
 
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use shotpoet_editor::{Timeline, layout_timeline};
+use shotpoet_editor::Timeline;
+use shotpoet_engine::{Scene, Source};
 use tokio_util::sync::CancellationToken;
 
 use crate::error::ExportError;
-use crate::graph::{self, Params, Plan};
 use crate::options::{AUDIO_BITRATE, ExportOptions, Progress, export_bitrate, frame_size};
 use crate::run::run;
-use crate::source::{Source, SourceResolver, source_id};
+use crate::source::{SourceResolver, source_id};
 use crate::tools::Toolchain;
-
-/// 导出用到的滤镜
-const REQUIRED_FILTERS: [&str; 19] = [
-    "scale",
-    "overlay",
-    "xfade",
-    "concat",
-    "color",
-    "fade",
-    "fps",
-    "tpad",
-    "trim",
-    "setpts",
-    "format",
-    "gblur",
-    "colorchannelmixer",
-    "lut3d",
-    "amix",
-    "adelay",
-    "atempo",
-    "afade",
-    "anullsrc",
-];
 
 #[derive(Clone, Debug)]
 pub struct ExportReport {
@@ -48,12 +26,8 @@ pub struct ExportReport {
     pub fps: u32,
     /// 视频码率（比特每秒）
     pub video_bitrate: u64,
-    /// 用到的视频编码器
-    pub encoder: String,
     /// 成片大小（字节）
     pub size: u64,
-    /// 降级处理与不支持的特性
-    pub warnings: Vec<String>,
     pub elapsed: Duration,
 }
 
@@ -94,35 +68,23 @@ pub(crate) fn encoder_args(encoder: &str, bitrate: u64, fps: u32) -> Vec<String>
     args
 }
 
-fn input_args(plan: &Plan) -> Vec<OsString> {
-    plan.inputs.iter().flatten().map(OsString::from).collect()
-}
-
 /// 响度统一的目标：-14 LUFS，真峰值 -1 dBFS
 const LOUDNORM: &str = "loudnorm=I=-14:TP=-1:LRA=11";
+/// 统一响度时先把混音压低，避免多条声音叠加后削顶
+const HEADROOM: f64 = 0.25;
 
-/// 先测一遍整条声音，再按测得的值做线性增益（与旧版一次整体增益的做法一致）；静音时不处理
-fn measure_loudness(
-    tools: &Toolchain,
-    plan: &Plan,
-    on_time: &mut dyn FnMut(f64),
-    cancel: &CancellationToken,
-) -> Result<Option<String>, ExportError> {
-    let mut args: Vec<OsString> =
-        ["-hide_banner", "-nostdin", "-nostats", "-loglevel", "info", "-progress", "pipe:1"].map(OsString::from).into();
+fn quiet(level: &str) -> Vec<OsString> {
+    ["-hide_banner", "-nostdin", "-nostats", "-loglevel", level, "-y", "-progress", "pipe:1"].map(OsString::from).into()
+}
 
-    args.extend(input_args(plan));
-    args.extend([
-        "-filter_complex".into(),
-        plan.audio_complex(&format!("{LOUDNORM}:print_format=json")).into(),
-        "-map".into(),
-        "[aout]".into(),
-        "-f".into(),
-        "null".into(),
-        "-".into(),
-    ]);
+/// 先测一遍整条声音，再按测得的值做线性增益；静音时不处理
+fn measure_loudness(tools: &Toolchain, sound: &Path, cancel: &CancellationToken) -> Result<Option<String>, ExportError> {
+    let mut args = quiet("info");
 
-    let log = run(&tools.ffmpeg, &args, on_time, cancel)?;
+    args.extend(["-i".into(), sound.into(), "-af".into(), format!("{LOUDNORM}:print_format=json").into()]);
+    args.extend(["-f", "null", "-"].map(OsString::from));
+
+    let log = run(&tools.ffmpeg, &args, &mut |_| {}, cancel)?;
     let Some(json) = log.rfind('{').and_then(|start| log[start..].find('}').map(|end| &log[start..=start + end])) else { return Ok(None) };
     let value: serde_json::Value =
         serde_json::from_str(json).map_err(|error| ExportError::Ffmpeg(format!("loudness measurement: {error}")))?;
@@ -142,7 +104,25 @@ fn measure_loudness(
     )))
 }
 
-/// 把时间线渲染成 MP4：`resolver` 给出各片段的本地素材，`progress` 在渲染中回调（只在调用线程里），`cancel` 取消时杀掉 ffmpeg 并删除半成品
+/// 混音并测响度，返回声音文件与响度统一的滤镜；没有片段发声时为 `None`
+fn mix(
+    scene: &Scene,
+    tools: &Toolchain,
+    path: PathBuf,
+    normalize: bool,
+    stop: &AtomicBool,
+    cancel: &CancellationToken,
+) -> Result<Option<(PathBuf, Option<String>)>, ExportError> {
+    if !scene.mix(&path, if normalize { HEADROOM } else { 1.0 }, stop)? {
+        return Ok(None);
+    }
+
+    let filter = if normalize { measure_loudness(tools, &path, cancel)? } else { None };
+
+    Ok(Some((path, filter)))
+}
+
+/// 把时间线渲染成 MP4：`resolver` 给出各片段的本地素材，`progress` 在渲染中回调（只在调用线程里），`cancel` 取消时停止并删除半成品
 pub fn export(
     timeline: &Timeline,
     resolver: &dyn SourceResolver,
@@ -159,51 +139,77 @@ pub fn export(
     }
 
     let sources = resolve_sources(&timeline, resolver)?;
-    let layout = layout_timeline(&timeline, |item| sources.get(&item.key).map(|source| &source.info));
+    let (width, height) = frame_size(options.ratio, options.resolution);
+    let scene = Scene::new(&timeline, &sources, (width, height), options.fps, "")?;
+    let duration = scene.duration;
 
-    if layout.duration <= 0.0 || timeline.tracks.iter().all(|track| track.items.is_empty()) {
+    if duration <= 0.0 || timeline.tracks.iter().all(|track| track.items.is_empty()) {
         return Err(ExportError::Empty);
     }
 
-    let duration = layout.duration;
-    let (width, height) = frame_size(options.ratio, options.resolution);
     let bitrate = export_bitrate(options.resolution, duration, options.local).ok_or(ExportError::TooLong)?;
     let tools = Toolchain::locate(options.ffmpeg.as_deref())?;
-
-    tools.require_filters(&REQUIRED_FILTERS)?;
-
-    let encoder = tools.pick_encoder()?;
     let work = tempfile::tempdir()?;
-    let params = Params { width, height, fps: options.fps };
-    let plan = graph::build(&timeline, &layout, &sources, &params, work.path())?;
-    let total = duration;
+    let picture = work.path().join("picture.mp4");
+    let at = |share: f64| progress(Progress { time: duration * share, total: duration });
+    let stop = AtomicBool::new(cancel.is_cancelled());
 
-    let normalizing = options.normalize && plan.audible;
-    let mut tail: Option<String> = None;
+    at(0.0);
 
-    if normalizing {
-        tail = measure_loudness(&tools, &plan, &mut |time| progress(Progress { time: time.min(duration) * 0.1, total }), &cancel)?;
+    // 画面与声音同时渲染，任何一边失败时另一边停下
+    let (drawn, mixed) = std::thread::scope(|scope| {
+        let sound = scope.spawn(|| {
+            let mixed = mix(&scene, &tools, work.path().join("sound.wav"), options.normalize, &stop, &cancel);
+
+            if mixed.is_err() {
+                stop.store(true, Ordering::Relaxed);
+            }
+
+            mixed
+        });
+        let drawn = scene.render_picture(&picture, bitrate, &stop, |share| {
+            if cancel.is_cancelled() {
+                stop.store(true, Ordering::Relaxed);
+            }
+
+            at(share.min(1.0) * 0.95);
+        });
+
+        if drawn.is_err() {
+            stop.store(true, Ordering::Relaxed);
+        }
+
+        (drawn, sound.join().unwrap_or_else(|_| Err(ExportError::Engine("the sound mix stopped".into()))))
+    });
+
+    if cancel.is_cancelled() {
+        return Err(ExportError::Cancelled);
     }
 
-    let base = if tail.is_some() { 0.1 } else { 0.0 };
-    let partial = output.with_extension("mp4.part");
-    let mut args: Vec<OsString> =
-        ["-hide_banner", "-nostdin", "-nostats", "-loglevel", "info", "-y", "-progress", "pipe:1"].map(OsString::from).into();
+    // 一边失败会让另一边以取消结束，报告失败的那一边
+    let sound = match (drawn, mixed) {
+        (Err(shotpoet_engine::Error::Cancelled), Err(error)) => return Err(error),
+        (Err(error), _) => return Err(error.into()),
+        (Ok(()), mixed) => mixed?,
+    };
 
-    args.extend(input_args(&plan));
-    args.extend([
-        "-filter_complex".into(),
-        plan.filter_complex(tail.as_deref()).into(),
-        "-map".into(),
-        "[vout]".into(),
-        "-map".into(),
-        "[aout]".into(),
-        "-t".into(),
-        format!("{duration:.6}").into(),
-        "-r".into(),
-        options.fps.to_string().into(),
-    ]);
-    args.extend(encoder_args(encoder, bitrate, options.fps).into_iter().map(OsString::from));
+    let partial = output.with_extension("mp4.part");
+    let mut args = quiet("info");
+
+    args.extend(["-i".into(), picture.into()]);
+
+    match &sound {
+        Some((path, _)) => args.extend(["-i".into(), path.into()]),
+        None => args.extend(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"].map(OsString::from)),
+    }
+
+    args.extend(["-map", "0:v", "-map", "1:a", "-c:v", "copy"].map(OsString::from));
+
+    if let Some((_, Some(filter))) = &sound {
+        args.extend(["-af".into(), filter.into()]);
+    }
+
+    args.extend(["-t".into(), format!("{duration:.6}").into()]);
     args.extend(
         ["-c:a", "aac", "-b:a", &AUDIO_BITRATE.to_string(), "-ar", "48000", "-ac", "2", "-movflags", "+faststart", "-f", "mp4"]
             .map(OsString::from),
@@ -214,37 +220,23 @@ pub fn export(
         std::fs::create_dir_all(parent)?;
     }
 
-    progress(Progress { time: duration * base, total });
+    if let Err(error) = run(&tools.ffmpeg, &args, &mut |time| at(0.95 + (time / duration).min(1.0) * 0.05), &cancel) {
+        let _ = std::fs::remove_file(&partial);
 
-    let result = run(
-        &tools.ffmpeg,
-        &args,
-        &mut |time| progress(Progress { time: (base * duration + time.min(duration) * (1.0 - base)).min(duration), total }),
-        &cancel,
-    );
-
-    match result {
-        Ok(_) => {
-            std::fs::rename(&partial, output)?;
-            progress(Progress { time: duration, total });
-
-            Ok(ExportReport {
-                output: output.to_path_buf(),
-                duration,
-                width,
-                height,
-                fps: options.fps,
-                video_bitrate: bitrate,
-                encoder: encoder.to_owned(),
-                size: std::fs::metadata(output)?.len(),
-                warnings: plan.warnings,
-                elapsed: started.elapsed(),
-            })
-        }
-        Err(error) => {
-            let _ = std::fs::remove_file(&partial);
-
-            Err(error)
-        }
+        return Err(error);
     }
+
+    std::fs::rename(&partial, output)?;
+    at(1.0);
+
+    Ok(ExportReport {
+        output: output.to_path_buf(),
+        duration,
+        width,
+        height,
+        fps: options.fps,
+        video_bitrate: bitrate,
+        size: std::fs::metadata(output)?.len(),
+        elapsed: started.elapsed(),
+    })
 }

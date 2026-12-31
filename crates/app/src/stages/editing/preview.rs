@@ -1,35 +1,30 @@
-//! 剪辑预览：播放器按时间线解码合成，转场、调色与文字在叠加层补上，画面转成图片显示；
+//! 剪辑预览：剪辑引擎按时间线合成画面与声音，画面转成图片显示；
 //! 控制条为当前时间与总时长、播放键、实际大小与全屏；选中的画面或文字有描边框，可拖动移动、缩放与旋转
 
-use std::{
-    cell::Cell,
-    collections::HashMap,
-    path::PathBuf,
-    rc::Rc,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{cell::Cell, collections::HashMap, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use image::RgbaImage;
 use shotpoet_editor::{Item, Keyframe, SourceInfo, SourceKind, Timeline, TrackKind, Transform, layout_timeline, transform_at};
-use shotpoet_player::{Canvas as FrameCanvas, Overlay, Player, PlayerOptions, Sequence, Source, probe};
+use shotpoet_engine::{Picture, Preview, Scene, Source};
+use shotpoet_player::probe;
 use smallvec::smallvec;
 
-use super::preview_overlay::{Still, overlays};
 use crate::i18n::t;
 use crate::store::{AppStore, Material, PreviewEvent, PreviewState, has_generated, material_of};
 use crate::theme::{ThemeExt, Typography};
 use crate::ui::{ai_label, icon};
 
-/// 画布长边的档位：按显示尺寸选最接近的一档，显示尺寸变化不大时不重新打开播放器
+/// 画布长边的档位：按显示尺寸选最接近的一档，显示尺寸变化不大时不重新打开预览
 const TIERS: [u32; 3] = [640, 960, 1280];
 /// 拖动画面时离中线这么近（像素）吸附到中线
 const CENTER_SNAP: f64 = 6.0;
 /// 旋转离 0°、90°、180° 这么近（度）吸附
 const ANGLE_SNAP: f64 = 4.0;
+/// 预览的帧率
+const FPS: u32 = 30;
 /// 一个轮询周期
 const POLL: Duration = Duration::from_millis(16);
 
@@ -63,21 +58,17 @@ struct Visual {
 
 struct Engine {
     id: u64,
-    player: Arc<Player>,
-    overlays: Arc<Mutex<Vec<Box<dyn Overlay>>>>,
-    still: Still,
+    preview: Arc<Preview>,
     canvas: (u32, u32),
     visuals: Arc<Vec<Visual>>,
 }
 
 struct Built {
-    player: Player,
-    overlays: Vec<Box<dyn Overlay>>,
-    still: Still,
+    preview: Preview,
     visuals: Vec<Visual>,
 }
 
-/// 把时间线与各片段的本机文件做成播放器、叠加层与可点选的画面层；没有可播放的内容时报错
+/// 把时间线与各片段的本机文件做成预览与可点选的画面层；没有可播放的内容时报错
 fn build(
     timeline: &Timeline,
     files: &HashMap<String, PathBuf>,
@@ -86,12 +77,11 @@ fn build(
     muted: bool,
     placeholder: &str,
 ) -> Result<Built, String> {
-    let mut infos: HashMap<String, SourceInfo> = HashMap::new();
-    let mut media: HashMap<String, PathBuf> = HashMap::new();
+    let mut sources: HashMap<String, Source> = HashMap::new();
 
     for item in timeline.tracks.iter().flat_map(|track| &track.items).filter(|item| item.has_source()) {
         let Some(path) = files.get(&item.key) else { continue };
-        let Ok(info) = probe(&Source::path(path)) else { continue };
+        let Ok(info) = probe(&shotpoet_player::Source::path(path)) else { continue };
         let kind = if info.is_image {
             SourceKind::Image
         } else if info.has_video {
@@ -100,22 +90,31 @@ fn build(
             SourceKind::Audio
         };
 
-        infos.insert(
+        sources.insert(
             item.key.clone(),
-            SourceInfo { kind, src: path.to_string_lossy().into_owned(), duration: info.duration, width: info.width, height: info.height },
+            Source {
+                path: path.clone(),
+                info: SourceInfo {
+                    kind,
+                    src: path.to_string_lossy().into_owned(),
+                    duration: info.duration,
+                    width: info.width,
+                    height: info.height,
+                },
+                has_audio: info.has_audio,
+            },
         );
-        media.insert(item.key.clone(), path.clone());
     }
 
-    let layout = layout_timeline(timeline, |item| infos.get(&item.key));
-    let sequence = Sequence::from_timeline(timeline, |item| media.get(&item.key).map(Source::path)).map_err(|error| error.to_string())?;
-    let still = Still::default();
-    let (overlays, sizes) = overlays(timeline, &layout, canvas, placeholder, still.clone());
-    let player = Player::open_sequence(sequence, PlayerOptions { canvas: Some(canvas), volume, ..PlayerOptions::default() })
-        .map_err(|error| error.to_string())?;
+    let layout = layout_timeline(timeline, |item| sources.get(&item.key).map(|source| &source.info));
+    let scene = Scene::new(timeline, &sources, canvas, FPS, placeholder).map_err(|error| error.to_string())?;
 
-    player.set_muted(muted);
+    if scene.duration <= 0.0 {
+        return Err("the timeline is empty".to_owned());
+    }
 
+    let sizes = scene.text_sizes.clone();
+    let preview = Preview::open(scene, volume, muted).map_err(|error| error.to_string())?;
     let mut visuals = Vec::new();
 
     for (index, track) in timeline.tracks.iter().enumerate() {
@@ -131,7 +130,7 @@ fn build(
 
                 (f64::from(size.0), f64::from(size.1), true)
             } else {
-                match infos.get(&item.key) {
+                match sources.get(&item.key).map(|source| &source.info) {
                     Some(info) if info.kind != SourceKind::Audio => {
                         let crop = item.crop.unwrap_or_default();
 
@@ -153,26 +152,18 @@ fn build(
         }
     }
 
-    Ok(Built { player, overlays, still, visuals })
+    Ok(Built { preview, visuals })
 }
 
-/// 把一帧与叠加层合成为 GPUI 能显示的图片（BGRA）
-fn compose(base: Option<Arc<Vec<u8>>>, canvas: (u32, u32), overlays: &Mutex<Vec<Box<dyn Overlay>>>, time: f64) -> Option<Arc<RenderImage>> {
-    let data = match base {
-        Some(data) if data.len() == canvas.0 as usize * canvas.1 as usize * 4 => (*data).clone(),
-        _ => [0, 0, 0, 255].repeat(canvas.0 as usize * canvas.1 as usize),
-    };
-    let mut frame = FrameCanvas { width: canvas.0, height: canvas.1, data };
+/// 把一帧转成 GPUI 能显示的图片（BGRA）
+fn render(picture: &Picture) -> Option<Arc<RenderImage>> {
+    let mut data = (*picture.data).clone();
 
-    for overlay in overlays.lock().unwrap().iter_mut() {
-        overlay.draw(time, &mut frame);
-    }
-
-    for pixel in frame.data.as_chunks_mut::<4>().0 {
+    for pixel in data.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
 
-    let image = RgbaImage::from_raw(frame.width, frame.height, frame.data)?;
+    let image = RgbaImage::from_raw(picture.width, picture.height, data)?;
 
     Some(Arc::new(RenderImage::new(smallvec![image::Frame::new(image)])))
 }
@@ -248,9 +239,9 @@ pub struct PreviewView {
     /// 画面区域与画面框在窗口里的位置，由绘制时写入
     frame_bounds: Rc<Cell<Bounds<Pixels>>>,
     last_area: Size<Pixels>,
-    /// 播放前的位置与是否在播放，重新打开播放器后恢复
+    /// 播放前的位置与是否在播放，重新打开预览后恢复
     resume: Option<(f64, bool)>,
-    /// 拖动画面时重新打开播放器的节流
+    /// 拖动画面时重新打开预览的节流
     reload_pending: bool,
 }
 
@@ -287,7 +278,7 @@ impl PreviewView {
         }
     }
 
-    /// 预览的时间线与画幅；内容没有变化时不重新打开播放器
+    /// 预览的时间线与画幅；内容没有变化时不重新打开预览
     pub fn set_timeline(&mut self, timeline: &Timeline, ratio: f64, resolution: &str, cx: &mut Context<Self>) {
         let ratio = if ratio.is_finite() && ratio > 0.0 { ratio } else { 1.0 };
 
@@ -387,7 +378,7 @@ impl PreviewView {
         }
     }
 
-    // ---------- 播放器 ----------
+    // ---------- 预览 ----------
 
     /// 显示尺寸对应的画布：长边取不小于显示尺寸 1.5 倍的最小档位
     fn canvas_size(&self) -> (u32, u32) {
@@ -416,13 +407,13 @@ impl PreviewView {
         self.serial += 1;
 
         let serial = self.serial;
-        let position = self.engine.as_ref().map_or(self.state.position, |engine| engine.player.position());
-        let playing = self.engine.as_ref().is_some_and(|engine| engine.player.is_playing());
+        let position = self.engine.as_ref().map_or(self.state.position, |engine| engine.preview.position());
+        let playing = self.engine.as_ref().is_some_and(|engine| engine.preview.is_playing());
 
         self.resume.get_or_insert((position, playing));
 
         if let Some(engine) = self.engine.take() {
-            engine.player.pause();
+            engine.preview.pause();
         }
 
         let store = self.store.read(cx);
@@ -490,91 +481,74 @@ impl PreviewView {
     }
 
     fn attach(&mut self, built: Built, canvas: (u32, u32), cx: &mut Context<Self>) {
-        let player = Arc::new(built.player);
+        let preview = Arc::new(built.preview);
         let (position, playing) = self.resume.take().unwrap_or((0.0, false));
 
-        player.seek(position.min(player.duration()));
+        preview.seek(position);
 
         if playing {
-            player.play();
+            preview.play();
         }
 
         let id = self.serial;
 
-        self.engine = Some(Engine {
-            id,
-            player,
-            overlays: Arc::new(Mutex::new(built.overlays)),
-            still: built.still,
-            canvas,
-            visuals: Arc::new(built.visuals),
-        });
+        self.engine = Some(Engine { id, preview, canvas, visuals: Arc::new(built.visuals) });
         self.spawn_loop(id, cx);
         cx.notify();
     }
 
-    /// 轮询播放器：位置或画面变化时合成一帧显示，并向存储汇报播放状态
+    /// 轮询预览：画面变化时换上新的一帧，并向存储汇报播放状态
     fn spawn_loop(&mut self, id: u64, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            let mut last_time = f64::NAN;
-            let mut last_data = 0usize;
-            let mut dirty = true;
+            let mut last: Option<Arc<Vec<u8>>> = None;
 
             loop {
                 let step = this.update(cx, |this, _| {
-                    this.engine.as_ref().filter(|engine| engine.id == id).map(|engine| {
-                        (engine.player.clone(), engine.overlays.clone(), engine.still.clone(), engine.canvas, this.selected.clone())
-                    })
+                    this.engine.as_ref().filter(|engine| engine.id == id).map(|engine| (engine.preview.clone(), this.selected.clone()))
                 });
-                let Ok(Some((player, overlays, still, canvas, selected))) = step else { break };
-                let playing = player.is_playing();
-                let shown = selected.filter(|_| !playing);
+                let Ok(Some((preview, selected))) = step else { break };
+                let playing = preview.is_playing();
 
-                {
-                    let mut still = still.lock().unwrap();
+                // 暂停时选中的文字完整显示，不播动画
+                preview.set_still(selected.filter(|_| !playing).as_deref());
 
-                    dirty |= *still != shown;
-                    *still = shown;
-                }
-
-                let position = player.position();
-                let frame = player.frame();
-                let data = frame.as_ref().map_or(0, |frame| Arc::as_ptr(&frame.data) as usize);
-
-                if (position - last_time).abs() > 1e-4 || data != last_data || dirty {
-                    last_time = position;
-                    last_data = data;
-                    dirty = false;
-
-                    let base = frame.map(|frame| frame.data);
-                    let image = cx.background_executor().spawn(async move { compose(base, canvas, &overlays, position) }).await;
-                    let state = PreviewState { position: (position * 1000.0).round() / 1000.0, duration: player.duration(), playing };
-                    let applied = this.update(cx, |this, cx| {
-                        if this.engine.as_ref().is_none_or(|engine| engine.id != id) {
-                            return;
-                        }
-
-                        if let Some(image) = image
-                            && let Some(old) = this.image.replace(image)
-                        {
-                            this.stale.push(old);
-                        }
-
-                        this.report(state, cx);
-                        cx.notify();
-                    });
-
-                    if applied.is_err() {
-                        break;
+                let picture = preview.picture().filter(|picture| last.as_ref().is_none_or(|last| !Arc::ptr_eq(last, &picture.data)));
+                let image = match picture {
+                    Some(picture) => {
+                        last = Some(picture.data.clone());
+                        cx.background_executor().spawn(async move { render(&picture) }).await
                     }
-                } else {
-                    let state = PreviewState { position: (position * 1000.0).round() / 1000.0, duration: player.duration(), playing };
-                    let _ = this.update(cx, |this, cx| {
-                        if this.state != state {
-                            this.report(state, cx);
-                            cx.notify();
-                        }
-                    });
+                    None => None,
+                };
+                let state = PreviewState {
+                    position: (preview.position() * 1000.0).round() / 1000.0,
+                    duration: preview.duration(),
+                    playing: preview.is_playing(),
+                };
+                let applied = this.update(cx, |this, cx| {
+                    if this.engine.as_ref().is_none_or(|engine| engine.id != id) {
+                        return;
+                    }
+
+                    let changed = image.is_some() || this.state != state;
+
+                    if let Some(image) = image
+                        && let Some(old) = this.image.replace(image)
+                    {
+                        this.stale.push(old);
+                    }
+
+                    if this.state != state {
+                        this.report(state, cx);
+                    }
+
+                    if changed {
+                        cx.notify();
+                    }
+                });
+
+                if applied.is_err() {
+                    break;
                 }
 
                 cx.background_executor().timer(POLL).await;
@@ -593,7 +567,7 @@ impl PreviewView {
     /// 存储里的播放指令：定位、播放、暂停与音量
     fn command(&mut self, event: &PreviewEvent, cx: &mut Context<Self>) {
         let Some(engine) = self.engine.as_ref() else {
-            // 播放器打开前收到的定位与播放，打开后执行
+            // 预览打开前收到的定位与播放，打开后执行
             if let Some((position, playing)) = self.resume.as_mut() {
                 match event {
                     PreviewEvent::Seek(time) => *position = *time,
@@ -605,24 +579,24 @@ impl PreviewView {
             }
             return;
         };
-        let player = engine.player.clone();
+        let preview = engine.preview.clone();
 
         match event {
-            PreviewEvent::Seek(time) => player.seek(*time),
-            PreviewEvent::Play => player.play(),
-            PreviewEvent::Pause => player.pause(),
+            PreviewEvent::Seek(time) => preview.seek(*time),
+            PreviewEvent::Play => preview.play(),
+            PreviewEvent::Pause => preview.pause(),
             PreviewEvent::Toggle => {
-                if player.is_playing() {
-                    player.pause();
+                if preview.is_playing() {
+                    preview.pause();
                 } else {
-                    player.play();
+                    preview.play();
                 }
             }
             PreviewEvent::Changed => {
                 let hub = &self.store.read(cx).export;
 
-                player.set_volume(hub.volume);
-                player.set_muted(hub.muted);
+                preview.set_volume(hub.volume);
+                preview.set_muted(hub.muted);
             }
         }
     }
@@ -823,7 +797,7 @@ impl PreviewView {
         }
     }
 
-    /// 拖动中每隔一小段时间按最新的时间线重新打开播放器
+    /// 拖动中每隔一小段时间按最新的时间线重新打开预览
     fn request_reload(&mut self, cx: &mut Context<Self>) {
         if self.reload_pending {
             return;

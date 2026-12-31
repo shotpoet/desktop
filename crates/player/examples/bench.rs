@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use shotpoet_player::{Decoder, Player, PlayerOptions, Sequence, Source};
+use shotpoet_player::{Decoder, Player, PlayerOptions, Source};
 
 fn main() {
     let mut args = env::args().skip(1);
@@ -19,8 +19,7 @@ fn main() {
     }
 
     let audio = mode != "silent";
-    let sequence = Sequence::single(path.as_str()).expect("打开素材");
-    let player = Player::open_sequence(sequence, PlayerOptions { audio, volume: 0.0, ..PlayerOptions::default() }).expect("创建播放器");
+    let player = Player::open_with(path.as_str(), PlayerOptions { audio, volume: 0.0, ..PlayerOptions::default() }).expect("打开素材");
 
     println!("画布 {:?}，时长 {:.2}s，音频时钟 {}", player.canvas_size(), player.duration(), player.uses_audio_clock());
 
