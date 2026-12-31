@@ -365,3 +365,20 @@ fn main_track_effects() {
 
     assert!(gray[0] == gray[1] && gray[1] == gray[2] && gray[0].abs_diff(54) <= 2, "{gray:?}");
 }
+
+/// 高度超过 720 的图片在预览里保持原来的颜色
+#[test]
+fn tall_picture_keeps_its_color() {
+    require_ffmpeg!();
+
+    let tmp = Tmp::new();
+
+    picture(&tmp, "orange.png", "0xd9583b", "1024x1024");
+
+    let mut compositor = composed(
+        &tmp,
+        r#"{"tracks":[{"key":"main","kind":"video","main":true,"items":[{"key":"a","upload":"orange.png","duration":2}]}]}"#,
+    );
+
+    assert!(near(compositor.render(0.5).unwrap().pixel(160, 90), [0xd9, 0x58, 0x3b], 2));
+}
