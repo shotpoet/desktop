@@ -4,7 +4,8 @@ use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use shotpoet_editor::{
-    FontKey, OpeningText, TRANSITION_KINDS, TextPresetKey, TextStyle, TransitionPlace, edge_transition_kinds, openings, text_presets,
+    FILTER_PRESETS, FontKey, OpeningText, TRANSITION_KINDS, TextPresetKey, TextStyle, TransitionPlace, edge_transition_kinds, openings,
+    text_presets,
 };
 
 use super::EditingStage;
@@ -13,9 +14,6 @@ use super::widgets::{segmented, switch};
 use crate::i18n::{t, t_with};
 use crate::theme::{Palette, Typography};
 use crate::ui::icon;
-
-/// 滤镜预设
-pub const FILTER_PRESETS: [&str; 8] = ["vivid", "warm", "cool", "mono", "noir", "vintage", "film", "fade"];
 
 /// 素材栏里示意文字样式用的字体
 fn sample_font(style: &TextStyle) -> Font {

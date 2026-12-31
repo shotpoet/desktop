@@ -5,13 +5,13 @@ use gpui_kit::component::input::Textarea;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use shotpoet_editor::{
-    ColorField, CropSide, Item, KeyframeProp, Layout, SourceKind, TEXT_COLORS, TEXT_MOTIONS, TEXT_OUT_MOTIONS, TRANSITION_KINDS,
-    TextAnimation, TextStyle, Timeline, TrackKind, Transform, Transition, TransitionKind, edge_transition_kinds, find_item, has_keyframes,
-    keyframe_at, overlay_transition_kinds, remove_keyframe, set_keyframe, set_value, value_at,
+    ColorField, CropSide, FILTER_PRESETS, Item, KeyframeProp, Layout, SourceKind, TEXT_COLORS, TEXT_MOTIONS, TEXT_OUT_MOTIONS,
+    TRANSITION_KINDS, TextAnimation, TextStyle, Timeline, TrackKind, Transform, Transition, TransitionKind, edge_transition_kinds,
+    find_item, has_keyframes, keyframe_at, overlay_transition_kinds, remove_keyframe, set_keyframe, set_value, value_at,
 };
 
 use super::color::{ColorCallback, ColorPick, color_wheel};
-use super::panels::{FILTER_PRESETS, parse_color};
+use super::panels::parse_color;
 use super::timeline::{diamond, transition_label, transition_value};
 use super::widgets::{Tip as _, chip, field, inset_ring, reset_button, section, segmented, switch};
 use super::{EditingStage, Menu};

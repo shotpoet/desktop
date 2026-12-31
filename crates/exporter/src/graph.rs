@@ -10,11 +10,11 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use shotpoet_editor::{
-    Item, Layout, Placement, SourceKind, TextAnimation, TextStyle, Timeline, Track, TrackKind, TransitionKind, edge_length, source_span,
-    speed_of,
+    ColorAdjust, Grade, Item, Layout, Placement, SourceKind, TextAnimation, TextStyle, Timeline, Track, TrackKind, TransitionKind,
+    edge_length, source_span, speed_of,
 };
 
-use crate::color::{adjust_filters, preset_filters};
+use crate::color;
 use crate::error::ExportError;
 use crate::expr::{Ex, keyframes, num};
 use crate::source::Source;
@@ -369,7 +369,7 @@ impl Builder<'_> {
         let source =
             self.sources.get(&item.key).filter(|source| matches!(source.info.kind, SourceKind::Video | SourceKind::Image)).cloned();
         let picture = match &source {
-            Some(source) => self.main_picture(item, source, length),
+            Some(source) => self.main_picture(item, source, length)?,
             // 没有画面的片段（音频文件、缺素材）以黑场占位，保持时间线不错位
             None => self.blank("black", length),
         };
@@ -441,53 +441,21 @@ impl Builder<'_> {
         self.step(&format!("{input}:v"), &filters)
     }
 
-    /// 调色：基础调节加滤镜预设（`strength` 小于 1 时与原画面按比例混合）
-    fn color(&mut self, label: String, color: &shotpoet_editor::ColorAdjust) -> String {
-        let mut cur = label;
+    /// 调色：写一张查找表，用 `lut3d` 套用
+    fn color(&mut self, label: String, color: Option<&ColorAdjust>) -> Result<String, ExportError> {
+        let Some(grade) = color.and_then(Grade::of) else { return Ok(label) };
+        let path = self.workdir.join(format!("grade-{}.cube", self.counter));
 
-        if let Some(filters) = adjust_filters(color) {
-            cur = self.step(&cur, &filters);
-        }
+        std::fs::write(&path, color::cube(&grade))?;
 
-        let Some(name) = color.filter.as_deref().filter(|name| !name.is_empty()) else { return cur };
-        let Some(filters) = preset_filters(name) else {
-            self.warn(format!("filter preset {name} is not supported and was skipped"));
-
-            return cur;
-        };
-
-        if name == "film" {
-            self.warn("filter preset film is approximated with a color balance".into());
-        }
-
-        let strength = color.strength.unwrap_or(1.0).clamp(0.0, 1.0);
-
-        if strength >= 0.999 {
-            return self.step(&cur, &filters);
-        }
-
-        if strength <= 0.001 {
-            return cur;
-        }
-
-        let (a, b) = (self.label("v"), self.label("v"));
-
-        self.video.push(format!("[{cur}]split=2[{a}][{b}]"));
-
-        let graded = self.step(&b, &filters);
-
-        self.join(&[&a, &graded], &format!("blend=all_expr='A*{}+B*{}'", num(1.0 - strength), num(strength)))
+        Ok(self.step(&label, &format!("lut3d=file={}", color::escape(&path))))
     }
 
     /// 主轨片段的画面：不动不缩放的直接铺满（完整显示时背景为同一画面放大模糊），其余按画面参数叠在背景上
-    fn main_picture(&mut self, item: &Item, source: &Source, length: f64) -> String {
+    fn main_picture(&mut self, item: &Item, source: &Source, length: f64) -> Result<String, ExportError> {
         let (w, h) = (self.params.width, self.params.height);
-        let mut cur = self.prepare(item, source, length);
-
-        if let Some(color) = &item.color {
-            cur = self.color(cur, color);
-        }
-
+        let prepared = self.prepare(item, source, length);
+        let cur = self.color(prepared, item.color.as_ref())?;
         let fit = if item.fit.as_deref() == Some("cover") { Fit::Cover } else { Fit::Contain };
         let mut geo = Geo::of(item);
 
@@ -497,14 +465,14 @@ impl Builder<'_> {
 
         if geo.is_identity() && crop.is_none() {
             if fit == Fit::Cover {
-                return self.step(&cur, &format!("scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"));
+                return Ok(self.step(&cur, &format!("scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}")));
             }
 
             // 画幅与成片一致时不需要背景
             let (sw, sh) = (f64::from(source.info.width), f64::from(source.info.height));
 
             if sw > 0.0 && sh > 0.0 && (sw / sh - f64::from(w) / f64::from(h)).abs() < 0.002 {
-                return self.step(&cur, &format!("scale={w}:{h}"));
+                return Ok(self.step(&cur, &format!("scale={w}:{h}")));
             }
 
             let (bg_src, fg_src) = (self.label("v"), self.label("v"));
@@ -514,7 +482,7 @@ impl Builder<'_> {
             let bg = self.blurred(&bg_src);
             let fg = self.step(&fg_src, &format!("scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2"));
 
-            return self.join(&[&bg, &fg], "overlay=x='(main_w-overlay_w)/2':y='(main_h-overlay_h)/2':shortest=1");
+            return Ok(self.join(&[&bg, &fg], "overlay=x='(main_w-overlay_w)/2':y='(main_h-overlay_h)/2':shortest=1"));
         }
 
         let opaque = geo.opacity == Ex::Const(1.0);
@@ -532,7 +500,7 @@ impl Builder<'_> {
         let pos = overlay_position(&geo, w, h, "t");
 
         // 背景要随不透明度一起变淡，所以不透明度不为 1 时背景与画面分别叠在黑场上
-        match (background, opaque) {
+        Ok(match (background, opaque) {
             (Some(bg), true) => self.join(&[&bg, &fg], &format!("overlay={pos}:shortest=1")),
             (bg, _) => {
                 let mut base = self.blank("black", length);
@@ -545,7 +513,7 @@ impl Builder<'_> {
 
                 self.join(&[&base, &fg], &format!("overlay={pos}:shortest=1"))
             }
-        }
+        })
     }
 
     /// 完整显示时的背景：画面铺满后缩到约 1/12 大小，模糊，再放大铺满成片
@@ -664,11 +632,8 @@ impl Builder<'_> {
                 return Ok(base);
             }
 
-            let mut cur = self.prepare(item, &source, length);
-
-            if let Some(color) = &item.color {
-                cur = self.color(cur, color);
-            }
+            let prepared = self.prepare(item, &source, length);
+            let cur = self.color(prepared, item.color.as_ref())?;
 
             geo.image_zoom(item, source.info.kind, length);
 

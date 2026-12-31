@@ -16,7 +16,7 @@ use crate::source::{Source, SourceResolver, source_id};
 use crate::tools::Toolchain;
 
 /// 导出用到的滤镜
-const REQUIRED_FILTERS: [&str; 18] = [
+const REQUIRED_FILTERS: [&str; 19] = [
     "scale",
     "overlay",
     "xfade",
@@ -30,6 +30,7 @@ const REQUIRED_FILTERS: [&str; 18] = [
     "format",
     "gblur",
     "colorchannelmixer",
+    "lut3d",
     "amix",
     "adelay",
     "atempo",
