@@ -642,6 +642,13 @@
       "caption": "Caption",
       "label": "Label"
     },
+    "opening": "Openers",
+    "openings": {
+      "cinema": "Cinema",
+      "impact": "Impact",
+      "typewriter": "Typewriter",
+      "chapter": "Chapter"
+    },
     "subtitles": "Subtitles",
     "fromDialogue": "Subtitles from the dialogue",
     "importSrt": "Import SRT",

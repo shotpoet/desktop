@@ -8,8 +8,9 @@ use std::time::Instant;
 
 use shotpoet_core::agent::{EditCreate, EditPlan, SaveEditError, TranscriptionQuote};
 use shotpoet_editor::{
-    DropTarget, Edit, Item, Layout, Material, MaterialKind, TextPresetKey, Timeline, Track, TrackKind, TransitionKind, TransitionPlace,
-    apply_transition, duplicate_item, empty_timeline, layout_timeline, main_track, new_key, place_in, remove_items, split_item,
+    DropTarget, Edit, Item, Layout, Material, MaterialKind, Opening, TextPresetKey, Timeline, Track, TrackKind, TransitionKind,
+    TransitionPlace, apply_transition, duplicate_item, empty_timeline, layout_timeline, main_track, new_key, place_in, remove_items,
+    split_item,
 };
 
 use super::*;
@@ -364,11 +365,15 @@ impl AppStore {
     }
 
     /// 修改时间线并选中新加入的片段，轨道或片段数超出上限时保留原来的选中
-    fn change_selecting(&mut self, timeline: Timeline, created: Vec<String>, cx: &mut Context<Self>) {
-        if self.try_change(timeline, None, cx) {
+    fn change_selecting(&mut self, timeline: Timeline, created: Vec<String>, cx: &mut Context<Self>) -> bool {
+        let changed = self.try_change(timeline, None, cx);
+
+        if changed {
             self.editing.selected = created;
             cx.notify();
         }
+
+        changed
     }
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
@@ -1321,6 +1326,18 @@ impl AppStore {
         let result = shotpoet_editor::add_text(&timeline, &layout, preset, self.editing.playhead);
 
         self.change_selecting(result.timeline, vec![result.created], cx);
+    }
+
+    /// 加入片头模板，选中标题并定位到文字都已显示的一刻
+    pub fn add_opening(&mut self, opening: &Opening, cx: &mut Context<Self>) {
+        let timeline = self.current_timeline();
+        let layout = self.current_layout(&timeline);
+        let label = |role: TextPresetKey| t(&format!("agent.editing.preset.{}", role.as_str()));
+        let (result, shown) = shotpoet_editor::add_opening(&timeline, &layout, opening, label);
+
+        if self.change_selecting(result.timeline, vec![result.created], cx) {
+            self.seek(shown, cx);
+        }
     }
 
     pub fn detach_audio(&mut self, key: &str, cx: &mut Context<Self>) {

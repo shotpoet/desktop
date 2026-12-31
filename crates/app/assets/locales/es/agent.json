@@ -642,6 +642,13 @@
       "caption": "Subtítulo de diálogo",
       "label": "Etiqueta"
     },
+    "opening": "Aperturas",
+    "openings": {
+      "cinema": "Cine",
+      "impact": "Impacto",
+      "typewriter": "Máquina de escribir",
+      "chapter": "Capítulo"
+    },
     "subtitles": "Subtítulos",
     "fromDialogue": "Subtítulos a partir de los diálogos",
     "importSrt": "Importar SRT",

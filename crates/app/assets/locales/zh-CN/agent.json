@@ -627,6 +627,13 @@
       "caption": "字幕",
       "label": "标签"
     },
+    "opening": "片头",
+    "openings": {
+      "cinema": "电影",
+      "impact": "冲击",
+      "typewriter": "打字机",
+      "chapter": "章节"
+    },
     "subtitles": "字幕",
     "fromDialogue": "由台词生成字幕",
     "importSrt": "导入 SRT",

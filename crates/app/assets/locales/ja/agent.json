@@ -627,6 +627,13 @@
       "caption": "字幕",
       "label": "ラベル"
     },
+    "opening": "オープニング",
+    "openings": {
+      "cinema": "シネマ",
+      "impact": "インパクト",
+      "typewriter": "タイプライター",
+      "chapter": "チャプター"
+    },
     "subtitles": "字幕",
     "fromDialogue": "セリフから字幕を作成",
     "importSrt": "SRT を読み込む",
