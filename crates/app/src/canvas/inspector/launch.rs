@@ -6,12 +6,13 @@ use super::*;
 #[derive(Clone, PartialEq)]
 pub(in crate::canvas) struct Launch(HashMap<String, Value>);
 
-/// 跳过草稿会改变下游实际取得的素材，撤销与重做也核对两端的连接
+/// 跳过草稿会改变下游实际取得的素材，撤销与重做也核对两端的连接。部分草稿已发起生成时只核对其余草稿的跳过状态
 #[derive(Clone)]
 pub(in crate::canvas) struct Bypass {
     roots: HashSet<String>,
     sources: Launch,
     downstream: HashMap<String, Vec<Value>>,
+    partial: bool,
 }
 
 impl Bypass {
@@ -19,7 +20,22 @@ impl Bypass {
         let roots = changes.iter().map(|n| key(n).to_owned()).collect();
         let sources = Launch::capture(canvas, changes.iter().map(key));
         let downstream = Self::links(&canvas.nodes, &roots);
-        Self { roots, sources, downstream }
+        Self { roots, sources, downstream, partial: false }
+    }
+
+    #[cfg(test)]
+    pub(in crate::canvas) fn sample(nodes: &[Value], roots: &[&str]) -> Self {
+        let roots = roots.iter().map(|&id| id.to_owned()).collect();
+        let sources =
+            Launch(nodes.iter().filter(|node| node["kind"] == "draft").map(|node| (key(node).to_owned(), state(node, node))).collect());
+        let downstream = Self::links(nodes, &roots);
+        Self { roots, sources, downstream, partial: false }
+    }
+
+    /// 只保留还没有发起生成的草稿
+    pub(in crate::canvas) fn keep(&mut self, ids: &[&str]) {
+        self.roots.retain(|id| ids.contains(&id.as_str()));
+        self.partial = true;
     }
 
     fn links(nodes: &[Value], roots: &HashSet<String>) -> HashMap<String, Vec<Value>> {
@@ -39,6 +55,12 @@ impl Bypass {
     }
 
     pub(in crate::canvas) fn matches(&self, nodes: &[Value]) -> bool {
+        if self.partial {
+            return self.roots.iter().all(|id| {
+                let expected = self.sources.0.get(id).is_some_and(|node| node["bypass"] == true);
+                nodes.iter().any(|node| key(node) == id && node["kind"] == "draft" && (node["bypass"] == true) == expected)
+            });
+        }
         self.sources.matches(nodes) && self.downstream == Self::links(nodes, &self.roots)
     }
 

@@ -51,7 +51,7 @@ impl Command {
                 .any(|patch| (patch["draft"].is_object() || patch["inputs"].is_array()) && canvas.in_run(key(patch)))
     }
 
-    /// 草稿发起生成后，参数、素材引用与跳过状态不再恢复。返回这一步是否已没有可以恢复的内容
+    /// 草稿发起生成后，参数、素材引用与跳过状态不再恢复，同一步里的其他草稿照常恢复。返回这一步是否已没有可以恢复的内容
     pub(super) fn skip_launched(&mut self, nodes: &[Value]) -> bool {
         if self.method != Method::PATCH || !self.path.ends_with("/nodes") {
             return false;
@@ -62,11 +62,21 @@ impl Command {
             let launched = nodes.iter().any(|node| key(node) == key(patch) && node["kind"] != "draft");
             let Some(fields) = patch.as_object_mut().filter(|_| launched) else { return true };
             let before = fields.len();
-            fields.retain(|field, _| !matches!(field.as_str(), "draft" | "inputs" | "bypass" | "expect"));
+            fields.retain(|field, _| !matches!(field.as_str(), "draft" | "inputs" | "bypass" | "expect" | "expectBypass"));
             fields.len() == before || fields.len() > 1
         });
-        let skipped = patches.len() < count && patches.is_empty();
-        skipped && array(&self.body["frames"]).is_empty()
+        if patches.len() == count {
+            return false;
+        }
+        if let Some(Guard::Bypass(guard)) = self.guard.as_deref_mut() {
+            guard.keep(&patches.iter().map(key).collect::<Vec<_>>());
+            for patch in patches.iter_mut().filter_map(Value::as_object_mut) {
+                patch.remove("expect");
+                let current = patch["bypass"] != true;
+                patch.insert("expectBypass".to_owned(), json!(current));
+            }
+        }
+        patches.is_empty() && array(&self.body["frames"]).is_empty()
     }
 
     pub(super) fn prepare_history(&mut self, canvas: &Canvas, cx: &App) -> bool {
@@ -225,5 +235,43 @@ mod tests {
             assert!(!command.skip_launched(&nodes));
             assert_eq!(command.body["nodes"], json!([patch]));
         }
+    }
+
+    #[test]
+    fn partly_launched_selection_restores_the_remaining_drafts() {
+        let draft =
+            |id: &str, text: &str, skipped: bool| json!({"key":id,"kind":"draft","draft":{"prompt":[text]},"inputs":[],"bypass":skipped});
+        let next = json!({"key":"next","kind":"draft","draft":{},"inputs":[{"node":"a","role":"ref","index":0},{"node":"b","role":"ref","index":0}]});
+        let before = [draft("a", "a", false), draft("b", "b", false), next.clone()];
+        let patch = |id: &str| json!({"key":id,"bypass":true,"expect":{"draft":{"prompt":[id]},"inputs":[]}});
+        let undo = || {
+            let body = json!({"nodes":[patch("a"),patch("b")],"frames":[]});
+            Command::new(Method::PATCH, "/api/canvas/boards/b/nodes".to_owned(), body)
+                .guarded(Guard::Bypass(inspector::Bypass::sample(&before, &["a", "b"])))
+        };
+        let matches = |command: &Command, nodes: &[Value]| {
+            let Some(Guard::Bypass(guard)) = command.guard.as_deref() else { panic!("missing guard") };
+            guard.matches(nodes)
+        };
+
+        // 甲已发起生成，乙的提示词也有改动
+        let launched = json!({"key":"a","kind":"generation","inputs":[]});
+        let nodes = [launched.clone(), draft("b", "edited", false), next.clone()];
+        let mut command = undo();
+        assert!(!matches(&command, &nodes));
+        assert!(!command.skip_launched(&nodes));
+        assert_eq!(command.body["nodes"], json!([{"key":"b","bypass":true,"expectBypass":false}]));
+        assert!(matches(&command, &nodes));
+
+        // 其余草稿的跳过状态已改变、已移出画布或随后也发起生成
+        assert!(!matches(&command, &[launched.clone(), draft("b", "b", true)]));
+        assert!(!matches(&command, std::slice::from_ref(&launched)));
+        assert!(command.skip_launched(&[launched, json!({"key":"b","kind":"generation"})]));
+
+        // 都没有发起生成时仍核对内容和两端的连接
+        let mut command = undo();
+        assert!(!command.skip_launched(&before) && matches(&command, &before));
+        assert_eq!(command.body["nodes"], json!([patch("a"), patch("b")]));
+        assert!(!matches(&command, &[draft("a", "a", false), draft("b", "edited", false), next]));
     }
 }

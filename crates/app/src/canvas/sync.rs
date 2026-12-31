@@ -2053,6 +2053,9 @@ impl Canvas {
             if change["bypass"].is_boolean() && change["expect"].is_object() {
                 patch["expect"] = change["expect"].clone();
             }
+            if change["bypass"].is_boolean() && change["expectBypass"].is_boolean() {
+                patch["expectBypass"] = change["bypass"].clone();
+            }
             if change.get("draft").is_some() || change.get("inputs").is_some() {
                 let mut expect = json!({"inputs":change.get("inputs").unwrap_or(&node["inputs"])});
                 if node["draft"].is_object() {
