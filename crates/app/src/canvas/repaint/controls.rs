@@ -18,6 +18,7 @@ const TOOLBAR: f32 = 34.;
 const FIELD: f32 = 40.;
 const PROMPT: f32 = 56.;
 const FOOTER: f32 = 36.;
+const RIGHTS: f32 = 16.;
 const RATIOS: [(&str, f32); 7] =
     [("free", 0.), ("original", 0.), ("1:1", 1.), ("4:3", 4. / 3.), ("3:4", 3. / 4.), ("16:9", 16. / 9.), ("9:16", 9. / 16.)];
 
@@ -37,7 +38,7 @@ impl Repaint {
             TOOLBAR
         };
         let prompt = if self.tool == "erase" { 0. } else { GAP + PROMPT };
-        top + prompt + GAP + FIELD + GAP + FOOTER + GAP
+        top + prompt + GAP + FIELD + GAP + RIGHTS + GAP + FOOTER + GAP
     }
 
     fn toolbar(&self, cx: &Context<Self>) -> Div {
@@ -325,6 +326,7 @@ impl Render for Repaint {
                     .child(Textarea::new(&self.prompt).disabled(self.busy).appearance(false).bordered(false).h(px(PROMPT))),
             );
         }
-        body.child(self.settings(cx)).child(self.footer(cx))
+        let rights = div().h(px(RIGHTS)).w_full().truncate().t_caption().text_color(p.tertiary).child(t("common.refine.rights"));
+        body.child(self.settings(cx)).child(rights).child(self.footer(cx))
     }
 }
