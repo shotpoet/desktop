@@ -59,7 +59,9 @@ impl Canvas {
         };
         let session_request = verify || matches!(action, ChatAction::Stop(_));
         let submitted = if let ChatAction::Send(_, files, None) = &action {
-            chat.composer.input.as_ref().map(|input| (input.read(cx).value().to_string(), files.iter().map(|f| f.id).collect::<Vec<_>>()))
+            chat.composer.input.as_ref().map(|input| {
+                (input.read(cx).value().to_string(), files.iter().map(|f| f.id).collect::<Vec<_>>(), chat.composer.skill.clone())
+            })
         } else {
             None
         };
@@ -222,7 +224,8 @@ impl Canvas {
                                 if let Some(id) = queued {
                                     chat.composer.remove_queued(id);
                                 }
-                                if let Some((text, files)) = submitted {
+                                if let Some((text, files, skill)) = submitted {
+                                    chat.composer.skill.take_if(|current| Some(&*current) == skill.as_ref());
                                     chat.composer.files.retain(|file| !files.contains(&file.id));
                                     chat.composer.file_issues.clear();
                                     if let Some(input) = chat.composer.input.as_ref()

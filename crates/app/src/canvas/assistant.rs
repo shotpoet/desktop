@@ -43,6 +43,7 @@ const MESSAGE_PAGE: u32 = 40;
 pub(super) struct Assistant {
     layout: resize::Layout,
     models: models::Models,
+    skills: composer::Skills,
     sessions: Vec<Session>,
     activity: activity::Activity,
     current: String,
@@ -78,6 +79,7 @@ impl Assistant {
     pub(super) fn pause_current_queue(&mut self) {
         self.locate = None;
         self.models.tab = None;
+        self.skills.open = false;
         self.queue_ready = false;
         self.queue_epoch += 1;
         self.composer.pause_queue();
@@ -121,6 +123,7 @@ impl Canvas {
         self.chat_open
             && !self.assistant.menu
             && self.assistant.models.tab.is_none()
+            && !self.assistant.skills.open
             && !self.assistant.models.pending
             && !self.closing
             && !self.store.read(cx).agent_exit_pending()
@@ -194,13 +197,14 @@ impl Canvas {
             self.assistant.composer.input = Some(input);
         }
         self.update_placeholder(window, cx);
+        self.store.update(cx, |store, cx| store.load_skills(cx));
         if self.assistant.watch.is_some() {
             return;
         }
         let this = cx.weak_entity();
         self.assistant.shortcuts = Some(cx.intercept_keystrokes(move |event, window, app| {
             let key = &event.keystroke;
-            if !matches!(key.key.as_str(), "enter" | "escape" | "tab" | "up" | "down") {
+            if !matches!(key.key.as_str(), "enter" | "escape" | "tab" | "up" | "down" | "/") {
                 return;
             }
             if this.update(app, |this, cx| this.assistant_key(key, window, cx)).unwrap_or(false) {
@@ -665,7 +669,11 @@ impl Canvas {
         if let Some(editor) = &state.composer.input {
             panel = panel.child(self.assistant_composer(editor, running, p, cx));
         }
-        panel.child(grip).children(self.assistant_models_popup(window, cx)).into_any_element()
+        panel
+            .child(grip)
+            .children(self.assistant_models_popup(window, cx))
+            .children(self.assistant_skills_popup(window, cx))
+            .into_any_element()
     }
 }
 

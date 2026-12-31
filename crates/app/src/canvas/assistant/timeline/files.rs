@@ -271,6 +271,10 @@ impl Canvas {
                 _ => {}
             }
         }
+        let skill = &m.content["skill"];
+        if let Some(name) = [&skill["name"], &skill["key"]].into_iter().filter_map(Value::as_str).find(|name| !name.is_empty()) {
+            bubble = bubble.child(div().h_flex().child(crate::chat::skill_chip(name.to_owned(), p)));
+        }
         bubble
     }
 }

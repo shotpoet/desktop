@@ -1,10 +1,11 @@
 //! 对话栏共用的小部件：转圈、按钮、菜单、提示与缩略图
 
-use std::{sync::Arc, time::Duration};
+use std::{rc::Rc, sync::Arc, time::Duration};
 
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use shotpoet_core::agent::AgentSkill;
 
 use crate::theme::{Palette, Typography};
 use crate::ui::icon;
@@ -223,6 +224,74 @@ pub fn menu_item(id: impl Into<ElementId>, name: Option<&'static str>, label: im
         .hover(|s| s.bg(p.surface_hover))
         .when_some(name, |item, name| item.child(icon(name, 20, p.primary)))
         .child(div().min_w_0().flex_1().truncate().child(label.into()))
+}
+
+/// 技能菜单：宽 288、最高 360，每项为名称与至多两行的说明；选中已选的技能时取消选择
+pub fn skill_menu(
+    skills: &[AgentSkill],
+    selected: Option<&str>,
+    p: Palette,
+    on_pick: impl Fn(Option<String>, &mut Window, &mut App) + 'static,
+) -> Div {
+    let on_pick = Rc::new(on_pick);
+
+    popup(p).w(px(288.)).max_h(px(360.)).child(
+        div()
+            .id("skills-list")
+            .v_flex()
+            .overflow_y_scroll()
+            .when(skills.is_empty(), |s| {
+                s.child(div().px(px(8.)).py(px(8.)).t_body().text_color(p.tertiary).child(crate::i18n::t("agent.composer.noSkills")))
+            })
+            .children(skills.iter().map(|skill| {
+                let selected = selected == Some(skill.key.as_str());
+                let key = skill.key.clone();
+                let on_pick = on_pick.clone();
+
+                div()
+                    .id(SharedString::from(format!("skill-{}", skill.key)))
+                    .flex_none()
+                    .h_flex()
+                    .items_start()
+                    .gap(px(8.))
+                    .px(px(8.))
+                    .py(px(8.))
+                    .rounded(px(12.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(p.surface_hover))
+                    .child(div().mt(px(1.)).child(icon("skill", 20, p.secondary)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .v_flex()
+                            .child(div().t_body().text_color(p.primary).truncate().child(skill.name.clone()))
+                            .when(!skill.description.is_empty(), |s| {
+                                s.child(div().mt(px(2.)).t_caption().text_color(p.tertiary).line_clamp(2).child(skill.description.clone()))
+                            }),
+                    )
+                    .when(selected, |s| s.child(icon("check", 16, p.accent)))
+                    .on_click(move |_, window, cx| on_pick((!selected).then(|| key.clone()), window, cx))
+            })),
+    )
+}
+
+/// 技能胶囊：高 24、强调色淡底，图标后接技能名称
+pub fn skill_chip(name: impl Into<SharedString>, p: Palette) -> Div {
+    div()
+        .h(px(24.))
+        .max_w_full()
+        .h_flex()
+        .items_center()
+        .gap(px(4.))
+        .rounded_full()
+        .bg(alpha(p.accent, 0.08))
+        .pl(px(6.))
+        .pr(px(8.))
+        .t_caption()
+        .text_color(p.accent)
+        .child(icon("skill", 16, p.accent))
+        .child(div().min_w_0().truncate().child(name.into()))
 }
 
 pub fn menu_separator(p: Palette) -> Div {

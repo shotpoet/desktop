@@ -15,7 +15,7 @@ use shotpoet_core::api::models::Kind;
 
 use super::{
     visuals::{self, ProjectMention, mention_key, to_mention},
-    widgets::{Tip, alpha, backdrop, popup, thumb},
+    widgets::{Tip, alpha, backdrop, popup, skill_menu, thumb},
 };
 use crate::{
     i18n::{t, t_with},
@@ -1016,52 +1016,16 @@ impl Composer {
 
     fn skills_popup(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let skills = self.store.read(cx).chat.skills.clone().unwrap_or_default();
+        let this = cx.weak_entity();
 
-        popup(p).w(px(288.)).max_h(px(360.)).child(
-            div()
-                .id("skills-list")
-                .v_flex()
-                .overflow_y_scroll()
-                .when(skills.is_empty(), |s| {
-                    s.child(div().px(px(8.)).py(px(8.)).t_body().text_color(p.tertiary).child(t("agent.composer.noSkills")))
-                })
-                .children(skills.into_iter().map(|skill| {
-                    let selected = self.skill.as_deref() == Some(skill.key.as_str());
-                    let key = skill.key.clone();
-
-                    div()
-                        .id(SharedString::from(format!("skill-{}", skill.key)))
-                        .flex_none()
-                        .h_flex()
-                        .items_start()
-                        .gap(px(8.))
-                        .px(px(8.))
-                        .py(px(8.))
-                        .rounded(px(12.))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(p.surface_hover))
-                        .child(div().mt(px(1.)).child(icon("skill", 20, p.secondary)))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .v_flex()
-                                .child(div().t_body().text_color(p.primary).truncate().child(skill.name.clone()))
-                                .when(!skill.description.is_empty(), |s| {
-                                    s.child(
-                                        div().mt(px(2.)).t_caption().text_color(p.tertiary).line_clamp(2).child(skill.description.clone()),
-                                    )
-                                }),
-                        )
-                        .when(selected, |s| s.child(icon("check", 16, p.accent)))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.skill = if this.skill.as_deref() == Some(key.as_str()) { None } else { Some(key.clone()) };
-                            this.skills_open = false;
-                            this.focus(window, cx);
-                            cx.notify();
-                        }))
-                })),
-        )
+        skill_menu(&skills, self.skill.as_deref(), p, move |skill, window, cx| {
+            let _ = this.update(cx, |this, cx| {
+                this.skill = skill;
+                this.skills_open = false;
+                this.focus(window, cx);
+                cx.notify();
+            });
+        })
     }
 }
 
