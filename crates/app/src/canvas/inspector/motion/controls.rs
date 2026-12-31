@@ -290,10 +290,9 @@ impl Canvas {
         self.bind_editor(&node, window, cx);
         let source = self.motion_source()?;
         let editable = !self.read_only && !self.locked(&node);
+        let writing = self.working(&id);
         let studio = self.inspector.motion.as_mut()?;
-        if !self.busy {
-            studio.writing = false;
-        }
+        studio.writing = writing;
         self.inspector.motion_requests.entry(id).or_insert_with(|| {
             studio.request.update(cx, |s, cx| s.set_value("", window, cx));
             studio.request.clone()

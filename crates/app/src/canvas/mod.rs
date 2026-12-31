@@ -132,6 +132,7 @@ pub struct Canvas {
     active_write: Option<std::sync::Arc<Command>>,
     pending_history: Option<Box<sync::PendingHistory>>,
     writes: VecDeque<Queued>,
+    jobs: HashMap<String, sync::Job>,
     undo: Vec<Command>,
     redo: Vec<Command>,
     closing: bool,
@@ -277,6 +278,7 @@ impl Canvas {
             active_write: None,
             pending_history: None,
             writes: VecDeque::new(),
+            jobs: HashMap::new(),
             undo: vec![],
             redo: vec![],
             closing: false,
@@ -369,7 +371,7 @@ impl Canvas {
         }
         if self.has_comment_drafts() {
             warnings.push(t("canvasComments.leaveUnsaved"));
-        } else if self.unsaved_edits() || self.unsaved_director() {
+        } else if self.unsaved_edits() || self.unsaved_director() || self.unsaved_writes() {
             warnings.push(t("canvasInspector.leaveUnsaved"));
         }
         if self.unsent_assistant(cx) {

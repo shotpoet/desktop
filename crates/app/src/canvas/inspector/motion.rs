@@ -168,7 +168,7 @@ impl Canvas {
             return;
         }
         let [id] = self.selected.as_slice() else { return };
-        let Some(node) = self.node(id).filter(|node| node["kind"] == "text").cloned() else { return };
+        let Some(node) = self.node(id).filter(|node| node["kind"] == "text" && !self.working(id)).cloned() else { return };
         self.flush_inspector(cx);
         self.bind_editor(&node, window, cx);
         let Some(source) = self.motion_source() else { return };
@@ -211,7 +211,7 @@ impl Canvas {
     }
 
     pub(in crate::canvas) fn unsubmitted_motion(&self, cx: &App) -> bool {
-        self.inspector.motion_requests.values().any(|r| !r.read(cx).value().trim().is_empty())
+        self.inspector.motion_requests.iter().any(|(id, r)| !self.working(id) && !r.read(cx).value().trim().is_empty())
     }
 
     fn end_motion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -260,8 +260,7 @@ impl Canvas {
         self.save_and_send(Method::POST, "motion", body, cx);
     }
 
-    pub(in crate::canvas) fn motion_written(&mut self, path: &str, body: &Value, cx: &mut Context<Self>) {
-        let Some(id) = path.strip_prefix("/api/canvas/nodes/").and_then(|s| s.strip_suffix("/motion")) else { return };
+    pub(in crate::canvas) fn motion_written(&mut self, id: &str, body: &Value, cx: &mut Context<Self>) {
         if self.inspector.motion_requests.get(id).is_some_and(|r| r.read(cx).value().trim() == body["request"]) {
             self.inspector.motion_requests.remove(id);
         }
@@ -273,6 +272,7 @@ impl Canvas {
                 !edit.dirty()
                     && edit.save_error.is_none()
                     && edit.saving == 0
+                    && !self.working(&edit.key)
                     && self.node(&edit.key).is_some_and(|n| edit.matches(n) && n["text"] == edit.value["text"] && !self.locked(n))
             })
     }

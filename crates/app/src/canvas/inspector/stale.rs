@@ -124,7 +124,7 @@ impl Canvas {
             return None;
         }
         if story
-            && (self.breaking_down(key(node))
+            && (self.working(key(node))
                 || self
                     .inspector
                     .active
@@ -167,7 +167,7 @@ impl Canvas {
             .iter()
             .chain(&self.inspector.held)
             .any(|edit| edit.matches(node) && (edit.modified() || edit.save_error.is_some()));
-        let enabled = !self.busy && !self.loading && !self.in_run(&id) && (!blocked || pending);
+        let enabled = !self.busy && !self.loading && !self.in_run(&id) && !self.working(&id) && (!blocked || pending);
         let button = div()
             .id("stale-refresh")
             .size(px(28.))

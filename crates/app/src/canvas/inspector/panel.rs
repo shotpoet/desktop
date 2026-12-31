@@ -170,7 +170,7 @@ impl Canvas {
 
     fn text_actions(&self, node: &Value, edit: &Edit, cx: &Context<Self>) -> Div {
         let blank = string(&edit.value["text"]).trim().is_empty();
-        let disabled = self.busy || edit.save_error.is_some() || edit.too_long();
+        let disabled = self.busy || self.working(&edit.key) || edit.save_error.is_some() || edit.too_long();
         if edit.kind == "script" {
             let script = &edit.value["script"];
             let action = if edit.dirty() || edit.showing_prefill(cx) || self.script_video(node) {
@@ -481,12 +481,13 @@ impl Canvas {
             body = body.child(
                 button::outline("open-motion", t("canvasMotion.title"))
                     .icon("type-video")
+                    .busy(self.working(&edit.key))
                     .on_click(cx.listener(|this, _, window, cx| this.open_motion(window, cx))),
             );
         }
         if self.read_only
             || locked
-            || self.breaking_down(&edit.key)
+            || self.working(&edit.key)
             || tool(&node)
             || edit.kind == "asset"
             || (edit.kind == "generation" && !self.owner())

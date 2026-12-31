@@ -219,17 +219,20 @@ impl Canvas {
                         } else {
                             "canvas.text.edit"
                         };
-                        body = body.child(item("edit", field).on_click(cx.listener(|this, _, window, cx| {
-                            this.panel = None;
-                            this.focus_inspector(window, cx);
-                            cx.notify();
-                        })));
-                        if !script && self.realtime() {
+                        let working = self.working(id);
+                        if !working {
+                            body = body.child(item("edit", field).on_click(cx.listener(|this, _, window, cx| {
+                                this.panel = None;
+                                this.focus_inspector(window, cx);
+                                cx.notify();
+                            })));
+                        }
+                        if !script && !working && self.realtime() {
                             body = body.child(item("type-video", "canvasMotion.title").on_click(cx.listener(|this, _, window, cx| {
                                 this.open_motion(window, cx);
                             })));
                         }
-                        if script && value["script"].is_object() {
+                        if script && !working && value["script"].is_object() {
                             body = body.child(
                                 item("agent-storyboard", "composer.script.editShots")
                                     .on_click(cx.listener(|this, _, window, cx| this.open_script(window, cx))),
@@ -249,7 +252,7 @@ impl Canvas {
                                 cx.notify();
                             })));
                         }
-                        if self.owner() && !self.busy {
+                        if self.owner() && !self.busy && !working {
                             if !script {
                                 if has_text {
                                     for (action, label) in [("expand", "canvas.text.expand"), ("polish", "canvas.text.polish")] {

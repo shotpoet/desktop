@@ -229,7 +229,9 @@ impl Canvas {
         if self.read_only || self.selected.len() != 1 {
             return;
         }
-        let Some(node) = self.node(&self.selected[0]).filter(|node| node["script"].is_object()).cloned() else { return };
+        let Some(node) = self.node(&self.selected[0]).filter(|node| node["script"].is_object() && !self.working(key(node))).cloned() else {
+            return;
+        };
         self.bind_editor(&node, window, cx);
         if self.inspector.active.as_ref().is_some_and(Edit::too_long) {
             return toast::error(cx, t("canvasText.tooLong"));

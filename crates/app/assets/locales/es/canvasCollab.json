@@ -1,5 +1,6 @@
 {
   "renameUnconfirmed": "No se pudo confirmar si se guardó el nombre. Vuelve a abrir el campo del nombre para ver el borrador.",
+  "resultUnconfirmed": "No se pudo confirmar el resultado. Revisa el nodo antes de volver a intentarlo.",
   "retryMove": "Comprobando las posiciones de los nodos y los marcos. Se reintentará guardar los cambios pendientes.",
   "templateChanged": "Se ha cambiado el nombre de la plantilla o se ha eliminado. Revisa la lista e inténtalo de nuevo.",
   "commentsChanged": "Los comentarios del lienzo han cambiado. El proyecto no se ha eliminado. Revisa los comentarios e inténtalo de nuevo.",
