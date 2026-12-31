@@ -1,4 +1,4 @@
-//! 同一会话的连续步骤、回合用时与待办进度
+//! 同一会话的连续思路、回合用时与待办进度
 
 use std::collections::BTreeSet;
 
@@ -14,7 +14,7 @@ pub(in crate::canvas::assistant) struct Log {
 }
 
 pub(in crate::canvas::assistant) fn rows<'a>(history: &'a [&'a Message]) -> impl Iterator<Item = &'a [&'a Message]> {
-    let step = |message: &Message| matches!(message.kind.as_str(), "thought" | "operation");
+    let step = |message: &Message| message.kind == "thought";
     history.chunk_by(move |a, b| step(a) && step(b))
 }
 
@@ -35,7 +35,7 @@ impl Assistant {
         if self.before >= before || self.scroll.offset().y < px(-2.) {
             return;
         }
-        // 页首的步骤可能和上一页合成一行
+        // 页首的思路可能和上一页合成一行
         let anchor = rows(&self.history()).position(|row| row.last().is_some_and(|m| m.seq >= before));
         if let Some(index) = anchor {
             self.reading = true;
@@ -105,8 +105,7 @@ impl Canvas {
         }
         let first = row[0].seq;
         let last = row[row.len() - 1];
-        let latest = last.text().unwrap_or_default();
-        let latest = if last.kind == "operation" { operation(latest) } else { latest.to_owned() };
+        let latest = last.text().unwrap_or_default().to_owned();
         let seq = last.seq;
         let open = self.assistant.log.expanded.range(first..=seq).next().is_some();
         let session = self.assistant.current.clone();

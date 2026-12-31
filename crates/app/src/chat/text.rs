@@ -208,7 +208,8 @@ pub fn event_text(text: &str) -> String {
     text.to_owned()
 }
 
-/// 已由卡片的时间线行表示的事件：确认剧本、要求修改、执行或拒绝计划、确认采用与计划结束，不再单独显示
+/// 已由卡片的时间线行表示的事件，不再单独显示：确认剧本、要求修改、执行或拒绝计划、确认采用与计划结束，
+/// 连续生成卡的开始、暂不生成与队列结束，精修卡的打开工具与暂不处理
 pub fn event_covered(text: &str) -> bool {
     static COVERED: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         vec![
@@ -218,6 +219,9 @@ pub fn event_covered(text: &str) -> bool {
             re(r"^The user declined plan \w+"),
             re(r"^The user confirmed adoption:"),
             re(r"^Plan \w+ finished:"),
+            re(r"^The user (?:started|declined) run \w+"),
+            re(r"^The user (?:opened \w+ from|declined) edit card \w+"),
+            re(r"^Run \w+ (?:finished|was stopped by the user):"),
         ]
     });
 
