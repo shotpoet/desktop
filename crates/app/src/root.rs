@@ -55,6 +55,7 @@ struct UnsavedText {
 
 impl Root {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        cx.observe_global::<crate::studio::Workspace>(|_, cx| cx.notify()).detach();
         let client = Arc::new(Client::new());
         let link_entry = cx.new(|_| LinkEntry::new(client.site()));
         cx.subscribe_in(&link_entry, window, |this, _, link: &CanvasLink, window, cx| {
@@ -193,7 +194,11 @@ impl Root {
         if store.account.workspace.as_ref().map_or("", |workspace| workspace.key.as_str()) == team || self.client.workspace_gone() {
             return;
         }
-        if self.guest.is_some() || store.workspace_busy() || self.shell.as_ref().is_some_and(|shell| shell.read(cx).canvas_busy(cx)) {
+        if crate::studio::active(cx).is_some()
+            || self.guest.is_some()
+            || store.workspace_busy()
+            || self.shell.as_ref().is_some_and(|shell| shell.read(cx).canvas_busy(cx))
+        {
             toast::error(cx, t("team.busy"));
             return;
         }
@@ -230,6 +235,7 @@ impl Root {
     }
 
     fn reload_workspace(&mut self, source: Entity<AppStore>, team: Option<String>, cx: &mut Context<Self>) {
+        crate::studio::disconnect(cx);
         let store = source.read(cx);
         store.client.suspend_workspace();
         if let Some(local) = &store.local {
@@ -318,6 +324,7 @@ impl Root {
     }
 
     pub fn sign_out(&mut self, cx: &mut Context<Self>) {
+        crate::studio::disconnect(cx);
         crate::ui::dialog::cancel(cx);
         drop(shotpoet_core::spawn(self.client.sign_out()));
         self.client = Arc::new(self.client.disconnect());
@@ -374,6 +381,16 @@ impl Render for Root {
             let appearance = if dark { WindowAppearance::Dark } else { WindowAppearance::Light };
             cx.set_global(Theme::of(appearance));
             crate::theme::sync_components(cx);
+        }
+
+        if let Some(editor) = crate::studio::active(cx) {
+            return div()
+                .relative()
+                .size_full()
+                .font_family(crate::theme::FONT)
+                .child(editor)
+                .child(crate::ui::overlays(cx))
+                .into_any_element();
         }
 
         if let Some(view) = &self.guest {

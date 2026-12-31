@@ -72,6 +72,9 @@ impl Root {
     /// 立即退出会丢失内容或中断保存，此时由 `request_exit` 等待保存或请用户确认
     #[cfg(target_os = "macos")]
     pub(crate) fn unsaved(&self, cx: &App) -> bool {
+        if crate::studio::active(cx).is_some() {
+            return true;
+        }
         let (store, canvas) = self.close_targets(cx);
         let agent = store.is_some_and(|store| {
             let state = store.read(cx);
@@ -91,7 +94,7 @@ impl Root {
 
     /// 只有可以直接关闭时才允许系统执行默认操作
     fn request_exit(&mut self, target: Target, cx: &mut Context<Self>) -> bool {
-        if dialog::current(cx).is_some() {
+        if dialog::current(cx).is_some() || !crate::studio::leave(cx) {
             return false;
         }
         let (store, canvas) = self.close_targets(cx);

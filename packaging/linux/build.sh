@@ -54,6 +54,7 @@ install_tree() {
   strip --strip-unneeded "$prefix/bin/shotpoet" "$prefix/bin/ffmpeg" "$prefix/bin/ffprobe" 2>/dev/null || true
   cp "$root/LICENSE" "$root/packaging/ffmpeg/NOTICE.md" "$root/packaging/ffmpeg/LICENSE-LGPL-3.0.txt" "$onnx_dir"/*.txt "$prefix/licenses/"
   cp "$root/packaging/engine/NOTICE.md" "$prefix/licenses/NOTICE-ENGINE.md"
+  cp "$root/packaging/engine/LICENSES-STUDIO.txt" "$prefix/licenses/LICENSES-STUDIO.txt"
 }
 
 install_icons() {

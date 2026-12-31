@@ -8,16 +8,16 @@
 
 ## 项目结构与开发
 
-- ShotPoet 桌面客户端的 Rust 原生实现，界面用 GPUI（`gpui-kit`），不含 Web 技术栈。工具链固定在 `rust-toolchain.toml`，`gpui` 要求高于 1.96 的 Rust。
+- ShotPoet 桌面客户端的 Rust 原生实现，主窗口用 GPUI（`gpui-kit`），专业剪辑使用内嵌的 Slint 界面。工具链固定在 `rust-toolchain.toml`，`gpui` 要求高于 1.96 的 Rust。
 - `crates/core` 是与界面无关的逻辑：站点配置、交接登录、会话、钥匙串与渠道凭证；`crates/app` 是 GPUI 界面与深链接入口。
 - `crates/runner` 是进程内的本地执行器：直连各上游生成图片与视频并把产物写入本机目录（`Runner::check`、`execute`、`cancel`），上游适配在 `upstream/`，预览图与视频抽帧在 `thumbnail`，视频解码依赖系统的 FFmpeg 库；`localrun` 的 JSON 字段名与协议版本（任务协议 3、执行器协议 2）和旧客户端一致。
 - `crates/engine` 是剪辑方案的合成引擎，预览、播放和导出共用：把 `crates/editor` 的时间线翻译成 Concat 引擎的片段（`Scene`），由它解码、在显卡上合成、混音和编码。`effects/` 是自带的效果包（`effect.toml` 与 `effect.wgsl`），编入程序，启动后写入缓存目录的 `engine/`。文字片段用系统字体渲染成透明 PNG 叠加。
-- Concat 的源码按版本标签从官方仓库 `https://github.com/jub0t/Concat` 引用，不修改也不复制进本仓库，只有 `crates/engine` 可以引用 `concat_*`。升级步骤：
-  1. 把 `crates/engine/Cargo.toml` 中各 `concat-*` 依赖和根 `Cargo.toml` 中 `[patch.crates-io]` 的标签改成新版本，运行 `cargo update -p concat-host`。
-  2. 编译报错只在 `crates/engine` 内修改。`wgpu-core`、`wgpu-hal` 的补丁与上游 `src/Cargo.toml` 的 `[patch.crates-io]` 保持一致。
-  3. 对照上游 `scripts/ci/deps.lock` 更新 `packaging/onnx/versions.env`，对照上游 `ffmpeg-the-third` 的版本更新工作区依赖。
-  4. 上游新增的效果包自动出现在效果页，译名写入 `crates/app/assets/locales/*/effects.json`（键为包标识去掉 `concat.`，分类、参数和选项用英文标签的小驼峰形式），缺少时显示上游的英文。
-  5. 运行 `cargo test --workspace`，在剪辑台核对预览、播放和导出。
+- 专业剪辑在 `crates/app/src/studio` 中接入主窗口，GPUI 负责输入、主题、项目素材、本机工程和发布操作。`crates/engine/src/studio` 负责原生工程转换、素材来源与发布快照。仅 `crates/engine` 引用 `concat` 和 `concat_*`。工作台和画布共用入口，独立的本机工程在用户数据目录的 `studio/projects/` 下按账号、站点、工作区、项目和方案隔离。原方案用于初始化和新建，发布只回传成片。
+- Concat 的源码来自 `https://github.com/shotpoet/Concat` 的 `shotpoet` 分支，使用 `embedded` 功能。依赖通过 `rev` 固定到同一提交，源码保留在独立仓库。升级步骤如下。
+  1. 在 fork 中核对上游版本和嵌入接口。将 `crates/engine/Cargo.toml` 的所有 Concat 依赖和根 `Cargo.toml` 中 `[patch.crates-io]` 的 `rev` 改成完整的提交哈希，运行 `cargo update -p concat-host`。
+  2. 对照 fork 的 `src/Cargo.toml` 核对 `wgpu-core`、`wgpu-hal`、`i-slint-renderer-skia`、`whisper-rs-sys` 补丁，对照 `scripts/ci/deps.lock` 和 `ffmpeg-the-third` 的版本核对 `packaging/onnx/versions.env` 与工作区依赖。
+  3. 同步 `packaging/engine/NOTICE.md` 和 `packaging/engine/LICENSES-STUDIO.txt`。效果包译名写入 `crates/app/assets/locales/*/effects.json`，键为包标识去掉 `concat.`，分类、参数和选项用英文标签的小驼峰形式，缺少时显示上游英文。
+  4. 运行 `cargo test --workspace --locked`，在两个剪辑界面核对预览、播放与导出，确认本机工程可重新打开，工作台与画布可发布成片。
 - 效果包、蒙版、混合模式、变速曲线、抠像与防抖存在片段的 `fx` 字段（`crates/editor/src/fx.rs`），主站原样保存，网页端不显示。转场包以 `fade` 为基础转场，只用于主轨接缝。`Item` 与 `Fx` 保留读到的未知字段。
 - 抠像与防抖先分析素材（`Scene::preparation`），预览在后台完成后重新打开，导出在渲染前完成。结果与模型存在缓存目录的 `engine/`。
 - `crates/exporter` 把剪辑方案导出成 MP4：画面与声音由 `crates/engine` 渲染，再调用 ffmpeg 可执行文件统一响度并封装，AI 标识也由它写入。ffmpeg 依次取显式指定的路径、环境变量 `SHOTPOET_FFMPEG`、应用可执行文件旁的 `ffmpeg`、`PATH` 里的 `ffmpeg`；ffprobe 取 `SHOTPOET_FFPROBE`、ffmpeg 同目录、`PATH`。素材由调用方通过 `SourceResolver` 准备成本地文件，导出器不下载。端到端测试用 `lavfi` 生成素材，没有 ffmpeg 时自动跳过，设 `SHOTPOET_TEST_KEEP=<目录>` 可保留成片。

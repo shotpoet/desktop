@@ -1,0 +1,22 @@
+{
+  "title": "Estudio",
+  "back": "Volver",
+  "preparing": "Preparando el proyecto…",
+  "local": "Guardado local",
+  "wait": "Espera a que termine la exportación o cancélala.",
+  "failed": "No se pudo abrir el proyecto",
+  "incomplete": "Faltan archivos del proyecto local. Elige otro proyecto o crea uno a partir de la edición actual.",
+  "retry": "Reintentar",
+  "media": "Medios del proyecto",
+  "publish": "Publicar en el proyecto",
+  "saveFirst": "Guarda la edición antes de publicar.",
+  "import": "Importar selección",
+  "noMedia": "No hay medios disponibles en este proyecto",
+  "saving": "Guardando…",
+  "added": "Añadido",
+  "closed": "El proyecto está cerrado o el espacio de trabajo no está disponible.",
+  "projects": "Proyectos locales",
+  "projectHint": "El trabajo de edición se guarda en este dispositivo. Para incorporar cambios de la línea de tiempo, crea otro proyecto a partir de la edición actual.",
+  "new": "Crear desde la edición actual",
+  "rememberFailed": "No se pudo recordar el último proyecto abierto."
+}

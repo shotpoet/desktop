@@ -22,7 +22,7 @@ const PACKAGES: [(&str, &str, &str); 4] = [
 ];
 
 /// 把自带效果包写到 `root` 并加入引擎的效果目录
-pub(crate) fn install(root: &Path) -> Result<()> {
+pub(crate) fn write_packages(root: &Path) -> Result<()> {
     let own = root.join("effects");
 
     for (id, manifest, shader) in PACKAGES {
@@ -35,6 +35,12 @@ pub(crate) fn install(root: &Path) -> Result<()> {
         }
     }
 
+    Ok(())
+}
+
+pub(crate) fn install(root: &Path) -> Result<()> {
+    write_packages(root)?;
+    let own = root.join("effects");
     let refused = Catalogue::install(&Sources { own: &own, library: &root.join("library"), carried: None, recalled: &[] });
 
     match refused.imported.first() {
@@ -80,6 +86,7 @@ pub(crate) fn reveal(kind: TransitionKind, second: bool, ratio: f64, tracks: Vec
     let shape = match kind {
         TransitionKind::WipeLeft => 0.0,
         TransitionKind::WipeRight => 1.0,
+        TransitionKind::White => 3.0,
         _ => 2.0,
     };
     let mut link = applied(REVEAL, &[("shape", shape), ("second", f64::from(u8::from(second))), ("ratio", ratio)]);

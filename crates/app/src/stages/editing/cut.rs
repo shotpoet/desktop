@@ -17,7 +17,7 @@ fn ratio(label: &str) -> f64 {
 }
 
 impl AppStore {
-    pub(super) fn cut_format(&self, board: &Workspace, episode: &str, timeline: &Timeline) -> EditFormat {
+    pub(crate) fn cut_format(&self, board: &Workspace, episode: &str, timeline: &Timeline) -> EditFormat {
         if self.canvas_board.is_none() {
             return edit_format(board, episode);
         }

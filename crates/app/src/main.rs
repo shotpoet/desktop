@@ -15,6 +15,7 @@ mod root;
 mod shell;
 mod stages;
 mod store;
+mod studio;
 mod theme;
 mod ui;
 mod workspace;
@@ -55,6 +56,10 @@ fn single_instance_enabled() -> bool {
 
 fn main() {
     let arguments: Vec<String> = std::env::args().collect();
+
+    if let Some(status) = shotpoet_engine::studio::worker(&arguments[1..]) {
+        std::process::exit(status);
+    }
 
     if arguments.len() == 2 && arguments[1] == shotpoet_motion::WORKER {
         shotpoet_motion::run_worker();
@@ -109,6 +114,7 @@ fn main() {
 
     app.run(move |cx| {
         gpui_kit::init(cx);
+        studio::init(cx);
         canvas::bind_keys(cx);
         cx.set_global(theme::Theme::of(cx.window_appearance()));
         cx.set_global(editors::Settings::load());

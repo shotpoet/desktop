@@ -38,10 +38,18 @@ In Manage account → MCP, turn on Include Canvas when creating a personal acces
 
 Open the account menu and choose **Video editor** to set the default for all projects and canvases on this device. You can also change it in **Project settings**.
 
-- **ShotPoet** is the default. Add canvas selections to the built-in timeline, edit clips and captions, and export MP4. Preview and export share one GPU compositing engine built on the open-source [Concat](https://github.com/jub0t/Concat) engine, with nothing else to install. The Effects tab adds picture effects, filters, transitions and audio effects. Clips also support masks, blend modes, speed curves, background removal and stabilization. These effects are shown and exported in the desktop app only. Background removal downloads a model on first use.
+- **ShotPoet** is the default. Add canvas selections to the built-in timeline, edit clips and captions, and export MP4. Preview and export share one GPU compositing engine built on the open-source [Concat](https://github.com/shotpoet/Concat/tree/shotpoet) engine, with nothing else to install. The Effects tab adds picture effects, filters, transitions and audio effects. Clips also support masks, blend modes, speed curves, background removal and stabilization. These effects are shown and exported in the desktop app only. Background removal downloads a model on first use.
 - **[Jianying MCP](https://jianying.com/jianying-pc-mcp.md)** requires macOS or Windows x64, Node.js 18.17 or later and a signed-in copy of Jianying Pro 11.9.1 or later. On first use, `npx` downloads `@capcut/jianying-mcp@0.8.123`. Jianying creates a multitrack draft from the media and editing instructions. Tasks use Jianying credits. The connector accepts up to 2,999 characters of instructions. More than 10 files are imported in batches into the same draft. Stopping progress tracking leaves submitted tasks in Jianying.
 
 With Jianying selected, choose **Send to** in the editing toolbar or on a canvas selection or frame. Confirm to send the current timeline or just the selected clips. Review effects, transitions and text in Jianying. Changes there stay in the new draft. MP4 export remains available in ShotPoet.
+
+### Studio
+
+Open **Studio** in the workbench or canvas timeline to use Concat's media bin, preview, timeline, inspector and export controls in the same window. The first time you open an edit, ShotPoet converts its tracks, clips and effects to a local project and copies the media it uses into the project folder. Choose **Project media** to import more assets or drag files from your computer into the editor.
+
+- **Back** saves the local project and returns to the timeline. Studio reopens the last project you used for that edit.
+- **Local projects** lets you switch versions. Use **New from current edit** to bring in changes from the original timeline as a separate project. Applying a template also creates a project.
+- **Export** saves a file locally with your choice of format and encoding. **Publish to project** renders the current sequence as an MP4 and saves it with the project's exports. Canvas projects also get a video node. Studio timelines and templates stay on this device. The original edit remains unchanged.
 
 ## Native Canvas
 
@@ -165,11 +173,11 @@ Type `/` or `／` in an image draft, video draft or image annotation prompt to u
 
 Install `rustup` and run `rustup show` from the repository root. [rust-toolchain.toml](rust-toolchain.toml) specifies the Rust version.
 
-Playback and frame extraction require FFmpeg shared libraries and development headers. Export requires the `ffmpeg` and `ffprobe` executables. The [CI workflow](.github/workflows/ci.yml) lists the dependencies and environment variables for each platform.
+Studio speech support requires CMake and a C++ compiler. Playback and frame extraction require FFmpeg shared libraries and development headers. Export requires the `ffmpeg` and `ffprobe` executables. The [CI workflow](.github/workflows/ci.yml) lists the dependencies and environment variables for each platform.
 
 | Platform | Development environment |
 | --- | --- |
-| macOS | Install the Xcode Command Line Tools and run `brew install pkg-config ffmpeg`. |
+| macOS | Install the Xcode Command Line Tools and run `brew install pkg-config cmake ffmpeg`. |
 | Linux | Install Clang, `pkg-config`, fonts, and development libraries for ALSA and the window system. When using the repository's FFmpeg build, set `PKG_CONFIG_PATH` to its `lib/pkgconfig` directory and `LD_LIBRARY_PATH` to its `lib` directory. |
 | Windows | Use the MSVC toolchain and LLVM. Set `LIBCLANG_PATH` to LLVM's `bin` directory and `FFMPEG_DIR` to the FFmpeg root. Add FFmpeg's `bin` directory to `PATH`. |
 
@@ -225,4 +233,4 @@ Manual runs default to `build_only`. GitHub Actions retains the packages and man
 
 ## License
 
-ShotPoet Desktop is licensed under the [GNU Affero General Public License, version 3 only](LICENSE) (`AGPL-3.0-only`). Third-party components retain their own licenses. See the [FFmpeg notice](packaging/ffmpeg/NOTICE.md) for the bundled FFmpeg binaries and libraries.
+ShotPoet Desktop is licensed under the [GNU Affero General Public License, version 3 only](LICENSE) (`AGPL-3.0-only`). Third-party components retain their own licenses. See the [FFmpeg notice](packaging/ffmpeg/NOTICE.md) for the bundled FFmpeg binaries and libraries. See the [editor notices](packaging/engine/NOTICE.md) and [license texts](packaging/engine/LICENSES-STUDIO.txt) for Concat, Slint, fonts, models and other Studio components.

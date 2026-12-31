@@ -51,6 +51,7 @@ $licenses = Join-Path $stage 'licenses'
 New-Item -ItemType Directory -Force $licenses | Out-Null
 Copy-Item (Join-Path $root 'LICENSE'), (Join-Path $root 'packaging\ffmpeg\NOTICE.md'), (Join-Path $root 'packaging\ffmpeg\LICENSE-LGPL-3.0.txt'), (Join-Path $onnx '*.txt') $licenses
 Copy-Item (Join-Path $root 'packaging\engine\NOTICE.md') (Join-Path $licenses 'NOTICE-ENGINE.md')
+Copy-Item (Join-Path $root 'packaging\engine\LICENSES-STUDIO.txt') (Join-Path $licenses 'LICENSES-STUDIO.txt')
 
 function Sign($file) {
   if (-not $env:WINDOWS_CERT_PFX_BASE64) { return }

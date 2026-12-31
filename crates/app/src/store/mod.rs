@@ -321,7 +321,7 @@ impl AppStore {
     }
 
     /// 资源库、剪辑方案与媒体缓存共用的站点、账号与工作区标识
-    fn storage_scope(&self) -> String {
+    pub(crate) fn storage_scope(&self) -> String {
         let team = self.account.workspace.as_ref().map(|team| team.key.as_str()).unwrap_or_default();
         format!("{}\n{}\n{}", self.client.site(), self.account.email, team)
     }

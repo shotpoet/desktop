@@ -1,12 +1,26 @@
-# 合成引擎的来源与许可
+# 专业剪辑与合成引擎的来源和许可
 
-ShotPoet 的剪辑预览、播放与导出使用 Concat 的引擎源码编译而成。ShotPoet 是独立产品，与 Concat 项目没有隶属或背书关系。
+ShotPoet 的专业剪辑界面、预览、播放与导出使用 Concat 的源码编译而成。ShotPoet 是独立产品，与 Concat 项目没有隶属或背书关系。
 
 ## Concat
 
-- 来源：`https://github.com/jub0t/Concat`，引用的版本标签与提交见 `crates/engine/Cargo.toml` 和 `Cargo.lock`，源码未经修改。
-- 许可：GNU AGPL v3 或更高版本，与 ShotPoet 的 `LICENSE` 为同一份许可正文。
+- 上游为 `https://github.com/jub0t/Concat` 的 `v0.2.15`，版权归 Jareer Abdullah 和 Concat 贡献者所有，采用 GNU AGPL 第 3 版或更高版本。ShotPoet 的许可证文件 `LICENSE` 包含 AGPL 第 3 版正文。
+- ShotPoet 使用的修改版源码见 `https://github.com/shotpoet/Concat/tree/ba4956555756190885b35a8a452ca8e7070cf5b9`。该版本于 2026 年 12 月 31 日加入嵌入式窗口、宿主输入和主题、工程与模板管理、资源目录和导出进程支持。依赖版本见 `crates/engine/Cargo.toml` 和 `Cargo.lock`。
 - 「Concat」名称与标识归 Jareer Abdullah 所有，此处仅用于说明来源。
+- 第三方组件来源见上述源码的 `THIRD_PARTY_NOTICES.md`。随包分发的剪辑组件许可和署名见 `LICENSES-STUDIO.txt`。FFmpeg 的来源和构建配置见本安装包的 `NOTICE.md`。
+
+## 界面、图形与语音组件
+
+| 内容 | 来源 | 许可 |
+| --- | --- | --- |
+| Slint 及修改版 Skia 渲染器 | `https://github.com/slint-ui/slint`、Concat 的 `src/patches/i-slint-renderer-skia/` | GPL-3.0-only |
+| Skia 与 rust-skia | `https://skia.googlesource.com/skia`、`https://github.com/rust-skia/rust-skia` | BSD-3-Clause、MIT |
+| wgpu | `https://github.com/gfx-rs/wgpu`、Concat 的 `src/patches/wgpu-core/` 与 `src/patches/wgpu-hal/` | MIT 或 Apache-2.0 |
+| whisper.cpp 与 ggml | `https://github.com/ggml-org/whisper.cpp`、Concat 的 `src/patches/whisper-rs-sys/` | MIT |
+| Silero VAD 6.2.0 | `https://huggingface.co/ggml-org/whisper-vad` | MIT |
+| DeepFilterNet 3 | `https://github.com/Rikorose/DeepFilterNet` | MIT |
+| Beat This! small | `https://github.com/CPJKU/beat_this` | MIT |
+| 朗读录音样本 | `https://librivox.org`，Elizabeth Klett、Mark F. Smith、Ruth Golding、Bob Neufeld | 公有领域 |
 
 ## 随引擎编入的内容
 
@@ -24,16 +38,22 @@ Bungee、Eigen 与 PFFFT 的源码和许可正文在 Concat 源码的 `src/crate
 
 ## 使用时下载的模型
 
-抠像首次使用时从 Concat 的 GitHub Releases 下载模型，存入缓存目录的 `engine/cutout-models/`，不随安装包分发。
+以下模型按需下载。普通剪辑台使用缓存目录的 `engine/`，专业剪辑使用用户数据目录的 `studio/`。
 
 | 模型 | 来源 | 许可 |
 | --- | --- | --- |
 | Robust Video Matting（MobileNetV3），用于人物 | `https://github.com/PeterL1n/RobustVideoMatting` | GPL-3.0 |
 | IS-Net，用于物体 | `https://github.com/xuebinqin/DIS`，ONNX 版本来自 `https://github.com/danielgatis/rembg` | Apache-2.0 |
+| SlimSAM，用于画笔抠像 | `https://huggingface.co/Xenova/slimsam-77-uniform` | Apache-2.0 |
+| Whisper，用于转写 | `https://huggingface.co/ggerganov/whisper.cpp` | MIT |
+| NVIDIA Parakeet TDT 0.6B v3，用于转写 | `https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3`，k2-fsa 发布的 int8 ONNX 版本 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| Kokoro-82M，用于配音 | `https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX` | Apache-2.0 |
+| Chatterbox Turbo，用于配音 | `https://huggingface.co/ResembleAI/chatterbox-turbo-ONNX` | MIT |
+| Kyutai Pocket TTS，用于配音 | `https://huggingface.co/KevinAHM/pocket-tts-onnx` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 
 ## ONNX Runtime
 
-人像识别使用微软的 ONNX Runtime（`https://github.com/microsoft/onnxruntime`，MIT，Copyright (c) Microsoft Corporation）。Windows、Linux 与 Intel Mac 安装包带有微软发布的动态库，未经修改，许可与第三方声明见同目录的 `LICENSE-ONNXRUNTIME.txt` 和 `NOTICES-ONNXRUNTIME.txt`。Apple 芯片版本静态链接 `https://github.com/pykeio/ort` 提供的构建。
+视觉与语音模型使用微软的 ONNX Runtime（`https://github.com/microsoft/onnxruntime`，MIT，Copyright (c) Microsoft Corporation）。Windows、Linux 与 Intel Mac 安装包带有微软发布的动态库，未经修改，许可与第三方声明见同目录的 `LICENSE-ONNXRUNTIME.txt` 和 `NOTICES-ONNXRUNTIME.txt`。Apple 芯片版本静态链接 `https://github.com/pykeio/ort` 提供的构建。
 
 ## Microsoft Visual C++ 运行库
 

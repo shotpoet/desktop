@@ -25,6 +25,11 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: '0'
+  GGML_NATIVE: 'OFF'
+  GGML_AVX2: 'OFF'
+  GGML_FMA: 'OFF'
+  GGML_F16C: 'OFF'
+  GGML_BMI2: 'OFF'
   GH_REPO: ${{ github.repository }}
 
 jobs:
@@ -153,13 +158,14 @@ jobs:
         if: matrix.platform == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config clang libclang-dev xz-utils dpkg-dev \
+          sudo apt-get install -y --no-install-recommends pkg-config clang libclang-dev cmake ninja-build xz-utils dpkg-dev \
             libasound2-dev libdbus-1-dev libfontconfig-dev libfreetype-dev libssl-dev libvulkan-dev \
             libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libxcb-xkb-dev
       - name: Install build dependencies (macOS)
         if: matrix.platform == 'macos'
         run: |
           command -v pkg-config || brew install pkgconf
+          command -v cmake || brew install cmake
           if [[ '${{ matrix.arch }}' == x64 && ! -f packaging/ffmpeg/out/macos-x64/.ready ]]; then
             packaging/ffmpeg/prepare-nasm.sh "$RUNNER_TEMP/asm"
             echo "$RUNNER_TEMP/asm" >> "$GITHUB_PATH"

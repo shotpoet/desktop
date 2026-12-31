@@ -26,6 +26,11 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: '0'
+  GGML_NATIVE: 'OFF'
+  GGML_AVX2: 'OFF'
+  GGML_FMA: 'OFF'
+  GGML_F16C: 'OFF'
+  GGML_BMI2: 'OFF'
   CARGO_PROFILE_DEV_DEBUG: '0'
   CARGO_PROFILE_TEST_DEBUG: '0'
 
@@ -89,10 +94,13 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config clang libclang-dev xz-utils fonts-dejavu-core fonts-noto-cjk mesa-vulkan-drivers \
+          sudo apt-get install -y --no-install-recommends pkg-config clang libclang-dev cmake ninja-build xz-utils fonts-dejavu-core fonts-noto-cjk mesa-vulkan-drivers \
             dbus gnome-keyring pulseaudio pulseaudio-utils libasound2-plugins libasound2-dev \
             libdbus-1-dev libfontconfig-dev libfreetype-dev libssl-dev libvulkan-dev \
             libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libxcb-xkb-dev
+      - name: Install build dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: command -v cmake || brew install cmake
       - name: Install build dependencies (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

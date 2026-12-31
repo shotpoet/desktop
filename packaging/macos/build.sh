@@ -52,6 +52,7 @@ sed "s/@VERSION@/$version/g" "$root/packaging/macos/Info.plist.in" > "$app/Conte
 mkdir -p "$app/Contents/Resources/licenses"
 cp "$root/LICENSE" "$root/packaging/ffmpeg/NOTICE.md" "$root/packaging/ffmpeg/LICENSE-LGPL-3.0.txt" "$app/Contents/Resources/licenses/"
 cp "$root/packaging/engine/NOTICE.md" "$app/Contents/Resources/licenses/NOTICE-ENGINE.md"
+cp "$root/packaging/engine/LICENSES-STUDIO.txt" "$app/Contents/Resources/licenses/LICENSES-STUDIO.txt"
 
 # Intel 芯片的 ONNX Runtime 在首次使用时从 Frameworks 加载，Apple 芯片静态链接
 if [[ "$arch" == x64 ]]; then
@@ -112,7 +113,7 @@ sign() { codesign --force --sign "$identity" ${options[@]+"${options[@]}"} "$@";
 for library in "$frameworks"/*.dylib; do sign "$library"; done
 sign "$macos/ffmpeg"
 sign "$macos/ffprobe"
-sign "$app"
+sign --entitlements "$root/packaging/macos/entitlements.plist" "$app"
 codesign --verify --deep --strict "$app"
 
 notarize() { # 文件

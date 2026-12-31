@@ -644,6 +644,7 @@ fn downloads() -> Option<PathBuf> {
 
 mod canvas;
 mod mark;
+mod studio;
 pub use mark::has_generated;
 #[derive(Clone)]
 pub struct CanvasFilm {
@@ -670,12 +671,14 @@ async fn run(
     context: Pipeline,
     request: ExportRequest,
     film: Option<Film>,
+    snapshot: Option<shotpoet_engine::studio::Publication>,
     shared: Shared,
     cancel: CancellationToken,
 ) -> Result<Done, Failure> {
-    let mut film = match film {
-        Some(film) => film,
-        None => render(&context, &request, &shared, cancel).await?,
+    let mut film = match (film, snapshot) {
+        (_, Some(snapshot)) => studio::render(&context, &request, snapshot, &shared).await?,
+        (Some(film), None) => film,
+        (None, None) => render(&context, &request, &shared, cancel).await?,
     };
 
     if !context.materials.files.active() {
@@ -686,6 +689,15 @@ async fn run(
         Err(Failure::Message(message)) => Err(Failure::Publish(message, Box::new(film))),
         result => result,
     }
+}
+
+fn output_path(context: &Pipeline) -> Result<PathBuf, Failure> {
+    let directory =
+        if let Some((workspace, _)) = &context.destination { workspace.data_dir().join("exports") } else { cache_dir().join("exports") };
+
+    std::fs::create_dir_all(&directory).map_err(|_| Failure::Message(t("agent.editing.exportFailed")))?;
+
+    Ok(directory.join(format!("{}.mp4", client_key())))
 }
 
 async fn render(context: &Pipeline, request: &ExportRequest, shared: &Shared, cancel: CancellationToken) -> Result<Film, Failure> {
@@ -729,12 +741,7 @@ async fn render(context: &Pipeline, request: &ExportRequest, shared: &Shared, ca
     }
 
     // 渲染
-    let directory =
-        if let Some((workspace, _)) = &context.destination { workspace.data_dir().join("exports") } else { cache_dir().join("exports") };
-
-    std::fs::create_dir_all(&directory).map_err(|_| Failure::Message(t("agent.editing.exportFailed")))?;
-
-    let output = directory.join(format!("{}.mp4", client_key()));
+    let output = output_path(context)?;
     let options = ExportOptions {
         local: context.destination.is_some() || context.canvas,
         normalize: request.normalize,
@@ -943,12 +950,17 @@ impl AppStore {
 
     /// 开始导出：准备素材、渲染、登记并保存到磁盘资源库，进度写进 `export.job`
     pub fn start_export(&mut self, request: ExportRequest, cx: &mut Context<Self>) {
+        self.begin_export(request, None, cx);
+    }
+
+    fn begin_export(&mut self, request: ExportRequest, snapshot: Option<shotpoet_engine::studio::Publication>, cx: &mut Context<Self>) {
+        let studio = snapshot.is_some();
         if self.export.job.as_ref().is_some_and(ExportJob::busy) {
             return;
         }
 
         let Some(materials) = self.materials() else { return };
-        let film = self.export.film.take().filter(|film| film.fits(&request.resolution, request.fps, request.normalize));
+        let film = self.export.film.take().filter(|film| !studio && film.fits(&request.resolution, request.fps, request.normalize));
         let phase = if film.is_some() { ExportPhase::Uploading } else { ExportPhase::Preparing { done: 0, total: 0 } };
         let unreadable = request
             .timeline
@@ -991,7 +1003,7 @@ impl AppStore {
             };
             let context = Pipeline { unreadable, canvas, local_canvas, generated, cancel: cancel.clone(), materials, client, destination };
 
-            run(context, request, film, progress, cancel).await
+            run(context, request, film, snapshot, progress, cancel).await
         });
 
         cx.spawn(async move |this, cx| {
@@ -1033,9 +1045,12 @@ impl AppStore {
                         _ => (t("agent.editing.exportFailed"), None),
                     };
 
+                    if studio && this.epoch == epoch {
+                        this.notify_export(message.clone(), false, cx);
+                    }
                     if let Some(job) = this.export.job.as_mut() {
                         job.phase = ExportPhase::Failed(message);
-                        this.export.film = film;
+                        this.export.film = film.filter(|_| !studio);
                     }
 
                     cx.notify();

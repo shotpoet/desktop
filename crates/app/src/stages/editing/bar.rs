@@ -174,6 +174,35 @@ impl EditingStage {
         let canvas = store.canvas_board.is_some();
         let export =
             self.editor_actions(export, current.is_some() && timeline.tracks.iter().any(|track| !track.items.is_empty()), narrow, p, cx);
+        let export = div()
+            .h_flex()
+            .items_center()
+            .gap_2()
+            .flex_none()
+            .when(current.is_some(), |buttons| {
+                buttons.child(
+                    div()
+                        .id("open-studio")
+                        .h_flex()
+                        .items_center()
+                        .gap_1()
+                        .h(px(32.))
+                        .px_2()
+                        .rounded_full()
+                        .bg(p.accent)
+                        .text_color(p.inverse)
+                        .t_body_strong()
+                        .whitespace_nowrap()
+                        .cursor_pointer()
+                        .hover(|s| s.opacity(0.9))
+                        .tip(t("studio.title"))
+                        .child(icon("agent-editing", 18, p.inverse))
+                        .when(!narrow, |d| d.child(t("studio.title")))
+                        .on_click(cx.listener(|this, _, window, cx| crate::studio::open(this.store.clone(), window, cx))),
+                )
+            })
+            .child(export)
+            .into_any_element();
         if canvas {
             return self.cut_bar(cuts_pill.map(IntoElement::into_any_element), export, p, cx);
         }

@@ -105,7 +105,10 @@ impl Root {
     }
 
     pub(super) fn enter_link(&mut self, store: Option<Entity<AppStore>>, link: CanvasLink, window: &mut Window, cx: &mut Context<Self>) {
-        if self.guest.is_some() || self.shell.as_ref().is_some_and(|shell| shell.read(cx).canvas_busy(cx)) {
+        if crate::studio::active(cx).is_some()
+            || self.guest.is_some()
+            || self.shell.as_ref().is_some_and(|shell| shell.read(cx).canvas_busy(cx))
+        {
             return;
         }
         if let Some(store) = &store {

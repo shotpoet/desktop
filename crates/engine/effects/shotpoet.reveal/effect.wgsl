@@ -11,6 +11,11 @@ fn effect(uv: vec2<f32>) -> vec4<f32> {
     let second = params.second > 0.5;
     var shown = 1.0;
 
+    if (params.shape > 2.5) {
+        let amount = select(1.0 - p, p, second);
+        return vec4<f32>(mix(vec3<f32>(1.0), source.rgb, amount), source.a);
+    }
+
     if (params.shape < 1.5) {
         let leftward = params.shape < 0.5;
         let line = select(p, 1.0 - p, leftward) * size.x;

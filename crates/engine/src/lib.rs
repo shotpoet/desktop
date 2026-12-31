@@ -9,6 +9,7 @@ mod packs;
 mod preview;
 mod render;
 mod scene;
+pub mod studio;
 pub mod text;
 
 use std::collections::HashMap;

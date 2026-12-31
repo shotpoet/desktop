@@ -1,0 +1,22 @@
+{
+  "title": "Studio",
+  "back": "Back",
+  "preparing": "Preparing project…",
+  "local": "Saved locally",
+  "wait": "Wait for export to finish or cancel it.",
+  "failed": "Unable to open the project",
+  "incomplete": "This local project is missing files. Choose another project or create one from the current edit.",
+  "retry": "Retry",
+  "media": "Project media",
+  "publish": "Publish to project",
+  "saveFirst": "Save the edit before publishing.",
+  "import": "Import selected",
+  "noMedia": "No media available in this project",
+  "saving": "Saving…",
+  "added": "Added",
+  "closed": "The project is closed or the workspace is unavailable.",
+  "projects": "Local projects",
+  "projectHint": "Studio edits stay on this device. To bring in changes from the timeline, create another project from the current edit.",
+  "new": "New from current edit",
+  "rememberFailed": "Could not remember the last open project."
+}

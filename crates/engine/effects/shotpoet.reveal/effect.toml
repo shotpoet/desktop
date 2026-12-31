@@ -12,7 +12,7 @@ description = "Uncovers a picture by an edge measured on the frame."
 key = "shape"
 label = "shape"
 min = 0
-max = 2
+max = 3
 default = 0
 
 [[param]]

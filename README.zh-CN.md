@@ -38,10 +38,18 @@ ShotPoet 使用 Rust 和 GPUI 构建，支持 macOS、Windows 和 Linux。Agent 
 
 在账户菜单中打开「剪辑工具」，选择本机所有项目和画布的默认剪辑工具。也可以在「项目设置」中切换。
 
-- **ShotPoet** 是默认工具。可将画布选区加入内置时间线，调整片段和字幕，导出 MP4。预览和导出使用同一套显卡合成引擎，基于开源的 [Concat](https://github.com/jub0t/Concat) 引擎，无需另外安装。效果页提供画面效果、滤镜、转场和音频效果，片段可加蒙版、混合模式、变速曲线、抠像和防抖，这些效果只在桌面客户端显示和导出。抠像首次使用时下载模型。
+- **ShotPoet** 是默认工具。可将画布选区加入内置时间线，调整片段和字幕，导出 MP4。预览和导出使用同一套显卡合成引擎，基于开源的 [Concat](https://github.com/shotpoet/Concat/tree/shotpoet) 引擎，无需另外安装。效果页提供画面效果、滤镜、转场和音频效果，片段可加蒙版、混合模式、变速曲线、抠像和防抖，这些效果只在桌面客户端显示和导出。抠像首次使用时下载模型。
 - **[剪映 MCP](https://jianying.com/jianying-pc-mcp.md)** 支持 macOS 和 Windows x64。需安装 Node.js 18.17 或更高版本，并登录剪映专业版 11.9.1 或更高版本。首次连接时，`npx` 会下载 `@capcut/jianying-mcp@0.8.123`。剪映根据素材和剪辑要求创建多轨草稿，任务会消耗剪映积分。剪辑要求最多 2,999 个字符，超过 10 份素材时分批导入同一草稿。停止跟踪后，已提交的任务仍由剪映处理。
 
 选择剪映后，在剪辑台工具栏、画布选区或画框中点击「发送到」并确认，可发送当前时间线或仅发送所选片段。请在剪映中核对特效、转场和文字。剪映中的修改保留在新草稿中，不会同步回 ShotPoet。内置剪辑台仍可导出 MP4。
+
+### 专业剪辑
+
+在工作台或画布的剪辑台中点击「专业剪辑」，即可在当前窗口使用 Concat 的媒体库、预览、时间线、属性面板和导出界面。首次打开时，客户端将当前方案的轨道、片段和效果转换成本机工程，并把用到的项目素材复制到工程目录。点击「项目素材」可继续导入，或把本机文件拖进编辑区。
+
+- 「返回」保存本机工程并回到原剪辑台。下次进入同一方案时继续上次打开的工程。
+- 「本机工程」可切换版本。普通剪辑方案有更新时，点击「从当前方案新建」即可另存一份。使用模板也会创建独立工程。
+- 「导出」使用专业剪辑的格式和编码设置保存到本机。「发布到项目」将当前序列渲染为 MP4，沿用项目的成片保存流程。画布项目会添加成片节点。专业剪辑的时间线和模板保存在本机，原方案保持不变。
 
 ## 原生画布
 
@@ -165,11 +173,11 @@ ShotPoet 使用 Rust 和 GPUI 构建，支持 macOS、Windows 和 Linux。Agent 
 
 安装 Rust 工具链管理器 `rustup`，在仓库根目录运行 `rustup show`。工具链版本由 [rust-toolchain.toml](rust-toolchain.toml) 指定。
 
-播放和抽帧需要 FFmpeg 共享库和开发头文件，导出需要 `ffmpeg` 与 `ffprobe`。各平台依赖和环境变量见 [CI 配置](.github/workflows/ci.yml)。
+专业剪辑的语音组件需要 CMake 和 C++ 编译器。播放和抽帧需要 FFmpeg 共享库和开发头文件，导出需要 `ffmpeg` 与 `ffprobe`。各平台依赖和环境变量见 [CI 配置](.github/workflows/ci.yml)。
 
 | 平台 | 开发环境 |
 | --- | --- |
-| macOS | 安装 Xcode 命令行工具，运行 `brew install pkg-config ffmpeg`。 |
+| macOS | 安装 Xcode 命令行工具，运行 `brew install pkg-config cmake ffmpeg`。 |
 | Linux | 安装 Clang、pkg-config、ALSA、字体和窗口系统开发库。使用仓库提供的 FFmpeg 时，将 `PKG_CONFIG_PATH` 指向其 `lib/pkgconfig`，将 `LD_LIBRARY_PATH` 指向其 `lib`。 |
 | Windows | 使用 MSVC 工具链和 LLVM。将 `LIBCLANG_PATH` 指向 LLVM 的 `bin`，将 `FFMPEG_DIR` 指向 FFmpeg 根目录，并把 FFmpeg 的 `bin` 加入 `PATH`。 |
 
@@ -225,4 +233,4 @@ cargo test --workspace --locked
 
 ## 许可证
 
-ShotPoet 桌面客户端采用 [GNU Affero 通用公共许可证第 3 版](LICENSE)（仅限第 3 版，`AGPL-3.0-only`）。第三方组件按各自的许可证分发。安装包中 FFmpeg 程序与共享库的授权见 [FFmpeg 许可证说明](packaging/ffmpeg/NOTICE.md)。
+ShotPoet 桌面客户端采用 [GNU Affero 通用公共许可证第 3 版](LICENSE)（仅限第 3 版，`AGPL-3.0-only`）。第三方组件按各自的许可证分发。安装包中 FFmpeg 程序与共享库的授权见 [FFmpeg 许可证说明](packaging/ffmpeg/NOTICE.md)。 专业剪辑使用的 Concat、Slint、字体、模型等组件见[剪辑组件许可说明](packaging/engine/NOTICE.md)和[许可正文](packaging/engine/LICENSES-STUDIO.txt)。
