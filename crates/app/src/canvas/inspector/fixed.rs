@@ -70,6 +70,12 @@ impl Canvas {
         preferred.insert(string(&draft[field]["operation"]).to_owned(), string(&draft["model"]).to_owned());
     }
 
+    // 型号目录还没有读到时无法判断，返回空
+    pub(super) fn offers_sound(&self, draft: &Value) -> Option<bool> {
+        let model = self.video_edit_model(draft)?;
+        Some(model["keepAudio"] == true || !array(&draft["videoEdit"]["segments"]).is_empty())
+    }
+
     pub(super) fn fit_video_model(&self, value: &mut Value) {
         let Some(model) = self.video_edit_model(&value["draft"]) else { return };
         let duration = self.media_length(value).unwrap_or(f64::INFINITY);
@@ -204,7 +210,6 @@ impl Canvas {
     pub(in crate::canvas) fn estimated_credits(&self, value: &Value, cx: &App) -> Option<i64> {
         let unit = self.price_of(value, cx)?;
         let draft = &value["draft"];
-        let inputs = &value["inputs"];
         let whole = |n: f64| ((n - 1e-6).ceil() as i64).max(1);
         if draft["audio"].is_object() {
             let model = self.audio_model(draft)?;
@@ -231,19 +236,10 @@ impl Canvas {
         if spec.is_object() {
             return quote::video_cost(self.video_edit_model(draft)?, spec, self.media_length(value));
         }
-        let model = self.store.read(cx).model(string(&draft["model"]))?;
         let mut duration = 1;
         if draft["kind"] == "video" {
             duration = draft["duration"].as_i64()?.max(1);
-            if model.capabilities_of(Some(params::mode(draft, inputs))).video_seconds {
-                let seconds = array(inputs)
-                    .iter()
-                    .filter(|i| i["role"] == "video")
-                    .try_fold(0., |sum, input| Some(sum + self.source_seconds(input)?))?;
-                if seconds > 0. {
-                    duration = duration.checked_add(whole(seconds))?;
-                }
-            }
+            duration = duration.checked_add(self.reference_seconds(value, cx)?)?;
         }
         unit.checked_mul(duration)?.checked_mul(draft["outputs"].as_i64().unwrap_or(1).max(1))
     }
@@ -280,7 +276,7 @@ impl Canvas {
         let models = if audio { self.inspector.audio.as_deref() } else { self.inspector.video.as_deref() }.unwrap_or_default();
         let mut block = section().child(self.pick("model", t("common.model"), &draft["model"], offers(models, draft), cx));
         if draft["videoEdit"]["operation"] == "erase" {
-            block = block.children(self.object_controls(edit, cx));
+            block = block.children(self.object_controls(edit, cx)).child(label(t("common.erase.rights"), cx.theme()));
         }
         let model = if audio { self.audio_model(draft) } else { self.video_edit_model(draft) };
         let Some(model) = model else {

@@ -297,6 +297,7 @@
     "reload": "Recargar página",
     "progress": "Generación en secuencia: {launched} de {total} iniciados",
     "removedNode": "Nodo eliminado",
+    "reading": "Leyendo la duración",
     "freeShort": "Los créditos gratuitos no sirven para algunos de estos modelos o ajustes",
     "locked": "En espera de iniciarse en una secuencia. No se puede editar hasta que se inicie",
     "inQueue": "En secuencia: {state}",

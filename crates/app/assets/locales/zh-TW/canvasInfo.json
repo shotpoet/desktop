@@ -1,5 +1,9 @@
 {
   "extendedAt": "續寫時間點",
+  "result": "結果",
+  "detached": "沒有接上原片，只含新增的部分",
+  "composited": "只替換了物體所在的畫面",
+  "regenerated": "整個畫面重新生成",
   "edited": "修改的時段",
   "segment": "時段",
   "failed": "{range}（生成失敗，沿用原片）",

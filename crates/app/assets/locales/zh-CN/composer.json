@@ -153,7 +153,8 @@
     "noImages": "没有匹配的图片",
     "noVideos": "没有匹配的视频",
     "replace": "替换 {name}",
-    "enlarge": "查看大图"
+    "enlarge": "查看大图",
+    "typedNumber": "手写的图片编号「{text}」不指向参考图，用 @ 引用参考图"
   },
   "slot": {
     "next": "下一个填空",

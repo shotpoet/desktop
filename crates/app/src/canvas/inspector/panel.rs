@@ -225,7 +225,7 @@ impl Canvas {
                     })),
             );
         }
-        let value = self.launch_fields(edit);
+        let value = self.sending_fields(edit, cx);
         let problem = self.blocked(&value, cx);
         if edit.kind == "draft" && problem.is_some() {
             let ids = self.ancestors(&edit.key);
@@ -258,6 +258,7 @@ impl Canvas {
             .when(edit.modified(), |b| {
                 b.child(button::outline("canvas-discard", t("canvas.composer.discard")).small().on_click(cx.listener(|this, _, _, cx| {
                     this.flush_inspector(cx);
+                    this.discard_extra();
                     this.inspector.active = None;
                     cx.notify();
                 })))
@@ -543,7 +544,7 @@ impl Canvas {
                 };
                 let mut input = Textarea::new(&edit.editor).h(px(if textual { 176. } else { 108. })).token(token_chip);
                 if generation && !fixed {
-                    input = input.on_token_click(cx.listener(|this, event, window, cx| this.click_preset_slot(event, window, cx)));
+                    input = input.on_token_click(cx.listener(|this, event, window, cx| this.click_token(event, window, cx)));
                 }
                 if generation && self.owner() && self.accepts_inputs(&node) && edit.save_error.is_none() {
                     let canvas = cx.entity().downgrade();
@@ -557,7 +558,14 @@ impl Canvas {
                     .justify_between()
                     .child(label(t(label_text), p))
                     .when(generation && !fixed && !locked, |d| d.children(self.enhancement_controls(cx)));
-                body = body.child(section().child(heading).child(input).children(self.prompt_picker(p, cx)));
+                let typed = (generation && !fixed).then(|| hints::typed_reference(&edit.value)).flatten();
+                body = body.child(
+                    section()
+                        .child(heading)
+                        .child(input)
+                        .children(self.prompt_picker(p, window, cx))
+                        .children(typed.map(|text| label(text, p))),
+                );
             }
             if edit.value["script"].is_object() {
                 body = body.child(

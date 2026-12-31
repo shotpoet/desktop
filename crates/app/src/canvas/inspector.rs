@@ -24,9 +24,11 @@ use shotpoet_core::api::models::Model;
 mod cancel;
 mod changes;
 mod controls;
+mod direct;
 pub(super) mod enhance;
 mod expansion;
 mod fixed;
+mod hints;
 mod history;
 mod info;
 mod inline;
@@ -43,6 +45,7 @@ mod run;
 pub(super) mod script;
 pub(super) mod sources;
 mod stale;
+pub(super) mod stills;
 pub(super) mod wiring;
 pub(super) use launch::{Bypass, Launch};
 pub(super) use motion::Source as MotionSource;
@@ -57,10 +60,11 @@ pub(super) struct Inspector {
     inline: Option<EntityId>,
     pub(super) typed: bool,
     mentions: mentions::Picker,
+    closed_target: Option<(std::ops::Range<usize>, std::time::Instant)>,
     presets: presets::State,
     pub(super) pending_reveal: Option<(bool, Task<()>)>,
     enhance: enhance::Enhancement,
-    expansion_models: HashMap<String, Value>,
+    extras: HashMap<String, direct::Extra>,
     motion_new: Option<String>,
     motion: Option<motion::Studio>,
     motion_requests: HashMap<String, Entity<TextareaState>>,
@@ -113,6 +117,8 @@ struct Edit {
     saving: usize,
     selected_parts: Option<HashSet<String>>,
     media: &'static str,
+    hints: hints::Hints,
+    expansion_models: HashMap<String, Value>,
     portrait: Option<String>,
     // 在代码成片面板中编辑
     motion: bool,
@@ -298,7 +304,8 @@ impl Canvas {
     }
 
     pub(super) fn default_draft(&self, kind: &str, cx: &App) -> Value {
-        params::defaults(kind, &self.store.read(cx).acct.models)
+        let store = self.store.read(cx);
+        params::defaults(kind, &store.last_choice(kind), &store.acct.models)
     }
 
     pub(super) fn inspector_focused(&self, window: &Window, cx: &App) -> bool {
@@ -339,6 +346,7 @@ impl Canvas {
         let switched = self.inspector.active.as_ref().is_none_or(|e| !e.matches(node));
         if switched {
             self.inspector.typed = false;
+            self.inspector.ranges.retry();
             self.inspector.inline = None;
             self.inspector.mentions = mentions::Picker::default();
             if let Some(edit) = &mut self.inspector.active {
@@ -399,7 +407,13 @@ impl Canvas {
             }
             let changed = edit.base != base || edit.save_error == Some(SaveError::Conflict);
             if changed {
+                let before = edit.value["draft"]["prompt"].clone();
                 edit.reconcile(&base, false, self.inspector.sheet.as_mut(), &self.store, window, cx);
+                if edit.value["draft"]["prompt"] != before
+                    && let Some(extra) = self.inspector.extras.get_mut(&edit.key)
+                {
+                    extra.enhancement = None;
+                }
             }
             if edit.save_error.is_some() {
                 self.inspector.timer = None;
@@ -492,6 +506,8 @@ impl Canvas {
                             edit.capture_text(cx);
                         } else {
                             edit.value["draft"]["prompt"] = prompt::parts(&input.read(cx).content());
+                            this.forget_enhancement();
+                            this.sync_hints(cx);
                             this.update_prompt_picker(window, cx);
                         }
                         this.schedule_save(cx);
@@ -500,7 +516,10 @@ impl Canvas {
                         this.generate_selected(cx)
                     }
                     InputEvent::Blur => {
-                        if edit.editor == *input && !input.read(cx).focus_handle(cx).is_focused(window) {
+                        if edit.editor == *input
+                            && this.inspector.mentions.replace.is_none()
+                            && !input.read(cx).focus_handle(cx).is_focused(window)
+                        {
                             this.inspector.mentions = mentions::Picker::default();
                         }
                         this.schedule_save(cx);
@@ -510,6 +529,7 @@ impl Canvas {
             })
             .detach();
         }
+        let hints = hints::Hints::of(&value["draft"]["prompt"]);
         self.inspector.active = Some(Edit {
             key: key.to_owned(),
             kind: kind.to_owned(),
@@ -528,6 +548,8 @@ impl Canvas {
             saving: 0,
             selected_parts: None,
             media: "both",
+            hints,
+            expansion_models: HashMap::new(),
             portrait: None,
             motion: false,
         });
@@ -665,14 +687,16 @@ impl Canvas {
         if !matches!(edit.kind.as_str(), "draft" | "generation") || node["bypass"] == true || running(node) || tool(node) {
             return;
         }
-        let value = self.launch_fields(edit);
+        let value = self.sending_fields(edit, cx);
         if let Some(problem) = self.blocked(&value, cx) {
             toast::error(cx, problem);
             return;
         }
         let price = self.price_of(&value, cx);
         let draft = &edit.value["draft"];
-        if !self.realtime() && edit.kind == "draft" {
+        let visual = draft["audio"].is_null() && draft["videoEdit"].is_null();
+        let direct = self.sends_directly(edit, &value, cx);
+        if !direct && !self.realtime() && edit.kind == "draft" {
             let mut member = json!({"node":edit.key});
             if let Some(price) = price {
                 member["maxUnitCredits"] = json!(price);
@@ -680,11 +704,9 @@ impl Canvas {
             let review = Launch::capture(self, [edit.key.as_str()]);
             self.flush_inspector(cx);
             self.send_launch(self.endpoint("runs"), json!({"members":[member]}), review, None, cx);
-        } else if edit.kind == "generation"
-            && (edit.modified() || (!self.realtime() && draft["audio"].is_null() && draft["videoEdit"].is_null()))
-        {
-            let (path, body) = if draft["audio"].is_null() && draft["videoEdit"].is_null() {
-                let Some(body) = self.version_payload(node, edit, price) else {
+        } else if direct || (edit.kind == "generation" && (edit.modified() || (!self.realtime() && visual))) {
+            let (path, body) = if visual {
+                let Some(body) = self.generation_payload(node, edit, &value, price, cx) else {
                     toast::error(cx, t("canvas.run.blocked.source"));
                     return;
                 };
@@ -696,10 +718,12 @@ impl Canvas {
                 }
                 (format!("/api/canvas/nodes/{}/launch", edit.key), body)
             };
-            let submission = super::sync::Completion::Version(edit.editor.entity_id(), edit.value.clone());
+            let submission =
+                (edit.kind == "generation").then(|| super::sync::Completion::Version(edit.editor.entity_id(), edit.value.clone()));
+            let stills = if visual { self.stills(&value["inputs"], cx) } else { vec![] };
             let review = Launch::capture(self, [edit.key.as_str()]);
             self.flush_inspector(cx);
-            self.send_launch(path, body, review, Some(submission), cx);
+            self.send_generation(path, body, stills, review, submission, cx);
         } else {
             let mut body = json!({});
             if let Some(price) = price {
@@ -710,7 +734,12 @@ impl Canvas {
     }
 
     fn blocked(&self, value: &Value, cx: &App) -> Option<String> {
-        self.blocked_draft(value, &[], cx).or_else(|| self.credit_issue(std::iter::once(value), cx))
+        self.store
+            .read(cx)
+            .generation_notice()
+            .or_else(|| self.blocked_draft(value, &[], cx))
+            .or_else(|| self.reading_length(value, cx).map(|_| t("canvas.run.reading")))
+            .or_else(|| self.credit_issue(std::iter::once(value), cx))
     }
 
     fn blocked_draft(&self, value: &Value, members: &[String], cx: &App) -> Option<String> {
@@ -758,7 +787,7 @@ impl Canvas {
         } else if self.video_prompt_enabled(draft)
             && !matches!(video_edit, "swap" | "motion")
             && !inputs.iter().any(|i| i["role"] == "prompt")
-            && !array(&draft["prompt"]).iter().any(|p| !string(p).trim().is_empty() || p.is_object())
+            && array(&draft["prompt"]).iter().all(|p| string(p).trim().is_empty())
         {
             return Some(t("canvas.run.blocked.prompt"));
         }
@@ -769,7 +798,9 @@ impl Canvas {
             return Some(problem);
         }
         if video_edit.is_empty() {
-            return self.visual_issue(value, cx);
+            return self
+                .visual_issue(value, cx)
+                .or_else(|| (self.reading_length(value, cx) == Some(false)).then(|| t("canvas.audio.unknownLength")));
         }
         None
     }

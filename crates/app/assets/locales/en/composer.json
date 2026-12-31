@@ -163,7 +163,8 @@
     "noImages": "No matching images",
     "noVideos": "No matching videos",
     "replace": "Replace {name}",
-    "enlarge": "View larger"
+    "enlarge": "View larger",
+    "typedNumber": "Typed numbers like \"{text}\" don't point to reference images. Use @ to reference them"
   },
   "slot": {
     "next": "Next blank",

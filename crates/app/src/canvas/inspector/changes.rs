@@ -506,7 +506,13 @@ impl Edit {
         }
         let sync_audio =
             theirs || self.audio_input.read(cx).value().as_ref() == string(&self.value["draft"]["audio"][audio_key(&self.value)]);
+        let hints = hints::Hints::of(&self.value["draft"]["prompt"]);
         let conflict = Self::combine(&self.kind, &mut self.base, &mut self.value, remote, theirs, &store.read(cx).acct.models);
+        // 队友写明的参数由队友一侧套用
+        let latest = hints::Hints::of(&self.value["draft"]["prompt"]);
+        if latest != hints {
+            self.hints = latest;
+        }
         if let Some((sheet, previous, baseline)) = previous {
             // 以队友的实际行序重放历史，撤销本地删除时才能还原队友在被删行后插入的分镜
             let versions = if conflict || theirs { (&previous, &self.value["script"]) } else { (&baseline, &self.base["script"]) };

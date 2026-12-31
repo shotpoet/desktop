@@ -153,7 +153,8 @@
     "noImages": "沒有符合的圖片",
     "noVideos": "沒有符合的影片",
     "replace": "替換 {name}",
-    "enlarge": "查看大圖"
+    "enlarge": "查看大圖",
+    "typedNumber": "手寫的圖片編號「{text}」不指向參考圖，用 @ 引用參考圖"
   },
   "slot": {
     "next": "下一個填空",
