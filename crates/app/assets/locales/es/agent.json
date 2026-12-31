@@ -992,5 +992,8 @@
     "sendFailed": "No se pudieron enviar las notas",
     "message": "Revisa el guion con estas notas:",
     "messageItem": "{index}. {place} «{quote}»: {note}"
+  },
+  "end": {
+    "unfinished": "Tareas sin terminar"
   }
 }

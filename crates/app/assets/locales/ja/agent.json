@@ -958,5 +958,8 @@
     "sendFailed": "メモを送信できませんでした",
     "message": "次のメモに沿って脚本を修正してください：",
     "messageItem": "{index}. {place}「{quote}」：{note}"
+  },
+  "end": {
+    "unfinished": "未完了の ToDo"
   }
 }

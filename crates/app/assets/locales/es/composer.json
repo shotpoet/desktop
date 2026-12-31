@@ -4,6 +4,8 @@
     "video": "Describe el vídeo que quieres generar..."
   },
   "generate": "Generar",
+  "sendKey": "Atajo para enviar",
+  "sendWith": "Enviar con {key}",
   "notEnoughCredits": "Créditos insuficientes",
   "freeCreditsUnavailable": "Los créditos gratuitos no sirven para este modelo",
   "freeCreditsTier": "Los créditos gratuitos no sirven para esta resolución o calidad",

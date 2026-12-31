@@ -31,6 +31,7 @@ use super::{
     layout::{array, key, prompt},
     live,
 };
+use crate::chat::Large;
 use crate::chat::text::{event_text, operation_text};
 use crate::i18n::{t, t_with};
 use crate::store::chat::{failure_text, merge_messages, page_start};
@@ -43,7 +44,8 @@ const MESSAGE_PAGE: u32 = 40;
 pub(super) struct Assistant {
     layout: resize::Layout,
     models: models::Models,
-    skills: composer::Skills,
+    skills: composer::Menu,
+    send_key: composer::Menu,
     sessions: Vec<Session>,
     activity: activity::Activity,
     current: String,
@@ -80,6 +82,7 @@ impl Assistant {
         self.locate = None;
         self.models.tab = None;
         self.skills.open = false;
+        self.send_key.open = false;
         self.queue_ready = false;
         self.queue_epoch += 1;
         self.composer.pause_queue();
@@ -124,6 +127,7 @@ impl Canvas {
             && !self.assistant.menu
             && self.assistant.models.tab.is_none()
             && !self.assistant.skills.open
+            && !self.assistant.send_key.open
             && !self.assistant.models.pending
             && !self.closing
             && !self.store.read(cx).agent_exit_pending()
@@ -185,7 +189,9 @@ impl Canvas {
                     return;
                 }
                 match event {
-                    InputEvent::PressEnter { shift: false, .. } => this.ask_assistant(window, cx),
+                    InputEvent::PressEnter { shift: false, secondary } if *secondary || !this.assistant.layout.modifier => {
+                        this.ask_assistant(window, cx)
+                    }
                     InputEvent::Change => {
                         this.update_mention_query(cx);
                         cx.notify();
@@ -644,7 +650,8 @@ impl Canvas {
         if let Some(session) = state.session().filter(|s| s.busy()) {
             list = list.child(state.working_row(session, p));
         }
-        panel = panel.child(list).children(self.chat_files_notice(p, cx));
+        let log = div().relative().flex_1().min_h_0().v_flex().child(list).children(self.pinned_message(p, cx));
+        panel = panel.child(log).children(self.chat_files_notice(p, cx));
         if state.reading_history() {
             panel = panel.child(div().h_flex().justify_center().child(
                 button::outline("assistant-latest", t("agent.chat.jumpToLatest")).small().on_click(cx.listener(|this, _, _, cx| {
@@ -675,6 +682,7 @@ impl Canvas {
             .child(grip)
             .children(self.assistant_models_popup(window, cx))
             .children(self.assistant_skills_popup(window, cx))
+            .children(self.send_key_popup(window, cx))
             .into_any_element()
     }
 }

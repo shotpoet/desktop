@@ -16,9 +16,9 @@ pub(super) struct Queued {
     pub(super) references: context::References,
 }
 
-/// 技能菜单：在输入框上方打开
+/// 输入框上方打开的菜单
 #[derive(Default)]
-pub(super) struct Skills {
+pub(super) struct Menu {
     pub(super) open: bool,
     anchor: BoundsCell,
 }
@@ -38,6 +38,16 @@ pub(super) struct Composer {
     pub(super) picker: references::Picker,
     pub(super) file_issues: Vec<(String, String)>,
     placeholder: String,
+}
+
+/// 发送方式的按键文字
+fn send_keys(modifier: bool) -> &'static str {
+    match (modifier, cfg!(target_os = "macos")) {
+        (false, true) => "↩",
+        (true, true) => "⇧↩ / ⌘↩",
+        (false, false) => "Enter",
+        (true, false) => "Shift+Enter / Ctrl+Enter",
+    }
 }
 
 impl Assistant {
@@ -159,6 +169,14 @@ impl Canvas {
             self.enqueue_assistant(window, cx);
             return true;
         }
+        let modifier = self.assistant.layout.modifier;
+        if keystroke.key == "enter" {
+            input.clone().update(cx, |editor, cx| editor.set_submit_on_enter(!modifier, cx));
+        }
+        if modifier && keystroke.key == "enter" && !modifiers.alt && (modifiers.shift || modifiers.platform || modifiers.control) {
+            self.ask_assistant(window, cx);
+            return true;
+        }
         if modifiers.alt || modifiers.platform || modifiers.control || modifiers.shift {
             return false;
         }
@@ -197,17 +215,71 @@ impl Canvas {
                 if !this.assistant.saving {
                     this.assistant.composer.skill = skill;
                 }
-                this.dismiss_skills(window, cx);
+                this.dismiss_menus(window, cx);
             });
         });
         let place = Place::new(Side::Above, Align::Start, 8.).menu();
         Some(popup(window, cx, self.assistant.skills.anchor.get(), place, menu, move |window, cx| {
-            let _ = close.update(cx, |this, cx| this.dismiss_skills(window, cx));
+            let _ = close.update(cx, |this, cx| this.dismiss_menus(window, cx));
         }))
     }
 
-    fn dismiss_skills(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn send_key_button(&self, p: Palette, cx: &Context<Self>) -> impl IntoElement {
+        div()
+            .id("canvas-chat-send-key")
+            .relative()
+            .size(px(28.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .cursor_pointer()
+            .hover(|d| d.bg(p.surface_hover))
+            .child(icon("keyboard", 16, p.secondary))
+            .child(self.assistant.send_key.anchor.track())
+            .tooltip(tooltip::text(format!("{}  {}", t("composer.sendKey"), send_keys(self.assistant.layout.modifier))))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.assistant.send_key.open = true;
+                cx.notify();
+            }))
+    }
+
+    pub(super) fn send_key_popup(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.assistant.send_key.open {
+            return None;
+        }
+        let p = cx.theme();
+        let options = [false, true].map(|modifier| {
+            let label = t_with("composer.sendWith", &[("key", send_keys(modifier).to_owned())]);
+            crate::chat::menu_item(("canvas-chat-send-with", usize::from(modifier)), None, label, p)
+                .when(self.assistant.layout.modifier == modifier, |d| d.child(icon("check", 16, p.accent)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.assistant.layout.modifier = modifier;
+                    this.assistant.layout.save(this.chat_open);
+                    this.dismiss_menus(window, cx);
+                }))
+        });
+        let menu = div()
+            .v_flex()
+            .p(px(8.))
+            .min_w(px(200.))
+            .rounded(px(20.))
+            .bg(p.surface)
+            .shadow(p.popover())
+            .occlude()
+            .child(div().px(px(8.)).pt(px(4.)).pb(px(8.)).t_caption().text_color(p.tertiary).child(t("composer.sendKey")))
+            .children(options);
+        let this = cx.weak_entity();
+        let place = Place::new(Side::Above, Align::End, 8.).menu();
+        Some(popup(window, cx, self.assistant.send_key.anchor.get(), place, menu, move |window, cx| {
+            let _ = this.update(cx, |this, cx| this.dismiss_menus(window, cx));
+        }))
+    }
+
+    fn dismiss_menus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.assistant.skills.open = false;
+        self.assistant.send_key.open = false;
         if let Some(input) = &self.assistant.composer.input {
             input.update(cx, |editor, cx| editor.focus(window, cx));
         }
@@ -459,6 +531,7 @@ impl Canvas {
                     .py(px(4.))
                     .cursor_pointer()
                     .t_caption()
+                    .when_some(self.node_preview(&id), |d, image| d.tooltip(crate::chat::preview(self.store.clone(), image)))
                     .child(self.mention_image(&id, p, cx))
                     .child(div().min_w_0().truncate().child(self.assistant_node_name(&id)))
                     .child(icon("close", 12, p.secondary))
@@ -508,6 +581,9 @@ impl Canvas {
                 });
         }
         bar = bar.children(crate::chat::context_usage(self.assistant.session().map_or(0, |s| s.context), p));
+        if !running {
+            bar = bar.child(self.send_key_button(p, cx));
+        }
         let paste_target = cx.entity().downgrade();
         let input = Textarea::new(editor)
             .disabled(self.assistant.saving)
@@ -525,7 +601,11 @@ impl Canvas {
                     .items_center()
                     .justify_center()
                     .child(icon("arrow-up", 16, p.inverse))
-                    .tooltip(tooltip::text(t(if running { "agent.composer.steer" } else { "agent.composer.send" })))
+                    .tooltip(tooltip::text(format!(
+                        "{}  {}",
+                        t(if running { "agent.composer.steer" } else { "agent.composer.send" }),
+                        send_keys(self.assistant.layout.modifier)
+                    )))
                     .when(!send, |el| el.opacity(0.35))
                     .when(send, |el| el.cursor_pointer().on_click(cx.listener(|this, _, window, cx| this.ask_assistant(window, cx)))),
             ),

@@ -4,6 +4,8 @@
     "video": "描述你想生成的影片……"
   },
   "generate": "生成",
+  "sendKey": "傳送快捷鍵",
+  "sendWith": "按 {key} 傳送",
   "notEnoughCredits": "點數不足",
   "freeCreditsUnavailable": "免費點數不能用於此模型",
   "freeCreditsTier": "免費點數不能用於此解析度或品質",

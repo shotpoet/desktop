@@ -7,8 +7,12 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use shotpoet_core::agent::AgentSkill;
 
-use crate::theme::{Palette, Typography};
+use crate::store::{AppStore, assets::thumb as thumb_url};
+use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
+
+/// 悬停大图的最大边长
+const PREVIEW: f32 = 200.;
 
 pub fn alpha(color: Rgba, value: f32) -> Hsla {
     let color: Hsla = color.into();
@@ -335,4 +339,68 @@ pub fn thumb(image: Option<Arc<Image>>, width: Pixels, height: Pixels, radius: f
 /// 复制到剪贴板
 pub fn copy_text(text: &str, cx: &mut App) {
     cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+}
+
+/// 悬停大图的来源：已解码的图、视频首帧，或站点上的图片地址
+#[derive(Clone)]
+pub enum Large {
+    Image(Arc<Image>),
+    Frame(Arc<RenderImage>),
+    Path(String),
+}
+
+struct Preview {
+    store: Entity<AppStore>,
+    image: Large,
+    _loaded: Subscription,
+}
+
+impl Preview {
+    /// 图片地址去掉缩略参数后的原图地址
+    fn original(path: &str) -> &str {
+        path.split_once("?w=").map_or(path, |(url, _)| url)
+    }
+}
+
+impl Render for Preview {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = cx.theme();
+        let image = match &self.image {
+            Large::Image(image) => Some(image.clone()),
+            Large::Path(path) => {
+                let store = self.store.read(cx);
+                store.image(&thumb_url(Self::original(path), PREVIEW as u32 * 2)).or_else(|| store.image(path))
+            }
+            Large::Frame(_) => None,
+        };
+        let frame = match (&self.image, image) {
+            (Large::Frame(frame), _) => Some(frame.clone()),
+            (_, Some(image)) => image.use_render_image(window, cx),
+            _ => None,
+        };
+        let content = match frame {
+            Some(frame) => {
+                let size = frame.size(0);
+                let (w, h) = (size.width.0.max(1) as f32, size.height.0.max(1) as f32);
+                let scale = (PREVIEW / w.max(h)).min(1.);
+                img(frame).w(px(w * scale)).h(px(h * scale)).rounded(px(12.)).into_any_element()
+            }
+            None => div().size(px(120.)).rounded(px(12.)).bg(p.surface_hover).into_any_element(),
+        };
+
+        div().p(px(4.)).rounded(px(16.)).bg(p.surface).shadow(p.popover()).child(content)
+    }
+}
+
+/// 悬停时显示大图：按原比例放进 200 x 200，读到前先用已有的缩略图
+pub fn preview(store: Entity<AppStore>, image: Large) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |_, cx| {
+        if let Large::Path(path) = &image {
+            let path = thumb_url(Preview::original(path), PREVIEW as u32 * 2);
+            store.update(cx, |store, cx| store.ensure_images(vec![path], cx));
+        }
+        let (store, image) = (store.clone(), image.clone());
+
+        cx.new(|cx| Preview { _loaded: cx.observe(&store, |_, _, cx| cx.notify()), store, image }).into()
+    }
 }
