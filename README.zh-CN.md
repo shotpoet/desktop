@@ -214,7 +214,7 @@ cargo test --workspace --locked
 
 安装包由 [macOS](packaging/macos/build.sh)、[Windows](packaging/windows/build.ps1) 和 [Linux](packaging/linux/build.sh) 各自的脚本生成。构建参数与产物路径见[发布工作流](.github/workflows/release.yml)。
 
-发布工作流在 Intel 运行器上构建两种架构的 Mac 安装包。在 Intel Mac 上为 Apple 芯片打包时，先运行 `rustup target add aarch64-apple-darwin`，再运行 `packaging/macos/build.sh --arch arm64`。应用和内置 FFmpeg 工具、动态库使用 [Info.plist.in](packaging/macos/Info.plist.in) 中声明的最低系统版本。
+发布工作流在 Intel 运行器上构建两种架构的 Mac 安装包。在 Intel Mac 上为 Apple 芯片打包时，先运行 `rustup target add aarch64-apple-darwin`，再运行 `packaging/macos/build.sh --arch arm64`。应用和内置 FFmpeg 的工具、动态库须支持 [Info.plist.in](packaging/macos/Info.plist.in) 中声明的最低系统版本 macOS 15。
 
 ## 发布桌面客户端
 

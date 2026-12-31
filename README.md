@@ -214,7 +214,7 @@ cargo test --workspace --locked
 
 Use the packaging script for [macOS](packaging/macos/build.sh), [Windows](packaging/windows/build.ps1), or [Linux](packaging/linux/build.sh). The [release workflow](.github/workflows/release.yml) lists the build arguments and output paths.
 
-The release workflow builds both Mac packages on Intel runners. To build for Apple silicon on an Intel Mac, run `rustup target add aarch64-apple-darwin` and then `packaging/macos/build.sh --arch arm64`. The app and its bundled FFmpeg tools and libraries use the deployment target in [Info.plist.in](packaging/macos/Info.plist.in).
+The release workflow builds both Mac packages on Intel runners. To build for Apple silicon on an Intel Mac, run `rustup target add aarch64-apple-darwin` and then `packaging/macos/build.sh --arch arm64`. The app and its bundled FFmpeg tools and libraries must run on macOS 15, the minimum version declared in [Info.plist.in](packaging/macos/Info.plist.in).
 
 ## Publish a release
 
