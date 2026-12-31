@@ -1,3 +1,4 @@
 target
 packaging/ffmpeg/out/
+packaging/onnx/out/
 packaging/dist/

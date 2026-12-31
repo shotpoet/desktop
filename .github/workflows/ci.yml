@@ -71,7 +71,7 @@ jobs:
           persist-credentials: false
       - name: Install Rust toolchain
         shell: bash
-        run: rustup show && rustup component add clippy
+        run: rustup show && rustup component add clippy rustfmt
       - name: Restore Cargo dependencies
         id: cargo
         uses: actions/cache/restore@v6.1.0
@@ -89,7 +89,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config clang libclang-dev xz-utils fonts-dejavu-core fonts-noto-cjk \
+          sudo apt-get install -y --no-install-recommends pkg-config clang libclang-dev xz-utils fonts-dejavu-core fonts-noto-cjk mesa-vulkan-drivers \
             dbus gnome-keyring pulseaudio pulseaudio-utils libasound2-plugins libasound2-dev \
             libdbus-1-dev libfontconfig-dev libfreetype-dev libssl-dev libvulkan-dev \
             libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libxcb-xkb-dev
@@ -154,6 +154,24 @@ jobs:
             echo "LD_LIBRARY_PATH=$dir/lib" >> "$GITHUB_ENV"
             echo "$RUNNER_TEMP/ffmpeg-test" >> "$GITHUB_PATH"
           fi
+
+      - name: Prepare ONNX Runtime (Linux and Windows)
+        if: runner.os != 'macOS'
+        shell: bash
+        run: |
+          dir="$(packaging/onnx/fetch.sh ${{ matrix.ffmpeg }} | tail -n 1)/lib"
+          # `ort-sys` 把动态库链接到这两个目录，目录须先存在
+          mkdir -p target/debug/build/{examples,deps}
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            # 系统目录的同名动态库先于 `PATH`，测试程序从自己所在的目录加载
+            mkdir -p target/debug/deps
+            cp "$dir/onnxruntime.dll" target/debug/deps/
+            dir="$(cygpath -w "$dir")"
+          else
+            echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$dir" >> "$GITHUB_ENV"
+          fi
+          echo "ORT_LIB_LOCATION=$dir" >> "$GITHUB_ENV"
+          echo 'ORT_PREFER_DYNAMIC_LINK=1' >> "$GITHUB_ENV"
 
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings

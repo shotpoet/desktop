@@ -16,8 +16,16 @@ if (-not (Test-Path (Join-Path $ffmpeg 'bin\ffmpeg.exe'))) {
   if ($LASTEXITCODE -ne 0) { throw 'ffmpeg 准备失败' }
 }
 
+bash (Join-Path $root 'packaging/onnx/fetch.sh') windows-x64 | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'ONNX Runtime 准备失败' }
+$onnx = Join-Path $root 'packaging\onnx\out\windows-x64'
+
 if (-not $env:SKIP_BUILD) {
   $env:FFMPEG_DIR = $ffmpeg
+  $env:ORT_LIB_LOCATION = Join-Path $onnx 'lib'
+  $env:ORT_PREFER_DYNAMIC_LINK = '1'
+  # `ort-sys` 把动态库链接到这两个目录，目录须先存在
+  New-Item -ItemType Directory -Force (Join-Path $root 'target\release\build\examples'), (Join-Path $root 'target\release\build\deps') | Out-Null
   Push-Location $root
   cargo build --release --locked -p shotpoet
   if ($LASTEXITCODE -ne 0) { throw 'cargo build 失败' }
@@ -30,10 +38,19 @@ New-Item -ItemType Directory -Force $stage | Out-Null
 Copy-Item (Join-Path $root 'target\release\shotpoet.exe') $stage
 Copy-Item (Join-Path $ffmpeg 'bin\*.exe') $stage
 Copy-Item (Join-Path $ffmpeg 'bin\*.dll') $stage
+Copy-Item (Join-Path $onnx 'lib\onnxruntime.dll') $stage
+
+# Visual C++ 运行库取自 Visual Studio 的可再发行目录
+$vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+$crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC14*.CRT" -Directory | Sort-Object FullName -Descending | Select-Object -First 1
+if (-not $crt) { throw '找不到 Visual C++ 可再发行目录' }
+Copy-Item (Join-Path $crt.FullName 'msvcp140*.dll'), (Join-Path $crt.FullName 'vcruntime140*.dll') $stage
+
 Remove-Item (Join-Path $stage 'ffplay.exe') -ErrorAction SilentlyContinue
 $licenses = Join-Path $stage 'licenses'
 New-Item -ItemType Directory -Force $licenses | Out-Null
-Copy-Item (Join-Path $root 'LICENSE'), (Join-Path $root 'packaging\ffmpeg\NOTICE.md'), (Join-Path $root 'packaging\ffmpeg\LICENSE-LGPL-3.0.txt') $licenses
+Copy-Item (Join-Path $root 'LICENSE'), (Join-Path $root 'packaging\ffmpeg\NOTICE.md'), (Join-Path $root 'packaging\ffmpeg\LICENSE-LGPL-3.0.txt'), (Join-Path $onnx '*.txt') $licenses
+Copy-Item (Join-Path $root 'packaging\engine\NOTICE.md') (Join-Path $licenses 'NOTICE-ENGINE.md')
 
 function Sign($file) {
   if (-not $env:WINDOWS_CERT_PFX_BASE64) { return }

@@ -51,6 +51,14 @@ cp "$root/packaging/icons/ShotPoet.icns" "$app/Contents/Resources/ShotPoet.icns"
 sed "s/@VERSION@/$version/g" "$root/packaging/macos/Info.plist.in" > "$app/Contents/Info.plist"
 mkdir -p "$app/Contents/Resources/licenses"
 cp "$root/LICENSE" "$root/packaging/ffmpeg/NOTICE.md" "$root/packaging/ffmpeg/LICENSE-LGPL-3.0.txt" "$app/Contents/Resources/licenses/"
+cp "$root/packaging/engine/NOTICE.md" "$app/Contents/Resources/licenses/NOTICE-ENGINE.md"
+
+# Intel 芯片的 ONNX Runtime 在首次使用时从 Frameworks 加载，Apple 芯片静态链接
+if [[ "$arch" == x64 ]]; then
+  onnx_dir="$("$root/packaging/onnx/fetch.sh" macos-x64 | tail -n 1)"
+  cp "$onnx_dir/lib/libonnxruntime.dylib" "$frameworks/"
+  cp "$onnx_dir"/*.txt "$app/Contents/Resources/licenses/"
+fi
 
 # 收集非系统的动态库：递归读取依赖，复制到 Frameworks，并把引用改成 @rpath
 collect() {

@@ -33,8 +33,12 @@ if [[ ! -x "$ffmpeg_dir/bin/ffmpeg" ]]; then
   "$root/packaging/ffmpeg/fetch.sh" "linux-$arch" >/dev/null
 fi
 
+onnx_dir="$("$root/packaging/onnx/fetch.sh" "linux-$arch" | tail -n 1)"
+
 if [[ -z "${SKIP_BUILD:-}" ]]; then
-  (cd "$root" && PKG_CONFIG_PATH="$ffmpeg_dir/lib/pkgconfig" RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,--disable-new-dtags,-rpath,\$ORIGIN/../lib" cargo build --release --locked -p shotpoet)
+  # `ort-sys` 把动态库链接到这两个目录，目录须先存在
+  mkdir -p "$root"/target/release/build/{examples,deps}
+  (cd "$root" && ORT_LIB_LOCATION="$onnx_dir/lib" ORT_PREFER_DYNAMIC_LINK=1 PKG_CONFIG_PATH="$ffmpeg_dir/lib/pkgconfig" RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,--disable-new-dtags,-rpath,\$ORIGIN/../lib" cargo build --release --locked -p shotpoet)
 fi
 
 rm -rf "$dist"
@@ -46,9 +50,10 @@ install_tree() {
   mkdir -p "$prefix/bin" "$prefix/lib" "$prefix/licenses"
   install -m 755 "$root/target/release/shotpoet" "$prefix/bin/shotpoet"
   install -m 755 "$ffmpeg_dir/bin/ffmpeg" "$ffmpeg_dir/bin/ffprobe" "$prefix/bin/"
-  cp -a "$ffmpeg_dir"/lib/*.so* "$prefix/lib/"
+  cp -a "$ffmpeg_dir"/lib/*.so* "$onnx_dir/lib/libonnxruntime.so.1" "$prefix/lib/"
   strip --strip-unneeded "$prefix/bin/shotpoet" "$prefix/bin/ffmpeg" "$prefix/bin/ffprobe" 2>/dev/null || true
-  cp "$root/LICENSE" "$root/packaging/ffmpeg/NOTICE.md" "$root/packaging/ffmpeg/LICENSE-LGPL-3.0.txt" "$prefix/licenses/"
+  cp "$root/LICENSE" "$root/packaging/ffmpeg/NOTICE.md" "$root/packaging/ffmpeg/LICENSE-LGPL-3.0.txt" "$onnx_dir"/*.txt "$prefix/licenses/"
+  cp "$root/packaging/engine/NOTICE.md" "$prefix/licenses/NOTICE-ENGINE.md"
 }
 
 install_icons() {
@@ -65,7 +70,7 @@ mkdir -p "$deb_root/usr/bin" "$deb_root/usr/share/applications" "$deb_root/usr/s
 ln -s /opt/ShotPoet/bin/shotpoet "$deb_root/usr/bin/shotpoet"
 install -m 644 "$root/packaging/linux/shotpoet.desktop" "$deb_root/usr/share/applications/shotpoet.desktop"
 install_icons "$deb_root/usr/share"
-cat "$root/LICENSE" "$root/packaging/ffmpeg/NOTICE.md" > "$deb_root/usr/share/doc/shotpoet/copyright"
+cat "$root/LICENSE" "$root/packaging/ffmpeg/NOTICE.md" "$root/packaging/engine/NOTICE.md" > "$deb_root/usr/share/doc/shotpoet/copyright"
 
 installed_size="$(du -sk "$deb_root" | cut -f1)"
 cat > "$deb_root/DEBIAN/control" <<CONTROL
