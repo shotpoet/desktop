@@ -393,6 +393,18 @@ fn rounded_rect(width: usize, height: usize, radius: f32) -> Mask {
 
 /// 文字片段在 `width x height` 的成片里的样子：透明底的图片，大小含背景条与描边的留白；内容为空时为 `None`
 pub fn render(fonts: &mut FontBook, text: &str, style: &TextStyle, width: u32, height: u32) -> Result<Option<RgbaImage>, ExportError> {
+    render_shown(fonts, text, style, width, height, usize::MAX)
+}
+
+/// 同 `render`，只画出前 `shown` 个字，排版与图片大小按全部文字
+pub fn render_shown(
+    fonts: &mut FontBook,
+    text: &str,
+    style: &TextStyle,
+    width: u32,
+    height: u32,
+    shown: usize,
+) -> Result<Option<RgbaImage>, ExportError> {
     if text.trim().is_empty() {
         return Ok(None);
     }
@@ -420,6 +432,7 @@ pub fn render(fonts: &mut FontBook, text: &str, style: &TextStyle, width: u32, h
     let primary = &chain[0];
     let scaled = primary.as_scaled(face.scale(primary));
     let middle = (scaled.ascent() + scaled.descent()) / 2.0;
+    let mut budget = shown;
 
     for (index, line) in lines.iter().enumerate() {
         let left = padding
@@ -431,7 +444,11 @@ pub fn render(fonts: &mut FontBook, text: &str, style: &TextStyle, width: u32, h
         let baseline = padding + line_height * (index as f32 + 0.5) + middle;
         let mut cursor = left;
 
-        for ch in line.chars() {
+        let visible = budget;
+
+        budget = budget.saturating_sub(line.chars().count());
+
+        for ch in line.chars().take(visible) {
             let (font_index, id) = face.pick(ch);
             let font = &chain[font_index];
             let scale = face.scale(font);

@@ -172,8 +172,7 @@ fn overlay_and_text() {
 
     // 背景音乐 0.5 秒起、长 4 秒，成片 4.5 秒
     assert_video(&env, &output, 4.5, (1280, 720), 30.0);
-    // 叠加画面的滑动出场降级为淡出，其余特性都支持
-    assert_eq!(report.warnings, vec!["overlay exit transition slideleft is approximated with a fade".to_owned()]);
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
 
     // 文字出现在画面下方：红字像素存在于 t=1.5 秒的下三分之一
     let frame = env.frame(&output, 1.5, 320, 180);
@@ -350,5 +349,117 @@ fn main_track_transform_and_text_animations() {
     let report = export(&plan, &library, &options(), &output, |_| {}, CancellationToken::new()).unwrap();
 
     assert_video(&env, &output, 6.0, (1280, 720), 30.0);
-    assert_eq!(report.warnings, vec!["text animation typewriter is approximated with a fade".to_owned()]);
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+}
+
+/// 颜色接近时为真，编码与色度取样会带来少量误差
+fn near(found: [u8; 3], expected: [u8; 3]) -> bool {
+    found.iter().zip(expected).all(|(a, b)| a.abs_diff(b) < 40)
+}
+
+const RED: [u8; 3] = [255, 0, 0];
+const BLUE: [u8; 3] = [0, 0, 255];
+const MIXED: [u8; 3] = [128, 0, 128];
+
+/// 11 种主轨转场在中点的画面与网站合成器一致：红色图片接蓝色图片
+#[test]
+fn transition_shapes() {
+    use TransitionKind::*;
+
+    let Some(env) = env() else { return };
+    let library = sources(vec![("red", env.solid("red.png", "red", "640x360")), ("blue", env.solid("blue.png", "blue", "640x360"))]);
+    // 转场、左、右、上、下、中心在中点的颜色
+    let cases = [
+        (Fade, [MIXED; 5]),
+        (Black, [[0; 3]; 5]),
+        (White, [[255; 3]; 5]),
+        (SlideLeft, [RED, BLUE, RED, RED, RED]),
+        (SlideRight, [BLUE, RED, BLUE, BLUE, BLUE]),
+        (SlideUp, [RED, RED, RED, BLUE, RED]),
+        (SlideDown, [BLUE, BLUE, BLUE, RED, BLUE]),
+        (WipeLeft, [RED, BLUE, RED, RED, RED]),
+        (WipeRight, [BLUE, RED, BLUE, BLUE, BLUE]),
+        (Circle, [RED, RED, BLUE, BLUE, BLUE]),
+        (Zoom, [MIXED; 5]),
+    ];
+
+    for (kind, colors) in cases {
+        let still = |key: &str, id: &str| Item { duration: Some(2.0), ..clip(key, id) };
+        let mut first = still("a", "red");
+
+        first.transition = Some(Transition { kind, duration: 1.0 });
+
+        let output = env.path(&format!("{kind:?}.mp4"));
+        let plan = timeline(vec![track("main", TrackKind::Video, true, vec![first, still("b", "blue")])]);
+
+        export(&plan, &library, &options(), &output, |_| {}, CancellationToken::new()).unwrap();
+        assert_video(&env, &output, 3.0, (1280, 720), 30.0);
+
+        let frame = env.frame(&output, 1.5, 320, 180);
+        // 上下与中心避开正中的分界
+        let points = [(0.05, 0.45), (0.95, 0.45), (0.45, 0.05), (0.45, 0.95), (0.45, 0.45)];
+
+        for (expected, (x, y)) in colors.into_iter().zip(points) {
+            let found = pixel(&frame, 320, 180, x, y);
+
+            assert!(near(found, expected), "{kind:?} ({x}, {y}): {found:?} != {expected:?}");
+        }
+
+        for (time, expected) in [(0.9, RED), (2.1, BLUE)] {
+            let found = pixel(&env.frame(&output, time, 320, 180), 320, 180, 0.45, 0.45);
+
+            assert!(near(found, expected), "{kind:?} {time}: {found:?} != {expected:?}");
+        }
+    }
+}
+
+/// 叠加画面按形状进出、露出下面的主轨；打字机逐字显示后停在完整的文字
+#[test]
+fn overlay_edges_and_typewriter() {
+    let Some(env) = env() else { return };
+    let library = sources(vec![("red", env.solid("red.png", "red", "640x360")), ("blue", env.solid("blue.png", "blue", "640x360"))]);
+    let mut cover = Item { start: Some(1.0), duration: Some(4.0), ..clip("cover", "blue") };
+
+    cover.enter = Some(Transition { kind: TransitionKind::WipeLeft, duration: 1.0 });
+    cover.exit = Some(Transition { kind: TransitionKind::Circle, duration: 1.0 });
+
+    let mut letters = style();
+
+    letters.color = "#00ff00".into();
+    letters.stroke = None;
+    letters.shadow = None;
+    letters.background = None;
+
+    let text = Item {
+        key: "t".into(),
+        start: Some(0.0),
+        duration: Some(6.0),
+        text: Some("MMMMMMMM".into()),
+        style: Some(letters),
+        animation: Some(TextAnimation { enter: "typewriter".into(), out: "none".into(), duration: 2.0 }),
+        ..Default::default()
+    };
+    let plan = timeline(vec![
+        track("t", TrackKind::Text, false, vec![text]),
+        track("v", TrackKind::Video, false, vec![cover]),
+        track("main", TrackKind::Video, true, vec![Item { duration: Some(6.0), ..clip("a", "red") }]),
+    ]);
+    let output = env.path("edges.mp4");
+
+    export(&plan, &library, &options(), &output, |_| {}, CancellationToken::new()).unwrap();
+    assert_video(&env, &output, 6.0, (1280, 720), 30.0);
+
+    let frames = [0.5, 1.5, 3.0, 4.5, 5.5].map(|time| env.frame(&output, time, 320, 180));
+    let at = |index: usize, x: f64| pixel(&frames[index], 320, 180, x, 0.2);
+
+    assert!(near(at(0, 0.5), RED) && near(at(4, 0.5), RED), "进场前与出场后");
+    assert!(near(at(1, 0.3), RED) && near(at(1, 0.7), BLUE), "向左划入到一半：{:?} {:?}", at(1, 0.3), at(1, 0.7));
+    assert!(near(at(2, 0.02), BLUE) && near(at(2, 0.98), BLUE), "完整显示");
+    assert!(near(at(3, 0.02), RED) && near(at(3, 0.5), BLUE), "圆形收拢到一半：{:?} {:?}", at(3, 0.02), at(3, 0.5));
+
+    let greens = |frame: &[u8]| frame.as_chunks::<3>().0.iter().filter(|p| p[1] > 150 && p[0] < 110 && p[2] < 110).count() as f64;
+    let whole = greens(&frames[4]);
+
+    assert!(whole > 50.0, "没有看到文字");
+    assert!((greens(&frames[0]) / whole - 0.25).abs() < 0.1, "四分之一时显示两个字：{} / {whole}", greens(&frames[0]));
 }
