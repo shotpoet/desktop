@@ -79,6 +79,12 @@ impl Canvas {
         }
     }
 
+    /// 画框、编组或模板的名称已改动但尚未提交
+    #[cfg(target_os = "macos")]
+    pub(super) fn renaming_item(&self, cx: &App) -> bool {
+        self.manage.rename.as_ref().is_some_and(|(_, _, input)| input.read(cx).value().trim() != self.manage.rename_original)
+    }
+
     fn start_rename(&mut self, panel: Panel, id: String, old: String, window: &mut Window, cx: &mut Context<Self>) {
         self.retain_rename(None, cx);
         let limit = if panel == Panel::Groups { 40 } else { 60 };

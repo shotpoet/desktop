@@ -16,6 +16,12 @@ mod snapshot_writes;
 
 pub const LAYOUT_VERSION: u8 = 2;
 
+/// 修改请求等待响应的最长时间，超时按网络中断处理
+const WRITE_LIMIT: Duration = Duration::from_secs(45);
+
+/// 站点处理一次模型请求最长 270 秒，新建与请模型处理的请求按更长的时间等待，避免把处理中的请求当成失败
+const TASK_LIMIT: Duration = Duration::from_secs(600);
+
 #[derive(Deserialize)]
 pub struct CreditUse {
     pub count: i64,
@@ -134,7 +140,24 @@ impl Client {
     }
 
     pub async fn canvas_write(&self, client: &str, method: Method, path: &str, body: &Value) -> Result<(u16, Value), Error> {
-        let request = self.request(method, path)?.header("X-Canvas-Client", client);
+        let limit = if method == Method::POST { TASK_LIMIT } else { WRITE_LIMIT };
+        self.canvas_write_within(limit, client, method, path, body).await
+    }
+
+    /// 新建节点，与修改请求使用同一时限，调用方须能在回执不明时核对结果
+    pub async fn canvas_create(&self, client: &str, path: &str, body: &Value) -> Result<(u16, Value), Error> {
+        self.canvas_write_within(WRITE_LIMIT, client, Method::POST, path, body).await
+    }
+
+    async fn canvas_write_within(
+        &self,
+        limit: Duration,
+        client: &str,
+        method: Method,
+        path: &str,
+        body: &Value,
+    ) -> Result<(u16, Value), Error> {
+        let request = self.request(method, path)?.header("X-Canvas-Client", client).timeout(limit);
         let request = if path == "/api/generations" {
             request.multipart(multipart::Form::new().text("payload", body.to_string()))
         } else if !body.is_null() {

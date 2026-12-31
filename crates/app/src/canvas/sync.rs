@@ -262,6 +262,7 @@ impl Canvas {
     }
 
     pub(super) fn deny_access(&mut self, cx: &mut Context<Self>) {
+        self.keep_unsaved_text(cx);
         self.failed = true;
         self.denied = true;
         self.transfer = None;
@@ -979,6 +980,14 @@ impl Canvas {
         }
     }
 
+    /// 有内容修改正在保存或排队，只记录视口的请求除外
+    #[cfg(target_os = "macos")]
+    pub(super) fn writing_content(&self) -> bool {
+        let content = |command: &Command| command.body["viewport"].is_null();
+        (self.busy && self.active_write.as_deref().is_none_or(content))
+            || self.writes.iter().any(|entry| entry.command().is_none_or(content))
+    }
+
     pub(super) fn saving_title(&self) -> bool {
         self.active_write
             .as_deref()
@@ -1314,7 +1323,7 @@ impl Canvas {
                 }
                 if realtime {
                     let body = ordered.as_ref().unwrap_or(&request.body);
-                    let mut result = client.canvas_write(&id, request.method.clone(), &request.path, body).await;
+                    let mut result = request.send(&client, &id, body).await;
                     if request.method == Method::POST {
                         request.confirm_creation(&client, &id, &board, since, occupied, &mut result).await;
                     }

@@ -43,7 +43,14 @@ pub struct Root {
     link_entry: Entity<LinkEntry>,
     pending_link: Option<PendingLink>,
     guest: Option<Entity<crate::canvas::Canvas>>,
+    unsaved_text: Option<UnsavedText>,
     close_guard: close::Guard,
+}
+
+/// 工作区失效时尚未保存的画布文字，切换完成后只向原账户展示，关闭弹窗即清空
+struct UnsavedText {
+    member: String,
+    entries: Vec<crate::canvas::UnsavedEntry>,
 }
 
 impl Root {
@@ -62,6 +69,7 @@ impl Root {
             link_entry,
             pending_link: None,
             guest: None,
+            unsaved_text: None,
             close_guard: close::Guard::new(window, cx),
         };
 
@@ -229,7 +237,11 @@ impl Root {
             local.tasks.stop();
         }
         self.pending_link = None;
-        self.status = Status::Switching { member: store.account.email.clone(), team, retry: false };
+        let member = store.account.email.clone();
+        if team.is_none() {
+            self.keep_unsaved_text(&member, cx);
+        }
+        self.status = Status::Switching { member, team, retry: false };
         self.shell = None;
         // 分享链接的权限独立于工作区。保留当前访客编辑，正常离开后再移交会话
         if self.guest.is_some() {
@@ -238,6 +250,34 @@ impl Root {
         }
         crate::ui::dialog::cancel(cx);
         self.resume_switch(cx);
+    }
+
+    fn keep_unsaved_text(&mut self, member: &str, cx: &mut Context<Self>) {
+        let Some(canvas) = self.shell.as_ref().and_then(|shell| shell.read(cx).close_targets().1) else { return };
+        let entries = canvas.update(cx, |canvas, cx| canvas.take_unsaved_text(cx));
+        if !entries.is_empty() {
+            self.unsaved_text.get_or_insert_with(|| UnsavedText { member: member.to_owned(), entries: Vec::new() }).entries.extend(entries);
+        }
+    }
+
+    fn unsaved_text_dialog(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+        let text = self.unsaved_text.as_ref()?;
+        let root = cx.weak_entity();
+        let panel = crate::canvas::text_panel(
+            text.entries.iter().map(|(label, text)| (*label, text.as_str())),
+            t("canvasGuest.workspace"),
+            |_, _, _| true,
+            move |_, cx| {
+                let _ = root.update(cx, |this, cx| {
+                    this.unsaved_text = None;
+                    cx.notify();
+                });
+            },
+            window,
+            cx.theme(),
+        );
+        // 点击遮罩不关闭，避免误触清空文字
+        Some(crate::ui::dialog::modal(window, cx.theme(), panel, |_, _| {}))
     }
 
     fn resume_switch(&mut self, cx: &mut Context<Self>) {
@@ -282,6 +322,7 @@ impl Root {
         drop(shotpoet_core::spawn(self.client.sign_out()));
         self.client = Arc::new(self.client.disconnect());
         self.guest = None;
+        self.unsaved_text = None;
         self.pending = None;
         self.pending_link = None;
         self.status = Status::SignedOut(LoginState::Idle);
@@ -346,6 +387,7 @@ impl Render for Root {
         }
 
         if let Status::SignedIn(account) = &self.status {
+            self.unsaved_text.take_if(|text| text.member != account.email);
             let shell = match &self.shell {
                 Some(shell) => shell.clone(),
                 None => {
@@ -390,7 +432,12 @@ impl Render for Root {
                 }
             };
 
-            return div().size_full().child(shell).into_any_element();
+            return div()
+                .size_full()
+                .font_family(crate::theme::FONT)
+                .child(shell)
+                .children(self.unsaved_text_dialog(window, cx))
+                .into_any_element();
         }
 
         let p = cx.theme();

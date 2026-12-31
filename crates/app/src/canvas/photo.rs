@@ -354,6 +354,18 @@ impl Canvas {
         cx.notify();
     }
 
+    /// 正在提交图片编辑，或打开的编辑里已有标注、涂抹
+    #[cfg(target_os = "macos")]
+    pub(super) fn photo_unsaved(&self, cx: &App) -> bool {
+        self.studio.saving
+            || !self.reshoot_pending.is_empty()
+            || match self.studio.editor() {
+                Some(Editor::Marks(marks)) => marks.read(cx).edited(),
+                Some(Editor::Paint(paint)) => paint.read(cx).edited(),
+                Some(Editor::Camera(_)) | None => false,
+            }
+    }
+
     pub(super) fn close_photo(&mut self, done: bool, cx: &mut Context<Self>) {
         if !done && (self.studio.saving || !self.reshoot_pending.is_empty()) {
             return;

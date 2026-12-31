@@ -214,6 +214,12 @@ impl Canvas {
         self.inspector.motion_requests.iter().any(|(id, r)| !self.working(id) && !r.read(cx).value().trim().is_empty())
     }
 
+    pub(in crate::canvas) fn collect_motion_requests(&self, notes: &mut crate::canvas::guest::Notes, cx: &App) {
+        for request in self.inspector.motion_requests.values() {
+            notes.add("canvasMotion.change", &request.read(cx).value());
+        }
+    }
+
     fn end_motion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.inspector.motion.as_ref().is_some_and(|s| s.uploading || s.progress.is_some()) {
             return;

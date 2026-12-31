@@ -125,6 +125,12 @@ impl Editor {
         self.original != self.body(cx)
     }
 
+    pub(super) fn collect_text(&self, notes: &mut guest::Notes, cx: &App) {
+        notes.add("canvasLibrary.name", &self.name.read(cx).value());
+        notes.add("canvasLibrary.description", &self.description.read(cx).value());
+        notes.add("canvasLibrary.stylePlaceholder", &self.style.read(cx).value());
+    }
+
     pub(super) fn valid(&self, cx: &App) -> bool {
         !self.conflict
             && !self.name.read(cx).value().trim().is_empty()

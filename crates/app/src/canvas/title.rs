@@ -18,6 +18,11 @@ impl Canvas {
         self.node_name_input().or(self.title.input.as_ref()).or_else(|| self.manage.rename.as_ref().map(|(_, _, input)| input))
     }
 
+    pub(super) fn title_draft(&self, cx: &App) -> Option<String> {
+        let name = self.title.input.as_ref()?.read(cx).value().trim().to_owned();
+        (!name.is_empty() && name != self.name).then_some(name)
+    }
+
     fn rename_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.owner() || self.title.project.is_empty() {
             return;

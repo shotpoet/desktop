@@ -135,6 +135,11 @@ impl EventEmitter<Submit> for Repaint {}
 impl EventEmitter<Picture> for Repaint {}
 
 impl Repaint {
+    #[cfg(target_os = "macos")]
+    pub(super) fn edited(&self) -> bool {
+        !self.steps.is_empty()
+    }
+
     pub(super) fn new(tool: &str, output: &Value, quote: &Value, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let size = dimensions(output);
         let resolutions: Vec<_> = available(quote).collect();

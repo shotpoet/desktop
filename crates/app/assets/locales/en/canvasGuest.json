@@ -3,6 +3,7 @@
   "changed": "Your edit access changed. Find unsent text at the top of the canvas.",
   "hint": "You can copy text that was unsent when your access changed. Leaving this canvas or revoking the link clears it. If you regain edit access, submit it manually.",
   "leave": "Leaving this canvas clears the unsent text saved here.",
+  "workspace": "The previous workspace is unavailable, and the text below was not saved. Copy anything you need. Closing this window clears it.",
   "name": "Name",
   "text": "Node text",
   "prompt": "Prompt",

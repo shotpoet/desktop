@@ -128,6 +128,11 @@ fn mark_id(part: &Value) -> Option<u32> {
 }
 
 impl Marks {
+    #[cfg(target_os = "macos")]
+    pub(super) fn edited(&self) -> bool {
+        !self.items.is_empty()
+    }
+
     fn new(source: Asset, node: &Value, store: Entity<AppStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let models = store.read(cx).acct.models.clone();
         let size = if source.size.0 > 0 && source.size.1 > 0 {

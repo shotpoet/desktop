@@ -270,8 +270,12 @@ impl Canvas {
         self.inspector.presets.session.as_ref().is_some_and(|s| !matches!(s.stage, Stage::Pick { .. }))
     }
 
+    pub(in crate::canvas) fn preset_writing(&self) -> bool {
+        self.inspector.presets.session.as_ref().is_some_and(|s| s.writing)
+    }
+
     pub(in crate::canvas) fn block_preset_exit(&self, cx: &mut App) -> bool {
-        if self.inspector.presets.session.as_ref().is_some_and(|s| s.writing) {
+        if self.preset_writing() {
             toast::show(cx, t("canvasGeneration.saving"), false);
             return true;
         }
@@ -281,6 +285,15 @@ impl Canvas {
     pub(in crate::canvas) fn preset_warning(&self, cx: &App) -> Option<String> {
         let Stage::Form(form) = &self.inspector.presets.session.as_ref()?.stage else { return None };
         form.dirty(cx).then(|| t_with("canvasCuts.other", &[("name", t("composer.presets.title"))]))
+    }
+
+    pub(in crate::canvas) fn collect_preset_text(&self, notes: &mut crate::canvas::guest::Notes, cx: &App) {
+        if let Some(Session { stage: Stage::Form(form), .. }) = &self.inspector.presets.session
+            && form.dirty(cx)
+        {
+            notes.add("composer.presets.name", &form.name.read(cx).value());
+            notes.add("composer.presets.text", &form.text.read(cx).value());
+        }
     }
 
     pub(in crate::canvas) fn confirm_preset_discard(&mut self, cx: &mut Context<Self>) -> bool {

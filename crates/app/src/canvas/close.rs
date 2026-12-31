@@ -84,6 +84,23 @@ impl Canvas {
         self.begin_exit(Destination::Native(exit), cx);
     }
 
+    /// 立即退出会丢失内容或中断保存。画布视口和后台读取不计入
+    #[cfg(target_os = "macos")]
+    pub(crate) fn unsaved(&self, cx: &App) -> bool {
+        self.preset_writing()
+            || self.photo_unsaved(cx)
+            || self.title_draft(cx).is_some()
+            || self.typing_node(cx)
+            || self.renaming_item(cx)
+            || self.cut_unsaved(cx)
+            || self.writing_content()
+            || self.comment_saving()
+            || self.assistant_saving()
+            || self.library.saving()
+            || self.transfer_saving()
+            || self.leave_warning(cx).is_some()
+    }
+
     pub(crate) fn remove_devices(&mut self, sign_out: Rc<dyn Fn(&mut App)>, cx: &mut Context<Self>) {
         let store = self.store.read(cx);
         if self.guest || store.acct.removing_devices || store.client.workspace_gone() || !store.client.has_session() {
