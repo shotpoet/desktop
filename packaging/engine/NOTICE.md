@@ -4,8 +4,8 @@ ShotPoet 的专业剪辑界面、预览、播放与导出使用 Concat 的源码
 
 ## Concat
 
-- 上游为 `https://github.com/jub0t/Concat` 的 `v0.2.15`，版权归 Jareer Abdullah 和 Concat 贡献者所有，采用 GNU AGPL 第 3 版或更高版本。ShotPoet 的许可证文件 `LICENSE` 包含 AGPL 第 3 版正文。
-- ShotPoet 使用的修改版源码见 `https://github.com/shotpoet/Concat/tree/b357482e9953fd4c0111acd5b426fd69fef45a71`。该版本于 2026 年 12 月 31 日加入嵌入式窗口、宿主输入和主题、工程与模板管理、资源目录和导出进程支持。依赖版本见 `crates/engine/Cargo.toml` 和 `Cargo.lock`。
+- 上游为 `https://github.com/jub0t/Concat`。源码基于 `v0.2.15`，同步至 `https://github.com/shotpoet/Concat/tree/09ec953ff2f3f3659065399c3db1dceb04acd150`，版权归 Jareer Abdullah 和 Concat 贡献者所有，采用 GNU AGPL 第 3 版或更高版本。ShotPoet 的许可证文件 `LICENSE` 包含 AGPL 第 3 版正文。
+- ShotPoet 使用的修改版源码见 `https://github.com/shotpoet/Concat/tree/cd4cd683a5c959c185c7545401b71e8784615be6`。该版本于 2026 年 12 月 31 日加入嵌入式窗口、宿主输入和主题、工程与模板管理、资源目录和导出进程支持。依赖版本见 `crates/engine/Cargo.toml` 和 `Cargo.lock`。
 - 「Concat」名称与标识归 Jareer Abdullah 所有，此处仅用于说明来源。
 - 第三方组件来源见上述源码的 `THIRD_PARTY_NOTICES.md`。随包分发的剪辑组件许可和署名见 `LICENSES-STUDIO.txt`。FFmpeg 的来源和构建配置见本安装包的 `NOTICE.md`。
 

@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use concat_api::wire;
-use concat_doc::commands::{Command, LaneFlag};
-use concat_doc::model::ItemId;
+use concat_doc::commands::{Command, ItemPatch, LaneFlag};
+use concat_doc::model::{CaptionLook, Content, ItemId};
 use concat_host::{Session, media, projects};
 use serde_json::{Value, json};
 use shotpoet_editor::{
@@ -160,6 +160,18 @@ impl Project<'_> {
                     || (actual.len.dur().display_seconds() - place.length).abs() > 0.04
                 {
                     return Err(format!("Invalid clip timing ({})", item.key));
+                }
+                if let Content::Title(title) = &actual.content
+                    && item.subtitle.or(track.subtitles) == Some(true)
+                {
+                    // 首句确定字幕轨的默认样式，保留每句已有的样式和位置
+                    if doc.lanes.get(actual.lane).is_some_and(|lane| lane.captions.is_none()) {
+                        session.apply(&Command::SetCaptionLook {
+                            lane: actual.lane,
+                            look: Some(CaptionLook::of(title, actual.picture.offset_y.value)),
+                        })?;
+                    }
+                    session.apply(&Command::UpdateClip { item: key, patch: ItemPatch { own_title: Some(false), ..Default::default() } })?;
                 }
                 references.insert(id, json!({"item":item,"media":index.map(|i|&media[i])}));
             }

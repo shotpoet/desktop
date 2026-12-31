@@ -81,6 +81,8 @@ impl Report<'_> {
             let mut videos = Track::new(format!("v-{lane_id}"), TrackKind::Video);
             let mut audio = Track::new(format!("a-{lane_id}"), TrackKind::Audio);
             let mut titles = Track::new(format!("t-{lane_id}"), TrackKind::Text);
+            let mut captions = Track::new(format!("c-{lane_id}"), TrackKind::Text);
+            captions.subtitles = Some(true);
             for (id, _, _) in doc.items.index().on_lane(lane_id) {
                 let Some(clip) = doc.items.get(id) else { continue };
                 let opacity = &clip.picture.opacity;
@@ -117,7 +119,9 @@ impl Report<'_> {
                     Content::Title(title) if visible => {
                         let mut item = reference.map(|r| r.item.clone()).unwrap_or_default();
                         item.text = Some(title.content.clone());
-                        (item, &mut titles)
+                        let caption = doc.is_caption(clip);
+                        item.subtitle = caption.then_some(true);
+                        (item, if caption { &mut captions } else { &mut titles })
                     }
                     _ => continue,
                 };
@@ -126,7 +130,7 @@ impl Report<'_> {
                 item.duration = Some(clip.len.dur().display_seconds());
                 track.items.push(item);
             }
-            self.tracks.extend([titles, videos, audio].into_iter().filter(|t| !t.items.is_empty()));
+            self.tracks.extend([titles, captions, videos, audio].into_iter().filter(|t| !t.items.is_empty()));
         }
     }
 }
