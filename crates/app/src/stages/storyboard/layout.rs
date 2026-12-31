@@ -12,24 +12,12 @@ use crate::i18n::{t, translate_server};
 use crate::images::Thumb;
 use crate::store::assets::thumb;
 use crate::theme::{Palette, ThemeExt, Typography};
-use crate::ui::icon;
+use crate::ui::{ai_label, icon};
 
 struct FrameImage {
     source: Option<ImageSource>,
     failed: bool,
     generated: bool,
-}
-
-fn ai_label(p: Palette) -> Div {
-    div()
-        .flex_none()
-        .rounded(px(8.))
-        .px(px(6.))
-        .py(px(2.))
-        .bg(gpui_kit::rgba(0x000000cc))
-        .t_caption_strong()
-        .text_color(p.on_image)
-        .child("AI 生成")
 }
 
 impl SegmentBlock {
@@ -49,8 +37,7 @@ impl SegmentBlock {
         } else {
             thumb(output.image.as_deref().or(output.file.as_deref())?, edge)
         };
-        let generated = matches!(store.client.site().host_str(), Some("shotpoet.com" | "www.shotpoet.com"))
-            && (media.generation.as_deref().is_some_and(|key| !key.is_empty()) || output.ai_generated);
+        let generated = store.client.is_com() && (media.generation.as_deref().is_some_and(|key| !key.is_empty()) || output.ai_generated);
         let image = store.images.get(&path);
         if image.is_none() {
             self.store.update(cx, |store, cx| store.load_image(&path, cx));
@@ -169,7 +156,7 @@ impl SegmentBlock {
             .rounded(px(8.))
             .bg(p.surface_hover)
             .child(tile)
-            .when(photo.as_ref().is_some_and(|image| image.generated), |el| el.child(ai_label(p)))
+            .when(photo.as_ref().is_some_and(|image| image.generated), |el| el.child(ai_label::generated(p)))
             .child(
                 div()
                     .id("layout-label")
@@ -270,7 +257,7 @@ impl SegmentBlock {
                 t("agent.storyboard.layoutFrame"),
                 media.number
             )))
-            .when(photo.generated, |el| el.child(ai_label(p)))
+            .when(photo.generated, |el| el.child(ai_label::generated(p)))
             .child(
                 div()
                     .id("layout-viewer-close")

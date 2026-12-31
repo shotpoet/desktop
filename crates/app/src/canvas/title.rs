@@ -106,6 +106,13 @@ impl Canvas {
         .detach();
     }
 
+    fn has_generated(&self) -> bool {
+        self.nodes.iter().flat_map(|node| array(&node["generation"]["outputs"])).any(|out| {
+            out["deletedAt"].is_null()
+                && ["image", "video", "file"].iter().any(|key| out[key].as_str().is_some_and(|path| !path.is_empty()))
+        })
+    }
+
     pub(super) fn board_title(&self, p: Palette, cx: &Context<Self>) -> AnyElement {
         let title = div().max_w(px(210.)).t_body_strong();
         if !self.owner() || self.title.project.is_empty() {
@@ -142,6 +149,7 @@ impl Canvas {
                     .child(div().opacity(0.).group_hover("canvas-name", |v| v.opacity(1.)).child(icon("edit", 16, p.secondary)))
                     .on_click(cx.listener(|this, _, window, cx| this.rename_project(window, cx))),
             )
+            .when(self.client(cx).is_com() && self.has_generated(), |el| el.child(ui::ai_label::canvas(p)))
             .when_some(self.title.linked.as_ref().filter(|_| self.agent_enabled(cx)), |el, linked| {
                 let project = linked.key.clone();
                 el.child(

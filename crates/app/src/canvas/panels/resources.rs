@@ -27,6 +27,7 @@ enum Source {
 pub(in crate::canvas) struct Item {
     output: Value,
     generation: String,
+    ai_generated: bool,
     chosen: usize,
     pub(in crate::canvas) kind: String,
     pub(in crate::canvas) name: String,
@@ -92,6 +93,7 @@ impl Item {
             .or_else(|| owner["createdAt"].as_i64())
             .unwrap_or_default();
         let item = Self {
+            ai_generated: generated || owner["aiGenerated"] == true || output["aiGenerated"] == true,
             output: output.clone(),
             generation: if generated { key(owner).to_owned() } else { String::new() },
             chosen: index,
@@ -108,6 +110,7 @@ impl Item {
     fn from_character(media: &Value, name: String) -> Option<Self> {
         let mut item = Self::from_output(media, &media["file"], media["output"].as_u64().unwrap_or_default() as usize, false)?;
         item.generation = text(&media["generation"]).to_owned();
+        item.ai_generated |= !item.generation.is_empty();
         item.name = name;
         Some(item)
     }

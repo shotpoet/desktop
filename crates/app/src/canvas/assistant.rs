@@ -35,7 +35,7 @@ use crate::chat::text::{event_text, operation_text};
 use crate::i18n::{t, t_with};
 use crate::store::chat::{failure_text, merge_messages, page_start};
 use crate::theme::{Palette, ThemeExt, Typography};
-use crate::ui::{button, dialog, icon, toast, tooltip};
+use crate::ui::{ai_label, button, dialog, icon, toast, tooltip};
 
 const MESSAGE_PAGE: u32 = 40;
 
@@ -668,6 +668,9 @@ impl Canvas {
         }
         if let Some(editor) = &state.composer.input {
             panel = panel.child(self.assistant_composer(editor, running, p, cx));
+        }
+        if self.client(cx).is_com() {
+            panel = panel.child(ai_label::assistant(p).mt(px(-4.)).mb(px(12.)));
         }
         panel
             .child(grip)

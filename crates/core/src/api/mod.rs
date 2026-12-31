@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use reqwest::{StatusCode, header};
 use serde::{Deserialize, Serialize};
@@ -93,6 +93,8 @@ pub struct Client {
     /// 访客独立使用分享链接下的画布接口
     shared: Option<String>,
     scope: workspace::Scope,
+    /// 站点配置给出的结果：是否按 `shotpoet.com` 的要求显示与写入 AI 标识
+    com: Arc<OnceLock<bool>>,
     /// 令牌是否与本机的 `session` 文件同步；测试用的客户端不读写这个文件
     persist: bool,
 }
@@ -198,7 +200,15 @@ impl Client {
             .build()
             .expect("valid http client");
 
-        Self { http, site, token: Arc::new(Mutex::new(token)), shared: None, scope: Default::default(), persist: false }
+        Self {
+            http,
+            site,
+            token: Arc::new(Mutex::new(token)),
+            shared: None,
+            scope: Default::default(),
+            com: Default::default(),
+            persist: false,
+        }
     }
 
     /// 站点的根地址
@@ -229,6 +239,7 @@ impl Client {
             token: Arc::new(Mutex::new(token)),
             shared: None,
             scope: Default::default(),
+            com: self.com.clone(),
             persist: self.persist,
         }
     }

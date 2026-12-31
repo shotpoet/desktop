@@ -400,6 +400,40 @@ impl Client {
         Ok((reply.body, content_type))
     }
 
+    fn com_host(&self) -> Option<bool> {
+        match self.site().host_str() {
+            Some("shotpoet.com" | "www.shotpoet.com") => Some(true),
+            Some("shotpoet.ai" | "www.shotpoet.ai") => Some(false),
+            _ => None,
+        }
+    }
+
+    /// 是否为 `shotpoet.com`，站点配置还没有读到时为假
+    pub fn is_com(&self) -> bool {
+        self.com_host().or_else(|| self.com.get().copied()).unwrap_or(false)
+    }
+
+    /// 核对是否为 `shotpoet.com`：域名不能确定时读取一次站点配置，配置没有给出时为 `None`
+    pub async fn check_com(&self) -> Result<Option<bool>, Error> {
+        #[derive(Deserialize)]
+        struct Body {
+            #[serde(default, rename = "legalVariant")]
+            legal_variant: String,
+        }
+
+        if let Some(com) = self.com_host().or_else(|| self.com.get().copied()) {
+            return Ok(Some(com));
+        }
+
+        let com = match self.public_json::<Body>("/api/site-config").await?.legal_variant.as_str() {
+            "com" => true,
+            "ai" => false,
+            _ => return Ok(None),
+        };
+
+        Ok(Some(*self.com.get_or_init(|| com)))
+    }
+
     /// 已全员开放的内测功能标识（`GET /api/features`）
     pub async fn released_features(&self) -> Result<Vec<String>, Error> {
         #[derive(Deserialize)]
