@@ -412,6 +412,23 @@ mod tests {
     }
 
     #[test]
+    fn oklch_colors_match_srgb() -> Result<()> {
+        let image = frame(
+            "ctx.fillStyle = 'oklch(62.8% 0.2577 29.23)'
+             ctx.fillRect(0, 0, 16, 32)
+             ctx.fillStyle = 'oklab(0.7016 0.2746 -0.1692 / 50%)'
+             ctx.fillRect(16, 0, 16, 32)",
+        )?;
+        let near = |x, color: [u8; 4]| {
+            let c = image.pixel(x, 8).unwrap().demultiply();
+            [c.red(), c.green(), c.blue(), c.alpha()].iter().zip(color).all(|(a, b)| a.abs_diff(b) <= 2)
+        };
+        assert!(near(8, [255, 0, 0, 255]));
+        assert!(near(24, [255, 0, 255, 128]));
+        Ok(())
+    }
+
+    #[test]
     fn filtered_copy_respects_signed_rect_clip() -> Result<()> {
         let image = frame(
             "ctx.fillRect(0, 0, 32, 32)
