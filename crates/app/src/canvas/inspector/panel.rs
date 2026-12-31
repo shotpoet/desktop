@@ -543,7 +543,7 @@ impl Canvas {
                 };
                 let mut input = Textarea::new(&edit.editor).h(px(if textual { 176. } else { 108. })).token(token_chip);
                 if generation && !fixed {
-                    input = input.on_token_click(cx.listener(|this, event, window, cx| this.click_preset_slot(event, window, cx)));
+                    input = input.on_token_click(cx.listener(|this, event, window, cx| this.click_token(event, window, cx)));
                 }
                 if generation && self.owner() && self.accepts_inputs(&node) && edit.save_error.is_none() {
                     let canvas = cx.entity().downgrade();
@@ -562,7 +562,7 @@ impl Canvas {
                     section()
                         .child(heading)
                         .child(input)
-                        .children(self.prompt_picker(p, cx))
+                        .children(self.prompt_picker(p, window, cx))
                         .children(typed.map(|text| label(text, p))),
                 );
             }

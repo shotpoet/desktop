@@ -59,6 +59,7 @@ pub(super) struct Inspector {
     inline: Option<EntityId>,
     pub(super) typed: bool,
     mentions: mentions::Picker,
+    closed_target: Option<(std::ops::Range<usize>, std::time::Instant)>,
     presets: presets::State,
     pub(super) pending_reveal: Option<(bool, Task<()>)>,
     enhance: enhance::Enhancement,
@@ -512,7 +513,10 @@ impl Canvas {
                         this.generate_selected(cx)
                     }
                     InputEvent::Blur => {
-                        if edit.editor == *input && !input.read(cx).focus_handle(cx).is_focused(window) {
+                        if edit.editor == *input
+                            && this.inspector.mentions.replace.is_none()
+                            && !input.read(cx).focus_handle(cx).is_focused(window)
+                        {
                             this.inspector.mentions = mentions::Picker::default();
                         }
                         this.schedule_save(cx);

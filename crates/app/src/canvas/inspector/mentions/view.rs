@@ -6,9 +6,15 @@ use crate::canvas::live::action;
 impl Canvas {
     pub(super) fn prompt_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(edit) = &self.inspector.active else { return false };
-        if !edit.editor.read(cx).focus_handle(cx).is_focused(window) || !self.inspector.mentions.open {
+        let replacing = self.inspector.mentions.replace.as_ref().map(|target| target.search.clone());
+        let focused = match &replacing {
+            Some(search) => search.read(cx).focus_handle(cx).is_focused(window) && !search.read(cx).is_composing(),
+            None => edit.editor.read(cx).focus_handle(cx).is_focused(window),
+        };
+        if !focused || !self.inspector.mentions.open {
             return false;
         }
+        let editor = edit.editor.clone();
         let Some((range, query)) = self.prompt_query(cx) else { return false };
         if key == "enter" {
             if self.tools.enter_held {
@@ -21,6 +27,13 @@ impl Canvas {
         let count = choices.len().min(PAGE);
         let active = picker.active.min(count.saturating_sub(1));
         match key {
+            "escape" if replacing.is_some() => {
+                self.inspector.mentions = Picker::default();
+                editor.update(cx, |state, cx| {
+                    state.set_selections(vec![(range.end..range.end, false)], cx);
+                    state.focus(window, cx);
+                });
+            }
             "escape" => self.inspector.mentions = Picker { dismissed: Some(range.start), ..Picker::default() },
             "up" if count > 0 => picker.active = (active + count - 1) % count,
             "down" if count > 0 => picker.active = (active + 1) % count,
@@ -41,7 +54,9 @@ impl Canvas {
         picker.attempt = Arc::default();
         picker.page = page;
         picker.active = 0;
-        if let Some(edit) = &self.inspector.active {
+        if let Some(target) = &picker.replace {
+            target.search.clone().update(cx, |search, cx| search.focus(window, cx));
+        } else if let Some(edit) = &self.inspector.active {
             edit.editor.update(cx, |editor, cx| editor.focus(window, cx));
         }
         if reload {
@@ -55,7 +70,7 @@ impl Canvas {
         cx.notify();
     }
 
-    pub(in crate::canvas::inspector) fn prompt_picker(&self, p: Palette, cx: &Context<Self>) -> Option<Div> {
+    pub(in crate::canvas::inspector) fn prompt_picker(&self, p: Palette, window: &Window, cx: &Context<Self>) -> Option<Div> {
         let picker = &self.inspector.mentions;
         if !picker.open {
             return None;
@@ -155,6 +170,7 @@ impl Canvas {
                     window.prevent_default();
                     cx.stop_propagation();
                 })
+                .children(picker.replace.as_ref().map(|target| field::input(&target.search, window, cx)))
                 .child(tabs)
                 .when_some(status, |d, label| d.child(div().px(px(5.)).t_caption().text_color(p.secondary).child(t(label))))
                 .children(rows),

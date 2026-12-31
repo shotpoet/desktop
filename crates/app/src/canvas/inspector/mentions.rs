@@ -6,6 +6,7 @@ use shotpoet_core::api::Error;
 use std::sync::Arc;
 
 mod catalog;
+mod replace;
 mod view;
 
 const PAGE: usize = 4;
@@ -22,6 +23,7 @@ pub(super) struct Picker {
     loading: Option<Task<()>>,
     checking: Option<Task<()>>,
     shortcuts: Option<Subscription>,
+    pub(super) replace: Option<replace::Target>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -89,6 +91,11 @@ impl Canvas {
             return None;
         }
         let editor = edit.editor.read(cx);
+        if let Some(target) = &self.inspector.mentions.replace {
+            editor.tokens().iter().find(|span| span.range() == target.range && *span.token() == prompt::as_token(&target.part))?;
+            target.input(array(&edit.value["inputs"]))?;
+            return Some((target.range.clone(), target.search.read(cx).value().trim().to_lowercase()));
+        }
         let text = editor.value();
         let before = text.get(..editor.cursor())?;
         let (at, symbol) = before.rmatch_indices(['@', '＠']).next()?;
@@ -109,6 +116,10 @@ impl Canvas {
     }
 
     pub(super) fn update_prompt_picker(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // 正文有变化时结束替换
+        if self.inspector.mentions.replace.is_some() {
+            self.inspector.mentions = Picker::default();
+        }
         let focused = self.inspector.active.as_ref().is_some_and(|edit| edit.editor.read(cx).focus_handle(cx).is_focused(window));
         let Some((range, _)) = self.prompt_query(cx).filter(|_| focused) else {
             self.inspector.mentions = Picker::default();
@@ -124,24 +135,29 @@ impl Canvas {
         picker.active = 0;
         picker.checking = None;
         if !picker.open {
-            picker.open = true;
-            let this = cx.weak_entity();
-            let handle = window.window_handle();
-            picker.shortcuts = Some(cx.intercept_keystrokes(move |event, window, app| {
-                let key = &event.keystroke;
-                if window.window_handle() != handle
-                    || key.modifiers != Modifiers::default()
-                    || !matches!(key.key.as_str(), "enter" | "tab" | "escape" | "up" | "down")
-                {
-                    return;
-                }
-                if this.update(app, |this, cx| this.prompt_key(&key.key, window, cx)).unwrap_or(false) {
-                    app.stop_propagation();
-                }
-            }));
-            self.load_prompt_catalog(cx);
+            self.open_prompt_picker(window, cx);
         }
         self.load_prompt_images(cx);
+    }
+
+    fn open_prompt_picker(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let picker = &mut self.inspector.mentions;
+        picker.open = true;
+        let this = cx.weak_entity();
+        let handle = window.window_handle();
+        picker.shortcuts = Some(cx.intercept_keystrokes(move |event, window, app| {
+            let key = &event.keystroke;
+            if window.window_handle() != handle
+                || key.modifiers != Modifiers::default()
+                || !matches!(key.key.as_str(), "enter" | "tab" | "escape" | "up" | "down")
+            {
+                return;
+            }
+            if this.update(app, |this, cx| this.prompt_key(&key.key, window, cx)).unwrap_or(false) {
+                app.stop_propagation();
+            }
+        }));
+        self.load_prompt_catalog(cx);
     }
 
     fn load_prompt_catalog(&mut self, cx: &mut Context<Self>) {
@@ -243,6 +259,9 @@ impl Canvas {
     pub(in crate::canvas) fn finish_prompt_link(&mut self, pending: Pending, link: &Value, window: &mut Window, cx: &mut Context<Self>) {
         if !pending.valid(self, cx) || self.input_source(link).is_none_or(|(_, output)| output["id"] != pending.item.file) {
             return toast::error(cx, t("canvas.wire.detached"));
+        }
+        if self.inspector.mentions.replace.is_some() {
+            return self.replace_reference(link, &pending.item.name, window, cx);
         }
         let Some(edit) = &self.inspector.active else { return };
         let mut value = edit.value.clone();
