@@ -1,19 +1,30 @@
 //! 剪辑预览：剪辑引擎按时间线合成画面与声音，画面转成图片显示；
 //! 控制条为当前时间与总时长、播放键、实际大小与全屏；选中的画面或文字有描边框，可拖动移动、缩放与旋转
 
-use std::{cell::Cell, collections::HashMap, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
+use std::{
+    cell::Cell,
+    collections::HashMap,
+    path::PathBuf,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
+use futures::StreamExt as _;
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use image::RgbaImage;
 use shotpoet_editor::{Item, Keyframe, SourceInfo, SourceKind, Timeline, TrackKind, Transform, layout_timeline, transform_at};
-use shotpoet_engine::{Picture, Preview, Scene, Source};
+use shotpoet_engine::{Picture, Preparation, Preview, Scene, Source, Step};
 use shotpoet_player::probe;
 use smallvec::smallvec;
 
 use crate::i18n::t;
-use crate::store::{AppStore, Material, PreviewEvent, PreviewState, has_generated, material_of};
+use crate::store::{Analysis, AppStore, Material, PreviewEvent, PreviewState, has_generated, material_of};
 use crate::theme::{ThemeExt, Typography};
 use crate::ui::{ai_label, icon};
 
@@ -66,6 +77,7 @@ struct Engine {
 struct Built {
     preview: Preview,
     visuals: Vec<Visual>,
+    preparation: Option<Preparation>,
 }
 
 /// 把时间线与各片段的本机文件做成预览与可点选的画面层；没有可播放的内容时报错
@@ -113,6 +125,7 @@ fn build(
         return Err("the timeline is empty".to_owned());
     }
 
+    let preparation = scene.preparation();
     let sizes = scene.text_sizes.clone();
     let preview = Preview::open(scene, volume, muted).map_err(|error| error.to_string())?;
     let mut visuals = Vec::new();
@@ -152,7 +165,7 @@ fn build(
         }
     }
 
-    Ok(Built { preview, visuals })
+    Ok(Built { preview, visuals, preparation })
 }
 
 /// 把一帧转成 GPUI 能显示的图片（BGRA）
@@ -215,6 +228,18 @@ struct Gesture {
     start: f64,
 }
 
+/// 正在进行的分析，丢弃时停下
+struct Job {
+    key: u64,
+    stop: Arc<AtomicBool>,
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
 pub struct PreviewView {
     store: Entity<AppStore>,
     timeline: Timeline,
@@ -243,6 +268,11 @@ pub struct PreviewView {
     resume: Option<(f64, bool)>,
     /// 拖动画面时重新打开预览的节流
     reload_pending: bool,
+    /// 当前时间线还没有完成的抠像与防抖分析
+    preparation: Option<Arc<Preparation>>,
+    job: Option<Job>,
+    /// 分析失败的内容，相同时等用户重试
+    failed: Option<u64>,
 }
 
 impl PreviewView {
@@ -275,6 +305,9 @@ impl PreviewView {
             last_area: Size::default(),
             resume: None,
             reload_pending: false,
+            preparation: None,
+            job: None,
+            failed: None,
         }
     }
 
@@ -494,7 +527,115 @@ impl PreviewView {
 
         self.engine = Some(Engine { id, preview, canvas, visuals: Arc::new(built.visuals) });
         self.spawn_loop(id, cx);
+        self.preparation = built.preparation.map(Arc::new);
+        self.prepare(cx);
         cx.notify();
+    }
+
+    fn set_analysis(&self, analysis: Option<Analysis>, cx: &mut Context<Self>) {
+        if self.store.read(cx).export.analysis != analysis {
+            self.store.update(cx, |store, cx| {
+                store.export.analysis = analysis;
+                cx.notify();
+            });
+        }
+    }
+
+    /// 在后台完成抠像与防抖的分析，完成后重新打开预览；内容不变时沿用正在进行的分析，失败过的等用户重试
+    fn prepare(&mut self, cx: &mut Context<Self>) {
+        let Some(preparation) = self.preparation.clone() else {
+            self.job = None;
+            self.failed = None;
+            self.set_analysis(None, cx);
+
+            return;
+        };
+        let key = preparation.key;
+
+        if self.failed == Some(key) || self.job.as_ref().is_some_and(|job| job.key == key) {
+            return;
+        }
+
+        if preparation.tripped && self.failed.is_none() {
+            self.job = None;
+            self.failed = Some(key);
+            self.set_analysis(Some(Analysis::Failed(t("effects.interrupted"))), cx);
+
+            return;
+        }
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let (send, mut receive) = futures::channel::mpsc::unbounded();
+
+        self.failed = None;
+        self.job = Some(Job { key, stop: stop.clone() });
+        self.set_analysis(Some(Analysis::Running(Step::Analysing(0.0))), cx);
+
+        std::thread::spawn(move || {
+            let mut last = None;
+            let result = preparation.run(&stop, |step| {
+                // 只在显示的百分比变化时汇报
+                let step = match step {
+                    Step::Fetching(share) => Step::Fetching((share * 100.0).round() / 100.0),
+                    Step::Analysing(share) => Step::Analysing((share * 100.0).round() / 100.0),
+                };
+
+                if last != Some(step) {
+                    last = Some(step);
+
+                    let _ = send.unbounded_send(Ok(step));
+                }
+            });
+
+            if let Err(error) = result {
+                let _ = send.unbounded_send(Err(error.to_string()));
+            }
+        });
+
+        cx.spawn(async move |this, cx| {
+            let mut error = None;
+
+            while let Some(step) = receive.next().await {
+                match step {
+                    Ok(step) => {
+                        let current = this.update(cx, |this, cx| {
+                            let current = this.job.as_ref().is_some_and(|job| job.key == key);
+
+                            if current {
+                                this.set_analysis(Some(Analysis::Running(step)), cx);
+                            }
+
+                            current
+                        });
+
+                        if !matches!(current, Ok(true)) {
+                            return;
+                        }
+                    }
+                    Err(reason) => error = Some(reason),
+                }
+            }
+
+            let _ = this.update(cx, |this, cx| {
+                if this.job.as_ref().is_none_or(|job| job.key != key) {
+                    return;
+                }
+
+                this.job = None;
+
+                match error {
+                    Some(reason) => {
+                        this.failed = Some(key);
+                        this.set_analysis(Some(Analysis::Failed(reason)), cx);
+                    }
+                    None => {
+                        this.set_analysis(None, cx);
+                        this.reload(cx);
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     /// 轮询预览：画面变化时换上新的一帧，并向存储汇报播放状态
@@ -566,6 +707,13 @@ impl PreviewView {
 
     /// 存储里的播放指令：定位、播放、暂停与音量
     fn command(&mut self, event: &PreviewEvent, cx: &mut Context<Self>) {
+        if matches!(event, PreviewEvent::Analyse) {
+            self.failed = self.failed.map(|_| 0);
+            self.prepare(cx);
+
+            return;
+        }
+
         let Some(engine) = self.engine.as_ref() else {
             // 预览打开前收到的定位与播放，打开后执行
             if let Some((position, playing)) = self.resume.as_mut() {
@@ -574,7 +722,7 @@ impl PreviewView {
                     PreviewEvent::Play => *playing = true,
                     PreviewEvent::Pause => *playing = false,
                     PreviewEvent::Toggle => *playing = !*playing,
-                    PreviewEvent::Changed => {}
+                    PreviewEvent::Changed | PreviewEvent::Analyse => {}
                 }
             }
             return;
@@ -598,6 +746,7 @@ impl PreviewView {
                 preview.set_volume(hub.volume);
                 preview.set_muted(hub.muted);
             }
+            PreviewEvent::Analyse => {}
         }
     }
 

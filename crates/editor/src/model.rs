@@ -228,6 +228,12 @@ pub struct Item {
     pub subtitle: Option<bool>,
     #[serde(default, rename = "aiGenerated", skip_serializing_if = "Option::is_none")]
     pub ai_generated: Option<bool>,
+    /// 扩展效果
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fx: Option<crate::fx::Fx>,
+    /// 未识别的字段原样保留
+    #[serde(flatten)]
+    pub rest: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Item {
@@ -270,6 +276,21 @@ fn nullable_items<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<V
 }
 
 impl Track {
+    pub fn new(key: impl Into<String>, kind: TrackKind) -> Track {
+        Track {
+            key: key.into(),
+            kind,
+            main: None,
+            muted: None,
+            hidden: None,
+            locked: None,
+            subtitles: None,
+            intro: None,
+            outro: None,
+            items: Vec::new(),
+        }
+    }
+
     pub fn is_main(&self) -> bool {
         self.main == Some(true)
     }
@@ -291,18 +312,7 @@ impl Timeline {
     /// 缺少主轨时补上一条空主轨，与保存的旧数据兼容
     pub fn normalized(mut self) -> Self {
         if self.main_track().is_none() {
-            self.tracks.push(Track {
-                key: "main".into(),
-                kind: TrackKind::Video,
-                main: Some(true),
-                muted: None,
-                hidden: None,
-                locked: None,
-                subtitles: None,
-                intro: None,
-                outro: None,
-                items: Vec::new(),
-            });
+            self.tracks.push(Track { main: Some(true), ..Track::new("main", TrackKind::Video) });
         }
 
         self

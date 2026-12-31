@@ -1,0 +1,808 @@
+//! 素材栏的效果页，与属性面板里的效果、蒙版、抠像、防抖等分组
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use futures::StreamExt as _;
+use gpui_kit::base::StyledExt as _;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use shotpoet_editor::{
+    BLENDS, CURVE_PRESETS, CUTOUT_SUBJECTS, Curve, Cutout, Effect, FILTER_PRESETS, Fx, Item, MASK_SHAPES, Mask, PACK_BASE, Stabilize,
+    TRANSITION_KINDS, TransitionPlace, curve_of, edge_transition_kinds, edit_fx,
+};
+use shotpoet_engine::{Control, Pack, PackKind, Step, pack, packs, param_value};
+
+use super::EditingStage;
+use super::timeline::{transition_label, transition_value};
+use super::widgets::{Tip, field, inset_ring2, reset_button, section, segmented, switch};
+use crate::i18n::{t, t_or, t_with};
+use crate::store::{Analysis, PreviewEvent};
+use crate::theme::{Palette, Typography};
+use crate::ui::icon;
+
+/// 参数的写入：参数名与新的取值
+type ParamApply = Rc<dyn Fn(&mut EditingStage, &str, f64, &mut Context<EditingStage>)>;
+
+const KINDS: [(PackKind, &str); 4] = [
+    (PackKind::Effect, "effects.tabs.effect"),
+    (PackKind::Filter, "effects.tabs.filter"),
+    (PackKind::Transition, "effects.tabs.transition"),
+    (PackKind::Audio, "effects.tabs.audio"),
+];
+
+/// 效果页的状态：选中的种类与已经画好的缩略图
+pub(crate) struct EffectsPage {
+    kind: PackKind,
+    started: bool,
+    ready: bool,
+    cards: HashMap<String, PathBuf>,
+}
+
+impl Default for EffectsPage {
+    fn default() -> Self {
+        Self { kind: PackKind::Effect, started: false, ready: false, cards: HashMap::new() }
+    }
+}
+
+/// 上游的英文标签换成语言包里的键：`Blur Frame` 为 `blurFrame`
+fn slug(label: &str) -> String {
+    let words = label.split(|c: char| !c.is_ascii_alphanumeric()).filter(|word| !word.is_empty());
+
+    words
+        .enumerate()
+        .map(|(index, word)| {
+            let word = word.to_lowercase();
+
+            if index == 0 { word } else { word[..1].to_uppercase() + &word[1..] }
+        })
+        .collect()
+}
+
+/// 语言包里没有的效果显示上游的名称
+pub(super) fn pack_name(pack: &Pack) -> String {
+    t_or(&format!("effects.names.{}", pack.id.trim_start_matches("concat.")), &pack.name)
+}
+
+fn label_of(group: &str, label: &str) -> String {
+    t_or(&format!("effects.{group}.{}", slug(label)), label)
+}
+
+fn shown(value: f64, step: f64, unit: &str) -> String {
+    let number = if step >= 1.0 { format!("{}", value.round() as i64) } else { format!("{}", (value * 100.0).round() / 100.0) };
+
+    match unit {
+        "" => number,
+        "%" | "°" => format!("{number}{unit}"),
+        _ => format!("{number} {unit}"),
+    }
+}
+
+fn percent(value: f64) -> String {
+    format!("{}%", (value * 100.0).round() as i64)
+}
+
+fn chip(id: impl Into<ElementId>, label: String, active: bool, p: Palette) -> Stateful<Div> {
+    div()
+        .id(id)
+        .h(px(36.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .px_2()
+        .rounded(px(12.))
+        .bg(p.surface_hover)
+        .t_caption()
+        .text_color(p.primary)
+        .cursor_pointer()
+        .when(active, |chip| chip.shadow(vec![inset_ring2(p.accent)]))
+        .hover(move |style| style.bg(p.surface_pressed))
+        .child(div().min_w_0().truncate().child(label.clone()))
+        .tip(label)
+}
+
+fn heading(label: String, p: Palette) -> Div {
+    div().px_1().t_caption_strong().text_color(p.secondary).child(label)
+}
+
+impl EditingStage {
+    /// 首次打开效果页时读取效果包，缺少的缩略图在后台画好后陆续换上
+    fn load_packs(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.effects.started, true) {
+            return;
+        }
+
+        let (send, mut receive) = futures::channel::mpsc::unbounded();
+
+        std::thread::spawn(move || {
+            packs();
+
+            let _ = send.unbounded_send(shotpoet_engine::thumbnails());
+
+            shotpoet_engine::draw_thumbnails(|| {
+                let _ = send.unbounded_send(shotpoet_engine::thumbnails());
+            });
+        });
+
+        cx.spawn(async move |this, cx| {
+            while let Some(cards) = receive.next().await {
+                let updated = this.update(cx, |this, cx| {
+                    this.effects.ready = true;
+                    this.effects.cards = cards.into_iter().collect();
+                    cx.notify();
+                });
+
+                if updated.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// 效果页：画面、滤镜、转场与音频四类，各按分类列出，点击用到选中的片段，再点一次移除
+    pub(super) fn effects_tab(&mut self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        self.load_packs(cx);
+
+        let kind = self.effects.kind;
+        let tabs = segmented(
+            "effects-kind",
+            KINDS.iter().map(|(value, key)| (t(key), *value == kind)).collect(),
+            p,
+            |index, this, _, cx| {
+                this.effects.kind = KINDS[index].0;
+                this.material_scroll.set_offset(point(px(0.), px(0.)));
+                cx.notify();
+            },
+            cx,
+        );
+        let basic = match kind {
+            PackKind::Transition => Some(self.basic_transitions(p, cx)),
+            PackKind::Filter => Some(self.basic_filters(p, cx)),
+            _ => None,
+        };
+        let listed = self.effects.ready && (kind != PackKind::Transition || self.place == TransitionPlace::Join);
+
+        div()
+            .v_flex()
+            .gap_4()
+            .child(tabs)
+            .children(basic)
+            .when(listed, |page| {
+                page.child(div().px_1().t_caption().text_color(p.tertiary).child(t("effects.desktopOnly")))
+                    .children(self.pack_groups(kind, p, cx))
+            })
+            .into_any_element()
+    }
+
+    /// 某一类效果包，按分类分组
+    fn pack_groups(&self, kind: PackKind, p: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let active = self.active_packs(kind, cx);
+        let mut groups: Vec<(&str, Vec<AnyElement>)> = Vec::new();
+
+        for pack in packs().iter().filter(|pack| pack.kind == kind) {
+            let card = self.pack_card(pack, active.contains(&pack.id), p, cx);
+
+            match groups.iter_mut().find(|(category, _)| *category == pack.category) {
+                Some((_, cards)) => cards.push(card),
+                None => groups.push((&pack.category, vec![card])),
+            }
+        }
+
+        // 「基础」排在最前
+        groups.sort_by_key(|(category, _)| *category != "Basic");
+
+        groups
+            .into_iter()
+            .map(|(category, cards)| {
+                let columns = if kind == PackKind::Audio { 2 } else { 3 };
+
+                div()
+                    .v_flex()
+                    .gap_2()
+                    .child(heading(label_of("categories", category), p))
+                    .child(div().grid().grid_cols(columns).gap(px(6.)).children(cards))
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    fn pack_card(&self, pack: &'static Pack, active: bool, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let id = SharedString::from(format!("pack-{}", pack.id));
+        let name = pack_name(pack);
+        let click = cx.listener(move |this, _, _, cx| {
+            let all = this.all_joins;
+
+            this.store.update(cx, |store, cx| {
+                if pack.kind == PackKind::Transition {
+                    let effect = Effect { id: pack.id.clone(), ..Default::default() };
+
+                    store.apply_transition(Some(PACK_BASE), TransitionPlace::Join, all, Some(&effect), cx);
+                } else {
+                    store.apply_pack(pack, cx);
+                }
+            });
+        });
+
+        if pack.kind == PackKind::Audio {
+            return chip(id, name, active, p).on_click(click).into_any_element();
+        }
+
+        div()
+            .id(id)
+            .v_flex()
+            .min_w_0()
+            .gap_1()
+            .cursor_pointer()
+            .hover(|style| style.opacity(0.85))
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .aspect_ratio(1.)
+                    .rounded(px(10.))
+                    .overflow_hidden()
+                    .bg(p.surface_hover)
+                    .when_some(self.effects.cards.get(&pack.id).cloned(), |card, path| {
+                        card.child(img(path).size_full().rounded(px(10.)).object_fit(ObjectFit::Cover))
+                    })
+                    .when(active, |card| card.child(div().absolute().inset_0().rounded(px(10.)).border_2().border_color(p.accent))),
+            )
+            .child(div().w_full().t_caption().text_color(p.primary).truncate().text_center().child(name.clone()))
+            .tip(name)
+            .on_click(click)
+            .into_any_element()
+    }
+
+    /// 已经用在目标片段上的效果包
+    fn active_packs(&self, kind: PackKind, cx: &App) -> Vec<String> {
+        let store = self.store.read(cx);
+        let timeline = store.current_timeline();
+        let items = timeline.tracks.iter().flat_map(|track| &track.items);
+
+        if kind == PackKind::Transition {
+            let layout = store.current_layout(&timeline);
+            let target = shotpoet_editor::join_at(&timeline, &layout, &store.editing.selected, store.editing.playhead);
+
+            return items
+                .filter(|item| Some(&item.key) == target.as_ref())
+                .filter_map(shotpoet_editor::transition_pack)
+                .map(|pack| pack.id.clone())
+                .collect();
+        }
+
+        let targets = store.effect_targets(&timeline, kind == PackKind::Audio);
+
+        items
+            .filter(|item| targets.first() == Some(&item.key))
+            .filter_map(|item| item.fx.as_ref())
+            .flat_map(|fx| fx.effects.iter().map(|effect| effect.id.clone()))
+            .collect()
+    }
+
+    /// 基础转场：先选位置（片头、接缝或片尾），再点无或各种转场，接缝可打开「应用到全部接缝」
+    fn basic_transitions(&mut self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let place = self.place;
+        let all = self.all_joins;
+        let kinds = if place == TransitionPlace::Join { TRANSITION_KINDS.to_vec() } else { edge_transition_kinds() };
+        let places = [
+            (TransitionPlace::Intro, "agent.editing.places.intro"),
+            (TransitionPlace::Join, "agent.editing.places.join"),
+            (TransitionPlace::Outro, "agent.editing.places.outro"),
+        ];
+        let choices = std::iter::once(None).chain(kinds.into_iter().map(Some)).map(|kind| {
+            let (id, label) = match kind {
+                Some(kind) => (format!("transition-{}", transition_value(kind)), transition_label(kind)),
+                None => ("transition-none".to_owned(), t("agent.editing.transitions.none")),
+            };
+
+            chip(SharedString::from(id), label, false, p)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let (all, place) = (this.all_joins, this.place);
+
+                    this.store.update(cx, |store, cx| store.apply_transition(kind, place, all, None, cx));
+                }))
+                .into_any_element()
+        });
+        let chips: Vec<AnyElement> = choices.collect();
+
+        div()
+            .v_flex()
+            .gap_2()
+            .child(segmented(
+                "transition-place",
+                places.iter().map(|(value, key)| (t(key), *value == place)).collect(),
+                p,
+                move |index, this, _, cx| {
+                    this.place = places[index].0;
+                    cx.notify();
+                },
+                cx,
+            ))
+            .when(place == TransitionPlace::Join, |column| {
+                column.child(
+                    div()
+                        .id("all-joins")
+                        .h_flex()
+                        .h(px(32.))
+                        .px_1()
+                        .items_center()
+                        .justify_between()
+                        .t_caption()
+                        .text_color(p.primary)
+                        .cursor_pointer()
+                        .child(t("agent.editing.applyAllJoins"))
+                        .child(switch("all-joins-switch", all, p))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.all_joins = !this.all_joins;
+                            cx.notify();
+                        })),
+                )
+            })
+            .child(heading(t("effects.basic"), p))
+            .child(div().grid().grid_cols(2).gap(px(6.)).children(chips))
+    }
+
+    fn basic_filters(&mut self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let choices = std::iter::once(None).chain(FILTER_PRESETS.into_iter().map(Some)).map(|preset| {
+            let name = preset.unwrap_or("none");
+
+            chip(SharedString::from(format!("filter-{name}")), t(&format!("agent.editing.filters.{name}")), false, p)
+                .on_click(cx.listener(move |this, _, _, cx| this.store.update(cx, |store, cx| store.apply_filter(preset, cx))))
+                .into_any_element()
+        });
+        let chips: Vec<AnyElement> = choices.collect();
+
+        div().v_flex().gap_2().child(heading(t("effects.basic"), p)).child(div().grid().grid_cols(2).gap(px(6.)).children(chips))
+    }
+
+    fn edit_fx(&mut self, key: &str, tag: &str, cx: &mut Context<Self>, change: impl Fn(&mut Fx)) {
+        self.edit_item(key, &format!("{tag}:{key}"), cx, |item| edit_fx(item, &change));
+    }
+
+    /// 效果包的各项参数
+    fn param_fields(
+        &self,
+        id: &str,
+        effect: &Effect,
+        pack: &Pack,
+        apply: ParamApply,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut fields = Vec::new();
+
+        for param in &pack.params {
+            let value = param_value(effect, param);
+            let label = label_of("params", &param.label);
+            let id = format!("{id}-{}", param.key);
+            let name = param.key.clone();
+            let apply = apply.clone();
+
+            fields.push(match &param.control {
+                Control::Slider { min, max, step } => {
+                    let step = if *step > 0.0 { *step } else { (max - min) / 200.0 };
+                    let slider = self.slider(
+                        &id,
+                        value,
+                        *min,
+                        *max,
+                        step,
+                        shown(value, step, &param.unit),
+                        p,
+                        move |this, value, cx| apply(this, &name, value, cx),
+                        cx,
+                    );
+
+                    field(label, None, slider, p).into_any_element()
+                }
+                Control::Choice(choices) => {
+                    let options = choices.iter().map(|(label, value)| (label_of("options", label), value.to_string())).collect();
+                    let select = self.select_field(
+                        &id,
+                        options,
+                        value.to_string(),
+                        p,
+                        move |this, picked, cx| {
+                            if let Ok(value) = picked.parse() {
+                                apply(this, &name, value, cx);
+                            }
+                        },
+                        cx,
+                    );
+
+                    field(label, None, select, p).into_any_element()
+                }
+                Control::Switch => {
+                    self.switch_row(&id, label, value >= 0.5, p, move |this, on, cx| apply(this, &name, f64::from(u8::from(on)), cx), cx)
+                }
+                Control::Color => {
+                    let packed = value as u32;
+                    let swatches = self.swatches(&id, Some(format!("#{:06x}", packed >> 8)), false, p, cx, move |this, color, cx| {
+                        let picked = color.and_then(|color| u32::from_str_radix(color.trim_start_matches('#').get(..6)?, 16).ok());
+
+                        if let Some(rgb) = picked {
+                            apply(this, &name, f64::from(rgb << 8 | 0xff), cx);
+                        }
+                    });
+
+                    field(label, None, swatches, p).into_any_element()
+                }
+            });
+        }
+
+        fields
+    }
+
+    fn switch_row(
+        &self,
+        id: &str,
+        label: String,
+        on: bool,
+        p: Palette,
+        apply: impl Fn(&mut EditingStage, bool, &mut Context<EditingStage>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .id(SharedString::from(id.to_owned()))
+            .h_flex()
+            .h(px(32.))
+            .items_center()
+            .justify_between()
+            .t_caption()
+            .text_color(p.secondary)
+            .cursor_pointer()
+            .child(label)
+            .child(switch(SharedString::from(format!("{id}-switch")), on, p))
+            .on_click(cx.listener(move |this, _, _, cx| apply(this, !on, cx)))
+            .into_any_element()
+    }
+
+    /// 片段上的效果包：逐个列出，可停用、移除与调整参数
+    pub(super) fn pack_section(&self, item: &Item, audio: bool, p: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let effects = &item.fx.as_ref()?.effects;
+        let mut children = Vec::new();
+
+        for effect in effects {
+            let Some(pack) = pack(&effect.id).filter(|pack| !audio || pack.kind == PackKind::Audio) else { continue };
+            let (key, id) = (item.key.clone(), effect.id.clone());
+            let row = {
+                let (switch_key, switch_id) = (key.clone(), id.clone());
+                let (remove_key, remove_id) = (key.clone(), id.clone());
+
+                div()
+                    .h_flex()
+                    .h(px(32.))
+                    .gap_2()
+                    .items_center()
+                    .t_body()
+                    .text_color(if effect.off { p.tertiary } else { p.primary })
+                    .child(div().flex_1().min_w_0().truncate().child(pack_name(pack)))
+                    .child(switch(SharedString::from(format!("pack-on-{id}")), !effect.off, p).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.edit_fx(&switch_key, "packSwitch", cx, |fx| {
+                                fx.effects.iter_mut().filter(|effect| effect.id == switch_id).for_each(|effect| effect.off = !effect.off);
+                            });
+                        },
+                    )))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("pack-remove-{id}")))
+                            .size(px(24.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .cursor_pointer()
+                            .hover(move |style| style.bg(p.surface_hover))
+                            .child(icon("close", 16, p.secondary))
+                            .tip(t("effects.remove"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.edit_fx(&remove_key, "packRemove", cx, |fx| fx.effects.retain(|effect| effect.id != remove_id));
+                            })),
+                    )
+            };
+            let mut group = div().v_flex().gap(px(8.)).child(row);
+
+            if !effect.off {
+                let apply: ParamApply = Rc::new(move |this, name, value, cx| {
+                    this.edit_fx(&key, &format!("pack-{id}-{name}"), cx, |fx| {
+                        for effect in fx.effects.iter_mut().filter(|effect| effect.id == id) {
+                            effect.params.insert(name.to_owned(), value);
+                        }
+                    });
+                });
+
+                group = group.children(self.param_fields(&effect.id, effect, pack, apply, p, cx));
+            }
+
+            children.push(group.into_any_element());
+        }
+
+        if children.is_empty() {
+            return None;
+        }
+
+        let key = item.key.clone();
+        let reset = reset_button("reset-packs", t("agent.editing.reset"), p)
+            .on_click(cx.listener(move |this, _, _, cx| this.edit_fx(&key, "packReset", cx, |fx| fx.effects.clear())));
+
+        Some(section(t("effects.title"), Some(reset.into_any_element()), children, p).into_any_element())
+    }
+
+    /// 接缝转场包的参数
+    pub(super) fn join_fields(&self, item: &Item, p: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(effect) = shotpoet_editor::transition_pack(item) else { return Vec::new() };
+        let Some(pack) = pack(&effect.id) else { return Vec::new() };
+        let key = item.key.clone();
+        let apply: ParamApply = Rc::new(move |this, name, value, cx| {
+            this.edit_fx(&key, &format!("join-{name}"), cx, |fx| {
+                if let Some(effect) = &mut fx.transition {
+                    effect.params.insert(name.to_owned(), value);
+                }
+            });
+        });
+
+        self.param_fields("join", effect, pack, apply, p, cx)
+    }
+
+    /// 叠加画面的混合模式
+    pub(super) fn blend_field(&self, item: &Item, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let options = std::iter::once("normal").chain(BLENDS).map(|name| (t(&format!("effects.blends.{name}")), name.to_owned())).collect();
+        let current = item.fx.as_ref().and_then(|fx| fx.blend.clone()).unwrap_or_else(|| "normal".to_owned());
+        let key = item.key.clone();
+        let select = self.select_field(
+            "blend",
+            options,
+            current,
+            p,
+            move |this, value, cx| {
+                this.edit_fx(&key, "blend", cx, |fx| fx.blend = (value != "normal").then(|| value.to_owned()));
+            },
+            cx,
+        );
+
+        field(t("effects.blend"), None, select, p).into_any_element()
+    }
+
+    /// 变速曲线的预设
+    pub(super) fn curve_field(&self, item: &Item, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let label = |name: &str| (t(&format!("effects.curves.{name}")), name.to_owned());
+        let current = curve_of(item).map_or("none", |curve| curve.preset_name().unwrap_or("custom"));
+        let mut options: Vec<(String, String)> =
+            std::iter::once("none").chain(CURVE_PRESETS.iter().map(|(name, _)| *name)).map(label).collect();
+
+        // 分割后的曲线不再是预设
+        if current == "custom" {
+            options.push(label("custom"));
+        }
+
+        let key = item.key.clone();
+        let select = self.select_field(
+            "curve",
+            options,
+            current.to_owned(),
+            p,
+            move |this, value, cx| {
+                if value != "custom" {
+                    this.edit_fx(&key, "curve", cx, |fx| fx.curve = Curve::preset(value));
+                }
+            },
+            cx,
+        );
+
+        field(t("effects.curve"), None, select, p).into_any_element()
+    }
+
+    /// 蒙版：形状与它的位置、大小、角度、羽化
+    pub(super) fn mask_section(&self, item: &Item, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let mask = item.fx.as_ref().and_then(|fx| fx.mask.clone());
+        let options =
+            std::iter::once("none").chain(MASK_SHAPES).map(|name| (t(&format!("effects.shapes.{name}")), name.to_owned())).collect();
+        let key = item.key.clone();
+        let mut children = vec![self.select_field(
+            "mask",
+            options,
+            mask.as_ref().map_or_else(|| "none".to_owned(), |mask| mask.shape.clone()),
+            p,
+            move |this, value, cx| {
+                this.edit_fx(&key, "mask", cx, |fx| {
+                    fx.mask = match fx.mask.take() {
+                        _ if value == "none" => None,
+                        Some(mask) => Some(Mask { shape: value.to_owned(), ..mask }),
+                        None => Some(Mask::new(value)),
+                    };
+                });
+            },
+            cx,
+        )];
+
+        if let Some(mask) = mask {
+            type Get = fn(&mut Mask) -> &mut f64;
+            // 名称、文案、最小值、最大值、按百分比显示、取值
+            let mut rows: Vec<(&str, &str, f64, f64, bool, Get)> = vec![
+                ("x", "agent.editing.positionX", -0.5, 0.5, true, |mask| &mut mask.x),
+                ("y", "agent.editing.positionY", -0.5, 0.5, true, |mask| &mut mask.y),
+            ];
+
+            if !matches!(mask.shape.as_str(), "linear" | "mirror") {
+                rows.push(("width", "effects.width", 0.05, 2.0, true, |mask| &mut mask.width));
+            }
+
+            if mask.shape != "linear" {
+                rows.push(("height", "effects.height", 0.05, 2.0, true, |mask| &mut mask.height));
+            }
+
+            if mask.shape == "rectangle" {
+                rows.push(("round", "effects.round", 0.0, 1.0, true, |mask| &mut mask.round));
+            }
+
+            rows.push(("rotation", "agent.editing.rotation", -180.0, 180.0, false, |mask| &mut mask.rotation));
+            rows.push(("feather", "effects.feather", 0.0, 1.0, true, |mask| &mut mask.feather));
+
+            for (name, label, min, max, share, get) in rows {
+                let key = item.key.clone();
+                let value = *get(&mut mask.clone());
+                let slider = self.slider(
+                    &format!("mask-{name}"),
+                    value,
+                    min,
+                    max,
+                    if share { 0.01 } else { 1.0 },
+                    if share { percent(value) } else { shown(value, 1.0, "°") },
+                    p,
+                    move |this, value, cx| {
+                        this.edit_fx(&key, &format!("mask-{name}"), cx, |fx| {
+                            if let Some(mask) = &mut fx.mask {
+                                *get(mask) = value;
+                            }
+                        });
+                    },
+                    cx,
+                );
+
+                children.push(field(t(label), None, slider, p).into_any_element());
+            }
+
+            let key = item.key.clone();
+
+            children.push(self.switch_row(
+                "mask-invert",
+                t("effects.invert"),
+                mask.invert,
+                p,
+                move |this, on, cx| {
+                    this.edit_fx(&key, "maskInvert", cx, |fx| {
+                        if let Some(mask) = &mut fx.mask {
+                            mask.invert = on;
+                        }
+                    });
+                },
+                cx,
+            ));
+        }
+
+        section(t("effects.mask"), None, children, p).into_any_element()
+    }
+
+    /// 抠像：保留的主体与边缘羽化
+    pub(super) fn cutout_section(&self, item: &Item, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let cutout = item.fx.as_ref().and_then(|fx| fx.cutout.clone());
+        let options = std::iter::once("none").chain(CUTOUT_SUBJECTS).map(|name| (t(&format!("effects.subjects.{name}")), name.to_owned()));
+        let key = item.key.clone();
+        let select = self.select_field(
+            "cutout",
+            options.collect(),
+            cutout.as_ref().map_or_else(|| "none".to_owned(), |cutout| cutout.subject.clone()),
+            p,
+            move |this, value, cx| {
+                this.edit_fx(&key, "cutout", cx, |fx| {
+                    let feather = fx.cutout.as_ref().map_or(0.0, |cutout| cutout.feather);
+
+                    fx.cutout = (value != "none").then(|| Cutout { subject: value.to_owned(), feather });
+                });
+            },
+            cx,
+        );
+        let mut children = vec![field(t("effects.subject"), None, select, p).into_any_element()];
+
+        if let Some(cutout) = cutout {
+            let key = item.key.clone();
+            let slider = self.slider(
+                "cutout-feather",
+                cutout.feather,
+                0.0,
+                0.05,
+                0.001,
+                format!("{}%", (cutout.feather * 1000.0).round() / 10.0),
+                p,
+                move |this, value, cx| {
+                    this.edit_fx(&key, "cutoutFeather", cx, |fx| {
+                        if let Some(cutout) = &mut fx.cutout {
+                            cutout.feather = value;
+                        }
+                    });
+                },
+                cx,
+            );
+
+            children.push(field(t("effects.feather"), None, slider, p).into_any_element());
+            children.extend(self.analysis_row("cutout", p, cx));
+        } else {
+            let [person, object] = shotpoet_engine::model_sizes().map(|bytes| format!("{:.0} MB", bytes as f64 / 1e6));
+            let note = t_with("effects.models", &[("person", person), ("object", object)]);
+
+            children.push(div().t_caption().text_color(p.tertiary).child(note).into_any_element());
+        }
+
+        section(t("effects.cutout"), None, children, p).into_any_element()
+    }
+
+    /// 防抖：开关、平滑程度与最大放大
+    pub(super) fn stabilize_section(&self, item: &Item, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let stabilize = item.fx.as_ref().and_then(|fx| fx.stabilize.clone());
+        let key = item.key.clone();
+        let toggle = switch("stabilize", stabilize.is_some(), p).on_click(cx.listener(move |this, _, _, cx| {
+            this.edit_fx(&key, "stabilize", cx, |fx| fx.stabilize = if fx.stabilize.is_some() { None } else { Some(Stabilize::default()) });
+        }));
+        let mut children = Vec::new();
+
+        if let Some(stabilize) = stabilize {
+            type Get = fn(&mut Stabilize) -> &mut f64;
+            let rows: [(&str, &str, f64, f64, f64, Get); 2] = [
+                ("strength", "effects.smoothness", stabilize.strength, 0.0, 1.0, |stabilize| &mut stabilize.strength),
+                ("zoom", "effects.maxZoom", stabilize.zoom, 1.0, 2.0, |stabilize| &mut stabilize.zoom),
+            ];
+
+            for (name, label, value, min, max, get) in rows {
+                let key = item.key.clone();
+                let slider = self.slider(
+                    &format!("stabilize-{name}"),
+                    value,
+                    min,
+                    max,
+                    0.01,
+                    percent(value),
+                    p,
+                    move |this, value, cx| {
+                        this.edit_fx(&key, &format!("stabilize-{name}"), cx, |fx| {
+                            if let Some(stabilize) = &mut fx.stabilize {
+                                *get(stabilize) = value;
+                            }
+                        });
+                    },
+                    cx,
+                );
+
+                children.push(field(t(label), None, slider, p).into_any_element());
+            }
+
+            children.extend(self.analysis_row("stabilize", p, cx));
+        }
+
+        section(t("effects.stabilize"), Some(toggle.into_any_element()), children, p).into_any_element()
+    }
+
+    /// 分析的进度，失败时带原因与重试
+    fn analysis_row(&self, id: &str, p: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let row = div().t_caption().text_color(p.secondary);
+        let share = |key: &str, share: f64| t_with(key, &[("percent", percent(share))]);
+
+        Some(match self.store.read(cx).export.analysis.as_ref()? {
+            Analysis::Running(Step::Fetching(done)) => row.child(share("effects.fetching", *done)).into_any_element(),
+            Analysis::Running(Step::Analysing(done)) => row.child(share("effects.analysing", *done)).into_any_element(),
+            Analysis::Failed(reason) => row
+                .v_flex()
+                .gap_1()
+                .items_start()
+                .child(div().text_color(p.warning).child(t_with("effects.failed", &[("reason", reason.clone())])))
+                .child(
+                    reset_button(SharedString::from(format!("retry-{id}")), t("effects.retry"), p)
+                        .on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |_, cx| cx.emit(PreviewEvent::Analyse)))),
+                )
+                .into_any_element(),
+        })
+    }
+}

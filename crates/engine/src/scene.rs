@@ -5,16 +5,18 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
 
+use concat_core::animate::RidingMask;
+use concat_core::mask::{MaskShape, ShapeMask, StackedMask};
 use concat_export::{ClipKind, ExportBackdrop, ExportClip, ExportKey, TransitionSpec};
 use shotpoet_editor::{
-    Item, Placement, SourceInfo, SourceKind, TextMotion, TextStyle, Timeline, Track, TrackKind, Transition, TransitionKind,
-    default_text_style, edge_length, key_value, layout_timeline, source_span, speed_of, text_motion, transform_at,
+    Item, Mask, Placement, SourceInfo, SourceKind, TextMotion, TextStyle, Timeline, Track, TrackKind, Transition, TransitionKind, curve_of,
+    default_text_style, edge_length, key_value, layout_timeline, source_span, speed_of, text_motion, transform_at, transition_pack,
 };
 
 use crate::curve::Span;
 use crate::error::Result;
 use crate::text::{FontBook, render_shown};
-use crate::{Engine, effects, engine};
+use crate::{Engine, analysis, effects, engine};
 
 /// 模糊背景的力度，引擎按画面短边的十二分之一换算成模糊半径
 const BACKDROP: f64 = 0.36;
@@ -48,6 +50,7 @@ pub struct Scene {
     pub text_sizes: HashMap<String, (u32, u32)>,
     clips: Vec<ExportClip>,
     texts: Vec<Text>,
+    pub(crate) tasks: Vec<analysis::Task>,
 }
 
 /// 一个文字片段：播放时的各段，与不带入场和出场动画的完整文字
@@ -204,6 +207,29 @@ fn sound(clip: &mut ExportClip, item: &Item, length: f64, cross: (f64, f64)) {
     drive(clip, "volume", points);
 }
 
+fn mask(mask: &Mask) -> RidingMask {
+    let shape = match mask.shape.as_str() {
+        "linear" => MaskShape::Linear,
+        "mirror" => MaskShape::Mirror,
+        "circle" => MaskShape::Circle,
+        "heart" => MaskShape::Heart,
+        "star" => MaskShape::Star,
+        _ => MaskShape::Rectangle,
+    };
+
+    RidingMask::still(StackedMask::adding(ShapeMask {
+        shape,
+        x: mask.x,
+        y: mask.y,
+        width: mask.width,
+        height: mask.height,
+        rotation: mask.rotation,
+        roundness: mask.round,
+        feather: mask.feather,
+        invert: mask.invert,
+    }))
+}
+
 /// 裁剪为左、上、右、下各去掉的比例
 fn crop_of(item: &Item) -> [f64; 4] {
     item.crop.map_or([0.0; 4], |crop| [crop.left, crop.top, crop.right, crop.bottom].map(|side| side.max(0.0)))
@@ -272,6 +298,15 @@ fn picture(clip: &mut ExportClip, item: &Item, source: &Source, length: f64, mai
     clip.flip_v = transform.flip_y == Some(true);
     clip.crop = crop.iter().any(|side| *side > 0.0).then_some(crop);
     clip.effects.extend(item.color.as_ref().and_then(effects::grade));
+
+    if let Some(fx) = &item.fx {
+        clip.effects.extend(effects::packs(&fx.effects));
+        clip.masks.extend(fx.mask.as_ref().map(mask));
+
+        if let Some(blend) = fx.blend.as_ref().filter(|_| !main) {
+            clip.blend = blend.clone();
+        }
+    }
 
     if main && !cover {
         clip.backdrop = Some(ExportBackdrop::Blur { amount: BACKDROP });
@@ -490,8 +525,16 @@ impl Scene {
         let layout = layout_timeline(timeline, |item| sources.get(&item.key).map(|source| &source.info));
         let canvas = Canvas { width: f64::from(width), height: f64::from(height), fps: f64::from(fps) };
         let frame = 1.0 / canvas.fps;
-        let mut scene =
-            Scene { width, height, fps, duration: layout.duration, text_sizes: HashMap::new(), clips: Vec::new(), texts: Vec::new() };
+        let mut scene = Scene {
+            width,
+            height,
+            fps,
+            duration: layout.duration,
+            text_sizes: HashMap::new(),
+            clips: Vec::new(),
+            texts: Vec::new(),
+            tasks: Vec::new(),
+        };
         // 主轨的转场盖住主轨，画面都在转场之上的轨道另算
         let main_lanes = timeline.tracks.iter().filter(|track| track.is_main()).map(|track| track.items.len()).max().unwrap_or(0);
         let mut lane = main_lanes + 1;
@@ -511,7 +554,9 @@ impl Scene {
                 } else if let Some(source) = sources.get(&item.key) {
                     let edges = Edges::new(item.enter, item.exit, place_at.length);
 
-                    scene.clips.extend(media(track, item, source, place_at, lane, edges, (0.0, 0.0), &canvas));
+                    if let Some(clip) = media(track, item, source, place_at, lane, edges, (0.0, 0.0), &canvas) {
+                        scene.add(clip, item, source)?;
+                    }
                 }
 
                 lane += 1;
@@ -519,7 +564,7 @@ impl Scene {
         }
 
         if let Some(track) = timeline.tracks.iter().find(|track| track.is_main()) {
-            scene.main_track(track, sources, &layout.placements, main_lanes, &canvas, frame);
+            scene.main_track(track, sources, &layout.placements, main_lanes, &canvas, frame)?;
         }
 
         // 总时长包括隐藏的片段与没有素材的片段
@@ -536,7 +581,7 @@ impl Scene {
         lanes: usize,
         canvas: &Canvas,
         frame: f64,
-    ) {
+    ) -> Result<()> {
         let visible = track.hidden != Some(true);
         let mut transitions = Vec::new();
         let mut before: Option<(f64, Option<usize>)> = None;
@@ -564,7 +609,11 @@ impl Scene {
 
                 if let Some(join) = join {
                     roles.push((transitions.len(), false));
-                    transitions.push(transition(effects::join(join.kind, place_at.overlap), end - place_at.overlap, lanes));
+                    let spec = transition_pack(item)
+                        .and_then(|pack| effects::pack_join(pack, place_at.overlap))
+                        .unwrap_or_else(|| effects::join(join.kind, place_at.overlap));
+
+                    transitions.push(transition(spec, end - place_at.overlap, lanes));
                 }
 
                 before = Some((place_at.overlap, join.map(|_| transitions.len() - 1)));
@@ -580,11 +629,24 @@ impl Scene {
 
             if let Some(mut clip) = media(track, item, source, place_at, index, edges, cross, canvas) {
                 clip.roles = roles;
-                self.clips.push(clip);
+                self.add(clip, item, source)?;
             }
         }
 
         self.clips.extend(transitions);
+
+        Ok(())
+    }
+
+    /// 加入素材片段，抠像与防抖需要的分析一并记下
+    fn add(&mut self, mut clip: ExportClip, item: &Item, source: &Source) -> Result<()> {
+        if let Some(fx) = item.fx.as_ref().filter(|_| matches!(clip.kind, ClipKind::Video | ClipKind::Image)) {
+            self.tasks.extend(analysis::apply(engine()?, &mut clip, fx, source));
+        }
+
+        self.clips.push(clip);
+
+        Ok(())
     }
 
     /// 要画与要发声的片段；`still` 为不播放动画、完整显示的文字片段
@@ -642,10 +704,15 @@ fn media(
     if source.info.kind != SourceKind::Image {
         clip.source_start = source_span(item, Some(&source.info)).0;
         clip.speed = speed_of(item);
+
+        if let Some(curve) = curve_of(item) {
+            clip.speed_curve = curve.points().iter().map(|(at, times)| (*at, times * clip.speed)).collect();
+        }
     }
 
     if audible {
         sound(&mut clip, item, place_at.length, cross);
+        clip.filter_chain = item.fx.as_ref().map(|fx| effects::sound_chain(&fx.effects)).unwrap_or_default();
     }
 
     if visible {

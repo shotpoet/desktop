@@ -4,8 +4,9 @@ use std::collections::HashSet;
 
 use rand::Rng as _;
 
+use crate::fx::{set_transition_pack, source_elapsed, split_speed};
 use crate::keyframes::same_time;
-use crate::layout::{Placement, SourceInfo, SourceKind, item_length, key_value, layout_timeline, source_span, speed_of};
+use crate::layout::{Placement, SourceInfo, SourceKind, item_length, key_value, layout_timeline, source_span};
 use crate::model::{Item, Keyframe, Keyframes, MIN_LENGTH, Timeline, Track};
 
 /// 一次编辑的结果：新时间线与新建片段的标识
@@ -132,12 +133,18 @@ pub fn split_item<'a>(timeline: &Timeline, key: &str, time: f64, resolve: impl F
 
     let source = if item.has_source() { resolve(item) } else { None };
     let created = new_key();
-    let mut first = Item { fade_out: Some(0.0), transition: None, keyframes: cut_keyframes(&item.keyframes, local, false), ..item.clone() };
+    let mut first = Item {
+        fade_out: Some(0.0),
+        transition: None,
+        keyframes: cut_keyframes(&item.keyframes, local, false),
+        ..set_transition_pack(item, None)
+    };
     let mut second =
         Item { key: created.clone(), fade_in: Some(0.0), keyframes: cut_keyframes(&item.keyframes, local, true), ..item.clone() };
 
     first.exit = None;
     second.enter = None;
+
     if let Some(animation) = &mut first.animation {
         animation.out = "none".into();
     }
@@ -146,10 +153,16 @@ pub fn split_item<'a>(timeline: &Timeline, key: &str, time: f64, resolve: impl F
     }
 
     if item.has_source() && source.is_none_or(|source| source.kind != SourceKind::Image) {
-        let cut = round3(source_span(item, source).0 + local * speed_of(item));
+        let cut = round3(source_span(item, source).0 + source_elapsed(item, local, place.length));
 
         first.source_out = Some(cut);
         second.source_in = Some(cut);
+
+        if let Some([before, after]) = split_speed(item, local, place.length) {
+            first = Item { fx: before.0, speed: Some(before.1), ..first };
+            first = set_transition_pack(&first, None);
+            second = Item { fx: after.0, speed: Some(after.1), ..second };
+        }
     } else {
         first.duration = Some(local);
         second.duration = Some(place.length - local);
@@ -180,7 +193,7 @@ pub fn duplicate_item<'a>(timeline: &Timeline, key: &str, resolve: impl Fn(&Item
     let (track_index, item) = find_item(timeline, key)?;
     let place = *layout_timeline(timeline, &resolve).placements.get(key)?;
     let created = new_key();
-    let mut copy = Item { key: created.clone(), transition: None, ..item.clone() };
+    let mut copy = Item { key: created.clone(), transition: None, ..set_transition_pack(item, None) };
 
     if !timeline.tracks[track_index].is_main() {
         copy.start = Some(place.start + place.length);

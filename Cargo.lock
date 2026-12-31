@@ -7836,6 +7836,7 @@ dependencies = [
  "concat-export",
  "concat-host",
  "concat-media",
+ "concat-vision",
  "fontdb 0.24.0",
  "image",
  "serde_json",

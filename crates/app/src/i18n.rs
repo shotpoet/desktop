@@ -242,6 +242,13 @@ pub fn t(key: &str) -> String {
     t_with(key, &[])
 }
 
+/// 取文案，语言包里没有时用 `fallback`
+pub fn t_or(key: &str, fallback: &str) -> String {
+    let text = t(key);
+
+    if text == key { fallback.to_owned() } else { text }
+}
+
 /// 服务端提示的匹配模式：键、固定片段、参数名
 type ServerPattern = (String, Vec<String>, Vec<String>);
 

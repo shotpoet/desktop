@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use crate::fx::source_elapsed;
 use crate::model::{Item, Keyframe, MAX_TRANSITION, Timeline, Transform, Transition};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,7 +164,7 @@ pub fn volume_at(item: &Item, local: f64, length: f64) -> f64 {
 
 /// 时间线上某一刻落在片段的哪个素材时间
 pub fn source_time_at(item: &Item, source: Option<&SourceInfo>, local: f64) -> f64 {
-    source_span(item, source).0 + local * speed_of(item)
+    source_span(item, source).0 + source_elapsed(item, local, item_length(item, source))
 }
 
 #[cfg(test)]

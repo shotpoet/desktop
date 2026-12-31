@@ -520,7 +520,10 @@ fn mix_speech(timeline: &Timeline, layout: &Layout, files: &HashMap<String, std:
         let Some(place) = layout.placements.get(&item.key) else { continue };
         let unreadable = || Error::Invalid(item.key.clone());
         let path = files.get(&item.key).ok_or_else(unreadable)?;
-        let mut reader = match AudioReader::open(&Source::path(path), RATE, 1, shotpoet_editor::speed_of(item)) {
+        // 变速曲线按原速读出，再按曲线取样
+        let curved = shotpoet_editor::curve_of(item).is_some();
+        let speed = if curved { 1.0 } else { shotpoet_editor::speed_of(item) };
+        let mut reader = match AudioReader::open(&Source::path(path), RATE, 1, speed) {
             Ok(reader) => reader,
             Err(Error::NoAudio) => continue,
             Err(_) => return Err(unreadable()),
@@ -530,8 +533,14 @@ fn mix_speech(timeline: &Timeline, layout: &Layout, files: &HashMap<String, std:
 
         let offset = (place.start * f64::from(RATE)) as usize;
         let want = (place.length * f64::from(RATE)) as usize;
-        let mut samples = Vec::with_capacity(want);
-        reader.read(want, &mut samples).map_err(|_| unreadable())?;
+        let consumed = |local: f64| shotpoet_editor::source_elapsed(item, local, place.length) * f64::from(RATE);
+        let count = if curved { consumed(place.length) as usize } else { want };
+        let mut samples = Vec::with_capacity(count);
+        reader.read(count, &mut samples).map_err(|_| unreadable())?;
+
+        if curved {
+            samples = (0..want).map_while(|index| samples.get(consumed(index as f64 / f64::from(RATE)) as usize).copied()).collect();
+        }
 
         for (index, sample) in samples.iter().enumerate() {
             let local = index as f64 / f64::from(RATE);

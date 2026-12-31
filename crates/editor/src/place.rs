@@ -1,5 +1,6 @@
 //! 把片段放进时间线：找空闲轨道、加入素材与文字、分离原声、设置主轨转场
 
+use crate::fx::{Effect, Fx, set_transition_pack};
 use crate::interaction::{DropTarget, DropTrack, MaterialKind};
 use crate::layout::{Layout, Placement};
 use crate::model::{Item, Timeline, Track, TrackKind, Transform, Transition, TransitionKind};
@@ -211,6 +212,11 @@ pub fn detach_audio(timeline: &Timeline, layout: &Layout, key: &str) -> Option<E
         fade_out: item.fade_out,
         keyframes,
         start: Some(place.start),
+        fx: item.fx.as_ref().and_then(|fx| {
+            let sound = Fx { effects: fx.effects.clone(), curve: fx.curve.clone(), ..Default::default() };
+
+            (sound != Fx::default()).then_some(sound)
+        }),
         ..Default::default()
     };
     let created = audio.key.clone();
@@ -279,13 +285,15 @@ pub fn join_at(timeline: &Timeline, layout: &Layout, selected: &[String], time: 
         .map(|item| item.key.clone())
 }
 
-/// 设置主轨转场：片头与片尾记在主轨上、跟随第一段与最后一段；接缝处记在前一个片段上，`all` 时设到全部接缝，否则只设 `target`；`kind` 为空时取消；没有可设的位置时返回 `None`
+/// 设置主轨转场：片头与片尾记在主轨上、跟随第一段与最后一段；接缝处记在前一个片段上，`all` 时设到全部接缝，否则只设 `target`；`kind` 为空时取消；
+/// `pack` 为接缝处的转场包；没有可设的位置时返回 `None`
 pub fn apply_transition(
     timeline: &Timeline,
     kind: Option<TransitionKind>,
     place: TransitionPlace,
     target: Option<&str>,
     all: bool,
+    pack: Option<&Effect>,
 ) -> Option<Timeline> {
     let mut next = timeline.clone();
     let main = next.tracks.iter_mut().find(|track| track.is_main())?;
@@ -308,6 +316,7 @@ pub fn apply_transition(
             for (index, item) in main.items.iter_mut().enumerate() {
                 if if all { index < last } else { Some(item.key.as_str()) == target } {
                     item.transition = with_transition_kind(item.transition, kind);
+                    *item = set_transition_pack(item, pack.cloned());
                 }
             }
         }
@@ -336,6 +345,7 @@ pub fn reset_transition(timeline: &Timeline, key: &str) -> Timeline {
         for item in track.items.iter_mut().filter(|item| item.key == key) {
             if main {
                 item.transition = None;
+                *item = set_transition_pack(item, None);
             } else {
                 item.enter = None;
                 item.exit = None;
@@ -454,15 +464,15 @@ mod tests {
         assert_eq!(join_at(&timeline, &layout, &["a".into()], 5.0).as_deref(), Some("a"));
         assert_eq!(join_at(&timeline, &layout, &[], 99.0), None);
 
-        let all = apply_transition(&timeline, Some(TransitionKind::Circle), TransitionPlace::Join, None, true).unwrap();
+        let all = apply_transition(&timeline, Some(TransitionKind::Circle), TransitionPlace::Join, None, true, None).unwrap();
 
         assert_eq!(all.tracks[0].items.iter().map(|item| item.transition.is_some()).collect::<Vec<_>>(), [true, true, false]);
         assert_eq!(all.tracks[0].items[0].transition.unwrap().duration, DEFAULT_TRANSITION);
 
-        let intro = apply_transition(&timeline, Some(TransitionKind::Black), TransitionPlace::Intro, None, false).unwrap();
+        let intro = apply_transition(&timeline, Some(TransitionKind::Black), TransitionPlace::Intro, None, false, None).unwrap();
 
         assert_eq!(intro.tracks[0].intro.unwrap().kind, TransitionKind::Black);
-        assert!(apply_transition(&empty_timeline(), Some(TransitionKind::Black), TransitionPlace::Outro, None, false).is_none());
+        assert!(apply_transition(&empty_timeline(), Some(TransitionKind::Black), TransitionPlace::Outro, None, false, None).is_none());
 
         let cleared = reset_transition(&intro, "a");
 

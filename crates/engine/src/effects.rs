@@ -3,9 +3,9 @@
 use std::path::Path;
 
 use concat_core::animate::Ease;
-use concat_effects::{AppliedFilter, ParamKey, catalogue::Sources};
+use concat_effects::{AppliedFilter, Catalogue, ParamKey, catalogue::Sources};
 use concat_export::TransitionSpec;
-use shotpoet_editor::{ColorAdjust, FILTER_PRESETS, Grade, TransitionKind};
+use shotpoet_editor::{ColorAdjust, Effect, FILTER_PRESETS, Grade, TransitionKind};
 
 use crate::error::{Error, Result};
 
@@ -35,7 +35,7 @@ pub(crate) fn install(root: &Path) -> Result<()> {
         }
     }
 
-    let refused = concat_effects::Catalogue::install(&Sources { own: &own, library: &root.join("library"), carried: None, recalled: &[] });
+    let refused = Catalogue::install(&Sources { own: &own, library: &root.join("library"), carried: None, recalled: &[] });
 
     match refused.imported.first() {
         Some(error) => Err(Error::Effects(error.to_string())),
@@ -135,6 +135,34 @@ fn spec(duration: f64, params: &[(&str, f64)]) -> TransitionSpec {
 /// 主轨两段之间的转场
 pub(crate) fn join(kind: TransitionKind, duration: f64) -> TransitionSpec {
     spec(duration, &[("shape", shape_of(kind))])
+}
+
+/// 引擎自带的转场包，引擎里没有这个包时为 `None`
+pub(crate) fn pack_join(pack: &Effect, duration: f64) -> Option<TransitionSpec> {
+    Catalogue::builtin().get(&pack.id).filter(|package| package.transition().is_some())?;
+
+    Some(TransitionSpec { kind: pack.id.clone(), duration, params: pack.params.clone() })
+}
+
+/// 片段上的效果包，画面与声音的都在里面，引擎里没有的包会跳过
+pub(crate) fn packs(effects: &[Effect]) -> Vec<AppliedFilter> {
+    effects
+        .iter()
+        .filter(|effect| !effect.off)
+        .map(|effect| {
+            let mut link = AppliedFilter::new(&effect.id);
+
+            link.params = effect.params.clone();
+            Catalogue::builtin().upgrade(&mut link);
+
+            link
+        })
+        .collect()
+}
+
+/// 效果包里的声音部分
+pub(crate) fn sound_chain(effects: &[Effect]) -> String {
+    Catalogue::builtin().audio_chain(&packs(effects))
 }
 
 /// 片头（`entering`）或片尾，从黑场或白场进出

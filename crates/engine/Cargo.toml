@@ -13,6 +13,7 @@ concat-effects = { git = 'https://github.com/jub0t/Concat', tag = 'v0.2.15' }
 concat-export = { git = 'https://github.com/jub0t/Concat', tag = 'v0.2.15', features = ['gpu'] }
 concat-host = { git = 'https://github.com/jub0t/Concat', tag = 'v0.2.15', features = ['gpu'] }
 concat-media = { git = 'https://github.com/jub0t/Concat', tag = 'v0.2.15' }
+concat-vision = { git = 'https://github.com/jub0t/Concat', tag = 'v0.2.15' }
 shotpoet-editor = { path = '../editor' }
 ab_glyph = '0.2'
 fontdb = '0.24'

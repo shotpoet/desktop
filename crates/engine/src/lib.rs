@@ -1,9 +1,11 @@
 //! 剪辑引擎：把剪辑方案的时间线翻译成 Concat 引擎的片段，负责预览、播放与渲染。
 //! Concat 的类型只在这个模块里出现，对外只有时间线、画面字节与文件
 
+mod analysis;
 mod curve;
 mod effects;
 mod error;
+mod packs;
 mod preview;
 mod render;
 mod scene;
@@ -13,15 +15,18 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, OnceLock};
 
+pub use analysis::{Preparation, Step, model_sizes};
 pub use error::{Error, Result};
+pub use packs::{Control, Pack, PackKind, Param, draw_thumbnails, pack, packs, param_value, thumbnails};
 pub use preview::{Picture, Preview, silence};
 pub use scene::{Scene, Source};
 
-/// 引擎的共用资源：工作目录、字体与已画好的文字图片
+/// 引擎的共用资源：工作目录、字体、已画好的文字图片，抠像与防抖的分析
 struct Engine {
     root: PathBuf,
     fonts: Mutex<Option<text::FontBook>>,
     drawn: Mutex<HashMap<u64, scene::Drawn>>,
+    analysis: analysis::Analysis,
 }
 
 static ROOT: OnceLock<PathBuf> = OnceLock::new();
@@ -55,7 +60,9 @@ impl Engine {
             }
         }
 
-        Ok(Engine { root, fonts: Mutex::default(), drawn: Mutex::default() })
+        let analysis = analysis::Analysis::new(&root);
+
+        Ok(Engine { root, fonts: Mutex::default(), drawn: Mutex::default(), analysis })
     }
 }
 

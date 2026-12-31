@@ -37,6 +37,15 @@ pub enum PreviewEvent {
     Play,
     Pause,
     Toggle,
+    /// 重试抠像与防抖的分析
+    Analyse,
+}
+
+/// 抠像与防抖的分析进度
+#[derive(Clone, Debug, PartialEq)]
+pub enum Analysis {
+    Running(shotpoet_engine::Step),
+    Failed(String),
 }
 
 impl EventEmitter<PreviewEvent> for AppStore {}
@@ -95,6 +104,8 @@ pub struct ExportHub {
     pub preview: PreviewState,
     pub volume: f32,
     pub muted: bool,
+    /// 预览里还没有完成的分析
+    pub analysis: Option<Analysis>,
     pub job: Option<ExportJob>,
     /// 已合成但没有发布成功的成片，设置相同时再次导出只重新发布
     film: Option<Film>,

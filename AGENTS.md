@@ -16,7 +16,10 @@
   1. 把 `crates/engine/Cargo.toml` 中各 `concat-*` 依赖和根 `Cargo.toml` 中 `[patch.crates-io]` 的标签改成新版本，运行 `cargo update -p concat-host`。
   2. 编译报错只在 `crates/engine` 内修改。`wgpu-core`、`wgpu-hal` 的补丁与上游 `src/Cargo.toml` 的 `[patch.crates-io]` 保持一致。
   3. 对照上游 `scripts/ci/deps.lock` 更新 `packaging/onnx/versions.env`，对照上游 `ffmpeg-the-third` 的版本更新工作区依赖。
-  4. 运行 `cargo test --workspace`，在剪辑台核对预览、播放和导出。
+  4. 上游新增的效果包自动出现在效果页，译名写入 `crates/app/assets/locales/*/effects.json`（键为包标识去掉 `concat.`，分类、参数和选项用英文标签的小驼峰形式），缺少时显示上游的英文。
+  5. 运行 `cargo test --workspace`，在剪辑台核对预览、播放和导出。
+- 效果包、蒙版、混合模式、变速曲线、抠像与防抖存在片段的 `fx` 字段（`crates/editor/src/fx.rs`），主站原样保存，网页端不显示。转场包以 `fade` 为基础转场，只用于主轨接缝。`Item` 与 `Fx` 保留读到的未知字段。
+- 抠像与防抖先分析素材（`Scene::preparation`），预览在后台完成后重新打开，导出在渲染前完成。结果与模型存在缓存目录的 `engine/`。
 - `crates/exporter` 把剪辑方案导出成 MP4：画面与声音由 `crates/engine` 渲染，再调用 ffmpeg 可执行文件统一响度并封装，AI 标识也由它写入。ffmpeg 依次取显式指定的路径、环境变量 `SHOTPOET_FFMPEG`、应用可执行文件旁的 `ffmpeg`、`PATH` 里的 `ffmpeg`；ffprobe 取 `SHOTPOET_FFPROBE`、ffmpeg 同目录、`PATH`。素材由调用方通过 `SourceResolver` 准备成本地文件，导出器不下载。端到端测试用 `lavfi` 生成素材，没有 ffmpeg 时自动跳过，设 `SHOTPOET_TEST_KEEP=<目录>` 可保留成片。
 - `crates/editor` 是剪辑方案的时间线模型与规则（保存的 JSON 与旧客户端互通）：布局、关键帧取值、分割、复制、修剪、吸附、字幕与转写辅助；`crates/player` 是单个素材的解码与播放（`probe`、`Decoder`、`Player`、`waveform`、`filmstrip`），与界面无关，依赖系统 FFmpeg 库与 `cpal`；`crates/local` 是本地任务：工作目录与资产索引、云端产物下载、任务认领与回报循环。
 - `crates/app/src` 按区域分模块：`root`、`login`、`shell`（侧栏与页面切换）、`workspace/`（工作台外框与阶段卡外壳）、`chat/`（对话栏）、`stages/{script,assets,storyboard,editing}`（画布的四个阶段，各自一个视图实体）、`pages/`（起始页与项目管理）、`account/`（账户菜单与设置）、`ui/`（共用部件）、`store/`（`AppStore`，各区域的状态与云端动作写在 `store/<区域>.rs`）、`theme`（色板与字号，深浅色以 gpui-component 的主题模式为准）、`i18n`（语言包取自旧客户端）。界面还原与验证的做法见 `UI-GUIDE.md`。

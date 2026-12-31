@@ -6,7 +6,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use common::{Env, clip, env, pixel, sources, timeline, track};
-use shotpoet_editor::{Crop, Item, Keyframe, Keyframes, TextAnimation, TextStyle, Track, TrackKind, Transform, Transition, TransitionKind};
+use shotpoet_editor::{
+    Crop, Curve, Effect, Fx, Item, Keyframe, Keyframes, Mask, Stabilize, TextAnimation, TextStyle, Track, TrackKind, Transform, Transition,
+    TransitionKind, source_elapsed,
+};
 use shotpoet_exporter::{CancellationToken, ExportError, ExportOptions, Progress, Resolution, export, mark_generated};
 
 fn options() -> ExportOptions {
@@ -487,4 +490,68 @@ fn marks_generated_films() {
 
     assert!(sum(corner(&output, 1.0)) * 3 < sum(corner(&film, 1.0)));
     assert!((sum(corner(&output, 3.0)) - sum(corner(&film, 3.0))).abs() < 60);
+}
+
+/// 引擎的扩展效果：转场包、蒙版与混合模式、滤镜包、变速曲线、防抖与音频效果
+#[test]
+fn extended_effects() {
+    let Some(env) = env() else { return };
+    let still = |key: &str, id: &str, seconds: f64| Item { duration: Some(seconds), ..clip(key, id) };
+    let with = |item: Item, fx: Fx| Item { fx: Some(fx), ..item };
+    let effect = |id: &str| Effect { id: id.into(), ..Default::default() };
+    let library = sources(vec![
+        ("red", env.solid("red.png", "red", "640x360")),
+        ("blue", env.solid("blue.png", "blue", "640x360")),
+        ("green", env.solid("green.png", "lime", "640x360")),
+        ("a", env.video("a.mp4", 4.0, "640x360", true)),
+    ]);
+    let mut first = with(still("1", "red", 2.0), Fx { transition: Some(effect("concat.linear-wipe")), ..Default::default() });
+
+    first.transition = Some(Transition { kind: TransitionKind::Fade, duration: 1.0 });
+
+    // 圆形蒙版露出中间，另一段叠加画面以相加混合
+    let masked = with(still("3", "green", 1.0), Fx { mask: Some(Mask::new("circle")), ..Default::default() });
+    let added = with(Item { start: Some(2.2), ..still("4", "green", 0.8) }, Fx { blend: Some("add".into()), ..Default::default() });
+    let last = with(still("2", "blue", 3.0), Fx { effects: vec![effect("concat.mono")], ..Default::default() });
+    let plan = timeline(vec![
+        track("over", TrackKind::Video, false, vec![masked, added]),
+        track("main", TrackKind::Video, true, vec![first, last]),
+    ]);
+    let output = env.path("fx.mp4");
+
+    export(&plan, &library, &options(), &output, |_| {}, CancellationToken::new()).unwrap();
+    assert_video(&env, &output, 4.0, (1280, 720), 30.0);
+
+    let at = |time: f64, x: f64| pixel(&env.frame(&output, time, 320, 180), 320, 180, x, 0.45);
+    let grey = |color: [u8; 3]| color[0].abs_diff(color[2]) < 24 && color[1].abs_diff(color[2]) < 24;
+
+    assert!(near(at(0.5, 0.45), [0, 255, 0]) && near(at(0.5, 0.05), RED), "蒙版：{:?} {:?}", at(0.5, 0.45), at(0.5, 0.05));
+    assert!(near(at(1.5, 0.05), RED) != near(at(1.5, 0.95), RED), "转场包：{:?} {:?}", at(1.5, 0.05), at(1.5, 0.95));
+    assert!(at(2.6, 0.45)[1] > 200 && at(2.6, 0.45)[2] > 10, "混合模式：{:?}", at(2.6, 0.45));
+    assert!(grey(at(3.6, 0.45)), "滤镜包：{:?}", at(3.6, 0.45));
+
+    let moving = with(
+        clip("5", "a"),
+        Fx {
+            effects: vec![effect("concat.echo")],
+            curve: Curve::preset("bullet"),
+            stabilize: Some(Stabilize { strength: 0.0, zoom: 1.0 }),
+            ..Default::default()
+        },
+    );
+    let plan = timeline(vec![track("main", TrackKind::Video, true, vec![moving.clone()])]);
+    let output = env.path("speed.mp4");
+
+    export(&plan, &library, &options(), &output, |_| {}, CancellationToken::new()).unwrap();
+    assert_video(&env, &output, 4.0, (1280, 720), 30.0);
+
+    let source = library["a"].path.clone();
+    let differ = |time: f64| {
+        let (a, b) = (env.frame(&output, 1.5, 160, 90), env.frame(&source, time, 160, 90));
+
+        a.iter().zip(&b).map(|(a, b)| f64::from(a.abs_diff(*b))).sum::<f64>() / a.len() as f64
+    };
+    let (curved, constant) = (differ(source_elapsed(&moving, 1.5, 4.0)), differ(1.5));
+
+    assert!(curved < 6.0 && curved * 2.0 < constant, "变速曲线：{curved} {constant}");
 }

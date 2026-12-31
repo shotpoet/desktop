@@ -19,6 +19,7 @@ use crate::ui::icon;
 mod bar;
 mod color;
 mod cut;
+mod effects;
 pub(crate) mod erase;
 mod external;
 mod rough;
@@ -146,6 +147,8 @@ pub struct EditingStage {
     pub(crate) trimming: Option<(String, bool)>,
     pub(crate) inspector_scroll: ScrollHandle,
     pub(crate) material_scroll: ScrollHandle,
+    /// 素材栏的效果页
+    effects: effects::EffectsPage,
     pub(crate) last_size: Size<Pixels>,
     /// 素材拖到时间轴上时的落点与宽度
     pub(crate) incoming: Option<(shotpoet_editor::DropTarget, f32)>,
@@ -280,6 +283,7 @@ impl EditingStage {
             trimming: None,
             inspector_scroll: ScrollHandle::new(),
             material_scroll: ScrollHandle::new(),
+            effects: effects::EffectsPage::default(),
             last_size: size(px(0.), px(0.)),
             incoming: None,
             fit_for: None,

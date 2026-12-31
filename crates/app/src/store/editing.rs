@@ -8,10 +8,11 @@ use std::time::Instant;
 
 use shotpoet_core::agent::{EditCreate, EditPlan, SaveEditError, TranscriptionQuote};
 use shotpoet_editor::{
-    DropTarget, Edit, Item, Layout, Material, MaterialKind, Opening, TextPresetKey, Timeline, Track, TrackKind, TransitionKind,
-    TransitionPlace, apply_transition, duplicate_item, empty_timeline, layout_timeline, main_track, new_key, place_in, remove_items,
-    split_item,
+    DropTarget, Edit, Effect, Item, Layout, Material, MaterialKind, Opening, SourceKind, TextPresetKey, Timeline, Track, TrackKind,
+    TransitionKind, TransitionPlace, apply_transition, duplicate_item, edit_fx, empty_timeline, layout_timeline, main_track, new_key,
+    place_in, remove_items, split_item,
 };
+use shotpoet_engine::{Pack, PackKind};
 
 use super::*;
 use crate::i18n::{t, t_with, translate_server};
@@ -1354,7 +1355,15 @@ impl AppStore {
     }
 
     /// 转场：片头与片尾记在主轨上，跟随第一段与最后一段；接缝用到选中的主轨片段（没有时为播放头所在的接缝），`all` 为真时用到全部接缝
-    pub fn apply_transition(&mut self, kind: Option<TransitionKind>, place: TransitionPlace, all: bool, cx: &mut Context<Self>) {
+    /// `pack` 为接缝使用的转场包
+    pub fn apply_transition(
+        &mut self,
+        kind: Option<TransitionKind>,
+        place: TransitionPlace,
+        all: bool,
+        pack: Option<&Effect>,
+        cx: &mut Context<Self>,
+    ) {
         let timeline = self.current_timeline();
         let layout = self.current_layout(&timeline);
         let main = main_track(&timeline).cloned();
@@ -1368,7 +1377,7 @@ impl AppStore {
             return;
         }
 
-        if let Some(next) = apply_transition(&timeline, kind, place, target.as_deref(), all) {
+        if let Some(next) = apply_transition(&timeline, kind, place, target.as_deref(), all, pack) {
             self.change(next, None, cx);
 
             let edge = main.as_ref().and_then(|main| match place {
@@ -1388,48 +1397,81 @@ impl AppStore {
         }
     }
 
-    /// 滤镜：用到选中的画面片段，没有选中时用到播放头处的主轨片段
-    pub fn apply_filter(&mut self, preset: Option<&str>, cx: &mut Context<Self>) {
-        let timeline = self.current_timeline();
-        let layout = self.current_layout(&timeline);
-        let visuals: HashSet<&str> = timeline
+    /// 效果作用的片段：选中的画面片段（`sound` 为真时为有声音的片段），没有选中时为播放头处的主轨片段
+    pub fn effect_targets(&self, timeline: &Timeline, sound: bool) -> Vec<String> {
+        let fits = |track: &Track, item: &Item| match track.kind {
+            TrackKind::Text => false,
+            TrackKind::Audio => sound,
+            TrackKind::Video => !sound || self.sources.get(&item.key).is_none_or(|source| source.kind != SourceKind::Image),
+        };
+        let keys: Vec<String> = timeline
             .tracks
             .iter()
-            .filter(|track| track.kind == TrackKind::Video)
-            .flat_map(|track| track.items.iter().map(|item| item.key.as_str()))
+            .flat_map(|track| track.items.iter().filter(move |item| fits(track, item)))
+            .filter(|item| self.editing.selected.contains(&item.key))
+            .map(|item| item.key.clone())
             .collect();
-        let mut keys: Vec<String> = self.editing.selected.iter().filter(|key| visuals.contains(key.as_str())).cloned().collect();
 
-        if keys.is_empty() {
-            let time = self.editing.playhead;
-
-            if let Some(item) = main_track(&timeline).and_then(|main| {
-                main.items.iter().find(|item| {
-                    layout.placements.get(&item.key).is_some_and(|place| time >= place.start && time < place.start + place.length)
-                })
-            }) {
-                keys.push(item.key.clone());
-            }
+        if !keys.is_empty() {
+            return keys;
         }
+
+        let layout = self.current_layout(timeline);
+        let time = self.editing.playhead;
+        let Some(main) = main_track(timeline) else { return keys };
+
+        main.items
+            .iter()
+            .filter(|item| fits(main, item))
+            .find(|item| layout.placements.get(&item.key).is_some_and(|place| time >= place.start && time < place.start + place.length))
+            .map(|item| item.key.clone())
+            .into_iter()
+            .collect()
+    }
+
+    fn edit_targets(&mut self, sound: bool, cx: &mut Context<Self>, change: impl Fn(&Item) -> Item) {
+        let mut timeline = self.current_timeline();
+        let keys = self.effect_targets(&timeline, sound);
 
         if keys.is_empty() {
             return;
         }
 
-        let tracks = timeline
-            .tracks
-            .iter()
-            .map(|track| Track {
-                items: track
-                    .items
-                    .iter()
-                    .map(|item| if keys.contains(&item.key) { shotpoet_editor::apply_filter(item, preset) } else { item.clone() })
-                    .collect(),
-                ..track.clone()
-            })
-            .collect();
+        for item in timeline.tracks.iter_mut().flat_map(|track| &mut track.items).filter(|item| keys.contains(&item.key)) {
+            *item = change(item);
+        }
 
-        self.change(Timeline { tracks, ratio: timeline.ratio }, None, cx);
+        self.change(timeline, None, cx);
+    }
+
+    /// 滤镜：用到选中的画面片段，没有选中时用到播放头处的主轨片段
+    pub fn apply_filter(&mut self, preset: Option<&str>, cx: &mut Context<Self>) {
+        self.edit_targets(false, cx, |item| shotpoet_editor::apply_filter(item, preset));
+    }
+
+    /// 效果包：第一个目标片段上没有时加上，已有时移除；滤镜包同时只用一个
+    pub fn apply_pack(&mut self, pack: &Pack, cx: &mut Context<Self>) {
+        let sound = pack.kind == PackKind::Audio;
+        let timeline = self.current_timeline();
+        let target = self.effect_targets(&timeline, sound).into_iter().next();
+        let used = timeline.tracks.iter().flat_map(|track| &track.items).any(|item| {
+            Some(&item.key) == target.as_ref() && item.fx.as_ref().is_some_and(|fx| fx.effects.iter().any(|effect| effect.id == pack.id))
+        });
+
+        self.edit_targets(sound, cx, |item| {
+            edit_fx(item, |fx| {
+                fx.effects.retain(|effect| {
+                    effect.id != pack.id
+                        && (used
+                            || pack.kind != PackKind::Filter
+                            || shotpoet_engine::pack(&effect.id).is_none_or(|other| other.kind != PackKind::Filter))
+                });
+
+                if !used {
+                    fx.effects.push(Effect { id: pack.id.clone(), ..Default::default() });
+                }
+            })
+        });
     }
 
     /// 读取工作台里片段素材的预览图（缩略图与封面）

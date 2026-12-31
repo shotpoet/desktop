@@ -17,9 +17,19 @@ ShotPoet 的剪辑预览、播放与导出使用 Concat 的引擎源码编译而
 | PFFFT | `https://bitbucket.org/jpommier/pffft`，Copyright (c) 2013 Julien Pommier，Copyright (c) 2004 the University Corporation for Atmospheric Research | FFTPACK 许可 |
 | MediaPipe Selfie Segmentation 模型 | `https://huggingface.co/onnx-community/mediapipe_selfie_segmentation` | Apache-2.0 |
 | MediaPipe BlazeFace (Full Range) 模型 | `https://huggingface.co/litert-community/MediaPipe-FaceDetector-BlazeFace-Full-Range`，由 Concat 转换为 ONNX | Apache-2.0 |
+| 效果缩略图的示意照片 | Sou Jest，`https://unsplash.com/photos/2v921tlqdXE` | Unsplash 许可 |
 | 文字字体 | Concat 源码的 `src/crates/concat-text/fonts/`，各字体的许可正文在同目录 | SIL OFL 1.1 或 Apache-2.0 |
 
 Bungee、Eigen 与 PFFFT 的源码和许可正文在 Concat 源码的 `src/crates/concat-stretch/third_party/`。
+
+## 使用时下载的模型
+
+抠像首次使用时从 Concat 的 GitHub Releases 下载模型，存入缓存目录的 `engine/cutout-models/`，不随安装包分发。
+
+| 模型 | 来源 | 许可 |
+| --- | --- | --- |
+| Robust Video Matting（MobileNetV3），用于人物 | `https://github.com/PeterL1n/RobustVideoMatting` | GPL-3.0 |
+| IS-Net，用于物体 | `https://github.com/xuebinqin/DIS`，ONNX 版本来自 `https://github.com/danielgatis/rembg` | Apache-2.0 |
 
 ## ONNX Runtime
 

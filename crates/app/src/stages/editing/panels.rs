@@ -1,16 +1,11 @@
-//! 素材栏的效果页（转场与滤镜）与文字页（文字预设与字幕）
+//! 素材栏的文字页（文字预设与字幕）
 
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use shotpoet_editor::{
-    FILTER_PRESETS, FontKey, OpeningText, TRANSITION_KINDS, TextPresetKey, TextStyle, TransitionPlace, edge_transition_kinds, openings,
-    text_presets,
-};
+use shotpoet_editor::{FontKey, OpeningText, TextPresetKey, TextStyle, openings, text_presets};
 
 use super::EditingStage;
-use super::timeline::{transition_label, transition_value};
-use super::widgets::{segmented, switch};
 use crate::i18n::{t, t_with};
 use crate::theme::{Palette, Typography};
 use crate::ui::icon;
@@ -31,133 +26,7 @@ fn sample_font(style: &TextStyle) -> Font {
     }
 }
 
-fn chip(id: impl Into<ElementId>, label: String, p: Palette) -> Stateful<Div> {
-    div()
-        .id(id)
-        .h(px(36.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .px_2()
-        .rounded(px(12.))
-        .bg(p.surface_hover)
-        .t_caption()
-        .text_color(p.primary)
-        .cursor_pointer()
-        .hover(move |style| style.bg(p.surface_pressed))
-        .child(label)
-}
-
-fn heading(label: String, p: Palette) -> Div {
-    div().px_1().t_caption_strong().text_color(p.secondary).child(label)
-}
-
 impl EditingStage {
-    /// 效果页：转场（先选位置：片头、接缝或片尾，再点无或各种转场；接缝可打开「应用到全部接缝」）与滤镜
-    pub(super) fn effects_tab(&mut self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
-        let place = self.place;
-        let all = self.all_joins;
-        let kinds = if place == TransitionPlace::Join { TRANSITION_KINDS.to_vec() } else { edge_transition_kinds() };
-        let places = [TransitionPlace::Intro, TransitionPlace::Join, TransitionPlace::Outro];
-        let options: Vec<(String, bool)> = places
-            .iter()
-            .map(|value| {
-                let key = match value {
-                    TransitionPlace::Intro => "agent.editing.places.intro",
-                    TransitionPlace::Join => "agent.editing.places.join",
-                    TransitionPlace::Outro => "agent.editing.places.outro",
-                };
-
-                (t(key), *value == place)
-            })
-            .collect();
-
-        let mut chips: Vec<AnyElement> = vec![
-            chip("transition-none", t("agent.editing.transitions.none"), p)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let all = this.all_joins;
-                    let place = this.place;
-                    this.store.update(cx, |store, cx| store.apply_transition(None, place, all, cx));
-                }))
-                .into_any_element(),
-        ];
-
-        for kind in kinds {
-            chips.push(
-                chip(SharedString::from(format!("transition-{}", transition_value(kind))), transition_label(kind), p)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let all = this.all_joins;
-                        let place = this.place;
-                        this.store.update(cx, |store, cx| store.apply_transition(Some(kind), place, all, cx));
-                    }))
-                    .into_any_element(),
-            );
-        }
-
-        let mut filters: Vec<AnyElement> = vec![
-            chip("filter-none", t("agent.editing.filters.none"), p)
-                .on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |store, cx| store.apply_filter(None, cx))))
-                .into_any_element(),
-        ];
-
-        for preset in FILTER_PRESETS {
-            filters.push(
-                chip(SharedString::from(format!("filter-{preset}")), t(&format!("agent.editing.filters.{preset}")), p)
-                    .on_click(cx.listener(move |this, _, _, cx| this.store.update(cx, |store, cx| store.apply_filter(Some(preset), cx))))
-                    .into_any_element(),
-            );
-        }
-
-        div()
-            .v_flex()
-            .gap_4()
-            .child(
-                div()
-                    .v_flex()
-                    .gap_2()
-                    .child(heading(t("agent.editing.transition"), p))
-                    .child(segmented(
-                        "transition-place",
-                        options,
-                        p,
-                        move |index, this, _, cx| {
-                            this.place = places[index];
-                            cx.notify();
-                        },
-                        cx,
-                    ))
-                    .child(div().grid().grid_cols(2).gap(px(6.)).children(chips))
-                    .when(place == TransitionPlace::Join, |column| {
-                        column.child(
-                            div()
-                                .id("all-joins")
-                                .h_flex()
-                                .h(px(32.))
-                                .px_1()
-                                .items_center()
-                                .justify_between()
-                                .t_caption()
-                                .text_color(p.primary)
-                                .cursor_pointer()
-                                .child(t("agent.editing.applyAllJoins"))
-                                .child(switch("all-joins-switch", all, p))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.all_joins = !this.all_joins;
-                                    cx.notify();
-                                })),
-                        )
-                    }),
-            )
-            .child(
-                div()
-                    .v_flex()
-                    .gap_2()
-                    .child(heading(t("agent.editing.filter"), p))
-                    .child(div().grid().grid_cols(2).gap(px(6.)).children(filters)),
-            )
-            .into_any_element()
-    }
-
     /// 文字页：上方为文字样式预设，点击放到播放头处；其下为片头模板，点击加到时间线开头；最下方为字幕
     pub(super) fn text_tab(&mut self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let store = self.store.read(cx);

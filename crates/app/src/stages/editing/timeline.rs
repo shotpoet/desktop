@@ -9,7 +9,7 @@ use gpui_kit::*;
 use shotpoet_editor::{
     DropTarget, DropTrack, Edit, Item, Lane, Layout, MaterialKind, Placement, SNAP_RANGE, SourceKind, Timeline, Track, TrackKind, TrimSide,
     drag_target_track, drop_target, edge_length, find_item, insert_index, keyframe_times, lane_at, move_in_main, move_item, snap_points,
-    snap_start, source_span, speed_of, transition_length, trimmed_clip,
+    snap_start, source_elapsed, source_span, speed_of, transition_length, trimmed_clip,
 };
 
 use super::widgets::{Tip as _, inset_ring, inset_ring2, tool_button};
@@ -1635,6 +1635,7 @@ impl EditingStage {
                         let tile_w = (tile_h * ratio).max(8.0);
                         let tiles = (width / tile_w).ceil().max(1.0) as usize;
                         let count = frames.len();
+                        let clip = item.clone();
 
                         canvas(
                             |_, _, _| (),
@@ -1642,7 +1643,7 @@ impl EditingStage {
                                 for index in 0..tiles {
                                     let x = index as f32 * tile_w;
                                     let center = x + tile_w / 2.0;
-                                    let time = start + (center as f64 / pps) * speed;
+                                    let time = start + source_elapsed(&clip, center as f64 / pps, length);
                                     let at = if duration_total > 0.0 {
                                         ((time / duration_total) * count as f64).floor().clamp(0.0, count as f64 - 1.0) as usize
                                     } else {
@@ -1668,7 +1669,7 @@ impl EditingStage {
             match self.media_peaks(file, cx) {
                 Some(peaks) if !peaks.is_empty() => {
                     let color = if muted { p.tertiary } else { p.accent };
-                    let span = length * speed;
+                    let clip = item.clone();
 
                     Some(
                         canvas(
@@ -1680,7 +1681,7 @@ impl EditingStage {
                                 let mut x = 0.0;
 
                                 while x < pixels {
-                                    let time = start + (x / pixels) as f64 * span;
+                                    let time = start + source_elapsed(&clip, f64::from(x / pixels) * length, length);
                                     let at = ((time * super::media::PEAKS_PER_SECOND) as usize).min(peaks.len() - 1);
                                     let bar = (peaks[at] * (bar_h - 2.0)).max(1.0);
 

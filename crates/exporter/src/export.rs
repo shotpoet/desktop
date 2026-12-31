@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use shotpoet_editor::Timeline;
-use shotpoet_engine::{Scene, Source};
+use shotpoet_engine::{Scene, Source, Step};
 use tokio_util::sync::CancellationToken;
 
 use crate::error::ExportError;
@@ -70,6 +70,8 @@ pub(crate) fn encoder_args(encoder: &str, bitrate: u64, fps: u32) -> Vec<String>
 
 /// 响度统一的目标：-14 LUFS，真峰值 -1 dBFS
 const LOUDNORM: &str = "loudnorm=I=-14:TP=-1:LRA=11";
+/// 分析素材占进度的比例
+const PREPARE: f64 = 0.3;
 /// 统一响度时先把混音压低，避免多条声音叠加后削顶
 const HEADROOM: f64 = 0.25;
 
@@ -156,6 +158,23 @@ pub fn export(
 
     at(0.0);
 
+    // 抠像与防抖先分析素材，占进度的前三成
+    let ready = match scene.preparation() {
+        Some(preparation) => {
+            preparation.run(&stop, |step| {
+                if cancel.is_cancelled() {
+                    stop.store(true, Ordering::Relaxed);
+                }
+
+                if let Step::Analysing(share) = step {
+                    at(share.min(1.0) * PREPARE);
+                }
+            })?;
+            PREPARE
+        }
+        None => 0.0,
+    };
+
     // 画面与声音同时渲染，任何一边失败时另一边停下
     let (drawn, mixed) = std::thread::scope(|scope| {
         let sound = scope.spawn(|| {
@@ -172,7 +191,7 @@ pub fn export(
                 stop.store(true, Ordering::Relaxed);
             }
 
-            at(share.min(1.0) * 0.95);
+            at(ready + share.min(1.0) * (0.95 - ready));
         });
 
         if drawn.is_err() {

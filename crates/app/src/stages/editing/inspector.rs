@@ -5,13 +5,16 @@ use gpui_kit::component::input::Textarea;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use shotpoet_editor::{
-    ColorField, CropSide, FILTER_PRESETS, Item, KeyframeProp, Layout, SourceKind, TEXT_COLORS, TEXT_MOTIONS, TEXT_OUT_MOTIONS,
-    TRANSITION_KINDS, TextAnimation, TextStyle, Timeline, TrackKind, Transform, Transition, TransitionKind, edge_transition_kinds,
-    find_item, has_keyframes, keyframe_at, overlay_transition_kinds, remove_keyframe, set_keyframe, set_value, value_at,
+    ColorField, CropSide, Effect, FILTER_PRESETS, Item, KeyframeProp, Layout, PACK_BASE, SourceKind, TEXT_COLORS, TEXT_MOTIONS,
+    TEXT_OUT_MOTIONS, TRANSITION_KINDS, TextAnimation, TextStyle, Timeline, TrackKind, Transform, Transition, TransitionKind,
+    edge_transition_kinds, find_item, has_keyframes, keyframe_at, overlay_transition_kinds, remove_keyframe, set_keyframe, set_value,
+    value_at,
 };
 
 use super::color::{ColorCallback, ColorPick, color_wheel};
 use super::panels::parse_color;
+use shotpoet_engine::{PackKind, packs};
+
 use super::timeline::{diamond, transition_label, transition_value};
 use super::widgets::{Tip as _, chip, field, inset_ring, reset_button, section, segmented, switch};
 use super::{EditingStage, Menu};
@@ -104,7 +107,8 @@ impl EditingStage {
         let first = track.is_main() && track.items.first().is_some_and(|entry| entry.key == key);
         let last = track.is_main() && track.items.last().is_some_and(|entry| entry.key == key);
 
-        let mut sections: Vec<AnyElement> = Vec::new();
+        // 已添加的效果排在最前
+        let mut sections: Vec<AnyElement> = Vec::from_iter(self.pack_section(&item, track.kind == TrackKind::Audio, p, cx));
 
         // 画面
         if visual {
@@ -112,6 +116,7 @@ impl EditingStage {
                 let key = key.clone();
                 reset_button("reset-picture", t("agent.editing.reset"), p).on_click(cx.listener(move |this, _, _, cx| {
                     this.edit_item(&key, &format!("reset:{key}"), cx, |item| Item {
+                        fx: shotpoet_editor::edit_fx(item, |fx| fx.blend = None).fx,
                         transform: None,
                         fit: None,
                         opacity: None,
@@ -244,6 +249,10 @@ impl EditingStage {
                     .into_any_element(),
             );
 
+            if !track.is_main() {
+                children.push(self.blend_field(&item, p, cx));
+            }
+
             if image {
                 let zoom = ((item.zoom.unwrap_or(1.0) - 1.0) * 100.0).round();
                 let slider_key = key.clone();
@@ -357,6 +366,7 @@ impl EditingStage {
                                 if item.key == key {
                                     if main {
                                         item.transition = None;
+                                        *item = shotpoet_editor::set_transition_pack(item, None);
                                     } else {
                                         item.enter = None;
                                         item.exit = None;
@@ -379,6 +389,7 @@ impl EditingStage {
                         t("agent.editing.places.intro"),
                         edge_transition_kinds(),
                         track.intro,
+                        None,
                         TransitionTarget::Track(main_key.clone(), true),
                         p,
                         cx,
@@ -391,10 +402,12 @@ impl EditingStage {
                         t("agent.editing.toNext"),
                         TRANSITION_KINDS.to_vec(),
                         item.transition,
+                        shotpoet_editor::transition_pack(&item),
                         TransitionTarget::Item(key.clone(), TransitionSlot::Join),
                         p,
                         cx,
                     ));
+                    children.extend(self.join_fields(&item, p, cx));
                 }
 
                 if last {
@@ -403,6 +416,7 @@ impl EditingStage {
                         t("agent.editing.places.outro"),
                         edge_transition_kinds(),
                         track.outro,
+                        None,
                         TransitionTarget::Track(main_key.clone(), false),
                         p,
                         cx,
@@ -414,6 +428,7 @@ impl EditingStage {
                     t("agent.editing.animationIn"),
                     overlay_transition_kinds(),
                     item.enter,
+                    None,
                     TransitionTarget::Item(key.clone(), TransitionSlot::Enter),
                     p,
                     cx,
@@ -423,6 +438,7 @@ impl EditingStage {
                     t("agent.editing.animationOut"),
                     overlay_transition_kinds(),
                     item.exit,
+                    None,
                     TransitionTarget::Item(key.clone(), TransitionSlot::Exit),
                     p,
                     cx,
@@ -523,12 +539,24 @@ impl EditingStage {
             sections.push(section(t("agent.editing.color"), Some(reset.into_any_element()), children, p).into_any_element());
         }
 
+        // 蒙版、抠像与防抖
+        if visual {
+            sections.push(self.mask_section(&item, p, cx));
+            sections.push(self.cutout_section(&item, p, cx));
+
+            if !image {
+                sections.push(self.stabilize_section(&item, p, cx));
+            }
+        }
+
         // 速度
         if timed {
             let reset = {
                 let key = key.clone();
                 reset_button("reset-speed", t("agent.editing.reset"), p).on_click(cx.listener(move |this, _, _, cx| {
-                    this.edit_item(&key, &format!("speed:{key}"), cx, |item| Item { speed: None, ..item.clone() })
+                    this.edit_item(&key, &format!("speed:{key}"), cx, |item| {
+                        shotpoet_editor::edit_fx(&Item { speed: None, ..item.clone() }, |fx| fx.curve = None)
+                    })
                 }))
             };
             let current = item.speed.unwrap_or(1.0);
@@ -579,6 +607,8 @@ impl EditingStage {
                     }))
                     .into_any_element(),
             );
+
+            children.push(self.curve_field(&item, p, cx));
 
             sections.push(section(t("agent.editing.speed"), Some(reset.into_any_element()), children, p).into_any_element());
         }
@@ -879,6 +909,7 @@ impl EditingStage {
         label: String,
         kinds: Vec<TransitionKind>,
         value: Option<Transition>,
+        pack: Option<&Effect>,
         target: TransitionTarget,
         p: Palette,
         cx: &mut Context<Self>,
@@ -886,17 +917,29 @@ impl EditingStage {
         let mut options = vec![(t("agent.editing.transitions.none"), String::new())];
         options.extend(kinds.iter().map(|kind| (transition_label(*kind), transition_value(*kind).to_owned())));
 
+        // 接缝另可选用转场包
+        if which == "join" {
+            options.extend(
+                packs()
+                    .iter()
+                    .filter(|pack| pack.kind == PackKind::Transition)
+                    .map(|pack| (super::effects::pack_name(pack), pack.id.clone())),
+            );
+        }
+
+        let pack = pack.map(|pack| pack.id.clone());
         let pick_target = target.clone();
         let select = self.select_field(
             &format!("transition-{which}"),
             options,
-            value.map(|value| transition_value(value.kind).to_owned()).unwrap_or_default(),
+            pack.clone().or_else(|| value.map(|value| transition_value(value.kind).to_owned())).unwrap_or_default(),
             p,
             move |this, picked, cx| {
-                let transition =
-                    transition_kind_of(picked).map(|kind| Transition { kind, duration: value.map_or(0.5, |value| value.duration) });
+                let pack = shotpoet_engine::pack(picked).map(|pack| pack.id.as_str());
+                let kind = if pack.is_some() { Some(PACK_BASE) } else { transition_kind_of(picked) };
+                let transition = kind.map(|kind| Transition { kind, duration: value.map_or(0.5, |value| value.duration) });
 
-                this.set_transition(&pick_target, transition, &format!("transitionKind-{which}"), cx);
+                this.set_transition(&pick_target, transition, pack, &format!("transitionKind-{which}"), cx);
             },
             cx,
         );
@@ -918,6 +961,7 @@ impl EditingStage {
                     this.set_transition(
                         &slider_target,
                         Some(Transition { duration, ..current }),
+                        pack.as_deref(),
                         &format!("transitionDuration-{which}"),
                         cx,
                     );
@@ -929,7 +973,14 @@ impl EditingStage {
         field(label, None, content, p).relative().child(self.measure(&format!("transition:{which}"))).into_any_element()
     }
 
-    fn set_transition(&mut self, target: &TransitionTarget, transition: Option<Transition>, tag: &str, cx: &mut Context<Self>) {
+    fn set_transition(
+        &mut self,
+        target: &TransitionTarget,
+        transition: Option<Transition>,
+        pack: Option<&str>,
+        tag: &str,
+        cx: &mut Context<Self>,
+    ) {
         let target = target.clone();
         let tag = tag.to_owned();
 
@@ -945,7 +996,14 @@ impl EditingStage {
                 TransitionTarget::Item(key, slot) => {
                     for item in timeline.tracks.iter_mut().flat_map(|track| track.items.iter_mut()).filter(|item| &item.key == key) {
                         match slot {
-                            TransitionSlot::Join => item.transition = transition,
+                            TransitionSlot::Join => {
+                                let kept =
+                                    item.fx.as_ref().and_then(|fx| fx.transition.clone()).filter(|effect| Some(effect.id.as_str()) == pack);
+                                let effect = kept.or_else(|| pack.map(|id| Effect { id: id.to_owned(), ..Default::default() }));
+
+                                item.transition = transition;
+                                *item = shotpoet_editor::set_transition_pack(item, effect);
+                            }
                             TransitionSlot::Enter => item.enter = transition,
                             TransitionSlot::Exit => item.exit = transition,
                         }
@@ -1511,7 +1569,7 @@ impl EditingStage {
     }
 
     /// 色板：七个预设色，`none` 时多一个「无」
-    fn swatches(
+    pub(super) fn swatches(
         &self,
         id: &str,
         value: Option<String>,
