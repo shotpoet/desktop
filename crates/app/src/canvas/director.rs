@@ -3,7 +3,10 @@
 use super::*;
 use motion::Frame;
 use scene::{aspect, camera_index, vector};
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::{Arc, atomic::AtomicUsize},
+    time::Instant,
+};
 
 mod capture;
 mod characters;
@@ -37,6 +40,16 @@ enum Mode {
     Joint,
 }
 
+/// 同一项的连续改动按它并为一步撤销
+#[derive(Clone, PartialEq)]
+enum Token {
+    Number(fields::Target),
+    Name(String),
+}
+
+const MERGE: Duration = Duration::from_millis(800);
+const HISTORY: usize = 100;
+
 #[derive(PartialEq)]
 enum Issue {
     SaveFailed,
@@ -53,7 +66,7 @@ pub(super) struct Studio {
     picking: Option<characters::Picker>,
     number: Option<fields::Editor>,
     slider: Option<fields::Slider>,
-    last_number: Option<(fields::Target, Instant)>,
+    last_edit: Option<(Token, Instant)>,
     action: usize,
     capture: Option<capture::Capture>,
     action_bounds: ui::popup::BoundsCell,
@@ -72,6 +85,8 @@ pub(super) struct Studio {
     submitted: Option<Value>,
     forking: bool,
     finish: Option<bool>,
+    // 由这次打开发起的渲染，进行期间不改动场景
+    job: Option<Arc<AtomicUsize>>,
     issue: Option<Issue>,
     failures: u8,
     retry: Option<Task<()>>,
@@ -81,14 +96,16 @@ pub(super) struct Studio {
     naming: Option<(String, Entity<InputState>)>,
     preview: Option<Arc<RenderImage>>,
     inset: Option<Arc<RenderImage>>,
-    last_frame: Option<(Value, Frame, Stage)>,
+    // 末项表示画面已经按平滑质量绘制
+    last_frame: Option<(Value, Frame, Stage, bool)>,
     rendering: Option<Task<()>>,
 }
 
-fn preview(world: &mut render::World, scene: &Value, at: &Value, ratio: f32, edge: f32, guides: bool) -> Arc<RenderImage> {
+fn preview(world: &render::World, scene: &Value, at: &Value, ratio: f32, edge: f32, guides: bool, smooth: bool) -> Arc<RenderImage> {
     let width = (edge * ratio.min(1.)).round().max(1.) as u32;
     let height = (edge / ratio.max(1.)).round().max(1.) as u32;
-    let mut image = world.draw(scene, at, if guides { "free" } else { "color" }, width, height);
+    let kind = if guides { "free" } else { "color" };
+    let mut image = if smooth { world.picture(scene, at, kind, width, height) } else { world.draw(scene, at, kind, width, height) };
     if guides {
         render::trails(&mut image, scene, at);
     }
@@ -109,7 +126,7 @@ impl Studio {
             picking: None,
             number: None,
             slider: None,
-            last_number: None,
+            last_edit: None,
             action: 0,
             capture: None,
             action_bounds: Default::default(),
@@ -131,6 +148,7 @@ impl Studio {
             submitted: None,
             forking: false,
             finish: None,
+            job: None,
             issue: None,
             failures: 0,
             retry: None,
@@ -145,6 +163,11 @@ impl Studio {
         }
     }
 
+    /// 保存、另存或渲染期间不接受改动
+    fn locked(&self) -> bool {
+        self.forking || self.finish.is_some() || self.job.is_some()
+    }
+
     fn normalize(&mut self) {
         self.shot = self.shot.min(array(&active(&self.scene)["keys"]).len().saturating_sub(1));
         self.item = self.item.filter(|&i| i < array(&self.scene["items"]).len());
@@ -157,14 +180,30 @@ impl Studio {
 
     fn checkpoint(&mut self, old: Value) {
         if self.scene != old {
-            self.last_number = None;
-            if self.before.len() >= 80 {
+            self.last_edit = None;
+            if self.before.len() >= HISTORY {
                 self.before.remove(0);
             }
             self.before.push(old);
             self.after.clear();
             self.normalize();
         }
+    }
+
+    /// 与上一次同属一项且间隔不超过 `MERGE` 的改动并入同一步
+    fn edit_as(&mut self, token: Token, edit: impl FnOnce(&mut Self)) {
+        let join = self.last_edit.as_ref().is_some_and(|(last, at)| *last == token && at.elapsed() < MERGE);
+        let old = self.scene.clone();
+        edit(self);
+        if self.scene == old {
+            return;
+        }
+        if join {
+            self.normalize()
+        } else {
+            self.checkpoint(old)
+        }
+        self.last_edit = Some((token, Instant::now()));
     }
 
     fn current(&self) -> &Value {
@@ -274,7 +313,9 @@ impl Canvas {
         self.pause_cut(cx);
         self.panel = None;
         self.drag = None;
-        self.director = Some(Studio::new(id, scene));
+        let mut studio = Studio::new(id, scene);
+        studio.job = self.director_job.as_ref().filter(|job| job.node == studio.id).map(output::Job::ticket);
+        self.director = Some(studio);
         cx.notify();
     }
 
@@ -287,7 +328,7 @@ impl Canvas {
         {
             return Some(image.clone());
         }
-        let image = preview(&mut render::World::new(scene, Frame::Start), scene, at, aspect(scene), 320., false);
+        let image = preview(&render::World::new(scene, Frame::Start), scene, at, aspect(scene), 320., false, false);
         if cache.len() >= 128 {
             cache.clear();
         }
@@ -312,11 +353,15 @@ impl Canvas {
         if self.read_only {
             return;
         }
-        let Some(d) = self.director.as_mut().filter(|d| d.finish.is_none() && !d.forking) else { return };
+        let Some(d) = self.director.as_mut().filter(|d| !d.locked()) else { return };
         let old = d.scene.clone();
         edit(d);
         d.checkpoint(old);
-        if d.issue.is_some() {
+        self.scene_edited(cx);
+    }
+
+    fn scene_edited(&mut self, cx: &mut Context<Self>) {
+        if self.director.as_ref().is_some_and(|d| d.issue.is_some()) {
             self.director_sync(cx);
         }
         self.plan_save(cx);
@@ -347,9 +392,11 @@ impl Canvas {
             let patch = json!({"nodes":[{"key":d.id,"scene":d.scene,"expectScene":d.original}]});
             self.change(patch, cx);
         } else if let Some(export) = d.finish {
-            let d = self.director.take().unwrap();
+            d.finish = None;
             if self.owner() && export {
-                self.render_director(d, cx);
+                self.render_director(cx);
+            } else {
+                self.director = None;
             }
         }
         cx.notify();
@@ -474,24 +521,31 @@ impl Canvas {
 
     fn director_preview(&mut self, at: &Value, frame: Frame, stage: Stage, cx: &mut Context<Self>) {
         let d = self.director.as_mut().unwrap();
-        if d.rendering.is_some() || d.last_frame.as_ref().is_some_and(|(key, old, size)| key == at && *old == frame && *size == stage) {
+        if d.rendering.is_some() {
             return;
         }
-        d.last_frame = Some((at.clone(), frame, stage));
+        // 视角变化时先画一版，停下后再补平滑的一版
+        let still = d.playing.is_none() && d.drag.is_none() && d.slider.is_none();
+        let drawn = d.last_frame.as_ref().filter(|(key, old, size, _)| key == at && *old == frame && *size == stage).map(|last| last.3);
+        if drawn == Some(true) || (drawn.is_some() && !still) {
+            return;
+        }
+        let smooth = drawn.is_some();
+        d.last_frame = Some((at.clone(), frame, stage, smooth));
         let scene = d.playing.as_ref().map_or_else(|| Arc::new(d.scene.clone()), |(_, scene)| Arc::clone(scene));
         let inset = d.free.then(|| match frame {
             Frame::At(progress) => motion::camera_at(active(&scene), progress),
             _ => d.current().clone(),
         });
         let at = stage.lens(d, at);
-        let edge = if d.playing.is_some() || d.drag.is_some() || d.slider.is_some() { 560. } else { 1024. };
+        let edge = if still { 1024. } else { 560. };
         d.rendering = Some(cx.spawn(async move |this, cx| {
             let (image, inset) = cx
                 .background_executor()
                 .spawn(async move {
-                    let mut world = render::World::new(&scene, frame);
-                    let image = preview(&mut world, &scene, &at, stage.width / stage.height, edge, inset.is_some());
-                    (image, inset.map(|key| preview(&mut world, &scene, &key, aspect(&scene), 280., false)))
+                    let world = render::World::new(&scene, frame);
+                    let image = preview(&world, &scene, &at, stage.width / stage.height, edge, inset.is_some(), smooth);
+                    (image, inset.map(|key| preview(&world, &scene, &key, aspect(&scene), 280., false, smooth)))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {

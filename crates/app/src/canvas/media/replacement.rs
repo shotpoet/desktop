@@ -117,7 +117,12 @@ impl Replacement {
     }
 
     fn selected(&self, canvas: &Canvas, cx: &App) -> bool {
-        canvas.replace_target().is_some_and(|n| key(n) == self.id) && self.current(canvas, cx) && !self.unsaved(canvas)
+        canvas.replace_target().is_some_and(|n| key(n) == self.id) && self.settled(canvas, cx)
+    }
+
+    /// 原节点未变、没有未保存的内容，也没有其他任务在处理它
+    fn settled(&self, canvas: &Canvas, cx: &App) -> bool {
+        self.current(canvas, cx) && !self.unsaved(canvas) && !canvas.slots.on(&self.id)
     }
 
     pub(in crate::canvas) fn kind(&self) -> &str {
@@ -138,10 +143,10 @@ impl Replacement {
 
 impl Canvas {
     pub(in crate::canvas) fn start_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.fetching || self.busy || !self.can_import(cx) {
+        if self.busy || !self.can_import(cx) {
             return;
         }
-        let Some(node) = self.replace_target() else { return };
+        let Some(node) = self.replace_target().filter(|node| !self.slots.on(key(node))) else { return };
         let expected = Replacement::capture(self, node, cx);
         if expected.unsaved(self) {
             self.flush_inspector(cx);
@@ -164,7 +169,7 @@ impl Canvas {
     }
 
     fn take_replacement(&mut self, cx: &mut Context<Self>) -> Option<Replacement> {
-        if self.fetching || self.busy || !self.can_import(cx) {
+        if self.busy || !self.can_import(cx) {
             return None;
         }
         let expected = self.library.replacement.take()?;

@@ -129,7 +129,7 @@ impl Field {
 
 impl Target {
     fn current(&self, d: &Studio) -> bool {
-        if *self != self.field.target(d) || d.forking || d.finish.is_some() {
+        if *self != self.field.target(d) || d.locked() {
             return false;
         }
         match self.field {
@@ -177,19 +177,8 @@ impl Canvas {
         if target.field.value(d) == target.field.clamp(value) as f32 {
             return;
         }
-        let join = d.last_number.as_ref().is_some_and(|(old, time)| old == target && time.elapsed() < Duration::from_millis(800));
-        let before = (!join).then(|| d.scene.clone());
-        target.field.set(d, value);
-        if let Some(before) = before {
-            d.checkpoint(before);
-        } else {
-            d.normalize();
-        }
-        d.last_number = Some((target.clone(), Instant::now()));
-        if d.issue.is_some() {
-            self.director_sync(cx);
-        }
-        self.plan_save(cx);
+        d.edit_as(Token::Number(target.clone()), |d| target.field.set(d, value));
+        self.scene_edited(cx);
     }
 
     fn start_number(&mut self, target: &Target, window: &mut Window, cx: &mut Context<Self>) {

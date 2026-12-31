@@ -8,7 +8,7 @@ use super::super::{active, aspect, motion, new_key};
 use super::{Frame, Value, World};
 
 pub(in crate::canvas::director) fn video(
-    world: &mut World,
+    world: &World,
     scene: &Value,
     skeleton: bool,
     cancel: &CancellationToken,
@@ -76,14 +76,25 @@ pub(in crate::canvas::director) fn video(
     let mut child = cmd.arg(&file).stdin(Stdio::piped()).stdout(Stdio::null()).spawn()?;
     let encoded = (|| -> anyhow::Result<()> {
         let mut input = child.stdin.take().ok_or_else(|| anyhow::anyhow!("ffmpeg stdin"))?;
-        for i in 0..frames {
-            anyhow::ensure!(!cancel.is_cancelled());
+        let picture = |i: u64| {
             let time = i as f32 / (frames - 1) as f32;
             let key = motion::camera_at(camera, time);
-            let mut sampled = moving.then(|| World::new(scene, Frame::At(time)));
-            let image = sampled.as_mut().unwrap_or(world).draw(scene, &key, kind, w, h);
-            input.write_all(image.data())?;
-            progress((i + 1) as f32 / frames as f32);
+            let sampled = moving.then(|| World::new(scene, Frame::At(time)));
+            sampled.as_ref().unwrap_or(world).picture(scene, &key, kind, w, h)
+        };
+        // 相邻几帧同时绘制，按顺序写入
+        let workers = std::thread::available_parallelism().map_or(1, |n| n.get() / 2).clamp(1, 4) as u64;
+        for start in (0..frames).step_by(workers as usize) {
+            anyhow::ensure!(!cancel.is_cancelled());
+            let images = std::thread::scope(|scope| {
+                let picture = &picture;
+                let tasks: Vec<_> = (start..frames.min(start + workers)).map(|i| scope.spawn(move || picture(i))).collect();
+                tasks.into_iter().map(|task| task.join()).collect::<Vec<_>>()
+            });
+            for (i, image) in (start + 1..).zip(images) {
+                input.write_all(image.map_err(|_| anyhow::anyhow!("frame"))?.data())?;
+                progress(i as f32 / frames as f32);
+            }
         }
         Ok(())
     })();

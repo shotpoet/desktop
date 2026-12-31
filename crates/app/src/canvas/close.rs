@@ -84,7 +84,7 @@ impl Canvas {
         self.begin_exit(Destination::Native(exit), cx);
     }
 
-    /// 立即退出会丢失内容或中断保存。画布视口和后台读取不计入
+    /// 立即退出会丢失内容或中断保存。画布视口不计入
     #[cfg(target_os = "macos")]
     pub(crate) fn unsaved(&self, cx: &App) -> bool {
         self.preset_writing()
@@ -94,6 +94,7 @@ impl Canvas {
             || self.renaming_item(cx)
             || self.cut_unsaved(cx)
             || self.writing_content()
+            || self.slots.active()
             || self.comment_saving()
             || self.assistant_saving()
             || self.library.saving()
@@ -191,7 +192,7 @@ impl Canvas {
         if self.busy
             || (!self.writes.is_empty() && !self.writes_stalled())
             || self.sending_work()
-            || self.fetching
+            || self.slots.active()
             || self.comment_saving()
             || self.assistant_saving()
             || self.library.saving()

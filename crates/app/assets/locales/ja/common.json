@@ -86,6 +86,7 @@
     "sourceFps": "元のまま",
     "smoothFps": "{count} fps",
     "confirm": "開始",
+    "rights": "編集する権利のある画像だけを使用してください",
     "inpaint": "部分描き直し",
     "erase": "消去",
     "outpaint": "画像を拡張",

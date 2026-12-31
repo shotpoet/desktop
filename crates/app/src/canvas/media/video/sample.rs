@@ -153,12 +153,12 @@ impl Canvas {
     }
 
     fn start_sample(&mut self, sample: Sample, price: Price, cx: &mut Context<Self>) {
-        if self.fetching || self.loading || !sample.selected(self) {
+        if self.slots.held(&sample.node, Op::Finalize) || self.loading || !sample.selected(self) {
             return toast::error(cx, t("canvas.history.changed"));
         }
         let scope = Scope::new(self, cx);
         let epoch = self.access_epoch;
-        self.fetching = true;
+        let slot = self.slots.take(&sample.node, Op::Finalize);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let review = scope.clone();
@@ -175,7 +175,7 @@ impl Canvas {
                 }
                 let result = checked.and_then(|(profile, models, snapshot)| {
                     let snapshot = this.check_media_access(snapshot, cx)?;
-                    if !scope.current(this, cx) || !sample.selected(this) || !sample.matches(this, &snapshot) {
+                    if !scope.current(this, cx) || this.closing || !sample.current(this) || !sample.matches(this, &snapshot) {
                         return Err(Error::Server(t("canvas.history.changed")));
                     }
                     this.prepare_sample(&sample, &price, &profile, &models, cx)
@@ -201,7 +201,7 @@ impl Canvas {
                 if epoch != this.access_epoch {
                     return;
                 }
-                this.fetching = false;
+                drop(slot);
                 cx.notify();
                 if !scope.current(this, cx) {
                     return this.sample_failed(Error::WorkspaceGone, cx);
@@ -278,7 +278,6 @@ impl Canvas {
     }
 
     fn sample_failed(&mut self, error: Error, cx: &mut Context<Self>) {
-        self.fetching = false;
         self.cancel_close();
         match error {
             Error::Unauthorized => self.store.update(cx, |_, cx| cx.emit(SessionExpired)),

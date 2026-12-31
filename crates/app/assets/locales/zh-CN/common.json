@@ -86,6 +86,7 @@
     "sourceFps": "保持原帧率",
     "smoothFps": "{count} 帧/秒",
     "confirm": "开始处理",
+    "rights": "只能处理你有权修改的图片",
     "inpaint": "局部重绘",
     "erase": "擦除",
     "outpaint": "扩图",

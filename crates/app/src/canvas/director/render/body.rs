@@ -89,7 +89,7 @@ pub(super) fn figure(item: &Value) -> Figure {
     Figure { bones, marks: mark.map(place), joints: joints.map(|(p, m)| (place(p), compose(orient, m))) }
 }
 
-pub(super) fn skeleton(target: &mut Pixmap, view: &View, figures: &mut [[V; 18]]) {
+pub(super) fn skeleton(target: &mut Pixmap, view: &View, figures: &[[V; 18]]) {
     use tiny_skia::{Color, FillRule, LineCap, Paint, PathBuilder, Stroke, Transform};
     const LINKS: [(usize, usize); 17] = [
         (1, 2),
@@ -122,6 +122,7 @@ pub(super) fn skeleton(target: &mut Pixmap, view: &View, figures: &mut [[V; 18]]
         Color::from_rgba8(r, g, b, alpha)
     };
     target.fill(Color::BLACK);
+    let mut figures = figures.to_vec();
     figures.sort_by(|a, b| view.local(b[1])[2].total_cmp(&view.local(a[1])[2]));
     for marks in figures {
         let local = marks.map(|v| view.local(v));

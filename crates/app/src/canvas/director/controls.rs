@@ -50,6 +50,15 @@ impl Studio {
         self.playing = None;
     }
 
+    /// 选中当前机位的一个关键帧，画面停在原来的视角
+    fn select_key(&mut self, shot: usize) {
+        self.deselect();
+        self.mode = Mode::Camera;
+        self.shot = shot;
+        self.playing = None;
+        self.last_frame = None;
+    }
+
     fn duplicate_item(&mut self) {
         let Some(i) = self.item else { return };
         let items = self.scene["items"].as_array_mut().unwrap();
@@ -63,14 +72,7 @@ impl Studio {
             step["position"][0] = json!((num(&step["position"][0]) + 0.6).min(1000.));
         }
         copy.as_object_mut().unwrap().remove("source");
-        let kind = match copy["kind"].as_str() {
-            Some("figure") => "figure",
-            Some("sphere") => "kinds.sphere",
-            Some("cone") => "kinds.cone",
-            Some("cylinder") => "kinds.cylinder",
-            _ => "kinds.box",
-        };
-        copy["name"] = json!(name_for(items, kind));
+        copy["name"] = json!(scene::copy_name(items, copy["name"].as_str().unwrap_or_default()));
         self.item = Some(items.len());
         self.action = 0;
         items.push(copy);
@@ -92,10 +94,7 @@ impl Studio {
         let keys = self.camera()["keys"].as_array_mut().unwrap();
         if keys.len() > 1 {
             keys.remove(shot);
-            self.shot = shot.saturating_sub(1);
-            self.item = None;
-            self.mode = Mode::Camera;
-            self.select_view(false);
+            self.select_key(shot.saturating_sub(1));
         }
     }
 
@@ -116,7 +115,7 @@ impl Canvas {
         let id = object["id"].as_str().unwrap_or_default().to_owned();
         if d.naming.as_ref().is_none_or(|(current, _)| current != &id) {
             let name = object["name"].as_str().unwrap_or_default().to_owned();
-            let input = cx.new(|cx| InputState::new(window, cx).default_value(name).validate(|s, _| s.chars().count() <= 40));
+            let input = cx.new(|cx| InputState::new(window, cx).default_value(name).validate(|s, _| s.chars().count() <= scene::NAME_MAX));
             d.naming = Some((id.clone(), input.clone()));
             cx.subscribe_in(&input, window, move |this, input, event: &InputEvent, window, cx| {
                 if this.director.as_ref().and_then(|d| d.naming.as_ref()).is_none_or(|(_, current)| current != input) {
@@ -126,13 +125,18 @@ impl Canvas {
                     this.focus.focus(window, cx);
                 }
                 if matches!(event, InputEvent::Change) {
+                    if this.read_only {
+                        return;
+                    }
+                    let Some(d) = this.director.as_mut().filter(|d| !d.locked()) else { return };
                     let value = input.read(cx).value().to_string();
-                    this.edit_scene(cx, |d| {
+                    d.edit_as(Token::Name(id.clone()), |d| {
                         let target = if let Some(n) = d.item { &mut d.scene["items"][n] } else { d.camera() };
                         if target["id"] == id {
                             target["name"] = json!(value);
                         }
                     });
+                    this.scene_edited(cx);
                 }
             })
             .detach();
@@ -183,7 +187,7 @@ impl Canvas {
                     .when(d.item == Some(i), |s| s.bg(p.surface_pressed))
                     .hover(|s| s.bg(p.surface_hover))
                     .child(div().size(px(11.)).rounded_full().bg(rgb(color)))
-                    .child(div().min_w_0().flex_1().truncate().t_small().child(item["name"].as_str().unwrap_or_default().to_owned()))
+                    .child(div().min_w_0().flex_1().truncate().t_small().child(scene::item_name(item)))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.focus.focus(window, cx);
                         if let Some(d) = &mut this.director {
@@ -201,10 +205,7 @@ impl Canvas {
                     cx.listener(move |this, _, window, cx| {
                         this.focus.focus(window, cx);
                         let switch = |d: &mut Studio| {
-                            d.select_view(false);
-                            d.item = None;
-                            d.mode = Mode::Camera;
-                            d.shot = 0;
+                            d.select_key(0);
                             d.scene["active"] = d.scene["cameras"][i]["id"].clone();
                         };
                         if !this.read_only {
@@ -229,11 +230,8 @@ impl Canvas {
                             let name = name_for(array(&d.scene["cameras"]), "camera");
                             let fov = if d.free { 45. } else { num(&active(&d.scene)["fov"]) };
                             let camera = json!({"id":id,"name":name,"fov":fov,"keys":[d.frame(window).0],"seconds":5});
-                            d.select_view(false);
                             d.scene["cameras"].as_array_mut().unwrap().push(camera);
-                            d.item = None;
-                            d.shot = 0;
-                            d.mode = Mode::Camera;
+                            d.select_key(0);
                             d.scene["active"] = json!(id);
                         })
                     },
@@ -400,11 +398,12 @@ impl Canvas {
             if figure {
                 let mut poses = chips();
                 for name in POSES {
-                    poses = poses.child(choice(name, title(&format!("poses.{name}")), current["pose"] == pose(name), p).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.edit_scene(cx, |d| motion::step_mut(&mut d.scene["items"][i], d.action)["pose"] = pose(name))
-                        }),
-                    ));
+                    poses =
+                        poses.child(choice(name, title(&format!("poses.{name}")), scene::has_pose(&current["pose"], name), p).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.edit_scene(cx, |d| motion::step_mut(&mut d.scene["items"][i], d.action)["pose"] = pose(name))
+                            }),
+                        ));
                 }
                 panel = panel
                     .child(label(title("pose"), p))
@@ -414,7 +413,7 @@ impl Canvas {
                             .icon("type-video")
                             .small()
                             .fill()
-                            .disabled(d.finish.is_some() || d.forking || d.issue.is_some())
+                            .disabled(d.locked() || d.issue.is_some())
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.focus.focus(window, cx);
                                 this.open_pose(cx);
@@ -536,9 +535,8 @@ impl Canvas {
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.focus.focus(window, cx);
                         if let Some(d) = &mut this.director {
+                            d.select_key(d.shot);
                             d.select_view(false);
-                            d.item = None;
-                            d.mode = Mode::Camera;
                             cx.notify();
                         }
                     })),
@@ -614,8 +612,7 @@ impl Canvas {
             }
             header = header.child(tool(glyph, glyph, label, false, p).on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(d) = &mut this.director
-                    && !d.forking
-                    && d.finish.is_none()
+                    && !d.locked()
                     && d.drag.is_none()
                     && d.slider.is_none()
                 {
@@ -629,13 +626,12 @@ impl Canvas {
         }
         if editable {
             header = header.child(
-                button::outline("d-save", t("common.save"))
-                    .small()
-                    .disabled(d.finish.is_some() || d.forking || d.retry.is_some() || conflict)
-                    .on_click(cx.listener(|this, _, window, cx| {
+                button::outline("d-save", t("common.save")).small().disabled(d.locked() || d.retry.is_some() || conflict).on_click(
+                    cx.listener(|this, _, window, cx| {
                         this.focus.focus(window, cx);
                         this.save_director(Some(false), cx);
-                    })),
+                    }),
+                ),
             );
         }
         let mut ratios = chips();
@@ -703,10 +699,7 @@ impl Canvas {
                 move |this, _, window, cx| {
                     this.focus.focus(window, cx);
                     if let Some(d) = &mut this.director {
-                        d.shot = i;
-                        d.select_view(false);
-                        d.item = None;
-                        d.mode = Mode::Camera;
+                        d.select_key(i);
                         cx.notify();
                     }
                 },
@@ -721,10 +714,7 @@ impl Canvas {
                         let keys = d.camera()["keys"].as_array_mut().unwrap();
                         if keys.len() < 12 {
                             keys.insert(shot, at.clone());
-                            d.shot = shot;
-                            d.item = None;
-                            d.mode = Mode::Camera;
-                            d.select_view(false);
+                            d.select_key(shot);
                         }
                     })
                 })))
@@ -800,7 +790,7 @@ impl Canvas {
                         let item = &d.scene["items"][i];
                         let count = array(&item["steps"]).len();
                         side.child(label(title("name"), p))
-                            .child(item["name"].as_str().unwrap_or_default().to_owned())
+                            .child(scene::item_name(item))
                             .when(item["kind"] == "figure" && !item["source"].is_null(), |side| {
                                 side.child(label(title("character"), p)).child(self.character_picker(item, p, cx))
                             })
@@ -808,9 +798,12 @@ impl Canvas {
                     })
             })
             .when(owner, |side| {
+                if let Some(status) = self.render_status(p, cx) {
+                    return side.child(status);
+                }
                 side.child(choices).child(
                     button::primary("d-render", t_with("canvas.director.renderCount", &[("count", d.outputs.len().to_string())]))
-                        .disabled(d.outputs.is_empty() || d.finish.is_some() || self.fetching || d.issue.is_some() || d.failures > 0)
+                        .disabled(d.outputs.is_empty() || d.locked() || self.director_job.is_some() || d.issue.is_some() || d.failures > 0)
                         .fill()
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.focus.focus(window, cx);
@@ -861,7 +854,7 @@ impl Canvas {
                     (false, "left" | "right") if d.item.is_some() => {
                         d.select_step(if key.key == "left" { d.action.saturating_sub(1) } else { d.action + 1 });
                     }
-                    _ if this.read_only => return,
+                    _ if this.read_only || d.job.is_some() => return,
                     (true, "z") => {
                         d.step(!key.modifiers.shift);
                         if d.issue.is_some() {

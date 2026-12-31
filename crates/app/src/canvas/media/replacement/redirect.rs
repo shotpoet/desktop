@@ -109,7 +109,7 @@ impl Canvas {
     }
 
     pub(super) fn redirect_to(&mut self, expected: Replacement, mut target: Value, asset: &str, fresh: bool, cx: &mut Context<Self>) {
-        if self.busy || self.fetching || !self.can_import(cx) || !self.realtime() || !expected.scope.current(self, cx) {
+        if self.busy || self.slots.on(&expected.id) || !self.can_import(cx) || !self.realtime() || !expected.scope.current(self, cx) {
             return;
         }
         self.panel = None;

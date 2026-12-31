@@ -5,6 +5,7 @@ use crate::canvas::{
     Snapshot,
     edit::input,
     layout::{key, media, output, output_ready},
+    media::Op,
 };
 use futures::StreamExt as _;
 use render::{Clock, Event};
@@ -361,8 +362,12 @@ impl Canvas {
             })
     }
 
+    fn uploading_motion(&self) -> bool {
+        self.inspector.active.as_ref().is_some_and(|edit| self.slots.held(&edit.key, Op::Motion))
+    }
+
     fn motion_saved(&self) -> bool {
-        !self.fetching && !self.busy && !self.loading && !self.refresh_pending && self.motion_current()
+        !self.uploading_motion() && !self.busy && !self.loading && !self.refresh_pending && self.motion_current()
     }
 
     fn start_motion(&mut self, preview: bool, cx: &mut Context<Self>) {
@@ -420,7 +425,7 @@ impl Canvas {
             }
             Event::Progress(value) => studio.progress = Some(value),
             Event::Video(data) => {
-                if self.fetching || !self.owner() || !self.motion_current() || self.motion_source().as_ref() != Some(source) {
+                if self.uploading_motion() || !self.owner() || !self.motion_current() || self.motion_source().as_ref() != Some(source) {
                     self.cancel_motion(true, cx);
                 } else {
                     self.upload_motion(source.clone(), data, cx);
@@ -462,6 +467,7 @@ impl Canvas {
         let client = self.client(cx);
         self.derive_media(
             source,
+            Op::Motion,
             async move {
                 let file = UploadFile::bytes(format!("{name}.mp4"), data);
                 match client.upload(&file).await {

@@ -199,7 +199,7 @@ impl Canvas {
     }
 
     fn choose_prompt_item(&mut self, item: &Choice, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.inspector.mentions.open || self.inspector.mentions.checking.is_some() || self.busy || self.fetching {
+        if !self.inspector.mentions.open || self.inspector.mentions.checking.is_some() || self.busy {
             return;
         }
         let Some((range, query)) = self.prompt_query(cx) else { return };
@@ -236,7 +236,7 @@ impl Canvas {
             let _ = this.update(cx, |this, cx| {
                 this.inspector.mentions.checking = None;
                 cx.notify();
-                if epoch != this.access_epoch || !pending.valid(this, cx) || this.busy || this.fetching {
+                if epoch != this.access_epoch || !pending.valid(this, cx) || this.busy {
                     return;
                 }
                 match result {

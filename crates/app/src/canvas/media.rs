@@ -7,12 +7,14 @@ mod asset;
 mod download;
 mod extract;
 mod replacement;
+mod slots;
 mod tasks;
 mod video;
 
 pub(super) use asset::Asset;
 pub(super) use extract::{Derivative, Placement};
 pub(super) use replacement::{Redirect, Replacement};
+pub(super) use slots::{Op, Slots};
 pub(super) use tasks::{Scope, member_limit};
 pub(super) use video::erase::EraseState;
 
@@ -66,7 +68,7 @@ impl Canvas {
                         button::outline("draft-existing", t(label))
                             .small()
                             .icon("replace")
-                            .busy(self.fetching)
+                            .busy(self.slots.held(key(node), Op::Replace))
                             .disabled(self.busy || self.in_run(key(node)))
                             .on_click(cx.listener(|this, _, window, cx| this.start_replace(window, cx))),
                     )
@@ -114,7 +116,7 @@ pub(super) struct VideoFile {
 /// 对来源的引用固定到所选输出。异步处理期间节点可能换过版本或被替换
 #[derive(Clone)]
 pub(super) struct Original {
-    node: String,
+    pub(super) node: String,
     output: String,
     index: usize,
     generation: Value,
