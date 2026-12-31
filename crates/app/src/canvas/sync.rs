@@ -145,7 +145,9 @@ pub(super) enum Completion {
     Draft { retried: bool },
     Version(EntityId, Value),
     Attach(imports::Attachment),
+    Link(imports::Attachment),
     Imported,
+    Uploaded(u64),
     MarkedStill,
 }
 
@@ -308,7 +310,7 @@ impl Canvas {
         self.anchor = None;
         self.sources.clear();
         self.copy = Default::default();
-        self.imports = imports::Imports::default();
+        self.imports.clear(cx);
         self.director = None;
         self.director_job = None;
         self.director_thumbs.borrow_mut().clear();
@@ -639,6 +641,7 @@ impl Canvas {
             self.watch = None;
         }
         self.sync_media(cx);
+        self.settle_imports(cx);
     }
 
     fn sync_media(&mut self, cx: &mut Context<Self>) {
@@ -1016,6 +1019,17 @@ impl Canvas {
         self.enqueue_import(nodes, vec![], Some(attachment.map_or(Completion::Imported, Completion::Attach)), None, cx);
     }
 
+    pub(super) fn send_upload(&mut self, node: Value, batch: u64, cx: &mut Context<Self>) {
+        self.enqueue_import(vec![node], vec![], Some(Completion::Uploaded(batch)), None, cx);
+    }
+
+    pub(super) fn send_link(&mut self, patch: Value, link: imports::Attachment, cx: &mut Context<Self>) {
+        let body = json!({"nodes":[patch],"layoutVersion":LAYOUT_VERSION});
+        let mut command = Command::new(Method::PATCH, self.endpoint("nodes"), body);
+        command.on_success = Some(Box::new(Completion::Link(link)));
+        self.enqueue(command, Direction::Normal, cx);
+    }
+
     pub(super) fn send_derived(&mut self, nodes: Vec<Value>, source: media::Derivative, marked: bool, cx: &mut Context<Self>) {
         self.enqueue_import(nodes, vec![], marked.then_some(Completion::MarkedStill), Some(Guard::Derive(source)), cx);
     }
@@ -1133,7 +1147,8 @@ impl Canvas {
         self.writes.retain(|entry| matches!(entry, Queued::Write(..)));
     }
 
-    fn run_next(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn run_next(&mut self, cx: &mut Context<Self>) {
+        self.settle_imports(cx);
         if self.busy {
             return;
         }
@@ -1144,7 +1159,7 @@ impl Canvas {
             return;
         }
         let Some((command, direction)) = self.next_write(cx) else {
-            if self.closing && !self.fetching {
+            if self.closing && !self.fetching && !self.imports.uploading() {
                 self.close(cx);
             } else if self.refresh_pending {
                 self.refresh(cx);
@@ -1422,6 +1437,16 @@ impl Canvas {
                         this.refresh_pending = true;
                         this.run_next(cx);
                     }
+                    Err(Error::Network(_) | Error::Status { status: 408 | 409 | 500..=599, .. })
+                        if !this.closing
+                            && let Some(Completion::Link(link)) = command.on_success.as_deref()
+                            && let Some(link) = link.again() =>
+                    {
+                        this.imports.ready.push(link);
+                        this.full_pending = true;
+                        this.refresh_pending = true;
+                        this.run_next(cx);
+                    }
                     Err(err)
                         if matches!(command.guard.as_deref(), Some(Guard::Group(_) | Guard::Members(_)))
                             && !matches!(err, Error::Unauthorized | Error::WorkspaceGone | Error::Status { status: 403, .. }) =>
@@ -1478,6 +1503,8 @@ impl Canvas {
                         } else {
                             None
                         };
+                        let uploaded = matches!(command.on_success.as_deref(), Some(Completion::Uploaded(_)))
+                            .then(|| key(&command.body["nodes"][0]).to_owned());
                         let derived = matches!(command.guard.as_deref(), Some(Guard::Derive(_) | Guard::Director(_)))
                             && command.body["nodes"][0]["kind"] == "asset";
                         let sent = match direction {
@@ -1548,6 +1575,9 @@ impl Canvas {
                         if retry && matches!(direction, Direction::Inspector(_)) {
                             cx.notify();
                             return;
+                        }
+                        if let Some(id) = uploaded {
+                            this.imports.refuse(&id, &message);
                         }
                         if !edit_conflict {
                             toast::error(cx, message);
@@ -1776,9 +1806,9 @@ impl Canvas {
             self.expansion_created(source, reply, cx);
         } else if path.ends_with("/nodes/batch") || path.ends_with("/restore") {
             let mut attaching = if let Some(Completion::Attach(link)) = command.on_success.as_deref() {
-                self.imports.ready = Some(link.clone());
+                self.imports.ready.push(link.clone());
                 true
-            } else if matches!(command.on_success.as_deref(), Some(Completion::MarkedStill))
+            } else if matches!(command.on_success.as_deref(), Some(Completion::MarkedStill | Completion::Uploaded(_)))
                 || (matches!(command.on_success.as_deref(), Some(Completion::Imported)) && !self.selected.is_empty())
             {
                 true

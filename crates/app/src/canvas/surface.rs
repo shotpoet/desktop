@@ -574,6 +574,8 @@ impl Canvas {
             img(image).object_fit(ObjectFit::Contain).size_full().into_any_element()
         } else if let Some(image) = preview(n).and_then(|path| self.store.read(cx).image(path)) {
             img(image).object_fit(fit).size_full().into_any_element()
+        } else if let Some(image) = self.imports.preview(id) {
+            img(image).object_fit(fit).size_full().into_any_element()
         } else if let Some(poster) = self.video_posters.get(n) {
             img(poster.image.clone()).object_fit(fit).size_full().into_any_element()
         } else if out["status"] == "failed" && out["error"] == "Cancelled by the user" {
@@ -787,6 +789,7 @@ impl Canvas {
                 *counts.entry(id).or_default() += 1;
             }
         }
+        stage = stage.children(self.upload_cards(p, cx));
         for frame in &self.frames {
             stage = stage.children(self.frame_surface(frame, counts.get(key(frame)).copied().unwrap_or(0), p, cx));
         }

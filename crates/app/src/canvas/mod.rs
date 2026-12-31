@@ -194,7 +194,11 @@ pub struct Canvas {
 impl Canvas {
     pub fn new(store: Entity<AppStore>, target: &OpenCanvas, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let guest = store.read(cx).client.is_canvas_guest();
-        cx.on_release(|this, cx| this.video_posters.clear(cx)).detach();
+        cx.on_release(|this, cx| {
+            this.video_posters.clear(cx);
+            this.imports.clear(cx);
+        })
+        .detach();
         cx.observe_window_activation(window, |this, window, cx| {
             this.playback.focus(window.is_window_active(), cx);
             if !window.is_window_active() {
@@ -430,13 +434,22 @@ impl Canvas {
         if self.manage.solo.as_deref().is_some_and(|id| id != "ungrouped" && !self.groups.iter().any(|g| key(g) == id)) {
             self.manage.solo = None;
         }
-        let visible = layout::visible(&self.nodes, &self.groups, &self.frames, self.manage.solo.as_deref(), self.manage.hide_ungrouped);
+        let mut visible = layout::visible(&self.nodes, &self.groups, &self.frames, self.manage.solo.as_deref(), self.manage.hide_ungrouped);
         self.loose = !self.auto && visible.iter().any(|n| !layout::positioned(n));
+        // 上传中的占位排在现有节点之后，位置单独存放
+        let waiting = self.imports.placeholders(&self.node_index);
+        let mut all = std::borrow::Cow::Borrowed(self.nodes.as_slice());
+        if !waiting.is_empty() {
+            all.to_mut().extend_from_slice(&waiting);
+            visible.extend(&waiting);
+        }
         if self.auto {
-            (self.boxes, self.frame_boxes) = layout::arrange_frames(&self.nodes, &visible, &self.frames, false);
+            (self.boxes, self.frame_boxes) = layout::arrange_frames(&all, &visible, &self.frames, false);
+            self.imports.take_boxes(&waiting, &mut self.boxes);
         } else {
             let center = self.world(self.size.0 / 2., self.size.1 / 2.);
-            self.boxes = layout::arrange(&self.nodes, &visible, Some(center));
+            self.boxes = layout::arrange(&all, &visible, Some(center));
+            self.imports.take_boxes(&waiting, &mut self.boxes);
             self.apply_pending_moves();
             self.frame_boxes.clear();
             for frame in &self.frames {
@@ -863,7 +876,6 @@ impl Render for Canvas {
                 area = area.child(div().absolute().top_0().bottom_0().right_0().w(px(310.)).occlude().child(self.inspector(window, cx)));
             }
             area = area.children(self.recovery_notice(cx));
-            area = area.children(self.upload_progress(p));
             if let Some(panel) = self.panel {
                 area = area.child(self.panel_view(panel, window, cx));
             }

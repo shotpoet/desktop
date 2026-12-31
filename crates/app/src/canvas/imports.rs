@@ -1,6 +1,8 @@
 //! 拖放、粘贴和资源库共用素材摆放规则。上传结束后核对目标节点，再接入指定的结果
 
-use super::inspector::mentions::Pending;
+mod uploads;
+
+use super::inspector::{mentions::Pending, wiring::Link};
 use super::*;
 use crate::store::chat::FileKind;
 use shotpoet_core::api::library::{UploadFile, UploadSource};
@@ -27,13 +29,6 @@ pub(super) async fn check_media(file: &UploadFile) -> Result<(), Error> {
     Ok(())
 }
 
-struct Progress {
-    name: String,
-    current: usize,
-    total: usize,
-    percent: u64,
-}
-
 #[derive(Clone, PartialEq)]
 struct Target {
     key: String,
@@ -46,13 +41,21 @@ pub(super) struct Attachment {
     target: Target,
     links: Vec<Value>,
     mention: Option<Box<Pending>>,
+    tries: u8,
+}
+
+impl Attachment {
+    /// 队友先改动了目标，或没有收到回执时，按最新内容再接一次
+    pub(super) fn again(&self) -> Option<Self> {
+        (self.tries < 3).then(|| Self { tries: self.tries + 1, ..self.clone() })
+    }
 }
 
 #[derive(Default)]
 pub(super) struct Imports {
     picker: Option<Target>,
-    pub(super) ready: Option<Attachment>,
-    progress: Option<watch::Receiver<Progress>>,
+    pub(super) ready: Vec<Attachment>,
+    uploads: uploads::Uploads,
 }
 
 impl Canvas {
@@ -101,33 +104,6 @@ impl Canvas {
         Some(files)
     }
 
-    pub(super) fn upload_progress(&self, p: Palette) -> Option<Div> {
-        let progress = self.imports.progress.as_ref()?.borrow();
-        let label = t_with("library.tile.uploading", &[("name", progress.name.clone())]);
-        let width = self.visible_size().0;
-        Some(
-            div()
-                .absolute()
-                .left(px((width / 2. - 158.).max(72.)))
-                .bottom(px(72.))
-                .w(px(316.))
-                .h_flex()
-                .gap(px(10.))
-                .items_center()
-                .rounded(px(12.))
-                .bg(p.surface)
-                .shadow(p.popover())
-                .py(px(10.))
-                .px(px(12.))
-                .t_small()
-                .text_color(p.primary)
-                .child(icon("upload", 16, p.accent))
-                .child(div().flex_1().min_w_0().truncate().child(label))
-                .when(progress.total > 1, |d| d.child(format!("{}/{}", progress.current, progress.total)))
-                .child(format!("{}%", progress.percent)),
-        )
-    }
-
     fn import_target(&self, id: &str) -> Option<Target> {
         self.input_target(id, false)
     }
@@ -167,28 +143,83 @@ impl Canvas {
         if self.panel != Some(Panel::Inputs) {
             self.imports.picker = None;
         }
-        let Some(Attachment { target, links, mention }) = self.imports.ready.take() else { return };
-        if self.selected != [target.key.as_str()]
-            || self.input_target(&target.key, target.version).as_ref() != Some(&target)
-            || self.closing
-        {
-            toast::error(cx, t("canvas.wire.detached"));
-            return;
-        }
-        if let Some(pending) = mention {
-            let Some(link) = links.first() else { return toast::error(cx, t("canvas.wire.detached")) };
-            self.finish_prompt_link(*pending, link, window, cx);
-        } else if target.version {
-            if let Some(link) = links.into_iter().next() {
-                self.version_from(&target.key, link, cx);
+        for link in std::mem::take(&mut self.imports.ready) {
+            if let Some(waiting) = self.attach(link, Some(&mut *window), cx) {
+                self.imports.ready.push(waiting);
             }
-        } else {
-            self.connect(&links, &target.key, window, cx);
+        }
+        self.trim_previews(cx);
+    }
+
+    /// 每次读写结束后核对占位，并接入不在检查器中的草稿。离开画布前全部接完，写不进的素材保留为独立节点
+    pub(super) fn settle_imports(&mut self, cx: &mut Context<Self>) {
+        self.settle_uploads(cx);
+        for link in std::mem::take(&mut self.imports.ready) {
+            let direct = self.closing || self.saves_directly(&link);
+            if self.busy || !self.writes.is_empty() || !direct {
+                self.imports.ready.push(link);
+            } else if let Some(waiting) = self.attach(link, None, cx) {
+                if self.closing {
+                    toast::error(cx, t("canvas.wire.detached"));
+                } else {
+                    self.imports.ready.push(waiting);
+                }
+            }
         }
     }
 
+    fn saves_directly(&self, link: &Attachment) -> bool {
+        link.mention.is_none()
+            && !link.target.version
+            && self.selected != [link.target.key.as_str()]
+            && self.node(&link.target.key).is_none_or(|node| node["kind"] == "draft")
+    }
+
+    // 目标仍被选中时写入检查器，选中了别的节点时按标识写入，不改变选择。目标还有未保存的编辑时返回原请求，稍后再接
+    fn attach(&mut self, link: Attachment, window: Option<&mut Window>, cx: &mut Context<Self>) -> Option<Attachment> {
+        let target = &link.target;
+        let selected = self.selected == [target.key.as_str()];
+        if link.mention.is_some() || target.version {
+            let current = selected && !self.closing && self.input_target(&target.key, target.version).as_ref() == Some(target);
+            let (Some(window), Some(first)) = (window.filter(|_| current), link.links.first()) else {
+                toast::error(cx, t("canvas.wire.detached"));
+                return None;
+            };
+            if let Some(pending) = link.mention {
+                self.finish_prompt_link(*pending, first, window, cx);
+            } else {
+                self.version_from(&target.key, first.clone(), cx);
+            }
+            return None;
+        }
+        if !self.owner() || !self.node(&target.key).is_some_and(|node| self.accepts_inputs(node)) {
+            toast::error(cx, t("canvas.wire.detached"));
+            return None;
+        }
+        if selected
+            && !self.closing
+            && let Some(window) = window
+        {
+            if self.input_blocked(&target.key, cx) {
+                return Some(link);
+            }
+            self.connect(&link.links, &target.key, window, cx);
+            return None;
+        }
+        if self.busy || !self.writes.is_empty() || (!self.closing && (self.loading || self.refresh_pending || self.failed)) {
+            return Some(link);
+        }
+        match self.link_unselected(&link.links, &target.key, window, cx) {
+            Ok(Link::Wait) => return Some(link),
+            Ok(Link::Kept) => {}
+            Ok(Link::Save(patch)) => self.send_link(patch, link, cx),
+            Err(message) => toast::error(cx, message),
+        }
+        None
+    }
+
     pub(super) fn pick_files(&mut self, for_input: bool, cx: &mut Context<Self>) {
-        if !self.can_import(cx) || self.fetching {
+        if !self.can_import(cx) {
             return;
         }
         let target = self.imports.picker.take().filter(|_| for_input);
@@ -220,7 +251,10 @@ impl Canvas {
     }
 
     pub(super) fn drop_files(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_import(cx) || self.fetching {
+        if !self.can_import(cx) {
+            if !self.owner() {
+                toast::error(cx, t("canvas.share.ownerOnly"));
+            }
             return;
         }
         let (x, y) = self.local(window.mouse_position());
@@ -259,102 +293,6 @@ impl Canvas {
         true
     }
 
-    fn upload_at(
-        &mut self,
-        mut files: Vec<UploadFile>,
-        origin: XY,
-        target: Option<Target>,
-        wire: Option<edit::Landing>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.fetching || !self.can_import(cx) {
-            return;
-        }
-        let count = files.len();
-        files.retain(|file| matches!(FileKind::of(&file.name, ""), Some(FileKind::Image | FileKind::Video | FileKind::Audio)));
-        if files.len() < count {
-            toast::error(cx, t("errors.library.uploadFormats"));
-        }
-        if files.is_empty() {
-            return;
-        }
-        let epoch = self.access_epoch;
-        self.fetching = true;
-        self.panel = None;
-        cx.notify();
-        let total = files.len();
-        let (progress, mut changes) = watch::channel(Progress { name: files[0].name.clone(), current: 1, total, percent: 0 });
-        self.imports.progress = Some(changes.clone());
-        cx.spawn(async move |this, cx| {
-            while changes.changed().await.is_ok() {
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
-                    break;
-                }
-                cx.background_executor().timer(Duration::from_millis(80)).await;
-            }
-        })
-        .detach();
-        let client = self.client(cx);
-        cx.spawn(async move |this, cx| {
-            let mut entries = vec![];
-            for (index, file) in files.into_iter().enumerate() {
-                let client = client.clone();
-                let progress = progress.clone();
-                let name = file.name.clone();
-                progress.send_replace(Progress { name: name.clone(), current: index + 1, total, percent: 0 });
-                let result = shotpoet_core::spawn(async move {
-                    check_media(&file).await?;
-                    client
-                        .upload_with_progress(&file, move |sent, size| {
-                            let percent = (sent.saturating_mul(100) / size.max(1)).min(100);
-                            progress.send_if_modified(|p| std::mem::replace(&mut p.percent, percent) != percent);
-                        })
-                        .await
-                })
-                .await;
-                if this
-                    .update(cx, |this, cx| {
-                        if !this.owner() || this.denied || this.access_epoch != epoch || this.client(cx).workspace_gone() {
-                            return false;
-                        }
-                        match result {
-                            Ok(Ok(item)) => {
-                                this.save_uploaded(&item, cx);
-                                entries.push(json!({"entry":{"kind":"asset","asset":item.output.id},"id":item.output.id,
-                                "media":item.kind,"width":item.output.width,"height":item.output.height}));
-                            }
-                            Ok(Err(e)) => toast::error(
-                                cx,
-                                t_with("library.upload.failedFile", &[("name", name), ("reason", translate_server(&e.to_string()))]),
-                            ),
-                            Err(_) => toast::error(cx, t("canvas.addTo.failed")),
-                        }
-                        true
-                    })
-                    .ok()
-                    != Some(true)
-                {
-                    break;
-                }
-            }
-            let _ = this.update(cx, |this, cx| {
-                if this.access_epoch != epoch {
-                    return;
-                }
-                this.fetching = false;
-                this.imports.progress = None;
-                if this.owner() && !this.denied && !this.client(cx).workspace_gone() {
-                    this.import_media(entries, origin, target, wire, None, cx);
-                }
-                if this.closing {
-                    this.close(cx);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     pub(super) fn add_library_input(&mut self, value: &Value, cx: &mut Context<Self>) {
         let Some(target) = self.imports.picker.take() else { return };
         self.panel = None;
@@ -372,13 +310,54 @@ impl Canvas {
     pub(super) fn import_prompt_item(&mut self, key: &str, value: &Value, mention: Pending, cx: &mut Context<Self>) {
         let Some(target) = self.import_target(key) else { return toast::error(cx, t("canvas.wire.detached")) };
         if let Some(link) = mention.existing_input(self) {
-            self.imports.ready = Some(Attachment { target, links: vec![link.clone()], mention: Some(Box::new(mention)) });
+            self.imports.ready.push(Attachment { target, links: vec![link.clone()], mention: Some(Box::new(mention)), tries: 0 });
             cx.notify();
             return;
         }
         let (x, y) = self.center();
         self.import_media(vec![value.clone()], self.world(x, y), Some(target), None, Some(Box::new(mention)), cx);
         cx.notify();
+    }
+
+    // 本次会话里已在画布上或正在放入画布的同一项
+    fn placed_asset(&self, asset: &str) -> Option<Value> {
+        self.nodes
+            .iter()
+            .find_map(|node| {
+                if node["kind"] == "asset" && output(node)["id"] == asset {
+                    return Some(json!({"node":key(node),"index":0}));
+                }
+                let index = array(&node["generation"]["outputs"]).iter().position(|o| o["id"] == asset)?;
+                Some(json!({"node":key(node),"index":index}))
+            })
+            .or_else(|| {
+                let node = self.pending_nodes().find(|node| node["kind"] == "asset" && node["asset"] == asset)?;
+                Some(json!({"node":key(node),"index":0}))
+            })
+    }
+
+    // 有目标时放在它左侧，从连线拖出时放在松手处，其余以指定位置为中心，并避开已占用的位置
+    fn import_spot(
+        &self,
+        size: Rect,
+        origin: XY,
+        parent: Option<Rect>,
+        wire: Option<edit::Landing>,
+        first: bool,
+        occupied: &[Rect],
+    ) -> Rect {
+        let rect = if let Some(wire) = wire {
+            wire.place(size)
+        } else if let Some(parent) = parent {
+            Rect { x: parent.x - size.w - 160., y: parent.y + (parent.h - size.h) * 0.5, ..size }
+        } else {
+            Rect { x: origin.0 - size.w * 0.5, y: origin.1 - size.h * 0.5, ..size }
+        };
+        if wire.is_some() && first {
+            return rect;
+        }
+        let gap = (HEAD / self.scale).clamp(64., 160.);
+        layout::free_spot(rect, occupied.iter().map(|rect| Rect { h: rect.h + gap, ..*rect }))
     }
 
     fn import_media(
@@ -404,15 +383,8 @@ impl Canvas {
             if !seen.insert(asset.to_owned()) {
                 continue;
             }
-            let existing = self.nodes.iter().find_map(|node| {
-                if node["kind"] == "asset" && output(node)["id"] == asset {
-                    Some((key(node), 0))
-                } else {
-                    array(&node["generation"]["outputs"]).iter().position(|o| o["id"] == asset).map(|i| (key(node), i))
-                }
-            });
-            if let Some((node, index)) = existing {
-                links.push(json!({"node":node,"index":index}));
+            if let Some(link) = self.placed_asset(asset) {
+                links.push(link);
                 continue;
             }
             let mut item = entry["entry"].clone();
@@ -421,21 +393,9 @@ impl Canvas {
             item["order"] = json!(order);
             item["inputs"] = json!([]);
             if !self.auto {
-                let mut r = Rect::from_node(&json!({"kind":"asset","upload":{"kind":entry["media"],
+                let size = Rect::from_node(&json!({"kind":"asset","upload":{"kind":entry["media"],
                     "output":{"aspect":entry["aspect"],"width":entry["width"],"height":entry["height"]}}}));
-                if let Some(wire) = wire {
-                    r = wire.place(r);
-                } else if let Some(parent) = parent {
-                    (r.x, r.y) = (parent.x - r.w - 160., parent.y + (parent.h - r.h) * 0.5);
-                } else {
-                    (r.x, r.y) = (origin.0 - r.w * 0.5, origin.1 - r.h * 0.5);
-                }
-                let gap = (HEAD / self.scale).clamp(64., 160.);
-                let pos = if wire.is_some() && nodes.is_empty() {
-                    r
-                } else {
-                    layout::free_spot(r, occupied.iter().map(|rect| Rect { h: rect.h + gap, ..*rect }))
-                };
+                let pos = self.import_spot(size, origin, parent, wire, nodes.is_empty(), &occupied);
                 item["x"] = json!(pos.x);
                 item["y"] = json!(pos.y);
                 if self.realtime()
@@ -451,13 +411,13 @@ impl Canvas {
         self.flush_inspector(cx);
         if nodes.is_empty() {
             if let Some(target) = target {
-                self.imports.ready = Some(Attachment { target, links, mention });
+                self.imports.ready.push(Attachment { target, links, mention, tries: 0 });
             } else if self.selected.is_empty() {
                 self.select(links.iter().filter_map(|i| i["node"].as_str().map(str::to_owned)).collect(), cx);
                 self.bring_into_view();
             }
         } else {
-            let attachment = target.map(|target| Attachment { target, links, mention });
+            let attachment = target.map(|target| Attachment { target, links, mention, tries: 0 });
             self.send_import(nodes, attachment, cx);
         }
     }
