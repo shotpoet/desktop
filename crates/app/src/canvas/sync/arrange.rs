@@ -77,16 +77,21 @@ impl Canvas {
         self.writes = writes;
         self.drag = drag;
         self.relayout();
-        let (body, guard) = plan?;
-        // 不覆盖队友刚移动的位置
-        let taken = |field: &str| array(&body[field]).iter().any(|patch| layout::positioned(patch) && item.moved.contains(key(patch)));
-        if taken("nodes") || taken("frames") {
+        // 不覆盖队友刚移动的位置，也不整理已被锁定、折叠或去掉的画框
+        let conflict = if let Some((body, _)) = &plan {
+            let mut patches = array(&body["nodes"]).iter().chain(array(&body["frames"]));
+            patches.any(|patch| layout::positioned(patch) && item.moved.contains(key(patch)))
+        } else {
+            matches!(&item.layout, edit::Arrange::Frame(id) if !self.frame_open(id))
+        };
+        if conflict {
             dependents::take(&mut self.writes, &command, Direction::Normal);
             self.cancel_close();
             self.relayout();
             toast::error(cx, t("canvas.history.changed"));
             return None;
         }
+        let (body, guard) = plan?;
         command.body = body;
         command.guard = guard.map(|guard| Box::new(Guard::Tidy(guard)));
         Some(command)

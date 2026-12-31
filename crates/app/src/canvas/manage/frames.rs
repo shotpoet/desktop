@@ -308,11 +308,12 @@ impl Canvas {
         cx.notify();
     }
 
+    pub(in crate::canvas) fn frame_open(&self, id: &str) -> bool {
+        self.frames.iter().any(|f| key(f) == id && f["locked"] != true && f["collapsed"] != true)
+    }
+
     pub(in crate::canvas) fn tidied_frame(&self, id: &str) -> Option<Value> {
-        let frame = self.frames.iter().find(|f| key(f) == id)?;
-        if !self.realtime() || frame["locked"] == true || frame["collapsed"] == true {
-            return None;
-        }
+        let frame = self.frames.iter().find(|f| key(f) == id).filter(|_| self.realtime() && self.frame_open(id))?;
         let members: Vec<_> = self.visible_nodes().into_iter().filter(|n| n["frame"] == id).collect();
         let all: Vec<_> = self.nodes.iter().filter(|n| n["frame"] == id).collect();
         let positions = layout::frame_members(&all, &members, &mut layout::NodeSizes::new(&self.nodes));
