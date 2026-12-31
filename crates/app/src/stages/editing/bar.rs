@@ -229,6 +229,7 @@ impl EditingStage {
     pub(super) fn render_menu(&mut self, p: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu = self.menu.clone()?;
         let compare = matches!(menu, Menu::Compare);
+        let color = matches!(menu, Menu::Color(_));
         if compare && self.store.read(cx).rough_comparison().is_none() {
             self.menu = None;
             return None;
@@ -239,6 +240,7 @@ impl EditingStage {
             Menu::Updates => "pill:updates".to_owned(),
             Menu::Compare => "pill:compare".to_owned(),
             Menu::Choice(choice) => choice.anchor.clone(),
+            Menu::Color(pick) => pick.anchor.clone(),
         };
         let bounds = self.bounds_of(&anchor)?;
         let position = point(bounds.origin.x, bounds.origin.y + bounds.size.height + px(4.));
@@ -249,6 +251,7 @@ impl EditingStage {
             Menu::Updates => (320., self.updates_menu(p, cx)),
             Menu::Compare => (360., self.comparison_menu(p, cx)),
             Menu::Choice(choice) => (f32::from(bounds.size.width).max(120.), self.choice_menu(choice, p, cx)),
+            Menu::Color(pick) => (232., self.color_menu(&pick, p, cx)),
         };
 
         let panel = div()
@@ -276,6 +279,7 @@ impl EditingStage {
                         cx.notify();
                     }))
             })
+            .when(color, |panel| panel.p_3().gap_3())
             .rounded(px(20.))
             .bg(p.surface)
             .shadow(p.popover())

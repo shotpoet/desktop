@@ -17,6 +17,7 @@ use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
 
 mod bar;
+mod color;
 mod cut;
 pub(crate) mod erase;
 mod external;
@@ -65,6 +66,7 @@ pub enum Gesture {
     Marquee(Marquee),
     Splitter { origin: f32, start: f32 },
     Material(Box<MaterialDrag>),
+    Color { hue: bool },
 }
 
 /// 弹出的菜单
@@ -75,6 +77,7 @@ pub enum Menu {
     Updates,
     Compare,
     Choice(Choice),
+    Color(color::ColorPick),
 }
 
 /// 选中某一项后的回调：参数为选项的值
@@ -123,6 +126,7 @@ pub struct EditingStage {
     pub(crate) dialog: Option<Dialog>,
     pub(crate) renaming: Option<CutRename>,
     pub(crate) name_input: Entity<InputState>,
+    pub(super) color_input: Entity<InputState>,
     pub(crate) text_input: Entity<TextareaState>,
     /// 文字输入框现在显示的片段
     pub(crate) text_for: Option<String>,
@@ -261,6 +265,7 @@ impl EditingStage {
             dialog: None,
             renaming: None,
             name_input,
+            color_input: Self::color_input(window, cx),
             text_input,
             text_for: None,
             text_syncing: false,
@@ -605,6 +610,7 @@ impl EditingStage {
             Some(Gesture::Marquee(_)) => self.marquee_move(position, cx),
             Some(Gesture::Splitter { .. }) => self.splitter_move(position, cx),
             Some(Gesture::Material(_)) => self.material_move(position, cx),
+            Some(Gesture::Color { hue }) => self.color_move(*hue, position, cx),
             None => {}
         }
     }
@@ -735,6 +741,7 @@ impl Render for EditingStage {
         self.handle_requests(window, cx);
         self.show_confirm(cx);
 
+        self.sync_color_input(window, cx);
         let menu = self.render_menu(p, cx);
         let ghost = self.material_ghost(p, cx);
         let focus = self.focus.clone();
