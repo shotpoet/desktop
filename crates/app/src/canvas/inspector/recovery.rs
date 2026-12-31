@@ -100,6 +100,7 @@ impl Canvas {
         })?;
         let id = edit.editor.entity_id();
         let key = edit.key.clone();
+        let motion = edit.broken();
         let exists = self.node(&key).is_some_and(|node| edit.matches(node)) && self.boxes.contains_key(&key);
         let version = self
             .node(&key)
@@ -124,10 +125,12 @@ impl Canvas {
             .collect::<String>();
         let pending = self.busy || self.loading;
         let action = if exists {
-            button::dark("resume-edit", t("canvasInspector.resume"))
-                .small()
-                .disabled(pending)
-                .on_click(cx.listener(move |this, _, window, cx| this.reveal(key.clone(), window, cx)))
+            button::dark("resume-edit", t("canvasInspector.resume")).small().disabled(pending).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    this.inspector.motion_new = motion.then(|| key.clone());
+                    this.reveal(key.clone(), window, cx)
+                },
+            ))
         } else {
             button::dark("fork-lost", t("canvas.director.fork"))
                 .small()

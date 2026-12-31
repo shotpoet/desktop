@@ -114,6 +114,8 @@ struct Edit {
     selected_parts: Option<HashSet<String>>,
     media: &'static str,
     portrait: Option<String>,
+    // 在代码成片面板中编辑
+    motion: bool,
 }
 
 pub(super) fn fields(node: &Value) -> Value {
@@ -527,6 +529,7 @@ impl Canvas {
             selected_parts: None,
             media: "both",
             portrait: None,
+            motion: false,
         });
         if kind == "script" {
             self.prefill_story(node, window, cx);
@@ -608,6 +611,7 @@ impl Canvas {
             || edit.rename.is_some()
             || !edit.dirty()
             || edit.too_long()
+            || edit.broken()
             || edit.save_error.is_some()
             || edit.composing(cx)
             || self.inspector.sheet.as_ref().is_some_and(|s| s.composing(cx))

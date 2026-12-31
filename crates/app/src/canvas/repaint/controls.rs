@@ -9,8 +9,8 @@ use super::{Drag, Frame, Mode, Repaint, Step};
 use crate::{
     canvas::surface::tool,
     i18n::{t, t_with},
-    theme::{ThemeExt, Typography},
-    ui::{button, icon, segmented::segmented},
+    theme::{Palette, ThemeExt, Typography},
+    ui::{button, icon, popup::BoundsCell, segmented::segmented},
 };
 
 const GAP: f32 = 12.;
@@ -20,6 +20,59 @@ const PROMPT: f32 = 56.;
 const FOOTER: f32 = 36.;
 const RATIOS: [(&str, f32); 7] =
     [("free", 0.), ("original", 0.), ("1:1", 1.), ("4:3", 4. / 3.), ("3:4", 3. / 4.), ("16:9", 16. / 9.), ("9:16", 9. / 16.)];
+
+/// 滑块的轨道、把手与数值，把手左侧放不下数值时移到右侧
+pub(in crate::canvas) fn slider(id: &'static str, label: String, fraction: f32, bounds: &BoundsCell, p: Palette) -> Stateful<Div> {
+    let width = f32::from(bounds.get().size.width);
+    let outside = label.chars().map(|ch| if ch.is_ascii() { 8. } else { 14. }).sum::<f32>() + 12. > 18. + (width - 32.).max(0.) * fraction;
+    div()
+        .id(id)
+        .relative()
+        .w_full()
+        .h(px(FIELD))
+        .rounded(px(12.))
+        .bg(p.surface_hover)
+        .cursor_ew_resize()
+        .t_body()
+        .tabular()
+        .child(bounds.track())
+        .child(
+            div().absolute().top(px(2.)).left(px(18.)).right(px(14.)).h(px(FIELD - 4.)).child(
+                div()
+                    .relative()
+                    .w(relative(fraction))
+                    .h_full()
+                    .child(div().absolute().left(px(-16.)).right(px(-12.)).h_full().rounded(px(10.)).bg(p.surface))
+                    .child(
+                        div()
+                            .absolute()
+                            .left_full()
+                            .w(px(12.))
+                            .h_full()
+                            .border_1()
+                            .border_color(p.border)
+                            .rounded_full()
+                            .bg(p.surface)
+                            .shadow(p.thumb()),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(8.))
+                            .whitespace_nowrap()
+                            .text_color(p.primary)
+                            .when(outside, |d| d.left_full().ml(px(20.)))
+                            .when(!outside, |d| d.left(px(-10.)))
+                            .child(label),
+                    ),
+            ),
+        )
+}
+
+pub(in crate::canvas) fn slider_fraction(x: Pixels, bounds: &BoundsCell) -> f32 {
+    let rail = bounds.get();
+    ((x - rail.origin.x - px(24.)) / (rail.size.width - px(32.)).max(px(1.))).clamp(0., 1.)
+}
 
 impl Repaint {
     pub(in crate::canvas) fn height(&self) -> f32 {
@@ -84,52 +137,8 @@ impl Repaint {
         let p = cx.theme();
         let fraction = (self.brush - 1.) / 39.;
         let label = format!("{} {}", t("canvas.mask.size"), self.brush);
-        let width = f32::from(self.slider.get().size.width);
-        let outside =
-            label.chars().map(|ch| if ch.is_ascii() { 8. } else { 14. }).sum::<f32>() + 12. > 18. + (width - 32.).max(0.) * fraction;
-        div()
-            .id("repaint-size")
-            .relative()
+        slider("repaint-size", label, fraction, &self.slider, p)
             .track_focus(&self.slider_focus)
-            .w_full()
-            .h(px(FIELD))
-            .rounded(px(12.))
-            .bg(p.surface_hover)
-            .cursor_ew_resize()
-            .t_body()
-            .tabular()
-            .child(self.slider.track())
-            .child(
-                div().absolute().top(px(2.)).left(px(18.)).right(px(14.)).h(px(FIELD - 4.)).child(
-                    div()
-                        .relative()
-                        .w(relative(fraction))
-                        .h_full()
-                        .child(div().absolute().left(px(-16.)).right(px(-12.)).h_full().rounded(px(10.)).bg(p.surface))
-                        .child(
-                            div()
-                                .absolute()
-                                .left_full()
-                                .w(px(12.))
-                                .h_full()
-                                .border_1()
-                                .border_color(p.border)
-                                .rounded_full()
-                                .bg(p.surface)
-                                .shadow(p.thumb()),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .top(px(8.))
-                                .whitespace_nowrap()
-                                .text_color(p.primary)
-                                .when(outside, |d| d.left_full().ml(px(20.)))
-                                .when(!outside, |d| d.left(px(-10.)))
-                                .child(label),
-                        ),
-                ),
-            )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {

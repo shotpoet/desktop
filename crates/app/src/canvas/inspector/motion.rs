@@ -9,7 +9,7 @@ use crate::canvas::{
 use futures::StreamExt as _;
 use render::{Clock, Event};
 use shotpoet_core::api::{canvas::new_key, library::UploadFile};
-use shotpoet_motion::{MAX_IMAGES, Settings};
+use shotpoet_motion::{MAX_IMAGES, Reference, Settings};
 use std::{sync::Arc, time::Instant};
 use tokio::sync::watch;
 
@@ -33,9 +33,24 @@ pub(in crate::canvas) struct Source {
     images: Vec<Picture>,
 }
 
+fn written(code: &str) -> bool {
+    code.contains("function draw(")
+}
+
+impl Edit {
+    // 面板中的内容不再是成片代码时只留在编辑区，节点保留上一次可用的代码
+    pub(super) fn broken(&self) -> bool {
+        self.motion && written(string(&self.base["text"])) && !written(string(&self.value["text"]))
+    }
+
+    pub(super) fn withheld(&self) -> Option<String> {
+        if self.broken() { Some(t("canvasMotion.invalid")) } else { self.too_long().then(|| t("canvasText.tooLong")) }
+    }
+}
+
 impl Source {
     fn written(&self) -> bool {
-        self.code.contains("function draw(")
+        written(&self.code)
     }
 
     pub(in crate::canvas) fn current(&self, canvas: &Canvas) -> bool {
@@ -86,16 +101,29 @@ impl Drop for Job {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Drag {
+    Time,
+    Seconds,
+}
+
 pub(super) struct Studio {
     source: Source,
     request: Entity<TextareaState>,
     settings: Settings,
+    // 读出的参考图，重新载入与输出共用，连入的图片变化后重读
+    images: Option<Arc<Vec<Reference>>>,
     job: Option<Job>,
     clock: Option<watch::Sender<Clock>>,
     frame: Option<Arc<RenderImage>>,
+    // 当前代码已画出第一帧
+    ready: bool,
+    playing: bool,
     time: f64,
     bounds: BoundsCell,
-    drag: bool,
+    drag: Option<Drag>,
+    slider: BoundsCell,
+    slider_focus: FocusHandle,
     progress: Option<u32>,
     uploading: bool,
     writing: bool,
@@ -103,32 +131,40 @@ pub(super) struct Studio {
 }
 
 impl Studio {
-    fn playing(&self) -> bool {
-        self.clock.as_ref().is_some_and(|clock| clock.borrow().since.is_some())
-    }
-
     fn seek(&mut self, time: f64, play: bool) {
         self.time = time.clamp(0., f64::from(self.settings.seconds));
-        if let Some(clock) = &self.clock {
+        self.playing = play;
+        if self.ready
+            && let Some(clock) = &self.clock
+        {
             clock.send_replace(Clock { time: self.time, since: play.then(Instant::now) });
         }
     }
 
-    fn stop(&mut self, cx: &mut App) {
+    // 保留最后一帧、播放位置与播放状态，重新载入后接着播放
+    fn halt(&mut self) {
         self.clock = None;
         self.job = None;
-        self.drag = false;
+        self.ready = false;
+        self.drag = self.drag.filter(|drag| *drag == Drag::Seconds);
         self.progress = None;
         self.uploading = false;
-        self.time = 0.;
+    }
+
+    fn clear(&mut self, cx: &mut App) {
+        self.halt();
         if let Some(frame) = self.frame.take() {
             cx.drop_image(frame, None);
         }
     }
 
-    fn can_write(&self, cx: &App) -> bool {
+    fn images(&self) -> usize {
+        self.images.as_ref().map_or(self.source.images.len(), |images| images.len())
+    }
+
+    fn can_write(&self, edit: &Edit, cx: &App) -> bool {
         let request = self.request.read(cx).value();
-        let text = if request.trim().is_empty() && !self.source.written() { self.source.code.trim() } else { request.trim() };
+        let text = if request.trim().is_empty() && !self.source.written() { string(&edit.value["text"]).trim() } else { request.trim() };
         !text.is_empty() && text.chars().count() <= 2000
     }
 }
@@ -156,11 +192,12 @@ impl Canvas {
         self.place(json!({"key":id,"kind":"text","text":sample(),"inputs":inputs}), cx);
     }
 
+    // 预览和输出使用节点中已保存的代码
     fn motion_source(&self) -> Option<Source> {
         let edit = self.inspector.active.as_ref().filter(|edit| edit.kind == "text")?;
         let node = self.node(&edit.key).filter(|node| edit.matches(node))?;
         let images = pictures(node, |id| self.node(id));
-        Some(Source { node: edit.key.clone(), version: version_key(node).to_owned(), code: string(&edit.value["text"]).to_owned(), images })
+        Some(Source { node: edit.key.clone(), version: version_key(node).to_owned(), code: string(&edit.base["text"]).to_owned(), images })
     }
 
     pub(in crate::canvas) fn open_motion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -194,14 +231,19 @@ impl Canvas {
             .clone();
         self.inspector.motion = Some(Studio {
             settings: Settings::read(&source.code),
+            images: None,
             source,
             request,
             job: None,
             clock: None,
             frame: None,
+            ready: false,
+            playing: true,
             time: 0.,
             bounds: BoundsCell::default(),
-            drag: false,
+            drag: None,
+            slider: BoundsCell::default(),
+            slider_focus: cx.focus_handle().tab_stop(true),
             progress: None,
             uploading: false,
             writing: false,
@@ -225,43 +267,79 @@ impl Canvas {
             return;
         }
         self.flush_inspector(cx);
-        if let Some(mut studio) = self.inspector.motion.take() {
-            studio.stop(cx);
+        if self.inspector.active.as_ref().is_some_and(Edit::broken) {
+            let canvas = cx.weak_entity();
+            let on_ok: crate::ui::WindowCallback = std::rc::Rc::new(move |window, cx| {
+                let canvas = canvas.clone();
+                window.defer(cx, move |window, cx| {
+                    let _ = canvas.update(cx, |this, cx| {
+                        if let Some(edit) = this.inspector.active.as_mut().filter(|edit| edit.broken()) {
+                            edit.value["text"] = edit.base["text"].clone();
+                            edit.editor.update(cx, |s, cx| s.set_value(display_prompt(&edit.value), window, cx));
+                        }
+                        this.close_motion(window, cx);
+                    });
+                });
+            });
+            let discard = t("canvas.composer.discard");
+            return self.show_close_prompt(discard.clone(), t("canvasMotion.invalid"), discard, on_ok, cx);
         }
+        self.close_motion(window, cx);
+    }
+
+    fn drop_studio(&mut self, cx: &mut Context<Self>) {
+        if let Some(mut studio) = self.inspector.motion.take() {
+            studio.clear(cx);
+        }
+        if let Some(edit) = &mut self.inspector.active {
+            edit.motion = edit.broken();
+        }
+    }
+
+    fn close_motion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.drop_studio(cx);
         self.inspector.motion_requests.retain(|_, input| !input.read(cx).value().trim().is_empty());
         self.focus.focus(window, cx);
         cx.notify();
     }
 
-    fn edit_settings(&mut self, ratio: Option<&'static str>, step: i32, window: &mut Window, cx: &mut Context<Self>) {
+    // 画面比例与时长写在代码首行。编辑区的内容暂缓保存时，只改写节点中已保存的代码，编辑区保留原有内容
+    fn edit_settings(&mut self, settings: Settings, window: &mut Window, cx: &mut Context<Self>) {
         let Some(studio) = &mut self.inspector.motion else { return };
         if self.read_only || studio.progress.is_some() || studio.writing {
             return;
         }
-        if let Some(ratio) = ratio {
-            studio.settings.ratio = ratio;
+        studio.settings = settings.clone();
+        cx.notify();
+        if !studio.source.written() || Settings::read(&studio.source.code) == settings {
+            return;
         }
-        studio.settings.seconds = studio.settings.seconds.saturating_add_signed(step).clamp(1, shotpoet_motion::MAX_SECONDS);
-        if studio.source.written()
+        let Some(edit) = &mut self.inspector.active else { return };
+        edit.capture_text(cx);
+        let held = edit.broken().then(|| settings.write(string(&edit.value["text"])));
+        let field = if held.is_some() { &edit.base["text"] } else { &edit.value["text"] };
+        let mut show = |edit: &mut Edit, text: String, cx: &mut Context<Self>| {
+            edit.value["text"] = json!(text);
+            edit.editor.update(cx, |s, cx| s.set_value(text, window, cx));
+        };
+        let text = settings.write(string(field));
+        show(edit, text, cx);
+        self.flush_inspector(cx);
+        if let Some(text) = held
             && let Some(edit) = &mut self.inspector.active
         {
-            let source = studio.settings.write(&studio.source.code);
-            edit.value["text"] = json!(source);
-            edit.editor.update(cx, |s, cx| s.set_value(source, window, cx));
-            self.schedule_save(cx);
+            show(edit, text, cx);
         }
-        cx.notify();
     }
 
     fn write_motion(&mut self, cx: &mut Context<Self>) {
         if !self.owner() || self.busy || self.failed || self.loading {
             return;
         }
-        let Some(s) = self.inspector.motion.as_mut().filter(|s| s.can_write(cx) && s.progress.is_none()) else { return };
+        let Some(edit) = &self.inspector.active else { return };
+        let Some(s) = self.inspector.motion.as_mut().filter(|s| s.can_write(edit, cx) && s.progress.is_none()) else { return };
         let body = json!({"request":s.request.read(cx).value().trim(),"ratio":s.settings.ratio,
-            "seconds":s.settings.seconds,"images":s.source.images.len()});
-        s.stop(cx);
-        s.error = None;
+            "seconds":s.settings.seconds,"images":s.images()});
         s.writing = true;
         self.save_and_send(Method::POST, "motion", body, cx);
     }
@@ -294,10 +372,11 @@ impl Canvas {
         let Some(source) = self.motion_source().filter(Source::written) else { return };
         let client = self.client(cx);
         let Some(studio) = self.inspector.motion.as_mut().filter(|s| s.source == source && s.progress.is_none()) else { return };
-        studio.stop(cx);
+        studio.halt();
         studio.error = None;
         let clock = if preview {
-            let (tx, rx) = watch::channel(Clock { time: 0., since: None });
+            studio.time = studio.time.min(f64::from(studio.settings.seconds));
+            let (tx, rx) = watch::channel(Clock { time: studio.time, since: None });
             studio.clock = Some(tx);
             Some(rx)
         } else {
@@ -305,7 +384,7 @@ impl Canvas {
             None
         };
         let (sender, mut events) = futures::channel::mpsc::channel(1);
-        let worker = shotpoet_core::spawn(render::run(client, source.clone(), clock, sender));
+        let worker = shotpoet_core::spawn(render::run(client, source.clone(), studio.images.clone(), clock, sender));
         let updates = cx.spawn(async move |this, cx| {
             while let Some(event) = events.next().await {
                 if !this.update(cx, |this, cx| this.motion_event(&source, event, cx)).unwrap_or_default() {
@@ -322,8 +401,9 @@ impl Canvas {
         let Some(studio) = self.inspector.motion.as_mut().filter(|s| &s.source == source && s.job.is_some()) else { return false };
         cx.notify();
         match event {
+            Event::Images(images) => studio.images = Some(images),
             Event::Frame(at, mut bytes) => {
-                let (w, h) = studio.settings.size(true);
+                let (w, h) = Settings::read(&source.code).size(true);
                 for px in bytes.as_chunks_mut::<4>().0 {
                     px.swap(0, 2);
                 }
@@ -332,8 +412,10 @@ impl Canvas {
                 studio.time = at;
                 if let Some(old) = studio.frame.replace(frame) {
                     cx.drop_image(old, None);
-                } else {
-                    studio.seek(at, true);
+                }
+                if !studio.ready {
+                    studio.ready = true;
+                    studio.seek(at, studio.playing);
                 }
             }
             Event::Progress(value) => studio.progress = Some(value),
@@ -346,7 +428,8 @@ impl Canvas {
                 return false;
             }
             Event::Error(detail) => {
-                studio.stop(cx);
+                studio.halt();
+                studio.playing = false;
                 studio.error = Some(if detail.contains("timeout") || detail.contains("interrupted") {
                     t("canvasMotion.timeout")
                 } else {
@@ -360,7 +443,7 @@ impl Canvas {
 
     fn cancel_motion(&mut self, changed: bool, cx: &mut Context<Self>) {
         if let Some(studio) = &mut self.inspector.motion {
-            studio.stop(cx);
+            studio.halt();
             studio.error = changed.then(|| t("canvasMotion.changed"));
             cx.notify();
         }
@@ -389,7 +472,7 @@ impl Canvas {
             |this, done, _, cx| {
                 if this.inspector.motion.as_ref().is_some_and(|studio| studio.uploading) {
                     if done {
-                        this.inspector.motion = None;
+                        this.drop_studio(cx);
                         this.anchor = None;
                     } else {
                         this.cancel_motion(false, cx);
