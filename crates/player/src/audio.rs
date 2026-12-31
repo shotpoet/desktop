@@ -4,24 +4,24 @@
 use std::collections::VecDeque;
 
 use ffmpeg::{
-    ChannelLayout, codec,
-    format::{Sample, context::Input, sample::Type as SampleType},
+    ChannelLayout, ChannelLayoutMask, codec,
+    format::{Sample, sample::Type as SampleType},
     frame,
     media::Type,
     software::resampling,
 };
-use ffmpeg_next as ffmpeg;
+use ffmpeg_the_third as ffmpeg;
 
 use crate::{
     error::{Error, Result},
-    source::Source,
+    source::{Input, Source},
     task::{self, Pending},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct ResampleKey {
     format: Sample,
-    channels: i32,
+    layout: ChannelLayoutMask,
     rate: u32,
 }
 
@@ -44,12 +44,8 @@ pub struct AudioReader {
     skip_frames: usize,
 }
 
-fn layout_of(channels: u16) -> ChannelLayout {
-    match channels {
-        1 => ChannelLayout::MONO,
-        2 => ChannelLayout::STEREO,
-        n => ChannelLayout::default(i32::from(n)),
-    }
+fn layout_of(channels: u16) -> ChannelLayoutMask {
+    ChannelLayout::default_for_channels(u32::from(channels)).mask().unwrap_or(ChannelLayoutMask::STEREO)
 }
 
 impl AudioReader {
@@ -136,7 +132,7 @@ impl AudioReader {
         match self.decoder.receive_frame(&mut decoded) {
             Ok(()) => return self.process(decoded),
             Err(ffmpeg::Error::Eof) => return self.finish(),
-            Err(ffmpeg::Error::Other { errno }) if errno == ffmpeg::util::error::EAGAIN => {}
+            Err(ffmpeg::Error::Other { errno }) if errno == libc::EAGAIN => {}
             Err(error) => return Err(error.into()),
         }
 
@@ -151,7 +147,7 @@ impl AudioReader {
                 Ok(()) if packet.stream() == self.index => {
                     match self.decoder.send_packet(&packet) {
                         Ok(()) | Err(ffmpeg::Error::InvalidData) => {}
-                        Err(ffmpeg::Error::Other { errno }) if errno == ffmpeg::util::error::EAGAIN => {}
+                        Err(ffmpeg::Error::Other { errno }) if errno == libc::EAGAIN => {}
                         Err(error) => return Err(error.into()),
                     }
 
@@ -174,8 +170,8 @@ impl AudioReader {
         let mut rest = Vec::new();
 
         if let Some((key, resampler)) = self.resampler.as_mut() {
-            let mono = key.channels == 1;
-            let layout = if mono { ChannelLayout::MONO } else { layout_of(self.out_channels) };
+            let mono = key.layout.bits().count_ones() == 1;
+            let layout = if mono { ChannelLayoutMask::MONO } else { layout_of(self.out_channels) };
 
             loop {
                 let mut out = frame::Audio::new(Sample::F32(SampleType::Packed), 4096, layout);
@@ -211,18 +207,33 @@ impl AudioReader {
 
     fn process(&mut self, mut decoded: frame::Audio) -> Result<()> {
         // 解码器没有标明声道布局时按声道数取默认布局，否则重采样器会认为输入变了
-        if decoded.channel_layout().is_empty() {
-            decoded.set_channel_layout(ChannelLayout::default(i32::from(decoded.channels())));
-        }
+        let known = decoded.ch_layout().mask().filter(|mask| !mask.is_empty());
+        let layout = match known {
+            Some(mask) => mask,
+            None => {
+                let mask = ChannelLayout::default_for_channels(decoded.ch_layout().channels())
+                    .mask()
+                    .ok_or_else(|| Error::Invalid("不支持的声道布局".into()))?;
 
-        let layout = decoded.channel_layout();
-        let key = ResampleKey { format: decoded.format(), channels: layout.channels(), rate: decoded.rate() };
+                decoded.set_ch_layout(ChannelLayout::from_mask(mask).ok_or_else(|| Error::Invalid("不支持的声道布局".into()))?);
+
+                mask
+            }
+        };
+        let key = ResampleKey { format: decoded.format(), layout, rate: decoded.rate() };
 
         if self.resampler.as_ref().is_none_or(|(existing, _)| *existing != key) {
             // 单声道输入先重采样成单声道，再把同一路样本复制到各声道（libswresample 的单声道升声道会衰减 3 分贝）
-            let out_layout = if key.channels == 1 { ChannelLayout::MONO } else { layout_of(self.out_channels) };
-            let context =
-                resampling::Context::get(key.format, layout, key.rate, Sample::F32(SampleType::Packed), out_layout, self.resample_rate)?;
+            let out_layout = if key.layout.bits().count_ones() == 1 { ChannelLayoutMask::MONO } else { layout_of(self.out_channels) };
+            let known = |mask| ChannelLayout::from_mask(mask).ok_or_else(|| Error::Invalid("不支持的声道布局".into()));
+            let context = resampling::Context::get2(
+                key.format,
+                known(layout)?,
+                key.rate,
+                Sample::F32(SampleType::Packed),
+                known(out_layout)?,
+                self.resample_rate,
+            )?;
 
             self.resampler = Some((key, context));
         }
@@ -249,8 +260,8 @@ impl AudioReader {
         let delay = resampler.delay().map_or(0, |delay| delay.output.max(0) as usize);
         let capacity =
             (f64::from(decoded.samples() as u32) * f64::from(self.resample_rate) / f64::from(key.rate)).ceil() as usize + delay + 64;
-        let mono = key.channels == 1;
-        let out_layout = if mono { ChannelLayout::MONO } else { layout_of(self.out_channels) };
+        let mono = key.layout.bits().count_ones() == 1;
+        let out_layout = if mono { ChannelLayoutMask::MONO } else { layout_of(self.out_channels) };
         let mut out = frame::Audio::new(Sample::F32(SampleType::Packed), capacity, out_layout);
 
         resampler.run(&decoded, &mut out)?;

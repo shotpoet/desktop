@@ -6,7 +6,6 @@ use std::{
     time::Duration,
 };
 
-use ffmpeg_next::{self as ffmpeg, format::context::StreamIo};
 use reqwest::{
     StatusCode, Url,
     blocking::{Client, Response},
@@ -14,6 +13,7 @@ use reqwest::{
     redirect::Policy,
 };
 
+use super::stream::{Input, Stream};
 use crate::error::{Error, Result};
 
 static HTTP: LazyLock<reqwest::Result<Client>> = LazyLock::new(|| {
@@ -71,14 +71,14 @@ impl Resource {
         http.get(target).header(RANGE, range).send().map_err(|err| io::Error::other(err.without_url()))
     }
 
-    fn stream(self) -> io::Result<StreamIo> {
+    fn stream(self) -> io::Result<Stream> {
         let response = self.request(0)?;
         let stream = match response.status() {
             StatusCode::PARTIAL_CONTENT => {
                 let total = length(&response, 0)?;
-                StreamIo::from_read_seek(Reader { source: self, response, total, position: 0, received: 0 })
+                Stream::from_read_seek(Reader { source: self, response, total, position: 0, received: 0 })
             }
-            StatusCode::OK => StreamIo::from_read(response),
+            StatusCode::OK => Stream::from_read(response),
             _ => return Err(invalid()),
         };
         stream.map_err(io::Error::other)
@@ -154,11 +154,9 @@ impl Read for Reader {
     }
 }
 
-pub(super) fn open(url: &str, headers: &[(String, String)]) -> Result<ffmpeg::format::context::Input> {
+pub(super) fn open(url: &str, headers: &[(String, String)]) -> Result<Input> {
     let source = Resource::new(url, headers).map_err(|_| Error::Invalid("素材地址无效".into()))?;
     let name = source.url.path_segments().and_then(|mut s| s.next_back()).map(str::to_owned);
     let stream = source.stream().map_err(|_| Error::Invalid("无法读取在线素材".into()))?;
-    let mut options = ffmpeg::Dictionary::new();
-    options.set("protocol_whitelist", "none");
-    Ok(ffmpeg::format::input_from_stream(stream, name.as_deref(), Some(options))?)
+    Ok(stream.open(name.as_deref())?)
 }

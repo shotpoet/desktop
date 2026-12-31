@@ -1,13 +1,16 @@
 //! 素材来源：本机文件，或带请求头的 URL
 
 mod http;
+mod stream;
 
 use std::{
     path::{Path, PathBuf},
     sync::Once,
 };
 
-use ffmpeg_next as ffmpeg;
+use ffmpeg_the_third as ffmpeg;
+
+pub(crate) use stream::Input;
 
 use crate::error::Result;
 
@@ -36,11 +39,11 @@ impl Source {
     }
 
     /// 打开解封装器，已读取流信息
-    pub(crate) fn open(&self) -> Result<ffmpeg::format::context::Input> {
+    pub(crate) fn open(&self) -> Result<Input> {
         init();
 
         match self {
-            Source::Path(path) => Ok(ffmpeg::format::input(path)?),
+            Source::Path(path) => Ok(ffmpeg::format::input(path)?.into()),
             Source::Url { url, headers } => http::open(url, headers),
         }
     }

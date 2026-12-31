@@ -1,6 +1,6 @@
 //! 错误类型
 
-use ffmpeg_next as ffmpeg;
+use ffmpeg_the_third as ffmpeg;
 
 #[derive(Clone, Debug, thiserror::Error)]
 pub enum Error {

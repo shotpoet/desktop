@@ -1,11 +1,11 @@
 //! 素材探测
 
-use ffmpeg::{format::context::Input, media::Type};
-use ffmpeg_next as ffmpeg;
+use ffmpeg::media::Type;
+use ffmpeg_the_third as ffmpeg;
 
 use crate::{
     error::Result,
-    source::Source,
+    source::{Input, Source},
     task::{self, Pending},
 };
 
@@ -59,30 +59,31 @@ pub(crate) fn video_stream_index(input: &Input) -> Option<usize> {
 
 /// 流上显示矩阵给出的旋转，换算为需要顺时针旋转的角度（0、90、180、270）
 pub(crate) fn rotation_of(stream: &ffmpeg::format::stream::Stream) -> i32 {
-    use ffmpeg::codec::packet::side_data::Type as SideType;
+    const LENGTH: usize = 36;
 
-    for side in stream.side_data() {
-        if side.kind() != SideType::DisplayMatrix {
-            continue;
+    let parameters = stream.parameters();
+    let data = unsafe {
+        let parameters = parameters.as_ptr();
+        let side = ffmpeg::ffi::av_packet_side_data_get(
+            (*parameters).coded_side_data,
+            (*parameters).nb_coded_side_data,
+            ffmpeg::ffi::AVPacketSideDataType::DISPLAYMATRIX,
+        );
+
+        if side.is_null() || (*side).data.is_null() || (*side).size < LENGTH {
+            return 0;
         }
 
-        let data = side.data();
+        std::slice::from_raw_parts((*side).data, LENGTH)
+    };
+    let fixed = |index: usize| {
+        f64::from(i32::from_ne_bytes([data[index * 4], data[index * 4 + 1], data[index * 4 + 2], data[index * 4 + 3]])) / 65536.0
+    };
+    // 与 `av_display_rotation_get` 一致：矩阵给出逆时针旋转角
+    let counter_clockwise = -fixed(1).atan2(fixed(0)).to_degrees();
+    let clockwise = (360.0 - counter_clockwise).rem_euclid(360.0);
 
-        if data.len() < 36 {
-            continue;
-        }
-
-        let fixed = |index: usize| {
-            f64::from(i32::from_ne_bytes([data[index * 4], data[index * 4 + 1], data[index * 4 + 2], data[index * 4 + 3]])) / 65536.0
-        };
-        // 与 `av_display_rotation_get` 一致：矩阵给出逆时针旋转角
-        let counter_clockwise = -fixed(1).atan2(fixed(0)).to_degrees();
-        let clockwise = (360.0 - counter_clockwise).rem_euclid(360.0);
-
-        return ((clockwise / 90.0).round() as i32 * 90).rem_euclid(360);
-    }
-
-    0
+    ((clockwise / 90.0).round() as i32 * 90).rem_euclid(360)
 }
 
 pub(crate) fn is_image_format(input: &Input) -> bool {

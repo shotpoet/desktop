@@ -9,19 +9,14 @@ use std::{
     thread,
 };
 
-use ffmpeg::{
-    codec,
-    format::{Pixel, context::Input},
-    frame,
-    software::scaling,
-};
-use ffmpeg_next as ffmpeg;
+use ffmpeg::{codec, format::Pixel, frame, software::scaling};
+use ffmpeg_the_third as ffmpeg;
 
 use crate::{
     error::{Error, Result},
     frame::{Frame, Size},
     media::{MediaInfo, info_of, is_image_format, rotation_of, video_stream_index},
-    source::Source,
+    source::{Input, Source},
     task::{Completer, Pending, channel},
 };
 
@@ -345,7 +340,7 @@ impl Reader {
                     return Ok(Some(Held { time, frame: decoded }));
                 }
                 Err(ffmpeg::Error::Eof) => return Ok(None),
-                Err(ffmpeg::Error::Other { errno }) if errno == ffmpeg::util::error::EAGAIN => {}
+                Err(ffmpeg::Error::Other { errno }) if errno == libc::EAGAIN => {}
                 Err(error) => return Err(error.into()),
             }
 
@@ -360,7 +355,7 @@ impl Reader {
                     Ok(()) if packet.stream() == self.index => {
                         match self.decoder.send_packet(&packet) {
                             Ok(()) | Err(ffmpeg::Error::InvalidData) => {}
-                            Err(ffmpeg::Error::Other { errno }) if errno == ffmpeg::util::error::EAGAIN => {}
+                            Err(ffmpeg::Error::Other { errno }) if errno == libc::EAGAIN => {}
                             Err(error) => return Err(error.into()),
                         }
 

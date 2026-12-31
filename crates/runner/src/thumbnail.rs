@@ -111,7 +111,7 @@ pub struct VideoDescription {
 /// 解析本机的一个视频文件：读出尺寸、帧率与时长，截取封面与抽帧；读不出画面时报错
 pub fn describe_video(path: &Path) -> Result<VideoDescription, Error> {
     use ffmpeg::{format::Pixel, media::Type, software::scaling};
-    use ffmpeg_next as ffmpeg;
+    use ffmpeg_the_third as ffmpeg;
 
     let video = |error: ffmpeg::Error| Error::Video(error.to_string());
     let no_picture = || Error::Video("The video has no picture".to_owned());
@@ -184,7 +184,7 @@ pub fn describe_video(path: &Path) -> Result<VideoDescription, Error> {
             Ok(taken.len() >= targets.len())
         };
 
-    'packets: for (packet_stream, packet) in input.packets() {
+    'packets: for (packet_stream, packet) in input.packets().flatten() {
         if packet_stream.index() != index {
             continue;
         }
@@ -232,7 +232,7 @@ pub fn describe_video(path: &Path) -> Result<VideoDescription, Error> {
 }
 
 /// 把解码后的 RGB24 帧按行复制成连续的图像，去掉行尾的对齐填充
-fn copy_rgb(frame: &ffmpeg_next::frame::Video, width: u32, height: u32) -> RgbImage {
+fn copy_rgb(frame: &ffmpeg_the_third::frame::Video, width: u32, height: u32) -> RgbImage {
     let stride = frame.stride(0);
     let data = frame.data(0);
     let row = width as usize * 3;

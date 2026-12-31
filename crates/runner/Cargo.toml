@@ -9,7 +9,7 @@ publish.workspace = true
 shotpoet-core = { path = '../core' }
 base64 = '0.22'
 bytes = '1'
-ffmpeg-next = '9.1.0'
+ffmpeg-the-third = { version = '6', default-features = false, features = ['codec', 'filter', 'format', 'software-resampling', 'software-scaling'] }
 hex = '0.4'
 hmac = '0.12'
 image = { version = '0.25', default-features = false, features = ['png', 'jpeg', 'webp', 'gif'] }

@@ -8,13 +8,11 @@ publish.workspace = true
 [dependencies]
 shotpoet-editor = { path = '../editor' }
 cpal = '0.18'
-ffmpeg-next = '9.1.0'
+ffmpeg-the-third = { version = '6', default-features = false, features = ['codec', 'filter', 'format', 'software-resampling', 'software-scaling'] }
+libc = '0.2'
 reqwest = { version = '0.12', default-features = false, features = ['blocking', 'rustls-tls'] }
 thiserror = '2'
 tokio = { version = '1', features = ['sync'] }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-libc = '0.2'
 
 [dev-dependencies]
 cpal = '0.18'
