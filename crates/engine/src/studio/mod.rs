@@ -6,12 +6,12 @@ pub use concat::embedded::{
     Action, Button, Color, Cursor, Editor, Event, Frame, HostBar, HostColors, InputMethod, Key, Point, WindowButtons, worker,
 };
 
-pub use concat_host::projects::folder_name as file_name;
+pub use concat_host::projects::{folder_name as file_name, rename as rename_project};
 
 mod project;
 mod publish;
 mod sources;
-pub use project::{Media, Project, describe, has_document};
+pub use project::{Media, Project, ProjectInfo, ProjectPreview, can_open, describe, has_document, preview};
 pub use publish::Publication;
 pub use sources::bin;
 

@@ -2,103 +2,248 @@
 
 use super::*;
 use crate::ui::icon;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use std::path::{Path, PathBuf};
 
 pub(super) struct Entry {
-    path: PathBuf,
-    name: String,
-    detail: String,
+    pub path: PathBuf,
+    pub name: String,
+    pub spec: String,
+    pub modified: chrono::DateTime<chrono::Local>,
+    pub available: bool,
 }
 
-fn entries(root: &Path) -> Vec<Entry> {
+pub(super) fn entries(root: &Path) -> std::io::Result<Vec<Entry>> {
     let mut projects = Vec::new();
-    for file in std::fs::read_dir(root).into_iter().flatten().flatten() {
+    let files = match std::fs::read_dir(root) {
+        Ok(files) => files,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(projects),
+        Err(e) => return Err(e),
+    };
+    for file in files {
+        let file = file?;
         let path = file.path();
-        if !file.file_type().is_ok_and(|kind| kind.is_dir()) || !path.join("concat.json").is_file() || !studio::has_document(&path) {
+        if !file.file_type()?.is_dir() || file.file_name().to_string_lossy().starts_with('.') {
             continue;
         }
-        let Some((name, w, h)) = studio::describe(&path) else { continue };
-        let modified = path.join("concat.json").metadata().and_then(|info| info.modified()).unwrap_or(std::time::UNIX_EPOCH);
-        let date = chrono::DateTime::<chrono::Local>::from(modified);
-        let detail = format!("{w} × {h}  ·  {}", date.format("%Y-%m-%d %H:%M"));
-        projects.push((std::cmp::Reverse(modified), Entry { path, name, detail }));
+        let has_doc = studio::has_document(&path);
+        if !has_doc && !path.join("concat.json").is_file() {
+            continue;
+        }
+        let entry = match studio::describe(&path) {
+            Some(info) => {
+                let fps = (info.fps * 100.).round() / 100.;
+                let spec = format!("{} × {}  ·  {fps} fps", info.width, info.height);
+                Entry { name: info.name, spec, modified: info.modified.into(), available: has_doc, path }
+            }
+            None => Entry {
+                name: file.file_name().to_string_lossy().into_owned(),
+                spec: String::new(),
+                modified: file.metadata()?.modified().unwrap_or(std::time::UNIX_EPOCH).into(),
+                available: false,
+                path,
+            },
+        };
+        projects.push(entry);
     }
-    projects.sort_by_key(|(modified, _)| *modified);
-    projects.into_iter().map(|(_, entry)| entry).collect()
+    projects.sort_by(|a, b| b.modified.cmp(&a.modified).then(a.name.cmp(&b.name)));
+    Ok(projects)
+}
+
+pub(super) struct Picker {
+    entries: Vec<Entry>,
+    selected: usize,
+    scroll: ScrollHandle,
 }
 
 impl Studio {
-    pub(super) fn open_projects(&mut self, cx: &mut Context<Self>) {
-        if self.library.visible || self.projects.is_some() {
+    fn read_projects(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        ready: impl FnOnce(&mut Self, Vec<Entry>, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        if self.listing.is_some() || self.library.visible || self.form.is_some() {
             return;
         }
-        let Some(root) = self.path.parent() else { return };
+        let Some(folder) = self.path.parent().map(Path::to_owned) else { return };
         if let Some(editor) = &self.editor {
             editor.snapshot();
         }
-        self.projects = Some(entries(root));
+        let read = cx.background_spawn(async move { entries(&folder) });
+        self.listing = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = read.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.listing = None;
+                if !this.available(this.store.read(cx)) || this.library.visible {
+                    return;
+                }
+                match result {
+                    Ok(entries) => ready(this, entries, window, cx),
+                    Err(_) => toast::error(cx, t("studio.loadFailed")),
+                }
+            });
+        }));
+    }
+
+    pub(super) fn open_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.read_projects(window, cx, |this, mut entries, window, cx| {
+            entries.retain(|e| e.available);
+            let selected = entries.iter().position(|e| e.path == this.path).unwrap_or_default();
+            let scroll = ScrollHandle::new();
+            scroll.scroll_to_item(selected);
+            this.projects = Some(Picker { entries, selected, scroll });
+            window.focus(&this.focus, cx);
+            cx.notify();
+        });
+    }
+
+    pub(super) fn picker_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(picker) = self.projects.as_mut() else { return };
+        let last = picker.entries.len().saturating_sub(1);
+        match key {
+            "escape" => self.dismiss_projects(),
+            _ if self.listing.is_some() => return,
+            "enter" => {
+                if let Some(entry) = picker.entries.get(picker.selected) {
+                    let path = entry.path.clone();
+                    self.switch_project(Some(path), window, cx);
+                }
+            }
+            "home" | "end" | "up" | "down" => {
+                picker.selected = match key {
+                    "home" => 0,
+                    "end" => last,
+                    "up" => picker.selected.saturating_sub(1),
+                    _ => (picker.selected + 1).min(last),
+                };
+                picker.scroll.scroll_to_item(picker.selected);
+            }
+            _ => return,
+        }
         cx.notify();
     }
 
+    fn create_local(&mut self, entries: Vec<Entry>, window: &mut Window, cx: &mut Context<Self>) {
+        let names = entries.into_iter().map(|e| e.name).collect();
+        let form = cx.new(|cx| form::ProjectForm::new(names, None, window, cx));
+        cx.subscribe_in(&form, window, |this, _, event: &form::Decision, window, cx| {
+            this.form = None;
+            window.focus(&this.focus, cx);
+            if let form::Decision::Save(draft) = event
+                && let Some(mut source) = this.source(cx)
+            {
+                source.configure(draft);
+                let path = source.folder.join(shotpoet_editor::new_key());
+                this.replace_project(source, path, window, cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        self.form = Some(form);
+        cx.notify();
+    }
+
+    fn dismiss_projects(&mut self) {
+        self.listing = None;
+        self.projects = None;
+    }
+
     pub(super) fn switch_project(&mut self, path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(mut source) = self.source(cx) else {
-            toast::error(cx, t("studio.closed"));
+        if self.listing.is_some() {
             return;
-        };
-        let target = match path {
-            Some(path) if path == self.path && self.editor.is_some() => {
-                self.projects = None;
+        }
+        if let Some(path) = path {
+            if path == self.path && self.editor.is_some() {
+                self.dismiss_projects();
                 cx.notify();
                 return;
             }
-            Some(path) if path.parent() == Some(source.folder.as_path()) && !path.is_symlink() && path.join("concat.json").is_file() => {
-                path
-            }
-            Some(_) => {
+            if path.parent() != self.path.parent() {
                 toast::error(cx, t("studio.failed"));
                 return;
             }
-            None => {
-                let next = self.projects.as_ref().map_or_else(|| entries(&source.folder).len(), Vec::len) + 1;
-                source.name =
-                    if self.cut.is_none() { format!("{} {next}", t("nav.editing")) } else { format!("{} · {next}", source.name) };
-                source.folder.join(shotpoet_editor::new_key())
+            if let Some(picker) = &mut self.projects
+                && let Some(index) = picker.entries.iter().position(|entry| entry.path == path)
+            {
+                picker.selected = index;
             }
-        };
+            let read = cx.background_spawn(async move { (studio::can_open(&path), path) });
+            self.listing = Some(cx.spawn_in(window, async move |this, cx| {
+                let (valid, path) = read.await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.listing = None;
+                    if !valid {
+                        if let Some(entry) = this.projects.as_mut().and_then(|p| p.entries.iter_mut().find(|e| e.path == path)) {
+                            entry.available = false;
+                        } else {
+                            toast::error(cx, t("studio.incomplete"));
+                        }
+                    } else if let Some(source) = this.source(cx) {
+                        this.replace_project(source, path, window, cx);
+                    } else {
+                        toast::error(cx, t("studio.closed"));
+                    }
+                    cx.notify();
+                });
+            }));
+            cx.notify();
+        } else if self.cut.is_none() {
+            if let Some(picker) = self.projects.take() {
+                self.create_local(picker.entries, window, cx);
+            } else {
+                self.read_projects(window, cx, Self::create_local);
+            }
+        } else if let Some(mut source) = self.source(cx) {
+            let next = self.projects.as_ref().map_or(0, |p| p.entries.len()) + 1;
+            source.name = format!("{} · {next}", source.name);
+            let path = source.folder.join(shotpoet_editor::new_key());
+            self.replace_project(source, path, window, cx);
+        } else {
+            toast::error(cx, t("studio.closed"));
+        }
+    }
+
+    fn replace_project(&mut self, source: project::Source, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         if self.finish(cx) {
-            self.path = target;
+            self.path = path;
             self.start(source, window, cx);
         }
     }
 
-    pub(super) fn projects_panel(&self, entries: &[Entry], cx: &Context<Self>) -> AnyElement {
+    pub(super) fn projects_panel(&self, picker: &Picker, window: &Window, cx: &Context<Self>) -> AnyElement {
         let p = cx.theme();
-        let mut list = div().id("local-projects").flex_1().min_h_0().overflow_y_scroll().px_4();
+        let entries = &picker.entries;
+        let mut list = div().id("local-projects").flex_1().min_h_0().overflow_y_scroll().track_scroll(&picker.scroll).px_4();
         for (index, entry) in entries.iter().enumerate() {
             let path = entry.path.clone();
             let current = path == self.path;
+            let checking = picker.selected == index && self.listing.is_some();
+            let detail = if entry.available {
+                format!("{}  ·  {}", entry.spec, entry.modified.format("%Y-%m-%d %H:%M"))
+            } else {
+                t("studio.damaged")
+            };
             list = list.child(
                 div()
                     .id(("studio-project", index))
                     .h_flex()
                     .items_center()
                     .gap_3()
-                    .p_3()
+                    .h(px(64.))
+                    .px_3()
                     .rounded(px(10.))
                     .cursor_pointer()
-                    .when(current, |d| d.bg(p.alpha2))
+                    .when(picker.selected == index, |d| d.bg(p.alpha2))
                     .hover(move |s| s.bg(p.surface_hover))
                     .child(icon("layers", 20, p.secondary))
                     .child(
-                        div()
-                            .v_flex()
-                            .gap_1()
-                            .min_w_0()
-                            .flex_1()
-                            .child(div().t_body_strong().truncate().child(entry.name.clone()))
-                            .child(div().t_caption().text_color(p.secondary).child(entry.detail.clone())),
+                        div().v_flex().gap_1().min_w_0().flex_1().child(div().t_body_strong().truncate().child(entry.name.clone())).child(
+                            div().t_caption().truncate().text_color(if entry.available { p.secondary } else { p.warning }).child(detail),
+                        ),
                     )
-                    .when(current, |d| d.child(icon("check", 18, p.accent)))
+                    .when(current && !checking, |d| d.child(icon("check", 18, p.accent)))
+                    .when(checking, |d| d.child(spinner(p)))
                     .on_click(cx.listener(move |this, _, window, cx| this.switch_project(Some(path.clone()), window, cx))),
             );
         }
@@ -106,12 +251,12 @@ impl Studio {
             .v_flex()
             .occlude()
             .w(px(500.))
-            .h(px(410.))
+            .h(px((entries.len().clamp(1, 5) * 64) as f32 + if self.cut.is_some() { 180. } else { 124. }))
             .rounded(px(18.))
             .border_1()
             .border_color(p.border)
             .bg(p.surface)
-            .shadow(p.popover())
+            .shadow(p.dialog())
             .child(
                 div()
                     .v_flex()
@@ -120,7 +265,7 @@ impl Studio {
                     .child(div().t_heading().child(t("studio.projects")))
                     .when(self.cut.is_some(), |d| d.child(div().t_body().text_color(p.secondary).child(t("studio.projectHint")))),
             )
-            .child(list)
+            .child(list.vertical_scrollbar(&picker.scroll))
             .child(
                 div()
                     .h_flex()
@@ -128,18 +273,26 @@ impl Studio {
                     .gap_2()
                     .p_4()
                     .child(button::outline("studio-projects-close", t("common.cancel")).small().on_click(cx.listener(|this, _, _, cx| {
-                        this.projects = None;
+                        this.dismiss_projects();
                         cx.notify();
                     })))
                     .child(
                         button::primary("studio-project-new", t(if self.cut.is_some() { "studio.new" } else { "studio.newProject" }))
                             .small()
                             .icon("plus")
+                            .disabled(self.listing.is_some())
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.switch_project(None, window, cx);
                             })),
                     ),
             );
-        div().absolute().inset_0().occlude().flex().items_center().justify_center().bg(p.overlay_image).child(panel).into_any_element()
+        let close = cx.weak_entity();
+        crate::ui::dialog::modal(window, p, panel, move |window, cx| {
+            let _ = close.update(cx, |this, cx| {
+                this.dismiss_projects();
+                window.focus(&this.focus, cx);
+                cx.notify();
+            });
+        })
     }
 }

@@ -45,12 +45,14 @@ With Jianying selected, choose **Send to** in the editing toolbar or on a canvas
 
 ### Studio
 
-Choose **Video editor** in the sidebar to start with a blank project or resume your last local project. Use **Import media** to select files from your computer, **New project** to start another edit and **Local projects** to switch between them.
+Choose **Video editor** in the sidebar to browse local projects. Click a cover to open a project, or choose **New project** to set the name, aspect ratio, resolution and frame rate. Search by name or sort by last edit or name. The menu on each card lets you rename the project or show its folder.
+
+Use `⌘F` (`Ctrl+F` on Windows and Linux) to search and `⌘N` (`Ctrl+N`) to create a project. Use the arrow keys to select a project, Enter to open it and `F2` to rename it. In the editor, choose **Import media** or drop files into the window, then drag media onto the timeline. Choose **Local projects** to switch projects.
 
 Open **Studio** in the workbench or canvas timeline to use Concat's media bin, preview, timeline, inspector and export controls in the same window. The first time you open an edit, ShotPoet converts its tracks, clips and effects to a local project and copies the media it uses into the project folder. Choose **Project media** to import more assets or drag files from your computer into the editor.
 
 - Double-click a title in the preview to edit it. Select a caption to edit, split or merge lines in the **Caption list** on the right. Use the **Text** panel to style a single caption or apply the style to all captions.
-- **Back** saves the local project and returns to the previous page. The sidebar and each edit remember their last open project separately.
+- **Back** saves the local project and returns to the previous page. The project list selects the project you just edited. Each workbench or canvas edit remembers its own last open project.
 - In the workbench or canvas, **Local projects** lets you switch versions. Use **New from current edit** to bring in changes from the original timeline as a separate project. Applying a template also creates a project.
 - **Export** saves a file locally with your choice of format and encoding. In the workbench or canvas, **Publish to project** renders the current sequence as an MP4 and saves it with the project's exports. Canvas projects also get a video node. Studio timelines and templates stay on this device. The original edit remains unchanged.
 

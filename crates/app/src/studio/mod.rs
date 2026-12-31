@@ -1,6 +1,8 @@
 //! 同一主窗口中的专业剪辑工作区
 
+mod browser;
 mod chrome;
+mod form;
 mod input;
 mod library;
 mod project;
@@ -12,11 +14,18 @@ use crate::i18n::{Language, language, t};
 use crate::store::AppStore;
 use crate::theme::{ThemeExt, Typography};
 use crate::ui::{button, toast};
+pub(crate) use browser::ProjectBrowser;
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use shotpoet_engine::studio::{self, Editor, Event};
 use shotpoet_exporter::CancellationToken;
+
+fn spinner(p: crate::theme::Palette) -> impl IntoElement {
+    gpui_kit::component::spinner::Spinner::new()
+        .icon(gpui_kit::component::Icon::default().path("icons/progress-ring.svg"))
+        .color(p.accent.into())
+}
 
 pub(crate) struct Workspace {
     editor: Option<Rc<Editor>>,
@@ -56,24 +65,19 @@ pub(crate) fn open(store: Entity<AppStore>, window: &mut Window, cx: &mut App) {
         return;
     }
     let Some(source) = project::Source::of(store.read(cx)) else { return };
-    launch(store, source, window, cx);
+    let path = project::current(&source.folder);
+    launch(store, source, path, window, cx);
 }
 
-/// 侧栏入口使用当前工作区的本机工程，与已选项目的剪辑方案分开
-pub(crate) fn open_local(store: Entity<AppStore>, window: &mut Window, cx: &mut App) {
-    if active(cx).is_some() {
+fn launch(store: Entity<AppStore>, source: project::Source, path: std::path::PathBuf, window: &mut Window, cx: &mut App) {
+    if active(cx).is_some() || path.parent() != Some(source.folder.as_path()) || path.is_symlink() {
         return;
     }
-    let source = project::Source::local(store.read(cx));
-    launch(store, source, window, cx);
-}
-
-fn launch(store: Entity<AppStore>, source: project::Source, window: &mut Window, cx: &mut App) {
     store.update(cx, |s, cx| {
         s.editing.playing = false;
         s.pause_preview(cx);
     });
-    let view = cx.new(|cx| Studio::new(store, source, window, cx));
+    let view = cx.new(|cx| Studio::new(store, source, path, window, cx));
     cx.global_mut::<Workspace>().view = Some(view);
 }
 
@@ -135,7 +139,9 @@ pub(crate) struct Studio {
     bounds: Rc<Cell<Bounds<Pixels>>>,
     pressed: Option<MouseButton>,
     library: library::Library,
-    projects: Option<Vec<projects::Entry>>,
+    projects: Option<projects::Picker>,
+    listing: Option<Task<()>>,
+    form: Option<Entity<form::ProjectForm>>,
     modifiers: Modifiers,
     image: Option<Arc<RenderImage>>,
     pump: Option<Task<()>>,
@@ -144,7 +150,13 @@ pub(crate) struct Studio {
 }
 
 impl Studio {
-    fn new(store: Entity<AppStore>, source: project::Source, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        store: Entity<AppStore>,
+        source: project::Source,
+        path: std::path::PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.observe(&store, |this, _, cx| {
             this.sync_bar(cx);
             cx.notify();
@@ -168,13 +180,15 @@ impl Studio {
             editor: None,
             title: String::new(),
             cut: source.cut.clone(),
-            path: project::current(&source.folder),
+            path,
             error: None,
             focus: cx.focus_handle(),
             bounds: Rc::default(),
             pressed: None,
             library: Default::default(),
             projects: None,
+            listing: None,
+            form: None,
             modifiers: Modifiers::default(),
             image: None,
             pump: None,
@@ -190,7 +204,7 @@ impl Studio {
         self.title = if self.path.is_symlink() {
             source.name.clone()
         } else {
-            studio::describe(&self.path).map_or_else(|| source.name.clone(), |(name, _, _)| name)
+            studio::describe(&self.path).map_or_else(|| source.name.clone(), |info| info.name)
         };
         window.focus(&self.focus, cx);
         let media = self.store.read(cx).media_files();
@@ -261,7 +275,7 @@ impl Studio {
             other => other.code(),
         };
         editor.open(path, lang, cx.theme().dark)?;
-        if project::remember(path).is_err() {
+        if self.cut.is_some() && project::remember(path).is_err() {
             toast::error(cx, t("studio.rememberFailed"));
         }
         if cfg!(all(feature = "driver", debug_assertions)) && std::env::var_os("SHOTPOET_DRIVER_HIDDEN").is_some() {
@@ -363,7 +377,9 @@ impl Studio {
         self.pump = None;
         self.loading = None;
         self.library = Default::default();
+        self.listing = None;
         self.projects = None;
+        self.form = None;
         if let Some(image) = self.image.take() {
             cx.drop_image(image, None);
         }
@@ -386,8 +402,9 @@ impl Render for Studio {
                 .text_color(p.primary)
                 .t_body()
                 .child(self.surface(cx))
-                .when(self.library.visible, |d| d.child(self.library_panel(cx)))
-                .when_some(self.projects.as_ref(), |d, entries| d.child(self.projects_panel(entries, cx)))
+                .when(self.library.visible, |d| d.child(self.library_panel(window, cx)))
+                .when_some(self.projects.as_ref(), |d, entries| d.child(self.projects_panel(entries, window, cx)))
+                .children(self.form.clone())
                 .into_any_element();
         }
         let bar = gpui_kit::component::TitleBar::new()
@@ -410,8 +427,8 @@ impl Render for Studio {
                 .px_6()
                 .child(t("studio.failed"))
                 .child(div().text_color(p.secondary).child(error.clone()))
-                .child(button::outline("studio-other-project", t("studio.projects")).on_click(cx.listener(|this, _, _, cx| {
-                    this.open_projects(cx);
+                .child(button::outline("studio-other-project", t("studio.projects")).on_click(cx.listener(|this, _, window, cx| {
+                    this.open_projects(window, cx);
                 })))
                 .when(self.editor.is_none(), |d| {
                     d.child(button::primary("studio-retry", t("studio.retry")).on_click(cx.listener(|this, _, window, cx| {
@@ -422,14 +439,23 @@ impl Render for Studio {
                 })
                 .into_any_element()
         } else {
-            div().flex_1().h_flex().items_center().justify_center().text_color(p.secondary).child(self.progress.clone()).into_any_element()
+            div()
+                .flex_1()
+                .h_flex()
+                .gap_2()
+                .items_center()
+                .justify_center()
+                .text_color(p.secondary)
+                .child(spinner(p))
+                .child(self.progress.clone())
+                .into_any_element()
         };
         div()
             .relative()
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
-                if e.keystroke.key == "escape" && this.projects.take().is_some() {
-                    cx.notify();
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
+                if this.projects.is_some() {
+                    this.picker_key(&e.keystroke.key, window, cx);
                     cx.stop_propagation();
                 }
             }))
@@ -440,7 +466,8 @@ impl Render for Studio {
             .t_body()
             .child(bar)
             .child(body)
-            .when_some(self.projects.as_ref(), |d, entries| d.child(self.projects_panel(entries, cx)))
+            .when_some(self.projects.as_ref(), |d, entries| d.child(self.projects_panel(entries, window, cx)))
+            .children(self.form.clone())
             .into_any_element()
     }
 }

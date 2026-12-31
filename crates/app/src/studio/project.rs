@@ -18,6 +18,8 @@ pub(super) struct Source {
     pub cut: Option<String>,
     timeline: Timeline,
     format: EditFormat,
+    fps: u32,
+    create: bool,
     materials: Option<Materials>,
     names: std::collections::HashMap<String, String>,
 }
@@ -31,13 +33,23 @@ impl Source {
     pub fn local(store: &AppStore) -> Self {
         Self {
             folder: local_root(store),
-            name: format!("{} 1", t("nav.editing")),
+            name: t("studio.projects"),
             cut: None,
             timeline: empty_timeline(),
             format: EditFormat { ratio: 16. / 9., ratio_label: "16:9".into(), resolution: "1080p".into() },
+            fps: 30,
+            create: false,
             materials: None,
             names: Default::default(),
         }
+    }
+
+    pub fn configure(&mut self, draft: &super::form::Draft) {
+        self.create = true;
+        self.name.clone_from(&draft.name);
+        self.fps = draft.fps;
+        self.format = draft.format();
+        self.timeline.ratio = Some(self.format.ratio_label.clone());
     }
 
     pub fn of(store: &AppStore) -> Option<Self> {
@@ -55,13 +67,23 @@ impl Source {
             .filter(|item| item.has_source())
             .map(|item| (item.key.clone(), store.clip_name(item)))
             .collect();
-        Some(Self { folder, name: edit.name, cut: Some(cut), timeline: edit.timeline, format, names, materials: Some(store.materials()?) })
+        Some(Self {
+            folder,
+            name: edit.name,
+            cut: Some(cut),
+            timeline: edit.timeline,
+            format,
+            fps: 30,
+            create: true,
+            names,
+            materials: Some(store.materials()?),
+        })
     }
 
     pub async fn prepare(self, folder: PathBuf, cancel: CancellationToken, progress: editors::Progress) -> Result<PathBuf> {
         let root = self.folder;
         anyhow::ensure!(folder.parent() == Some(root.as_path()), "{}", t("studio.closed"));
-        if folder.try_exists()? {
+        if !self.create || folder.try_exists()? {
             anyhow::ensure!(
                 !folder.is_symlink() && folder.join("concat.json").is_file() && shotpoet_engine::studio::has_document(&folder),
                 "{}",
@@ -108,6 +130,7 @@ impl Source {
             Project {
                 name: &self.name,
                 size,
+                fps: self.fps,
                 timeline: project.as_ref().map_or(&self.timeline, |p| &p.timeline),
                 layout: project.as_ref().map_or(&layout, |p| &p.layout),
                 media: &media,

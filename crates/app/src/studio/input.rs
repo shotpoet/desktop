@@ -82,11 +82,24 @@ impl Studio {
         }
     }
 
-    fn key(&mut self, key: &Keystroke, down: bool, repeat: bool, cx: &mut Context<Self>) {
-        if self.library.visible || self.projects.is_some() {
-            if down && key.key == "escape" {
-                self.projects = None;
-                self.hide_library(cx);
+    fn key(&mut self, key: &Keystroke, down: bool, repeat: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.form.is_some() {
+            return;
+        }
+        if self.projects.is_some() || self.library.visible {
+            if down {
+                if self.projects.is_some() {
+                    self.picker_key(&key.key, window, cx);
+                } else {
+                    self.library_key(&key.key, repeat, cx);
+                }
+            }
+            cx.stop_propagation();
+            return;
+        }
+        if self.cut.is_none() && key.modifiers.secondary(cx) && key.key.eq_ignore_ascii_case("n") {
+            if down && !repeat {
+                self.switch_project(None, window, cx);
             }
             cx.stop_propagation();
             return;
@@ -129,8 +142,8 @@ impl Studio {
             .track_focus(&self.focus)
             .key_context("Studio")
             .cursor(cursor(self.editor.as_ref().unwrap().cursor()))
-            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.key(&e.keystroke, true, e.is_held, cx)))
-            .on_key_up(cx.listener(|this, e: &KeyUpEvent, _, cx| this.key(&e.keystroke, false, false, cx)))
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| this.key(&e.keystroke, true, e.is_held, window, cx)))
+            .on_key_up(cx.listener(|this, e: &KeyUpEvent, window, cx| this.key(&e.keystroke, false, false, window, cx)))
             .on_modifiers_changed(cx.listener(|this, e: &ModifiersChangedEvent, _, _| this.modifiers(e.modifiers)))
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
                 this.modifiers(e.modifiers);
@@ -154,6 +167,15 @@ impl Studio {
                 }
                 cx.stop_propagation();
             }));
+        #[cfg(target_os = "macos")]
+        {
+            view = view.on_action(cx.listener(|this, _: &crate::platform::menu::NewProject, window, cx| {
+                if this.cut.is_none() && this.form.is_none() && !this.library.visible {
+                    this.switch_project(None, window, cx);
+                }
+                cx.stop_propagation();
+            }));
+        }
         for (mouse, button) in
             [(MouseButton::Left, Button::Left), (MouseButton::Right, Button::Right), (MouseButton::Middle, Button::Middle)]
         {
@@ -199,7 +221,7 @@ impl Studio {
                 |_, _, _| (),
                 move |rect, _, window, cx| {
                     bounds.set(rect);
-                    if entity.read(cx).editor.as_ref().is_some_and(|e| e.input().is_some()) {
+                    if entity.read(cx).input().is_some() {
                         window.handle_input(&focus, ElementInputHandler::new(rect, entity), cx);
                     }
                 },
@@ -212,7 +234,7 @@ impl Studio {
     }
 
     fn input(&self) -> Option<studio::InputMethod> {
-        if self.library.visible || self.projects.is_some() {
+        if self.library.visible || self.projects.is_some() || self.form.is_some() {
             return None;
         }
         self.editor.as_ref()?.input()

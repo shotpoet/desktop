@@ -12,6 +12,7 @@ use crate::pages::{
     projects::{self, Kind},
 };
 use crate::store::{AppStore, OpenCanvas};
+use crate::studio::ProjectBrowser;
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
 use crate::workspace::chrome::{sidebar_toggle, traffic_lights};
@@ -31,6 +32,7 @@ enum Page {
     Projects,
     Workspace,
     Canvases,
+    Editing,
 }
 
 pub struct Shell {
@@ -40,6 +42,7 @@ pub struct Shell {
     footer: Entity<crate::account::Footer>,
     page: Page,
     canvases: Entity<CanvasProjects>,
+    editing: Entity<ProjectBrowser>,
     choosing: Option<Kind>,
     chooser_focus: FocusHandle,
     canvas: Option<Entity<Canvas>>,
@@ -49,6 +52,7 @@ impl Shell {
     pub fn new(store: Entity<AppStore>, sign_out: impl Fn(&mut App) + 'static, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let workspace = cx.new(|cx| WorkspaceView::new(store.clone(), window, cx));
         let canvases = cx.new(|cx| CanvasProjects::new(store.clone(), cx));
+        let editing = cx.new(|cx| ProjectBrowser::new(store.clone(), window, cx));
         cx.observe(&canvases, |_, _, cx| cx.notify()).detach();
         let start = cx.new(|cx| StartPage::new(store.clone(), canvases.clone(), window, cx));
         let shell = cx.entity().downgrade();
@@ -158,6 +162,7 @@ impl Shell {
             page: Page::Projects,
             canvas: None,
             canvases,
+            editing,
             choosing: None,
             chooser_focus: cx.focus_handle(),
         }
@@ -270,6 +275,21 @@ impl Shell {
         cx.notify();
     }
 
+    fn editing_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.store.read(cx).acct.removing_devices {
+            return;
+        }
+        self.choosing = None;
+        self.store.update(cx, |store, _| store.start.navigation += 1);
+        if !matches!(self.page, Page::Editing) {
+            self.footer.update(cx, |footer, cx| footer.set_in_project(false, cx));
+            self.store.update(cx, |store, cx| store.clear_project(cx));
+            self.page = Page::Editing;
+        }
+        self.editing.update(cx, |page, cx| page.enter(window, cx));
+        cx.notify();
+    }
+
     fn open_canvas(&mut self, target: &OpenCanvas, window: &mut Window, cx: &mut Context<Self>) {
         if self.canvas.is_some() || self.store.read(cx).acct.removing_devices {
             return;
@@ -367,6 +387,7 @@ impl Shell {
         let current = if matches!(self.page, Page::Workspace) { store.project.clone() } else { None };
         let all_active = matches!(self.page, Page::Projects);
         let canvas_active = matches!(self.page, Page::Canvases);
+        let editing_active = matches!(self.page, Page::Editing);
 
         let canvases = self.canvases.read(cx).projects();
         let projects = projects::recent(&store.projects, canvases)
@@ -595,17 +616,12 @@ impl Shell {
                             .rounded(px(8.))
                             .t_body()
                             .cursor_pointer()
-                            .text_color(p.secondary)
+                            .text_color(if editing_active { p.primary } else { p.secondary })
+                            .when(editing_active, |item| item.bg(p.alpha1))
                             .hover(|item| item.bg(p.alpha1).text_color(p.primary))
-                            .child(icon("agent-editing", 16, p.secondary))
+                            .child(icon("agent-editing", 16, if editing_active { p.primary } else { p.secondary }))
                             .child(div().truncate().child(t("nav.editing")))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                if !this.store.read(cx).acct.removing_devices {
-                                    this.choosing = None;
-                                    this.store.update(cx, |store, _| store.start.navigation += 1);
-                                    crate::studio::open_local(this.store.clone(), window, cx);
-                                }
-                            })),
+                            .on_click(cx.listener(|this, _, window, cx| this.editing_projects(window, cx))),
                     )
                     .child(div().mt(px(16.)).mb(px(4.)).px(px(8.)).t_caption().text_color(p.tertiary).child(t("desktop.sidebar.projects")))
                     .child(
@@ -671,6 +687,7 @@ impl Render for Shell {
                     Page::Projects => self.start.clone().into_any_element(),
                     Page::Workspace => self.workspace.clone().into_any_element(),
                     Page::Canvases => self.canvases.clone().into_any_element(),
+                    Page::Editing => self.editing.clone().into_any_element(),
                 }))
             })
             .children(self.chooser(window, cx))

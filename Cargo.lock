@@ -1462,7 +1462,7 @@ dependencies = [
 [[package]]
 name = "concat"
 version = "0.2.15"
-source = "git+https://github.com/shotpoet/Concat?rev=cd4cd683a5c959c185c7545401b71e8784615be6#cd4cd683a5c959c185c7545401b71e8784615be6"
+source = "git+https://github.com/shotpoet/Concat?rev=7f3a05cfd0c440b8c296ecdc83363eea4e86924f#7f3a05cfd0c440b8c296ecdc83363eea4e86924f"
 dependencies = [
  "concat-api",
  "concat-core",
@@ -1502,7 +1502,7 @@ dependencies = [
 [[package]]
 name = "concat-api"
 version = "0.2.15"
-source = "git+https://github.com/shotpoet/Concat?rev=cd4cd683a5c959c185c7545401b71e8784615be6#cd4cd683a5c959c185c7545401b71e8784615be6"
+source = "git+https://github.com/shotpoet/Concat?rev=7f3a05cfd0c440b8c296ecdc83363eea4e86924f#7f3a05cfd0c440b8c296ecdc83363eea4e86924f"
 dependencies = [
  "base64 0.22.1",
  "concat-core",
@@ -1520,12 +1520,12 @@ dependencies = [
 [[package]]
 name = "concat-core"
 version = "0.2.15"
-source = "git+https://github.com/shotpoet/Concat?rev=cd4cd683a5c959c185c7545401b71e8784615be6#cd4cd683a5c959c185c7545401b71e8784615be6"
+source = "git+https://github.com/shotpoet/Concat?rev=7f3a05cfd0c440b8c296ecdc83363eea4e86924f#7f3a05cfd0c440b8c296ecdc83363eea4e86924f"
 
 [[package]]
 name = "concat-doc"
 version = "0.2.15"
-source = "git+https://github.com/shotpoet/Concat?rev=cd4cd683a5c959c185c7545401b71e8784615be6#cd4cd683a5c959c185c7545401b71e8784615be6"
+source = "git+https://github.com/shotpoet/Concat?rev=7f3a05cfd0c440b8c296ecdc83363eea4e86924f#7f3a05cfd0c440b8c296ecdc83363eea4e86924f"
 dependencies = [
  "icu_segmenter",
  "rustix 1.1.6",
@@ -1535,7 +1535,7 @@ dependencies = [
 [[package]]
 name = "concat-effects"
 version = "0.2.15"
-source = "git+https://github.com/shotpoet/Concat?rev=cd4cd683a5c959c185c7545401b71e8784615be6#cd4cd683a5c959c185c7545401b71e8784615be6"
+source = "git+https://github.com/shotpoet/Concat?rev=7f3a05cfd0c440b8c296ecdc83363eea4e86924f#7f3a05cfd0c440b8c296ecdc83363eea4e86924f"
 dependencies = [
  "concat-core",
  "naga 30.0.2",
@@ -1547,7 +1547,7 @@ dependencies = [
 [[package]]
 name = "concat-export"
 version = "0.2.15"
-source = "git+https://github.com/shotpoet/Concat?rev=cd4cd683a5c959c185c7545401b71e8784615be6#cd4cd683a5c959c185c7545401b71e8784615be6"
+source = "git+https://github.com/shotpoet/Concat?rev=7f3a05cfd0c440b8c296ecdc83363eea4e86924f#7f3a05cfd0c440b8c296ecdc83363eea4e86924f"
 dependencies = [
  "concat-core",
  "concat-doc",
@@ -1563,7 +1563,7 @@ dependencies = [
 [[package]]
 name = "concat-footage"
 version = "0.2.15"
-source = "git+https://github.com/shotpoet/Concat?rev=cd4cd683a5c959c185c7545401b71e8784615be6#cd4cd683a5c959c185c7545401b71e8784615be6"
+source = "git+https://github.com/shotpoet/Concat?rev=7f3a05cfd0c440b8c296ecdc83363eea4e86924f#7f3a05cfd0c440b8c296ecdc83363eea4e86924f"
 dependencies = [
  "concat-core",
  "concat-doc",
@@ -1580,7 +1580,7 @@ dependencies = [
 [[package]]
 name = "concat-host"
 version = "0.2.15"
-source = "git+https://github.com/shotpoet/Concat?rev=cd4cd683a5c959c185c7545401b71e8784615be6#cd4cd683a5c959c185c7545401b71e8784615be6"
+source = "git+https://github.com/shotpoet/Concat?rev=7f3a05cfd0c440b8c296ecdc83363eea4e86924f#7f3a05cfd0c440b8c296ecdc83363eea4e86924f"
 dependencies = [
  "base64 0.22.1",
  "concat-core",
@@ -1617,7 +1617,7 @@ dependencies = [
 [[package]]
 name = "concat-import"
 version = "0.2.15"
-source = "git+https://github.com/shotpoet/Concat?rev=cd4cd683a5c959c185c7545401b71e8784615be6#cd4cd683a5c959c185c7545401b71e8784615be6"
+source = "git+https://github.com/shotpoet/Concat?rev=7f3a05cfd0c440b8c296ecdc83363eea4e86924f#7f3a05cfd0c440b8c296ecdc83363eea4e86924f"
 dependencies = [
  "concat-doc",
  "serde_json",
@@ -1626,7 +1626,7 @@ dependencies = [
 [[package]]
 name = "concat-infer"
 version = "0.2.15"
-source = "git+https://github.com/shotpoet/Concat?rev=cd4cd683a5c959c185c7545401b71e8784615be6#cd4cd683a5c959c185c7545401b71e8784615be6"
+source = "git+https://github.com/shotpoet/Concat?rev=7f3a05cfd0c440b8c296ecdc83363eea4e86924f#7f3a05cfd0c440b8c296ecdc83363eea4e86924f"
 dependencies = [
  "concat-vision",
  "log",
@@ -1636,7 +1636,7 @@ dependencies = [
 [[package]]
 name = "concat-log"
 version = "0.2.15"
-source = "git+https://github.com/shotpoet/Concat?rev=cd4cd683a5c959c185c7545401b71e8784615be6#cd4cd683a5c959c185c7545401b71e8784615be6"
+source = "git+https://github.com/shotpoet/Concat?rev=7f3a05cfd0c440b8c296ecdc83363eea4e86924f#7f3a05cfd0c440b8c296ecdc83363eea4e86924f"
 dependencies = [
  "log",
  "windows-sys 0.61.2",
@@ -1645,7 +1645,7 @@ dependencies = [
 [[package]]
 name = "concat-mcp"
 version = "0.2.15"
-source = "git+https://github.com/shotpoet/Concat?rev=cd4cd683a5c959c185c7545401b71e8784615be6#cd4cd683a5c959c185c7545401b71e8784615be6"
+source = "git+https://github.com/shotpoet/Concat?rev=7f3a05cfd0c440b8c296ecdc83363eea4e86924f#7f3a05cfd0c440b8c296ecdc83363eea4e86924f"
 dependencies = [
  "concat-api",
  "concat-doc",
@@ -1656,7 +1656,7 @@ dependencies = [
 [[package]]
 name = "concat-media"
 version = "0.2.15"
-source = "git+https://github.com/shotpoet/Concat?rev=cd4cd683a5c959c185c7545401b71e8784615be6#cd4cd683a5c959c185c7545401b71e8784615be6"
+source = "git+https://github.com/shotpoet/Concat?rev=7f3a05cfd0c440b8c296ecdc83363eea4e86924f#7f3a05cfd0c440b8c296ecdc83363eea4e86924f"
 dependencies = [
  "concat-core",
  "concat-stretch",
@@ -1671,7 +1671,7 @@ dependencies = [
 [[package]]
 name = "concat-render"
 version = "0.2.15"
-source = "git+https://github.com/shotpoet/Concat?rev=cd4cd683a5c959c185c7545401b71e8784615be6#cd4cd683a5c959c185c7545401b71e8784615be6"
+source = "git+https://github.com/shotpoet/Concat?rev=7f3a05cfd0c440b8c296ecdc83363eea4e86924f#7f3a05cfd0c440b8c296ecdc83363eea4e86924f"
 dependencies = [
  "ash",
  "concat-core",
@@ -1687,7 +1687,7 @@ dependencies = [
 [[package]]
 name = "concat-sched"
 version = "0.2.15"
-source = "git+https://github.com/shotpoet/Concat?rev=cd4cd683a5c959c185c7545401b71e8784615be6#cd4cd683a5c959c185c7545401b71e8784615be6"
+source = "git+https://github.com/shotpoet/Concat?rev=7f3a05cfd0c440b8c296ecdc83363eea4e86924f#7f3a05cfd0c440b8c296ecdc83363eea4e86924f"
 dependencies = [
  "log",
 ]
@@ -1695,7 +1695,7 @@ dependencies = [
 [[package]]
 name = "concat-server"
 version = "0.2.15"
-source = "git+https://github.com/shotpoet/Concat?rev=cd4cd683a5c959c185c7545401b71e8784615be6#cd4cd683a5c959c185c7545401b71e8784615be6"
+source = "git+https://github.com/shotpoet/Concat?rev=7f3a05cfd0c440b8c296ecdc83363eea4e86924f#7f3a05cfd0c440b8c296ecdc83363eea4e86924f"
 dependencies = [
  "concat-api",
  "getrandom 0.3.4",
@@ -1707,7 +1707,7 @@ dependencies = [
 [[package]]
 name = "concat-speech"
 version = "0.2.15"
-source = "git+https://github.com/shotpoet/Concat?rev=cd4cd683a5c959c185c7545401b71e8784615be6#cd4cd683a5c959c185c7545401b71e8784615be6"
+source = "git+https://github.com/shotpoet/Concat?rev=7f3a05cfd0c440b8c296ecdc83363eea4e86924f#7f3a05cfd0c440b8c296ecdc83363eea4e86924f"
 dependencies = [
  "concat-core",
  "concat-doc",
@@ -1730,7 +1730,7 @@ dependencies = [
 [[package]]
 name = "concat-stretch"
 version = "0.2.15"
-source = "git+https://github.com/shotpoet/Concat?rev=cd4cd683a5c959c185c7545401b71e8784615be6#cd4cd683a5c959c185c7545401b71e8784615be6"
+source = "git+https://github.com/shotpoet/Concat?rev=7f3a05cfd0c440b8c296ecdc83363eea4e86924f#7f3a05cfd0c440b8c296ecdc83363eea4e86924f"
 dependencies = [
  "cc",
 ]
@@ -1738,7 +1738,7 @@ dependencies = [
 [[package]]
 name = "concat-text"
 version = "0.2.15"
-source = "git+https://github.com/shotpoet/Concat?rev=cd4cd683a5c959c185c7545401b71e8784615be6#cd4cd683a5c959c185c7545401b71e8784615be6"
+source = "git+https://github.com/shotpoet/Concat?rev=7f3a05cfd0c440b8c296ecdc83363eea4e86924f#7f3a05cfd0c440b8c296ecdc83363eea4e86924f"
 dependencies = [
  "fontdb 0.23.0",
  "memmap2",
@@ -1755,7 +1755,7 @@ dependencies = [
 [[package]]
 name = "concat-vision"
 version = "0.2.15"
-source = "git+https://github.com/shotpoet/Concat?rev=cd4cd683a5c959c185c7545401b71e8784615be6#cd4cd683a5c959c185c7545401b71e8784615be6"
+source = "git+https://github.com/shotpoet/Concat?rev=7f3a05cfd0c440b8c296ecdc83363eea4e86924f#7f3a05cfd0c440b8c296ecdc83363eea4e86924f"
 dependencies = [
  "concat-core",
  "concat-doc",
@@ -1767,7 +1767,7 @@ dependencies = [
 [[package]]
 name = "concat-worker"
 version = "0.2.15"
-source = "git+https://github.com/shotpoet/Concat?rev=cd4cd683a5c959c185c7545401b71e8784615be6#cd4cd683a5c959c185c7545401b71e8784615be6"
+source = "git+https://github.com/shotpoet/Concat?rev=7f3a05cfd0c440b8c296ecdc83363eea4e86924f#7f3a05cfd0c440b8c296ecdc83363eea4e86924f"
 dependencies = [
  "concat-core",
  "log",
@@ -5129,7 +5129,7 @@ dependencies = [
 [[package]]
 name = "i-slint-renderer-skia"
 version = "1.19.1"
-source = "git+https://github.com/shotpoet/Concat?rev=cd4cd683a5c959c185c7545401b71e8784615be6#cd4cd683a5c959c185c7545401b71e8784615be6"
+source = "git+https://github.com/shotpoet/Concat?rev=7f3a05cfd0c440b8c296ecdc83363eea4e86924f#7f3a05cfd0c440b8c296ecdc83363eea4e86924f"
 dependencies = [
  "bytemuck",
  "cfg_aliases",
@@ -11744,7 +11744,7 @@ dependencies = [
 [[package]]
 name = "wgpu-core"
 version = "30.0.1"
-source = "git+https://github.com/shotpoet/Concat?rev=cd4cd683a5c959c185c7545401b71e8784615be6#cd4cd683a5c959c185c7545401b71e8784615be6"
+source = "git+https://github.com/shotpoet/Concat?rev=7f3a05cfd0c440b8c296ecdc83363eea4e86924f#7f3a05cfd0c440b8c296ecdc83363eea4e86924f"
 dependencies = [
  "arrayvec",
  "bit-set 0.10.0",
@@ -11895,7 +11895,7 @@ dependencies = [
 [[package]]
 name = "wgpu-hal"
 version = "30.0.1"
-source = "git+https://github.com/shotpoet/Concat?rev=cd4cd683a5c959c185c7545401b71e8784615be6#cd4cd683a5c959c185c7545401b71e8784615be6"
+source = "git+https://github.com/shotpoet/Concat?rev=7f3a05cfd0c440b8c296ecdc83363eea4e86924f#7f3a05cfd0c440b8c296ecdc83363eea4e86924f"
 dependencies = [
  "android_system_properties",
  "arrayvec",
@@ -12090,7 +12090,7 @@ dependencies = [
 [[package]]
 name = "whisper-rs-sys"
 version = "0.15.0"
-source = "git+https://github.com/shotpoet/Concat?rev=cd4cd683a5c959c185c7545401b71e8784615be6#cd4cd683a5c959c185c7545401b71e8784615be6"
+source = "git+https://github.com/shotpoet/Concat?rev=7f3a05cfd0c440b8c296ecdc83363eea4e86924f#7f3a05cfd0c440b8c296ecdc83363eea4e86924f"
 dependencies = [
  "bindgen 0.72.1",
  "cfg-if",

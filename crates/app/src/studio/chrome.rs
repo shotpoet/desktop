@@ -35,7 +35,7 @@ fn palette(p: Palette) -> HostColors {
         line_strong: color(p.border_strong),
         fg: color(p.primary),
         fg_muted: color(p.secondary),
-        fg_dim: color(p.tertiary),
+        fg_dim: color(p.secondary.blend(p.tertiary.opacity(0.2))),
         accent: color(p.accent),
         inverse: color(p.inverse),
     }
@@ -53,6 +53,9 @@ impl Studio {
             _ => String::new(),
         };
         editor.set_bar(HostBar {
+            standalone: self.cut.is_none(),
+            import_hint: t("studio.importHint").into(),
+            timeline_hint: t("studio.timelineHint").into(),
             back: t("studio.back").into(),
             local: t("studio.local").into(),
             saving: t("studio.saving").into(),
@@ -72,7 +75,7 @@ impl Studio {
             Action::ZoomWindow => window.zoom_window(),
             Action::MinimizeWindow => window.minimize_window(),
             Action::CloseWindow => window.defer(cx, crate::root::Root::close_window),
-            Action::Projects => self.open_projects(cx),
+            Action::Projects => self.open_projects(window, cx),
             Action::OpenProject(path) => self.switch_project(Some(path), window, cx),
             Action::Media if self.cut.is_none() => self.import_files(cx),
             Action::Media => self.open_library(cx),

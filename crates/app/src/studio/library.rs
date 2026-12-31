@@ -3,6 +3,7 @@
 use std::{collections::HashSet, path::PathBuf};
 
 use anyhow::{Context as _, Result};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use sha2::{Digest, Sha256};
 use shotpoet_editor::{Item, SourceKind};
 
@@ -17,6 +18,8 @@ pub(super) struct Library {
     pub visible: bool,
     entries: Vec<Entry>,
     selected: HashSet<usize>,
+    cursor: Option<usize>,
+    scroll: ScrollHandle,
     added: HashSet<String>,
     pending: Option<Task<()>>,
     error: Option<String>,
@@ -133,6 +136,49 @@ impl Studio {
         cx.notify();
     }
 
+    pub(super) fn library_key(&mut self, key: &str, repeat: bool, cx: &mut Context<Self>) {
+        if key == "escape" {
+            self.hide_library(cx);
+            return;
+        }
+        if self.library.pending.is_some() {
+            return;
+        }
+        match key {
+            "enter" if !repeat => self.import_selection(cx),
+            "space" if !repeat => {
+                if let Some(i) = self.library.cursor {
+                    self.toggle_media(i, cx);
+                }
+            }
+            "up" | "down" | "home" | "end" => {
+                let cursor = self.library.cursor;
+                let mut available =
+                    self.library.entries.iter().enumerate().filter(|(_, e)| !self.library.added.contains(&e.file.id)).map(|(i, _)| i);
+                let next = match key {
+                    "home" => available.next(),
+                    "end" => available.next_back(),
+                    "up" => available.rfind(|&i| cursor.is_none_or(|at| i < at)),
+                    _ => available.find(|&i| cursor.is_none_or(|at| i > at)),
+                };
+                if let Some(index) = next {
+                    self.library.cursor = Some(index);
+                    self.library.scroll.scroll_to_item(index);
+                    cx.notify();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn toggle_media(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.library.cursor = Some(i);
+        if !self.library.selected.remove(&i) {
+            self.library.selected.insert(i);
+        }
+        cx.notify();
+    }
+
     fn import_selection(&mut self, cx: &mut Context<Self>) {
         if self.library.pending.is_some() || self.library.selected.is_empty() {
             return;
@@ -180,11 +226,11 @@ impl Studio {
         cx.notify();
     }
 
-    pub(super) fn library_panel(&self, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn library_panel(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         let p = cx.theme();
         let store = self.store.read(cx);
         let loading = self.library.pending.is_some();
-        let mut list = div().id("studio-items").flex_1().min_h_0().overflow_y_scroll().px_3();
+        let mut list = div().id("studio-items").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.library.scroll).px_3();
         if self.library.entries.is_empty() {
             list = list.child(div().p_5().text_color(p.secondary).child(t("studio.noMedia")));
         }
@@ -219,14 +265,15 @@ impl Studio {
                 .gap_3()
                 .items_center()
                 .px_3()
-                .py_2()
-                .rounded(px(10.))
+                .h(px(66.))
+                .rounded(px(12.))
+                .when(self.library.cursor == Some(i), |d| d.bg(p.surface_hover))
                 .when(!added, |d| d.cursor_pointer())
                 .when(added, |d| d.opacity(0.65))
-                .when(selected, |r| r.bg(p.alpha2))
+                .when(selected, |r| r.bg(p.surface.blend(p.accent.opacity(0.10))))
                 .hover(move |s| s.bg(p.surface_hover))
                 .child(match poster {
-                    Some(img_ref) => preview.child(img(img_ref).size_full().object_fit(ObjectFit::Cover)),
+                    Some(img_ref) => preview.child(img(img_ref).size_full().rounded(px(7.)).object_fit(ObjectFit::Cover)),
                     None => preview.child(icon(symbol, 20, p.secondary)),
                 })
                 .child(
@@ -253,14 +300,7 @@ impl Studio {
                             .when(selected, |d| d.bg(p.accent).child(icon("check", 14, p.inverse))),
                     )
                 })
-                .when(!loading && !added, |row| {
-                    row.on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.library.selected.remove(&i) {
-                            this.library.selected.insert(i);
-                        }
-                        cx.notify();
-                    }))
-                });
+                .when(!loading && !added, |row| row.on_click(cx.listener(move |this, _, _, cx| this.toggle_media(i, cx))));
             list = list.child(row);
         }
         let count = self.library.selected.len();
@@ -284,16 +324,24 @@ impl Studio {
             .v_flex()
             .occlude()
             .w(px(520.))
-            .h(px(492.))
+            .h(px(124. + 66. * self.library.entries.len().clamp(1, 6) as f32))
             .rounded(px(18.))
             .border_1()
             .border_color(p.border)
             .bg(p.surface)
-            .shadow(p.popover())
+            .shadow(p.dialog())
             .child(div().t_heading().p_5().child(t("studio.media")))
-            .child(list)
+            .child(list.vertical_scrollbar(&self.library.scroll))
             .when_some(self.library.error.clone(), |d, msg| d.child(div().px_5().text_color(p.warning).child(msg)))
             .child(footer);
-        div().absolute().inset_0().occlude().flex().items_center().justify_center().bg(p.overlay_image).child(panel).into_any_element()
+        let close = cx.weak_entity();
+        crate::ui::dialog::modal(window, p, panel, move |window, cx| {
+            let _ = close.update(cx, |this, cx| {
+                if this.library.pending.is_none() {
+                    this.hide_library(cx);
+                    window.focus(&this.focus, cx);
+                }
+            });
+        })
     }
 }

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use concat_api::wire;
 use concat_doc::commands::{Command, ItemPatch, LaneFlag};
-use concat_doc::model::{CaptionLook, Content, ItemId};
+use concat_doc::model::{CaptionLook, Content, ItemId, MediaKind};
 use concat_host::{Session, media, projects};
 use serde_json::{Value, json};
 use shotpoet_editor::{
@@ -19,10 +19,92 @@ pub fn has_document(folder: &Path) -> bool {
     file.is_file() || concat_doc::save::pending(&file).is_some()
 }
 
-/// 读取工程清单，不打开文档或占用工程锁
-pub fn describe(folder: &Path) -> Option<(String, u32, u32)> {
+fn pending_document(folder: &Path) -> Option<concat_doc::file::Opened> {
+    let path = concat_doc::save::pending(&concat_host::session::document_path(folder))?;
+    concat_doc::file::read(&std::fs::read(path).ok()?).ok()
+}
+
+/// 切换前只读校验工程与待恢复存档
+pub fn can_open(folder: &Path) -> bool {
+    !folder.is_symlink()
+        && describe(folder).is_some()
+        && (pending_document(folder).is_some() || matches!(concat_host::session::read_document(folder), Ok(Some(_))))
+}
+
+pub struct ProjectInfo {
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub fps: f64,
+    pub modified: std::time::SystemTime,
+}
+
+/// 读取工程清单和最近一次保存时间，不占用工程锁
+pub fn describe(folder: &Path) -> Option<ProjectInfo> {
     let info = projects::open(folder.to_str()?).ok()?;
-    Some((info.name, info.width, info.height))
+    if info.width == 0 || info.height == 0 || info.rate_num == 0 {
+        return None;
+    }
+    let file = concat_host::session::document_path(folder);
+    let modified = [Some(projects::manifest_path(folder)), concat_doc::save::pending(&file), Some(file)]
+        .into_iter()
+        .flatten()
+        .filter_map(|path| path.metadata().ok()?.modified().ok())
+        .max()
+        .unwrap_or(std::time::UNIX_EPOCH);
+    Some(ProjectInfo {
+        name: info.name,
+        width: info.width,
+        height: info.height,
+        fps: info.rate_num as f64 / info.rate_den as f64,
+        modified,
+    })
+}
+
+#[derive(Default)]
+pub struct ProjectPreview {
+    pub seconds: f64,
+    pub jpeg: Option<Vec<u8>>,
+    pub title: Option<String>,
+    pub audio_only: bool,
+}
+
+/// 从已保存的活动时间线提取封面。没有可用画面时取可见标题
+pub fn preview(folder: &Path) -> Option<ProjectPreview> {
+    let pending = pending_document(folder);
+    let saved = pending.is_none();
+    let doc = pending.map(|opened| opened.document).or_else(|| concat_host::session::read_document(folder).ok().flatten())?;
+    let Some(sequence) = doc.view.showing else { return Some(ProjectPreview::default()) };
+    let seconds = doc.end_of(sequence).display_seconds();
+    let mut result = ProjectPreview { seconds, ..Default::default() };
+    if seconds > 0. {
+        if saved {
+            result.jpeg = media::poster_frame(folder.to_str()?).ok();
+        }
+        if result.jpeg.is_none() {
+            let mut audio = false;
+            let mut picture = false;
+            for (lane_id, _) in doc.lanes.index().of(sequence) {
+                if !doc.lanes.get(lane_id).is_some_and(|lane| lane.visible) {
+                    continue;
+                }
+                for (id, _, _) in doc.items.index().on_lane(lane_id) {
+                    let Some(clip) = doc.items.get(id) else { continue };
+                    match &clip.content {
+                        Content::Title(title) if !title.content.trim().is_empty() => {
+                            result.title = Some(title.content.split_whitespace().collect::<Vec<_>>().join(" "));
+                            return Some(result);
+                        }
+                        Content::Media(cut) if doc.media.get(cut.media).is_some_and(|m| matches!(m.kind, MediaKind::Audio)) => audio = true,
+                        Content::Media(_) | Content::Nest(_) | Content::Shape(_) => picture = true,
+                        _ => {}
+                    }
+                }
+            }
+            result.audio_only = audio && !picture;
+        }
+    }
+    Some(result)
 }
 
 pub struct Media {
@@ -34,6 +116,7 @@ pub struct Media {
 pub struct Project<'a> {
     pub name: &'a str,
     pub size: (u32, u32),
+    pub fps: u32,
     pub timeline: &'a Timeline,
     pub layout: &'a Layout,
     pub media: &'a [Media],
@@ -61,7 +144,7 @@ impl Project<'_> {
             "Project",
             self.size.0,
             self.size.1,
-            30,
+            i64::from(self.fps),
             1,
             [0, 0, 0, 255],
         )?;
