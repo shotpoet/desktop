@@ -50,7 +50,7 @@ impl Env {
             args.extend(["-f", "lavfi", "-i", &sine, "-c:a", "aac"]);
         }
 
-        args.extend(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "30", path.to_str().unwrap()]);
+        args.extend(["-c:v", self.tools.pick_encoder().unwrap(), "-pix_fmt", "yuv420p", "-g", "30", path.to_str().unwrap()]);
         self.ffmpeg(&args);
 
         probe(&self.tools, &path, name).unwrap()
