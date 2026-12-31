@@ -6,11 +6,13 @@ use crate::model::{Item, Timeline, Track, TrackKind};
 use crate::ops::{new_key, round3};
 use crate::text::{subtitle_style, subtitle_transform};
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Cue {
     pub start: f64,
     pub end: f64,
     pub text: String,
+    /// 文字由 AI 生成
+    pub ai_generated: bool,
 }
 
 /// 台词最短的显示时间（秒）
@@ -70,7 +72,7 @@ pub fn distribute(lines: &[String], start: f64, length: f64) -> Vec<Cue> {
         .zip(&weights)
         .map(|(text, weight)| {
             let duration = if even { length / lines.len() as f64 } else { weight / total * length };
-            let cue = Cue { start: cursor, end: (start + length).min(cursor + duration), text: text.clone() };
+            let cue = Cue { start: cursor, end: (start + length).min(cursor + duration), text: text.clone(), ..Default::default() };
 
             cursor += duration;
 
@@ -85,6 +87,7 @@ pub fn cue_item(cue: &Cue) -> Item {
         key: new_key(),
         text: Some(cue.text.clone()),
         subtitle: Some(true),
+        ai_generated: cue.ai_generated.then_some(true),
         start: Some(round3(cue.start)),
         duration: Some(round3((cue.end - cue.start).max(0.3))),
         style: Some(subtitle_style()),
@@ -132,7 +135,12 @@ pub fn timeline_cues(timeline: &Timeline, layout: &Layout) -> Vec<Cue> {
             let place = layout.placements.get(&item.key)?;
             let text = item.text.as_deref().filter(|text| !text.is_empty())?;
 
-            Some(Cue { start: place.start, end: place.start + place.length, text: text.to_owned() })
+            Some(Cue {
+                start: place.start,
+                end: place.start + place.length,
+                text: text.to_owned(),
+                ai_generated: item.ai_generated == Some(true),
+            })
         })
         .collect();
 
@@ -263,7 +271,7 @@ pub fn parse_srt(content: &str) -> Vec<Cue> {
             let end = parse_time(parts.next()?)?;
             let text = strip_tags(&lines[index + 1..].join("\n")).trim().to_owned();
 
-            (end > start && !text.is_empty()).then_some(Cue { start, end, text })
+            (end > start && !text.is_empty()).then_some(Cue { start, end, text, ..Default::default() })
         })
         .collect()
 }
@@ -294,8 +302,10 @@ mod tests {
 
     #[test]
     fn srt_roundtrip() {
-        let cues =
-            vec![Cue { start: 1.5, end: 3.25, text: "第一行\n第二行".into() }, Cue { start: 3661.0, end: 3662.5, text: "晚".into() }];
+        let cues = vec![
+            Cue { start: 1.5, end: 3.25, text: "第一行\n第二行".into(), ..Default::default() },
+            Cue { start: 3661.0, end: 3662.5, text: "晚".into(), ..Default::default() },
+        ];
         let srt = format_srt(&cues);
 
         assert!(srt.starts_with("1\n00:00:01,500 --> 00:00:03,250\n第一行\n第二行\n\n2\n01:01:01,000"));
@@ -303,13 +313,19 @@ mod tests {
 
         let vtt = "WEBVTT\n\n00:01.500 --> 00:03.000\n<i>你好</i>\n\n\n无时间\n文字\n\n1\n00:00:05,5 --> 00:00:05,2\n倒序\n";
 
-        assert_eq!(parse_srt(vtt), [Cue { start: 1.5, end: 3.0, text: "你好".into() }]);
-        assert_eq!(parse_srt("1\r\n0:00:01,000 --> 0:00:02,000\r\nA\r\n"), [Cue { start: 1.0, end: 2.0, text: "A".into() }]);
+        assert_eq!(parse_srt(vtt), [Cue { start: 1.5, end: 3.0, text: "你好".into(), ..Default::default() }]);
+        assert_eq!(
+            parse_srt("1\r\n0:00:01,000 --> 0:00:02,000\r\nA\r\n"),
+            [Cue { start: 1.0, end: 2.0, text: "A".into(), ..Default::default() }]
+        );
     }
 
     #[test]
     fn subtitle_track() {
-        let cues = vec![Cue { start: 2.0, end: 3.0, text: "后".into() }, Cue { start: 0.0, end: 0.1, text: "前".into() }];
+        let cues = vec![
+            Cue { start: 2.0, end: 3.0, text: "后".into(), ..Default::default() },
+            Cue { start: 0.0, end: 0.1, text: "前".into(), ..Default::default() },
+        ];
         let timeline = with_subtitles(&empty_timeline(), &cues);
 
         assert_eq!((timeline.tracks.len(), timeline.tracks[0].subtitles, timeline.tracks[0].kind), (2, Some(true), TrackKind::Text));

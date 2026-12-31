@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use common::{Env, clip, env, pixel, sources, timeline, track};
 use shotpoet_editor::{Crop, Item, Keyframe, Keyframes, TextAnimation, TextStyle, Track, TrackKind, Transform, Transition, TransitionKind};
-use shotpoet_exporter::{CancellationToken, ExportError, ExportOptions, Progress, Resolution, export};
+use shotpoet_exporter::{CancellationToken, ExportError, ExportOptions, Progress, Resolution, export, mark_generated};
 
 fn options() -> ExportOptions {
     let mut options = ExportOptions::new(Resolution::P720, 30, 16.0 / 9.0);
@@ -351,4 +351,31 @@ fn main_track_transform_and_text_animations() {
 
     assert_video(&env, &output, 6.0, (1280, 720), 30.0);
     assert_eq!(report.warnings, vec!["text animation typewriter is approximated with a fade".to_owned()]);
+}
+
+#[test]
+fn marks_generated_films() {
+    let Some(env) = env() else { return };
+    let film = env.video("film.mp4", 4.0, "1280x720", true).path;
+    let output = env.path("marked.mp4");
+
+    mark_generated(&film, &output, "0123456789abcdef", Resolution::P720, 30, |_| {}, &CancellationToken::new()).unwrap();
+    assert_video(&env, &output, 4.0, (1280, 720), 30.0);
+
+    let tags = std::process::Command::new(env.tools.ffprobe.as_ref().unwrap())
+        .args(["-v", "error", "-show_entries", "format_tags=AIGC", "-of", "default=nk=1:nw=1"])
+        .arg(&output)
+        .output()
+        .unwrap();
+    let label: serde_json::Value = serde_json::from_slice(&tags.stdout).unwrap();
+
+    assert_eq!(label["AIGC"]["Label"], "1");
+    assert_eq!(label["AIGC"]["ProduceID"], "0123456789abcdef");
+
+    // 左上角的底色只在前 2 秒压暗画面
+    let corner = |path, time| pixel(&env.frame(path, time, 1280, 720), 1280, 720, 0.003, 0.09).map(i32::from);
+    let sum = |rgb: [i32; 3]| rgb.iter().sum::<i32>();
+
+    assert!(sum(corner(&output, 1.0)) * 3 < sum(corner(&film, 1.0)));
+    assert!((sum(corner(&output, 3.0)) - sum(corner(&film, 3.0))).abs() < 60);
 }

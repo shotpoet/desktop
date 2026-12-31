@@ -23,6 +23,11 @@ pub fn generated(p: Palette) -> Div {
     label("AI 生成", p)
 }
 
+/// 含有生成素材的成片
+pub fn mixed(p: Palette) -> Div {
+    label("含 AI 生成内容", p)
+}
+
 /// 输入框下方居中的助手标识
 pub fn assistant(p: Palette) -> Div {
     div().h_flex().justify_center().flex_none().child(label("助手回复由 AI 生成", p))

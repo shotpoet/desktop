@@ -297,10 +297,16 @@ impl EditingStage {
 
     fn export_srt(&mut self, cx: &mut Context<Self>) {
         let (timeline, layout) = self.snapshot(cx);
-        let cues = shotpoet_editor::timeline_cues(&timeline, &layout);
+        let mut cues = shotpoet_editor::timeline_cues(&timeline, &layout);
 
         if cues.is_empty() {
             return;
+        }
+
+        if self.store.read(cx).client.is_com()
+            && let Some(first) = cues.iter_mut().find(|cue| cue.ai_generated)
+        {
+            first.text.insert_str(0, "【AI 生成字幕】");
         }
 
         let name = self

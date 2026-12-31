@@ -661,6 +661,7 @@ impl AppStore {
                     height: output.height,
                     duration: output.duration as f64,
                     location: output.location.clone(),
+                    ai_generated: upload.ai_generated == Some(true),
                     ..Default::default()
                 },
             });

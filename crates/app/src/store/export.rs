@@ -594,6 +594,8 @@ fn downloads() -> Option<PathBuf> {
 }
 
 mod canvas;
+mod mark;
+pub use mark::has_generated;
 #[derive(Clone)]
 pub struct CanvasFilm {
     pub edit: Option<String>,
@@ -605,6 +607,9 @@ impl gpui_kit::EventEmitter<CanvasFilm> for AppStore {}
 struct Pipeline {
     canvas: bool,
     local_canvas: bool,
+    /// 存在本机的成片要补上 AI 标识
+    generated: bool,
+    cancel: CancellationToken,
     materials: Materials,
     client: Arc<Client>,
     destination: Option<(Arc<Workspace>, String)>,
@@ -731,6 +736,7 @@ async fn publish(
         return canvas::publish(context, request, shared, output, bytes).await;
     }
     if let Some((workspace, library)) = &context.destination {
+        mark::apply(context, request, shared, output).await?;
         set(shared, ExportPhase::Saving);
 
         let poster_path = output.with_extension("jpg");
@@ -780,20 +786,22 @@ async fn publish(
         .client
         .upload_export(
             &request.edit,
-            video.clone(),
+            video,
             &ExportUpload { timeline: request.timeline.clone(), resolution: request.resolution.clone(), fps: request.fps },
         )
         .await
         .map_err(|error| api_failure(&error))?;
 
     // 云端成片同时存一份到本机下载目录，文件名为资源库里的文件名
-    if let Some(directory) = downloads() {
+    if mark::apply(context, request, shared, output).await.is_ok()
+        && let Some(directory) = downloads()
+    {
         let _ = std::fs::create_dir_all(&directory);
         let name = record.title.clone().filter(|title| !title.is_empty()).unwrap_or_else(|| format!("{}.mp4", record.name));
         let target = directory.join(shotpoet_local::workspace::export_name(&name, 1));
 
         if !target.exists() {
-            let _ = std::fs::write(target, &video);
+            let _ = std::fs::copy(output, target);
         }
     }
 
@@ -887,6 +895,7 @@ impl AppStore {
         let client = self.client.clone();
         let canvas = self.canvas_board.is_some();
         let local_canvas = self.local_cuts();
+        let generated = client.is_com() && has_generated(&materials.board, &request.timeline);
         let epoch = self.epoch;
 
         self.export.job = Some(ExportJob { phase: ExportPhase::Preparing { done: 0, total: 0 }, cancel: cancel.clone() });
@@ -903,7 +912,13 @@ impl AppStore {
             } else {
                 None
             };
-            run(Pipeline { canvas, local_canvas, materials, client, destination }, request, progress, cancel).await
+            run(
+                Pipeline { canvas, local_canvas, generated, cancel: cancel.clone(), materials, client, destination },
+                request,
+                progress,
+                cancel,
+            )
+            .await
         });
 
         cx.spawn(async move |this, cx| {

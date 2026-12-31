@@ -1586,8 +1586,29 @@ impl AppStore {
 
     // —— 字幕 ——
 
-    /// 由段落提示词里的台词生成字幕：主轨上每个段落片段的台词按长度分到这个片段的时间里，替换字幕轨的内容
+    /// 由段落提示词里的台词生成字幕：`shotpoet.com` 先核对剧本是否由 AI 写过，字幕带上同样的标记
     pub fn subtitles_from_dialogue(&mut self, cx: &mut Context<Self>) {
+        if !self.client.is_com() {
+            return self.write_dialogue(false, cx);
+        }
+
+        let edit = self.current_edit_ref().map(|edit| edit.key.clone());
+        let epoch = self.epoch;
+        let versions = self.script_versions(cx);
+
+        cx.spawn(async move |this, cx| {
+            let generated = versions.await.is_ok_and(|versions| versions.iter().any(|version| version.author == "agent"));
+            let _ = this.update(cx, |this, cx| {
+                if this.epoch == epoch && this.current_edit_ref().map(|edit| &edit.key) == edit.as_ref() {
+                    this.write_dialogue(generated, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// 主轨上每个段落片段的台词按长度分到这个片段的时间里，替换字幕轨的内容
+    fn write_dialogue(&mut self, ai_generated: bool, cx: &mut Context<Self>) {
         let timeline = self.current_timeline();
         let layout = self.current_layout(&timeline);
         let Some(board) = self.board.as_ref() else { return };
@@ -1601,7 +1622,11 @@ impl AppStore {
 
                         match (shot, place) {
                             (Some(shot), Some(place)) => {
-                                shotpoet_editor::distribute(&shotpoet_editor::dialogue_lines(&shot.prompt), place.start, place.length)
+                                let mut cues =
+                                    shotpoet_editor::distribute(&shotpoet_editor::dialogue_lines(&shot.prompt), place.start, place.length);
+
+                                cues.iter_mut().for_each(|cue| cue.ai_generated = ai_generated);
+                                cues
                             }
                             _ => Vec::new(),
                         }

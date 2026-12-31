@@ -1,6 +1,6 @@
 //! 画布成片发布到资源库，优先把文件保存在用户选中的工作目录
 
-use super::{Done, ExportPhase, ExportRecord, ExportRequest, Failure, Path, Pipeline, Shared, downloads, set};
+use super::{Done, ExportPhase, ExportRecord, ExportRequest, Failure, Path, Pipeline, Shared, downloads, mark, set};
 use shotpoet_core::api::library::UploadFile;
 use std::io::ErrorKind;
 use tokio::fs;
@@ -12,6 +12,10 @@ pub(super) async fn publish(
     output: &Path,
     video: Option<Vec<u8>>,
 ) -> Result<Done, Failure> {
+    // 经普通上传入库的成片由站点读取文件里的标识，其余由站点按时间线标识
+    if context.local_canvas {
+        mark::apply(context, request, shared, output).await?;
+    }
     set(shared, ExportPhase::Uploading);
     let local_name = shotpoet_local::workspace::export_name(&request.project, 1);
     let published = if let Some(video) = video {
@@ -30,8 +34,15 @@ pub(super) async fn publish(
         }
         Err(e) => (format!("desktop-{}", super::client_key()), local_name, Default::default(), None, Some(e.to_string())),
     };
+    let marked = if context.local_canvas { Ok(()) } else { mark::apply(context, request, shared, output).await };
     set(shared, ExportPhase::Saving);
-    let manual = if let Some((workspace, library)) = &context.destination {
+    let manual = if let Err(error) = marked {
+        // 已经入库的成片不受本机这份的影响
+        if upload.is_none() {
+            return Err(error);
+        }
+        None
+    } else if let Some((workspace, library)) = &context.destination {
         workspace.queue_export(library, output, &id, &request.project, &name).await.err().map(|_| output.to_owned())
     } else {
         save_download(output, &name).await.err().map(|_| output.to_owned())
