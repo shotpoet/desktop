@@ -354,8 +354,10 @@ impl Canvas {
             if source.written() || studio.source.written() {
                 studio.settings = Settings::read(&source.code);
             }
+            if source.images != studio.source.images {
+                studio.images = None;
+            }
             studio.source = source;
-            studio.images = None;
             studio.halt();
             studio.drag = None;
             studio.error = active.then(|| t("canvasMotion.changed"));

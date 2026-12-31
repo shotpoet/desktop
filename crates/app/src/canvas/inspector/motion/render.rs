@@ -12,7 +12,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::watch;
 
 pub(super) enum Event {
-    Images(usize),
+    Images(Arc<Vec<Reference>>),
     Frame(f64, Vec<u8>),
     Progress(u32),
     Video(Vec<u8>),
@@ -39,14 +39,15 @@ fn decode(bytes: &[u8]) -> Result<Reference> {
 }
 
 // 读不出的图片不计入，其余按连入顺序编号
-async fn load(client: &Client, source: &Source, preview: bool, sender: &mut Sender) -> Result<Worker> {
+async fn load(client: &Client, source: &Source, sender: &mut Sender) -> Result<Arc<Vec<Reference>>> {
     let mut images = Vec::new();
     for picture in &source.images {
         let Ok((data, _)) = client.bytes(&picture.path).await else { continue };
         images.extend(tokio::task::spawn_blocking(move || decode(&data)).await?.ok());
     }
-    sender.send(Event::Images(images.len())).await?;
-    Worker::open(&source.code, preview, &images).await
+    let images = Arc::new(images);
+    sender.send(Event::Images(images.clone())).await?;
+    Ok(images)
 }
 
 async fn preview(mut worker: Worker, duration: f64, mut clock: watch::Receiver<Clock>, sender: &mut Sender) -> Result<()> {
@@ -152,15 +153,26 @@ async fn encode(mut worker: Worker, settings: Settings, sender: &mut Sender) -> 
     Ok(())
 }
 
-pub(super) async fn run(client: Arc<Client>, source: Source, clock: Option<watch::Receiver<Clock>>, mut sender: Sender) {
-    let settings = Settings::read(&source.code);
-    let result = match load(&client, &source, clock.is_some(), &mut sender).await {
-        Ok(worker) => match clock {
+pub(super) async fn run(
+    client: Arc<Client>,
+    source: Source,
+    images: Option<Arc<Vec<Reference>>>,
+    clock: Option<watch::Receiver<Clock>>,
+    mut sender: Sender,
+) {
+    let result = async {
+        let images = match images {
+            Some(images) => images,
+            None => load(&client, &source, &mut sender).await?,
+        };
+        let settings = Settings::read(&source.code);
+        let worker = Worker::open(&source.code, clock.is_some(), &images).await?;
+        match clock {
             Some(receiver) => preview(worker, f64::from(settings.seconds), receiver, &mut sender).await,
             None => encode(worker, settings, &mut sender).await,
-        },
-        Err(e) => Err(e),
-    };
+        }
+    }
+    .await;
     if let Err(error) = result {
         let _ = sender.send(Event::Error(error.to_string())).await;
     }

@@ -9,7 +9,7 @@ use crate::canvas::{
 use futures::StreamExt as _;
 use render::{Clock, Event};
 use shotpoet_core::api::{canvas::new_key, library::UploadFile};
-use shotpoet_motion::{MAX_IMAGES, Settings};
+use shotpoet_motion::{MAX_IMAGES, Reference, Settings};
 use std::{sync::Arc, time::Instant};
 use tokio::sync::watch;
 
@@ -111,8 +111,8 @@ pub(super) struct Studio {
     source: Source,
     request: Entity<TextareaState>,
     settings: Settings,
-    // 实际读出的参考图数量
-    images: Option<usize>,
+    // 读出的参考图，重新载入与输出共用，连入的图片变化后重读
+    images: Option<Arc<Vec<Reference>>>,
     job: Option<Job>,
     clock: Option<watch::Sender<Clock>>,
     frame: Option<Arc<RenderImage>>,
@@ -159,7 +159,7 @@ impl Studio {
     }
 
     fn images(&self) -> usize {
-        self.images.unwrap_or(self.source.images.len())
+        self.images.as_ref().map_or(self.source.images.len(), |images| images.len())
     }
 
     fn can_write(&self, edit: &Edit, cx: &App) -> bool {
@@ -378,7 +378,7 @@ impl Canvas {
             None
         };
         let (sender, mut events) = futures::channel::mpsc::channel(1);
-        let worker = shotpoet_core::spawn(render::run(client, source.clone(), clock, sender));
+        let worker = shotpoet_core::spawn(render::run(client, source.clone(), studio.images.clone(), clock, sender));
         let updates = cx.spawn(async move |this, cx| {
             while let Some(event) = events.next().await {
                 if !this.update(cx, |this, cx| this.motion_event(&source, event, cx)).unwrap_or_default() {
@@ -395,7 +395,7 @@ impl Canvas {
         let Some(studio) = self.inspector.motion.as_mut().filter(|s| &s.source == source && s.job.is_some()) else { return false };
         cx.notify();
         match event {
-            Event::Images(count) => studio.images = Some(count),
+            Event::Images(images) => studio.images = Some(images),
             Event::Frame(at, mut bytes) => {
                 let (w, h) = Settings::read(&source.code).size(true);
                 for px in bytes.as_chunks_mut::<4>().0 {
