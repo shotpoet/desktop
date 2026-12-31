@@ -62,7 +62,6 @@ pub(super) struct Inspector {
     pub(super) pending_reveal: Option<(bool, Task<()>)>,
     enhance: enhance::Enhancement,
     extras: HashMap<String, direct::Extra>,
-    expansion_models: HashMap<String, Value>,
     motion_new: Option<String>,
     motion: Option<motion::Studio>,
     motion_requests: HashMap<String, Entity<TextareaState>>,
@@ -115,6 +114,7 @@ struct Edit {
     saving: usize,
     selected_parts: Option<HashSet<String>>,
     media: &'static str,
+    expansion_models: HashMap<String, Value>,
     portrait: Option<String>,
 }
 
@@ -298,7 +298,8 @@ impl Canvas {
     }
 
     pub(super) fn default_draft(&self, kind: &str, cx: &App) -> Value {
-        params::defaults(kind, &self.store.read(cx).acct.models)
+        let store = self.store.read(cx);
+        params::defaults(kind, &store.last_choice(kind), &store.acct.models)
     }
 
     pub(super) fn inspector_focused(&self, window: &Window, cx: &App) -> bool {
@@ -536,6 +537,7 @@ impl Canvas {
             saving: 0,
             selected_parts: None,
             media: "both",
+            expansion_models: HashMap::new(),
             portrait: None,
         });
         if kind == "script" {

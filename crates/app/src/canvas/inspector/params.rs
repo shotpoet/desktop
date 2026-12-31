@@ -37,12 +37,18 @@ pub(super) fn model<'a>(draft: &Value, models: &'a [Model]) -> Option<&'a Model>
     matching.clone().find(|m| m.id == draft["model"]).or_else(|| matching.clone().find(|m| m.is_default)).or_else(|| matching.next())
 }
 
-pub(super) fn defaults(media: &str, models: &[Model]) -> Value {
+/// 新草稿的内容：`last` 为该类型上次选用的模型与参数，型号已下架时改用默认型号。参数按各生成方式的合集修正，放入输入后再按生成方式修正
+pub(super) fn defaults(media: &str, last: &Value, models: &[Model]) -> Value {
     let mut result = json!({"kind":media,"model":"","prompt":[],"ratio":"16:9","resolution":"","quality":"","outputs":1});
     if media == "audio" {
         result["audio"] = json!({"operation":"speech"});
-    } else if let Some(model) = model(&result, models) {
-        fit(&mut result, model, model.capabilities_of(None));
+    } else {
+        if let (Some(fields), Some(last)) = (result.as_object_mut(), last.as_object()) {
+            fields.extend(last.clone());
+        }
+        if let Some(model) = model(&result, models) {
+            fit(&mut result, model, model.capabilities_of(None));
+        }
     }
     result
 }

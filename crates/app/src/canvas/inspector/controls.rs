@@ -386,6 +386,13 @@ impl Canvas {
         if id != "outputs" {
             self.normalize_draft(&mut value, cx);
         }
+        let picked =
+            matches!(id, "model" | "ratio" | "resolution" | "quality" | "duration" | "sound" | "transparent" | "outputs" | "preview")
+                && value["draft"]["audio"].is_null()
+                && value["draft"]["videoEdit"].is_null();
+        if picked {
+            self.store.update(cx, |store, _| store.remember_choice(&value["draft"]));
+        }
         self.set_parameters(value, reset_text, reset_extra, window, cx);
         if let Some(on) = preview {
             self.set_preview(on);

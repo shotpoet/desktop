@@ -68,7 +68,7 @@ impl Canvas {
     fn expansion_plan(&self, edit: &Edit, cx: &App) -> Plan {
         let models = &self.store.read(cx).acct.models;
         let draft = |kind: &str| {
-            let mut value = self.inspector.expansion_models.get(kind).cloned().unwrap_or_else(|| self.default_draft(kind, cx));
+            let mut value = edit.expansion_models.get(kind).cloned().unwrap_or_else(|| self.default_draft(kind, cx));
             if params::model(&value, models).is_none() {
                 value["model"] = json!("");
             }
@@ -118,7 +118,7 @@ impl Canvas {
         }
         let mut spec = self.expansion_plan(edit, cx).body[kind].clone();
         spec[field] = value;
-        self.inspector.expansion_models.insert(kind.to_owned(), spec);
+        self.inspector.active.as_mut().unwrap().expansion_models.insert(kind.to_owned(), spec);
         cx.notify();
     }
 

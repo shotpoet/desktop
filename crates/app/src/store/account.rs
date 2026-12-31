@@ -62,6 +62,7 @@ pub struct AccountState {
     pub models: Vec<Model>,
     pub(crate) models_loaded_at: i64,
     pub(crate) models_loading: bool,
+    pub(super) choices: super::choices::Choices,
     availability: Option<Availability>,
     pub lots: Load<CreditLots>,
     pub logs: Load<LogPage>,
