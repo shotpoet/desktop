@@ -557,7 +557,14 @@ impl Canvas {
                     .justify_between()
                     .child(label(t(label_text), p))
                     .when(generation && !fixed && !locked, |d| d.children(self.enhancement_controls(cx)));
-                body = body.child(section().child(heading).child(input).children(self.prompt_picker(p, cx)));
+                let typed = (generation && !fixed).then(|| hints::typed_reference(&edit.value)).flatten();
+                body = body.child(
+                    section()
+                        .child(heading)
+                        .child(input)
+                        .children(self.prompt_picker(p, cx))
+                        .children(typed.map(|text| label(text, p))),
+                );
             }
             if edit.value["script"].is_object() {
                 body = body.child(

@@ -163,7 +163,8 @@
     "noImages": "No hay imágenes que coincidan",
     "noVideos": "No hay vídeos que coincidan",
     "replace": "Reemplazar {name}",
-    "enlarge": "Ver más grande"
+    "enlarge": "Ver más grande",
+    "typedNumber": "Los números escritos como «{text}» no apuntan a las imágenes de referencia. Usa @ para referenciarlas"
   },
   "slot": {
     "next": "Siguiente hueco",

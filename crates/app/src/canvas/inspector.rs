@@ -28,6 +28,7 @@ mod direct;
 pub(super) mod enhance;
 mod expansion;
 mod fixed;
+mod hints;
 mod history;
 mod info;
 mod inline;
@@ -114,6 +115,7 @@ struct Edit {
     saving: usize,
     selected_parts: Option<HashSet<String>>,
     media: &'static str,
+    hints: hints::Hints,
     expansion_models: HashMap<String, Value>,
     portrait: Option<String>,
 }
@@ -501,6 +503,7 @@ impl Canvas {
                         } else {
                             edit.value["draft"]["prompt"] = prompt::parts(&input.read(cx).content());
                             this.forget_enhancement();
+                            this.sync_hints(cx);
                             this.update_prompt_picker(window, cx);
                         }
                         this.schedule_save(cx);
@@ -519,6 +522,7 @@ impl Canvas {
             })
             .detach();
         }
+        let hints = hints::Hints::of(&value["draft"]["prompt"]);
         self.inspector.active = Some(Edit {
             key: key.to_owned(),
             kind: kind.to_owned(),
@@ -537,6 +541,7 @@ impl Canvas {
             saving: 0,
             selected_parts: None,
             media: "both",
+            hints,
             expansion_models: HashMap::new(),
             portrait: None,
         });

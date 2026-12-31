@@ -196,6 +196,7 @@ impl Canvas {
             edit.value["draft"]["prompt"] = parts;
             edit.editor.update(cx, |input, cx| input.set_value(display_prompt(&edit.value), window, cx));
             self.set_enhancement(record);
+            self.sync_hints(cx);
             self.schedule_save(cx);
         }
         self.inspector.enhance.applied = self.editable_prompt(cx).filter(|_| enhanced).map(|after| (after, previous.parts));
