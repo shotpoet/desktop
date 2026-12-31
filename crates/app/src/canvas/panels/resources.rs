@@ -167,7 +167,7 @@ impl Library {
     pub(in crate::canvas) fn reference_status(&self) -> Option<&'static str> {
         if self.reading.is_some() {
             Some("canvas.addTo.loading")
-        } else if self.failed.iter().any(|source| matches!(source, Source::Uploaded | Source::Generated)) {
+        } else if self.unread() {
             Some("canvasAgent.composer.loadFailed")
         } else {
             None
@@ -176,6 +176,15 @@ impl Library {
 
     pub(in crate::canvas) fn saving(&self) -> bool {
         self.saving.is_some()
+    }
+
+    pub(in crate::canvas) fn reading(&self) -> bool {
+        self.reading.is_some()
+    }
+
+    /// 生成记录或上传的文件没有读到
+    pub(in crate::canvas) fn unread(&self) -> bool {
+        self.failed.iter().any(|source| matches!(source, Source::Uploaded | Source::Generated))
     }
 
     pub(in crate::canvas) fn dirty(&self, cx: &App) -> bool {
@@ -379,12 +388,14 @@ impl Canvas {
         cx.notify();
     }
 
-    fn load_thumbnails(&self, cx: &mut Context<Self>) {
-        let Some(panel @ (Panel::Library | Panel::Inputs | Panel::Replace)) = self.panel else { return };
+    pub(super) fn load_thumbnails(&self, cx: &mut Context<Self>) {
+        let Some(panel @ (Panel::Add | Panel::Library | Panel::Inputs | Panel::Replace)) = self.panel else { return };
         if !self.owner() || self.denied {
             return;
         }
-        let paths = if self.library.tab(panel) && self.library.picker(panel).is_none() {
+        let paths = if panel == Panel::Add {
+            self.addition_covers(cx)
+        } else if self.library.tab(panel) && self.library.picker(panel).is_none() {
             self.library
                 .characters
                 .iter()

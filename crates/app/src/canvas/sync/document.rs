@@ -5,7 +5,8 @@ use super::*;
 impl Command {
     // 只核对单个节点的内容编辑及其撤销、重做，其他操作按各自的提交规则处理
     pub(super) fn edit_patch(&self, direction: Direction) -> Option<&Value> {
-        if !matches!(direction, Direction::Inspector(_) | Direction::Undo | Direction::Redo)
+        let linked = matches!(self.on_success.as_deref(), Some(Completion::Link(_)));
+        if !(linked || matches!(direction, Direction::Inspector(_) | Direction::Undo | Direction::Redo))
             || self.method != Method::PATCH
             || (!self.path.ends_with("/nodes") && self.cut_edit().is_none())
             || self.guard.is_some()
@@ -108,6 +109,26 @@ impl Command {
         true
     }
 
+    fn join_removal(&mut self, other: &Self) -> bool {
+        if self.path != other.path || !self.path.ends_with("/removals") {
+            return false;
+        }
+        match (self.guard.as_deref_mut(), other.guard.as_deref()) {
+            (Some(Guard::Removal(members)), Some(Guard::Removal(added))) => members.join(added),
+            (None, None) => {}
+            _ => return false,
+        }
+        if let Some(ids) = self.body["nodes"].as_array_mut() {
+            ids.extend_from_slice(array(&other.body["nodes"]));
+        }
+        for field in ["nodes", "links"] {
+            for (id, value) in other.body["expect"][field].as_object().into_iter().flatten() {
+                self.body["expect"][field][id] = value.clone();
+            }
+        }
+        true
+    }
+
     fn record_inverse(&self, mut inverse: Self, direction: Direction, stack: &mut Vec<Self>) {
         if let Some(Completion::Script { session, output, .. }) = self.on_success.as_deref() {
             let saved = &self.body["nodes"][0];
@@ -130,8 +151,17 @@ impl Command {
                 return;
             }
             inverse.on_success = Some(Box::new(Completion::Script { session: session.clone(), output: output.clone(), retried: false }));
-        } else if matches!(self.on_success.as_deref(), Some(Completion::Draft { .. })) {
+        } else if matches!(self.on_success.as_deref(), Some(Completion::Draft { .. } | Completion::Link(_))) {
             inverse.on_success = Some(Box::new(Completion::Draft { retried: false }));
+        } else if direction == Direction::Normal
+            && let Some(Completion::Uploaded(batch)) = self.on_success.as_deref()
+        {
+            // 同一批上传的文件逐个加入，撤销时一并移出
+            let same = |step: &&mut Self| matches!(step.on_success.as_deref(), Some(Completion::Uploaded(id)) if id == batch);
+            if stack.iter_mut().rev().find(same).is_some_and(|step| step.join_removal(&inverse)) {
+                return;
+            }
+            inverse.on_success = Some(Box::new(Completion::Uploaded(*batch)));
         }
         push_history(stack, inverse);
     }

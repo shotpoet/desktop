@@ -50,6 +50,10 @@ impl Members {
         self.nodes.keys().any(|id| canvas.in_run(id) || canvas.node(id).is_some_and(|n| canvas.copy_fields(n) != inspector::fields(n)))
     }
 
+    pub(in crate::canvas) fn join(&mut self, other: &Self) {
+        self.nodes.extend(other.nodes.iter().map(|(id, member)| (id.clone(), member.clone())));
+    }
+
     pub(in crate::canvas) fn contains(&self, id: &str) -> bool {
         self.nodes.contains_key(id)
     }

@@ -256,6 +256,13 @@ impl Canvas {
         cx.notify();
     }
 
+    pub(in crate::canvas) fn expand_script(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_script(window, cx);
+        if let Some(sheet) = &mut self.inspector.sheet {
+            sheet.expansion = true;
+        }
+    }
+
     pub(in crate::canvas) fn script_session(&self, id: EntityId, patch: &Value) -> Option<Arc<()>> {
         let sheet = self.inspector.sheet.as_ref()?;
         (sheet.editor == id

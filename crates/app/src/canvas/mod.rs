@@ -170,6 +170,7 @@ pub struct Canvas {
     sources: Vec<String>,
     filter: Entity<InputState>,
     library: panels::Library,
+    adding: panels::Adding,
     results: Option<results::Picker>,
     imports: imports::Imports,
     slots: media::Slots,
@@ -200,7 +201,11 @@ pub struct Canvas {
 impl Canvas {
     pub fn new(store: Entity<AppStore>, target: &OpenCanvas, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let guest = store.read(cx).client.is_canvas_guest();
-        cx.on_release(|this, cx| this.video_posters.clear(cx)).detach();
+        cx.on_release(|this, cx| {
+            this.video_posters.clear(cx);
+            this.imports.clear(cx);
+        })
+        .detach();
         cx.observe_window_activation(window, |this, window, cx| {
             this.playback.focus(window.is_window_active(), cx);
             if !window.is_window_active() {
@@ -314,6 +319,7 @@ impl Canvas {
             sources: vec![],
             filter,
             library: Default::default(),
+            adding: Default::default(),
             results: None,
             imports: imports::Imports::default(),
             slots: Default::default(),
@@ -439,13 +445,22 @@ impl Canvas {
         if self.manage.solo.as_deref().is_some_and(|id| id != "ungrouped" && !self.groups.iter().any(|g| key(g) == id)) {
             self.manage.solo = None;
         }
-        let visible = layout::visible(&self.nodes, &self.groups, &self.frames, self.manage.solo.as_deref(), self.manage.hide_ungrouped);
+        let mut visible = layout::visible(&self.nodes, &self.groups, &self.frames, self.manage.solo.as_deref(), self.manage.hide_ungrouped);
         self.loose = !self.auto && visible.iter().any(|n| !layout::positioned(n));
+        // 上传中的占位排在现有节点之后，位置单独存放
+        let waiting = self.imports.placeholders(&self.node_index);
+        let mut all = std::borrow::Cow::Borrowed(self.nodes.as_slice());
+        if !waiting.is_empty() {
+            all.to_mut().extend_from_slice(&waiting);
+            visible.extend(&waiting);
+        }
         if self.auto {
-            (self.boxes, self.frame_boxes) = layout::arrange_frames(&self.nodes, &visible, &self.frames, false);
+            (self.boxes, self.frame_boxes) = layout::arrange_frames(&all, &visible, &self.frames, false);
+            self.imports.take_boxes(&waiting, &mut self.boxes);
         } else {
             let center = self.world(self.size.0 / 2., self.size.1 / 2.);
-            self.boxes = layout::arrange(&self.nodes, &visible, Some(center));
+            self.boxes = layout::arrange(&all, &visible, Some(center));
+            self.imports.take_boxes(&waiting, &mut self.boxes);
             self.apply_pending_moves();
             self.frame_boxes.clear();
             for frame in &self.frames {
@@ -467,12 +482,34 @@ impl Canvas {
     }
 
     fn fit(&mut self, selection: bool) {
-        let Some(r) = self.extent(selection) else { return };
+        if let Some(rect) = self.extent(selection) {
+            (self.camera, self.scale) = self.framing(rect);
+        }
+    }
+
+    fn show(&mut self, selection: bool, cx: &mut Context<Self>) {
+        if let Some(rect) = self.extent(selection) {
+            self.glide_to(self.framing(rect), cx);
+        }
+    }
+
+    /// 镜头滑到指定位置，减少动态效果时直接到位
+    fn glide_to(&mut self, to: (XY, f32), cx: &mut Context<Self>) {
+        self.viewport_changed(cx);
+        let from = (self.camera, self.scale);
+        if cx.reduce_motion() || from == to {
+            (self.camera, self.scale) = to;
+        } else {
+            self.focus_glide = Some(surface::Glide::new(from, to));
+        }
+    }
+
+    fn framing(&self, r: Rect) -> (XY, f32) {
         let center = self.center();
         let w = (self.size.0 - self.inspector_width() - 164.).max(120.);
         let h = (self.size.1 - 166.).max(120.);
-        self.scale = (w / r.w).min(h / (r.h + HEAD)).clamp(0.05, 1.);
-        self.camera = (center.0 - (r.x + r.w / 2.) * self.scale, center.1 - (r.y + r.h / 2.) * self.scale);
+        let scale = (w / r.w).min(h / (r.h + HEAD)).clamp(0.05, 1.);
+        ((center.0 - (r.x + r.w / 2.) * scale, center.1 - (r.y + r.h / 2.) * scale), scale)
     }
 
     fn zoom(&mut self, pos: XY, scale: f32, cx: &mut Context<Self>) {
@@ -710,8 +747,7 @@ impl Canvas {
             )
         })
         .child(tool("board-fit", "fit", "canvas.hud.fitAll", false, p).on_click(cx.listener(|this, _, _, cx| {
-            this.fit(false);
-            this.viewport_changed(cx);
+            this.show(false, cx);
         })))
         .child(
             tool("board-minus", "minus", "canvas.hud.zoomOut", false, p)
@@ -851,7 +887,6 @@ impl Render for Canvas {
                 area = area.child(div().absolute().top_0().bottom_0().right_0().w(px(310.)).occlude().child(self.inspector(window, cx)));
             }
             area = area.children(self.recovery_notice(cx));
-            area = area.children(self.upload_progress(p));
             if let Some(panel) = self.panel {
                 area = area.child(self.panel_view(panel, window, cx));
             }

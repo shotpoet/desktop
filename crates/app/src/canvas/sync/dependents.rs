@@ -51,7 +51,9 @@ impl Failure {
     fn add(&mut self, command: &Command, direction: Direction) {
         self.missing.extend(command.created().map(str::to_owned));
         self.stale.extend(command.rewritten().map(str::to_owned));
-        self.moved.extend(command.moves().iter().map(|node| key(node).to_owned()));
+        // 对齐与整理的请求中，未移动的节点只作参照
+        let moves = command.moves().iter().filter(|node| command.arrangement.is_none() || layout::positioned(node));
+        self.moved.extend(moves.map(|node| key(node).to_owned()));
         self.frames.extend(command.moved_frames().map(str::to_owned));
         if let Direction::Inspector(id) = direction {
             self.edits.insert(id);

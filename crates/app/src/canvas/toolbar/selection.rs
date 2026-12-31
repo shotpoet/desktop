@@ -3,6 +3,7 @@
 mod align;
 
 use super::*;
+pub(in crate::canvas) use align::Alignment;
 pub(super) use align::{AlignmentMenu, Target};
 
 const HEIGHT: f32 = 44.;
@@ -63,7 +64,7 @@ impl Canvas {
     pub(in crate::canvas) fn selection_tools(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.panel == Some(Panel::Selection) && self.selected.len() > 1 && !self.read_only && !self.auto {
             if self.tools.alignment_context.is_none() {
-                self.tools.alignment_context = Some(Rc::new(self.alignment_targets()));
+                self.tools.alignment_context = Some(Rc::new(self.alignment_targets(&self.selected)));
             }
         } else {
             self.tools.alignment_context = None;
@@ -117,7 +118,7 @@ impl Canvas {
             let anchor = BoundsCell::default();
             let (button, w) = action(window, "selection-align", "layout-free", t("canvas.tools.align"), p);
             width += w + 2.;
-            row = row.child(if self.busy || self.movable_count() < 2 {
+            row = row.child(if self.movable_count() < 2 {
                 button.opacity(0.4).cursor_default()
             } else {
                 button.child(anchor.track()).on_click(cx.listener(move |this, _, window, cx| this.open_align(anchor.get(), window, cx)))

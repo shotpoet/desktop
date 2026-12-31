@@ -295,8 +295,7 @@ impl Canvas {
             self.inspector.sheet = None;
             self.inspector.menu = None;
             self.select(added.iter().map(|n| key(n).to_owned()).collect(), cx);
-            self.fit(true);
-            self.viewport_changed(cx);
+            self.show(true, cx);
         }
     }
 }

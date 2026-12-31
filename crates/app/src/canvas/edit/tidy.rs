@@ -2,6 +2,16 @@
 
 use super::*;
 
+/// 整理与对齐的范围，坐标在提交时计算
+#[derive(Clone)]
+pub(in crate::canvas) enum Arrange {
+    All,
+    Trees(Vec<String>),
+    Selection(Vec<String>),
+    Frame(String),
+    Align(toolbar::Alignment, Vec<String>),
+}
+
 #[derive(Clone)]
 pub(in crate::canvas) enum Scope {
     All { frames: usize },
@@ -94,39 +104,45 @@ impl Tidy {
 }
 
 impl Canvas {
-    pub(in crate::canvas) fn apply_tidy(&mut self, mut body: Value, scope: Scope, cx: &mut Context<Self>) {
-        let guard = Tidy {
+    /// 按当前坐标计算要保存的位置，已经排好时返回空
+    pub(in crate::canvas) fn arranged(&self, layout: &Arrange) -> Option<(Value, Option<Tidy>)> {
+        let (mut body, scope) = match layout {
+            Arrange::Align(how, ids) => (self.aligned(*how, ids)?, None),
+            Arrange::All if self.realtime() && !self.frames.is_empty() => {
+                (self.tidied_frames()?, Some(Scope::All { frames: self.frames.len() }))
+            }
+            Arrange::All => self.tidied_trees(None).map(|(body, scope)| (body, Some(scope)))?,
+            Arrange::Trees(ids) => self.tidied_trees(Some(ids)).map(|(body, scope)| (body, Some(scope)))?,
+            Arrange::Selection(ids) => {
+                let selected = ids.iter().cloned().collect();
+                (self.tidied_selection(&selected)?, Some(Scope::Selection(selected)))
+            }
+            Arrange::Frame(id) => (self.tidied_frame(id)?, Some(Scope::Frame(id.clone()))),
+        };
+        body["layoutVersion"] = json!(LAYOUT_VERSION);
+        let guard = scope.map(|scope| Tidy {
             members: scope.members(&self.nodes, &self.visible_nodes()),
             frame_members: frame_members(&self.nodes, array(&body["frames"]).iter().filter(|f| f["x"].is_number()).map(key)),
             scope,
             solo: self.manage.solo.clone(),
             hide_ungrouped: self.manage.hide_ungrouped,
-        };
-        self.flush_inspector(cx);
-        body["layoutVersion"] = json!(LAYOUT_VERSION);
-        self.send_tidy(body, guard, cx);
+        });
+        Some((body, guard))
     }
 
     pub(in crate::canvas) fn tidy(&mut self, cx: &mut Context<Self>) {
-        self.tidy_trees(self.selected.is_empty(), cx);
+        self.arrange(if self.selected.is_empty() { Arrange::All } else { Arrange::Trees(self.selected.clone()) }, cx);
     }
 
-    pub(in crate::canvas) fn tidy_trees(&mut self, all: bool, cx: &mut Context<Self>) {
-        if self.read_only || self.busy || self.closing || self.auto || self.drag.is_some() {
-            return;
-        }
-        if all && self.realtime() && !self.frames.is_empty() {
-            return self.tidy_frames(cx);
-        }
+    fn tidied_trees(&self, selection: Option<&[String]>) -> Option<(Value, Scope)> {
         let visible = self.visible_nodes();
-        let fixed = visible.iter().filter(|n| self.locked(n)).map(|n| key(n)).collect();
+        let fixed = visible.iter().filter(|n| self.pinned(n)).map(|n| key(n)).collect();
         let occupied = self
             .frames
             .iter()
             .filter(|f| f["locked"] == true || f["collapsed"] == true)
             .filter_map(|f| self.frame_boxes.get(key(f)).copied())
             .collect();
-        let selection = (!all).then_some(self.selected.as_slice());
         let positions = layout::tidy_trees(&self.nodes, &visible, &self.boxes, selection, &fixed, occupied);
         let changes = visible
             .into_iter()
@@ -135,32 +151,32 @@ impl Canvas {
                 Some((n, x, y))
             })
             .collect();
-        if let Some(body) = self.placement_changes(changes) {
-            let scope = if all {
-                Scope::All { frames: self.frames.len() }
-            } else {
-                // 正向整理和撤销均核对落点，远处无关的节点仍能独立编辑
-                let mut space = Vec::with_capacity(2 * positions.len());
-                for (&id, &(x, y)) in &positions {
-                    let from = self.boxes[id];
-                    space.push(from);
-                    space.push(Rect { x: x as f32, y: y as f32, ..from });
-                }
-                Scope::Trees { keys: positions.keys().copied().map(str::to_owned).collect(), space }
-            };
-            self.apply_tidy(body, scope, cx);
-        }
+        let body = self.placement_changes(changes)?;
+        let scope = if selection.is_none() {
+            Scope::All { frames: self.frames.len() }
+        } else {
+            // 正向整理和撤销均核对落点，远处无关的节点仍能独立编辑
+            let mut space = Vec::with_capacity(2 * positions.len());
+            for (&id, &(x, y)) in &positions {
+                let from = self.boxes[id];
+                space.push(from);
+                space.push(Rect { x: x as f32, y: y as f32, ..from });
+            }
+            Scope::Trees { keys: positions.keys().copied().map(str::to_owned).collect(), space }
+        };
+        Some((body, scope))
     }
 
     pub(in crate::canvas) fn tidy_selection(&mut self, cx: &mut Context<Self>) {
-        if self.read_only || self.busy || self.closing || self.auto || self.drag.is_some() || self.selected.len() < 2 {
-            return;
+        if self.selected.len() > 1 {
+            self.arrange(Arrange::Selection(self.selected.clone()), cx);
         }
-        let selected: HashSet<_> = self.selected.iter().cloned().collect();
+    }
+
+    fn tidied_selection(&self, selected: &HashSet<String>) -> Option<Value> {
         let mut visible = self.visible_nodes();
-        visible.retain(|n| selected.contains(key(n)) && !self.locked(n));
-        let extent = visible.iter().filter_map(|n| self.boxes.get(key(n))).copied().reduce(Rect::union);
-        let Some(rect) = extent else { return };
+        visible.retain(|n| selected.contains(key(n)) && !self.pinned(n));
+        let rect = visible.iter().filter_map(|n| self.boxes.get(key(n))).copied().reduce(Rect::union)?;
         let layout = layout::arrange(&self.nodes, &visible, None);
         let changes = visible
             .into_iter()
@@ -169,8 +185,6 @@ impl Canvas {
                 (node, (rect.x + r.x).round() as f64, (rect.y + r.y - HEAD).round() as f64)
             })
             .collect();
-        if let Some(body) = self.placement_changes(changes) {
-            self.apply_tidy(body, Scope::Selection(selected), cx);
-        }
+        self.placement_changes(changes)
     }
 }

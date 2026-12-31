@@ -4,6 +4,7 @@ use super::*;
 use crate::ui::popup::BoundsCell;
 pub(super) mod arrange;
 mod selection;
+pub(super) use selection::Alignment;
 
 const EDGE: f32 = 16.;
 const TOP: f32 = 12.;
@@ -108,13 +109,7 @@ impl Canvas {
         let y = height - rect.h * scale;
         let camera =
             ((x / 2.).clamp(left, (x - right).max(left)) - rect.x * scale, (y / 2.).clamp(top, (y - bottom).max(top)) - rect.y * scale);
-        self.viewport_changed(cx);
-        let from = (self.camera, self.scale);
-        if cx.reduce_motion() || from == (camera, scale) {
-            (self.camera, self.scale) = (camera, scale);
-        } else {
-            self.focus_glide = Some(surface::Glide::new(from, (camera, scale)));
-        }
+        self.glide_to((camera, scale), cx);
     }
 
     /// 浮层避开停靠工具栏、属性面板和底部缩放按钮
@@ -327,8 +322,7 @@ impl Canvas {
             );
         }
         items.push(tool("board-fit-tree", "zoom-focus", "canvas.hud.fitTree", false, p).on_click(cx.listener(|this, _, _, cx| {
-            this.fit_tree();
-            this.viewport_changed(cx);
+            this.show_tree(cx);
         })));
         items.push(
             tool("board-sound", if self.tools.sound { "sound" } else { "sound-off" }, "canvas.toolbar.sound", self.tools.sound, p)

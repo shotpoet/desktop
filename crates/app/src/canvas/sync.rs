@@ -1,5 +1,6 @@
 //! 同一画布的写入按序提交。增量读取与写入交错时从原游标重读，拖动期间保留本机坐标
 
+mod arrange;
 mod batch;
 mod cover;
 mod creation;
@@ -41,6 +42,7 @@ pub(super) struct Command {
     guard: Option<Box<Guard>>,
     on_success: Option<Box<Completion>>,
     move_attempt: Option<u8>,
+    arrangement: Option<Box<arrange::Arrangement>>,
 }
 
 pub(super) enum Queued {
@@ -153,6 +155,9 @@ pub(super) enum Completion {
     Draft { retried: bool },
     Version(EntityId, Value),
     Attach(imports::Attachment),
+    Link(imports::Attachment),
+    Imported,
+    Uploaded(u64),
     MarkedStill,
 }
 
@@ -216,7 +221,7 @@ impl Command {
     }
 
     fn new(method: Method, path: String, body: Value) -> Self {
-        Self { method, path, body, stills: vec![], guard: None, on_success: None, move_attempt: None }
+        Self { method, path, body, stills: vec![], guard: None, on_success: None, move_attempt: None, arrangement: None }
     }
 
     fn guarded(mut self, guard: Guard) -> Self {
@@ -317,7 +322,7 @@ impl Canvas {
         self.anchor = None;
         self.sources.clear();
         self.copy = Default::default();
-        self.imports = imports::Imports::default();
+        self.imports.clear(cx);
         self.director = None;
         self.director_job = None;
         self.director_thumbs.borrow_mut().clear();
@@ -470,6 +475,7 @@ impl Canvas {
             return;
         }
         let changed = self.drag_target_changed(&snapshot.content.nodes, snapshot.board["mode"] == "auto");
+        self.note_moves(&snapshot.content.nodes, &snapshot.content.frames);
         self.name = name.to_owned();
         self.title.project = key(&snapshot.project).to_owned();
         self.board = board.to_owned();
@@ -587,6 +593,7 @@ impl Canvas {
             return false;
         }
         let changed = self.drag_target_changed(&delta.content.nodes, delta.mode == "auto");
+        self.note_moves(&delta.content.nodes, &delta.content.frames);
         self.name = delta.name;
         self.auto = delta.mode == "auto";
         if !removed.is_empty() {
@@ -653,6 +660,7 @@ impl Canvas {
             self.watch = None;
         }
         self.sync_media(cx);
+        self.settle_imports(cx);
     }
 
     fn sync_media(&mut self, cx: &mut Context<Self>) {
@@ -787,7 +795,8 @@ impl Canvas {
     }
 
     fn viewport(&self) -> Value {
-        json!({"x":self.camera.0,"y":self.camera.1,"scale":self.scale})
+        let (camera, scale) = self.focus_glide.as_ref().map_or((self.camera, self.scale), |glide| glide.to);
+        json!({"x":camera.0,"y":camera.1,"scale":scale})
     }
 
     pub(super) fn viewport_changed(&mut self, cx: &mut Context<Self>) {
@@ -863,14 +872,6 @@ impl Canvas {
         let guard = inspector::Bypass::capture(self, &changes);
         let body = json!({"nodes":changes,"layoutVersion":LAYOUT_VERSION});
         let command = Command::new(Method::PATCH, self.endpoint("nodes"), body).guarded(Guard::Bypass(guard));
-        self.enqueue(command, Direction::Normal, cx);
-    }
-
-    pub(super) fn send_tidy(&mut self, body: Value, guard: edit::Tidy, cx: &mut Context<Self>) {
-        if self.read_only || self.board.is_empty() {
-            return;
-        }
-        let command = Command::new(Method::PATCH, self.endpoint("nodes"), body).guarded(Guard::Tidy(guard));
         self.enqueue(command, Direction::Normal, cx);
     }
 
@@ -1041,7 +1042,18 @@ impl Canvas {
     }
 
     pub(super) fn send_import(&mut self, nodes: Vec<Value>, attachment: Option<imports::Attachment>, cx: &mut Context<Self>) {
-        self.enqueue_import(nodes, vec![], attachment.map(Completion::Attach), None, cx);
+        self.enqueue_import(nodes, vec![], Some(attachment.map_or(Completion::Imported, Completion::Attach)), None, cx);
+    }
+
+    pub(super) fn send_upload(&mut self, node: Value, batch: u64, cx: &mut Context<Self>) {
+        self.enqueue_import(vec![node], vec![], Some(Completion::Uploaded(batch)), None, cx);
+    }
+
+    pub(super) fn send_link(&mut self, patch: Value, link: imports::Attachment, cx: &mut Context<Self>) {
+        let body = json!({"nodes":[patch],"layoutVersion":LAYOUT_VERSION});
+        let mut command = Command::new(Method::PATCH, self.endpoint("nodes"), body);
+        command.on_success = Some(Box::new(Completion::Link(link)));
+        self.enqueue(command, Direction::Normal, cx);
     }
 
     pub(super) fn send_derived(&mut self, nodes: Vec<Value>, source: media::Derivative, marked: bool, cx: &mut Context<Self>) {
@@ -1152,6 +1164,11 @@ impl Canvas {
     fn next_write(&mut self, cx: &mut Context<Self>) -> Option<(Command, Direction)> {
         while let Some(entry) = self.writes.pop_front() {
             match entry {
+                Queued::Write(command, direction) if command.arrangement.is_some() => {
+                    if let Some(command) = self.settle_arrangement(command, cx) {
+                        return Some((command, direction));
+                    }
+                }
                 Queued::Write(command, direction) => return Some((command, direction)),
                 Queued::History { undo } => {
                     if let Some(next) = self.history_command(undo, cx) {
@@ -1173,12 +1190,17 @@ impl Canvas {
     }
 
     pub(super) fn unsaved_writes(&self) -> bool {
-        self.writes.iter().filter_map(Queued::command).any(|command| !command.body["viewport"].is_object())
+        !self.imports.ready.is_empty()
+            || self.writes.iter().filter_map(Queued::command).any(|command| !command.body["viewport"].is_object())
     }
 
-    fn run_next(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn run_next(&mut self, cx: &mut Context<Self>) {
+        self.settle_imports(cx);
         if self.busy {
             return;
+        }
+        if self.arrangement_outdated() {
+            self.pending_history = Some(Box::new(PendingHistory::Resume));
         }
         if self.pending_history.is_some() {
             if !self.loading {
@@ -1187,7 +1209,7 @@ impl Canvas {
             return;
         }
         let Some((command, direction)) = self.next_write(cx) else {
-            if self.closing && !self.slots.active() {
+            if self.closing && !self.slots.active() && !self.imports.uploading() {
                 self.close(cx);
             } else if self.refresh_pending {
                 self.refresh(cx);
@@ -1208,6 +1230,9 @@ impl Canvas {
         let collaborative = team.is_some() || self.guest || self.has_peers();
         let mut command = std::sync::Arc::new(command);
         self.active_write = Some(command.clone());
+        if command.arrangement.is_some() {
+            self.relayout();
+        }
         let queued_name = self.queue_cut_name(&command, cx);
         let replay = match command.guard.as_deref() {
             Some(Guard::Members(changes)) if matches!(direction, Direction::Undo | Direction::Redo) => {
@@ -1463,6 +1488,9 @@ impl Canvas {
                 }
                 this.busy = false;
                 this.active_write = None;
+                if result.is_err() && command.arrangement.is_some() {
+                    this.relayout();
+                }
                 match result {
                     Ok((_, ref reply))
                         if matches!(command.guard.as_deref(), Some(Guard::Members(_)))
@@ -1502,6 +1530,15 @@ impl Canvas {
                         this.cancel_close();
                         this.full_pending = true;
                         this.refresh_pending = true;
+                        this.run_next(cx);
+                    }
+                    Err(Error::Network(_) | Error::Status { status: 408 | 409 | 500..=599, .. })
+                        if !this.closing
+                            && let Some(Completion::Link(link)) = command.on_success.as_deref()
+                            && let Some(link) = link.again() =>
+                    {
+                        this.imports.ready.push(link);
+                        this.pending_history = Some(Box::new(PendingHistory::Resume));
                         this.run_next(cx);
                     }
                     Err(err)
@@ -1559,6 +1596,8 @@ impl Canvas {
                         } else {
                             None
                         };
+                        let uploaded = matches!(command.on_success.as_deref(), Some(Completion::Uploaded(_)))
+                            .then(|| key(&command.body["nodes"][0]).to_owned());
                         let derived = matches!(command.guard.as_deref(), Some(Guard::Derive(_) | Guard::Director(_)))
                             && command.body["nodes"][0]["kind"] == "asset";
                         // 权限变化和整板升级失败时，队列中的写入都不能再提交
@@ -1656,6 +1695,9 @@ impl Canvas {
                             }
                             cx.notify();
                             return;
+                        }
+                        if let Some(id) = uploaded {
+                            this.imports.refuse(&id, &message);
                         }
                         if !edit_conflict {
                             toast::error(cx, message);
@@ -1872,9 +1914,10 @@ impl Canvas {
         } else if path.ends_with("/nodes/batch") || path.ends_with("/restore") {
             let reshoot = self.reshoot_pending.first().is_some_and(|id| id == key(&command.body["nodes"][0]));
             let mut attaching = if let Some(Completion::Attach(link)) = command.on_success.as_deref() {
-                self.imports.ready = Some(link.clone());
+                self.imports.ready.push(link.clone());
                 true
-            } else if matches!(command.on_success.as_deref(), Some(Completion::MarkedStill))
+            } else if matches!(command.on_success.as_deref(), Some(Completion::MarkedStill | Completion::Uploaded(_)))
+                || (matches!(command.on_success.as_deref(), Some(Completion::Imported)) && !self.selected.is_empty())
                 || matches!(command.guard.as_deref(), Some(Guard::Derive(source)) if !reshoot && !source.watched(self))
             {
                 true

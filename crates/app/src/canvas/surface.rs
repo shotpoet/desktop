@@ -123,7 +123,7 @@ impl Canvas {
     }
 
     fn movable(&self, id: &str) -> bool {
-        !self.read_only && !self.auto && self.node(id).is_some_and(|n| !self.locked(n) && n["upload"]["output"]["pending"] != true)
+        !self.read_only && !self.auto && self.node(id).is_some_and(|n| !self.pinned(n) && n["upload"]["output"]["pending"] != true)
     }
 
     fn open_card(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -177,7 +177,7 @@ impl Canvas {
         }
         self.focus.focus(window, cx);
         self.inspector.pending_reveal = None;
-        let dismiss_groups = self.panel.take().is_none() && self.groups_open() && !self.comment_list_open();
+        let dismiss_groups = self.panel.take().is_none() && self.group_overlay();
         self.anchor = None;
         let pos = self.local(event.position);
         let world = self.world(pos.0, pos.1);
@@ -236,6 +236,8 @@ impl Canvas {
                 self.anchor = Some(pos);
             } else {
                 self.add_menu(vec![], Some(pos), cx);
+                self.search_additions(window, cx);
+                window.prevent_default();
             }
         } else {
             if !multi {
@@ -574,6 +576,8 @@ impl Canvas {
             img(image).object_fit(ObjectFit::Contain).size_full().into_any_element()
         } else if let Some(image) = preview(n).and_then(|path| self.store.read(cx).image(path)) {
             img(image).object_fit(fit).size_full().into_any_element()
+        } else if let Some(image) = self.imports.preview(id) {
+            img(image).object_fit(fit).size_full().into_any_element()
         } else if let Some(poster) = self.video_posters.get(n) {
             img(poster.image.clone()).object_fit(fit).size_full().into_any_element()
         } else if out["status"] == "failed" && out["error"] == "Cancelled by the user" {
@@ -787,6 +791,7 @@ impl Canvas {
                 *counts.entry(id).or_default() += 1;
             }
         }
+        stage = stage.children(self.upload_cards(p, cx));
         for frame in &self.frames {
             stage = stage.children(self.frame_surface(frame, counts.get(key(frame)).copied().unwrap_or(0), p, cx));
         }

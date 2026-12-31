@@ -1,10 +1,12 @@
 //! 画布工具栏、节点搜索、编组与资源库
 
+mod adding;
 mod nodes;
 mod resources;
 mod shortcuts;
 use super::surface::tool;
 use super::*;
+pub(super) use adding::Adding;
 pub(super) use nodes::{List, prompt_text};
 pub(super) use resources::Library;
 use shotpoet_core::api::models::Kind;
@@ -96,6 +98,8 @@ impl Canvas {
             self.manage.list.quick = false;
             self.manage.list.scroll.set_offset(point(px(0.), px(0.)));
             self.filter.update(cx, |s, cx| s.set_value("", window, cx));
+        } else if self.panel == Some(Panel::Add) {
+            self.search_additions(window, cx);
         } else if self.panel == Some(Panel::Templates) {
             self.fetch_templates(cx);
         } else if matches!(self.panel, Some(Panel::Library | Panel::Replace | Panel::Inputs)) {
@@ -144,6 +148,12 @@ impl Canvas {
                     let category = media(main);
                     let still = inspector::sources::matches_role(main, "ref", output(main));
                     let audio = self.sources.iter().any(|id| self.node(id).is_some_and(|n| media(n) == "audio"));
+                    let others = self.sources.iter().filter(|id| *id != key(main)).filter_map(|id| self.node(id)).any(|node| {
+                        !matches!(media(node), "audio" | "text" | "script" | "tool")
+                            && self
+                                .input_source(&edit::input(node))
+                                .is_some_and(|(source, result)| inspector::sources::matches_role(source, "ref", result))
+                    });
                     if self.realtime() && still && category == "image" && output(main)["image"].is_string() {
                         body =
                             body.child(item("type-video", "canvasMotion.new").on_click(cx.listener(|this, _, _, cx| this.new_motion(cx))));
@@ -161,7 +171,7 @@ impl Canvas {
                         if !audio {
                             actions.push(("video", "end", "end"));
                         }
-                        if self.sources.len() > 1 {
+                        if others {
                             actions.push(("video", "ref", "ref"));
                         }
                     }
@@ -185,51 +195,6 @@ impl Canvas {
                                 .on_click(cx.listener(|this, _, _, cx| this.create("script", None, cx))),
                         );
                     }
-                } else {
-                    for (kind, glyph, name) in [
-                        ("image", "type-image", "canvas.node.newImage"),
-                        ("video", "type-video", "canvas.node.newVideo"),
-                        ("audio", "music", "canvas.audio.new"),
-                        ("text", "text-node", "canvas.text.new"),
-                        ("script", "agent-script", "canvas.script.new"),
-                    ] {
-                        if matches!(kind, "image" | "video")
-                            || (self.realtime() && (kind != "audio" || self.new_audio_operation().is_some()))
-                        {
-                            body = body.child(item(glyph, name).on_click(cx.listener(move |this, _, _, cx| this.create(kind, None, cx))));
-                        }
-                    }
-                    if self.realtime() {
-                        body = body.children(self.fixed_retry(true, false, cx));
-                    }
-                    if self.owner() {
-                        body = body
-                            .child(div().h(px(1.)).bg(p.border).my(px(4.)))
-                            .child(item("upload", "canvas.add.upload").on_click(cx.listener(|this, _, _, cx| this.pick_files(false, cx))))
-                            .child(
-                                item("nav-library", "canvas.menu.addFromLibrary")
-                                    .on_click(cx.listener(|this, _, window, cx| this.open_panel(Panel::Library, window, cx))),
-                            )
-                            .when(self.realtime(), |b| {
-                                b.child(
-                                    item("cube", "canvas.templates.title")
-                                        .on_click(cx.listener(|this, _, window, cx| this.open_panel(Panel::Templates, window, cx))),
-                                )
-                            });
-                    }
-                    body = body
-                        .when(self.realtime(), |b| {
-                            b.child(item("type-video", "canvasMotion.new").on_click(cx.listener(|this, _, _, cx| this.new_motion(cx))))
-                                .child(
-                                    item("director", "canvas.director.new").on_click(cx.listener(|this, _, _, cx| this.new_director(cx))),
-                                )
-                                .child(item("frame", "canvas.menu.newFrame").on_click(cx.listener(|this, _, _, cx| {
-                                    let center = this.anchor.take().unwrap_or_else(|| this.center());
-                                    this.panel = None;
-                                    this.create_frame(Some(center), cx);
-                                })))
-                        })
-                        .child(item("copy", "canvas.menu.paste").on_click(cx.listener(|this, _, _, cx| this.paste(cx))));
                 }
             }
             Panel::Selection if !self.read_only => {
@@ -272,6 +237,12 @@ impl Canvas {
                                 item("agent-storyboard", "composer.script.editShots")
                                     .on_click(cx.listener(|this, _, window, cx| this.open_script(window, cx))),
                             );
+                            if self.owner() {
+                                body = body.child(
+                                    item("frame", "canvas.script.expand")
+                                        .on_click(cx.listener(|this, _, window, cx| this.expand_script(window, cx))),
+                                );
+                            }
                         }
                         if has_text {
                             let content = value["text"].as_str().unwrap_or_default().to_owned();
@@ -281,28 +252,34 @@ impl Canvas {
                                 cx.notify();
                             })));
                         }
-                        if self.owner() && !self.busy && !working {
+                        if self.owner() && !working {
+                            // 保存完成前不能提交，选项保留在原位
+                            let busy = self.busy;
+                            let action = |row: Stateful<Div>, click: fn(&mut Canvas, &mut Context<Canvas>)| {
+                                if busy {
+                                    return row.opacity(0.4).cursor_default();
+                                }
+                                row.on_click(cx.listener(move |this, _, _, cx| {
+                                    this.panel = None;
+                                    click(this, cx);
+                                }))
+                            };
                             if !script {
                                 if has_text {
-                                    for (action, label) in [("expand", "canvas.text.expand"), ("polish", "canvas.text.polish")] {
-                                        body = body.child(item("edit", label).on_click(cx.listener(move |this, _, _, cx| {
-                                            this.panel = None;
-                                            this.save_and_send(Method::POST, "write", json!({"action":action}), cx);
-                                        })));
-                                    }
+                                    body = body
+                                        .child(action(item("edit", "canvas.text.expand"), |this, cx| {
+                                            this.save_and_send(Method::POST, "write", json!({"action":"expand"}), cx);
+                                        }))
+                                        .child(action(item("edit", "canvas.text.polish"), |this, cx| {
+                                            this.save_and_send(Method::POST, "write", json!({"action":"polish"}), cx);
+                                        }));
                                     body = body.child(item("agent-script", "canvas.script.fromText").on_click(source("script")));
                                 }
                                 if !array(&node["inputs"]).is_empty() {
-                                    body =
-                                        body.child(item("retry", "canvas.text.describeAgain").on_click(cx.listener(|this, _, _, cx| {
-                                            this.panel = None;
-                                            this.save_and_send(
-                                                Method::POST,
-                                                "describe",
-                                                json!({"language":crate::i18n::language().code()}),
-                                                cx,
-                                            );
-                                        })));
+                                    body = body.child(action(item("retry", "canvas.text.describeAgain"), |this, cx| {
+                                        let language = crate::i18n::language().code();
+                                        this.save_and_send(Method::POST, "describe", json!({"language":language}), cx);
+                                    }));
                                 }
                             } else if has_text || !array(&node["inputs"]).is_empty() {
                                 let label = match (self.script_video(node), value["script"].is_object()) {
@@ -311,10 +288,7 @@ impl Canvas {
                                     (false, true) => "canvas.script.breakdownAgain",
                                     (false, false) => "canvas.script.breakdown",
                                 };
-                                body = body.child(item("agent-script", label).on_click(cx.listener(|this, _, _, cx| {
-                                    this.panel = None;
-                                    this.generate_selected(cx);
-                                })));
+                                body = body.child(action(item("agent-script", label), |this, cx| this.generate_selected(cx)));
                             }
                         }
                     } else if node["cut"].is_object() {
@@ -562,8 +536,7 @@ impl Canvas {
                 if single && !cut {
                     body = body.child(item("zoom-focus", "canvas.menu.fitTree").on_click(cx.listener(|this, _, _, cx| {
                         this.panel = None;
-                        this.fit_tree();
-                        this.viewport_changed(cx);
+                        this.show_tree(cx);
                     })));
                 }
                 if !self.auto && !cut {
@@ -649,56 +622,13 @@ impl Canvas {
             Panel::Templates => body = body.child(self.template_panel(window, cx)),
             Panel::Library | Panel::Replace | Panel::Inputs => return self.resource_panel(panel, window, cx),
         }
-        if (panel == Panel::Add && self.sources.is_empty()) || (panel == Panel::Selection && self.read_only) {
-            body = body
-                .child(div().h(px(1.)).bg(p.border).my(px(4.)))
-                .child(item("select", "canvas.menu.selectAll").on_click(cx.listener(|this, _, _, cx| this.select_all(cx))))
-                .child(item("zoom-focus", "canvas.menu.fitCurrentTree").on_click(cx.listener(|this, _, _, cx| {
-                    this.panel = None;
-                    this.fit_tree();
-                    this.viewport_changed(cx);
-                })))
-                .child(item("zoom-focus", "canvas.menu.fitAll").on_click(cx.listener(|this, _, _, cx| {
-                    this.panel = None;
-                    this.fit(false);
-                    this.viewport_changed(cx);
-                })))
-                .child(item("zoom-in", "canvas.menu.actualSize").on_click(cx.listener(|this, _, _, cx| {
-                    this.panel = None;
-                    this.zoom(this.center(), 1., cx);
-                })))
-                .when(!self.auto && !self.read_only, |d| {
-                    d.child(item("tidy", "canvas.menu.tidyAll").on_click(cx.listener(|this, _, _, cx| {
-                        this.panel = None;
-                        this.anchor = None;
-                        this.tidy_trees(true, cx);
-                        cx.notify();
-                    })))
-                })
-                .when(
-                    self.manage.solo.is_some()
-                        || self.manage.hide_ungrouped
-                        || (!self.read_only && self.groups.iter().any(|g| g["hidden"] == true)),
-                    |d| {
-                        d.child(item("eye", "canvas.menu.showAllGroups").on_click(cx.listener(|this, _, _, cx| {
-                            this.panel = None;
-                            this.anchor = None;
-                            this.show_all_groups(cx);
-                        })))
-                    },
-                )
-                .child(
-                    item("layers", if self.groups_open() { "canvas.menu.hidePanel" } else { "canvas.menu.showPanel" })
-                        .on_click(cx.listener(|this, _, window, cx| this.open_panel(Panel::Groups, window, cx))),
-                )
-                .child(
-                    item(
-                        if self.hand { "select" } else { "hand" },
-                        if self.hand { "canvas.menu.selectTool" } else { "canvas.menu.handTool" },
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.choose_pointer(!this.hand, cx))),
-                );
-        }
+        let body = if panel == Panel::Add && (self.read_only || self.main_source().is_none()) {
+            self.additions_view(cx)
+        } else if panel == Panel::Selection && self.read_only {
+            body.children(self.menu_lines(self.board_actions(), false, None, cx)).into_any_element()
+        } else {
+            body.into_any_element()
+        };
         let label = if panel == Panel::Nodes && !self.manage.list.quick {
             format!("{}  {node_count}", t("canvas.list.title"))
         } else if panel == Panel::Groups {
@@ -711,6 +641,7 @@ impl Canvas {
         } else {
             t(label)
         };
+        let search = if panel == Panel::Add { self.additions_field(window, cx) } else { None };
         let groups = panel == Panel::Groups;
         let Rect { x, y, w: width, h: height } = if groups {
             let Some(rect) = self.group_panel_rect() else { return div().into_any_element() };
@@ -764,10 +695,14 @@ impl Canvas {
                     .h_flex()
                     .items_center()
                     .justify_between()
-                    .pl(px(10.))
+                    .gap(px(4.))
+                    .when(search.is_none(), |header| header.pl(px(10.)))
                     .flex_none()
                     .t_body_strong()
-                    .child(div().flex_1().min_w_0().truncate().child(label))
+                    .child(div().flex_1().min_w_0().map(|title| match search {
+                        Some(search) => title.child(search),
+                        None => title.truncate().child(label),
+                    }))
                     .when(panel == Panel::Nodes && !self.manage.list.quick, |header| {
                         header
                             .child(

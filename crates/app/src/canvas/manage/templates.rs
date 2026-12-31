@@ -7,10 +7,24 @@ use shotpoet_core::api::Client;
 const BASE: &str = "/api/canvas/templates";
 
 #[derive(Default)]
-pub(super) struct Templates {
+pub(in crate::canvas) struct Templates {
     items: Vec<Value>,
     loading: Option<Task<()>>,
     failed: bool,
+}
+
+impl Templates {
+    pub(in crate::canvas) fn items(&self) -> &[Value] {
+        &self.items
+    }
+
+    pub(in crate::canvas) fn loading(&self) -> bool {
+        self.loading.is_some()
+    }
+
+    pub(in crate::canvas) fn failed(&self) -> bool {
+        self.failed
+    }
 }
 
 async fn list(client: &Client) -> Result<Vec<Value>, Error> {
@@ -64,7 +78,7 @@ pub(in crate::canvas) async fn write(client: &Client, id: &str, method: Method, 
 
 impl Canvas {
     pub(in crate::canvas) fn fetch_templates(&mut self, cx: &mut Context<Self>) {
-        if !self.owner() || self.panel != Some(Panel::Templates) {
+        if !self.owner() || !matches!(self.panel, Some(Panel::Templates | Panel::Add)) {
             return;
         }
         let client = self.client(cx);

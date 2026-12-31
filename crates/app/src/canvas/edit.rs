@@ -6,7 +6,7 @@ mod tidy;
 mod watch;
 pub(super) use placement::Landing;
 pub(super) use removal::{Members, Removal};
-pub(super) use tidy::{Scope as TidyScope, Tidy};
+pub(super) use tidy::{Arrange, Tidy};
 pub(super) use watch::Watch;
 
 use super::inspector::sources::{matches_role, primary_input};
@@ -240,6 +240,7 @@ impl Canvas {
                     draft.as_object_mut().unwrap().remove("subjects");
                 }
             }
+            let mut yielded = false;
             for (index, item) in inputs.iter_mut().enumerate() {
                 if item["role"] == "prompt" || item["role"] == "audio" {
                     continue;
@@ -252,14 +253,15 @@ impl Canvas {
                 } else {
                     "ref"
                 };
-                item["role"] = json!(if index == 0 { role.unwrap_or(default) } else { default });
+                let chosen = role.filter(|role| index == 0 && matches_role(source, role, result)).unwrap_or(default);
+                yielded |= default == "start" && chosen != "start";
+                item["role"] = json!(chosen);
             }
             if kind == "video" {
-                if inputs.iter().all(|i| i["role"] != "start")
-                    && let Some(index) = inputs.iter().position(|i| i["role"] == "ref")
-                {
-                    inputs[index]["role"] = json!("start");
-                    inputs[..=index].rotate_right(1);
+                // 主来源让出的首帧由下一张参考图接替，接替的这张排到最前
+                if yielded && let Some(index) = inputs.iter().skip(1).position(|i| i["role"] == "ref") {
+                    inputs[index + 1]["role"] = json!("start");
+                    inputs[..=index + 1].rotate_right(1);
                 }
                 let models = &self.store.read(cx).acct.models;
                 if let Some(best) = models
@@ -439,7 +441,12 @@ impl Canvas {
     }
 
     pub(super) fn locked(&self, n: &Value) -> bool {
-        self.in_run(key(n)) || self.frames.iter().any(|f| f["key"] == n["frame"] && f["locked"] == true)
+        self.in_run(key(n)) || self.pinned(n)
+    }
+
+    /// 位置只受所在画框的锁定限制，等待生成的节点仍可移动
+    pub(super) fn pinned(&self, n: &Value) -> bool {
+        self.frames.iter().any(|f| f["key"] == n["frame"] && f["locked"] == true)
     }
 
     pub(super) fn select_all(&mut self, cx: &mut Context<Self>) {
@@ -447,6 +454,18 @@ impl Canvas {
     }
 
     pub(super) fn fit_tree(&mut self) {
+        if let Some(rect) = self.tree_extent() {
+            (self.camera, self.scale) = self.framing(rect);
+        }
+    }
+
+    pub(super) fn show_tree(&mut self, cx: &mut Context<Self>) {
+        if let Some(rect) = self.tree_extent() {
+            self.glide_to(self.framing(rect), cx);
+        }
+    }
+
+    fn tree_extent(&mut self) -> Option<Rect> {
         let Some(id) = self.selected.last().cloned().or_else(|| {
             self.nodes
                 .iter()
@@ -454,7 +473,7 @@ impl Canvas {
                 .max_by_key(|n| n["createdAt"].as_i64())
                 .map(|n| key(n).to_owned())
         }) else {
-            return self.fit(false);
+            return self.extent(false);
         };
         let mut seen = HashSet::new();
         let mut current = id.as_str();
@@ -467,8 +486,9 @@ impl Canvas {
         let root = current.to_owned();
         let selection = std::mem::replace(&mut self.selected, vec![root]);
         self.selected = self.subtree().into_iter().map(str::to_owned).collect();
-        self.fit(true);
+        let rect = self.extent(true);
         self.selected = selection;
+        rect
     }
 
     fn follow(&mut self, arrow: &str, cx: &mut Context<Self>) {
@@ -563,7 +583,7 @@ impl Canvas {
                 if self.dismiss_live(cx) {
                     return;
                 }
-                if self.panel.take().is_none() && !self.cutter.deselect() && !self.dismiss_groups() {
+                if self.panel.take().is_none() && !self.cutter.deselect() && !self.dismiss_group_overlay() {
                     self.select(vec![], cx);
                 }
                 if self.refresh_pending {
@@ -579,11 +599,10 @@ impl Canvas {
             (true, "f") => self.quick_find(window, cx),
             (true, "0") | (false, "f") if !mods.shift => {
                 if command {
-                    self.fit(false)
+                    self.show(false, cx)
                 } else {
-                    self.fit_tree()
+                    self.show_tree(cx)
                 }
-                self.viewport_changed(cx);
             }
             (true, "1") => self.zoom(self.center(), 1., cx),
             (false, "enter") => {

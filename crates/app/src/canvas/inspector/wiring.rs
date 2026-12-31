@@ -5,6 +5,15 @@ use super::direct::{Files, request_prompt};
 use super::sources::matches_role;
 use super::*;
 
+/// 目标不在检查器中时，来源的去向
+pub(in crate::canvas) enum Link {
+    /// 目标还有未保存的编辑，或音频模型尚未读到
+    Wait,
+    /// 已在输入中，或已写入生成节点尚未提交的修改
+    Kept,
+    Save(Value),
+}
+
 fn audio_roles(op: &str) -> &'static [&'static str] {
     match op {
         "dub" => &["video", "prompt"],
@@ -175,7 +184,9 @@ impl Canvas {
             toast::error(cx, t("canvas.wire.refused"));
             return;
         }
-        self.select(vec![target.to_owned()], cx);
+        if self.selected != [target] {
+            self.select(vec![target.to_owned()], cx);
+        }
         self.bind_editor(&node, window, cx);
         self.bring_into_view();
         let Some(edit) = self.inspector.active.as_ref().filter(|e| e.matches(&node)) else { return };
@@ -197,7 +208,21 @@ impl Canvas {
             self.fetch_fixed_models(cx);
             return;
         }
-        let mut value = edit.value.clone();
+        let value = match self.with_sources(edit.value.clone(), sources, target, edit.kind == "draft", cx) {
+            Ok(value) => value,
+            Err(message) => return toast::error(cx, message),
+        };
+        let Some(edit) = &self.inspector.active else { return };
+        if value == edit.value {
+            return;
+        }
+        let reset_text = value["draft"]["prompt"] != edit.value["draft"]["prompt"];
+        let reset_extra = value["draft"]["audio"]["operation"] != edit.value["draft"]["audio"]["operation"];
+        self.set_parameters(value, reset_text, reset_extra, window, cx);
+        self.flush_inspector(cx);
+    }
+
+    fn with_sources(&self, mut value: Value, sources: &[Value], target: &str, is_draft: bool, cx: &App) -> Result<Value, String> {
         for link in sources {
             let source = string(&link["node"]);
             if array(&value["inputs"]).iter().any(|existing| {
@@ -206,21 +231,81 @@ impl Canvas {
                 continue;
             }
             if self.creates_cycle(source, target) {
-                toast::error(cx, t("canvas.wire.loop"));
-                return;
+                return Err(t("canvas.wire.loop"));
             }
-            if let Err(message) = self.append_source(&mut value, link.clone(), edit.kind == "draft", false, cx) {
-                toast::error(cx, message);
-                return;
+            self.append_source(&mut value, link.clone(), is_draft, false, cx)?;
+        }
+        Ok(value)
+    }
+
+    /// 目标暂时不能接收来源：正在用输入法输入、保存失败待处理，或音频模型尚未读到
+    pub(in crate::canvas) fn input_blocked(&mut self, target: &str, cx: &mut Context<Self>) -> bool {
+        let Some(node) = self.node(target) else { return false };
+        let edits = self.inspector.active.iter().chain(&self.inspector.held);
+        if edits.filter(|edit| edit.matches(node)).any(|edit| edit.save_error.is_some() || edit.composing(cx)) {
+            return true;
+        }
+        if node["draft"]["audio"].is_object() && self.inspector.audio.is_none() && !self.inspector.catalog.audio_failed {
+            self.fetch_fixed_models(cx);
+            return true;
+        }
+        false
+    }
+
+    /// 目标不在检查器中时接入来源，不改变选择。草稿返回待保存的改动，生成节点留作尚未提交的修改
+    pub(in crate::canvas) fn link_unselected(
+        &mut self,
+        sources: &[Value],
+        target: &str,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) -> Result<Link, String> {
+        if self.input_blocked(target, cx) {
+            return Ok(Link::Wait);
+        }
+        let Some(node) = self.node(target).cloned() else { return Err(t("canvas.wire.detached")) };
+        if node["draft"]["audio"].is_object() && self.inspector.audio.is_none() {
+            return Err(t("canvasFixed.audioFailed"));
+        }
+        if node["kind"] == "draft" {
+            if self.inspector.active.iter().chain(&self.inspector.held).any(|edit| edit.matches(&node) && edit.keep()) {
+                return Ok(Link::Wait);
+            }
+            let base = fields(&node);
+            let mut value = self.with_sources(base.clone(), sources, target, true, cx)?;
+            if value == base {
+                return Ok(Link::Kept);
+            }
+            clear_replaced_points(array(&base["inputs"]), &mut value);
+            params::fixed_fields(&mut value["draft"]);
+            let expect = json!({"draft":base["draft"],"inputs":base["inputs"]});
+            return Ok(Link::Save(json!({"key":target,"draft":value["draft"],"inputs":value["inputs"],"expect":expect})));
+        }
+        let Some(window) = window else { return Err(t("canvas.wire.detached")) };
+        // 另建一份检查器状态读写目标的修改，当前正在编辑的节点不受影响
+        let mut current = std::mem::take(&mut self.inspector);
+        self.inspector.active = if current.active.as_ref().is_some_and(|edit| edit.matches(&node)) {
+            current.active.take()
+        } else {
+            current.held.iter().position(|edit| edit.matches(&node)).map(|index| current.held.swap_remove(index))
+        };
+        self.bind_editor(&node, window, cx);
+        let edit = self.inspector.active.take();
+        self.inspector = current;
+        let Some(mut edit) = edit else { return Err(t("canvas.wire.detached")) };
+        let value = self.with_sources(edit.value.clone(), sources, target, false, cx);
+        if let Ok(value) = &value {
+            let rewritten = value["draft"]["prompt"] != edit.value["draft"]["prompt"];
+            edit.value = value.clone();
+            if rewritten {
+                edit.editor.update(cx, |state, cx| state.set_value(display_prompt(&edit.value), window, cx));
             }
         }
-        if value == edit.value {
-            return;
+        if edit.keep() {
+            self.inspector.held.push(edit);
         }
-        let reset_text = value["draft"]["prompt"] != edit.value["draft"]["prompt"];
-        let reset_extra = value["draft"]["audio"]["operation"] != edit.value["draft"]["audio"]["operation"];
-        self.set_parameters(value, reset_text, reset_extra, window, cx);
-        self.flush_inspector(cx);
+        cx.notify();
+        value.map(|_| Link::Kept)
     }
 
     pub(super) fn append_source(&self, value: &mut Value, link: Value, is_draft: bool, video: bool, cx: &App) -> Result<(), String> {

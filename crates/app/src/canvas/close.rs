@@ -66,7 +66,7 @@ impl Guard {
                 && matches!(key, "enter" | "escape" | "tab" | "up" | "down")
                 && (mods == Modifiers::default() || (key == "tab" && mods == Modifiers { shift: true, ..Default::default() }))
                 && ui::dialog::current(app).is_none()
-                && canvas.update(app, |this, cx| this.preset_key(key, mods.shift, window, cx))
+                && canvas.update(app, |this, cx| this.preset_key(key, mods.shift, window, cx) || this.additions_key(key, window, cx))
             {
                 app.stop_propagation();
             }
@@ -95,6 +95,7 @@ impl Canvas {
             || self.cut_unsaved(cx)
             || self.writing_content()
             || self.slots.active()
+            || self.imports.uploading()
             || self.comment_saving()
             || self.assistant_saving()
             || self.library.saving()
@@ -190,9 +191,10 @@ impl Canvas {
             return;
         }
         if self.busy
-            || (!self.writes.is_empty() && !self.writes_stalled())
+            || ((!self.writes.is_empty() || !self.imports.ready.is_empty()) && !self.writes_stalled())
             || self.sending_work()
             || self.slots.active()
+            || self.imports.uploading()
             || self.comment_saving()
             || self.assistant_saving()
             || self.library.saving()

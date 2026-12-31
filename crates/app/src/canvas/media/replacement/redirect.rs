@@ -171,8 +171,7 @@ impl Canvas {
     fn focus_redirect(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.boxes.contains_key(id) {
             self.select(vec![id.to_owned()], cx);
-            self.fit(true);
-            self.viewport_changed(cx);
+            self.show(true, cx);
         }
     }
 }

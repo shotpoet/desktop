@@ -1,6 +1,6 @@
 //! 画布对话中的操作、引用与节点定位
 
-use super::super::{HEAD, Rect, edit, media, preview};
+use super::super::{Rect, edit, media, preview};
 use super::*;
 
 mod files;
@@ -90,16 +90,9 @@ impl Canvas {
             let width = f32::from(bounds.origin.x + bounds.size.width);
             self.size.0 = width - self.assistant.layout.width(width, self.inspector_width());
         }
-        if let Some(frame) = frame {
-            let r = self.extent(true).map_or(frame, |rect| rect.union(frame));
-            let center = self.center();
-            let (w, h) = self.visible_size();
-            self.scale = ((w - 164.).max(120.) / r.w).min((h - 166.).max(120.) / (r.h + HEAD)).clamp(0.05, 1.);
-            self.camera = (center.0 - (r.x + r.w / 2.) * self.scale, center.1 - (r.y + r.h / 2.) * self.scale);
-        } else {
-            self.fit(true);
+        if let Some(rect) = self.extent(true).into_iter().chain(frame).reduce(Rect::union) {
+            self.glide_to(self.framing(rect), cx);
         }
-        self.viewport_changed(cx);
         if let [Target::Output(id)] = targets {
             self.play_agent_video(id, cx);
         }
