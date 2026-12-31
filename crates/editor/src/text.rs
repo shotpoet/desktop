@@ -270,8 +270,13 @@ pub struct TextMotion {
     pub reveal: f64,
 }
 
+impl TextMotion {
+    /// 没有动画或动画已经播放完
+    pub const DONE: TextMotion = TextMotion { opacity: 1.0, dy: 0.0, scale: 1.0, reveal: 1.0 };
+}
+
 pub fn text_motion(item: &Item, local: f64, length: f64) -> TextMotion {
-    let mut result = TextMotion { opacity: 1.0, dy: 0.0, scale: 1.0, reveal: 1.0 };
+    let mut result = TextMotion::DONE;
     let Some(animation) = &item.animation else { return result };
 
     let duration = (if animation.duration != 0.0 { animation.duration } else { 0.4 }).min(length / 2.0).max(0.05);

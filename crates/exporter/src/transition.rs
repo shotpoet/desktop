@@ -9,11 +9,6 @@ const SOFT: f64 = 0.02;
 /// 缩放转场结束时放大的比例
 pub const ZOOM: f64 = 0.6;
 
-/// 片段开头的缩放与结尾的圆形反向播放：画面由放大收回，圆形向中心收拢
-pub fn reversed(kind: TransitionKind, entering: bool) -> bool {
-    kind == if entering { TransitionKind::Zoom } else { TransitionKind::Circle }
-}
-
 /// `xfade` 的 `transition` 参数。`reverse` 为反向播放；`solid` 为带透明度的画面在 `xfade` 的哪一侧（`A` 或 `B`），
 /// 另一侧是透明的空白，颜色只取画面这一侧，形状只作用于透明度。
 /// 黑场与白场由调用方在两段画面上各做淡出与淡入

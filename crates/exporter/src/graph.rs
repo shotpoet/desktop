@@ -19,7 +19,7 @@ use crate::error::ExportError;
 use crate::expr::{Ex, keyframes, num};
 use crate::source::Source;
 use crate::text::{self, FontBook};
-use crate::transition::{self, reversed, xfade};
+use crate::transition::{self, xfade};
 
 pub struct Params {
     pub width: u32,
@@ -71,11 +71,6 @@ fn dip_color(kind: TransitionKind) -> Option<&'static str> {
         TransitionKind::White => Some("white"),
         _ => None,
     }
-}
-
-/// 只改变明暗或不透明度、不改变形状的转场，片段开头与结尾按渐变处理
-fn dissolves(kind: TransitionKind) -> bool {
-    matches!(kind, TransitionKind::Fade | TransitionKind::Black | TransitionKind::White)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -438,7 +433,7 @@ impl Builder<'_> {
 
         let kind = transition.kind;
 
-        if dissolves(kind) {
+        if kind.dissolves() {
             if layered {
                 return self.step(&label, &alpha_fade(entering, span, length));
             }
@@ -469,7 +464,7 @@ impl Builder<'_> {
         }
 
         let solid = layered.then_some(if entering { 'B' } else { 'A' });
-        let name = xfade(kind, self.params.width, self.params.height, reversed(kind, entering), solid);
+        let name = xfade(kind, self.params.width, self.params.height, kind.reversed(entering), solid);
 
         if entering {
             self.join(&[&blank, &label], &format!("xfade=transition={name}:duration={}:offset=0", num(span)))
@@ -698,7 +693,7 @@ impl Builder<'_> {
         let edges = [(item.enter, true), (item.exit, false)].map(|(transition, entering)| {
             (transition.filter(|_| track.kind == TrackKind::Video && edge_length(transition, length) > 0.0), entering)
         });
-        let shaped = edges.iter().any(|(transition, _)| transition.is_some_and(|found| !dissolves(found.kind)));
+        let shaped = edges.iter().any(|(transition, _)| transition.is_some_and(|found| !found.kind.dissolves()));
         let mut fades: Vec<String> = Vec::new();
 
         if !shaped {

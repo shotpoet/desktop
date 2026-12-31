@@ -225,3 +225,143 @@ fn timeline_input() {
     // 叠加片段 0.5 到 1.5 秒，之后又只有红色
     assert!(near(compositor.render(1.75).unwrap().pixel(160, 90), RED, 8));
 }
+
+const BLUE: [u8; 3] = [0, 0, 255];
+
+/// 由 JSON 时间线合成，素材名即本机文件名
+fn composed(tmp: &Tmp, json: &str) -> Compositor {
+    let timeline: Timeline = serde_json::from_str(json).unwrap();
+
+    Compositor::from_timeline(&timeline, |item| item.upload.as_ref().map(|name| Source::path(tmp.path(name))), 320, 180).unwrap()
+}
+
+fn picture(tmp: &Tmp, name: &str, color: &str, size: &str) {
+    tmp.make(name, &["-f", "lavfi", "-i", &format!("color=c={color}:s={size}:d=1"), "-frames:v", "1"]);
+}
+
+/// 11 种主轨转场在中点的画面，与导出（`shotpoet-exporter` 的 `transition_shapes`）使用同一张表
+#[test]
+fn transition_shapes() {
+    require_ffmpeg!();
+
+    let tmp = Tmp::new();
+    let mixed = [128, 0, 128];
+
+    picture(&tmp, "red.png", "red", "640x360");
+    picture(&tmp, "blue.png", "blue", "640x360");
+
+    // 转场、左、右、上、下、中心在中点的颜色
+    let cases = [
+        ("fade", [mixed; 5]),
+        ("black", [[0; 3]; 5]),
+        ("white", [[255; 3]; 5]),
+        ("slideLeft", [RED, BLUE, RED, RED, RED]),
+        ("slideRight", [BLUE, RED, BLUE, BLUE, BLUE]),
+        ("slideUp", [RED, RED, RED, BLUE, RED]),
+        ("slideDown", [BLUE, BLUE, BLUE, RED, BLUE]),
+        ("wipeLeft", [RED, BLUE, RED, RED, RED]),
+        ("wipeRight", [BLUE, RED, BLUE, BLUE, BLUE]),
+        ("circle", [RED, RED, BLUE, BLUE, BLUE]),
+        ("zoom", [mixed; 5]),
+    ];
+
+    for (kind, colors) in cases {
+        let mut compositor = composed(
+            &tmp,
+            &format!(
+                r#"{{"tracks":[{{"key":"main","kind":"video","main":true,"items":[
+                    {{"key":"a","upload":"red.png","duration":2,"transition":{{"kind":"{kind}","duration":1}}}},
+                    {{"key":"b","upload":"blue.png","duration":2}}
+                ]}}]}}"#
+            ),
+        );
+        let frame = compositor.render(1.5).unwrap();
+
+        for (expected, (x, y)) in colors.into_iter().zip([(16, 81), (304, 81), (144, 9), (144, 171), (144, 81)]) {
+            assert!(near(frame.pixel(x, y), expected, 12), "{kind} ({x}, {y}): {:?} != {expected:?}", frame.pixel(x, y));
+        }
+
+        for (time, expected) in [(0.9, RED), (2.1, BLUE)] {
+            assert!(near(compositor.render(time).unwrap().pixel(144, 81), expected, 12), "{kind} {time}");
+        }
+    }
+}
+
+/// 叠加画面按形状进出、露出下面的主轨；滑动时画布以外的部分不出现
+#[test]
+fn overlay_edges() {
+    require_ffmpeg!();
+
+    let tmp = Tmp::new();
+
+    picture(&tmp, "red.png", "red", "640x360");
+    picture(&tmp, "blue.png", "blue", "640x360");
+
+    let mut render = {
+        let mut compositor = composed(
+            &tmp,
+            r#"{"tracks":[
+                {"key":"v","kind":"video","items":[
+                    {"key":"a","upload":"blue.png","start":1,"duration":4,"enter":{"kind":"wipeLeft","duration":1},"exit":{"kind":"circle","duration":1}},
+                    {"key":"b","upload":"blue.png","start":6,"duration":2,"transform":{"x":0,"y":0,"scale":3,"rotation":0},"enter":{"kind":"slideLeft","duration":1}}
+                ]},
+                {"key":"main","kind":"video","main":true,"items":[{"key":"m","upload":"red.png","duration":8}]}
+            ]}"#,
+        );
+
+        move |time: f64, x: u32| compositor.render(time).unwrap().pixel(x, 36)
+    };
+
+    assert!(near(render(0.5, 160), RED, 8));
+    assert!(near(render(1.5, 96), RED, 8) && near(render(1.5, 224), BLUE, 8), "向左划入到一半");
+    assert!(near(render(3.0, 6), BLUE, 8) && near(render(3.0, 314), BLUE, 8));
+    assert!(near(render(4.5, 6), RED, 8) && near(render(4.5, 160), BLUE, 8), "圆形收拢到一半");
+    assert!(near(render(5.5, 160), RED, 8));
+    assert!(near(render(6.5, 150), RED, 8) && near(render(6.5, 170), BLUE, 8), "放大的画面滑入时左边界在画布中间");
+}
+
+/// 主轨完整显示时垫模糊背景，裁剪与调色按片段生效，片头从白场渐变进入
+#[test]
+fn main_track_effects() {
+    require_ffmpeg!();
+
+    let tmp = Tmp::new();
+
+    picture(&tmp, "tall.png", "red", "180x360");
+    tmp.make(
+        "halves.png",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red:s=320x360:d=1",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=blue:s=320x360:d=1",
+            "-filter_complex",
+            "hstack",
+            "-frames:v",
+            "1",
+        ],
+    );
+
+    let mut compositor = composed(
+        &tmp,
+        r#"{"tracks":[{"key":"main","kind":"video","main":true,"intro":{"kind":"white","duration":1},"items":[
+            {"key":"a","upload":"tall.png","duration":2},
+            {"key":"b","upload":"halves.png","duration":2,"fit":"cover","crop":{"left":0.5,"top":0,"right":0,"bottom":0}},
+            {"key":"c","upload":"tall.png","duration":2,"color":{"filter":"mono"},"transition":{"kind":"fade","duration":1}},
+            {"key":"d","upload":"tall.png","duration":2}
+        ]}]}"#,
+    );
+
+    assert!(near(compositor.render(0.0).unwrap().pixel(160, 90), [255; 3], 4), "片头从白场开始");
+    assert!(near(compositor.render(0.5).unwrap().pixel(160, 90), [255, 128, 128], 6));
+    assert!(near(compositor.render(1.5).unwrap().pixel(10, 90), RED, 8), "两侧为模糊背景");
+    assert!(near(compositor.render(3.0).unwrap().pixel(10, 90), BLUE, 8), "只留右半幅");
+
+    let gray = compositor.render(4.5).unwrap().pixel(160, 90);
+
+    assert!(gray[0] == gray[1] && gray[1] == gray[2] && gray[0].abs_diff(54) <= 2, "{gray:?}");
+}

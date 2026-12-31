@@ -18,7 +18,7 @@ use shotpoet_editor::{Item, Keyframe, SourceInfo, SourceKind, Timeline, TrackKin
 use shotpoet_player::{Canvas as FrameCanvas, Overlay, Player, PlayerOptions, Sequence, Source, probe};
 use smallvec::smallvec;
 
-use super::preview_overlay::{Still, overlays, prepare_timeline};
+use super::preview_overlay::{Still, overlays};
 use crate::i18n::t;
 use crate::store::{AppStore, Material, PreviewEvent, PreviewState, material_of};
 use crate::theme::{ThemeExt, Typography};
@@ -52,10 +52,12 @@ struct Visual {
     track: usize,
     start: f64,
     length: f64,
-    /// 素材或文字图片的像素尺寸；文字另带渲染时的画布尺寸
+    /// 裁剪后的素材或文字图片的像素尺寸
     width: f64,
     height: f64,
     text: bool,
+    /// 图片缓推缓拉的起止缩放
+    zoom: (f64, f64),
     item: Item,
 }
 
@@ -105,11 +107,10 @@ fn build(
         media.insert(item.key.clone(), path.clone());
     }
 
-    let prepared = prepare_timeline(timeline, &infos);
-    let layout = layout_timeline(&prepared, |item| infos.get(&item.key));
-    let sequence = Sequence::from_timeline(&prepared, |item| media.get(&item.key).map(Source::path)).map_err(|error| error.to_string())?;
+    let layout = layout_timeline(timeline, |item| infos.get(&item.key));
+    let sequence = Sequence::from_timeline(timeline, |item| media.get(&item.key).map(Source::path)).map_err(|error| error.to_string())?;
     let still = Still::default();
-    let (overlays, sizes) = overlays(&prepared, &layout, canvas, placeholder, still.clone());
+    let (overlays, sizes) = overlays(timeline, &layout, canvas, placeholder, still.clone());
     let player = Player::open_sequence(sequence, PlayerOptions { canvas: Some(canvas), volume, ..PlayerOptions::default() })
         .map_err(|error| error.to_string())?;
 
@@ -124,18 +125,31 @@ fn build(
 
         for item in &track.items {
             let Some(place) = layout.placements.get(&item.key) else { continue };
+            let mut zoom = (1.0, 1.0);
             let (width, height, text) = if track.kind == TrackKind::Text {
                 let Some(size) = sizes.get(&item.key) else { continue };
 
                 (f64::from(size.0), f64::from(size.1), true)
             } else {
                 match infos.get(&item.key) {
-                    Some(info) if info.kind != SourceKind::Audio => (f64::from(info.width.max(1)), f64::from(info.height.max(1)), false),
+                    Some(info) if info.kind != SourceKind::Audio => {
+                        let crop = item.crop.unwrap_or_default();
+
+                        if info.kind == SourceKind::Image {
+                            zoom = item.zoom_range();
+                        }
+
+                        (
+                            (f64::from(info.width) * (1.0 - crop.left - crop.right)).max(1.0),
+                            (f64::from(info.height) * (1.0 - crop.top - crop.bottom)).max(1.0),
+                            false,
+                        )
+                    }
                     _ => continue,
                 }
             };
 
-            visuals.push(Visual { track: index, start: place.start, length: place.length, width, height, text, item: item.clone() });
+            visuals.push(Visual { track: index, start: place.start, length: place.length, width, height, text, zoom, item: item.clone() });
         }
     }
 
@@ -653,7 +667,10 @@ impl PreviewView {
                 (box_w / visual.width).min(box_h / visual.height)
             };
 
-            (visual.width * fit * transform.scale, visual.height * fit * transform.scale)
+            let progress = (local / visual.length.max(1e-6)).min(1.0);
+            let scale = transform.scale * (visual.zoom.0 + (visual.zoom.1 - visual.zoom.0) * progress);
+
+            (visual.width * fit * scale, visual.height * fit * scale)
         };
 
         Placed { cx: box_w / 2.0 + transform.x * box_w, cy: box_h / 2.0 + transform.y * box_h, width, height, rotation: transform.rotation }
