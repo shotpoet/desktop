@@ -568,6 +568,30 @@
         "noPrompt": "説明がないため、名前から生成します",
         "nothing": "1 件以上選択してください"
       }
+    },
+    "group": {
+      "run": "グループを実行",
+      "toToolbox": "ツールボックスに追加",
+      "toGrid": "絵コンテに変換",
+      "toPlain": "通常グループに変換",
+      "ungroup": "グループ解除",
+      "toCut": "編集へ",
+      "noClips": "このグループには編集できる動画がありません",
+      "arrange": "整列",
+      "byWires": "接続順",
+      "auto": "自動グリッド",
+      "columns": "{count} 列",
+      "row": "1 行に並べる",
+      "column": "1 列に並べる",
+      "shape": "グリッド {columns}×{rows}",
+      "join": "結合 {size}",
+      "joinNow": "1 枚の画像に結合",
+      "joining": "画像を結合しています",
+      "joinFailed": "一部の画像を読み込めませんでした。もう一度お試しください",
+      "numbers": "番号",
+      "clear": "空にする",
+      "fill": "画像の下書きを追加",
+      "waiting": "実行待ち"
     }
   },
   "guide": {

@@ -585,6 +585,33 @@
         "noPrompt": "Sin descripción: se usará el nombre",
         "nothing": "Elige al menos un elemento"
       }
+    },
+    "group": {
+      "run": "Ejecutar grupo",
+      "toToolbox": "Añadir a la caja de herramientas",
+      "toGrid": "Convertir en storyboard",
+      "toPlain": "Convertir en grupo",
+      "ungroup": "Desagrupar",
+      "toCut": "Editar vídeo",
+      "noClips": "No hay vídeos listos para editar en este grupo",
+      "arrange": "Organizar",
+      "byWires": "Según las conexiones",
+      "auto": "Cuadrícula automática",
+      "columns": {
+        "one": "{count} columna",
+        "other": "{count} columnas"
+      },
+      "row": "Una fila",
+      "column": "Una columna",
+      "shape": "Cuadrícula {columns}×{rows}",
+      "join": "Unir {size}",
+      "joinNow": "Unir en una imagen",
+      "joining": "Uniendo las imágenes",
+      "joinFailed": "No se pudieron leer algunas imágenes. Inténtalo de nuevo.",
+      "numbers": "Números",
+      "clear": "Vaciar",
+      "fill": "Añadir un borrador de imagen",
+      "waiting": "Pendiente de ejecutar"
     }
   },
   "guide": {

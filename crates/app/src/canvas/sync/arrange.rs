@@ -86,7 +86,7 @@ impl Canvas {
             let mut patches = array(&body["nodes"]).iter().chain(array(&body["frames"]));
             patches.any(|patch| layout::positioned(patch) && item.moved.contains(key(patch)))
         } else {
-            matches!(&item.layout, edit::Arrange::Frame(id) if !self.frame_open(id))
+            matches!(&item.layout, edit::Arrange::Frame(id) | edit::Arrange::Grid(id, _) | edit::Arrange::Cells(id) if !self.frame_open(id))
         };
         if conflict {
             dependents::take(&mut self.writes, &command, Direction::Normal);

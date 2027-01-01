@@ -3,7 +3,7 @@
 use super::*;
 use crate::canvas::media::Asset;
 
-const HEIGHT: f32 = 40.;
+pub(super) const HEIGHT: f32 = 40.;
 /// 工具条与标题行的间距
 const SPACE: f32 = 12.;
 const BUTTON: f32 = 32.;
@@ -21,6 +21,12 @@ pub(in crate::canvas) struct BarButton {
     /// 点击后展开菜单，右侧显示箭头
     pub(in crate::canvas) menu: bool,
     pub(in crate::canvas) accent: bool,
+    /// 主要操作，深色底
+    pub(in crate::canvas) primary: bool,
+    /// 开关处于打开状态
+    pub(in crate::canvas) checked: bool,
+    /// 以色点代替图标
+    pub(in crate::canvas) dot: Option<Rgba>,
     pub(in crate::canvas) disabled: bool,
     /// 其他弹层以这个按钮定位
     pub(in crate::canvas) anchor: Option<BoundsCell>,
@@ -41,6 +47,9 @@ impl BarButton {
             icon_only: false,
             menu: false,
             accent: false,
+            primary: false,
+            checked: false,
+            dot: None,
             disabled: false,
             anchor: None,
             run: Rc::new(run),
@@ -56,9 +65,16 @@ impl BarButton {
         text + if self.glyph.is_some() { 34. } else { 12. } + if self.menu { 30. } else { 12. }
     }
 
-    fn view(self, width: f32, compact: bool, p: Palette, cx: &Context<Canvas>) -> Stateful<Div> {
+    fn view(self, width: f32, compact: bool, hint: bool, p: Palette, cx: &Context<Canvas>) -> Stateful<Div> {
         let bare = self.icon_only || (compact && self.glyph.is_some());
-        let color = if self.accent { p.accent } else { p.primary };
+        let color = if self.accent {
+            p.accent
+        } else if self.primary {
+            p.inverse
+        } else {
+            p.primary
+        };
+        let (primary, checked) = (self.primary, self.checked);
         let anchor = BoundsCell::default();
         let at = anchor.clone();
         let run = self.run;
@@ -81,17 +97,24 @@ impl BarButton {
             .gap(px(6.))
             .child(anchor.track())
             .children(self.anchor.as_ref().map(BoundsCell::track))
-            .children(self.glyph.map(|glyph| icon(glyph, 20, color)))
+            .when(primary, |d| d.bg(p.primary))
+            .when(checked, |d| d.bg(p.surface_hover))
+            .map(|d| match self.dot {
+                Some(dot) => d.child(div().size(px(20.)).flex_none().rounded_full().bg(dot)),
+                None => d.children(self.glyph.map(|glyph| icon(glyph, 20, color))),
+            })
             .when(!bare, |d| d.child(div().flex_none().t_body().text_color(color).child(self.label.clone())))
             .when(self.menu, |d| d.child(icon("chevron-down", 16, color)))
-            .when(bare, |d| d.tooltip(ui::tooltip::text(self.label)))
+            .when(bare && hint, |d| d.tooltip(ui::tooltip::text(self.label)))
             .when(self.disabled, |d| d.opacity(0.42))
             .when(!self.disabled, |d| {
-                d.cursor_pointer().hover(|d| d.bg(p.surface_hover)).on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                    if event.click_count() <= 1 {
-                        run(this, at.get(), window, cx);
-                    }
-                }))
+                d.cursor_pointer().hover(|d| if primary { d.opacity(0.88) } else { d.bg(p.surface_hover) }).on_click(cx.listener(
+                    move |this, event: &ClickEvent, window, cx| {
+                        if event.click_count() <= 1 {
+                            run(this, at.get(), window, cx);
+                        }
+                    },
+                ))
             })
     }
 }
@@ -100,7 +123,8 @@ impl Canvas {
     /// 可以显示悬浮工具的单个选中节点，返回卡面在屏幕上的位置
     pub(in crate::canvas) fn single_card(&self) -> Option<(&Value, Rect)> {
         let [id] = self.selected.as_slice() else { return None };
-        if self.drag.is_some()
+        if self.frame_picked()
+            || self.drag.is_some()
             || self.tools.drag.is_some()
             || self.planning()
             || self.studio.active()
@@ -182,6 +206,25 @@ impl Canvas {
         if groups.is_empty() {
             return None;
         }
+        // 分镜组的成员没有标题，首行上方为组的标题
+        let head = match self.grid_slot(node) {
+            Some((grid, index)) if index < grid.columns => HEAD,
+            _ => self.boxes.get(key(node)).map_or(0., |r| self.header_height(node, *r)),
+        };
+        let id = SharedString::from(format!("node-bar-{}", key(node)));
+        Some(self.button_bar(id, groups, card, card.y - head - SPACE - HEIGHT, window, cx))
+    }
+
+    /// 水平居中于 `card` 的按钮条，放不下时只显示图标
+    pub(super) fn button_bar(
+        &self,
+        id: SharedString,
+        groups: Vec<Vec<BarButton>>,
+        card: Rect,
+        y: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let p = cx.theme();
         let area = self.overlay_area();
         let measure = |compact: bool| {
@@ -192,9 +235,7 @@ impl Canvas {
         let compact = full > area.w;
         let w = if compact { measure(true).min(area.w) } else { full };
         let x = between(card.x + (card.w - w) / 2., area.x, area.x + area.w - w);
-        let head = self.boxes.get(key(node)).map_or(0., |r| self.header_height(node, *r));
-        let y = between(card.y - head - SPACE - HEIGHT, frame::INSET, area.y + area.h - HEIGHT);
-        let id = SharedString::from(format!("node-bar-{}", key(node)));
+        let y = between(y, frame::INSET, area.y + area.h - HEIGHT);
         let still = cx.reduce_motion();
         let mut row = div()
             .id("node-bar")
@@ -216,11 +257,12 @@ impl Canvas {
             }
             for button in group {
                 let width = button.width(compact, window);
-                row = row.child(button.view(width, compact, p, cx));
+                // 菜单打开后不再显示名称提示
+                row = row.child(button.view(width, compact, self.inspector.menu.is_none(), p, cx));
             }
         }
         let bar = div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(HEIGHT)).occlude().child(row);
-        Some(if still {
+        if still {
             bar.into_any_element()
         } else {
             bar.with_animation(id, Animation::new(Duration::from_millis(260)), move |bar, t| {
@@ -228,6 +270,6 @@ impl Canvas {
                 bar.opacity(t).top(px(y + 8. * (1. - t)))
             })
             .into_any_element()
-        })
+        }
     }
 }

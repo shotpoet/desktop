@@ -20,8 +20,8 @@ use crate::{
 pub(super) use controls::{slider, slider_fraction};
 use layer::Drag;
 pub(super) use picture::{Picture, image_file, inspect, upright};
-pub(super) use raster::Prepare;
 use raster::{Dot, Preview, Step};
+pub(super) use raster::{Prepare, overlay};
 
 const MAX_ASPECT: u32 = 3;
 /// 扩图按原图比例向外扩展的倍数

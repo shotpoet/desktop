@@ -568,6 +568,30 @@
         "noPrompt": "没有描述，将按名称生成",
         "nothing": "请至少选择一项"
       }
+    },
+    "group": {
+      "run": "整组执行",
+      "toToolbox": "添加到工具箱",
+      "toGrid": "转分镜组",
+      "toPlain": "转普通组",
+      "ungroup": "解组",
+      "toCut": "去剪辑",
+      "noClips": "组内没有可以剪辑的视频",
+      "arrange": "排列",
+      "byWires": "按连线排列",
+      "auto": "自动宫格",
+      "columns": "{count} 列",
+      "row": "排成一行",
+      "column": "排成一列",
+      "shape": "宫格 {columns}×{rows}",
+      "join": "拼接 {size}",
+      "joinNow": "拼接为一张图片",
+      "joining": "正在拼接画面",
+      "joinFailed": "部分画面读取失败，请重试",
+      "numbers": "序号",
+      "clear": "清空",
+      "fill": "新建图片草稿",
+      "waiting": "等待执行"
     }
   },
   "guide": {

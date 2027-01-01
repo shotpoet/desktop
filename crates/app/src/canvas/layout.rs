@@ -131,10 +131,38 @@ impl Rect {
     }
 }
 
-fn ratio_value(ratio: &str) -> Option<f64> {
+pub(super) fn ratio_value(ratio: &str) -> Option<f64> {
     let (w, h) = ratio.split_once(':')?;
     let (w, h) = (w.parse::<f64>().ok()?, h.parse::<f64>().ok()?);
     (w > 0. && h > 0. && w.is_finite() && h.is_finite()).then_some(w / h)
+}
+
+/// 画面按比例放进 622 x 350，竖幅为 350 x 622
+pub(super) fn fit(aspect: f64) -> XY {
+    let ratio = aspect.max(aspect.recip());
+    let long = (350. * ratio).min(622.).round() as f32;
+    let short = (622. / ratio).clamp(1., 350.).round() as f32;
+    if aspect >= 1. { (long, short) } else { (short, long) }
+}
+
+/// 按从左到右、从上到下排序，中心落在同一行高度内的算作一行
+pub(super) fn reading<T>(items: &mut [T], rect: impl Fn(&T) -> Rect) {
+    items.sort_by(|a, b| {
+        let (a, b) = (rect(a), rect(b));
+        a.y.total_cmp(&b.y).then_with(|| a.x.total_cmp(&b.x))
+    });
+    let mut from = 0;
+    while from < items.len() {
+        let first = rect(&items[from]);
+        let end = (from + 1..items.len())
+            .find(|&i| {
+                let r = rect(&items[i]);
+                r.y + r.h / 2. > first.y + first.h
+            })
+            .unwrap_or(items.len());
+        items[from..end].sort_by(|a, b| rect(a).x.total_cmp(&rect(b).x));
+        from = end;
+    }
 }
 
 fn own_aspect(node: &Value) -> Option<f64> {
@@ -227,13 +255,7 @@ impl<'a> NodeSizes<'a> {
                 (350., (lines * 24. + 48.).clamp(350., 622.))
             }
             "audio" => (350., 160.),
-            _ => {
-                let aspect = self.aspect(node);
-                let ratio = aspect.max(aspect.recip());
-                let long = (350. * ratio).min(622.).round() as f32;
-                let short = (622. / ratio).clamp(1., 350.).round() as f32;
-                if aspect >= 1. { (long, short) } else { (short, long) }
-            }
+            _ => fit(self.aspect(node)),
         };
         Rect { x, y, w, h }
     }

@@ -167,8 +167,7 @@ impl Canvas {
             Panel::Add => "desktop.canvas.add",
             Panel::Selection | Panel::Menu | Panel::Feed => "canvas.tools.title",
             Panel::Nodes => "canvas.find.title",
-            Panel::Groups | Panel::Group => "canvas.groups.title",
-            Panel::Frame => "canvas.frames.menu",
+            Panel::Groups | Panel::Group | Panel::Frame => "canvas.groups.title",
             Panel::Inputs => "canvas.wire.addInput",
             Panel::Library => "canvas.add.library",
             Panel::Collections => "common.addToCollections",
@@ -610,7 +609,6 @@ impl Canvas {
             }
             Panel::Groups => body = body.track_scroll(&self.manage.group_scroll).child(self.group_panel(window, cx)),
             Panel::Group => body = body.child(self.group_actions(cx)),
-            Panel::Frame => body = body.child(self.frame_panel(window, cx)),
             Panel::Dock => {
                 for dock in ["left", "right", "top", "bottom"] {
                     body = body.child(
@@ -623,6 +621,7 @@ impl Canvas {
             Panel::Help => return self.shortcut_panel(cx),
             Panel::Collections => body = body.child(self.collection_actions(window, cx)),
             Panel::Templates => body = body.child(self.template_panel(window, cx)),
+            Panel::Frame => {}
             Panel::Library | Panel::Replace | Panel::Inputs => return self.resource_panel(panel, window, cx),
         }
         let body = if panel == Panel::Add {
@@ -640,9 +639,6 @@ impl Canvas {
             format!("{}  {}", t(label), self.groups.len())
         } else if panel == Panel::Group {
             self.group_menu_title()
-        } else if panel == Panel::Frame {
-            let title = self.frames.iter().find(|f| key(f) == self.manage.frame).and_then(|f| f["title"].as_str()).unwrap_or_default();
-            t_with(label, &[("name", title.to_owned())])
         } else {
             t(label)
         };

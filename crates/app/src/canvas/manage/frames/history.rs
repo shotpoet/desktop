@@ -254,19 +254,14 @@ impl Canvas {
 
     pub(in crate::canvas) fn edit_created_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let missing = |id: &str| !self.frames.iter().any(|frame| key(frame) == id);
-        let menu_gone = self.panel == Some(Panel::Frame) && missing(&self.manage.frame);
         let editor_gone = matches!(&self.manage.rename, Some((Panel::Frame, id, _)) if missing(id));
-        if menu_gone {
-            self.panel = None;
-            self.anchor = None;
-        }
         if editor_gone
             && let Some((_, _, input)) = self.manage.rename.take()
             && input.read(cx).focus_handle(cx).is_focused(window)
         {
             self.focus.focus(window, cx);
         }
-        if menu_gone || editor_gone {
+        if editor_gone {
             toast::error(cx, t("canvas.history.changed"));
         }
         if let Some(id) = self.manage.created_frame.take()

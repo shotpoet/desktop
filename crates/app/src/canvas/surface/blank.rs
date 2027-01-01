@@ -185,6 +185,14 @@ impl Canvas {
     ) -> AnyElement {
         let kind = media(node);
         let skipped = node["bypass"] == true;
+        let framed = self.framed_radius(node).is_some();
+        // 画框内写好提示词的草稿只显示等待执行
+        let (text, note) = if framed && !text.is_empty() {
+            (String::new(), note.or_else(|| Some(t("desktop.canvas.group.waiting"))))
+        } else {
+            (text, note)
+        };
+        let largest = if framed { 0.6 } else { 1. };
         let items =
             if self.read_only || !self.accepts_entries(node) || !text.is_empty() || note.is_some() { &[][..] } else { entries(kind) };
         let below = if items.is_empty() { 0. } else { items.len() as f32 * (ROW + GAP) - GAP + EDGE };
@@ -192,7 +200,19 @@ impl Canvas {
         let lines = (!text.is_empty() && w >= 120. && h >= 132.).then(|| ((h * 0.4 / 20.).floor() as usize).clamp(1, 4));
         let caption = note.filter(|_| w >= 96. && h >= 96.);
         let foot = if rows { below } else { lines.map_or(0., |n| n as f32 * 20. + EDGE) + if caption.is_some() { 28. } else { 0. } };
-        let factor = ((h - foot) / (ART.1 + 24.)).min(w / (ART.0 + 24.)).clamp(0.05, 1.);
+        let factor = ((h - foot) / (ART.1 + 24.)).min(w / (ART.0 + 24.)).clamp(0.05, largest);
+
+        if framed && let Some(note) = caption.clone() {
+            return div()
+                .size_full()
+                .v_flex()
+                .items_center()
+                .justify_center()
+                .gap(px(4.))
+                .child(art(kind, factor, p).when(skipped, |d| d.opacity(0.45)))
+                .child(div().max_w_full().px(px(12.)).t_caption().text_color(p.tertiary).truncate().child(note))
+                .into_any_element();
+        }
 
         div()
             .size_full()
@@ -387,7 +407,14 @@ impl Canvas {
                 .w(px(width))
                 .h_full()
                 .v_flex()
-                .child(img(image).w_full().h(px(h - foot)).flex_none().object_fit(ObjectFit::Cover).rounded(px(self.media_radius((w, h)))))
+                .child(
+                    img(image)
+                        .w_full()
+                        .h(px(h - foot))
+                        .flex_none()
+                        .object_fit(ObjectFit::Cover)
+                        .rounded(px(self.media_radius(node, (w, h)))),
+                )
                 .when(tools, |d| {
                     d.child(
                         div()

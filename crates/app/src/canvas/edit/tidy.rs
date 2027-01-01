@@ -9,6 +9,10 @@ pub(in crate::canvas) enum Arrange {
     Trees(Vec<String>),
     Selection(Vec<String>),
     Frame(String),
+    /// 画框内按列数排成宫格，0 为自动
+    Grid(String, usize),
+    /// 分镜组的成员放进格子
+    Cells(String),
     Align(toolbar::Alignment, Vec<String>),
 }
 
@@ -118,6 +122,8 @@ impl Canvas {
                 (self.tidied_selection(&selected)?, Some(Scope::Selection(selected)))
             }
             Arrange::Frame(id) => (self.tidied_frame(id)?, Some(Scope::Frame(id.clone()))),
+            Arrange::Grid(id, columns) => (self.gridded_frame(id, *columns)?, Some(Scope::Frame(id.clone()))),
+            Arrange::Cells(id) => (self.celled_frame(id)?, Some(Scope::Frame(id.clone()))),
         };
         body["layoutVersion"] = json!(LAYOUT_VERSION);
         let guard = scope.map(|scope| Tidy {

@@ -49,19 +49,21 @@ fn glyph(id: &'static str, name: &'static str, label: String, p: Palette) -> Sta
 }
 
 impl Canvas {
-    fn selection_bounds(&self) -> Option<Rect> {
-        if self.selected.len() < 2
-            || self.read_only
+    /// 拖动、全屏编辑或只读时不显示悬浮工具条
+    pub(super) fn tools_hidden(&self) -> bool {
+        self.read_only
             || self.drag.is_some()
             || self.tools.drag.is_some()
-            || self.panel.is_some()
             || self.planning()
             || self.studio.active()
             || self.viewer.is_some()
             || self.cut.full()
             || self.closing
             || self.board.is_empty()
-        {
+    }
+
+    fn selection_bounds(&self) -> Option<Rect> {
+        if self.selected.len() < 2 || self.frame_picked() || self.panel.is_some() || self.tools_hidden() {
             return None;
         }
         let r = self.selected.iter().filter_map(|id| self.boxes.get(id)).copied().reduce(Rect::union)?;

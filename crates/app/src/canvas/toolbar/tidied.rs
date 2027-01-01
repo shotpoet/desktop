@@ -18,6 +18,8 @@ pub(in crate::canvas) struct Tidied {
     depth: usize,
     /// 保存成功后的撤销步数，之后有新的改动时收起提示
     saved: Option<usize>,
+    /// 不显示保留与取消
+    quiet: bool,
 }
 
 fn blend(boxes: &mut Boxes, from: &Boxes, to: &Boxes, progress: f32) {
@@ -34,7 +36,14 @@ fn blend(boxes: &mut Boxes, from: &Boxes, to: &Boxes, progress: f32) {
 impl Canvas {
     pub(in crate::canvas) fn note_tidied(&mut self, from: (Boxes, Boxes)) {
         let to = (self.boxes.clone(), self.frame_boxes.clone());
-        self.tidied = Some(Tidied { from, to, start: Instant::now(), moving: true, depth: self.undo.len(), saved: None });
+        self.tidied = Some(Tidied { from, to, start: Instant::now(), moving: true, depth: self.undo.len(), saved: None, quiet: false });
+    }
+
+    /// 分镜组调整格数等操作只播放移动动画
+    pub(in crate::canvas) fn tidied_quietly(&mut self) {
+        if let Some(tidied) = &mut self.tidied {
+            tidied.quiet = true;
+        }
     }
 
     /// 推进移动动画，并核对整理是否仍是最近一次改动
@@ -73,7 +82,7 @@ impl Canvas {
     }
 
     pub(in crate::canvas) fn tidied_bar(&self, p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
-        self.tidied.as_ref()?.saved?;
+        self.tidied.as_ref().filter(|tidied| !tidied.quiet)?.saved?;
         if self.read_only || self.planning() || self.studio.active() {
             return None;
         }

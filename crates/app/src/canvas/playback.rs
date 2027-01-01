@@ -192,12 +192,16 @@ impl Canvas {
 
     fn track_size(&self, track: &Track) -> Option<XY> {
         let size = self.shown_size(&track.node)?;
-        let size = if track.audio || self.storyboard_active() { size } else { self.media_size(size) };
-        (Track::from(self.node(&track.node)?).as_ref() == Some(track)).then_some(size)
+        let node = self.node(&track.node)?;
+        let size = if track.audio || self.storyboard_active() { size } else { self.media_size(node, size) };
+        (Track::from(node).as_ref() == Some(track)).then_some(size)
     }
 
     fn track_radius(&self, track: &Track, size: XY) -> f32 {
-        if track.audio { self.card_radius(size) } else { self.media_radius(size) }
+        match self.node(&track.node).filter(|_| !track.audio) {
+            Some(node) => self.media_radius(node, size),
+            None => self.card_radius(size),
+        }
     }
 
     /// 依次读取视野内音频节点的波形，选中的节点优先

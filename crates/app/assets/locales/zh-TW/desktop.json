@@ -568,6 +568,30 @@
         "noPrompt": "沒有描述，將按名稱生成",
         "nothing": "請至少選擇一項"
       }
+    },
+    "group": {
+      "run": "整組執行",
+      "toToolbox": "新增到工具箱",
+      "toGrid": "轉分鏡組",
+      "toPlain": "轉普通組",
+      "ungroup": "解散群組",
+      "toCut": "前往剪輯",
+      "noClips": "組內沒有可以剪輯的影片",
+      "arrange": "排列",
+      "byWires": "依連線排列",
+      "auto": "自動宮格",
+      "columns": "{count} 欄",
+      "row": "排成一列",
+      "column": "排成一欄",
+      "shape": "宮格 {columns}×{rows}",
+      "join": "拼接 {size}",
+      "joinNow": "拼接為一張圖片",
+      "joining": "正在拼接畫面",
+      "joinFailed": "部分畫面讀取失敗，請重試",
+      "numbers": "序號",
+      "clear": "清空",
+      "fill": "新增圖片草稿",
+      "waiting": "等待執行"
     }
   },
   "guide": {

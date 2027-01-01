@@ -186,7 +186,13 @@ impl Canvas {
                         let mut frames = vec![];
                         let nodes = match &source.source {
                             Source::Media(original) if original.columns > 0 => {
+                                let shape = assets.first().map(|asset| (asset.output.width, asset.output.height));
                                 let (nodes, sheet) = this.sheet_nodes(original, &saved, assets, cx);
+                                if let (Some(frame), Some((w, h)), false) = (sheet.first(), shape, this.auto) {
+                                    let columns: HashSet<_> = saved.iter().map(|cell| cell % original.columns).collect();
+                                    let ratio = crate::canvas::manage::grids::near_ratio(w as f32 / h.max(1) as f32);
+                                    this.start_grid(key(frame), ratio, columns.len(), saved.len());
+                                }
                                 frames = sheet;
                                 nodes
                             }

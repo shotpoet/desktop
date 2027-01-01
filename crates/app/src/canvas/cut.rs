@@ -253,15 +253,7 @@ impl Canvas {
         let used: HashSet<_> =
             entries.iter().flat_map(|(node, _, _)| array(&node["inputs"]).iter().filter_map(|i| i["node"].as_str())).collect();
         entries.retain(|(n, _, _)| !used.contains(key(n)));
-        entries.sort_by(|a, b| a.1.y.total_cmp(&b.1.y).then_with(|| a.1.x.total_cmp(&b.1.x)));
-        let mut from = 0;
-        while from < entries.len() {
-            let first = entries[from].1;
-            let end =
-                (from + 1..entries.len()).find(|&i| entries[i].1.y + entries[i].1.h / 2. > first.y + first.h).unwrap_or(entries.len());
-            entries[from..end].sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
-            from = end;
-        }
+        layout::reading(&mut entries, |entry| entry.1);
         entries.into_iter().map(|(_, _, clip)| clip).collect()
     }
 

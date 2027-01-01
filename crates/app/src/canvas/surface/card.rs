@@ -12,19 +12,35 @@ impl Canvas {
         RADIUS.min(w.min(h) * 0.16).max(1.)
     }
 
+    /// 画框内的图片与视频不留白，返回它的圆角
+    pub(in crate::canvas) fn framed_radius(&self, node: &Value) -> Option<f32> {
+        if !matches!(media(node), "image" | "video") {
+            return None;
+        }
+        if self.grid_slot(node).is_some() {
+            return Some(12.);
+        }
+        node["frame"].as_str().is_some_and(|id| self.frame_boxes.contains_key(id)).then_some(8.)
+    }
+
+    pub(in crate::canvas) fn node_radius(&self, node: &Value, size: XY) -> f32 {
+        let radius = self.card_radius(size);
+        self.framed_radius(node).map_or(radius, |framed| framed.min(radius))
+    }
+
     /// 媒体四周的留白，按卡片的屏幕尺寸计算
-    pub(in crate::canvas) fn media_inset(&self, (w, h): XY) -> f32 {
-        INSET.min(w.min(h) * 0.04)
+    pub(in crate::canvas) fn media_inset(&self, node: &Value, (w, h): XY) -> f32 {
+        if self.framed_radius(node).is_some() { 0. } else { INSET.min(w.min(h) * 0.04) }
     }
 
     /// 媒体区域的尺寸，不含四周留白
-    pub(in crate::canvas) fn media_size(&self, size: XY) -> XY {
-        let inset = self.media_inset(size) * 2.;
+    pub(in crate::canvas) fn media_size(&self, node: &Value, size: XY) -> XY {
+        let inset = self.media_inset(node, size) * 2.;
         ((size.0 - inset).max(1.), (size.1 - inset).max(1.))
     }
 
-    pub(in crate::canvas) fn media_radius(&self, size: XY) -> f32 {
-        self.card_radius(size) * 0.75
+    pub(in crate::canvas) fn media_radius(&self, node: &Value, size: XY) -> f32 {
+        if self.framed_radius(node).is_some() { self.node_radius(node, size) } else { self.card_radius(size) * 0.75 }
     }
 
     /// 结果尚未就绪或已失败
@@ -53,19 +69,25 @@ impl Canvas {
 
     pub(in crate::canvas) fn media_face(&self, node: &Value, size: XY, p: Palette, cx: &App) -> AnyElement {
         let out = output(node);
-        let radius = px(self.media_radius(size));
+        let radius = px(self.media_radius(node, size));
         let known_size = num(&out["aspect"]) > 0. || (num(&out["width"]) > 0. && num(&out["height"]) > 0.);
         let fit = if node["cut"].is_object() || known_size { ObjectFit::Cover } else { ObjectFit::Contain };
         if node["scene"].is_object()
             && let Some(image) = self.director_thumbnail(node)
         {
-            return img(image).object_fit(ObjectFit::Contain).w(px(size.0)).h(px(size.1)).rounded(radius).into_any_element();
+            return img(image)
+                .object_fit(ObjectFit::Contain)
+                .w(px(size.0))
+                .h(px(size.1))
+                .aspect_ratio(size.0 / size.1)
+                .rounded(radius)
+                .into_any_element();
         }
         if let Some(image) = preview(node).and_then(|path| self.store.read(cx).image(path)) {
-            return img(image).object_fit(fit).w(px(size.0)).h(px(size.1)).rounded(radius).into_any_element();
+            return img(image).object_fit(fit).w(px(size.0)).h(px(size.1)).aspect_ratio(size.0 / size.1).rounded(radius).into_any_element();
         }
         if let Some(image) = self.imports.preview(key(node)).or_else(|| self.video_posters.get(node).map(|poster| poster.image.clone())) {
-            return img(image).object_fit(fit).w(px(size.0)).h(px(size.1)).rounded(radius).into_any_element();
+            return img(image).object_fit(fit).w(px(size.0)).h(px(size.1)).aspect_ratio(size.0 / size.1).rounded(radius).into_any_element();
         }
         if node["cut"].is_object() {
             return div().size_full().rounded(radius).bg(p.surface_hover).into_any_element();
@@ -180,17 +202,18 @@ impl Canvas {
         if x + w < -36. || y + h < -36. || x > self.size.0 + 36. || y > self.size.1 + 36. {
             return None;
         }
-        let selected = self.selected.iter().any(|s| s == id);
+        let whole = self.frame_picked();
+        let selected = !whole && self.selected.iter().any(|s| s == id);
         let marked = matches!(self.drag, Some(Drag::Select { start, end: Some(end), .. })
             if Rect::between(start, end).overlaps(Rect {x, y, w, h}) && node["upload"]["output"]["pending"] != true);
         let draft = node["kind"] == "draft";
         let ports = self.card_ports(node);
-        let radius = self.card_radius((w, h));
+        let radius = self.node_radius(node, (w, h));
         let cursor = (!self.hand && !self.space && !self.commenting() && self.drag.is_none())
             .then(|| if self.movable(id) { CursorStyle::OpenHand } else { CursorStyle::PointingHand });
         let size = (w, h);
-        let inset = self.media_inset(size);
-        let inner = self.media_size(size);
+        let inset = self.media_inset(node, size);
+        let inner = self.media_size(node, size);
         let hovered = !selected && cursor.is_some();
         let framed = |face: AnyElement| div().absolute().inset(px(inset)).child(face).into_any_element();
         let content = if draft {
@@ -253,11 +276,16 @@ impl Canvas {
             .rounded(px(radius))
             .map(|d| match tilt {
                 Some(tilt) => d.child(tilt::face(size, tilt.lean, limit, radius, border, p)),
-                None => d.overflow_hidden().bg(p.surface).shadow(if moving { p.maker() } else { p.node() }),
+                None => d.overflow_hidden().bg(p.surface).map(|d| match (moving, self.framed_radius(node).is_some()) {
+                    (true, _) => d.shadow(p.maker()),
+                    (false, true) => d,
+                    (false, false) => d.shadow(p.node()),
+                }),
             })
             .child(content)
             .children(playback)
             .children(self.cancel_waiting(node, size, p, cx))
+            .children(self.slot_number(node, size, p))
             .when(tilt.is_none(), |d| d.child(edge))
             .children(self.result_pager(node, size, p, cx))
             .children(self.stale_badge(node, size, selected, p, cx))

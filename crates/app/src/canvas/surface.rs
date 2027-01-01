@@ -205,8 +205,10 @@ impl Canvas {
             self.drag = Some(Drag::Pan { last: pos, moved: false, clear_on_click, dismiss_groups });
         } else if let Some(id) = self.hit(world, true) {
             let r = self.boxes[&id];
+            // 整组选中时，按住其中一个节点只操作该节点
+            let whole = self.frame_picked();
             if event.button == MouseButton::Right {
-                if !self.selected.contains(&id) {
+                if whole || !self.selected.contains(&id) {
                     self.select(vec![id], cx);
                 }
                 self.panel = Some(if self.read_only { Panel::Selection } else { Panel::Menu });
@@ -217,15 +219,15 @@ impl Canvas {
                 self.wire_preview = if !self.auto && port == Port::Output { self.preview_wire(&sources, world) } else { None };
                 self.drag = Some(Drag::Wire { source: id, sources, start: pos, moved: false, end: world, left: port == Port::Input, port });
             } else if multi {
-                let mut next = self.selected.clone();
+                let mut next = if whole { vec![] } else { self.selected.clone() };
                 next.retain(|k| k != &id);
-                if event.modifiers.shift || next.len() == self.selected.len() {
+                if whole || event.modifiers.shift || next.len() == self.selected.len() {
                     next.push(id);
                 }
                 self.select(next, cx);
             } else {
                 let can_drag = event.click_count == 1 && self.movable(&id);
-                if !self.selected.contains(&id) || (!can_drag && self.selected.len() > 1) {
+                if whole || !self.selected.contains(&id) || (!can_drag && self.selected.len() > 1) {
                     self.select(vec![id.clone()], cx);
                 }
                 if event.click_count == 1 && !event.modifiers.alt {
@@ -461,6 +463,11 @@ impl Canvas {
             Some(Drag::Select { end: None, dismiss_groups, .. }) => {
                 if dismiss_groups {
                     self.dismiss_groups();
+                }
+                if self.selected.is_empty()
+                    && let Some(frame) = self.frame_under(world).map(str::to_owned)
+                {
+                    self.pick_frame(&frame, cx);
                 }
             }
             Some(Drag::Wire { source, mut sources, moved, left, port, .. }) => {

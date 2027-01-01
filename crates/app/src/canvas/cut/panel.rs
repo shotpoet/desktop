@@ -181,7 +181,7 @@ impl Canvas {
                         }
                     }))
             });
-        let radius = px(if roomy { 8. } else { self.media_radius((w, h)) });
+        let radius = px(if roomy { 8. } else { self.media_radius(node, (w, h)) });
         let cover = div()
             .relative()
             .flex_1()

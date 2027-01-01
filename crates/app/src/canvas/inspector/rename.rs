@@ -138,7 +138,7 @@ impl Canvas {
             && node["upload"]["output"]["pending"] != true
             && !self.in_run(id);
         let show_edit = enabled && self.scale >= 0.3 && width >= 110.;
-        let primary = self.selected.last().is_some_and(|key| key == id);
+        let primary = !self.frame_picked() && self.selected.last().is_some_and(|key| key == id);
         let id = id.to_owned();
         div()
             .id("node-name")

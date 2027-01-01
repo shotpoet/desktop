@@ -230,8 +230,10 @@ impl Canvas {
                 (source != key(n)).then_some((key(n), source))
             })
             .collect();
-        let lit = chain(&parents, &self.selected);
-        let selected: HashSet<_> = self.selected.iter().map(String::as_str).collect();
+        // 整组选中时不突出成员的连线
+        let chosen = if self.frame_picked() { &[][..] } else { &self.selected };
+        let lit = chain(&parents, chosen);
+        let selected: HashSet<_> = chosen.iter().map(String::as_str).collect();
         let mut lines = vec![];
         let mut labels = vec![];
         for node in &self.nodes {

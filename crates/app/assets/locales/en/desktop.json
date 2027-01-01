@@ -585,6 +585,33 @@
         "noPrompt": "No description. The name will be used.",
         "nothing": "Select at least one item"
       }
+    },
+    "group": {
+      "run": "Run group",
+      "toToolbox": "Add to toolbox",
+      "toGrid": "Convert to storyboard",
+      "toPlain": "Convert to group",
+      "ungroup": "Ungroup",
+      "toCut": "Edit video",
+      "noClips": "There are no videos ready to edit in this group",
+      "arrange": "Arrange",
+      "byWires": "By connections",
+      "auto": "Auto grid",
+      "columns": {
+        "one": "{count} column",
+        "other": "{count} columns"
+      },
+      "row": "Single row",
+      "column": "Single column",
+      "shape": "Grid {columns}×{rows}",
+      "join": "Join {size}",
+      "joinNow": "Join into one image",
+      "joining": "Joining the pictures",
+      "joinFailed": "Some pictures could not be read. Try again.",
+      "numbers": "Numbers",
+      "clear": "Clear",
+      "fill": "Add an image draft",
+      "waiting": "Waiting to run"
     }
   },
   "guide": {

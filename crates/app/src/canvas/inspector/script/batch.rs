@@ -5,7 +5,8 @@ use super::prompts::shot_number;
 use super::view::{press, square, tick};
 use super::*;
 use crate::canvas::{
-    layout::{HEAD, Rect, free_spot, output_index},
+    layout::{Rect, free_spot, output_index},
+    manage::frames::grid_places,
     photo::bar::{self, choice},
 };
 use crate::ui::{dialog::modal, model_icon::model_icon, popup::BoundsCell, switch::switch};
@@ -14,7 +15,6 @@ use shotpoet_core::api::models::Kind as Media;
 const WIDTH: f32 = 1024.;
 const HEIGHT: f32 = 704.;
 /// 画框里相邻两张卡片的间距
-const GAP: f32 = 16.;
 const LIMIT: usize = 100;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -56,6 +56,7 @@ pub(in crate::canvas) struct Batch {
 #[derive(Clone)]
 pub(in crate::canvas) struct Created {
     script: String,
+    frame: String,
     made: Vec<(String, String)>,
     names: Vec<(String, String)>,
     run: bool,
@@ -266,13 +267,13 @@ impl Canvas {
         let (kind, script) = (batch.kind, batch.node.clone());
         let title = string(&doc["title"]).trim();
         let heading = kind.label("frame");
-        let heading = if title.is_empty() { heading } else { format!("{heading} · {title}") };
+        let heading = if title.is_empty() { heading } else { format!("{title} · {heading}") };
         let draft = batch.draft.clone();
         let Some(source) = self.boxes.get(&script).copied() else { return };
         let mut names: HashSet<String> = self.nodes.iter().filter_map(|node| node["name"].as_str()).map(str::to_lowercase).collect();
         let mut order = self.nodes.iter().chain(self.pending_nodes()).filter_map(|n| n["order"].as_i64()).max().unwrap_or_default();
         let frame = new_key();
-        let mut created = Created { script, made: vec![], names: vec![], run: kind != Kind::Clips };
+        let mut created = Created { script, frame: frame.clone(), made: vec![], names: vec![], run: kind != Kind::Clips };
         let mut nodes: Vec<Value> = vec![];
         for piece in pieces {
             order = order.saturating_add(1);
@@ -290,15 +291,21 @@ impl Canvas {
                 "category":piece.category,"frame":frame}));
         }
         let sizes: Vec<_> = nodes.iter().map(|node| Rect::from_node(node)).collect();
-        let (w, h) = sizes.iter().fold((0_f32, 0_f32), |(w, h), size| (w.max(size.w), h.max(size.h)));
-        let columns = nodes.len().min(if kind == Kind::Clips { 3 } else { 4 });
-        let places: Vec<_> =
-            (0..nodes.len()).map(|index| ((index % columns) as f32 * (w + GAP), (index / columns) as f32 * (h + HEAD + GAP))).collect();
-        let rows = nodes.len().div_ceil(columns) as f32;
-        let area = Rect { x: 0., y: 0., w: columns as f32 * (w + GAP) - GAP, h: rows * (h + HEAD + GAP) - HEAD - GAP }.around();
+        let columns = nodes.len().min(if kind == Kind::Assets { 4 } else { 3 });
+        // 分镜放进分镜组，其余为普通画框
+        let stills = kind == Kind::Stills && !self.auto;
+        let (places, (w, h)) = if stills {
+            self.start_grid(&frame, string(&draft["ratio"]), columns, nodes.len());
+            let Some(grid) = self.grid(&frame) else { return };
+            let area = grid.area((0., 0.), nodes.len());
+            let places = (0..nodes.len()).map(|index| grid.slot((0., 0.), index)).map(|slot| (slot.x, slot.y)).collect();
+            (places, (area.w, area.h))
+        } else {
+            grid_places(&sizes, columns)
+        };
         // 画框上方留出标题的位置
         const TITLE: f32 = 80.;
-        let start = Rect { x: source.x + source.w + 160., y: source.y - TITLE, w: area.w, h: area.h + TITLE };
+        let start = Rect { x: source.x + source.w + 160., y: source.y - TITLE, w, h: h + TITLE };
         let taken = self
             .occupied_nodes()
             .into_iter()
@@ -308,13 +315,16 @@ impl Canvas {
         let spot = Rect { y: spot.y + TITLE, ..spot };
         if !self.auto {
             for (node, (x, y)) in nodes.iter_mut().zip(&places) {
-                node["x"] = json!((spot.x + x - area.x).round());
-                node["y"] = json!((spot.y + y - area.y).round());
+                node["x"] = json!((spot.x + x).round());
+                node["y"] = json!((spot.y + y).round());
             }
         }
-        let number = self.frames.len() + self.pending_frames().count();
-        let frame = json!({"key":frame,"title":heading.chars().take(60).collect::<String>(),"color":number % 7,"collapsed":false,
-            "locked":false,"x":spot.x,"y":spot.y,"w":area.w.round(),"h":area.h.round()});
+        let color = match kind {
+            Kind::Assets | Kind::Stills => 0,
+            Kind::Clips => 4,
+        };
+        let frame = json!({"key":frame,"title":heading.chars().take(60).collect::<String>(),"color":color,"collapsed":false,
+            "locked":false,"x":spot.x,"y":spot.y,"w":w.round(),"h":h.round()});
         self.store.update(cx, |store, _| store.remember_choice(&draft));
         self.flush_inspector(cx);
         self.inspector.sheet = None;
@@ -326,7 +336,8 @@ impl Canvas {
     pub(in crate::canvas) fn story_created(&mut self, created: &Created, cx: &mut Context<Self>) {
         self.inspector.progress.record(&created.script, &created.made);
         self.name_nodes(&created.names, cx);
-        self.show(true, cx);
+        self.pick_frame(&created.frame, cx);
+        self.show_frame(&created.frame, cx);
         if created.run {
             self.plan_nodes(created.names.iter().map(|(node, _)| node.clone()).collect(), cx);
         }

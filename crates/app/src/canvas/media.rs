@@ -108,6 +108,12 @@ impl Original {
         Self::new(node, url)
     }
 
+    /// 图片原图，视频为封面
+    pub(super) fn still(node: &Value) -> Option<Self> {
+        let cover = || output(node)["image"].as_str().filter(|_| media(node) == "video").and_then(|url| Self::new(node, url));
+        Self::picture(node).or_else(cover)
+    }
+
     pub(super) fn picture(node: &Value) -> Option<Self> {
         let out = output(node);
         if media(node) != "image" {

@@ -4,6 +4,7 @@ use super::*;
 use crate::ui::popup::BoundsCell;
 pub(super) mod arrange;
 pub(super) mod node;
+mod picked;
 mod selection;
 mod tidied;
 

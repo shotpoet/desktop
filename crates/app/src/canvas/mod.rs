@@ -518,6 +518,7 @@ impl Canvas {
                 }
                 self.frame_boxes.insert(key(frame).to_owned(), r);
             }
+            self.lay_grids();
             self.apply_drag_preview();
         }
         self.selected.retain(|k| self.boxes.contains_key(k));
@@ -567,6 +568,7 @@ impl Canvas {
 
     fn select(&mut self, mut ids: Vec<String>, cx: &mut Context<Self>) {
         self.cutter.deselect();
+        self.manage.picked = None;
         ids.retain(|id| self.node(id).is_none_or(|n| n["upload"]["output"]["pending"] != true));
         if self.selected != ids {
             self.opening = Opening::Normal;
@@ -689,6 +691,7 @@ impl Render for Canvas {
         if self.loose {
             self.place_loose(cx);
         }
+        self.check_picked();
         let p = cx.theme();
         let bounds = self.bounds.get().size;
         if bounds.width > px(0.) {
@@ -706,6 +709,7 @@ impl Render for Canvas {
             return studio;
         }
         if let [id] = self.selected.as_slice()
+            && !self.frame_picked()
             && let Some(node) = self.node(id).cloned()
         {
             self.bind_selected(&node, window, cx);
@@ -730,7 +734,7 @@ impl Render for Canvas {
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.release_tools(cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.release_tools(cx)));
         self.arrange_writing(cx);
-        let selection_tools = self.selection_tools(window, cx).or_else(|| self.node_bar(window, cx));
+        let selection_tools = self.selection_tools(window, cx).or_else(|| self.frame_bar(window, cx)).or_else(|| self.node_bar(window, cx));
         let make_bar = self.make_bar(window, cx);
         let maker = self.maker_view(window, cx);
         let mut controls_visible = false;

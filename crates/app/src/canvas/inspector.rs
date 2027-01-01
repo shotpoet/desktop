@@ -79,7 +79,7 @@ pub(super) struct Inspector {
     failures: u8,
     pub(super) menu: Option<(Bounds<Pixels>, Entity<MenuView>, Subscription)>,
     /// 当前菜单的位置，未指定时在按钮下方右对齐
-    menu_place: Option<Place>,
+    pub(in crate::canvas) menu_place: Option<Place>,
     make: writing::Make,
     /// 本次打开期间手写过的文本节点，内容为空时显示占位文字
     handwritten: HashSet<String>,

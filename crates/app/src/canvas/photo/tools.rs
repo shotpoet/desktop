@@ -292,6 +292,9 @@ impl Canvas {
                 icon_only,
                 menu,
                 accent: false,
+                primary: false,
+                checked: false,
+                dot: None,
                 disabled: self.output_tool_disabled(node, key),
                 anchor: match key {
                     "history" => Some(self.history_anchor()),

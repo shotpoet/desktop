@@ -73,7 +73,11 @@ impl Canvas {
     }
 
     fn port_count(&self, node: &Value) -> usize {
-        if self.node_ui_scale() == 1. && self.selected.len() > 1 && self.selected.last().is_some_and(|id| id == key(node)) {
+        if self.node_ui_scale() == 1.
+            && !self.frame_picked()
+            && self.selected.len() > 1
+            && self.selected.last().is_some_and(|id| id == key(node))
+        {
             self.usable_selection()
         } else {
             0
@@ -124,6 +128,7 @@ impl Canvas {
     ) -> impl IntoIterator<Item = Stateful<Div>> {
         let count = self.port_count(node);
         let factor = self.node_ui_scale();
+        let framed = self.framed_radius(node).is_some();
         // 连线接入的一侧
         let entry = target.and_then(|_| match &self.drag {
             Some(Drag::Wire { port: Port::Input, .. }) => Some(Port::Output),
@@ -146,7 +151,7 @@ impl Canvas {
             }
             let show = selected || active || target;
             let label = port_hint(node, port);
-            // 连线端平时为圆点，悬停或选中时换成加号
+            // 连线端平时为圆点，悬停或选中时换成加号。画框内的节点平时不显示
             let middle = (x - hit.x, y - hit.y);
             let circle = |side: f32| {
                 div()
@@ -219,7 +224,9 @@ impl Canvas {
                     .w(px(hit.w))
                     .h(px(hit.h))
                     .when(self.drag.is_none(), |d| d.cursor(CursorStyle::PointingHand).tooltip(ui::tooltip::text(label)))
-                    .when(!show, |d| d.child(div().absolute().inset_0().group_hover("canvas-card", |d| d.opacity(0.)).child(dot)))
+                    .when(!show && !framed, |d| {
+                        d.child(div().absolute().inset_0().group_hover("canvas-card", |d| d.opacity(0.)).child(dot))
+                    })
                     .children(halo)
                     .child(grown),
             )

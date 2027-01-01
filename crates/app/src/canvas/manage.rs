@@ -1,6 +1,7 @@
 //! 编组、画框、模板的名称与成员管理
 
 pub(super) mod frames;
+pub(super) mod grids;
 pub(super) mod groups;
 pub(super) mod templates;
 
@@ -16,7 +17,13 @@ pub(super) fn member_frame<'a>(node: &'a Value, pending: &HashMap<&str, &'a str>
 pub(super) struct Manage {
     pub(super) list: panels::List,
     pub(super) templates: templates::Templates,
-    pub(super) frame: String,
+    /// 整组选中的画框，此时选区为它的全部成员
+    pub(super) picked: Option<String>,
+    pub(super) grids: grids::Grids,
+    /// 分镜组成员所在的画框与序号
+    slots: HashMap<String, (String, usize)>,
+    /// 正在拼接画面的分镜组
+    joining: Option<String>,
     pub(super) cover: sync::Coverage,
     created_frame: Option<String>,
     pub(super) group: Option<groups::Menu>,
@@ -152,129 +159,5 @@ impl Canvas {
             .as_ref()
             .filter(|(p, key, _)| *p == panel && key == id)
             .map(|(_, _, editor)| ui::field::input(editor, window, cx).into_any_element())
-    }
-
-    pub(super) fn frame_panel(&self, window: &Window, cx: &Context<Self>) -> Div {
-        let p = cx.theme();
-        let id = self.manage.frame.clone();
-        let mut body = div().v_flex().gap(px(8.)).p(px(8.)).flex_none();
-        let Some(frame) = self.frames.iter().find(|frame| key(frame) == id) else { return body };
-        let name = frame["title"].as_str().unwrap_or_default().to_owned();
-        if let Some(editor) = self.rename_field(Panel::Frame, &id, window, cx) {
-            body = body.child(editor);
-        } else {
-            body = body.child(button::outline("rename-frame", t("canvas.frames.rename")).small().icon("edit").on_click(cx.listener({
-                let id = id.clone();
-                move |this, _, window, cx| this.start_rename(Panel::Frame, id.clone(), name.clone(), window, cx)
-            })));
-        }
-        let old = frame["color"].as_u64().unwrap_or_default() as usize;
-        let mut colors = div().h_flex().gap(px(8.)).items_center().justify_between();
-        for i in 0..7 {
-            let body = json!({"frames":[{"key":id,"color":i,"expect":{"color":old}}]});
-            colors = colors.child(
-                div()
-                    .id(("frame-color", i))
-                    .size(px(25.))
-                    .flex()
-                    .justify_center()
-                    .items_center()
-                    .rounded_full()
-                    .bg(live::group_color(i, p))
-                    .cursor_pointer()
-                    .when(i == old, |d| d.child(icon("check", 16, p.on_image)))
-                    .tooltip(ui::tooltip::text(t(&format!("canvas.frames.colors.{i}"))))
-                    .on_click(cx.listener(move |this, _, _, cx| this.change(body.clone(), cx))),
-            );
-        }
-        body = body.child(colors);
-        let membership = self.pending_membership();
-        let items = self.nodes.iter().filter(|n| member_frame(n, &membership) == Some(id.as_str()));
-        let ids: Vec<_> = items.clone().filter(|n| n["kind"] == "draft" && n["bypass"] != true).map(|n| key(n).to_owned()).collect();
-        if self.owner() && !ids.is_empty() {
-            body = body.child(
-                button::outline("run-frame", t_with("canvas.menu.generateFrame", &[("count", ids.len().to_string())]))
-                    .icon("play")
-                    .small()
-                    .on_click(cx.listener(move |this, _, _, cx| this.plan_nodes(ids.clone(), cx))),
-            );
-        }
-        if self.owner() {
-            let count = self.clips_for(Some(&id)).len();
-            body = body.child(
-                button::outline("cut-frame", crate::canvas::cut::label(count, cx))
-                    .small()
-                    .icon("agent-editing")
-                    .disabled(count == 0)
-                    .on_click(cx.listener({
-                        let id = id.clone();
-                        move |this, _, window, cx| {
-                            let clips = this.clips_for(Some(&id));
-                            if !clips.is_empty() {
-                                this.open_cut(Some(clips), window, cx)
-                            }
-                        }
-                    })),
-            );
-        }
-        if items.clone().next().is_some() {
-            body = body.child(button::outline("copy-frame", t("canvas.menu.copy")).small().icon("copy").on_click(cx.listener({
-                let id = id.clone();
-                move |this, _, _, cx| this.copy_pieces(Some(&id), cx)
-            })));
-            if self.owner() && items.clone().any(|n| matches!(n["kind"].as_str(), Some("draft" | "generation" | "script" | "text"))) {
-                body = body.child(button::outline("template-frame", t("canvas.menu.saveTemplate")).small().icon("cube").on_click(
-                    cx.listener({
-                        let id = id.clone();
-                        move |this, _, _, cx| this.save_template(Some(&id), cx)
-                    }),
-                ));
-            }
-        }
-        let all: Vec<_> = items.clone().map(|n| key(n).to_owned()).collect();
-        if self.can_download(&all) {
-            body = body.child(
-                button::outline("download-frame", t("canvas.frames.download"))
-                    .small()
-                    .icon("download")
-                    .on_click(cx.listener(move |this, _, _, cx| this.download_nodes(&all, cx))),
-            );
-        }
-        let shown: Vec<_> = items.filter(|n| self.boxes.contains_key(key(n))).map(|n| key(n).to_owned()).collect();
-        if !shown.is_empty() {
-            if !self.auto && frame["locked"] != true {
-                body = body.child(button::outline("tidy-frame", t("canvas.frames.tidy")).small().icon("tidy").on_click(cx.listener({
-                    let id = id.clone();
-                    move |this, _, _, cx| this.tidy_frame(&id, cx)
-                })));
-            }
-            body = body.child(
-                button::outline("select-frame", t_with("canvas.menu.selectMembers", &[("count", shown.len().to_string())]))
-                    .small()
-                    .on_click(cx.listener(move |this, _, _, cx| this.select(shown.clone(), cx))),
-            );
-        }
-        let mut toggles = div().h_flex().gap(px(8.));
-        for (field, off, on) in
-            [("collapsed", "canvas.frames.collapse", "canvas.frames.expand"), ("locked", "canvas.frames.lock", "canvas.frames.unlock")]
-        {
-            let enabled = frame[field] == true;
-            let edit = json!({"frames":[{"key":id,(field):!enabled,"expect":{(field):enabled}}]});
-            toggles = toggles.child(
-                div().flex_1().child(
-                    button::outline(field, t(if enabled { on } else { off }))
-                        .small()
-                        .fill()
-                        .on_click(cx.listener(move |this, _, _, cx| this.change(edit.clone(), cx))),
-                ),
-            );
-        }
-        body.child(toggles).child(button::outline("remove-frame", t("canvas.frames.remove")).small().icon("close").on_click(cx.listener(
-            move |this, _, _, cx| {
-                this.panel = None;
-                this.anchor = None;
-                this.remove_frame(&id, cx);
-            },
-        )))
     }
 }

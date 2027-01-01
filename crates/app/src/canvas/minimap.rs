@@ -105,7 +105,7 @@ impl Canvas {
             );
         for frame in &self.frames {
             if let Some(&bounds) = self.frame_boxes.get(key(frame)) {
-                let color = live::group_color(frame["color"].as_u64().unwrap_or_default() as usize, p);
+                let color = manage::frames::frame_color(frame);
                 map = map.child(
                     projection
                         .rect(bounds)

@@ -131,7 +131,7 @@ pub(super) fn png(image: &RgbaImage) -> Result<Vec<u8>> {
 }
 
 /// 把 SVG 按图片尺寸绘制后叠加到图片上
-pub(super) fn overlay(image: DynamicImage, drawing: &str) -> Result<DynamicImage> {
+pub(in crate::canvas) fn overlay(image: DynamicImage, drawing: &str) -> Result<DynamicImage> {
     let mut options = resvg::usvg::Options::default();
     options.fontdb_mut().load_system_fonts();
     let tree = resvg::usvg::Tree::from_str(drawing, &options)?;
