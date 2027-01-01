@@ -307,7 +307,7 @@ impl Canvas {
                             .top(px(rect.y))
                             .w(px(rect.w))
                             .h(px(rect.h))
-                            .rounded_full()
+                            .rounded(px(7.))
                             .border_1()
                             .border_color(if active { p.accent } else { p.border_strong })
                             .bg(p.surface)

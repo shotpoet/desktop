@@ -346,7 +346,7 @@ impl Canvas {
             .relative()
             .h_flex()
             .items_center()
-            .rounded_full()
+            .rounded(px(10.))
             .cursor_pointer()
             .h(px(32.))
             .px(px(4.))

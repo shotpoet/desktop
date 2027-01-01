@@ -19,7 +19,9 @@ impl Card {
             _ => ("play", "detail.video.play"),
         };
         let audio = self.track.audio;
-        let primary = audio && matches!(action, Some(Action::Toggle));
+        let round = matches!(action, Some(Action::Toggle));
+        let primary = audio && round;
+        let size = if audio && self.size.1 >= 105. { 40. } else { 32. };
         let color = if primary {
             p.inverse
         } else if audio {
@@ -31,13 +33,13 @@ impl Card {
         let track = self.track.clone();
         div()
             .id(label)
-            .size(px(if audio && self.size.1 >= 105. { 40. } else { 32. }))
+            .size(px(size))
             .flex_none()
             .flex()
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .rounded_full()
+            .map(|d| if round { d.rounded_full() } else { d.rounded(px(if size > 32. { 12. } else { 10. })) })
             .when(primary, |d| d.bg(p.accent))
             .hover(move |d| if primary { d.opacity(0.85) } else { d.bg(p.alpha2) })
             .child(icon(glyph, 20, color))

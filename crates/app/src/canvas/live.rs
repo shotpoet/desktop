@@ -584,7 +584,7 @@ pub(super) fn action(id: impl Into<ElementId>, name: &str, label: &str, p: Palet
         .flex()
         .items_center()
         .justify_center()
-        .rounded_full()
+        .rounded(px(9.))
         .cursor_pointer()
         .hover(move |style| style.bg(p.surface_hover))
         .child(icon(name, 16, p.secondary))

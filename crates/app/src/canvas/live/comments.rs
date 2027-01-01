@@ -833,7 +833,7 @@ impl Canvas {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded_full()
+                    .rounded(px(9.))
                     .bg(p.primary)
                     .child(icon("arrow-up", 16, p.surface))
                     .tooltip(tooltip::text(t("canvas.comments.send")))

@@ -592,7 +592,7 @@ impl Canvas {
                     .max_w(px(120.))
                     .t_caption()
                     .text_color(p.secondary)
-                    .rounded_full()
+                    .rounded(px(8.))
                     .bg(p.alpha1)
                     .px(px(8.))
                     .py(px(4.))

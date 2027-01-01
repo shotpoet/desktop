@@ -320,7 +320,7 @@ impl Canvas {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded_full()
+                    .rounded(px(8.))
                     .hover(|s| s.bg(p.surface_hover))
                     .cursor_pointer()
                     .tooltip(tooltip::text(t_with("canvas.videoEdit.segments.remove", &[("number", (i + 1).to_string())])))

@@ -137,7 +137,7 @@ impl Canvas {
                 .top(px(y - hit.y - size / 2.))
                 .left(px(x - hit.x - size / 2.))
                 .size(px(size))
-                .rounded_full()
+                .map(|d| if plus { d.rounded(px(8. * factor)) } else { d.rounded_full() })
                 .bg(p.surface)
                 .border_color(color)
                 .flex()

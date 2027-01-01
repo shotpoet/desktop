@@ -73,7 +73,7 @@ impl Canvas {
                 .items_center()
                 .h(px(32.))
                 .gap(px(4.))
-                .rounded_full()
+                .rounded(px(10.))
                 .cursor_pointer()
                 .hover(|s| s.bg(p.alpha1))
         };
@@ -85,7 +85,7 @@ impl Canvas {
                 .h_flex()
                 .items_center()
                 .occlude()
-                .rounded_full()
+                .rounded(px(12.))
                 .p(px(2.))
                 .bg(p.surface)
                 .shadow(p.tile())

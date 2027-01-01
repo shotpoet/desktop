@@ -103,7 +103,7 @@ impl Camera {
                 .h_flex()
                 .gap(px(8.))
                 .px(px(8.))
-                .rounded_full()
+                .rounded(px(12.))
                 .text_color(p.primary)
                 .t_body()
                 .child(bounds.track())

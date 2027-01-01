@@ -266,7 +266,7 @@ impl Canvas {
                     .max_w(px(208. * self.scale))
                     .py(px(6. * self.scale))
                     .px(px(10. * self.scale))
-                    .rounded_full()
+                    .rounded(px(9. * self.scale))
                     .text_color(p.secondary)
                     .bg(p.surface_hover)
                     .tooltip(tooltip::text(name.clone()))
@@ -329,7 +329,7 @@ impl Canvas {
             row = row.child(
                 div()
                     .id(if breakdown { "story-breakdown" } else { "story-save" })
-                    .rounded_full()
+                    .rounded(px(10. * self.scale))
                     .px(px(13. * self.scale))
                     .py(px(8. * self.scale))
                     .t_body_strong()

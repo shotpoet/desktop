@@ -114,7 +114,7 @@ impl Canvas {
             .flex()
             .items_center()
             .justify_center()
-            .rounded_full()
+            .rounded(px(8.))
             .cursor_pointer()
             .hover(|s| s.bg(p.surface_hover))
             .child(icon(if copied { "check" } else { "copy" }, 16, if copied { p.success } else { p.tertiary }))

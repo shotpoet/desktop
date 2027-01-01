@@ -265,7 +265,7 @@ impl Camera {
                     .flex_none()
                     .h(px(32.))
                     .px(px(12.))
-                    .rounded_full()
+                    .rounded(px(10.))
                     .h_flex()
                     .items_center()
                     .justify_center()
