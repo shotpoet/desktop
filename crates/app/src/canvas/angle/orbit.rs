@@ -1,6 +1,7 @@
 //! 球面投影与拖动。球体前后两面采用相反的水平拖动方向，手势中途不切换
 
 use super::*;
+use crate::ui::wash::Wash as _;
 use crate::{
     canvas::photo::bar::{rail_fraction, rail_from},
     ui::motion::{cubic_out, element_tween},
@@ -254,7 +255,7 @@ impl Camera {
                 .justify_center()
                 .rounded(px(8.))
                 .cursor_pointer()
-                .hover(|d| d.bg(p.surface_pressed))
+                .wash(p.surface_pressed)
                 .child(icon(glyph, 16, p.primary))
                 .tooltip(tooltip::text(t(&format!("desktop.canvas.angle.turn.{label}"))))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

@@ -7,6 +7,7 @@ use gpui_kit::*;
 
 use crate::i18n::t;
 use crate::theme::{ThemeExt, Typography};
+use crate::ui::wash::Wash as _;
 use crate::ui::{icon, tooltip};
 
 pub fn search(
@@ -59,7 +60,7 @@ pub fn search(
                     .justify_center()
                     .rounded(px(8.))
                     .cursor_pointer()
-                    .hover(|button| button.bg(p.alpha1))
+                    .wash(p.alpha1)
                     .tooltip(tooltip::text(t("common.clear")))
                     .child(icon("close", 14, p.secondary))
                     .on_click(move |_, window, cx| {

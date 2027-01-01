@@ -6,6 +6,7 @@ mod queue;
 
 use super::super::{edit::title, layout::key, sync::Completion};
 use super::*;
+use crate::ui::wash::Wash as _;
 use crate::ui::{dialog, number::integer};
 
 #[derive(Default)]
@@ -333,7 +334,7 @@ impl Canvas {
                     .gap(px(12.))
                     .p(px(10.))
                     .when(self.boxes.contains_key(&id), |row| {
-                        row.cursor_pointer().hover(|s| s.bg(p.surface_hover)).on_click(cx.listener(move |this, _, window, cx| {
+                        row.cursor_pointer().wash(p.surface_hover).on_click(cx.listener(move |this, _, window, cx| {
                             this.dismiss_run(cx);
                             this.reveal(id.clone(), window, cx);
                         }))
@@ -386,9 +387,11 @@ impl Canvas {
                     .gap(px(8.))
                     .justify_end()
                     .child(button::outline("cancel-plan", t(if count == 0 { "common.close" } else { "common.cancel" })).on_click(
-                        cx.listener(|this, _, window, cx| {
-                            this.dismiss_run(cx);
-                            this.focus.focus(window, cx);
+                        cx.listener(|_, _, window, cx| {
+                            dialog::leave_in(window, cx, |this, window, cx| {
+                                this.dismiss_run(cx);
+                                this.focus.focus(window, cx);
+                            });
                         }),
                     ))
                     .when(count > 0, |panel| {
@@ -402,9 +405,11 @@ impl Canvas {
             );
         let target = cx.entity().downgrade();
         Some(dialog::modal(window, p, panel, move |window, cx| {
-            let _ = target.update(cx, |this, cx| {
-                this.dismiss_run(cx);
-                this.focus.focus(window, cx);
+            let _ = target.update(cx, |_, cx| {
+                dialog::leave_in(window, cx, |this, window, cx| {
+                    this.dismiss_run(cx);
+                    this.focus.focus(window, cx);
+                });
             });
         }))
     }

@@ -8,6 +8,7 @@ use super::kit::shadow_dialog;
 use crate::images::Thumb;
 use crate::theme::{Palette, Typography};
 use crate::ui::icon;
+use crate::ui::wash::Wash as _;
 
 /// 要查看的图片：`preview` 是已读到的预览图缓存键，`file` 是原图缓存键；`label` 为名称与版本，`width`、`height` 为原图尺寸
 #[derive(Clone)]
@@ -108,7 +109,7 @@ impl AssetsStage {
                             .bg(p.surface)
                             .shadow(p.popover())
                             .cursor_pointer()
-                            .hover(|button| button.bg(p.surface_hover))
+                            .wash(p.surface_hover)
                             .child(icon("close", 20, p.primary))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.viewer = None;

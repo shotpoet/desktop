@@ -17,7 +17,7 @@ use super::widgets::Tip as _;
 use crate::i18n::{t, t_with};
 use crate::store::{AppStore, material_of};
 use crate::theme::{Palette, ThemeExt, Typography};
-use crate::ui::{icon, popup::BoundsCell};
+use crate::ui::{dialog::leave_in, icon, popup::BoundsCell};
 
 mod node;
 mod selection;
@@ -264,13 +264,13 @@ impl Render for EraseDialog {
             .v_flex()
             .track_focus(&self.focus)
             .key_context("EraseDialog")
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 cx.stop_propagation();
                 if this.pending {
                     return;
                 }
                 match event.keystroke.key.as_str() {
-                    "escape" => this.dismiss(cx),
+                    "escape" => leave_in(window, cx, |this, _, cx| this.dismiss(cx)),
                     "left" => this.seek(this.time - 0.05, cx),
                     "right" => this.seek(this.time + 0.05, cx),
                     _ => {}
@@ -313,7 +313,7 @@ impl Render for EraseDialog {
                     })
                     .child(
                         outline_button("erase-cancel", p, t("common.cancel"), self.pending)
-                            .on_click(cx.listener(|this, _, _, cx| this.dismiss(cx))),
+                            .on_click(cx.listener(|_, _, window, cx| leave_in(window, cx, |this, _, cx| this.dismiss(cx)))),
                     )
                     .child(
                         solid_button(
@@ -326,6 +326,8 @@ impl Render for EraseDialog {
                     ),
             )
             .when(self.pending, |body| body.child(div().absolute().inset_0().occlude()));
-        modal(window, p, 640., 20., 32., body, move |_, cx| entity.update(cx, |this, cx| this.dismiss(cx)))
+        modal(window, p, 640., 20., 32., body, move |window, cx| {
+            entity.update(cx, |_, cx| leave_in(window, cx, |this, _, cx| this.dismiss(cx)))
+        })
     }
 }

@@ -14,6 +14,7 @@ use crate::i18n::{t, t_with};
 use crate::stages::Stage;
 use crate::store::{AppStore, script::failure_text};
 use crate::theme::{Palette, ThemeExt, Typography};
+use crate::ui::wash::Wash as _;
 use crate::ui::{button, icon};
 
 mod dialogue;
@@ -533,7 +534,7 @@ impl ScriptStage {
             .justify_center()
             .rounded(px(10.))
             .when(disabled, |el| el.opacity(0.4))
-            .when(!disabled, |el| el.cursor_pointer().hover(move |s| s.bg(p.alpha1)))
+            .when(!disabled, |el| el.cursor_pointer().wash(p.alpha1))
             .child(icon(name, 20, p.secondary))
             .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
     }
@@ -794,7 +795,7 @@ impl ScriptStage {
                         .items_center()
                         .justify_center()
                         .rounded(px(8.))
-                        .when(enabled, |el| el.cursor_pointer().hover(move |s| s.bg(p.alpha1)))
+                        .when(enabled, |el| el.cursor_pointer().wash(p.alpha1))
                         .child(icon(name, 16, color))
                         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                         .on_mouse_down(MouseButton::Left, |_, window, cx| {
@@ -864,7 +865,7 @@ impl ScriptStage {
                             .t_body()
                             .text_color(p.primary)
                             .cursor_pointer()
-                            .hover(move |s| s.bg(p.surface_hover))
+                            .wash(p.surface_hover)
                             .on_click(cx.listener(move |this, _, _, cx| this.open_version(number, cx)))
                             .child(div().flex_1().min_w_0().truncate().child(line))
                             .when(number == version, |row| {

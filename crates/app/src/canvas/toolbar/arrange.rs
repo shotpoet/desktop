@@ -215,7 +215,7 @@ impl Canvas {
                 .justify_center()
                 .rounded(px(10.))
                 .cursor(if active && state.dragging { CursorStyle::ClosedHand } else { CursorStyle::OpenHand })
-                .hover(|d| d.bg(p.surface_pressed))
+                .wash(p.surface_pressed)
                 .tooltip(tooltip::text(t_with("canvas.tools.move", &[("name", label.clone())])))
                 .child(icon("grip", 16, if active { p.accent } else { p.tertiary }))
                 .on_mouse_down(
@@ -308,7 +308,7 @@ impl Canvas {
                 let Some(state) = this.tools.arranging.as_ref() else { return };
                 let Some(index) = this.tools.node_tools[state.kind].order.iter().position(|&key| key == state.active) else { return };
                 match event.keystroke.key.as_str() {
-                    "escape" | "enter" => this.close_node_tools(window, cx),
+                    "escape" | "enter" => crate::ui::dialog::leave_in(window, cx, Self::close_node_tools),
                     "up" => this.reorder_tool(index.saturating_sub(1), cx),
                     "down" => this.reorder_tool(index + 1, cx),
                     "space" => this.toggle_node_tool(state.active, cx),
@@ -317,7 +317,7 @@ impl Canvas {
             }));
         let target = cx.weak_entity();
         Some(dialog::modal(window, p, panel, move |window, cx| {
-            let _ = target.update(cx, |this, cx| this.close_node_tools(window, cx));
+            let _ = target.update(cx, |_, cx| crate::ui::dialog::leave_in(window, cx, Self::close_node_tools));
         }))
     }
 }

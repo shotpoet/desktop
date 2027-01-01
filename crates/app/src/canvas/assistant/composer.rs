@@ -3,6 +3,7 @@
 use super::*;
 use crate::store::chat::{Attached, Draft};
 use crate::ui::popup::{Align, BoundsCell, Place, Side, popup};
+use crate::ui::wash::Wash as _;
 use gpui_kit::component::input::InlineToken;
 
 const MENTIONS: usize = 20;
@@ -243,7 +244,7 @@ impl Canvas {
             .justify_center()
             .rounded(px(8.))
             .cursor_pointer()
-            .hover(|d| d.bg(p.surface_hover))
+            .wash(p.surface_hover)
             .child(icon("keyboard", 20, p.secondary))
             .child(self.assistant.send_key.anchor.track())
             .tooltip(tooltip::text(format!("{}  {}", t("composer.sendKey"), send_keys(self.assistant.layout.modifier))))
@@ -522,7 +523,7 @@ impl Canvas {
                             .justify_center()
                             .rounded(px(6.))
                             .cursor_pointer()
-                            .hover(|d| d.bg(p.accent.opacity(0.16)))
+                            .wash(p.accent.opacity(0.16))
                             .tooltip(tooltip::text(label))
                             .child(icon("close", 12, p.accent))
                             .on_click(cx.listener(|this, _, _, cx| {

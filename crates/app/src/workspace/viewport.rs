@@ -104,7 +104,7 @@ impl WorkspaceView {
         layer
             .with_animation(
                 SharedString::from(format!("workspace-view-{seq}")),
-                Animation::new(Duration::from_millis(VIEW_MS)).with_easing(spring),
+                Animation::new(Duration::from_millis(VIEW_MS)).with_easing(crate::ui::motion::cubic_out),
                 move |el, t| {
                     let lerp = |a: Pixels, b: Pixels| a + (b - a) * t;
                     el.left(lerp(from.origin.x, target.origin.x))

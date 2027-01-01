@@ -18,6 +18,7 @@ use crate::images::Thumb;
 use crate::store::editing::library::{LibraryFile, library_preview};
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::motion::{cubic_out, element_tween, page};
+use crate::ui::wash::Wash as _;
 use crate::ui::{button, icon};
 
 /// 每次多列出的数量
@@ -770,7 +771,7 @@ impl EditingStage {
                         .gap(px(10.))
                         .items_center()
                         .rounded(px(8.))
-                        .hover(move |row| row.bg(p.surface_hover))
+                        .wash(p.surface_hover)
                         .child(picture)
                         .child(name.flex_1().child(material.label.clone()))
                         .when(used, |row| row.child(div().flex_none().t_tag().text_color(p.tertiary).child(t("desktop.cut.used"))))
@@ -840,7 +841,7 @@ impl EditingStage {
                     .items_center()
                     .rounded(px(8.))
                     .cursor_pointer()
-                    .hover(move |style| style.bg(p.surface_hover))
+                    .wash(p.surface_hover)
                     .when(hold, |row| row.opacity(0.4))
                     .child(self.measure(&bounds_key))
                     .child(

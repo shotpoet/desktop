@@ -1,62 +1,107 @@
-//! 对话框：`modal` 是居中的弹窗外壳（遮罩淡入，内容上移淡入，点击遮罩关闭），`confirm` 是确认框（宽 420）
+//! 对话框：`modal` 是居中的弹窗外壳（遮罩淡入，内容上移淡入，点击遮罩关闭，`leave` 播放消失动画），`confirm` 是确认框（宽 420）
 
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::*;
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use crate::i18n::t;
 use crate::theme::{ThemeExt, Typography};
+use crate::ui::motion::{self, cubic_out, ease_out, element_tween};
 use crate::ui::{WindowCallback, button};
 
 /// 在窗口中居中显示 `panel`，窗口较小时四周各留 16；点击遮罩时调用 `on_dismiss`
 pub fn modal(
-    window: &Window,
+    _: &Window,
     p: crate::theme::Palette,
     panel: impl IntoElement,
     on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    layer(window, p.overlay_image, panel, on_dismiss)
+    layer("modal", p.overlay_image, panel, on_dismiss)
 }
 
 /// 叠在另一个弹窗上的弹窗，遮罩为一半浓度
 pub fn nested(
-    window: &Window,
+    _: &Window,
     p: crate::theme::Palette,
     panel: impl IntoElement,
     on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    layer(window, p.overlay_image.opacity(0.5), panel, on_dismiss)
+    layer("nested", p.overlay_image.opacity(0.5), panel, on_dismiss)
 }
 
-fn layer(window: &Window, shade: Rgba, panel: impl IntoElement, on_dismiss: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
-    let size = window.viewport_size();
+fn layer(id: &'static str, shade: Rgba, panel: impl IntoElement, on_dismiss: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
+    Layer { id, shade, panel: panel.into_any_element(), on_dismiss: Rc::new(on_dismiss) }.into_any_element()
+}
 
-    deferred(
-        anchored().position(point(px(0.), px(0.))).anchor(Anchor::TopLeft).child(
-            div()
-                .id("modal-backdrop")
-                .w(size.width)
-                .h(size.height)
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(shade)
-                .occlude()
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| on_dismiss(window, cx))
-                .child(div().id("modal-panel").relative().occlude().child(panel).with_animation(
-                    "modal-rise",
-                    Animation::new(std::time::Duration::from_millis(320)).with_easing(crate::ui::motion::cubic_out),
-                    |element, t| element.top(px(12. * (1. - t))),
-                ))
-                .with_animation(
-                    "modal-fade",
-                    Animation::new(std::time::Duration::from_millis(220)).with_easing(crate::ui::motion::ease_out),
-                    |element, t| element.opacity(t),
-                ),
-        ),
-    )
-    .with_priority(10)
-    .into_any_element()
+/// 弹窗消失的时长
+const LEAVE_MS: u64 = 180;
+
+thread_local! {
+    /// 正在显示的弹窗，按打开的先后排列，值为真时正在消失
+    static OPEN: RefCell<Vec<WeakEntity<bool>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// 最上面的弹窗淡出后执行 `then`，没有弹窗时直接执行；用于一定会关闭弹窗的操作
+pub fn leave(window: &mut Window, cx: &mut App, then: impl FnOnce(&mut Window, &mut App) + 'static) {
+    match OPEN.with_borrow(|open| open.iter().rev().find_map(WeakEntity::upgrade)) {
+        Some(leaving) => motion::leave(&leaving, LEAVE_MS, window, cx, then),
+        None => window.defer(cx, then),
+    }
+}
+
+/// 同 `leave`，淡出后在当前视图上执行 `then`
+pub fn leave_in<V: 'static>(window: &mut Window, cx: &mut Context<V>, then: impl FnOnce(&mut V, &mut Window, &mut Context<V>) + 'static) {
+    let view = cx.weak_entity();
+
+    leave(window, cx, move |window, cx| {
+        let _ = view.update(cx, |this, cx| then(this, window, cx));
+    });
+}
+
+#[derive(IntoElement)]
+struct Layer {
+    id: &'static str,
+    shade: Rgba,
+    panel: AnyElement,
+    on_dismiss: Rc<dyn Fn(&mut Window, &mut App)>,
+}
+
+impl RenderOnce for Layer {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let size = window.viewport_size();
+        let leaving = window.use_keyed_state((self.id, 0_usize), cx, |_, _| false);
+        let gone = *leaving.read(cx);
+        let shown = element_tween(window, cx, (self.id, 1_usize), if gone { 0. } else { 1. }, LEAVE_MS, ease_out);
+        let on_dismiss = self.on_dismiss;
+
+        OPEN.with_borrow_mut(|open| motion::enlist(open, &leaving));
+
+        deferred(
+            anchored().position(point(px(0.), px(0.))).anchor(Anchor::TopLeft).child(
+                div()
+                    .id("modal-backdrop")
+                    .w(size.width)
+                    .h(size.height)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(self.shade)
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| on_dismiss(window, cx))
+                    .child(div().id("modal-panel").relative().occlude().child(self.panel).with_animation(
+                        "modal-rise",
+                        Animation::new(Duration::from_millis(320)).with_easing(cubic_out),
+                        move |element, t| element.top(px(12. * (1. - t) + 6. * (1. - shown))),
+                    ))
+                    // 消失期间不再响应点击
+                    .children(gone.then(|| div().absolute().top_0().left_0().size_full().occlude()))
+                    .with_animation("modal-fade", Animation::new(Duration::from_millis(220)).with_easing(ease_out), move |element, t| {
+                        element.opacity(t * shown)
+                    }),
+            ),
+        )
+        .with_priority(10)
+    }
 }
 
 pub struct Confirm {
@@ -148,19 +193,28 @@ impl Render for Confirms {
                     .h_flex()
                     .justify_end()
                     .gap(px(8.))
-                    .child(button::outline("confirm-cancel", t("common.cancel")).wide().on_click(move |_, _, cx| {
-                        cancel(cx);
+                    .child(button::outline("confirm-cancel", t("common.cancel")).wide().on_click(move |_, window, cx| {
+                        let cancel = cancel.clone();
+                        leave(window, cx, move |_, cx| {
+                            cancel(cx);
+                        });
                     }))
                     .child(ok_button.on_click(move |_, window, cx| {
+                        let accept = accept.clone();
                         // 先结束确认框的实体更新，回调可以关闭或打开另一个确认框
-                        if let Some(request) = accept(cx) {
-                            (request.on_ok)(window, cx);
-                        }
+                        leave(window, cx, move |window, cx| {
+                            if let Some(request) = accept(cx) {
+                                (request.on_ok)(window, cx);
+                            }
+                        });
                     })),
             );
 
-        modal(window, p, panel, move |_, cx| {
-            dismiss(cx);
+        modal(window, p, panel, move |window, cx| {
+            let dismiss = dismiss.clone();
+            leave(window, cx, move |_, cx| {
+                dismiss(cx);
+            });
         })
         .into_any_element()
     }

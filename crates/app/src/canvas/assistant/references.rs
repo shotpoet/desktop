@@ -1,6 +1,7 @@
 //! 对话中的节点、模型与资源库引用，只加载当前分类、当前页的缩略图
 
 use super::*;
+use crate::ui::wash::Wash as _;
 use gpui_kit::component::input::InlineToken;
 use shotpoet_core::api::models::Kind;
 
@@ -184,7 +185,7 @@ impl Canvas {
                     .rounded(px(7.))
                     .cursor_pointer()
                     .when(kind == key, |d| d.bg(p.surface).text_color(p.accent))
-                    .hover(move |d| d.bg(p.surface_hover))
+                    .wash(p.surface_hover)
                     .child(t(label))
                     .on_click(cx.listener(move |this, _, window, cx| this.show_choices(key, 0, true, window, cx))),
             );
@@ -238,7 +239,7 @@ impl Canvas {
                 .rounded(px(8.))
                 .cursor_pointer()
                 .when(index == active, |d| d.bg(p.surface))
-                .hover(move |d| d.bg(p.surface_hover))
+                .wash(p.surface_hover)
                 .child(image)
                 .child(div().flex_1().min_w_0().truncate().child(item.name.clone()))
                 .when_some(item.model, |row, kind| {

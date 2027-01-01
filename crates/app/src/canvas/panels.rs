@@ -7,6 +7,7 @@ pub(super) mod resources;
 mod shortcuts;
 use super::surface::tool;
 use super::*;
+use crate::ui::wash::Wash as _;
 pub(super) use adding::Adding;
 pub(super) use nodes::{List, prompt_text};
 pub(super) use resources::Library;
@@ -25,7 +26,7 @@ pub(super) fn row(id: impl Into<ElementId>, glyph: &str, label: String, p: Palet
         .rounded(px(12.))
         .t_body()
         .cursor_pointer()
-        .hover(|d| d.bg(p.surface_hover))
+        .wash(p.surface_hover)
         .child(icon(glyph, 20, p.primary))
         .child(div().flex_1().min_w_0().truncate().child(label))
 }
@@ -42,8 +43,7 @@ pub(super) fn panel_tool(id: impl Into<ElementId>, glyph: &str, tip: String, on:
         .rounded(px(6.))
         .cursor_pointer()
         .when(on, |button| button.bg(p.surface_hover))
-        .hover(|button| button.bg(p.surface_hover))
-        .active(|button| button.bg(p.surface_pressed))
+        .wash_press(p.surface_hover, p.surface_pressed)
         .child(icon(glyph, 16, if on { p.primary } else { p.secondary }))
         .tooltip(ui::tooltip::text(tip))
 }

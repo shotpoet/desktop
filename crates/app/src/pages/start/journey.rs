@@ -18,6 +18,7 @@ use crate::ui::menu::{Entry, Item, MenuEvent, MenuView, show};
 use crate::ui::motion::{enter, tween_int};
 use crate::ui::popup::{Align, BoundsCell, Place, Side};
 use crate::ui::tabs::{Art, empty};
+use crate::ui::wash::Wash as _;
 
 const DAY: i64 = 86_400_000;
 /// 统计的时间范围：天数与文案
@@ -145,9 +146,9 @@ impl Journey {
             .items_center()
             .gap(px(12.))
             .cursor_pointer()
-            .hover(|row| row.bg(p.alpha1))
             .when(index == 0, |row| row.rounded_t(px(15.)))
             .when(last, |row| row.rounded_b(px(15.)))
+            .wash(p.alpha1)
             .child(
                 div()
                     .relative()
@@ -288,7 +289,7 @@ impl Render for Journey {
                         .t_body()
                         .text_color(p.secondary)
                         .cursor_pointer()
-                        .hover(|button| button.bg(p.surface_hover))
+                        .wash(p.surface_hover)
                         .child(self.cell.track())
                         .child(t(RANGES[self.range].1))
                         .child(icon("chevron-down", 16, p.secondary))

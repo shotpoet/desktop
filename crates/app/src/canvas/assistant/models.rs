@@ -1,6 +1,7 @@
 //! 画布内各会话共用默认模型，消息中的模型引用只作用于该条消息
 
 use super::*;
+use crate::ui::wash::Wash as _;
 use crate::ui::{
     popup::{Align, BoundsCell, Place, Side, popup},
     switch,
@@ -187,7 +188,7 @@ impl Canvas {
             .items_center()
             .justify_center()
             .rounded(px(8.))
-            .hover(|button| button.bg(p.surface_hover))
+            .wash(p.surface_hover)
             .child(icon("tune", 20, if automatic { p.secondary } else { p.accent }))
             .child(settings.anchor.track())
             .tooltip(tooltip::detail(t("composer.models"), summary));

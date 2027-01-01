@@ -1,6 +1,7 @@
 //! 从当前工作区的资源或预览结果添加到另一块画布。已有的节点保留目标画布的选用结果
 
 use super::*;
+use crate::ui::wash::Wash as _;
 use media::Scope;
 use shotpoet_core::api::canvas_projects::CanvasProject;
 
@@ -314,6 +315,7 @@ impl Canvas {
                     .px(px(10.))
                     .flex_none()
                     .rounded(px(10.))
+                    .when(!busy, |el| el.wash(p.alpha1))
                     .child(icon("nav-canvas", 18, p.secondary))
                     .child(
                         div()
@@ -326,7 +328,6 @@ impl Canvas {
                     .child(div().t_small().text_color(p.secondary).child(label))
                     .when(!busy, |row| {
                         row.cursor_pointer()
-                            .hover(|d| d.bg(p.alpha1))
                             .on_click(cx.listener(move |this, _, window, cx| this.send_result(Some(dest.clone()), window, cx)))
                     }),
             );
@@ -404,7 +405,11 @@ impl Canvas {
             }));
         let target = cx.weak_entity();
         Some(ui::dialog::modal(window, p, panel, move |window, cx| {
-            let _ = target.update(cx, |this, cx| this.dismiss_transfer(window, cx));
+            let _ = target.update(cx, |this, cx| {
+                if this.transfer.as_ref().is_some_and(|state| !state.saving) {
+                    ui::dialog::leave_in(window, cx, Self::dismiss_transfer);
+                }
+            });
         }))
     }
 }

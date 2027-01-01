@@ -7,6 +7,7 @@ use crate::canvas::{
     toolbar::between,
 };
 use crate::stages::script::{BOLD, Editor, EditorEvent, ITALIC, Look, Model, bind_keys};
+use crate::ui::wash::Wash as _;
 use crate::ui::{dialog, motion};
 
 /// 格式条与卡面的间距
@@ -156,7 +157,7 @@ impl Canvas {
             editor
         });
         let events = cx.subscribe_in(&editor, window, |this, _, event: &EditorEvent, window, cx| match event {
-            EditorEvent::Finish => this.leave_writing(window, cx),
+            EditorEvent::Finish => this.end_writing(window, cx),
             EditorEvent::Changed => this.sync_writing(window, cx),
             _ => {}
         });
@@ -175,6 +176,12 @@ impl Canvas {
     fn leave_writing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.finish_inline(window, cx);
         self.focus.focus(window, cx);
+    }
+
+    /// 展开时先播放弹窗的消失动画
+    fn end_writing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let expanded = self.inspector.active.as_ref().is_some_and(|edit| edit.writing.as_ref().is_some_and(|writing| writing.expanded));
+        if expanded { dialog::leave_in(window, cx, Self::leave_writing) } else { self.leave_writing(window, cx) }
     }
 
     fn sync_writing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -290,7 +297,7 @@ impl Canvas {
                     .rounded(px(8.))
                     .bg(p.background)
                     .cursor_pointer()
-                    .hover(|d| d.bg(p.surface_hover))
+                    .wash(p.surface_hover)
                     .child(writing.style.track())
                     .child(icon("text", 20, p.primary))
                     .child(div().flex_1().min_w_0().truncate().t_body().child(name))
@@ -369,7 +376,7 @@ impl Canvas {
                     )
                     .child(
                         bar::glyph("writing-close", "close", t("common.close"), false, true, p)
-                            .on_click(cx.listener(|this, _, window, cx| this.leave_writing(window, cx))),
+                            .on_click(cx.listener(|this, _, window, cx| this.end_writing(window, cx))),
                     ),
             )
             .child(div().flex_none().h_flex().pt(px(8.)).pl(px(28.)).child(format))
@@ -395,14 +402,14 @@ impl Canvas {
                         bar::confirm("writing-done", t("desktop.canvas.photo.done"), false, p)
                             .h(px(36.))
                             .px(px(24.))
-                            .on_click(cx.listener(|this, _, window, cx| this.leave_writing(window, cx))),
+                            .on_click(cx.listener(|this, _, window, cx| this.end_writing(window, cx))),
                     ),
             );
         let target = cx.entity().downgrade();
         Some(dialog::modal(window, p, panel, move |window, cx| {
             let _ = target.update(cx, |this, cx| {
                 if this.inspector.menu.is_none() {
-                    this.leave_writing(window, cx);
+                    this.end_writing(window, cx);
                 }
             });
         }))
@@ -455,7 +462,7 @@ impl Canvas {
                     .text_color(p.accent)
                     .when(open, |d| d.bg(p.surface_hover))
                     .cursor_pointer()
-                    .hover(|d| d.bg(p.surface_hover))
+                    .wash(p.surface_hover)
                     .child(make.anchor.track())
                     .child(icon("feather", 20, p.accent))
                     .child(div().flex_none().t_body().child(label))
@@ -594,7 +601,7 @@ fn rise(id: impl Into<ElementId>, x: f32, y: f32, from: f32, view: AnyElement, c
         return holder.into_any_element();
     }
     holder
-        .with_animation(id, Animation::new(Duration::from_millis(280)), move |holder, t| {
+        .with_animation(id, Animation::new(Duration::from_millis(260)), move |holder, t| {
             let t = motion::cubic_out(t);
             holder.opacity(t).top(px(y + from * (1. - t)))
         })

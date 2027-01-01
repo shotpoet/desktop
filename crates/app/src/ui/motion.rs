@@ -1,7 +1,7 @@
 //! 动效：缓动曲线与按目标值过渡的数值；曲线与时长同旧客户端的 CSS（`--ease-spring`、`ease-out`、`useTween`）
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     time::{Duration, Instant},
 };
@@ -31,7 +31,17 @@ fn bezier(x: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
     curve(y1, y2, (low + high) / 2.)
 }
 
-struct Track {
+thread_local! {
+    static STILL: Cell<bool> = const { Cell::new(false) };
+}
+
+/// 开关减弱动态效果：开启后过渡直接到达终点，循环动画停在首帧
+pub fn set_still(still: bool, cx: &mut App) {
+    STILL.set(still);
+    cx.set_reduce_motion(still);
+}
+
+pub(super) struct Track {
     from: f32,
     to: f32,
     start: Instant,
@@ -39,14 +49,19 @@ struct Track {
 
 impl Track {
     /// 已停在 `value` 的过渡
-    fn settled(value: f32) -> Self {
+    pub(super) fn settled(value: f32) -> Self {
         let now = Instant::now();
 
         Self { from: value, to: value, start: now.checked_sub(Duration::from_secs(60)).unwrap_or(now) }
     }
 
     /// 目标变化时从当前值重新开始，返回当前值与是否仍在过渡
-    fn step(&mut self, target: f32, milliseconds: u64, ease: fn(f32) -> f32) -> (f32, bool) {
+    pub(super) fn step(&mut self, target: f32, milliseconds: u64, ease: fn(f32) -> f32) -> (f32, bool) {
+        if STILL.get() {
+            *self = Self::settled(target);
+            return (target, false);
+        }
+
         let now = Instant::now();
         let progress = |track: &Self| (now.duration_since(track.start).as_secs_f32() * 1000. / milliseconds as f32).min(1.);
         let value = |track: &Self| track.from + (track.to - track.from) * ease(progress(track));
@@ -95,6 +110,56 @@ pub fn element_tween(
     }
 
     value
+}
+
+/// 登记正在显示的弹层或弹窗，同时清掉已关闭的
+pub(super) fn enlist(open: &mut Vec<WeakEntity<bool>>, leaving: &Entity<bool>) {
+    let id = leaving.entity_id();
+
+    open.retain(|shown| shown.upgrade().is_some());
+
+    if !open.iter().any(|shown| shown.entity_id() == id) {
+        open.push(leaving.downgrade());
+    }
+}
+
+/// 先播放消失动画再关闭：把 `leaving` 置为真，`milliseconds` 后执行 `then`，仍在显示时恢复原样
+pub fn leave(
+    leaving: &Entity<bool>,
+    milliseconds: u64,
+    window: &mut Window,
+    cx: &mut App,
+    then: impl FnOnce(&mut Window, &mut App) + 'static,
+) {
+    if *leaving.read(cx) {
+        return;
+    }
+
+    if cx.reduce_motion() {
+        window.defer(cx, then);
+        return;
+    }
+
+    leaving.update(cx, |leaving, cx| {
+        *leaving = true;
+        cx.notify();
+    });
+
+    let leaving = leaving.downgrade();
+
+    window
+        .spawn(cx, async move |cx| {
+            cx.background_executor().timer(Duration::from_millis(milliseconds)).await;
+
+            let _ = cx.update(|window, cx| {
+                then(window, cx);
+                let _ = leaving.update(cx, |leaving, cx| {
+                    *leaving = false;
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
 }
 
 /// 整数的过渡（积分余额）：500ms 三次缓出，四舍五入

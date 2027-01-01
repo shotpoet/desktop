@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::canvas::live::action;
+use crate::ui::wash::Wash as _;
 
 impl Canvas {
     pub(super) fn prompt_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -97,7 +98,7 @@ impl Canvas {
                     .rounded(px(7.))
                     .cursor_pointer()
                     .when(tab == kind, |d| d.bg(p.surface).text_color(p.accent))
-                    .hover(move |d| d.bg(p.surface_hover))
+                    .wash(p.surface_hover)
                     .child(div().truncate().child(t(label)))
                     .on_click(cx.listener(move |this, _, window, cx| this.show_prompt_page(tab, 0, !tab.is_empty(), window, cx))),
             );
@@ -153,7 +154,7 @@ impl Canvas {
                 .t_caption()
                 .rounded(px(8.))
                 .when(i == active, |d| d.bg(p.surface).text_color(p.accent))
-                .hover(move |d| d.bg(p.surface_hover))
+                .wash(p.surface_hover)
                 .cursor_pointer()
                 .child(thumb)
                 .child(div().min_w_0().truncate().child(choice.label.clone()))

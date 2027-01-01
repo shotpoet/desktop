@@ -274,7 +274,7 @@ impl Canvas {
                     })
                     .child(
                         button::outline("cancel-watch", t("common.cancel"))
-                            .on_click(cx.listener(|this, _, window, cx| this.close_watch(window, cx))),
+                            .on_click(cx.listener(|_, _, window, cx| crate::ui::dialog::leave_in(window, cx, Self::close_watch))),
                     )
                     .child(
                         button::dark("start-watch", t("canvas.script.watchStart"))
@@ -290,7 +290,7 @@ impl Canvas {
             }));
         let target = cx.weak_entity();
         Some(dialog::modal(window, p, panel, move |window, cx| {
-            let _ = target.update(cx, |this, cx| this.close_watch(window, cx));
+            let _ = target.update(cx, |_, cx| crate::ui::dialog::leave_in(window, cx, Self::close_watch));
         }))
     }
 }

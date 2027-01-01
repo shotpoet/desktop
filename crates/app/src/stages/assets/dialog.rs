@@ -20,6 +20,7 @@ use crate::store::{
     assets::{OpenRequest, asset_episodes, current_version},
 };
 use crate::theme::{Palette, ThemeExt, Typography};
+use crate::ui::wash::Wash as _;
 use crate::ui::{compact_credits, icon};
 
 mod character;
@@ -464,7 +465,7 @@ impl AssetDialog {
                     .t_caption()
                     .text_color(if value.is_empty() { p.disabled } else { p.primary })
                     .cursor_pointer()
-                    .hover(|hover| hover.bg(p.alpha1))
+                    .wash(p.alpha1)
                     .child(shown)
                     .on_click(cx.listener(move |this, _, window, cx| this.start_field(field, edit_value.clone(), window, cx)))
                     .into_any_element()
@@ -810,7 +811,7 @@ impl Render for AssetDialog {
                     .t_body()
                     .text_color(p.primary)
                     .when(self.editing, |button| button.bg(p.surface_hover))
-                    .when(!self.editing, |button| button.hover(|hover| hover.bg(p.surface_hover)))
+                    .when(!self.editing, |button| button.wash(p.surface_hover))
                     .child(icon("edit", 20, if self.editing { p.accent } else { p.primary }))
                     .child(t("agent.assets.aiEdit"))
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -833,7 +834,7 @@ impl Render for AssetDialog {
                             .t_body()
                             .text_color(p.primary)
                             .opacity(if uploading || deleting { 0.6 } else { 1.0 })
-                            .when(!uploading && !deleting, |button| button.hover(|hover| hover.bg(p.surface_pressed)))
+                            .when(!uploading && !deleting, |button| button.wash(p.surface_pressed))
                             .child(match version.as_ref() {
                                 Some(version) => version_thumb(self.store.read(cx), p, version, 20., 0.).into_any_element(),
                                 None => div()
@@ -912,7 +913,7 @@ impl Render for AssetDialog {
                     .bg(p.surface)
                     .shadow(p.popover())
                     .cursor_pointer()
-                    .hover(|button| button.bg(p.surface_hover))
+                    .wash(p.surface_hover)
                     .child(icon("close", 20, p.primary))
                     .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
             );
@@ -1092,13 +1093,19 @@ impl Render for AssetDialog {
                     .bg(p.overlay_image)
                     .occlude()
                     .on_click(cx.listener(|this, _, _, cx| this.close(cx)))
-                    .with_animation("dialog-backdrop-in", Animation::new(std::time::Duration::from_millis(150)), |backdrop, delta| {
-                        backdrop.opacity(delta)
-                    }),
+                    .with_animation(
+                        "dialog-backdrop-in",
+                        Animation::new(std::time::Duration::from_millis(220)).with_easing(crate::ui::motion::cubic_out),
+                        |backdrop, delta| backdrop.opacity(delta),
+                    ),
             )
             .child(
                 div()
-                    .with_animation("dialog-in", Animation::new(std::time::Duration::from_millis(150)), |frame, delta| frame.opacity(delta))
+                    .with_animation(
+                        "dialog-in",
+                        Animation::new(std::time::Duration::from_millis(220)).with_easing(crate::ui::motion::cubic_out),
+                        |frame, delta| frame.opacity(delta),
+                    )
                     .child(popup_box),
             )
             .when_some(delete, |root, confirm| root.child(confirm))

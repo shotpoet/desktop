@@ -154,7 +154,7 @@ impl Notices {
     fn card(&self, notice: &Notice, fresh: bool, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let open = self.opened.contains(&notice.id);
         let id = |part: &str| SharedString::from(format!("notice-{part}-{}", notice.id));
-        let t_open = element_tween(window, cx, id("open"), if open { 1. } else { 0. }, 280, cubic_out);
+        let t_open = element_tween(window, cx, id("open"), if open { 1. } else { 0. }, 260, cubic_out);
         let cell = self.bodies.get(&notice.id);
         let full = f32::from(cell.get().size.height).max(BRIEF);
         let (fill, ink, label) = if notice.release {

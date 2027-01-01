@@ -12,6 +12,7 @@ use crate::theme::{ThemeExt, Typography};
 use crate::ui::menu::{Entry, Item};
 use crate::ui::search::search;
 use crate::ui::tabs::{Art, Chip, chips, empty, icon_button, tabs};
+use crate::ui::wash::Wash as _;
 use crate::ui::{button, dialog, motion, paper, stub};
 use crate::workspace::chrome::{GUTTER, PAGE_TOP, page_bar, page_width};
 
@@ -153,7 +154,7 @@ impl AssetLibrary {
                         .t_body()
                         .text_color(p.secondary)
                         .cursor_pointer()
-                        .hover(|chip| chip.bg(p.alpha1))
+                        .wash(p.alpha1)
                         .child(crate::ui::icon("plus", 20, p.secondary))
                         .child(t("desktop.assets.newTag"))
                         .on_click(cx.listener(|this, _, window, cx| this.name_tag(None, "", None, window, cx))),
@@ -223,7 +224,7 @@ impl AssetLibrary {
         let p = cx.theme();
         let empty = naming.input.read(cx).value().trim().is_empty();
         let title = t(if naming.key.is_some() { "desktop.assets.renameTag" } else { "desktop.assets.newTag" });
-        let close = |this: &mut Self, cx: &mut Context<Self>| {
+        let close = |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
             this.naming = None;
             cx.notify();
         };
@@ -236,10 +237,10 @@ impl AssetLibrary {
             .bg(p.surface)
             .shadow(p.dialog())
             .text_color(p.primary)
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(move |_, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
                     cx.stop_propagation();
-                    close(this, cx);
+                    dialog::leave_in(window, cx, close);
                 }
             }))
             .child(div().t_title().child(title.clone()))
@@ -263,7 +264,7 @@ impl AssetLibrary {
                     .child(
                         button::outline("tag-cancel", t("common.cancel"))
                             .wide()
-                            .on_click(cx.listener(move |this, _, _, cx| close(this, cx))),
+                            .on_click(cx.listener(move |_, _, window, cx| dialog::leave_in(window, cx, close))),
                     )
                     .child(
                         button::dark("tag-save", t("common.save"))
@@ -274,8 +275,8 @@ impl AssetLibrary {
             );
         let page = cx.weak_entity();
 
-        Some(dialog::modal(window, p, panel, move |_, cx| {
-            let _ = page.update(cx, |this, cx| close(this, cx));
+        Some(dialog::modal(window, p, panel, move |window, cx| {
+            let _ = page.update(cx, |_, cx| dialog::leave_in(window, cx, close));
         }))
     }
 }

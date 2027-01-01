@@ -1,6 +1,7 @@
 //! 精修的参数面板。图层分离的面板在来源下方，其余工具在来源右侧显示待生成的结果卡
 
 use super::*;
+use crate::ui::wash::Wash as _;
 use crate::{
     canvas::surface::node_icon,
     ui::{
@@ -84,7 +85,7 @@ fn options<T: Clone + PartialEq + 'static>(
             .bg(if on { p.primary } else { p.background })
             .text_color(if on { p.surface } else { p.primary })
             .when(on, |d| d.t_body_strong())
-            .when(!on, |d| d.t_body().hover(|d| d.bg(p.surface_hover)))
+            .when(!on, |d| d.t_body().wash(p.surface_hover))
             .child(label)
             .on_click(cx.listener(move |this, _, _, cx| {
                 let value = value.clone();
@@ -289,7 +290,7 @@ impl Canvas {
                 .bg(p.background)
                 .t_body()
                 .cursor_pointer()
-                .hover(|d| d.bg(p.surface_hover))
+                .wash(p.surface_hover)
                 .child(t("common.cancel"))
                 .on_click(cx.listener(|this, _, window, cx| this.dismiss_refinement(window, cx)));
             return body

@@ -18,7 +18,8 @@ use crate::pages::{
 use crate::store::{AppStore, OpenCanvas};
 use crate::studio::ProjectBrowser;
 use crate::theme::{Palette, ThemeExt, Typography};
-use crate::ui::{icon, motion};
+use crate::ui::wash::Wash as _;
+use crate::ui::{dialog::leave_in, icon, motion};
 use crate::workspace::WorkspaceView;
 use crate::workspace::layout::{Layout, SIDEBAR_PANEL, SIDEBAR_RAIL};
 
@@ -251,9 +252,9 @@ impl Shell {
             .rounded(px(20.))
             .bg(p.surface)
             .shadow(p.dialog())
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 match event.keystroke.key.as_str() {
-                    "escape" => this.choosing = None,
+                    "escape" => leave_in(window, cx, Self::dismiss_choice),
                     "left" | "right" | "tab" => this.choosing = Some(if selected == Kind::Canvas { Kind::Agent } else { Kind::Canvas }),
                     "space" | "enter" => this.create(Some(selected), cx),
                     _ => return,
@@ -268,13 +269,10 @@ impl Shell {
                         .cursor_pointer()
                         .rounded(px(8.))
                         .p(px(5.))
-                        .hover(|el| el.bg(p.surface_hover))
+                        .wash(p.surface_hover)
                         .child(icon("close", 16, p.secondary))
                         .tooltip(crate::ui::tooltip::text(t("common.close")))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.choosing = None;
-                            cx.notify();
-                        })),
+                        .on_click(cx.listener(|_, _, window, cx| leave_in(window, cx, Self::dismiss_choice))),
                 ),
             )
             .child(div().h(px(136.)).child(projects::choices(p, Some(selected), false, self.store.read(cx).agent_access())))
@@ -291,7 +289,7 @@ impl Shell {
                     .t_body()
                     .text_color(p.secondary)
                     .cursor_pointer()
-                    .hover(|button| button.bg(p.surface_hover))
+                    .wash(p.surface_hover)
                     .child(icon("link", 18, p.secondary))
                     .child(t("canvasLink.open"))
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -302,12 +300,14 @@ impl Shell {
                     })),
             );
         let shell = cx.weak_entity();
-        Some(crate::ui::dialog::modal(window, p, panel, move |_, cx| {
-            let _ = shell.update(cx, |this, cx| {
-                this.choosing = None;
-                cx.notify();
-            });
+        Some(crate::ui::dialog::modal(window, p, panel, move |window, cx| {
+            let _ = shell.update(cx, |_, cx| leave_in(window, cx, Self::dismiss_choice));
         }))
+    }
+
+    fn dismiss_choice(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.choosing = None;
+        cx.notify();
     }
 
     /// 切换到 `page`，离开打开的 Agent 项目；正在移除设备时不响应

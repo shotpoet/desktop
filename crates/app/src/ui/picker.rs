@@ -9,9 +9,10 @@ use gpui_kit::*;
 
 use crate::i18n::t;
 use crate::theme::{Palette, ThemeExt, Typography};
-use crate::ui::dialog::modal;
+use crate::ui::dialog::{leave, modal};
 use crate::ui::motion::{cubic_out, element_tween, tween};
 use crate::ui::popup::BoundsCell;
+use crate::ui::wash::Wash as _;
 use crate::ui::{button, icon};
 
 type Pick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -100,7 +101,7 @@ pub fn sunken_search(id: &'static str, state: &Entity<InputState>, width: Option
         .bg(p.well())
         .t_body()
         .cursor(CursorStyle::IBeam)
-        .hover(|field| field.bg(p.surface_hover))
+        .wash(p.surface_hover)
         .on_click(move |_, window, cx| focus.update(cx, |state, cx| state.focus(window, cx)))
         .child(icon("search", 20, p.tertiary))
         .child(div().flex_1().min_w_0().ml(px(-2.)).child(Input::new(state).appearance(false).bordered(false).focus_bordered(false)))
@@ -123,7 +124,7 @@ pub fn dropdown(id: &'static str, label: impl Into<SharedString>, p: Palette) ->
         .t_body()
         .whitespace_nowrap()
         .cursor_pointer()
-        .hover(|field| field.bg(p.surface_hover))
+        .wash(p.surface_hover)
         .child(label.into())
         .child(icon("chevron-down", 16, p.primary))
 }
@@ -215,7 +216,12 @@ impl Sheet {
         let height = (f32::from(window.viewport_size().height) - 32.).min(self.size.1);
         let on_tab = self.on_tab;
         let tabs = lined_tabs("sheet-tabs", self.tabs, self.tab, window, cx, move |index, window, cx| on_tab(index, window, cx));
-        let (close, cancel, escape, outside) = (self.on_close.clone(), self.on_close.clone(), self.on_close.clone(), self.on_close);
+        let on_close = self.on_close;
+        let close = Rc::new(move |window: &mut Window, cx: &mut App| {
+            let on_close = on_close.clone();
+            leave(window, cx, move |window, cx| on_close(window, cx));
+        });
+        let (cancel, escape, outside) = (close.clone(), close.clone(), close.clone());
         let ok = self.on_ok;
 
         let panel = div()
@@ -255,7 +261,7 @@ impl Sheet {
                             .justify_center()
                             .rounded(px(8.))
                             .cursor_pointer()
-                            .hover(|button| button.bg(p.surface_hover))
+                            .wash(p.surface_hover)
                             .child(icon("close", 16, p.primary))
                             .on_click(move |_, window, cx| close(window, cx)),
                     ),
@@ -274,7 +280,10 @@ impl Sheet {
                     .gap(px(8.))
                     .child(div().flex_1().min_w_0().truncate().pl(px(8.)).t_body().text_color(p.secondary).child(self.status))
                     .child(button::outline("sheet-cancel", t("common.cancel")).wide().on_click(move |_, window, cx| cancel(window, cx)))
-                    .child(button::dark("sheet-ok", self.ok).wide().disabled(!self.ready).on_click(move |_, window, cx| ok(window, cx))),
+                    .child(button::dark("sheet-ok", self.ok).wide().disabled(!self.ready).on_click(move |_, window, cx| {
+                        let ok = ok.clone();
+                        leave(window, cx, move |window, cx| ok(window, cx));
+                    })),
             );
 
         modal(window, p, panel, move |window, cx| outside(window, cx))

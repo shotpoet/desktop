@@ -1,5 +1,6 @@
 //! 同一会话的连续思路、回合用时与待办进度
 
+use crate::ui::wash::Wash as _;
 use std::collections::BTreeSet;
 
 use crate::chat::time::{duration_text, now_millis, parse_millis};
@@ -116,7 +117,7 @@ impl Canvas {
             .justify_center()
             .rounded(px(8.))
             .cursor_pointer()
-            .hover(|s| s.bg(p.surface_hover))
+            .wash(p.surface_hover)
             .child(icon(if copied { "check" } else { "copy" }, 16, if copied { p.success } else { p.tertiary }))
             .tooltip(tooltip::text(t(if copied { "agent.chat.copied" } else { "agent.chat.copy" })))
             .on_click(cx.listener(move |this, _, _, cx| {

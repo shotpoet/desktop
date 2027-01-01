@@ -14,7 +14,8 @@ use super::widgets::{Tip as _, pill};
 use crate::i18n::{t, t_with};
 use crate::store::{AppStore, SessionExpired};
 use crate::theme::{Palette, ThemeExt, Typography};
-use crate::ui::icon;
+use crate::ui::wash::Wash as _;
+use crate::ui::{dialog::leave_in, icon};
 
 mod compare;
 
@@ -387,7 +388,7 @@ impl Render for RoughDialog {
                 .py(px(4.))
                 .rounded(px(8.))
                 .bg(p.surface_hover)
-                .hover(|d| d.bg(p.alpha2))
+                .wash(p.alpha2)
                 .t_caption()
                 .text_color(p.secondary)
                 .cursor_pointer()
@@ -417,14 +418,14 @@ impl Render for RoughDialog {
         if self.inline {
             return fields.child(div().mt(px(14.)).h_flex().child(start)).into_any_element();
         }
-        let cancel =
-            outline_button("cut-rough-cancel", p, t("common.cancel"), false).on_click(cx.listener(|this, _, _, cx| this.cancel(cx)));
+        let cancel = outline_button("cut-rough-cancel", p, t("common.cancel"), false)
+            .on_click(cx.listener(|_, _, window, cx| leave_in(window, cx, |this, _, cx| this.cancel(cx))));
         let body = div()
             .v_flex()
             .key_context("RoughCutDialog")
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
-                    this.cancel(cx);
+                    leave_in(window, cx, |this, _, cx| this.cancel(cx));
                     cx.stop_propagation();
                 }
             }))
@@ -432,6 +433,9 @@ impl Render for RoughDialog {
             .child(div().mt(px(12.)).t_small().text_color(p.secondary).child(t("canvas.cut.roughNote")))
             .child(div().mt(px(20.)).child(fields))
             .child(div().mt(px(24.)).h_flex().justify_end().gap_2().child(cancel).child(start));
-        modal(window, p, 480., 20., 32., body, move |_, cx| entity.update(cx, |this, cx| this.cancel(cx))).into_any_element()
+        modal(window, p, 480., 20., 32., body, move |window, cx| {
+            entity.update(cx, |_, cx| leave_in(window, cx, |this, _, cx| this.cancel(cx)))
+        })
+        .into_any_element()
     }
 }

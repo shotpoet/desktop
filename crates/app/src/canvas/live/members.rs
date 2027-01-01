@@ -350,7 +350,7 @@ impl Canvas {
             .cursor_pointer()
             .h(px(32.))
             .px(px(4.))
-            .hover(move |el| el.bg(p.surface_hover));
+            .wash(p.surface_hover);
         if let Some(member) = &self.room.members.following {
             let name = &member.badge.label;
             let label = if member.interrupted.is_some() { "canvasLive.waiting" } else { "canvas.room.following" };
@@ -436,7 +436,7 @@ impl Canvas {
                             .p(px(5.))
                             .rounded(px(8.))
                             .cursor_pointer()
-                            .hover(|s| s.bg(p.surface_pressed))
+                            .wash(p.surface_pressed)
                             .tooltip(tooltip::text(t("canvasLive.jump")))
                             .child(icon("zoom-focus", 16, p.primary))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -459,14 +459,13 @@ impl Canvas {
                         .items_center()
                         .rounded(px(10.))
                         .text_color(p.primary)
+                        .when(enabled, |el| el.wash(p.surface_hover))
                         .child(initial(&name, member.color(p), p))
                         .child(info)
                         .children(jump)
                         .when(enabled, |el| {
-                            el.cursor_pointer()
-                                .hover(move |el| el.bg(p.surface_hover))
-                                .child(div().t_caption().text_color(p.secondary).child(t("canvas.room.follow")))
-                                .on_click(cx.listener(move |this, _, window, cx| {
+                            el.cursor_pointer().child(div().t_caption().text_color(p.secondary).child(t("canvas.room.follow"))).on_click(
+                                cx.listener(move |this, _, window, cx| {
                                     if this.room.online != Some(true) {
                                         return;
                                     }
@@ -484,7 +483,8 @@ impl Canvas {
                                     this.focus.focus(window, cx);
                                     this.announce(true);
                                     cx.notify();
-                                }))
+                                }),
+                            )
                         }),
                 );
                 menu = menu.child(row);

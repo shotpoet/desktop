@@ -36,6 +36,7 @@ use crate::chat::text::{event_text, operation_text};
 use crate::i18n::{t, t_with};
 use crate::store::chat::{failure_text, merge_messages, page_start};
 use crate::theme::{Palette, ThemeExt, Typography};
+use crate::ui::wash::Wash as _;
 use crate::ui::{ai_label, button, dialog, icon, toast, tooltip};
 
 const MESSAGE_PAGE: u32 = 40;
@@ -554,8 +555,7 @@ impl Canvas {
                     .bg(p.background)
                     .t_body()
                     .cursor_pointer()
-                    .hover(|item| item.bg(p.surface_hover))
-                    .active(|item| item.bg(p.surface_pressed))
+                    .wash_press(p.surface_hover, p.surface_pressed)
                     .child(icon(glyph, 20, p.tertiary))
                     .child(text.clone())
                     .child(icon("suggestion", 20, p.tertiary))
@@ -605,8 +605,7 @@ impl Canvas {
                 .rounded(px(8.))
                 .cursor_pointer()
                 .when(on, |button| button.bg(p.surface_hover))
-                .hover(|button| button.bg(p.surface_hover))
-                .active(|button| button.bg(p.surface_pressed))
+                .wash_press(p.surface_hover, p.surface_pressed)
                 .child(icon(glyph, 20, if on { p.primary } else { p.secondary }))
                 .tooltip(tooltip::text(tip))
         };
@@ -659,7 +658,7 @@ impl Canvas {
                                 .gap(px(8.))
                                 .rounded(px(6.))
                                 .cursor_pointer()
-                                .hover(|title| title.bg(p.surface_hover))
+                                .wash(p.surface_hover)
                                 .child(div().min_w_0().truncate().t_heading().child(title))
                                 .child(icon("chevron-down", 16, p.primary))
                                 .on_click(move |event, window, cx| open(event, window, cx)),

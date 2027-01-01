@@ -17,6 +17,7 @@ use crate::images::Thumb;
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
 use crate::ui::model_icon::model_icon;
+use crate::ui::wash::Wash as _;
 
 impl SegmentBlock {
     pub(super) fn version_status(&self, board: &shotpoet_core::agent::Workspace, media: &Media, paths: &LocalPaths) -> Option<String> {
@@ -268,7 +269,7 @@ impl SegmentBlock {
                 .items_center()
                 .justify_center()
                 .rounded(px(10.))
-                .when(enabled, |el| el.cursor_pointer().hover(|el| el.bg(p.alpha1)))
+                .when(enabled, |el| el.cursor_pointer().wash(p.alpha1))
                 .child(icon(name, 16, if enabled { p.secondary } else { p.disabled }))
         };
         let close = self.action(cx, |this, cx| this.close_menu(cx));

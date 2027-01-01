@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::ui::popup::BoundsCell;
+use crate::ui::wash::Wash as _;
 pub(super) mod arrange;
 pub(super) mod node;
 mod picked;
@@ -316,8 +317,7 @@ impl Canvas {
             .cursor_pointer()
             .map(|item| if labels { item.w(px(48.)).h(px(54.)).pt(px(6.)).gap(px(4.)) } else { item.size(px(36.)).justify_center() })
             .when(active, |item| item.bg(p.surface_hover))
-            .hover(|item| item.bg(p.surface_hover))
-            .active(|item| item.bg(p.surface_pressed))
+            .wash_press(p.surface_hover, p.surface_pressed)
             .child(icon(glyph, 22, if active { p.primary } else { p.secondary }))
             .when(labels, |item| {
                 item.child(

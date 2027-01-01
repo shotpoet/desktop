@@ -1,5 +1,6 @@
 //! 草稿参数：没有选中片段时，右侧面板显示的方案名称、所属项目、时长与画面规格
 
+use crate::ui::wash::Wash as _;
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -155,8 +156,7 @@ impl EditingStage {
                         .t_body_strong()
                         .text_color(p.primary)
                         .cursor_pointer()
-                        .hover(move |style| style.bg(p.surface_hover))
-                        .active(move |style| style.bg(p.surface_pressed))
+                        .wash_press(p.surface_hover, p.surface_pressed)
                         .child(t(if drafting { "desktop.cut.draft.done" } else { "desktop.cut.draft.edit" }))
                         .on_click(cx.listener(|this, _, window, cx| this.toggle_draft(window, cx))),
                 ),

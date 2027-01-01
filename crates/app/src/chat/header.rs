@@ -1,5 +1,6 @@
 //! 对话栏顶行：项目名菜单、新建对话、对话切换菜单与就地改名
 
+use crate::ui::wash::Wash as _;
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::input::{Escape, Input, InputEvent};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -42,7 +43,7 @@ impl ChatPanel {
                 .t_body_strong()
                 .text_color(p.primary)
                 .cursor_pointer()
-                .hover(|s| s.bg(p.surface_hover))
+                .wash(p.surface_hover)
                 .when(project_open, |s| s.bg(p.surface_hover))
                 .gap(px(6.))
                 .child(crate::pages::projects::Kind::Agent.badge(p))

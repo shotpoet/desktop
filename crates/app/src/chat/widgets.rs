@@ -10,6 +10,7 @@ use shotpoet_core::agent::AgentSkill;
 use crate::store::{AppStore, assets::thumb as thumb_url};
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
+use crate::ui::wash::Wash as _;
 
 /// 悬停大图的最大边长
 const PREVIEW: f32 = 200.;
@@ -73,9 +74,9 @@ pub fn spinner(id: impl Into<ElementId>, size: f32, color: Rgba) -> impl IntoEle
     )
 }
 
-/// 淡入：150ms，元素以同一个 `id` 再次渲染时不重播；`id` 变化（如展开状态变化）时重新播放
+/// 淡入：220ms，元素以同一个 `id` 再次渲染时不重播；`id` 变化（如展开状态变化）时重新播放
 pub fn fade_in<E: IntoElement + Styled + 'static>(element: E, id: impl Into<ElementId>) -> impl IntoElement {
-    element.with_animation(id, Animation::new(Duration::from_millis(150)).with_easing(ease_out_quint()), |element, delta| {
+    element.with_animation(id, Animation::new(Duration::from_millis(220)).with_easing(crate::ui::motion::cubic_out), |element, delta| {
         element.opacity(delta)
     })
 }
@@ -199,7 +200,7 @@ pub fn model_row(
         .t_body()
         .text_color(if enabled { p.primary } else { p.disabled })
         .when(selected, |s| s.bg(p.surface_hover))
-        .when(enabled, |s| s.cursor_pointer().hover(|s| s.bg(p.surface_hover)))
+        .when(enabled, |s| s.cursor_pointer().wash(p.surface_hover))
         .child(leading)
         .child(div().min_w_0().flex_1().truncate().child(label))
         .children(trail.map(|trail| div().flex_none().t_caption().text_color(p.secondary).child(trail)))
@@ -225,7 +226,7 @@ pub fn menu_item(id: impl Into<ElementId>, name: Option<&'static str>, label: im
         .t_body()
         .text_color(p.primary)
         .cursor_pointer()
-        .hover(|s| s.bg(p.surface_hover))
+        .wash(p.surface_hover)
         .when_some(name, |item, name| item.child(icon(name, 20, p.primary)))
         .child(div().min_w_0().flex_1().truncate().child(label.into()))
 }

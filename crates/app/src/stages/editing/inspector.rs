@@ -23,6 +23,7 @@ use crate::i18n::{t, t_with};
 use crate::theme::{Palette, Typography};
 use crate::ui::icon;
 use crate::ui::motion::page;
+use crate::ui::wash::Wash as _;
 
 const MIN_LENGTH: f64 = 0.5;
 const MAX_TRANSITION: f64 = 2.0;
@@ -224,15 +225,12 @@ impl EditingStage {
             .items_center()
             .justify_center()
             .rounded(px(8.))
+            .when(at.inside, |el| el.wash_press(p.surface_hover, p.surface_pressed))
             .map(|button| if existing { button.child(diamond(color, color, 9.)) } else { button.child(icon("keyframe-add", 20, color)) })
             .tip(t(if existing { "agent.editing.removeKeyframe" } else { "agent.editing.addKeyframe" }))
             .when(!at.inside, |button| button.opacity(0.4))
             .when(at.inside, |button| {
-                button
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(p.surface_hover))
-                    .active(move |style| style.bg(p.surface_pressed))
-                    .on_click(cx.listener(move |this, _, _, cx| this.keyframe_toggle(&key, props, cx)))
+                button.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.keyframe_toggle(&key, props, cx)))
             })
             .into_any_element()
     }

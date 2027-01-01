@@ -26,6 +26,7 @@ use smallvec::smallvec;
 use crate::i18n::t;
 use crate::store::{Analysis, AppStore, Material, PreviewEvent, PreviewState, has_generated, material_of};
 use crate::theme::{Palette, ThemeExt, Typography};
+use crate::ui::wash::Wash as _;
 use crate::ui::{ai_label, icon};
 
 /// 画布长边的档位：按显示尺寸选最接近的一档，显示尺寸变化不大时不重新打开预览
@@ -1072,7 +1073,7 @@ impl PreviewView {
                 .justify_center()
                 .rounded(px(10.))
                 .cursor_pointer()
-                .hover(|d| d.bg(p.on_image.opacity(0.14)))
+                .wash(p.on_image.opacity(0.14))
                 .child(icon(glyph, 20, p.on_image))
                 .tooltip(crate::ui::tooltip::text(t(label)))
         };

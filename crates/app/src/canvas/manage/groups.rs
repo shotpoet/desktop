@@ -5,6 +5,7 @@ mod menu;
 mod panel;
 use super::*;
 use crate::canvas::{panels::row, surface::named_tool};
+use crate::ui::wash::Wash as _;
 pub(in crate::canvas) use members::{Changes, same_group};
 pub(in crate::canvas) use menu::Menu;
 
@@ -36,7 +37,7 @@ impl Canvas {
                 .justify_center()
                 .rounded(px(8.))
                 .cursor_pointer()
-                .hover(|d| d.bg(p.surface_hover))
+                .wash(p.surface_hover)
                 .tooltip(ui::tooltip::text(g["name"].as_str().unwrap_or_default().to_owned()))
                 .child(div().size(px(8.)).rounded_full().bg(color));
             for button in [MouseButton::Left, MouseButton::Right] {

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::canvas::media::Asset;
+use crate::ui::wash::Wash as _;
 
 pub(super) struct Picture {
     pub origin: Asset,
@@ -73,11 +74,10 @@ impl Canvas {
             .gap(px(8.))
             .rounded(px(8.))
             .t_body()
+            .when(!disabled, |el| el.wash(p.surface_hover))
             .child(div().flex_1().min_w_0().truncate().child(name))
             .when(duplicate, |el| el.child(icon("check", 16, p.accent)))
             .when(!duplicate && full, |el| el.child(div().t_caption().text_color(p.tertiary).child(t("canvasLibrary.full"))))
-            .when(!disabled, |el| {
-                el.cursor_pointer().hover(|d| d.bg(p.surface_hover)).on_click(cx.listener(move |this, _, _, cx| this.append_look(&id, cx)))
-            })
+            .when(!disabled, |el| el.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.append_look(&id, cx))))
     }
 }

@@ -15,6 +15,7 @@ use crate::theme::{self, Palette, Preference, ThemeExt, Typography};
 use crate::ui::avatar::{Tone, avatar};
 use crate::ui::menu::{Entry, Item, MenuEvent, MenuView};
 use crate::ui::popup::{Align, BoundsCell, Place, Side, popup};
+use crate::ui::wash::Wash as _;
 use crate::ui::{account_name, icon, tooltip};
 use crate::workspace::layout::{Layout, SIDEBAR_PANEL, SIDEBAR_RAIL};
 
@@ -618,7 +619,7 @@ impl Footer {
         Some(
             rail_row("update-notice", expansion, ROW)
                 .bg(p.accent.opacity(0.08))
-                .hover(|notice| notice.bg(p.accent.opacity(0.16)))
+                .wash(p.accent.opacity(0.16))
                 .child(rail_icon("download", 20., expansion, p.accent))
                 .children(reveal(expansion, ROW, || {
                     div().h_flex().items_center().pr(px(8.)).t_small().text_color(p.primary).child(div().truncate().child(label.clone()))
@@ -637,7 +638,7 @@ impl Footer {
             rail_row(id, expansion, ROW)
                 .rounded(px(8.))
                 .when(active, |row| row.bg(p.chosen()))
-                .when(!active, |row| row.hover(|row| row.bg(p.alpha1)).active(|row| row.bg(p.alpha2)))
+                .when(!active, |row| row.wash_press(p.alpha1, p.alpha2))
                 .child(rail_icon(glyph, 20., expansion, if active { p.primary } else { p.secondary }))
                 .children(reveal(expansion, ROW, || {
                     div()
@@ -709,7 +710,7 @@ impl Footer {
                 .cursor_pointer()
                 .map(|card| match open {
                     true => card.bg(p.chosen()),
-                    false => card.bg(p.well().opacity(expansion)).hover(|card| card.bg(p.alpha1)),
+                    false => card.bg(p.well().opacity(expansion)).wash(p.alpha1),
                 })
                 .child(self.account_cell.track())
                 .child(div().absolute().left(px(6. + 4. * expansion)).top(px(2. + 9. * expansion)).child(avatar(
@@ -836,8 +837,8 @@ impl Render for Footer {
         let dialog = self.dialog.as_ref().map(|(dialog, _)| {
             let me = cx.entity().downgrade();
 
-            crate::ui::dialog::modal(window, p, dialog.clone(), move |_, cx| {
-                let _ = me.update(cx, Footer::dismiss_dialog);
+            crate::ui::dialog::modal(window, p, dialog.clone(), move |window, cx| {
+                let _ = me.update(cx, |_, cx| crate::ui::dialog::leave_in(window, cx, |this, _, cx| this.dismiss_dialog(cx)));
             })
         });
 

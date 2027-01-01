@@ -1,6 +1,7 @@
 //! 选中标记后的操作条：填写修改要求，或拖动到新的位置。结果写入提示词
 
 use super::*;
+use crate::ui::wash::Wash as _;
 use gpui_kit::component::input::Textarea;
 
 const TOOLS: f32 = 251.;
@@ -138,7 +139,7 @@ impl Marks {
                 .rounded(px(8.))
                 .t_body()
                 .cursor_pointer()
-                .hover(|d| d.bg(p.surface_hover))
+                .wash(p.surface_hover)
                 .child(label)
         };
         let references = change.assets.iter().enumerate().filter_map(|(at, index)| {

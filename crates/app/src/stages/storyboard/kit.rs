@@ -11,6 +11,7 @@ use crate::i18n::t;
 use crate::store::AppStore;
 use crate::theme::{Palette, Typography};
 use crate::ui::icon;
+use crate::ui::wash::Wash as _;
 
 /// 半透明的 `top` 叠在 `bottom` 上的颜色
 pub fn over(top: Rgba, alpha: f32, bottom: Rgba) -> Rgba {
@@ -183,7 +184,7 @@ impl MenuRow {
             .t_body()
             .text_color(color)
             .when(checked, |row| row.bg(p.surface_hover))
-            .when(!disabled, |row| row.cursor_pointer().hover(|row| row.bg(p.surface_hover)))
+            .when(!disabled, |row| row.cursor_pointer().wash(p.surface_hover))
             .children(self.leading)
             .child(div().flex_1().min_w_0().truncate().child(self.label))
             .when_some(self.trail, |row, trail| row.child(div().flex_none().t_caption().text_color(p.tertiary).child(trail)))
@@ -234,7 +235,11 @@ pub fn modal_layer(
                 .when_some(backdrop, |layer, color| layer.bg(color))
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| close(window, cx))
                 .child(div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(content))
-                .with_animation("modal-in", Animation::new(Duration::from_millis(150)), |el, delta| el.opacity(delta)),
+                .with_animation(
+                    "modal-in",
+                    Animation::new(Duration::from_millis(220)).with_easing(crate::ui::motion::cubic_out),
+                    |el, delta| el.opacity(delta),
+                ),
         ),
     )
     .with_priority(2)
@@ -275,7 +280,11 @@ pub fn dropdown(
                             .id("dropdown-content")
                             .on_mouse_down_out(move |_, window, cx| close(window, cx))
                             .child(content)
-                            .with_animation("dropdown-in", Animation::new(Duration::from_millis(150)), |el, delta| el.opacity(delta)),
+                            .with_animation(
+                                "dropdown-in",
+                                Animation::new(Duration::from_millis(220)).with_easing(crate::ui::motion::cubic_out),
+                                |el, delta| el.opacity(delta),
+                            ),
                     ),
             )
             .with_priority(1),

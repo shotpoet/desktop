@@ -17,6 +17,7 @@ use crate::i18n::t;
 use crate::store::AppStore;
 use crate::theme::{ThemeExt, Typography};
 use crate::ui::icon;
+use crate::ui::wash::Wash as _;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab {
@@ -209,7 +210,7 @@ impl Render for AccountDialog {
                     .text_color(p.primary)
                     .cursor_pointer()
                     .when(tab == current, |item| item.bg(p.surface_pressed))
-                    .when(tab != current, |item| item.hover(|item| item.bg(p.surface_hover)))
+                    .when(tab != current, |item| item.wash(p.surface_hover))
                     .child(icon(tab.icon(), 20, p.primary))
                     .child(div().truncate().child(t(&format!("account.tabs.{}", tab.key()))))
                     .on_click(cx.listener(move |this, _, _, cx| this.select(tab, cx)))
@@ -230,9 +231,9 @@ impl Render for AccountDialog {
         div()
             .id("account-dialog")
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
-                    cx.emit(DialogEvent::Close);
+                    crate::ui::dialog::leave_in(window, cx, |_, _, cx| cx.emit(DialogEvent::Close));
                 }
             }))
             .relative()
@@ -247,7 +248,7 @@ impl Render for AccountDialog {
             .child(nav)
             .child(div().relative().flex_1().min_w_0().h_full().child(div().size_full().child(content).with_animation(
                 ("tab-fade", self.tab as usize),
-                Animation::new(std::time::Duration::from_millis(150)).with_easing(crate::ui::motion::ease_out),
+                Animation::new(std::time::Duration::from_millis(220)).with_easing(crate::ui::motion::cubic_out),
                 |element, t| element.opacity(t),
             )))
             .child(
@@ -264,9 +265,11 @@ impl Render for AccountDialog {
                     .bg(p.surface)
                     .shadow(p.popover())
                     .cursor_pointer()
-                    .hover(|button| button.bg(p.surface_hover))
+                    .wash(p.surface_hover)
                     .child(icon("close", 20, p.primary))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::Close))),
+                    .on_click(
+                        cx.listener(|_, _, window, cx| crate::ui::dialog::leave_in(window, cx, |_, _, cx| cx.emit(DialogEvent::Close))),
+                    ),
             )
     }
 }

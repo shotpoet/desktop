@@ -4,6 +4,7 @@ use super::view::{link, square};
 use super::*;
 use crate::canvas::photo::bar::choice;
 use crate::ui::popup::BoundsCell;
+use crate::ui::wash::Wash as _;
 
 const ROW: f32 = 64.;
 const TITLE: f32 = 36.;
@@ -89,9 +90,7 @@ impl Canvas {
         let mut row = div().h_flex().flex_none().w_full().h(px(ROW)).when(!last, |d| d.border_b_1().border_color(p.border)).t_body();
         for (position, &(field, width, center)) in COLUMNS.iter().enumerate() {
             let base = cell(width, center, position == 0, p);
-            let touch = |cell: Div| {
-                cell.id(SharedString::from(format!("story-{field}-{part}"))).relative().cursor_pointer().hover(|d| d.bg(p.alpha1))
-            };
+            let touch = |cell: Div| cell.id(SharedString::from(format!("story-{field}-{part}"))).relative().cursor_pointer().wash(p.alpha1);
             let body = |text: &str, color: Rgba| div().w_full().text_color(color).line_clamp(2).text_ellipsis().child(text.to_owned());
             let empty = || div().text_color(p.tertiary).child("—");
             let built = match field {

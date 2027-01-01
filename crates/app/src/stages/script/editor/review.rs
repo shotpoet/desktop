@@ -1,5 +1,6 @@
 //! 版本差异与分场提示只参与排版，编辑时隐藏
 
+use crate::ui::wash::Wash as _;
 use gpui_kit::component::tooltip::Tooltip;
 
 use super::super::storyboard::duration_label;
@@ -50,6 +51,7 @@ impl Editor {
                 .items_center()
                 .justify_center()
                 .rounded_full()
+                .when(issue.is_some_and(|ids| !ids.is_empty()) && !self.locked, |dot| dot.wash(p.alpha1))
                 .child(div().size(scale.px(6.)).rounded_full().bg(if issue.is_some() { p.warning } else { p.disabled }))
                 .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));
             if let Some(first) = issue.and_then(|ids| ids.first()).copied()
@@ -57,7 +59,6 @@ impl Editor {
             {
                 dot = dot
                     .cursor_pointer()
-                    .hover(move |s| s.bg(p.alpha1))
                     .on_mouse_down(MouseButton::Left, |_, window, cx| {
                         window.prevent_default();
                         cx.stop_propagation();

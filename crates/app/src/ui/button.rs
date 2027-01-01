@@ -6,6 +6,7 @@ use gpui_kit::*;
 
 use crate::theme::{ThemeExt, Typography};
 use crate::ui::icon;
+use crate::ui::wash::Wash as _;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -158,7 +159,7 @@ impl RenderOnce for Btn {
             .when(self.dim, |button| button.opacity(0.6))
             .when(disabled && !self.dim && matches!(kind, Kind::Outline | Kind::Danger), |button| button.opacity(0.42))
             .when(disabled, |button| button.cursor_default())
-            .when(!disabled, |button| button.cursor_pointer().hover(move |style| style.bg(hovered)).active(move |style| style.bg(pressed)))
+            .when(!disabled, |button| button.cursor_pointer().wash_press(hovered, pressed))
             .when_some(self.icon, |button, name| button.child(icon(name, if self.small { 16 } else { 20 }, color)))
             .child(self.label)
             .when_some(self.on_click.filter(|_| !disabled), |button, handler| {

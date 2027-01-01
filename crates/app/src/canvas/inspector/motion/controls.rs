@@ -5,6 +5,7 @@ use crate::canvas::{
     repaint::{slider, slider_fraction},
     surface::tool,
 };
+use crate::ui::wash::Wash as _;
 use crate::workspace::chrome;
 use shotpoet_motion::{MAX_SECONDS, RATIOS};
 
@@ -90,9 +91,10 @@ impl Canvas {
                 .rounded(px(8.))
                 .bg(if selected { p.primary } else { p.alpha1 })
                 .text_color(if selected { p.inverse } else { p.secondary })
+                .when(!disabled && !selected, |el| el.wash(p.alpha2))
                 .child(r)
                 .when(!disabled && !selected, |b| {
-                    b.cursor_pointer().hover(|b| b.bg(p.alpha2)).on_click(cx.listener(move |this, _, window, cx| {
+                    b.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
                         if let Some(studio) = &this.inspector.motion {
                             let settings = Settings { ratio: r, ..studio.settings };
                             this.edit_settings(settings, window, cx);

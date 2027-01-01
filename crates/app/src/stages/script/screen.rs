@@ -395,7 +395,7 @@ impl ScriptStage {
                 .gap(px(8.))
                 .rounded(px(10.))
                 .cursor_pointer()
-                .hover(move |s| s.bg(p.alpha1))
+                .wash(p.alpha1)
                 .child(div().flex_1().t_body().truncate().text_color(if selected { p.accent } else { p.primary }).child(title))
                 .child(div().flex_none().t_caption().tabular().text_color(p.tertiary).child(value))
         };

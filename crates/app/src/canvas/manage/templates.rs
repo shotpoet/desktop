@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::ui::dialog;
+use crate::ui::wash::Wash as _;
 use shotpoet_core::api::Client;
 
 const BASE: &str = "/api/canvas/templates";
@@ -209,7 +210,7 @@ impl Canvas {
                             .cursor_pointer()
                             .p(px(6.))
                             .rounded(px(8.))
-                            .hover(|d| d.bg(p.alpha1))
+                            .wash(p.alpha1)
                             .child(div().t_body().truncate().child(name.clone()))
                             .child(
                                 div()

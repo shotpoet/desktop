@@ -8,6 +8,7 @@ use super::controls::{label, section};
 use super::*;
 use crate::canvas::toolbar::node::BarButton;
 use crate::ui::tooltip;
+use crate::ui::wash::Wash as _;
 
 pub(super) fn token_chip(token: &gpui_kit::component::input::InlineTokenContext, _: &mut Window, cx: &mut App) -> AnyElement {
     let p = cx.theme();
@@ -377,7 +378,7 @@ impl Canvas {
                         .cursor_pointer()
                         .rounded(px(8.))
                         .p(px(5.))
-                        .hover(|s| s.bg(p.surface_hover))
+                        .wash(p.surface_hover)
                         .child(icon("delete", 16, p.secondary))
                         .tooltip(tooltip::text(t("canvas.menu.removeFromCanvas")))
                         .on_click(cx.listener(|this, event: &ClickEvent, window, cx| this.ask_remove(event.position(), window, cx))),
@@ -389,7 +390,7 @@ impl Canvas {
                     .cursor_pointer()
                     .rounded(px(8.))
                     .p(px(5.))
-                    .hover(|s| s.bg(p.surface_hover))
+                    .wash(p.surface_hover)
                     .child(icon("close", 16, p.secondary))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.details = false;

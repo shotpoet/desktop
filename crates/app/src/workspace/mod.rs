@@ -16,6 +16,7 @@ use crate::stages::{Stage, StageEvent, assets::AssetsStage, editing::EditingStag
 use crate::store::AppStore;
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
+use crate::ui::wash::Wash as _;
 
 pub mod card;
 pub mod chrome;
@@ -26,7 +27,7 @@ mod viewport;
 
 use card::Fullscreen;
 use chrome::{TITLE_BAR, stage_tabs, window_controls};
-use layout::{CHAT_MIN_WIDTH, Layout, SIDEBAR_GAP, clamp_chat, spring};
+use layout::{CHAT_MIN_WIDTH, Layout, SIDEBAR_GAP, clamp_chat};
 use overlays::{Overlays, ShareDialog, ShareTarget};
 use viewport::Viewport;
 
@@ -48,7 +49,7 @@ pub fn card_margin_y(stage: Stage) -> f32 {
 const VIEW_MS: u64 = 420;
 
 /// 切换阶段时卡片淡入并上移 8px
-const NODE_IN_MS: u64 = 300;
+const NODE_IN_MS: u64 = 360;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Drag {
@@ -295,7 +296,7 @@ impl WorkspaceView {
                 .justify_center()
                 .rounded(px(9.))
                 .cursor_pointer()
-                .hover(|item| item.bg(p.alpha1))
+                .wash(p.alpha1)
                 .child(icon(name, 16, p.tertiary))
                 .tooltip(crate::ui::tooltip::text(label))
         };
@@ -328,7 +329,7 @@ impl WorkspaceView {
                     .px(px(8.))
                     .rounded(px(9.))
                     .cursor_pointer()
-                    .hover(|el| el.bg(p.alpha1))
+                    .wash(p.alpha1)
                     .t_caption()
                     .text_color(if warning { p.warning } else { p.secondary })
                     .child(icon("nav-library", 16, if warning { p.warning } else { p.tertiary }))
@@ -437,7 +438,7 @@ impl WorkspaceView {
             )
             .child(div().id(SharedString::from(format!("stage-{stage_seq}"))).absolute().size_full().child(positioned).with_animation(
                 SharedString::from(format!("node-in-{stage_seq}")),
-                Animation::new(Duration::from_millis(NODE_IN_MS)),
+                Animation::new(Duration::from_millis(NODE_IN_MS)).with_easing(crate::ui::motion::cubic_out),
                 move |el, delta| el.opacity(delta.min(1.)).top(px(8. * (1. - delta))),
             ))
             .when(!fullscreen, |canvas| canvas.child(self.view_gestures(cx)).child(self.view_controls(p, cx)))

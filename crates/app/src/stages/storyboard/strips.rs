@@ -11,6 +11,7 @@ use super::{DragGhost, DragItem, DragKind, StoryboardStage, Strips};
 use crate::images::Thumb;
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
+use crate::ui::wash::Wash as _;
 
 const EP_W: f32 = 180.;
 const SEG_W: f32 = 64.;
@@ -124,7 +125,7 @@ impl StoryboardStage {
                             .rounded(px(18.))
                             .cursor_pointer()
                             .when(selected, |el| el.bg(p.primary).text_color(p.inverse))
-                            .when(!selected, |el| el.bg(p.background).text_color(p.primary).hover(|el| el.bg(p.surface_hover)))
+                            .when(!selected, |el| el.bg(p.background).text_color(p.primary).wash(p.surface_hover))
                             .child(div().t_body_strong().font_weight(FontWeight::SEMIBOLD).child(tag))
                             .when(!episode.title.is_empty(), |el| {
                                 el.child(
@@ -213,7 +214,7 @@ impl StoryboardStage {
                 .border_1()
                 .border_color(p.alpha2)
                 .cursor_pointer()
-                .hover(|el| el.bg(p.surface_hover))
+                .wash(p.surface_hover)
                 .when(count > 0, |el| el.ml(px(GAP)))
                 .tip(t_key("agent.storyboard.addEpisode"), p)
                 .child(icon("plus", 20, p.tertiary))
@@ -504,7 +505,7 @@ impl StoryboardStage {
                 .border_dashed()
                 .border_color(p.border)
                 .cursor_pointer()
-                .hover(|el| el.bg(p.surface_hover))
+                .wash(p.surface_hover)
                 .when(count > 0, |el| el.ml(px(GAP)))
                 .tip(t_key("agent.storyboard.addSegment"), p)
                 .child(icon("plus", 20, p.tertiary))
@@ -731,7 +732,7 @@ fn scroll_edge(
                 .bg(p.surface)
                 .shadow(p.popover())
                 .cursor_pointer()
-                .hover(|el| el.bg(p.surface_hover))
+                .wash(p.surface_hover)
                 .child(icon(if start { "chevron-left" } else { "chevron-right" }, 16, p.primary))
                 .on_click(cx.listener(move |_, _, _, cx| {
                     let offset = handle.offset();

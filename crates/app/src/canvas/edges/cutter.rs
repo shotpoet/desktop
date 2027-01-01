@@ -1,6 +1,7 @@
 //! 连线命中、点选与剪断。曲线按屏幕坐标取样，缩放时保持相同的命中距离
 
 use super::*;
+use crate::ui::wash::Wash as _;
 
 const REACH: f32 = 6.;
 const DWELL: Duration = Duration::from_millis(300);
@@ -200,7 +201,7 @@ impl Canvas {
         let element = id(kind);
         let pill = drawing::pill(element.clone(), glyph, label, at, p)
             .cursor_pointer()
-            .hover(|s| s.bg(p.surface_hover))
+            .wash(p.surface_hover)
             .child(cell.track())
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
                 if this.cutter.hovered(&stay).is_none() {
@@ -236,7 +237,7 @@ impl Canvas {
         Some(
             drawing::pill(id, "link", t("desktop.canvas.wire.update"), at, p)
                 .cursor_pointer()
-                .hover(|s| s.bg(p.surface_hover))
+                .wash(p.surface_hover)
                 .tooltip(ui::tooltip::text(t("canvas.stale.refresh")))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -254,7 +255,7 @@ fn rise(pill: Stateful<Div>, id: SharedString, top: f32, cx: &App) -> AnyElement
     if cx.reduce_motion() {
         return pill.into_any_element();
     }
-    pill.with_animation(id, Animation::new(Duration::from_millis(200)), move |pill, t| {
+    pill.with_animation(id, Animation::new(Duration::from_millis(220)), move |pill, t| {
         let t = ui::motion::cubic_out(t);
         pill.opacity(t).top(px(top + 4. * (1. - t)))
     })

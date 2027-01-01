@@ -10,6 +10,7 @@ use gpui_kit::*;
 use crate::theme::{Palette, SERIF, ThemeExt, Typography};
 use crate::ui::motion::{cubic_out, element_tween};
 use crate::ui::popup::BoundsCell;
+use crate::ui::wash::Wash as _;
 use crate::ui::{WindowCallback, icon, tooltip};
 
 const MARGIN: f32 = 12.;
@@ -306,7 +307,7 @@ impl RenderOnce for Stub {
                 .cursor_pointer()
                 .opacity(lift)
                 .when(open, |button| button.bg(p.alpha2))
-                .hover(|button| button.bg(p.alpha2))
+                .wash(p.alpha2)
                 .child(menu.cell.track())
                 .child(icon("more-dots", 18, p.secondary))
                 .when(!open, |button| button.tooltip(tooltip::text(menu.tip)))

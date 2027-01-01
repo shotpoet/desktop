@@ -3,6 +3,7 @@
 use super::*;
 use crate::i18n::local_short_time;
 use crate::store::{SessionExpired, assets::thumb};
+use crate::ui::wash::Wash as _;
 use crate::ui::{dialog, popup};
 use futures::{StreamExt as _, stream};
 use shotpoet_core::api::Error;
@@ -386,12 +387,13 @@ impl Canvas {
                 .items_center()
                 .flex_none()
                 .rounded(px(10.))
+                .when(matches!(review.action, Action::Browse) && (current || enabled), |el| el.wash(p.surface_hover))
                 .child(icon(if review.script.is_some() { "agent-script" } else { "text" }, 16, p.secondary))
                 .child(div().flex_1().min_w_0().truncate().t_body().child(number(index)))
                 .when(current, |r| r.bg(p.alpha1).child(icon("check", 16, p.accent)))
                 .when(selected, |r| r.child(div().t_caption().text_color(p.secondary).child(t("canvasVersions.checking"))))
                 .when(matches!(review.action, Action::Browse) && (current || enabled), |row| {
-                    row.cursor_pointer().hover(|s| s.bg(p.surface_hover)).on_click(cx.listener(move |this, _, window, cx| {
+                    row.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
                         this.request_version(Action::Switch(target.clone()), window, cx);
                     }))
                 })
@@ -456,7 +458,7 @@ impl Canvas {
             .items_center()
             .when(current, |row| row.bg(p.alpha1))
             .when(matches!(review.action, Action::Browse) && (current || (enabled && item.is_some())), |row| {
-                row.cursor_pointer().hover(|s| s.bg(p.surface_hover)).on_click(cx.listener(move |this, _, window, cx| {
+                row.cursor_pointer().wash(p.surface_hover).on_click(cx.listener(move |this, _, window, cx| {
                     this.request_version(Action::Switch(target.clone()), window, cx);
                 }))
             })

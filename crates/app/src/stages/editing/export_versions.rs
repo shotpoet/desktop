@@ -10,6 +10,7 @@ use crate::i18n::{t, t_with};
 use crate::store::AppStore;
 use crate::theme::{ThemeExt, Typography};
 use crate::ui::icon;
+use crate::ui::wash::Wash as _;
 
 pub struct VersionMenu {
     store: Entity<AppStore>,
@@ -164,7 +165,7 @@ impl Render for VersionMenu {
                 .t_body()
                 .cursor_pointer()
                 .when(selected, |row| row.bg(p.surface_hover))
-                .hover(|style| style.bg(p.surface_hover))
+                .wash(p.surface_hover)
         };
         let check = |selected: bool| icon("check", 16, if selected { p.accent } else { gpui_kit::transparent_black().into() });
 
@@ -215,7 +216,7 @@ impl Render for VersionMenu {
                         .px(px(4.))
                         .rounded(px(8.))
                         .cursor_text()
-                        .hover(|style| style.bg(p.surface_pressed))
+                        .wash(p.surface_pressed)
                         .child(version.name.clone())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
@@ -241,7 +242,7 @@ impl Render for VersionMenu {
                             .justify_center()
                             .rounded(px(8.))
                             .cursor_pointer()
-                            .hover(|style| style.bg(p.surface_pressed))
+                            .wash(p.surface_pressed)
                             .child(icon("download", 16, p.secondary))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();

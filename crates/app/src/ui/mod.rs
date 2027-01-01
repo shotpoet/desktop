@@ -21,6 +21,7 @@ pub mod switch;
 pub mod tabs;
 pub mod toast;
 pub mod tooltip;
+pub mod wash;
 
 use gpui_kit::*;
 

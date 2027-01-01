@@ -1,6 +1,7 @@
 //! 画布助手共用展开状态、停靠方式和宽度。拖动时采用当前可见宽度，松开后保存
 
 use super::*;
+use crate::ui::wash::Wash as _;
 
 const DEFAULT_WIDTH: f32 = 400.;
 const MIN_WIDTH: f32 = 320.;
@@ -120,7 +121,7 @@ impl Canvas {
             .w(px(6.))
             .occlude()
             .cursor_ew_resize()
-            .hover(|d| d.bg(p.alpha1))
+            .wash(p.alpha1)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, e: &MouseDownEvent, _, cx| {

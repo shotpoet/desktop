@@ -15,6 +15,7 @@ use crate::store::editing::edit_id;
 use crate::theme::{Palette, Typography};
 use crate::ui::icon;
 use crate::ui::motion::cubic_out;
+use crate::ui::wash::Wash as _;
 
 fn episode_tag(number: i64) -> String {
     format!("EP {number:02}")
@@ -78,7 +79,7 @@ pub fn menu_row(id: impl Into<ElementId>, selected: bool, p: Palette) -> Statefu
         .text_color(p.primary)
         .cursor_pointer()
         .when(selected, |row| row.bg(p.surface_hover))
-        .hover(move |style| style.bg(p.surface_hover))
+        .wash(p.surface_hover)
 }
 
 fn menu_separator(p: Palette) -> Div {
@@ -153,7 +154,7 @@ impl EditingStage {
             .t_body_strong()
             .shadow(vec![inset_ring(p.border)])
             .text_color(if share_enabled { p.primary } else { p.disabled })
-            .when(share_enabled, |button| button.cursor_pointer().hover(move |style| style.bg(p.surface_hover)))
+            .when(share_enabled, |button| button.cursor_pointer().wash(p.surface_hover))
             .child(icon("share", 20, if share_enabled { p.primary } else { p.disabled }))
             .when(!narrow, |button| button.child(t("agent.editing.share")))
             .when(narrow, |button| button.px(px(6.)))
@@ -191,7 +192,7 @@ impl EditingStage {
                         .t_body_strong()
                         .whitespace_nowrap()
                         .cursor_pointer()
-                        .hover(move |s| s.bg(p.surface_hover))
+                        .wash(p.surface_hover)
                         .tip(t("studio.title"))
                         .child(icon("agent-editing", 18, p.primary))
                         .when(!narrow, |d| d.child(t("studio.title")))
@@ -257,16 +258,11 @@ impl EditingStage {
             .t_body_strong()
             .text_color(if p.dark { p.on_image } else { p.primary })
             .whitespace_nowrap()
+            .when(enabled, |el| el.wash_press(p.surface_hover, p.surface_pressed))
             .child(icon("export-line", 20, if p.dark { p.on_image } else { p.primary }))
             .when(!narrow, |button| button.pr(px(10.)).child(t("agent.editing.confirmExport")))
             .when(!enabled, |button| button.opacity(0.48))
-            .when(enabled, |button| {
-                button
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(p.surface_hover))
-                    .active(move |style| style.bg(p.surface_pressed))
-                    .on_click(cx.listener(|this, _, _, cx| this.request_export(cx)))
-            })
+            .when(enabled, |button| button.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.request_export(cx))))
     }
 
     fn request_export(&mut self, cx: &mut Context<Self>) {
@@ -306,7 +302,7 @@ impl EditingStage {
                 .justify_center()
                 .rounded(px(12.))
                 .cursor_pointer()
-                .hover(move |style| style.bg(p.surface_hover))
+                .wash(p.surface_hover)
                 .child(icon(glyph, 24, p.primary))
                 .tip(label)
         };
@@ -333,8 +329,7 @@ impl EditingStage {
                     .border_1()
                     .border_color(p.border)
                     .cursor_pointer()
-                    .hover(move |style| style.bg(p.surface_hover))
-                    .active(move |style| style.bg(p.surface_pressed))
+                    .wash_press(p.surface_hover, p.surface_pressed)
                     .child(icon("arrow-back", 24, p.primary))
                     .tip(t("desktop.cut.back"))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(CutView::Closed))),
@@ -674,7 +669,7 @@ impl EditingStage {
                 .items_center()
                 .justify_center()
                 .rounded(px(9.))
-                .hover(|style| style.bg(p.surface_pressed))
+                .wash(p.surface_pressed)
                 .tip(t("agent.editing.renameCut"))
                 .child(icon("edit", 16, p.secondary))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -772,17 +767,16 @@ impl EditingStage {
                     .rounded(px(10.))
                     .t_body()
                     .text_color(color)
+                    .when(action.enabled, |el| el.wash(p.surface_hover))
                     .child(icon(action.icon, 20, if action.enabled { p.secondary } else { p.disabled }))
                     .child(div().flex_1().min_w_0().truncate().child(action.label.clone()))
                     .when(action.checked == Some(true), |row| row.child(icon("check", 16, p.primary)))
                     .when(action.enabled, |row| {
-                        row.cursor_pointer().hover(move |style| style.bg(p.surface_hover)).on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.menu = None;
-                                pick(this, window, cx);
-                                cx.notify();
-                            },
-                        ))
+                        row.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
+                            this.menu = None;
+                            pick(this, window, cx);
+                            cx.notify();
+                        }))
                     });
 
                 [action.apart.then(|| menu_separator(p).into_any_element()), Some(row.into_any_element())].into_iter().flatten()

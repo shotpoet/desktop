@@ -6,6 +6,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 
 use super::*;
 use crate::pages::models::model_row;
+use crate::ui::wash::Wash as _;
 use crate::ui::{
     picker::lined_search,
     popup::{Place, popup},
@@ -34,8 +35,7 @@ fn trigger(id: &'static str, on: bool, p: Palette) -> Stateful<Div> {
         .bg(if on { p.surface_pressed } else { p.background })
         .t_body()
         .cursor_pointer()
-        .hover(|d| d.bg(p.surface_hover))
-        .active(|d| d.bg(p.surface_pressed))
+        .wash_press(p.surface_hover, p.surface_pressed)
 }
 
 fn heading(text: String, p: Palette) -> Div {
@@ -56,7 +56,7 @@ fn option(id: SharedString, text: String, on: bool, width: f32, p: Palette) -> S
         .t_body()
         .bg(if on { p.primary } else { p.background })
         .text_color(if on { p.inverse } else { p.primary })
-        .when(!on, |d| d.cursor_pointer().hover(|d| d.bg(p.surface_hover)).active(|d| d.bg(p.surface_pressed)))
+        .when(!on, |d| d.cursor_pointer().wash_press(p.surface_hover, p.surface_pressed))
         .child(div().truncate().child(text))
 }
 
@@ -247,7 +247,7 @@ impl Canvas {
                         .t_body()
                         .cursor_pointer()
                         .when(on, |d| d.bg(p.surface_hover))
-                        .hover(|d| d.bg(p.surface_hover))
+                        .wash(p.surface_hover)
                         .child(icon(if field == "audio" { "music" } else { "clapper" }, 20, p.primary))
                         .child(div().flex_1().min_w_0().truncate().child(string(&model["name"]).to_owned()))
                         .when(on, |d| d.child(icon("check", 16, p.primary)))
@@ -329,7 +329,7 @@ impl Canvas {
         let last = choices.len().checked_sub(1)?;
         let index = choices.iter().position(|&n| n >= current).unwrap_or(last);
         let to = if last == 0 { 1. } else { index as f32 / last as f32 };
-        let at = element_tween(window, cx, "maker-duration", to, 180, cubic_out);
+        let at = element_tween(window, cx, "maker-duration", to, 220, cubic_out);
         let track = self.inspector.maker.duration.clone();
         let values = Rc::new(choices);
         let choose = {

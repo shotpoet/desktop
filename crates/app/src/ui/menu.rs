@@ -9,7 +9,8 @@ use gpui_kit::*;
 
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
-use crate::ui::popup::{BoundsCell, Place, Placed, popup};
+use crate::ui::popup::{BoundsCell, Place, Placed, leave, popup};
+use crate::ui::wash::Wash as _;
 
 pub type Action = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -136,7 +137,7 @@ impl MenuView {
         let position = self.highlight.and_then(|index| selectable.iter().position(|item| *item == index));
 
         match key {
-            "escape" => cx.emit(MenuEvent::Dismiss),
+            "escape" => self.dismiss(window, cx),
             "down" if !selectable.is_empty() => self.highlight = Some(selectable[position.map_or(0, |at| (at + 1) % selectable.len())]),
             "up" if !selectable.is_empty() => {
                 self.highlight =
@@ -153,12 +154,7 @@ impl MenuView {
                         self.focus = None;
                     }
                     Some((_, Entry::Item(item))) if key != "right" => {
-                        if let Some(action) = &item.on_click {
-                            action(window, cx);
-                        }
-                        if item.close {
-                            cx.emit(MenuEvent::Dismiss);
-                        }
+                        self.choose(item, window, cx);
                     }
                     _ => {}
                 }
@@ -167,6 +163,37 @@ impl MenuView {
         }
 
         cx.notify();
+    }
+
+    /// 菜单淡出后执行菜单项并关闭；点击后保持打开的菜单项立即执行
+    fn choose(&mut self, item: Item, window: &mut Window, cx: &mut Context<Self>) {
+        let action = item.on_click;
+
+        if !item.close {
+            window.defer(cx, move |window, cx| {
+                if let Some(action) = action {
+                    action(window, cx);
+                }
+            });
+            return;
+        }
+
+        let view = cx.weak_entity();
+
+        leave(window, cx, move |window, cx| {
+            if let Some(action) = action {
+                action(window, cx);
+            }
+            let _ = view.update(cx, |_, cx| cx.emit(MenuEvent::Dismiss));
+        });
+    }
+
+    fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.weak_entity();
+
+        leave(window, cx, move |_, cx| {
+            let _ = view.update(cx, |_, cx| cx.emit(MenuEvent::Dismiss));
+        });
     }
 
     fn open_submenu(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -209,7 +236,7 @@ pub fn row(id: impl Into<ElementId>, p: Palette, highlighted: bool) -> Stateful<
         .text_color(p.primary)
         .cursor_pointer()
         .when(highlighted, |row| row.bg(p.surface_hover))
-        .hover(|row| row.bg(p.surface_hover))
+        .wash(p.surface_hover)
 }
 
 /// 菜单卡片：圆角 20、`surface` 底色、弹层阴影，内边距 8
@@ -232,8 +259,8 @@ impl Render for MenuView {
         let dismiss: Action = {
             let view = cx.entity().downgrade();
 
-            Rc::new(move |_, cx| {
-                let _ = view.update(cx, |_, cx| cx.emit(MenuEvent::Dismiss));
+            Rc::new(move |window, cx| {
+                let _ = view.update(cx, |this, cx| this.dismiss(window, cx));
             })
         };
         let open_index = self.open.as_ref().map(|(index, _, _)| *index);
@@ -250,7 +277,6 @@ impl Render for MenuView {
                 Entry::Custom(build) => children.push(build(window, cx, dismiss.clone())),
                 Entry::Item(item) => {
                     let item = item.clone();
-                    let view = cx.entity().downgrade();
 
                     children.push(
                         row(("menu-item", index), p, item.checked == Some(true) || self.highlight == Some(index))
@@ -273,14 +299,7 @@ impl Render for MenuView {
                             .when(item.checked == Some(true), |row| row.child(icon("check", 16, p.primary)))
                             .when(item.checked == Some(false), |row| row.child(div().size(px(16.))))
                             .when(!item.disabled, |row| {
-                                row.on_click(move |_, window, cx| {
-                                    if let Some(action) = &item.on_click {
-                                        action(window, cx);
-                                    }
-                                    if item.close {
-                                        let _ = view.update(cx, |_, cx| cx.emit(MenuEvent::Dismiss));
-                                    }
-                                })
+                                row.on_click(cx.listener(move |this, _, window, cx| this.choose(item.clone(), window, cx)))
                             })
                             .into_any_element(),
                     );

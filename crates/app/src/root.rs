@@ -81,6 +81,14 @@ impl Root {
         })
         .detach();
 
+        crate::platform::motion::follow(cx);
+        cx.observe_window_activation(window, |_, window, cx| {
+            if window.is_window_active() {
+                crate::platform::motion::follow(cx);
+            }
+        })
+        .detach();
+
         // 记下窗口位置与大小，下次启动时恢复
         cx.observe_window_bounds(window, |_, window, cx| {
             let bounds = window.bounds();

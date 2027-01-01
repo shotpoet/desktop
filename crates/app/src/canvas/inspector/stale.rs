@@ -6,6 +6,7 @@ use super::super::{
 };
 use super::*;
 use crate::ui::tooltip;
+use crate::ui::wash::Wash as _;
 use std::borrow::Cow;
 
 fn story_edited(node: &Value) -> bool {
@@ -176,10 +177,11 @@ impl Canvas {
             .items_center()
             .justify_center()
             .tooltip(tooltip::text(tip))
+            .when(enabled, |el| el.wash(p.on_image.opacity(0.16)))
             .child(icon("sync", 16, p.on_image))
             .when(!enabled, |s| s.opacity(0.48))
             .when(enabled, |s| {
-                s.cursor_pointer().hover(|s| s.bg(p.on_image.opacity(0.16))).on_click(cx.listener(move |this, _, window, cx| {
+                s.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
                     if story {
                         if let Some(node) = this.node(&id).filter(|node| story_edited(node)).cloned() {
                             this.select(vec![id.clone()], cx);

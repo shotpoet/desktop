@@ -2,6 +2,7 @@
 
 use super::super::inspector::params;
 use super::*;
+use crate::ui::wash::Wash as _;
 use crate::ui::{
     model_icon::{model_icon, model_icon_opt},
     popup,
@@ -102,9 +103,10 @@ impl Camera {
                 .px(px(8.))
                 .rounded(px(8.))
                 .t_body()
+                .when(enabled, |el| el.wash(p.surface_hover))
                 .child(bounds.track())
                 .when(!enabled, |d| d.opacity(0.36))
-                .when(enabled, |d| d.cursor_pointer().hover(|d| d.bg(p.surface_hover)))
+                .when(enabled, |d| d.cursor_pointer())
         };
         let label = current.map_or_else(|| t("composer.models"), |m| m.name.clone());
         let summary = summary(&self.draft);

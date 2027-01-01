@@ -186,7 +186,7 @@ impl Canvas {
                 .justify_center()
                 .rounded(px(8.))
                 .cursor_pointer()
-                .hover(move |button| button.bg(press))
+                .wash(press)
                 .child(icon(glyph, 16, ink))
         };
         let anchor = self.controls.tabs.get(&tab.slug);
@@ -208,9 +208,7 @@ impl Canvas {
             .rounded(px(8.))
             .when(current, |tab| tab.bg(p.primary))
             .when(!current, |tab| {
-                tab.cursor_pointer()
-                    .hover(|tab| tab.bg(p.surface_hover))
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_tab(&opened, cx)))
+                tab.cursor_pointer().wash(p.surface_hover).on_click(cx.listener(move |this, _, _, cx| this.open_tab(&opened, cx)))
             })
             .child(icon("canvas-tab", 16, ink))
             .child(div().flex_1().min_w_0().ml(px(4.)).truncate().t_body_strong().text_color(ink).child(name))
@@ -278,7 +276,7 @@ impl Canvas {
                         .t_body_strong()
                         .cursor_pointer()
                         .when(cut, |tab| tab.bg(p.surface_hover))
-                        .hover(|tab| tab.bg(p.surface_hover))
+                        .wash(p.surface_hover)
                         .child(icon("cut-square", 16, p.primary))
                         .child(t("desktop.canvas.cut"))
                         .on_click(cx.listener(|this, _, window, cx| this.toggle_cut(false, window, cx))),

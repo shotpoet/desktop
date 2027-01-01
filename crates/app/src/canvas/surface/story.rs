@@ -4,6 +4,7 @@ use super::blank::{art, floating};
 use super::*;
 use crate::canvas::inspector::script::steps;
 use crate::ui::motion::cubic_out;
+use crate::ui::wash::Wash as _;
 
 /// 显示步骤与按钮所需的最小宽高
 const ROOMY: XY = (284., 232.);
@@ -77,17 +78,16 @@ impl Canvas {
                             .bg(p.background)
                             .t_body()
                             .text_color(p.primary)
+                            .when(!busy, |el| el.wash_press(p.surface_hover, p.surface_pressed))
                             .child(icon("file-script", 20, p.primary))
                             .child(t("desktop.canvas.board.open"))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .when(busy, |d| d.opacity(0.42))
                             .when(!busy, |d| {
-                                d.cursor_pointer().hover(|d| d.bg(p.surface_hover)).active(|d| d.bg(p.surface_pressed)).on_click(
-                                    cx.listener(move |this, _, window, cx| {
-                                        this.select(vec![id.clone()], cx);
-                                        this.open_script(window, cx);
-                                    }),
-                                )
+                                d.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
+                                    this.select(vec![id.clone()], cx);
+                                    this.open_script(window, cx);
+                                }))
                             }),
                     ),
                 )

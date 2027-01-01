@@ -15,6 +15,7 @@ use tokio::sync::watch;
 use super::{Canvas, XY};
 use crate::i18n::t;
 use crate::theme::{Palette, ThemeExt, Typography};
+use crate::ui::wash::Wash as _;
 use crate::ui::{icon, tooltip};
 
 mod comments;
@@ -583,7 +584,7 @@ pub(super) fn action(id: impl Into<ElementId>, name: &str, label: &str, p: Palet
         .justify_center()
         .rounded(px(9.))
         .cursor_pointer()
-        .hover(move |style| style.bg(p.surface_hover))
+        .wash(p.surface_hover)
         .child(icon(name, 16, p.secondary))
         .tooltip(tooltip::text(t(label)))
 }

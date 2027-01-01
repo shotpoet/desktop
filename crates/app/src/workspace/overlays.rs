@@ -14,8 +14,9 @@ use crate::i18n::t;
 use crate::images::Thumb;
 use crate::store::AppStore;
 use crate::theme::{ThemeExt, Typography};
-use crate::ui::dialog::modal;
+use crate::ui::dialog::{leave_in, modal};
 use crate::ui::icon;
+use crate::ui::wash::Wash as _;
 
 /// 分享的对象：`asset` 为自己的生成结果或上传文件，由用户在弹窗里创建公开链接；否则直接分享 `url`
 #[derive(Clone, Default)]
@@ -396,10 +397,10 @@ impl Render for ShareDialog {
         let panel = div()
             .id("share-dialog")
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
                     cx.stop_propagation();
-                    this.close(cx);
+                    leave_in(window, cx, |this, _, cx| this.close(cx));
                 }
             }))
             .relative()
@@ -435,13 +436,14 @@ impl Render for ShareDialog {
                     .bg(p.surface)
                     .shadow(p.popover())
                     .cursor_pointer()
-                    .hover(|b| b.bg(p.surface_hover))
+                    .wash(p.surface_hover)
                     .child(icon("close", 20, p.primary))
-                    .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                    .on_click(cx.listener(|_, _, window, cx| leave_in(window, cx, |this, _, cx| this.close(cx)))),
             );
 
         let entity = cx.entity();
 
-        modal(window, p, panel, move |_, cx| entity.update(cx, |this, cx| this.close(cx))).into_any_element()
+        modal(window, p, panel, move |window, cx| entity.update(cx, |_, cx| leave_in(window, cx, |this, _, cx| this.close(cx))))
+            .into_any_element()
     }
 }

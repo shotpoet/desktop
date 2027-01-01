@@ -13,6 +13,7 @@ use super::kit::{alpha, over};
 use super::logic::clock;
 use crate::theme::{ThemeExt, Typography};
 use crate::ui::icon;
+use crate::ui::wash::Wash as _;
 
 /// 画面转成 GPUI 的 BGRA 图片，在后台线程里完成
 pub(crate) fn render_image(frame: &Frame) -> Arc<RenderImage> {
@@ -414,7 +415,7 @@ impl Render for ShotPlayer {
                 .justify_center()
                 .rounded(px(10.))
                 .cursor_pointer()
-                .hover(|el| el.bg(Rgba { r: 1., g: 1., b: 1., a: 0.12 }))
+                .wash(Rgba { r: 1., g: 1., b: 1., a: 0.12 })
         };
         let volume_value = if self.muted { 0.0 } else { self.volume };
 
@@ -516,7 +517,7 @@ impl Render for ShotPlayer {
                     )
                     .with_animation(
                         SharedString::from(format!("controls-{controls}")),
-                        Animation::new(std::time::Duration::from_millis(150)),
+                        Animation::new(std::time::Duration::from_millis(220)).with_easing(crate::ui::motion::cubic_out),
                         move |el, delta| el.opacity(if controls { delta } else { 1. - delta }),
                     ),
             );

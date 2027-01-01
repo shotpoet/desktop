@@ -1,6 +1,7 @@
 //! 还没有画面的节点：空卡的插画与入口、首尾帧，以及排队、生成中与失败的状态
 
 use super::*;
+use crate::ui::wash::Wash as _;
 
 /// 插画的画布尺寸
 const ART: XY = (128., 120.);
@@ -152,7 +153,7 @@ impl Canvas {
             .px(px(8.))
             .rounded(px(8.))
             .bg(p.background)
-            .hover(|d| d.bg(p.surface_hover))
+            .wash(p.surface_hover)
             .cursor_pointer()
             .t_body()
             .text_color(p.primary)
@@ -368,7 +369,7 @@ impl Canvas {
                         .justify_center()
                         .rounded(px(8.))
                         .bg(p.background)
-                        .hover(|d| d.bg(p.surface_hover))
+                        .wash(p.surface_hover)
                         .cursor_pointer()
                         .t_body()
                         .text_color(p.primary)
@@ -442,7 +443,7 @@ impl Canvas {
                 .items_center()
                 .justify_center()
                 .rounded(px(8.))
-                .hover(|d| d.bg(p.surface_hover))
+                .wash(p.surface_hover)
                 .cursor_pointer()
                 .child(icon("swap", 16, p.primary))
                 .tooltip(ui::tooltip::text(t("composer.frames.swap")))
@@ -487,7 +488,7 @@ impl Canvas {
             .items_center()
             .justify_center()
             .rounded(px(8.))
-            .hover(|d| d.bg(p.surface_hover))
+            .wash(p.surface_hover)
             .cursor_pointer()
             .map(|d| {
                 if remove {

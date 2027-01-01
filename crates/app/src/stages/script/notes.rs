@@ -142,7 +142,7 @@ impl ScriptStage {
                 .items_center()
                 .rounded(px(10.))
                 .cursor_pointer()
-                .hover(move |s| s.bg(p.surface_hover))
+                .wash(p.surface_hover)
                 .t_caption()
                 .font_weight(MEDIUM)
                 .text_color(p.primary)
@@ -339,13 +339,14 @@ impl ScriptStage {
                 .child(div().t_body().text_color(p.primary).child(note.note.clone()));
             list = list.child(
                 div()
+                    .id(("script-note", i))
                     .h_flex()
                     .items_start()
                     .flex_none()
                     .px(px(8.))
                     .py(px(10.))
                     .rounded(px(10.))
-                    .hover(move |s| s.bg(p.alpha1))
+                    .wash(p.alpha1)
                     .child(text)
                     .child(
                         div()
@@ -356,12 +357,11 @@ impl ScriptStage {
                             .items_center()
                             .justify_center()
                             .rounded(px(8.))
+                            .when(!busy, |el| el.wash(p.alpha2))
                             .child(icon("delete", 16, p.tertiary))
                             .tooltip(|window, cx| Tooltip::new(t("agent.notes.remove")).build(window, cx))
                             .when(!busy, |el| {
-                                el.cursor_pointer()
-                                    .hover(move |s| s.bg(p.alpha2))
-                                    .on_click(cx.listener(move |this, _, _, cx| this.process_notes(Some(&remove), cx)))
+                                el.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.process_notes(Some(&remove), cx)))
                             }),
                     ),
             );

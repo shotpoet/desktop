@@ -408,7 +408,7 @@ impl Canvas {
             .p(px(8.))
             .gap(px(8.))
             .rounded(px(12.))
-            .hover(move |el| el.bg(p.surface_hover))
+            .wash(p.surface_hover)
             .child(
                 div()
                     .id(("comment-resume", id))

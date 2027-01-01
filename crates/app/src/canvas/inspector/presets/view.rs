@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::canvas::live::action;
+use crate::ui::wash::Wash as _;
 use crate::ui::{dialog, popup::Placed};
 
 fn preview(item: &Preset, p: Palette) -> Div {
@@ -216,7 +217,7 @@ impl Canvas {
                         .rounded(px(10.))
                         .gap(px(4.))
                         .p(px(6.))
-                        .hover(move |d| d.bg(p.surface_hover))
+                        .wash(p.surface_hover)
                         .child(
                             div()
                                 .id(("saved-preset", index))

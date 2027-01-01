@@ -202,7 +202,7 @@ impl Canvas {
             .gap(px(8.))
             .rounded(px(12.))
             .cursor_pointer()
-            .hover(move |el| el.bg(p.surface_hover))
+            .wash(p.surface_hover)
             .on_click(cx.listener(move |this, _, window, cx| this.show_discussion(&key, window, cx)))
             .child(initial(&name, self.comment_color(item, p), p))
             .child(

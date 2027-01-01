@@ -16,6 +16,7 @@ use crate::theme::{ThemeExt, Typography};
 use crate::ui::dialog::{Confirm, confirm};
 use crate::ui::motion::enter;
 use crate::ui::tabs::{Art, empty};
+use crate::ui::wash::Wash as _;
 use crate::ui::{button, icon, paper};
 use crate::workspace::chrome::{GUTTER, PAGE_TOP, page_bar, page_width};
 
@@ -146,8 +147,7 @@ impl Render for RecycleBin {
                         .t_body_strong()
                         .text_color(p.secondary)
                         .cursor_pointer()
-                        .hover(|button| button.bg(p.surface_hover))
-                        .active(|button| button.bg(p.surface_pressed))
+                        .wash_press(p.surface_hover, p.surface_pressed)
                         .child(icon("select-many", 20, p.secondary))
                         .child(t("desktop.recycle.pick"))
                         .on_click(cx.listener(|this, _, _, cx| {

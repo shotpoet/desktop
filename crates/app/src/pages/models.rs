@@ -14,6 +14,7 @@ use crate::ui::icon;
 use crate::ui::popup::{Align, BoundsCell, Place, Side, popup};
 use crate::ui::segmented::segmented_grid;
 use crate::ui::switch::switch;
+use crate::ui::wash::Wash as _;
 
 /// 所选的图片与视频模型，`auto` 表示交给 Agent 选
 #[derive(Clone, Debug, PartialEq)]
@@ -80,7 +81,7 @@ pub fn model_row(model: &Model, checked: bool, images: &Images, p: Palette) -> S
         .pl(px(8.))
         .rounded(px(12.))
         .when(checked, |row| row.bg(p.surface_hover))
-        .when(!checked, |row| row.cursor_pointer().hover(|row| row.bg(p.surface_hover)))
+        .when(!checked, |row| row.cursor_pointer().wash(p.surface_hover))
         .child(
             div()
                 .h(px(20.))

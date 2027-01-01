@@ -10,6 +10,7 @@ use crate::i18n::t;
 use crate::theme::{Palette, Typography};
 use crate::ui::motion::{cubic_out, element_tween, tween};
 use crate::ui::tooltip;
+use crate::ui::wash::Wash as _;
 use crate::workspace::layout::{Layout, SIDEBAR_GAP, SIDEBAR_PANEL, SIDEBAR_RAIL};
 
 /// 图标按钮的边长与相邻导航项的间隔
@@ -171,8 +172,7 @@ impl Shell {
                             .justify_center()
                             .rounded(px(10.))
                             .cursor_pointer()
-                            .hover(|button| button.bg(p.surface_hover))
-                            .active(|button| button.bg(p.surface_pressed))
+                            .wash_press(p.surface_hover, p.surface_pressed)
                             .child(crate::ui::icon("panel-collapse", 20, p.secondary))
                             .tooltip(tooltip::keyed(t("desktop.sidebar.hide"), TOGGLE))
                             .on_click(|_, _, cx| Layout::toggle_sidebar(cx)),
@@ -213,7 +213,7 @@ impl Shell {
                 div().absolute().top(px(index as f32 * STEP)).left_0().child(
                     rail_row(item.id, expansion, CELL)
                         .group(item.id)
-                        .when(!active, |row| row.hover(|row| row.bg(p.alpha1)).active(|row| row.bg(p.alpha2)))
+                        .when(!active, |row| row.wash_press(p.alpha1, p.alpha2))
                         .child(rail_icon(if active { item.solid } else { item.glyph }, 22., expansion, color))
                         .children(reveal(expansion, CELL, || {
                             div()

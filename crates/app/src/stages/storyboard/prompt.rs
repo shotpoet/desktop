@@ -15,6 +15,7 @@ use crate::store::AppStore;
 use crate::store::assets::{current_version, media_of};
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
+use crate::ui::wash::Wash as _;
 
 pub struct PromptState {
     pub editor: Entity<TextareaState>,
@@ -820,7 +821,7 @@ impl SegmentBlock {
                 .items_center()
                 .justify_center()
                 .rounded(px(10.))
-                .when(enabled, |el| el.cursor_pointer().hover(|el| el.bg(p.alpha1)))
+                .when(enabled, |el| el.cursor_pointer().wash(p.alpha1))
                 .tip(label, p)
                 .child(icon(name, 16, if enabled { p.secondary } else { p.disabled }))
         };
@@ -945,7 +946,7 @@ impl SegmentBlock {
                             .bg(p.surface)
                             .shadow(p.popover())
                             .cursor_pointer()
-                            .hover(|el| el.bg(p.surface_hover))
+                            .wash(p.surface_hover)
                             .tip(t("common.close"), p)
                             .child(icon("close", 20, p.primary))
                             .on_click(cx.listener(|this, _, _, cx| this.close_enlarged(cx))),
@@ -1156,7 +1157,7 @@ impl SegmentBlock {
                             .rounded(px(8.))
                             .bg(if self.menu == Some(BlockMenu::Reference) { p.surface_pressed } else { p.surface_hover })
                             .cursor_pointer()
-                            .hover(|el| el.bg(p.surface_pressed))
+                            .wash(p.surface_pressed)
                             .when(self.menu != Some(BlockMenu::Reference), |el| el.tip(t("agent.storyboard.addReference"), p))
                             .child(icon("plus", 16, p.secondary))
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(BlockMenu::Reference, cx))),
@@ -1275,7 +1276,7 @@ impl SegmentBlock {
                                 .justify_center()
                                 .rounded(px(8.))
                                 .cursor_pointer()
-                                .hover(|el| el.bg(p.alpha1))
+                                .wash(p.alpha1)
                                 .tip(t("agent.storyboard.syncReferences"), p)
                                 .child(icon("sync", 16, p.tertiary))
                                 .when(out_of_sync, |el| {

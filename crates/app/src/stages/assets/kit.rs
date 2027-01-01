@@ -8,6 +8,7 @@ use gpui_kit::*;
 
 use crate::theme::{Palette, Typography};
 use crate::ui::icon;
+use crate::ui::wash::Wash as _;
 
 /// 资产类别
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -154,7 +155,7 @@ pub fn head_button(id: impl Into<ElementId>, name: &'static str, p: Palette, ope
         .justify_center()
         .rounded(px(10.))
         .when(open, |button| button.bg(p.alpha1))
-        .when(!disabled, |button| button.cursor_pointer().hover(|hover| hover.bg(p.alpha1)))
+        .when(!disabled, |button| button.cursor_pointer().wash(p.alpha1))
         .opacity(if disabled { 0.4 } else { 1.0 })
         .child(icon(name, 20, if open { p.primary } else { p.secondary }))
 }
@@ -179,7 +180,7 @@ pub fn menu_item(id: impl Into<ElementId>, p: Palette) -> Stateful<Div> {
         .t_body()
         .text_color(p.primary)
         .cursor_pointer()
-        .hover(|item| item.bg(p.surface_hover))
+        .wash(p.surface_hover)
 }
 
 /// 菜单分隔线

@@ -4,6 +4,7 @@ use super::super::edges::Wire;
 use super::super::layout::{Rect, media};
 use super::super::results::Source;
 use super::*;
+use crate::ui::wash::Wash as _;
 use shotpoet_core::api::models::InputMode;
 
 pub(super) fn label(text: String, p: Palette) -> Div {
@@ -99,6 +100,7 @@ impl Canvas {
                     .h(px(30.))
                     .px(px(10.))
                     .rounded(px(9.))
+                    .when(enabled, |el| el.wash(p.surface_hover))
                     .bg(p.background)
                     .t_small()
                     .text_color(p.primary)
@@ -107,14 +109,14 @@ impl Canvas {
                     .gap(px(4.))
                     .child(div().flex_1().min_w_0().truncate().child(text))
                     .when(enabled, |row| {
-                        row.child(icon("chevron-down", 14, p.secondary)).cursor_pointer().hover(|s| s.bg(p.surface_hover)).on_click(
-                            cx.listener(move |this, _, window, cx| {
+                        row.child(icon("chevron-down", 14, p.secondary)).cursor_pointer().on_click(cx.listener(
+                            move |this, _, window, cx| {
                                 if id == "audio.voice" {
                                     return this.open_voices(bounds.get(), window, cx);
                                 }
                                 this.parameter_menu(&id, &current, &choices, bounds.get(), window, cx);
-                            }),
-                        )
+                            },
+                        ))
                     }),
             )
             .into_any_element()
@@ -512,7 +514,7 @@ impl Canvas {
                         .p(px(4.))
                         .t_body_strong()
                         .text_color(p.accent)
-                        .hover(|s| s.bg(p.surface_hover))
+                        .wash(p.surface_hover)
                         .child("@")
                         .on_click(move |_, window, cx| {
                             editor.update(cx, |state, cx| {

@@ -1,5 +1,6 @@
 //! 资产阶段：按类别分组的资产卡网格、版本历史、详情窗与大图
 
+use crate::ui::wash::Wash as _;
 use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::base::StyledExt as _;
@@ -219,7 +220,7 @@ impl AssetsStage {
                 .cursor_pointer()
                 .text_color(if active { p.inverse } else { p.primary })
                 .when(active, |pill| pill.bg(p.secondary))
-                .when(!active, |pill| pill.hover(|hover| hover.bg(p.alpha1)))
+                .when(!active, |pill| pill.wash(p.alpha1))
                 .child(t(kind.label_key()))
                 .child(div().ml(px(4.)).child(count.to_string()))
                 .on_click(cx.listener(move |this, _, _, cx| this.set_kind(kind, cx)))

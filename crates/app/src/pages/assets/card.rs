@@ -30,6 +30,11 @@ fn kind_glyph(kind: MediaKind) -> &'static str {
 }
 
 impl AssetLibrary {
+    fn close_preview(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.preview = None;
+        cx.notify();
+    }
+
     pub(super) fn show_menu(&mut self, key: String, entries: Vec<Entry>, cx: &mut Context<Self>) {
         if self.menu.take().is_some_and(|(open, _)| open == key) {
             return cx.notify();
@@ -312,11 +317,8 @@ impl AssetLibrary {
                     }))
                     .child(crate::ui::tabs::icon_button("asset-close", "close", t("common.close"), false, cx, {
                         let page = cx.weak_entity();
-                        move |_, cx| {
-                            let _ = page.update(cx, |this, cx| {
-                                this.preview = None;
-                                cx.notify();
-                            });
+                        move |window, cx| {
+                            let _ = page.update(cx, |_, cx| crate::ui::dialog::leave_in(window, cx, Self::close_preview));
                         }
                     })),
             )
@@ -339,11 +341,8 @@ impl AssetLibrary {
             );
         let page = cx.weak_entity();
 
-        Some(crate::ui::dialog::modal(window, p, panel, move |_, cx| {
-            let _ = page.update(cx, |this, cx| {
-                this.preview = None;
-                cx.notify();
-            });
+        Some(crate::ui::dialog::modal(window, p, panel, move |window, cx| {
+            let _ = page.update(cx, |_, cx| crate::ui::dialog::leave_in(window, cx, Self::close_preview));
         }))
     }
 }

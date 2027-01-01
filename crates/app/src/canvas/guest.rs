@@ -131,9 +131,11 @@ impl Canvas {
         }
         let hint = t(if notes.names.is_empty() && notes.project.is_none() { "canvasGuest.hint" } else { "canvasGuest.leave" });
         let readable = cx.weak_entity();
-        let close = cx.listener(|this, _: &(), _, cx| {
-            this.guest_notes.open = false;
-            cx.notify();
+        let close = cx.listener(|_, _: &(), window, cx| {
+            ui::dialog::leave_in(window, cx, |this, _, cx| {
+                this.guest_notes.open = false;
+                cx.notify();
+            });
         });
         let close = std::rc::Rc::new(move |window: &mut Window, cx: &mut App| close(&(), window, cx));
         let dismiss = close.clone();

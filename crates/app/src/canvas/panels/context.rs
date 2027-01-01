@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::ui::menu;
+use crate::ui::wash::Wash as _;
 
 const LINK_WIDTH: f32 = 248.;
 const NODE_WIDTH: f32 = 256.;
@@ -49,6 +50,7 @@ impl Entry {
             .rounded(px(12.))
             .t_body()
             .text_color(color)
+            .when(self.run.is_some(), |el| el.wash_press(p.surface_hover, p.surface_pressed))
             .child(icon(self.glyph, 20, color))
             .child(div().flex_1().min_w_0().truncate().child(self.label))
             .children(
@@ -56,10 +58,7 @@ impl Entry {
             )
             .when(self.deeper, |d| d.child(icon("chevron-right", 16, p.tertiary)))
             .when_some(self.run, |d, run| {
-                d.cursor_pointer()
-                    .hover(|d| d.bg(p.surface_hover))
-                    .active(|d| d.bg(p.surface_pressed))
-                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| run(this, event, window, cx)))
+                d.cursor_pointer().on_click(cx.listener(move |this, event: &ClickEvent, window, cx| run(this, event, window, cx)))
             })
             .into_any_element()
     }
@@ -104,7 +103,7 @@ impl Canvas {
             return card.into_any_element();
         }
         let key = SharedString::from(format!("{id}-{}-{}", at.0 as i32, at.1 as i32));
-        card.with_animation(key, Animation::new(Duration::from_millis(200)), move |card, t| {
+        card.with_animation(key, Animation::new(Duration::from_millis(220)), move |card, t| {
             let t = ui::motion::cubic_out(t);
             card.opacity(t).top(px(y - 6. * (1. - t)))
         })

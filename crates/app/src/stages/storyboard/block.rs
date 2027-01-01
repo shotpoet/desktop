@@ -17,6 +17,7 @@ use crate::i18n::{t, t_with};
 use crate::store::{AppStore, OpenCanvas};
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
+use crate::ui::wash::Wash as _;
 
 /// 各详情块最近一次的高度，宿主据此给没渲染的段落留出等高的占位
 pub type Heights = std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, f32>>>;
@@ -217,7 +218,7 @@ impl SegmentBlock {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.primary)
                     .cursor_pointer()
-                    .hover(|el| el.bg(p.alpha1))
+                    .wash(p.alpha1)
                     .tip(shot_label(shot), p)
                     .child(div().min_w_0().truncate().child(shot_label(shot)))
                     .on_click(cx.listener(move |this, _, window, cx| this.start_name_edit(name.clone(), window, cx)))
@@ -297,7 +298,7 @@ impl SegmentBlock {
                         .t_caption()
                         .text_color(p.accent)
                         .cursor_pointer()
-                        .hover(|el| el.bg(p.alpha1))
+                        .wash(p.alpha1)
                         .tip(t("agent.storyboard.openCanvas"), p)
                         .when(compact, |el| el.w(px(24.)).justify_center().child(icon("arrow-right", 16, p.accent)))
                         .when(!compact, |el| el.px(px(8.)).child(t("agent.storyboard.openCanvas")))
@@ -314,14 +315,13 @@ impl SegmentBlock {
                     .justify_center()
                     .rounded(px(8.))
                     .tip(label, p)
+                    .when(!sending, |el| el.wash(p.alpha1))
                     .child(icon("nav-canvas", 16, p.secondary))
                     .when(shots.len() > 1 && !compact, |el| {
                         el.gap(px(3.)).px(px(6.)).t_caption().text_color(p.accent).child(shots.len().to_string())
                     })
                     .when(sending, |el| el.opacity(0.6))
-                    .when(!sending, |el| {
-                        el.cursor_pointer().hover(|el| el.bg(p.alpha1)).on_click(cx.listener(|this, _, _, cx| this.send_to_canvas(cx)))
-                    }),
+                    .when(!sending, |el| el.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.send_to_canvas(cx)))),
             )
             .into_any_element()
     }
@@ -345,7 +345,7 @@ impl SegmentBlock {
                     .rounded(px(8.))
                     .cursor_pointer()
                     .when(self.menu == Some(BlockMenu::Ask), |el| el.bg(p.alpha1))
-                    .hover(|el| el.bg(p.alpha1))
+                    .wash(p.alpha1)
                     .when(self.menu != Some(BlockMenu::Ask), |el| el.tip(t("agent.workspace.askAgent"), p))
                     .child(icon("nav-agent", 16, p.secondary))
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -475,7 +475,7 @@ impl Render for SegmentBlock {
                             .justify_center()
                             .rounded(px(8.))
                             .cursor_pointer()
-                            .hover(|el| el.bg(p.alpha1))
+                            .wash(p.alpha1)
                             .tip(t("agent.storyboard.deleteSegment"), p)
                             .child(icon("close", 16, p.secondary))
                             .on_click(cx.listener(|this, _, _, cx| this.ask_delete(cx))),

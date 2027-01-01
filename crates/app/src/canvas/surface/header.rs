@@ -1,6 +1,7 @@
 //! 节点标题行：图标、名称与更多按钮，位于卡面上方 8
 
 use super::*;
+use crate::ui::wash::Wash as _;
 
 pub(in crate::canvas) fn node_icon(node: &Value) -> &'static str {
     match media(node) {
@@ -61,7 +62,7 @@ impl Canvas {
             .justify_center()
             .rounded(px(8.))
             .cursor_pointer()
-            .hover(|d| d.bg(p.surface_pressed))
+            .wash(p.surface_pressed)
             .child(icon("more-dots", 16, p.primary))
             .tooltip(ui::tooltip::text(t("canvas.tools.more")))
             .when(!selected, |d| d.opacity(0.).group_hover("canvas-card", |d| d.opacity(1.)))

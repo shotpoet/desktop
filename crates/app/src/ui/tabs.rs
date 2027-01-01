@@ -9,6 +9,7 @@ use gpui_kit::*;
 use crate::theme::{ThemeExt, Typography};
 use crate::ui::motion::{cubic_out, tween};
 use crate::ui::popup::BoundsCell;
+use crate::ui::wash::Wash as _;
 use crate::ui::{icon, tooltip};
 
 type Pick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -103,10 +104,9 @@ pub fn chips(
                 .t_body()
                 .text_color(if active { p.primary } else { p.secondary })
                 .whitespace_nowrap()
+                .when(!active, |el| el.wash(p.alpha1))
                 .child(cell.track())
-                .when(!active, |chip| {
-                    chip.cursor_pointer().hover(|chip| chip.bg(p.alpha1)).on_click(move |_, window, cx| pick(index, window, cx))
-                })
+                .when(!active, |chip| chip.cursor_pointer().on_click(move |_, window, cx| pick(index, window, cx)))
                 .child(item.label)
                 .children(item.count.map(|count| div().text_color(p.tertiary).child(count.to_string())))
         }),
@@ -135,8 +135,7 @@ pub fn icon_button(
         .rounded(px(12.))
         .cursor_pointer()
         .when(active, |button| button.bg(p.surface_hover))
-        .hover(|button| button.bg(p.surface_hover))
-        .active(|button| button.bg(p.surface_pressed))
+        .wash_press(p.surface_hover, p.surface_pressed)
         .child(icon(name, 20, if active { p.primary } else { p.secondary }))
         .when(!active, |button| button.tooltip(tooltip::text(tip.into())))
         .on_click(move |_, window, cx| on_click(window, cx))

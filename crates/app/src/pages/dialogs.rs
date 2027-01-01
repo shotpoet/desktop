@@ -11,7 +11,14 @@ use crate::editors::{Settings, Tool};
 use crate::i18n::{t, t_with};
 use crate::store::AppStore;
 use crate::theme::{Palette, ThemeExt, Typography};
-use crate::ui::{button, dialog::modal, icon, segmented::segmented_grid, switch::switch};
+use crate::ui::wash::Wash as _;
+use crate::ui::{
+    button,
+    dialog::{leave_in, modal},
+    icon,
+    segmented::segmented_grid,
+    switch::switch,
+};
 
 /// 对话框面板：圆角、`surface` 底、对话框阴影，宽度在窗口较小时四周各留 16
 fn panel(window: &Window, p: Palette, width: f32, radius: f32, pad: f32) -> Div {
@@ -268,8 +275,9 @@ impl Render for SettingsDialog {
                     .justify_end()
                     .gap(px(8.))
                     .child(
-                        button::outline("settings-cancel", t("agent.workspace.cancel"))
-                            .on_click(move |_, _, cx| cancel.update(cx, |_, cx| cx.emit(DismissEvent))),
+                        button::outline("settings-cancel", t("agent.workspace.cancel")).on_click(move |_, window, cx| {
+                            cancel.update(cx, |_, cx| leave_in(window, cx, |_, _, cx| cx.emit(DismissEvent)))
+                        }),
                     )
                     .child(
                         button::dark("settings-save", t("agent.workspace.save"))
@@ -278,8 +286,10 @@ impl Render for SettingsDialog {
                     ),
             );
 
-        modal(window, p, panel(window, p, 480., 24., 32.).child(content), move |_, cx| entity.update(cx, |_, cx| cx.emit(DismissEvent)))
-            .into_any_element()
+        modal(window, p, panel(window, p, 480., 24., 32.).child(content), move |window, cx| {
+            entity.update(cx, |_, cx| leave_in(window, cx, |_, _, cx| cx.emit(DismissEvent)))
+        })
+        .into_any_element()
     }
 }
 
@@ -487,15 +497,17 @@ impl Render for PreferencesDialog {
                             .justify_center()
                             .rounded(px(10.))
                             .cursor_pointer()
-                            .hover(|b| b.bg(p.surface_hover))
+                            .wash(p.surface_hover)
                             .child(icon("close", 20, p.primary))
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
+                            .on_click(cx.listener(|_, _, window, cx| leave_in(window, cx, |_, _, cx| cx.emit(DismissEvent)))),
                     ),
             )
             .child(div().mt(px(8.)).t_body().text_color(p.secondary).child(t("agent.preferences.description")))
             .child(body);
 
-        modal(window, p, panel(window, p, 480., 24., 32.).child(content), move |_, cx| entity.update(cx, |_, cx| cx.emit(DismissEvent)))
-            .into_any_element()
+        modal(window, p, panel(window, p, 480., 24., 32.).child(content), move |window, cx| {
+            entity.update(cx, |_, cx| leave_in(window, cx, |_, _, cx| cx.emit(DismissEvent)))
+        })
+        .into_any_element()
     }
 }

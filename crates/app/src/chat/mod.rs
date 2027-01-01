@@ -12,6 +12,7 @@ use shotpoet_core::agent::{Message, MessageContent, Session};
 use crate::i18n::t;
 use crate::store::{AppStore, StoreEvent, chat::HistoryTarget};
 use crate::theme::{Palette, ThemeExt, Typography};
+use crate::ui::wash::Wash as _;
 use crate::ui::{
     icon,
     popup::{Align, Place, Side, popup},
@@ -665,7 +666,7 @@ impl ChatPanel {
                     .t_body()
                     .text_color(p.primary)
                     .cursor_pointer()
-                    .hover(|s| s.bg(p.surface_hover))
+                    .wash(p.surface_hover)
                     .child(icon(name, 20, p.secondary))
                     .child(div().flex_1().min_w_0().truncate().child(t(&format!("agent.empty.{key}"))))
                     .on_click(cx.listener(move |this, _, window, cx| {

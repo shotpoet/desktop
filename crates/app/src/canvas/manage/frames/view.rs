@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::canvas::manage::grids::Grid;
+use crate::ui::wash::Wash as _;
 use gpui_kit::component::input::Input;
 
 /// 标签的高度，以及与画框的距离
@@ -141,7 +142,7 @@ impl Canvas {
                 .bg(p.surface)
                 .border_1()
                 .border_color(p.accent)
-                .hover(|d| d.bg(p.surface_hover))
+                .wash(p.surface_hover)
                 .cursor_pointer()
                 .child(icon("plus", 14, p.accent))
                 .tooltip(ui::tooltip::text(label))
@@ -174,10 +175,10 @@ impl Canvas {
                     .justify_center()
                     .rounded(px(12_f32.min(w.min(h) * 0.16)))
                     .bg(p.background)
+                    .when(fill, |el| el.wash(p.surface_hover))
                     .child(icon("plus", 20_f32.min(w.min(h) * 0.4).max(1.) as u32, p.tertiary))
                     .when(fill, |d| {
                         d.cursor_pointer()
-                            .hover(|d| d.bg(p.surface_hover))
                             .tooltip(ui::tooltip::text(t("desktop.canvas.group.fill")))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(move |this, _, _, cx| this.fill_cell(&frame, index, cx)))

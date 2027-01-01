@@ -189,7 +189,7 @@ impl ScriptStage {
                         .py(scale.px(6.))
                         .px(scale.px(8.))
                         .cursor_pointer()
-                        .hover(move |s| s.bg(p.alpha1))
+                        .wash(p.alpha1)
                         .text_color(p.primary)
                         .child(said)
                         .on_click(cx.listener(move |this, _, _, cx| {

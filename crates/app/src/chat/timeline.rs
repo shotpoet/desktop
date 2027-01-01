@@ -1,5 +1,6 @@
 //! 时间线行：思路、待办、操作记录、事件、问答与各种卡片处理后的结果，连续的行由左侧的竖线衔接
 
+use crate::ui::wash::Wash as _;
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -336,7 +337,7 @@ impl ChatPanel {
                 .t_caption()
                 .text_color(p.secondary)
                 .cursor_pointer()
-                .hover(|s| s.bg(p.alpha1))
+                .wash(p.alpha1)
                 .child(icon(name, 16, p.secondary))
                 .child(div().flex_1().min_w_0().truncate().child(title))
                 .children(trail)

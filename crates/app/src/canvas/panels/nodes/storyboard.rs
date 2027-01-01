@@ -4,6 +4,7 @@ mod preview;
 mod zones;
 
 use super::*;
+use crate::ui::wash::Wash as _;
 use crate::ui::{
     menu::{self, MenuView},
     popup::{Align, BoundsCell, Place, Side},
@@ -61,7 +62,7 @@ fn chip(id: SharedString, label: String, active: bool, p: Palette) -> Stateful<D
         .t_caption()
         .text_color(if active { p.accent } else { p.secondary })
         .when(active, |d| d.bg(p.alpha2))
-        .hover(|d| d.bg(p.surface_hover))
+        .wash(p.surface_hover)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(label)
 }
@@ -187,7 +188,7 @@ impl Canvas {
                     .px(px(8.))
                     .rounded(px(10.))
                     .cursor_pointer()
-                    .hover(|s| s.bg(p.surface_hover))
+                    .wash(p.surface_hover)
                     .t_caption()
                     .text_color(if index == 0 && status != 0 { p.primary } else { p.secondary })
                     .child(t(label))
@@ -426,7 +427,7 @@ impl Canvas {
                     .w(px(w))
                     .h(px(8.))
                     .cursor(CursorStyle::ResizeUpDown)
-                    .hover(|d| d.bg(p.alpha2))
+                    .wash(p.alpha2)
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -448,7 +449,7 @@ impl Canvas {
                     .w(px(8.))
                     .h_full()
                     .cursor(CursorStyle::ResizeLeftRight)
-                    .hover(|d| d.bg(p.alpha2))
+                    .wash(p.alpha2)
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -487,7 +488,7 @@ impl Canvas {
                 .bottom_0()
                 .w(px(8.))
                 .cursor(CursorStyle::ResizeLeftRight)
-                .hover(|d| d.bg(p.alpha2))
+                .wash(p.alpha2)
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _: &MouseDownEvent, _, cx| {
@@ -546,7 +547,7 @@ impl Canvas {
                 ),
             )
             .children(split)
-            .with_animation("storyboard-enter", Animation::new(Duration::from_millis(150)).with_easing(ui::motion::ease_out), |el, t| {
+            .with_animation("storyboard-enter", Animation::new(Duration::from_millis(220)).with_easing(ui::motion::cubic_out), |el, t| {
                 el.opacity(t)
             })
             .into_any_element()
@@ -616,7 +617,7 @@ impl Canvas {
             .p(px(8.))
             .rounded(px(16.))
             .cursor_pointer()
-            .hover(|s| s.bg(p.surface_hover))
+            .wash(p.surface_hover)
             .when(primary, |el| el.bg(p.surface_hover))
             .on_click(cx.listener(move |this, _, window, cx| {
                 if this.storyboard_active() && this.boxes.contains_key(&id) {

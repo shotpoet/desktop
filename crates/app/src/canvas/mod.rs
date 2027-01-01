@@ -183,6 +183,8 @@ pub struct Canvas {
     tilt: Option<surface::Tilt>,
     /// 刚完成的整理
     tidied: Option<toolbar::Tidied>,
+    /// 上次布局时折叠的画框，载入前为空
+    folds: Option<HashSet<String>>,
     cutter: edges::Cutter,
     sources: Vec<String>,
     filter: Entity<InputState>,
@@ -338,6 +340,7 @@ impl Canvas {
             returning: None,
             tilt: None,
             tidied: None,
+            folds: None,
             cutter: Default::default(),
             sources: vec![],
             filter,
@@ -486,6 +489,10 @@ impl Canvas {
     }
 
     fn relayout(&mut self) {
+        let folds: HashSet<_> = self.frames.iter().filter(|f| f["collapsed"] == true).map(|f| key(f).to_owned()).collect();
+        let turned = self.tidied.is_none() && self.folds.as_ref().is_some_and(|old| *old != folds);
+        let before = turned.then(|| (self.boxes.clone(), self.frame_boxes.clone()));
+        self.folds = (!self.frames.is_empty() || !self.nodes.is_empty()).then_some(folds);
         if self.manage.solo.as_deref().is_some_and(|id| id != "ungrouped" && !self.groups.iter().any(|g| key(g) == id)) {
             self.manage.solo = None;
         }
@@ -522,6 +529,9 @@ impl Canvas {
             self.apply_drag_preview();
         }
         self.selected.retain(|k| self.boxes.contains_key(k));
+        if let Some(before) = before {
+            self.note_fold(before);
+        }
     }
 
     fn extent(&self, selection: bool) -> Option<Rect> {

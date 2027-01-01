@@ -1,5 +1,6 @@
 //! 图片编辑的浮动条、参数面板与其中的控件。条高 40，条内按钮 32，分隔线 1 x 16
 
+use crate::ui::wash::Wash as _;
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -65,7 +66,7 @@ fn base(id: impl Into<ElementId>, enabled: bool, p: Palette) -> Stateful<Div> {
         .h(px(BUTTON))
         .rounded(px(8.))
         .when(!enabled, |d| d.opacity(0.36))
-        .when(enabled, |d| d.cursor_pointer().hover(|d| d.bg(p.surface_hover)).active(|d| d.bg(p.surface_pressed)))
+        .when(enabled, |d| d.cursor_pointer().wash_press(p.surface_hover, p.surface_pressed))
 }
 
 /// 只显示图标的按钮，`on` 为当前选用的工具
@@ -239,7 +240,7 @@ pub(in crate::canvas) fn close(id: &'static str, label: String, p: Palette) -> S
         .justify_center()
         .rounded(px(8.))
         .cursor_pointer()
-        .hover(|d| d.bg(p.surface_hover))
+        .wash(p.surface_hover)
         .child(icon("close", 16, p.primary))
         .tooltip(tooltip::text(label))
 }

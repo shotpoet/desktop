@@ -9,12 +9,19 @@ use gpui_kit::*;
 
 use crate::i18n::translate_server;
 use crate::theme::{ThemeExt, Typography};
-use crate::ui::icon;
+use crate::ui::{
+    icon,
+    motion::{ease_out, element_tween},
+};
+
+/// 出现与消失的时长
+const FADE_MS: u64 = 220;
 
 pub struct Toasts {
     message: SharedString,
     success: bool,
     visible: bool,
+    leaving: bool,
     /// 每条提示加一，较早提示的计时到期时不隐藏新提示
     serial: u64,
     /// 提示条可用区域距窗口各边的距离
@@ -35,6 +42,7 @@ pub fn host(cx: &mut App) -> Entity<Toasts> {
         message: SharedString::default(),
         success: true,
         visible: false,
+        leaving: false,
         serial: 0,
         insets: margins(crate::workspace::layout::SIDEBAR_GAP + crate::workspace::layout::SIDEBAR_RAIL),
     });
@@ -53,6 +61,7 @@ pub fn show(cx: &mut App, text: impl AsRef<str>, success: bool) {
         toasts.message = message.into();
         toasts.success = success;
         toasts.visible = true;
+        toasts.leaving = false;
         cx.notify();
 
         toasts.serial
@@ -60,6 +69,13 @@ pub fn show(cx: &mut App, text: impl AsRef<str>, success: bool) {
 
     cx.spawn(async move |cx| {
         cx.background_executor().timer(duration).await;
+        host.update(cx, |toasts, cx| {
+            if toasts.serial == serial {
+                toasts.leaving = true;
+                cx.notify();
+            }
+        });
+        cx.background_executor().timer(Duration::from_millis(FADE_MS)).await;
         host.update(cx, |toasts, cx| {
             if toasts.serial == serial {
                 toasts.visible = false;
@@ -119,6 +135,7 @@ impl Render for Toasts {
                 center = width / 2.;
             }
         }
+        let shown = element_tween(window, cx, "toast-shown", if self.leaving { 0. } else { 1. }, FADE_MS, ease_out);
         let toast = anchored().anchor(Anchor::BottomCenter).position(point(px(center), bottom)).snap_to_window_with_margin(px(16.)).child(
             div()
                 .max_w(px(max))
@@ -137,8 +154,8 @@ impl Render for Toasts {
                 .child(div().min_w_0().child(self.message.clone()))
                 .with_animation(
                     ("toast-fade", self.serial as usize),
-                    Animation::new(std::time::Duration::from_millis(200)).with_easing(crate::ui::motion::ease_out),
-                    |element, t| element.opacity(t),
+                    Animation::new(std::time::Duration::from_millis(FADE_MS)).with_easing(crate::ui::motion::cubic_out),
+                    move |element, t| element.opacity(t * shown).top(px(8. * (1. - t))),
                 ),
         );
 

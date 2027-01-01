@@ -1,6 +1,7 @@
 //! 空白处的添加菜单。没有输入时列出固定操作，输入后列出匹配的节点、工具、模板与资源库素材
 
 use super::{resources::Item, *};
+use crate::ui::wash::Wash as _;
 use gpui_kit::component::input::Input;
 
 /// 搜索时列出的资源库素材上限
@@ -415,7 +416,7 @@ impl Canvas {
                             },
                         ))
                     } else {
-                        el.hover(|el| el.bg(p.surface_hover))
+                        el.wash(p.surface_hover)
                     };
                     let mark = if let Some(image) = image {
                         div()

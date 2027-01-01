@@ -170,7 +170,7 @@ impl Palette {
         if self.dark {
             vec![shadow(0., 4., 8., 0., 0x0000003D), shadow(0., 1., 2., 0., 0x0000003D), shadow(0., 0., 0., 1., 0xF1EEE714)]
         } else {
-            vec![shadow(0., 4., 8., 0., 0x0000000D), shadow(0., 1., 2., 0., 0x0000000D), shadow(0., 0., 1., 0., 0x0000004D)]
+            vec![shadow(0., 4., 8., 0., 0x0000000D), shadow(0., 1., 2., 0., 0x0000000D), hairline()]
         }
     }
 
@@ -188,7 +188,7 @@ impl Palette {
         if self.dark {
             vec![shadow(0., 20., 60., 0., 0x00000080), shadow(0., 1., 2., 0., 0x0000003D), shadow(0., 0., 0., 1., 0xF1EEE714)]
         } else {
-            vec![shadow(0., 20., 60., 0., 0x0000001A), shadow(0., 1., 2., 0., 0x0000000D), shadow(0., 0., 1., 0., 0x0000004D)]
+            vec![shadow(0., 20., 60., 0., 0x0000001A), shadow(0., 1., 2., 0., 0x0000000D), hairline()]
         }
     }
 
@@ -210,6 +210,11 @@ const fn rgba_u32(value: u32) -> Rgba {
         b: ((value >> 8) & 0xFF) as f32 / 255.0,
         a: (value & 0xFF) as f32 / 255.0,
     }
+}
+
+/// 浅色面板内侧 1px 的细描边，面板半透明时不显出底色
+fn hairline() -> BoxShadow {
+    BoxShadow { inset: true, ..shadow(0., 0., 0., 1., 0x00000014) }
 }
 
 fn shadow(x: f32, y: f32, blur: f32, spread: f32, color: u32) -> BoxShadow {

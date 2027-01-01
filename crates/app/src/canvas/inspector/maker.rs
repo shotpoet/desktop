@@ -11,6 +11,7 @@ use crate::canvas::key;
 use crate::canvas::layout::{media, preview};
 use crate::canvas::surface::Glide;
 use crate::ui::motion::{cubic_out, element_tween};
+use crate::ui::wash::Wash as _;
 use crate::ui::{segmented::segmented, tooltip};
 use guide::Topic;
 
@@ -63,8 +64,7 @@ fn chip(id: &'static str, glyph: &'static str, text: String, p: Palette) -> Stat
         .bg(p.background)
         .t_caption()
         .cursor_pointer()
-        .hover(|d| d.bg(p.surface_hover))
-        .active(|d| d.bg(p.surface_pressed))
+        .wash_press(p.surface_hover, p.surface_pressed)
         .child(icon(glyph, 16, p.primary))
         .child(text)
 }
@@ -81,8 +81,7 @@ fn square(id: &'static str, glyph: &'static str, side: f32, size: u32, tip: Stri
         .rounded(px(8.))
         .cursor_pointer()
         .when(on, |d| d.bg(p.surface_pressed))
-        .hover(|d| d.bg(p.surface_hover))
-        .active(|d| d.bg(p.surface_pressed))
+        .wash_press(p.surface_hover, p.surface_pressed)
         .child(icon(glyph, size, p.secondary))
         .tooltip(tooltip::text(tip))
 }
@@ -703,7 +702,7 @@ impl Canvas {
                         .bg(p.background)
                         .t_caption()
                         .cursor_pointer()
-                        .hover(|d| d.bg(p.surface_hover))
+                        .wash(p.surface_hover)
                         .child(text.clone())
                         .on_click(cx.listener(move |this, _, window, cx| this.add_words(&text, window, cx)))
                 })))
@@ -834,8 +833,7 @@ fn pill(id: SharedString, art: AnyElement, text: String, p: Palette) -> Stateful
         .bg(p.surface)
         .t_caption()
         .cursor_pointer()
-        .hover(|d| d.bg(p.surface_hover))
-        .active(|d| d.bg(p.surface_pressed))
+        .wash_press(p.surface_hover, p.surface_pressed)
         .child(div().flex_none().w(px(30.)).h(px(24.)).child(art))
         .child(div().flex_1().min_w_0().truncate().child(text))
 }

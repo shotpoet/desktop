@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::store::error_message;
+use crate::ui::wash::Wash as _;
 use shotpoet_player::{Player, PlayerState, Source};
 use std::path::PathBuf;
 
@@ -132,7 +133,7 @@ impl Canvas {
             .justify_center()
             .rounded_full()
             .cursor_pointer()
-            .hover(|d| d.bg(p.alpha2))
+            .wash(p.alpha2)
             .role(Role::Button)
             .aria_label(t(label))
             .tooltip(tooltip::text(t(label)))

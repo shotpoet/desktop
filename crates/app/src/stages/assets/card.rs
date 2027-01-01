@@ -17,6 +17,7 @@ use crate::store::{
     assets::{COVER_FADE, FINISH_HOLD, OpenRequest, Toast, asset_episodes, current_version, pending_version, spendable},
 };
 use crate::theme::{Palette, Typography};
+use crate::ui::wash::Wash as _;
 use crate::ui::{WindowCallback, compact_credits, icon};
 
 /// 网格列的最小宽度与列间距
@@ -228,7 +229,7 @@ impl AssetsStage {
             .t_body_strong()
             .whitespace_nowrap()
             .text_color(if disabled { p.disabled } else { p.accent })
-            .when(!disabled, |button| button.cursor_pointer().hover(|hover| hover.bg(alpha(p.accent, 0.08))))
+            .when(!disabled, |button| button.cursor_pointer().wash(alpha(p.accent, 0.08)))
             .child(label)
             .when_some(quote.as_ref().filter(|quote| quote.error.is_none() && quote.credits > 0), |button, quote| {
                 button.child(
@@ -421,7 +422,7 @@ impl AssetsStage {
             .when(asking, |card| card.child(self.ask_popup(p, &this)))
             .with_animation(
                 SharedString::from(format!("fade-{key}")),
-                Animation::new(std::time::Duration::from_millis(150)),
+                Animation::new(std::time::Duration::from_millis(220)).with_easing(crate::ui::motion::cubic_out),
                 |card, delta| card.opacity(delta),
             )
             .into_any_element()
@@ -449,7 +450,7 @@ impl AssetsStage {
                 .t_body()
                 .text_color(p.primary)
                 .opacity(if busy { 0.5 } else { 1.0 })
-                .when(!busy, |button| button.cursor_pointer().hover(|hover| hover.bg(p.alpha1)))
+                .when(!busy, |button| button.cursor_pointer().wash(p.alpha1))
         };
 
         div()
@@ -565,7 +566,7 @@ impl AssetsStage {
             .when(busy, |card| card.child(div().absolute().top(px(12.)).right(px(12.)).child(ring_spinner(p, 20.0, 1.0))))
             .with_animation(
                 SharedString::from(format!("fade-new-{}", kind.id())),
-                Animation::new(std::time::Duration::from_millis(150)),
+                Animation::new(std::time::Duration::from_millis(220)).with_easing(crate::ui::motion::cubic_out),
                 |card, delta| card.opacity(delta),
             )
             .into_any_element()

@@ -264,8 +264,8 @@ impl Canvas {
             );
         }
         let target = cx.entity().downgrade();
-        Some(ui::dialog::modal(window, p, body.child(buttons), move |_, cx| {
-            let _ = target.update(cx, |this, cx| this.dismiss_pose(cx));
+        Some(ui::dialog::modal(window, p, body.child(buttons), move |window, cx| {
+            let _ = target.update(cx, |_, cx| ui::dialog::leave_in(window, cx, |this, _, cx| this.dismiss_pose(cx)));
         }))
     }
 

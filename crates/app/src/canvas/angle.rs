@@ -3,6 +3,7 @@
 mod orbit;
 mod settings;
 
+use crate::ui::wash::Wash as _;
 use std::{
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
@@ -365,7 +366,7 @@ impl Camera {
             .cursor_pointer()
             .bg(if on { p.primary } else { p.background })
             .text_color(if on { p.surface } else { p.primary })
-            .when(!on, |d| d.hover(|d| d.bg(p.surface_hover)).t_body())
+            .when(!on, |d| d.wash(p.surface_hover).t_body())
             .when(on, |d| d.t_body_strong())
             .tooltip(tooltip::text(label.clone()))
             .child(div().min_w_0().truncate().child(label))

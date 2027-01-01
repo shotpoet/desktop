@@ -1,6 +1,7 @@
 //! 导演台的对象、机位、关键帧和画幅控制
 
 use super::*;
+use crate::ui::wash::Wash as _;
 use fields::Field;
 use scene::{COLORS, JOINTS, MOVES, POSES, RATIOS, add_object, move_keys, name_for, pose};
 
@@ -22,7 +23,7 @@ fn choice(id: impl Into<ElementId>, text: String, selected: bool, p: Palette) ->
         .flex_none()
         .bg(if selected { p.surface_pressed } else { p.alpha1 })
         .text_color(if selected { p.accent } else { p.primary })
-        .hover(|e| e.bg(p.surface_hover))
+        .wash(p.surface_hover)
         .child(text)
 }
 
@@ -185,7 +186,7 @@ impl Canvas {
                     .gap(px(8.))
                     .cursor_pointer()
                     .when(d.item == Some(i), |s| s.bg(p.surface_pressed))
-                    .hover(|s| s.bg(p.surface_hover))
+                    .wash(p.surface_hover)
                     .child(div().size(px(11.)).rounded_full().bg(rgb(color)))
                     .child(div().min_w_0().flex_1().truncate().t_small().child(scene::item_name(item)))
                     .on_click(cx.listener(move |this, _, window, cx| {

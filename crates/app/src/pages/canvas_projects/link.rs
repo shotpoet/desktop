@@ -107,21 +107,21 @@ impl Render for LinkEntry {
                         .gap(px(8.))
                         .child(
                             button::outline("canvas-link-cancel", t("common.cancel"))
-                                .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                                .on_click(cx.listener(|_, _, window, cx| dialog::leave_in(window, cx, |this, _, cx| this.close(cx)))),
                         )
                         .child(
                             button::dark("canvas-link-open", t("canvasLink.go")).on_click(cx.listener(|this, _, _, cx| this.accept(cx))),
                         ),
                 )
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape" {
                         cx.stop_propagation();
-                        this.close(cx);
+                        dialog::leave_in(window, cx, |this, _, cx| this.close(cx));
                     }
                 }));
             let this = cx.weak_entity();
-            root = root.child(dialog::modal(window, p, panel, move |_, cx| {
-                let _ = this.update(cx, |view, cx| view.close(cx));
+            root = root.child(dialog::modal(window, p, panel, move |window, cx| {
+                let _ = this.update(cx, |_, cx| dialog::leave_in(window, cx, |this, _, cx| this.close(cx)));
             }));
         }
         root

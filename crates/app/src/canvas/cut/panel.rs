@@ -3,6 +3,7 @@
 use super::*;
 use crate::canvas::panels::resources::Item as Resource;
 use crate::stages::editing::{RATIOS, RoughDialog};
+use crate::ui::wash::Wash as _;
 use crate::ui::{
     menu::{self, MenuView},
     popup::BoundsCell,
@@ -398,7 +399,7 @@ impl Canvas {
             .px(px(10.))
             .rounded(px(10.))
             .bg(p.surface_hover)
-            .hover(|d| d.bg(p.alpha2))
+            .wash(p.alpha2)
             .cursor_pointer()
             .t_small()
             .child(label)

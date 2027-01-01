@@ -4,6 +4,7 @@ use super::progress::{Picture, cast, elements};
 use super::view::{link, press, square};
 use super::*;
 use crate::canvas::layout::{media, output_ready, preview};
+use crate::ui::wash::Wash as _;
 use crate::ui::{
     dialog::nested,
     motion::{cubic_out, element_tween},
@@ -124,7 +125,7 @@ impl Canvas {
                             .size(px(24.))
                             .rounded(px(8.))
                             .when(!empty, |d| {
-                                d.cursor_pointer().hover(|d| d.bg(p.surface_pressed)).on_click(cx.listener(move |this, _, _, cx| {
+                                d.cursor_pointer().wash(p.surface_pressed).on_click(cx.listener(move |this, _, _, cx| {
                                     let Some(sheet) = &mut this.inspector.sheet else { return };
                                     if !sheet.folded.remove(group) {
                                         sheet.folded.insert(group);

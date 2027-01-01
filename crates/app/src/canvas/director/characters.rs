@@ -42,6 +42,7 @@ pub(super) fn cast(scene: &Value, nodes: &[Value]) -> Vec<Picture> {
 }
 
 use crate::ui::popup::{self, Align, BoundsCell, Place, Side};
+use crate::ui::wash::Wash as _;
 
 #[derive(Clone)]
 pub(super) struct Picker {
@@ -135,15 +136,13 @@ impl Canvas {
             .items_center()
             .t_small()
             .text_color(p.secondary)
+            .when(!self.read_only, |d| d.wash(p.surface_hover))
             .child(self.character_thumb(bound.as_ref(), 36., p, cx))
             .child(div().truncate().flex_1().child(name))
             .when(!self.read_only, |d| {
                 let opening = picker.clone();
-                d.cursor_pointer()
-                    .hover(|e| e.bg(p.surface_hover))
-                    .role(Role::Button)
-                    .aria_label(title(if linked { "changeImage" } else { "chooseImage" }))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                d.cursor_pointer().role(Role::Button).aria_label(title(if linked { "changeImage" } else { "chooseImage" })).on_click(
+                    cx.listener(move |this, _, _, cx| {
                         if !this.read_only
                             && let Some(d) = &mut this.director
                             && opening.current(d).is_some()
@@ -153,7 +152,8 @@ impl Canvas {
                             d.picking = Some(next);
                             cx.notify();
                         }
-                    }))
+                    }),
+                )
             });
         div().h_flex().gap(px(6.)).items_center().flex_none().child(trigger).when(linked && !self.read_only, |row| {
             row.child(tool("director-unlink", "close", "canvas.projects.unlink", false, p).on_click(cx.listener(
@@ -187,7 +187,7 @@ impl Canvas {
                     .p(px(2.))
                     .flex_none()
                     .when(chosen, |tile| tile.bg(p.accent))
-                    .when(!chosen, |tile| tile.hover(|e| e.bg(p.surface_pressed)))
+                    .when(!chosen, |tile| tile.wash(p.surface_pressed))
                     .child(self.character_thumb(Some(&pic), 56., p, cx))
                     .on_click(cx.listener(move |this, _, window, cx| this.choose_character(&picker, Some(&pic), window, cx))),
             );

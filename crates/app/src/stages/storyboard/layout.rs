@@ -12,6 +12,7 @@ use crate::i18n::{t, translate_server};
 use crate::images::Thumb;
 use crate::store::assets::thumb;
 use crate::theme::{Palette, ThemeExt, Typography};
+use crate::ui::wash::Wash as _;
 use crate::ui::{ai_label, icon};
 
 struct FrameImage {
@@ -212,13 +213,12 @@ impl SegmentBlock {
                             .t_caption()
                             .tabular()
                             .text_color(if busy { p.disabled } else { p.secondary })
+                            .when(!busy, |el| el.wash(p.surface_pressed))
                             .child(div().max_w(px(40.)).truncate().child(format!("v{}", shown.number)))
                             .child(icon("chevron-down", 16, p.secondary))
                             .when(!open, |el| el.tip(format!("{} · v{}", t("agent.storyboard.layoutVersions"), shown.number), p))
                             .when(!busy, |el| {
-                                el.cursor_pointer()
-                                    .hover(|s| s.bg(p.surface_pressed))
-                                    .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(BlockMenu::LayoutVersions, cx)))
+                                el.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.toggle_menu(BlockMenu::LayoutVersions, cx)))
                             }),
                     )
                     .when(open, |el| el.child(self.layout_versions(&versions, adopted, p, cx))),
@@ -268,7 +268,7 @@ impl SegmentBlock {
                     .justify_center()
                     .rounded(px(9.))
                     .cursor_pointer()
-                    .hover(|el| el.bg(p.surface_hover))
+                    .wash(p.surface_hover)
                     .tip(t("common.close"), p)
                     .child(icon("close", 16, p.secondary))
                     .on_click(cx.listener(|this, _, _, cx| {

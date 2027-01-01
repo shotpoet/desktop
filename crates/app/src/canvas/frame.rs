@@ -7,6 +7,7 @@ use crate::ui::menu::{Entry, Item, MenuEvent, MenuView};
 use crate::ui::number::integer;
 use crate::ui::popup::{Align, BoundsCell, Place, Side};
 use crate::ui::switch::switch;
+use crate::ui::wash::Wash as _;
 use gpui_kit::component::input::Input;
 
 mod tabs;
@@ -34,8 +35,7 @@ pub(super) fn bar_button(id: impl Into<ElementId>, glyph: &str, tip: String, on:
         .rounded(px(8.))
         .cursor_pointer()
         .when(on, |button| button.bg(p.surface_hover))
-        .hover(|button| button.bg(p.surface_hover))
-        .active(|button| button.bg(p.surface_pressed))
+        .wash_press(p.surface_hover, p.surface_pressed)
         .child(icon(glyph, 20, if on { p.primary } else { p.secondary }))
         .tooltip(ui::tooltip::text(tip))
 }
@@ -192,7 +192,7 @@ impl Canvas {
                     .t_caption()
                     .text_color(p.secondary)
                     .cursor_pointer()
-                    .hover(|team| team.bg(p.surface_hover))
+                    .wash(p.surface_hover)
                     .child(icon("group", 16, p.secondary))
                     .child(div().min_w_0().truncate().child(name))
                     .on_click(cx.listener(|this, _, _, cx| this.open_team(cx)))
@@ -246,7 +246,7 @@ impl Canvas {
             .border_color(p.border)
             .bg(if active { p.surface_hover } else { p.surface })
             .cursor_pointer()
-            .hover(|button| button.bg(p.surface_hover))
+            .wash(p.surface_hover)
             .t_body_strong()
             .tabular()
             .text_color(p.secondary)
@@ -290,7 +290,7 @@ impl Canvas {
             .justify_center()
             .rounded_full()
             .cursor_pointer()
-            .hover(|button| button.bg(p.surface_hover))
+            .wash(p.surface_hover)
             .child(self.controls.account.track())
             .child(avatar(28., &name, store.acct.avatar.clone(), Tone::Primary, p))
             .tooltip(ui::tooltip::text(t("nav.manageAccount")))
@@ -327,8 +327,7 @@ impl Canvas {
                 .justify_center()
                 .rounded(px(8.))
                 .cursor_pointer()
-                .hover(|button| button.bg(p.surface_hover))
-                .active(|button| button.bg(p.surface_pressed))
+                .wash_press(p.surface_hover, p.surface_pressed)
                 .child(icon(glyph, 20, color))
                 .tooltip(ui::tooltip::text(tip))
         };
@@ -346,7 +345,7 @@ impl Canvas {
             .gap(px(6.))
             .rounded(px(8.))
             .cursor_pointer()
-            .hover(|button| button.bg(p.surface_hover))
+            .wash(p.surface_hover)
             .child(self.controls.pointer.track())
             .child(icon(if self.hand { "hand" } else { "select" }, 20, p.primary))
             .child(icon("chevron-down", 16, p.primary))
@@ -365,7 +364,7 @@ impl Canvas {
             .pr(px(8.))
             .rounded(px(8.))
             .cursor_pointer()
-            .hover(|button| button.bg(p.surface_hover))
+            .wash(p.surface_hover)
             .t_body()
             .tabular()
             .child(self.controls.zoom.track())
@@ -392,11 +391,11 @@ impl Canvas {
             .child(divide())
             .when(!self.read_only, |bar| {
                 bar.child(
-                    tool("board-undo", "undo", t("canvas.history.undo"), step(self.undo.is_empty() && !self.busy))
+                    tool("board-undo", "undo", t("canvas.history.undo"), step(self.undo.is_empty()))
                         .on_click(cx.listener(|this, _, _, cx| this.history(true, cx))),
                 )
                 .child(
-                    tool("board-redo", "redo", t("canvas.history.redo"), step(self.redo.is_empty() && !self.busy))
+                    tool("board-redo", "redo", t("canvas.history.redo"), step(self.redo.is_empty()))
                         .on_click(cx.listener(|this, _, _, cx| this.history(false, cx))),
                 )
                 .child(divide())
@@ -447,7 +446,7 @@ impl Canvas {
                 .rounded(px(12.))
                 .t_body()
                 .cursor_pointer()
-                .hover(|row| row.bg(p.surface_hover))
+                .wash(p.surface_hover)
         };
         let line = || div().h(px(1.)).mx(px(16.)).my(px(8.)).bg(p.border);
         let command = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" };
@@ -606,7 +605,7 @@ impl Canvas {
                     .text_color(p.secondary)
                     .cursor_pointer()
                     .occlude()
-                    .hover(|card| card.bg(p.surface_hover))
+                    .wash(p.surface_hover)
                     .child(icon(glyph, 24, p.secondary))
                     .child(t(label))
                     .on_click(cx.listener(move |this, _, _, cx| {

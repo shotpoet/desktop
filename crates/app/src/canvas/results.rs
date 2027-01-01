@@ -4,6 +4,7 @@ mod change;
 
 use super::*;
 use crate::ui::popup::{self, Align, BoundsCell, Place, Side};
+use crate::ui::wash::Wash as _;
 pub(super) use change::Choice;
 
 #[derive(Clone, PartialEq)]
@@ -162,13 +163,14 @@ impl Canvas {
                         .h(px(30.))
                         .px(px(10.))
                         .rounded(px(9.))
+                        .when(!self.read_only && !locked && !self.busy, |el| el.wash(p.surface_hover))
                         .bg(p.background)
                         .h_flex()
                         .items_center()
                         .gap(px(4.))
                         .child(div().flex_1().truncate().child(label))
                         .when(!self.read_only && !locked && !self.busy, |el| {
-                            el.child(icon("chevron-down", 14, p.secondary)).cursor_pointer().hover(|s| s.bg(p.surface_hover)).on_click(
+                            el.child(icon("chevron-down", 14, p.secondary)).cursor_pointer().on_click(
                                 cx.listener(move |this, _, window, cx| this.open_results(source.clone(), bounds.get(), window, cx)),
                             )
                         }),
@@ -196,14 +198,13 @@ impl Canvas {
                 .items_center()
                 .justify_center()
                 .rounded(px(9.))
+                .when(enabled && target.is_some(), |el| el.wash(p.on_image.opacity(0.14)))
                 .child(icon(glyph, 16, p.on_image))
                 .tooltip(ui::tooltip::text(t(tip)))
                 .when(!enabled || target.is_none(), |d| d.opacity(0.38))
                 .when_some(target.filter(|_| enabled), |d, target| {
                     let index = target.index;
-                    d.cursor_pointer()
-                        .hover(|d| d.bg(p.on_image.opacity(0.14)))
-                        .on_click(cx.listener(move |this, _, window, cx| this.choose_result(&source, index, window, cx)))
+                    d.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| this.choose_result(&source, index, window, cx)))
                 })
         };
         let bounds = BoundsCell::default();

@@ -1,5 +1,6 @@
 //! 素材面板的转场、特效与调节页，与属性面板里的效果、蒙版、抠像、防抖等分组
 
+use crate::ui::wash::Wash as _;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -109,7 +110,7 @@ fn chip(id: impl Into<ElementId>, label: String, active: bool, p: Palette) -> St
         .text_color(p.primary)
         .cursor_pointer()
         .when(active, |chip| chip.shadow(vec![inset_ring2(p.accent)]))
-        .hover(move |style| style.bg(p.surface_pressed))
+        .wash(p.surface_pressed)
         .child(div().min_w_0().truncate().child(label.clone()))
         .tip(label)
 }

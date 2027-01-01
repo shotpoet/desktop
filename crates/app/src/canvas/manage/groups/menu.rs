@@ -1,6 +1,7 @@
 //! 选中节点加入指定编组、移出某个编组，以及未编组节点的临时筛选
 
 use super::*;
+use crate::ui::wash::Wash as _;
 
 pub(in crate::canvas) enum Menu {
     One(Value),
@@ -20,7 +21,7 @@ fn name_row(group: &Value, text: String, p: Palette) -> Stateful<Div> {
         .px(px(12.))
         .rounded(px(8.))
         .cursor_pointer()
-        .hover(|b| b.bg(p.surface_hover))
+        .wash(p.surface_hover)
         .tooltip(ui::tooltip::text(text.clone()))
         .child(div().size(px(9.)).flex_none().rounded_full().bg(color))
         .child(div().t_body().flex_1().min_w_0().truncate().child(text))

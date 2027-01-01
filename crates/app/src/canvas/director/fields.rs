@@ -1,6 +1,7 @@
 //! 属性输入始终绑定到原对象和关键帧。拖动滑块沿用视口手柄的撤销与协作规则
 
 use super::*;
+use crate::ui::wash::Wash as _;
 use gpui_kit::base::actions::{SelectDown, SelectUp};
 use gpui_kit::component::input::{Escape, MoveDown, MoveUp};
 
@@ -270,7 +271,7 @@ impl Canvas {
                 .role(Role::Button)
                 .aria_label(format!("{name} {glyph}"))
                 .cursor_pointer()
-                .hover(|d| d.bg(p.surface_hover))
+                .wash(p.surface_hover)
                 .child(glyph)
                 .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                     this.focus.focus(window, cx);
@@ -308,7 +309,7 @@ impl Canvas {
                 .tabular()
                 .role(Role::Button)
                 .aria_label(format!("{name} {text}"))
-                .hover(|d| d.bg(p.surface_hover))
+                .wash(p.surface_hover)
                 .child(text.clone())
                 .on_click(cx.listener(move |this, _, window, cx| this.start_number(&key, window, cx)))
                 .into_any_element()

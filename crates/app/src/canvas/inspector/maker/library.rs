@@ -10,6 +10,7 @@ use crate::ui::motion::enter;
 use crate::ui::paper::pulse;
 use crate::ui::picker::{GAP, INSET, Sheet, Tile, dropdown, sunken_search};
 use crate::ui::popup::CellMap;
+use crate::ui::wash::Wash as _;
 
 const EFFECT_KINDS: [&str; 4] = ["light", "particle", "dream", "material"];
 const ROLE_TAGS: [(&str, &[&str]); 3] =
@@ -273,7 +274,7 @@ impl Library {
             .rounded(px(8.))
             .bg(rgb(0x34332F))
             .cursor_pointer()
-            .hover(|d| d.bg(rgb(0x4A4842)))
+            .wash(rgb(0x4A4842))
             .child(at.track())
             .child(icon("more", 16, p.on_image))
             .on_click(cx.listener(move |this, _, window, cx| {

@@ -1,5 +1,6 @@
 //! 固定在输入框上方的待处理卡片：问答卡、剧本确认卡、计划卡与结果组卡
 
+use crate::ui::wash::Wash as _;
 use std::collections::{BTreeMap, HashMap};
 
 use gpui_kit::base::StyledExt as _;
@@ -424,7 +425,7 @@ impl ChatPanel {
                 .t_body()
                 .text_color(p.secondary)
                 .when(selected, |s| s.bg(p.surface_hover))
-                .when(!selected && !busy, |s| s.hover(|s| s.bg(p.alpha1)))
+                .when(!selected && !busy, |s| s.wash(p.alpha1))
                 .when(!busy, |s| s.cursor_pointer())
                 .child(div().min_w_0().child(label))
                 .when(selected, |s| s.child(div().absolute().top(px(10.)).right(px(8.)).child(icon("check", 16, p.accent))))
@@ -673,7 +674,7 @@ impl ChatPanel {
                             .justify_center()
                             .rounded(px(8.))
                             .cursor_pointer()
-                            .hover(|s| s.bg(p.surface_hover))
+                            .wash(p.surface_hover)
                             .child(icon("close", 16, p.secondary))
                             .tip(t("common.cancel"))
                             .on_click(cx.listener(move |this, _, _, cx| on_cancel(this, cx))),
@@ -785,7 +786,7 @@ impl ChatPanel {
                                         .t_body()
                                         .text_color(p.accent)
                                         .cursor_pointer()
-                                        .hover(|s| s.bg(p.alpha1))
+                                        .wash(p.alpha1)
                                         .child(t("agent.cards.more"))
                                         .child(
                                             icon("chevron-left", 20, p.accent).with_transformation(Transformation::rotate(percentage(0.5))),
@@ -1059,7 +1060,7 @@ impl ChatPanel {
                                                 .items_center()
                                                 .justify_center()
                                                 .rounded(px(4.))
-                                                .when(!busy, |s| s.cursor_pointer().hover(|s| s.bg(p.alpha1)))
+                                                .when(!busy, |s| s.cursor_pointer().wash(p.alpha1))
                                                 .child(sound_icon(
                                                     item.muted || unsupported,
                                                     if unsupported {
@@ -1627,7 +1628,7 @@ impl ChatPanel {
                                                 .t_body()
                                                 .text_color(p.accent)
                                                 .cursor_pointer()
-                                                .hover(|s| s.bg(p.alpha1))
+                                                .wash(p.alpha1)
                                                 .child(t("agent.cards.view"))
                                                 .child(
                                                     icon("chevron-left", 20, p.accent)

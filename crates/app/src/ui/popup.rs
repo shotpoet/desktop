@@ -1,10 +1,30 @@
 //! 弹层定位：弹出菜单、浮层与子菜单共用；弹层画在最上层，窗口大小的透明遮罩接收窗口内的按下并关闭弹层
 
-use std::{cell::Cell, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
 
 use gpui_kit::*;
 
-use crate::ui::motion::cubic_out;
+use crate::ui::motion::{self, cubic_out, ease_out, element_tween};
+
+/// 弹层消失的时长
+const LEAVE_MS: u64 = 140;
+
+thread_local! {
+    /// 正在显示的弹层，按打开的先后排列，值为真时正在消失
+    static OPEN: RefCell<Vec<WeakEntity<bool>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// 最上面的弹层淡出后执行 `then`，没有弹层时直接执行；用于一定会关闭弹层的操作
+pub fn leave(window: &mut Window, cx: &mut App, then: impl FnOnce(&mut Window, &mut App) + 'static) {
+    match OPEN.with_borrow(|open| open.iter().rev().find_map(WeakEntity::upgrade)) {
+        Some(leaving) => motion::leave(&leaving, LEAVE_MS, window, cx, then),
+        None => window.defer(cx, then),
+    }
+}
 
 /// 触发元素的位置：绘制时记录，弹层据此定位；触发元素须是 `relative` 的并包含 `track()`
 #[derive(Clone, Default)]
@@ -75,7 +95,7 @@ impl Place {
 
 /// 在触发元素的 `target` 旁显示 `child`，位置规则同 Base UI 的弹层：优先放在 `place.side`，放不下时换到对侧，
 /// 再放不下依次试右侧与左侧，都放不下取溢出最少的一侧；沿对齐方向的位置内缩到窗口边缘 8 以内。
-/// 窗口内其他位置按下时调用 `on_dismiss`
+/// 窗口内其他位置按下或按 Esc 时淡出，随后调用 `on_dismiss`
 pub fn popup(
     window: &mut Window,
     cx: &mut App,
@@ -92,8 +112,19 @@ pub fn popup(
         handle
     });
     let handle = focus.read(cx).clone();
+    // 同一视图里可以叠放几个弹层，按触发元素的位置区分
+    let spot = (f32::from(target.origin.x) as i32, f32::from(target.origin.y) as i32);
+    let key = |name: &str| SharedString::from(format!("popup-{name}-{}-{}", spot.0, spot.1));
+    let leaving = window.use_keyed_state(key("leaving"), cx, |_, _| false);
+    let gone = *leaving.read(cx);
+    let shown = element_tween(window, cx, key("shown"), if gone { 0. } else { 1. }, LEAVE_MS, ease_out);
+    OPEN.with_borrow_mut(|open| motion::enlist(open, &leaving));
     let on_dismiss = Rc::new(on_dismiss);
-    let esc = on_dismiss.clone();
+    let dismiss = Rc::new(move |window: &mut Window, cx: &mut App| {
+        let on_dismiss = on_dismiss.clone();
+        motion::leave(&leaving, LEAVE_MS, window, cx, move |window, cx| on_dismiss(window, cx));
+    });
+    let esc = dismiss.clone();
 
     deferred(
         anchored().position(point(px(0.), px(0.))).anchor(Anchor::TopLeft).child(
@@ -103,10 +134,7 @@ pub fn popup(
                 .w(size.width)
                 .h(size.height)
                 .occlude()
-                .on_mouse_down(MouseButton::Left, {
-                    let on_dismiss = on_dismiss.clone();
-                    move |_, window, cx| on_dismiss(window, cx)
-                })
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| dismiss(window, cx))
                 .on_key_down(move |event, window, cx| {
                     if event.keystroke.key == "escape" {
                         cx.stop_propagation();
@@ -125,7 +153,7 @@ pub fn popup(
                                 Animation::new(Duration::from_millis(220)).with_easing(cubic_out),
                                 move |element, t| {
                                     let shift = px(6. * (1. - t));
-                                    let element = element.opacity(t);
+                                    let element = element.opacity(t * shown);
 
                                     match place.side {
                                         Side::Below => element.top(-shift),
@@ -138,7 +166,9 @@ pub fn popup(
                     ),
                     target,
                     place,
-                }),
+                })
+                // 消失期间不再响应点击
+                .children(gone.then(|| div().absolute().top_0().left_0().size_full().occlude())),
         ),
     )
     .with_priority(20)

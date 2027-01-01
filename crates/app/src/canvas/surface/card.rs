@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::ui::popup::BoundsCell;
+use crate::ui::wash::Wash as _;
 
 /// 卡面圆角与媒体内缩在小尺寸下按短边收敛
 const RADIUS: f32 = 16.;
@@ -147,7 +148,7 @@ impl Canvas {
                 .justify_center()
                 .rounded(px(9.))
                 .cursor_pointer()
-                .hover(|d| d.bg(p.on_image.opacity(0.14)))
+                .wash(p.on_image.opacity(0.14))
                 .child(icon(glyph, 16, p.on_image))
                 .tooltip(ui::tooltip::text(t(label)))
         };

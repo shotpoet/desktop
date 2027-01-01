@@ -331,7 +331,14 @@ impl Canvas {
         if self.closing || self.close_guard.confirming(cx) || self.block_preset_exit(cx) || self.confirm_preset_discard(cx) {
             return;
         }
-        self.finish_dismiss_preset(window, cx);
+        // 返回列表时弹窗保持打开
+        let back = self
+            .inspector
+            .presets
+            .session
+            .as_ref()
+            .is_some_and(|session| matches!(&session.stage, Stage::Form(Form { back: true, .. }) | Stage::Delete(_)));
+        if back { self.finish_dismiss_preset(window, cx) } else { crate::ui::dialog::leave_in(window, cx, Self::finish_dismiss_preset) }
     }
 
     fn finish_dismiss_preset(&mut self, window: &mut Window, cx: &mut Context<Self>) {

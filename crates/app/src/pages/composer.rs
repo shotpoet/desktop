@@ -22,6 +22,7 @@ use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::menu::{Entry, Item, MenuEvent, MenuView, card, show};
 use crate::ui::motion::{cubic_out, element_tween, tween};
 use crate::ui::popup::{Align, BoundsCell, Place, Side, popup};
+use crate::ui::wash::Wash as _;
 use crate::ui::{icon, tooltip};
 
 /// 本机文件合计不超过 40 MB，与后端一致
@@ -354,6 +355,7 @@ impl StartComposer {
             let remove = path.clone();
 
             div()
+                .id(("composer-file", index))
                 .h(px(36.))
                 .flex_none()
                 .h_flex()
@@ -363,7 +365,7 @@ impl StartComposer {
                 .pr(px(6.))
                 .rounded(px(12.))
                 .t_body()
-                .hover(|row| row.bg(p.surface_hover))
+                .wash(p.surface_hover)
                 .child(icon(glyph, 20, p.primary))
                 .child(div().flex_1().min_w_0().truncate().child(name.clone()))
                 .child(
@@ -376,7 +378,7 @@ impl StartComposer {
                         .justify_center()
                         .rounded(px(8.))
                         .cursor_pointer()
-                        .hover(|button| button.bg(p.alpha2))
+                        .wash(p.alpha2)
                         .tooltip(tooltip::text(t_with("agent.composer.remove", &[("name", name)])))
                         .child(icon("close", 14, p.secondary))
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -464,8 +466,7 @@ pub(super) fn tool(id: &'static str, glyph: &'static str, label: String, active:
         .rounded(px(10.))
         .cursor_pointer()
         .when(active, |button| button.bg(p.alpha1))
-        .hover(|button| button.bg(p.alpha1))
-        .active(|button| button.bg(p.alpha2))
+        .wash_press(p.alpha1, p.alpha2)
         .when(!active, |button| button.tooltip(tooltip::text(label)))
         .child(icon(glyph, 20, p.secondary))
 }
@@ -504,7 +505,7 @@ fn chip(
                 .justify_center()
                 .rounded(px(6.))
                 .cursor_pointer()
-                .hover(|button| button.bg(p.alpha2))
+                .wash(p.alpha2)
                 .tooltip(tooltip::text(t_with("agent.composer.remove", &[("name", name)])))
                 .child(icon("close", 12, color))
                 .on_click(on_remove),
@@ -605,7 +606,7 @@ impl Render for StartComposer {
                 .border_1()
                 .border_color(p.panel_border())
                 .cursor_pointer()
-                .hover(|button| button.bg(p.surface_pressed))
+                .wash(p.surface_pressed)
                 .tooltip(tooltip::text(t("agent.composer.attach")))
                 .child(icon("plus", 16, p.secondary))
                 .on_click(cx.listener(|this, _, window, cx| {

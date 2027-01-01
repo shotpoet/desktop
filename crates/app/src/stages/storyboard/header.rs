@@ -12,6 +12,7 @@ use crate::i18n::{t, t_with};
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
 use crate::ui::model_icon::model_icon;
+use crate::ui::wash::Wash as _;
 
 #[derive(Default)]
 pub(super) struct Header {
@@ -32,7 +33,7 @@ pub fn pill(id: impl Into<ElementId>, open: bool, p: Palette) -> Stateful<Div> {
         .cursor_pointer()
         .text_color(p.primary)
         .when(open, |el| el.bg(p.alpha1))
-        .hover(|el| el.bg(p.alpha1))
+        .wash(p.alpha1)
 }
 
 impl StoryboardStage {
@@ -195,7 +196,7 @@ impl StoryboardStage {
             .justify_center()
             .rounded(px(10.))
             .cursor_pointer()
-            .hover(|el| el.bg(p.alpha1))
+            .wash(p.alpha1)
             .tip(t(if locked { "agent.storyboard.locked" } else { "agent.storyboard.unlocked" }), p)
             .child(icon(if locked { "lock" } else { "unlock" }, 20, p.secondary))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -353,7 +354,7 @@ impl StoryboardStage {
                 .rounded(px(10.))
                 .cursor_pointer()
                 .opacity(if syncing { 0.4 } else { 1. })
-                .hover(|el| el.bg(p.alpha1))
+                .wash(p.alpha1)
                 .tip(t("agent.storyboard.sync"), p)
                 .child(icon("sync", 16, p.tertiary))
                 .child(div().absolute().top(px(8.)).right(px(8.)).w(px(6.)).h(px(6.)).rounded_full().bg(p.warning))

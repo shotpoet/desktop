@@ -10,6 +10,7 @@ use super::timeline::Tint;
 use crate::i18n::{t, t_with};
 use crate::theme::{Palette, Typography};
 use crate::ui::icon;
+use crate::ui::wash::Wash as _;
 
 /// 素材面板里示意文字样式用的字体
 fn sample_font(style: &TextStyle) -> Font {
@@ -53,7 +54,7 @@ impl EditingStage {
                 .rounded(px(8.))
                 .bg(p.background)
                 .cursor_pointer()
-                .hover(move |style| style.bg(p.surface_hover))
+                .wash(p.surface_hover)
                 .child(
                     div()
                         .truncate()
@@ -160,7 +161,7 @@ impl EditingStage {
                 .rounded(px(8.))
                 .t_caption()
                 .text_color(if enabled || busy { p.primary } else { p.disabled })
-                .when(enabled, |row| row.cursor_pointer().hover(move |style| style.bg(p.surface_hover)))
+                .when(enabled, |row| row.cursor_pointer().wash(p.surface_hover))
                 .child(div().size(px(36.)).flex_none().flex().items_center().justify_center().rounded(px(8.)).bg(tone.back).child(icon(
                     name,
                     18,

@@ -3,6 +3,7 @@
 use super::*;
 use crate::canvas::{edit::custom_title, surface::named_tool};
 use crate::i18n::translate_server;
+use crate::ui::wash::Wash as _;
 use crate::ui::{popup, tooltip};
 
 #[derive(Default)]
@@ -173,7 +174,7 @@ impl Canvas {
             .rounded(px(10.))
             .cursor_pointer()
             .when(queue.open, |el| el.bg(p.alpha2))
-            .hover(|el| el.bg(p.surface_hover))
+            .wash(p.surface_hover)
             .t_caption()
             .tabular()
             .text_color(if warning { p.warning } else { p.primary })
@@ -295,6 +296,7 @@ impl Canvas {
             .rounded(px(10.))
             .when(issue || !visible, |el| el.v_flex().py(px(6.)).gap(px(2.)))
             .when(!issue && visible, |el| el.h_flex().h(px(34.)).items_center().gap(px(8.)))
+            .when(visible, |el| el.wash(p.surface_hover))
             .child(
                 div()
                     .min_w_0()
@@ -306,7 +308,7 @@ impl Canvas {
             )
             .child(div().flex_none().t_caption().text_color(if issue { p.warning } else { p.tertiary }).child(state))
             .when(visible, |el| {
-                el.cursor_pointer().hover(|el| el.bg(p.surface_hover)).on_click(cx.listener(move |this, _, window, cx| {
+                el.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
                     let Some(current) = this.current_run(&run) else { return };
                     if this.boxes.contains_key(&id)
                         && array(&current["members"]).iter().any(|m| m["node"] == id && m["status"] != "launched")
@@ -329,7 +331,7 @@ fn queue_action(id: &'static str, label: String, disabled: bool, p: Palette) -> 
         .rounded(px(10.))
         .t_body()
         .truncate()
-        .when(!disabled, |el| el.cursor_pointer().hover(|el| el.bg(p.surface_hover)))
+        .when(!disabled, |el| el.cursor_pointer().wash(p.surface_hover))
         .text_color(if disabled { p.tertiary } else { p.primary })
         .tooltip(tooltip::text(label.clone()))
         .child(label)

@@ -20,6 +20,7 @@ use crate::images::Thumb;
 use crate::store::editing::{DEFAULT_ZOOM, FPS, ZOOM_RANGE, edit_id};
 use crate::theme::{Palette, Typography};
 use crate::ui::icon;
+use crate::ui::wash::Wash as _;
 
 /// 拖动或框选时指针离两端多近开始滚动，与每次滚动的距离
 const EDGE_ZONE: f32 = 32.;
@@ -1654,7 +1655,7 @@ impl EditingStage {
                 .justify_center()
                 .rounded(px(6.))
                 .cursor_pointer()
-                .hover(move |style| style.bg(p.surface_hover))
+                .wash(p.surface_hover)
                 .child(icon(name, 16, if on { p.accent } else { p.primary }))
                 .tip(label)
         };

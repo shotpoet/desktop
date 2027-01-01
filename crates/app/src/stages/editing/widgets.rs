@@ -13,6 +13,7 @@ use crate::i18n::{Language, language};
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::motion::{cubic_out, element_tween};
 use crate::ui::popup::BoundsCell;
+use crate::ui::wash::Wash as _;
 use crate::ui::{icon, tooltip};
 
 /// 1px 内描边：`inset-ring`
@@ -61,9 +62,7 @@ pub fn tool_button(
         .justify_center()
         .rounded(px(8.))
         .when(active, |button| button.bg(p.surface_hover))
-        .when(!disabled, |button| {
-            button.cursor_pointer().hover(move |style| style.bg(p.surface_hover)).active(move |style| style.bg(p.surface_pressed))
-        })
+        .when(!disabled, |button| button.cursor_pointer().wash_press(p.surface_hover, p.surface_pressed))
         .child(icon(name, 20, color));
 
     match shortcut {
@@ -83,8 +82,7 @@ pub fn small_tool(id: impl Into<ElementId>, name: &str, label: String, p: Palett
         .justify_center()
         .rounded(px(8.))
         .cursor_pointer()
-        .hover(move |style| style.bg(p.surface_hover))
-        .active(move |style| style.bg(p.surface_pressed))
+        .wash_press(p.surface_hover, p.surface_pressed)
         .child(icon(name, 18, p.secondary))
         .tip(label)
 }
@@ -109,8 +107,8 @@ pub fn drop_button(id: impl Into<ElementId>, label: impl IntoElement, filled: bo
         .text_color(p.primary)
         .whitespace_nowrap()
         .cursor_pointer()
-        .when(filled, |button| button.bg(p.surface_hover).hover(move |style| style.bg(p.surface_pressed)))
-        .when(!filled, |button| button.hover(move |style| style.bg(p.surface_hover)))
+        .when(filled, |button| button.bg(p.surface_hover).wash(p.surface_pressed))
+        .when(!filled, |button| button.wash(p.surface_hover))
         .child(div().min_w_0().truncate().child(label))
         .child(icon("chevron-down", 16, p.primary))
 }
@@ -138,7 +136,7 @@ pub fn soft_button(id: impl Into<ElementId>, glyph: Option<&str>, label: String,
         .t_caption_strong()
         .text_color(color)
         .whitespace_nowrap()
-        .when(enabled, |button| button.cursor_pointer().hover(move |style| style.bg(p.surface_pressed)))
+        .when(enabled, |button| button.cursor_pointer().wash(p.surface_pressed))
         .children(glyph.map(|name| icon(name, 16, color)))
         .child(label)
 }
@@ -160,7 +158,7 @@ pub fn pill(id: impl Into<ElementId>, open: bool, p: Palette) -> Stateful<Div> {
         .text_color(p.primary)
         .cursor_pointer()
         .shadow(vec![inset_ring(if open { p.border_strong } else { p.border })])
-        .hover(move |style| style.bg(p.surface_hover))
+        .wash(p.surface_hover)
 }
 
 pub fn reset_button(id: impl Into<ElementId>, label: String, p: Palette) -> Stateful<Div> {
@@ -411,7 +409,7 @@ pub fn chip(id: impl Into<ElementId>, active: bool, p: Palette) -> Stateful<Div>
         .text_color(if active { p.accent } else { p.primary })
         .bg(if active { p.surface_hover } else { p.background })
         .cursor_pointer()
-        .hover(move |style| style.bg(p.surface_hover))
+        .wash(p.surface_hover)
 }
 
 /// 正在输入的数值框
@@ -450,7 +448,7 @@ impl EditingStage {
             Some(folded) => arrow
                 .with_animation(
                     SharedString::from(format!("fold-arrow-{id}-{folded}")),
-                    Animation::new(Duration::from_millis(240)).with_easing(cubic_out),
+                    Animation::new(Duration::from_millis(260)).with_easing(cubic_out),
                     move |arrow, t| arrow.with_transformation(angle(if folded { t } else { 1. - t })),
                 )
                 .into_any_element(),

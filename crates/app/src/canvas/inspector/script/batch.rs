@@ -9,7 +9,13 @@ use crate::canvas::{
     manage::frames::grid_places,
     photo::bar::{self, choice},
 };
-use crate::ui::{dialog::modal, model_icon::model_icon, popup::BoundsCell, switch::switch};
+use crate::ui::wash::Wash as _;
+use crate::ui::{
+    dialog::{self, modal},
+    model_icon::model_icon,
+    popup::BoundsCell,
+    switch::switch,
+};
 use shotpoet_core::api::models::Kind as Media;
 
 const WIDTH: f32 = 1024.;
@@ -469,7 +475,7 @@ impl Canvas {
             .gap(px(6.))
             .rounded(px(8.))
             .cursor_pointer()
-            .hover(|d| d.bg(p.surface_hover))
+            .wash(p.surface_hover)
             .child(at.track())
             .children(mark)
             .child(div().min_w_0().truncate().t_body().child(name))
@@ -516,7 +522,7 @@ impl Canvas {
                     )
                 })
                 .child(action);
-        let close = cx.listener(|this: &mut Self, _: &ClickEvent, window, cx| this.close_batch(window, cx));
+        let close = cx.listener(|_: &mut Self, _: &ClickEvent, window, cx| dialog::leave_in(window, cx, Self::close_batch));
         let panel = div()
             .id("batch-dialog")
             .w(px(width))
@@ -544,7 +550,7 @@ impl Canvas {
             div()
                 .id("batch-modal")
                 .child(modal(window, p, panel, move |window, cx| {
-                    let _ = target.update(cx, |this, cx| this.close_batch(window, cx));
+                    let _ = target.update(cx, |_, cx| dialog::leave_in(window, cx, Self::close_batch));
                 }))
                 .into_any_element(),
         )
@@ -573,7 +579,7 @@ impl Canvas {
                     .rounded(px(8.))
                     .bg(p.background)
                     .cursor_pointer()
-                    .hover(|d| d.bg(p.surface_hover))
+                    .wash(p.surface_hover)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let Some(batch) = &mut this.inspector.batch else { return };
                         if !batch.folded.remove(group) {
@@ -591,7 +597,7 @@ impl Canvas {
                             .rounded(px(6.))
                             .t_caption()
                             .text_color(p.secondary)
-                            .hover(|d| d.bg(p.surface_pressed))
+                            .wash(p.surface_pressed)
                             .child(t_with("desktop.canvas.board.batch.groupChosen", &[("count", count.to_string())]))
                             .tooltip(crate::ui::tooltip::text(t(if all {
                                 "desktop.canvas.board.batch.none"
@@ -809,7 +815,7 @@ impl Canvas {
                             .rounded(px(6.))
                             .cursor_pointer()
                             .text_color(p.primary)
-                            .hover(|d| d.bg(p.surface_hover))
+                            .wash(p.surface_hover)
                             .child(t(if all { "desktop.canvas.board.batch.none" } else { "desktop.canvas.board.batch.all" }))
                             .on_click(cx.listener(move |this, _, _, cx| this.choose_parts(&parts, !all, cx))),
                     ),
@@ -848,7 +854,7 @@ impl Canvas {
                 .justify_center()
                 .when(to.is_none(), |d| d.opacity(0.36))
                 .when_some(to, |d, to| {
-                    d.cursor_pointer().hover(|d| d.bg(p.surface_hover)).on_click(cx.listener(move |this, _, _, cx| {
+                    d.cursor_pointer().wash(p.surface_hover).on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         if let Some(batch) = &mut this.inspector.batch {
                             batch.seconds.insert(part.clone(), to);

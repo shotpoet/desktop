@@ -11,6 +11,7 @@ use crate::i18n::t;
 use crate::theme::{Palette, Typography};
 use crate::ui::icon;
 use crate::ui::popup::BoundsCell;
+use crate::ui::wash::Wash as _;
 
 pub type Callback<A> = Rc<dyn Fn(A, &mut Window, &mut App)>;
 
@@ -170,9 +171,7 @@ pub fn pagination(page: u32, total: i64, page_size: i64, on_change: Callback<u32
             .text_color(color)
             .when(previous, |step| step.pr(px(6.)).pl(px(2.)))
             .when(!previous, |step| step.pl(px(6.)).pr(px(2.)))
-            .when(enabled, |step| {
-                step.cursor_pointer().hover(|step| step.bg(p.surface_hover)).on_click(move |_, window, cx| on_change(target, window, cx))
-            })
+            .when(enabled, |step| step.cursor_pointer().wash(p.surface_hover).on_click(move |_, window, cx| on_change(target, window, cx)))
             .when(previous, |step| step.child(chevron()))
             .child(div().min_w(px(if previous { 49. } else { 28. })).flex().justify_center().whitespace_nowrap().child(label))
             .when(!previous, |step| step.child(chevron()))
@@ -204,7 +203,7 @@ pub fn pagination(page: u32, total: i64, page_size: i64, on_change: Callback<u32
                         .t_caption()
                         .cursor_pointer()
                         .when(number == page, |item| item.bg(p.surface).border_1().border_color(p.border))
-                        .when(number != page, |item| item.hover(|item| item.bg(p.surface_hover)))
+                        .when(number != page, |item| item.wash(p.surface_hover))
                         .child(number.to_string())
                         .on_click(move |_, window, cx| on_change(number, window, cx))
                         .into_any_element()
@@ -285,7 +284,7 @@ pub fn filter_trigger(
         .text_color(p.secondary)
         .cursor_pointer()
         .when(open, |trigger| trigger.bg(p.surface_hover))
-        .hover(|trigger| trigger.bg(p.surface_hover))
+        .wash(p.surface_hover)
         .child(cell.track())
         .child(div().min_w_0().truncate().child(label.into()))
         .child(icon("chevron-down", 16, p.secondary))

@@ -1,5 +1,6 @@
 //! 输入框：多行文字（带 @ 引用的内联标记）、技能、本机文件、模型选择、发送、停止与排队
 
+use crate::ui::wash::Wash as _;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -633,7 +634,7 @@ impl Composer {
                 .rounded(px(12.))
                 .t_body()
                 .text_color(p.primary)
-                .hover(|s| s.bg(p.surface_hover))
+                .wash(p.surface_hover)
                 .when(self.model_open, |s| s.bg(p.surface_hover))
                 .child(icon("cube", 20, p.primary))
                 .child(t("agent.composer.auto"))
@@ -657,7 +658,7 @@ impl Composer {
                 .justify_center()
                 .rounded(px(10.))
                 .bg(alpha(p.accent, if self.model_open { 0.16 } else { 0.08 }))
-                .hover(|s| s.bg(alpha(p.accent, 0.16)))
+                .wash(alpha(p.accent, 0.16))
                 .child(icon("cube", 20, p.accent))
                 .tip(names)
                 .into_any_element()
@@ -778,7 +779,7 @@ impl Composer {
                         .t_body()
                         .text_color(if auto { p.disabled } else { p.primary })
                         .when(selected, |s| s.bg(p.surface_hover))
-                        .when(!auto, |s| s.cursor_pointer().hover(|s| s.bg(p.surface_hover)))
+                        .when(!auto, |s| s.cursor_pointer().wash(p.surface_hover))
                         .child(super::widgets::model_icon(
                             self.store.read(cx),
                             &id_for_icon,
@@ -849,7 +850,7 @@ impl Composer {
                     .justify_center()
                     .rounded(px(6.))
                     .cursor_pointer()
-                    .hover(|s| s.bg(alpha(p.accent, 0.16)))
+                    .wash(alpha(p.accent, 0.16))
                     .child(icon("close", 12, p.accent))
                     .tip(label)
                     .on_click(cx.listener(move |this, _, _, cx| remove(this, cx))),
@@ -906,7 +907,7 @@ impl Composer {
                         .cursor_pointer()
                         .t_body_strong()
                         .text_color(p.primary)
-                        .hover(|s| s.bg(p.surface_hover))
+                        .wash(p.surface_hover)
                         .child(icon("chevron-left", 20, p.secondary))
                         .child(t(if view == "video" { "common.video" } else { "common.image" }))
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -965,7 +966,7 @@ impl Composer {
                             .text_color(p.primary)
                             .cursor_pointer()
                             .when(index == highlight, |s| s.bg(p.surface_hover))
-                            .hover(|s| s.bg(p.surface_hover))
+                            .wash(p.surface_hover)
                             .child(thumb(image, px(24.), px(24.), 8., item.icon, p))
                             .child(div().flex_1().min_w_0().truncate().child(item.name.clone()))
                             .on_click(cx.listener(move |this, _, window, cx| choose(this, pick.clone(), window, cx)))
@@ -995,7 +996,7 @@ impl Composer {
                                         .t_body()
                                         .text_color(p.primary)
                                         .cursor_pointer()
-                                        .hover(|s| s.bg(p.surface_hover))
+                                        .wash(p.surface_hover)
                                         .child(icon(name, 20, p.secondary))
                                         .child(div().flex_1().min_w_0().child(t(label)))
                                         .child(div().t_caption().text_color(p.tertiary).child(count.to_string()))
@@ -1363,7 +1364,7 @@ impl Render for Composer {
                                     .justify_center()
                                     .rounded(px(10.))
                                     .cursor_pointer()
-                                    .hover(|s| s.bg(p.surface_hover))
+                                    .wash(p.surface_hover)
                                     .child(icon("plus", 20, p.primary))
                                     .tip(t("agent.composer.attach"))
                                     .on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))),
@@ -1381,7 +1382,7 @@ impl Render for Composer {
                                         .justify_center()
                                         .rounded(px(10.))
                                         .cursor_pointer()
-                                        .hover(|s| s.bg(p.surface_hover))
+                                        .wash(p.surface_hover)
                                         .child(icon("time", 20, p.primary))
                                         .tip(format!("{}  ⌥↩", t("agent.composer.queue")))
                                         .on_click(cx.listener(|this, _, window, cx| this.enqueue(window, cx))),
@@ -1472,7 +1473,7 @@ impl Composer {
                 .justify_center()
                 .rounded(px(9.))
                 .cursor_pointer()
-                .hover(|s| s.bg(p.surface_hover))
+                .wash(p.surface_hover)
                 .child(icon(name, 16, p.tertiary))
                 .tip(tip)
         };
@@ -1506,7 +1507,7 @@ impl Composer {
                     .rounded(px(12.))
                     .pr(px(4.))
                     .pl(px(12.))
-                    .hover(|s| s.bg(p.alpha1))
+                    .wash(p.alpha1)
                     .child(icon("time", 16, p.tertiary))
                     .child(div().flex_1().min_w_0().truncate().t_body().text_color(p.secondary).child(label))
                     .child(

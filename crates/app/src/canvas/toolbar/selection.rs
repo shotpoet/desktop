@@ -24,7 +24,7 @@ fn action(window: &Window, id: &'static str, glyph: &'static str, label: String,
         .pl(px(8.))
         .gap(px(6.))
         .cursor_pointer()
-        .hover(|s| s.bg(p.surface_hover))
+        .wash(p.surface_hover)
         .child(icon(glyph, 20, p.primary))
         .child(div().t_body().min_w_0().truncate().child(label.clone()))
         .tooltip(ui::tooltip::text(label));
@@ -43,7 +43,7 @@ fn glyph(id: &'static str, name: &'static str, label: String, p: Palette) -> Sta
         .justify_center()
         .rounded(px(8.))
         .cursor_pointer()
-        .hover(|d| d.bg(p.surface_hover))
+        .wash(p.surface_hover)
         .child(icon(name, 20, p.primary))
         .tooltip(ui::tooltip::text(label))
 }

@@ -1,5 +1,6 @@
 //! 对话流：按序号排列的用户消息、Agent 文字与时间线行，滚动跟随、回到底部、吸顶的用户消息、复制、编辑、回退与重试
 
+use crate::ui::wash::Wash as _;
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{Textarea, TextareaState};
@@ -385,7 +386,7 @@ impl ChatPanel {
                 .t_caption()
                 .text_color(p.primary)
                 .cursor_pointer()
-                .hover(|s| s.bg(p.surface_hover))
+                .wash(p.surface_hover)
                 .child(div().child(icon("arrow-up", 16, p.primary).with_transformation(Transformation::rotate(percentage(0.5)))))
                 .child(t("agent.chat.jumpToLatest"))
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -643,7 +644,7 @@ impl ChatPanel {
         let target = target.to_owned();
         chip.id(SharedString::from(id))
             .cursor_pointer()
-            .hover(|el| el.bg(alpha(p.accent, 0.16)))
+            .wash(alpha(p.accent, 0.16))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 let store = this.store.read(cx);
@@ -688,7 +689,7 @@ impl ChatPanel {
                 .justify_center()
                 .rounded(px(8.))
                 .cursor_pointer()
-                .hover(|s| s.bg(p.surface_hover))
+                .wash(p.surface_hover)
                 .child(icon(name, 16, color))
                 .tip(label)
         };

@@ -4,6 +4,7 @@ use super::ranges::{Drag, Strip};
 use super::segments::{Limits, Side, Span};
 use super::*;
 use crate::ui::tooltip;
+use crate::ui::wash::Wash as _;
 
 fn clock(seconds: f64) -> String {
     let n = (seconds * 10.).round() as u64;
@@ -294,10 +295,10 @@ impl Canvas {
                 .py(px(3.))
                 .rounded(px(5.))
                 .text_color(p.primary)
+                .wash(p.surface_hover)
                 .child(clock(at))
                 .tooltip(tooltip::text(drag.title()))
                 .cursor_pointer()
-                .hover(|s| s.bg(p.surface_hover))
                 .on_click(cx.listener(move |this, _, window, cx| this.focus_range(drag, at, false, window, cx)))
         };
         div()
@@ -321,7 +322,7 @@ impl Canvas {
                     .items_center()
                     .justify_center()
                     .rounded(px(8.))
-                    .hover(|s| s.bg(p.surface_hover))
+                    .wash(p.surface_hover)
                     .cursor_pointer()
                     .tooltip(tooltip::text(t_with("canvas.videoEdit.segments.remove", &[("number", (i + 1).to_string())])))
                     .child(icon("close", 14, p.secondary))

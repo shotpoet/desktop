@@ -5,6 +5,7 @@ mod locate;
 mod storyboard;
 
 use super::*;
+use crate::ui::wash::Wash as _;
 pub(in crate::canvas) use labels::prompt_text;
 
 const KINDS: [&str; 5] = ["canvas.list.allKinds", "common.image", "common.video", "common.audio", "canvas.labels.text"];
@@ -128,7 +129,7 @@ fn filter_row(id: &'static str, names: &[&str], selected: usize, p: Palette, cx:
             .t_caption()
             .text_color(if selected == i { p.accent } else { p.secondary })
             .when(selected == i, |d| d.bg(p.alpha2))
-            .hover(|d| d.bg(p.surface_hover))
+            .wash(p.surface_hover)
             .child(t(name))
             .on_click(cx.listener(move |this, _, _, cx| {
                 let list = &mut this.manage.list;
@@ -262,7 +263,7 @@ impl Canvas {
                     .px(px(7.))
                     .rounded(px(8.))
                     .cursor_pointer()
-                    .hover(|d| d.bg(p.surface_hover))
+                    .wash(p.surface_hover)
                     .when(selected, |d| d.bg(p.alpha1))
                     .child(
                         div()

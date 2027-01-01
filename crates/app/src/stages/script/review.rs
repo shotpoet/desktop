@@ -211,7 +211,7 @@ impl ScriptStage {
                     .rounded(px(9.))
                     .text_color(p.warning)
                     .cursor_pointer()
-                    .hover(move |s| s.bg(p.alpha1))
+                    .wash(p.alpha1)
                     .tooltip(move |win, cx| Tooltip::new(tip.clone()).build(win, cx))
                     .child(count("agent.script.issueCount", issues.len()))
                     .on_click(cx.listener(|this, _, _, cx| this.next_issue(cx))),
@@ -241,7 +241,7 @@ impl ScriptStage {
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
-                            .hover(move |s| s.bg(p.alpha1))
+                            .wash(p.alpha1)
                             .child(icon(glyph, 16, p.secondary))
                             .tooltip(move |window, cx| Tooltip::new(t(key)).build(window, cx))
                             .on_click(cx.listener(move |this, _, _, cx| this.step_change(next, cx))),

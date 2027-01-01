@@ -131,7 +131,7 @@ fn blank_canvas(
 ) -> impl IntoElement {
     let hovered = window.use_keyed_state("hero-canvas-hover", cx, |_, _| false);
     let over = *hovered.read(cx);
-    let glow = element_tween(window, cx, "hero-canvas-glow", if over { 1. } else { 0. }, 240, cubic_out);
+    let glow = element_tween(window, cx, "hero-canvas-glow", if over { 1. } else { 0. }, 320, cubic_out);
     let (left, art) = if p.dark {
         ("images/hero-dark-left.webp", "images/hero-dark-art.webp")
     } else {

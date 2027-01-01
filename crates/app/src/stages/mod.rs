@@ -1,5 +1,6 @@
 //! 画布的阶段：剧本、资产、故事板、剪辑，每个阶段是一个独立的视图；阶段卡片的外框与共用部件在本文件
 
+use crate::ui::wash::Wash as _;
 use chrono::{DateTime, Local};
 use gpui_kit::*;
 
@@ -25,7 +26,7 @@ fn pick(store: Entity<AppStore>, key: String, selected: bool, p: Palette) -> imp
         .justify_center()
         .rounded(px(8.))
         .cursor_pointer()
-        .hover(|el| el.bg(p.alpha1))
+        .wash(p.alpha1)
         .tooltip(crate::ui::tooltip::text(crate::i18n::t("agentSelection.pick")))
         .child(
             div()

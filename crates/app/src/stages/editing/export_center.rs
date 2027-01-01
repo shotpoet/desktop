@@ -12,7 +12,8 @@ use crate::i18n::{t, t_with};
 use crate::stages::thumb;
 use crate::store::{AppStore, Material, ZipEvent, ZipFile, material_of_output, output_of};
 use crate::theme::{Palette, ThemeExt, Typography};
-use crate::ui::icon;
+use crate::ui::wash::Wash as _;
+use crate::ui::{dialog::leave_in, icon};
 
 /// 导出中心的关闭请求
 pub enum ExportCenterEvent {
@@ -619,7 +620,7 @@ impl Render for ExportCenter {
             },
         );
         let cancel = outline_button("export-center-cancel", p, t("agent.workspace.cancel"), false)
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(ExportCenterEvent::Close)));
+            .on_click(cx.listener(|_, _, window, cx| leave_in(window, cx, |_, _, cx| cx.emit(ExportCenterEvent::Close))));
         let run_label = match progress {
             Some((done, total)) => format!("{done} / {total}"),
             None => t("agent.export.exportSelected"),
@@ -630,9 +631,9 @@ impl Render for ExportCenter {
 
         let body = div()
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
-                    cx.emit(ExportCenterEvent::Close);
+                    leave_in(window, cx, |_, _, cx| cx.emit(ExportCenterEvent::Close));
                 }
             }))
             .v_flex()
@@ -655,9 +656,9 @@ impl Render for ExportCenter {
                             .justify_center()
                             .rounded(px(10.))
                             .cursor_pointer()
-                            .hover(|style| style.bg(p.surface_hover))
+                            .wash(p.surface_hover)
                             .child(icon("close", 20, p.primary))
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(ExportCenterEvent::Close))),
+                            .on_click(cx.listener(|_, _, window, cx| leave_in(window, cx, |_, _, cx| cx.emit(ExportCenterEvent::Close)))),
                     ),
             )
             .child(filters)
@@ -682,10 +683,10 @@ impl Render for ExportCenter {
                     .child(div().flex().items_center().gap(px(8.)).child(select_all).child(cancel).child(run)),
             );
 
-        modal(window, p, 800., 24., 0., body, move |_, cx| {
+        modal(window, p, 800., 24., 0., body, move |window, cx| {
             entity.update(cx, |this, cx| {
                 if !this.busy(cx) {
-                    cx.emit(ExportCenterEvent::Close)
+                    leave_in(window, cx, |_, _, cx| cx.emit(ExportCenterEvent::Close))
                 }
             })
         })

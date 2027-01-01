@@ -19,6 +19,7 @@ pub(super) use resize::Resize;
 pub(super) use tilt::Tilt;
 
 use super::*;
+use crate::ui::wash::Wash as _;
 use std::time::Instant;
 
 enum WireAction {
@@ -75,7 +76,7 @@ pub(super) fn named_tool(id: impl Into<ElementId>, glyph: &str, label: String, o
         .rounded(px(10.))
         .cursor_pointer()
         .when(on, |d| d.bg(p.alpha2))
-        .hover(|d| d.bg(p.surface_hover))
+        .wash(p.surface_hover)
         .child(icon(glyph, 18, if on { p.accent } else { p.primary }))
         .tooltip(ui::tooltip::text(label))
 }

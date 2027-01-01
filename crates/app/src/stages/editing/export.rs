@@ -454,6 +454,12 @@ impl Render for ExportDialog {
 
         let entity = cx.entity();
 
-        modal(window, p, 420., 20., 24., body, move |_, cx| entity.update(cx, |this, cx| this.close(cx)))
+        modal(window, p, 420., 20., 24., body, move |window, cx| {
+            entity.update(cx, |this, cx| {
+                if !this.busy(cx) {
+                    crate::ui::dialog::leave_in(window, cx, |this, _, cx| this.close(cx));
+                }
+            })
+        })
     }
 }

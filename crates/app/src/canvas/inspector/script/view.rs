@@ -2,7 +2,11 @@
 
 use super::*;
 use crate::canvas::photo::bar;
-use crate::ui::{dialog::modal, motion, tooltip};
+use crate::ui::wash::Wash as _;
+use crate::ui::{
+    dialog::{self, modal},
+    motion, tooltip,
+};
 
 const WIDTH: f32 = 1024.;
 const HEIGHT: f32 = 738.;
@@ -25,9 +29,7 @@ pub(super) fn press(id: &'static str, label: String, strong: bool, enabled: bool
         .map(|d| if strong { d.bg(p.primary).text_color(p.inverse) } else { d.bg(p.surface_hover).text_color(p.primary) })
         .when(!enabled, |d| d.opacity(0.36))
         .when(enabled, |d| {
-            d.cursor_pointer().map(|d| {
-                if strong { d.hover(|d| d.opacity(0.88)) } else { d.hover(|d| d.bg(p.surface_pressed)).active(|d| d.bg(p.border)) }
-            })
+            d.cursor_pointer().map(|d| if strong { d.hover(|d| d.opacity(0.88)) } else { d.wash_press(p.surface_pressed, p.border) })
         })
         .child(label)
 }
@@ -48,7 +50,7 @@ pub(super) fn link(id: impl Into<ElementId>, glyph: &str, label: String, height:
         .text_color(p.primary)
         .map(|d| if small { d.t_caption() } else { d.t_body() })
         .when(!enabled, |d| d.opacity(0.36))
-        .when(enabled, |d| d.cursor_pointer().hover(|d| d.bg(p.surface_hover)).active(|d| d.bg(p.surface_pressed)))
+        .when(enabled, |d| d.cursor_pointer().wash_press(p.surface_hover, p.surface_pressed))
         .child(icon(glyph, if small { 16 } else { 20 }, if small { p.secondary } else { p.primary }))
         .child(label)
 }
@@ -64,7 +66,7 @@ pub(super) fn square(id: impl Into<ElementId>, glyph: &str, side: f32, label: St
         .size(px(side))
         .rounded(px(8.))
         .when(!enabled, |d| d.opacity(0.36))
-        .when(enabled, |d| d.cursor_pointer().hover(|d| d.bg(p.surface_hover)).active(|d| d.bg(p.surface_pressed)))
+        .when(enabled, |d| d.cursor_pointer().wash_press(p.surface_hover, p.surface_pressed))
         .child(icon(glyph, if side < 30. { 16 } else { 20 }, p.primary))
         .tooltip(tooltip::text(label))
 }
@@ -101,7 +103,7 @@ impl Canvas {
         let Some(sheet) = &self.inspector.sheet else { return };
         let node = sheet.node.clone();
         self.inspector.progress.confirm(&node, step);
-        if step < 3 { self.go_step(step, window, cx) } else { self.end_script(window, cx) }
+        if step < 3 { self.go_step(step, window, cx) } else { dialog::leave_in(window, cx, Self::end_script) }
     }
 
     /// 关掉最上面的一层：单元格、资料或提示词，都没有打开时关闭弹窗
@@ -111,7 +113,7 @@ impl Canvas {
             self.focus.focus(window, cx);
             return cx.notify();
         }
-        self.end_script(window, cx);
+        dialog::leave_in(window, cx, Self::end_script);
     }
 
     pub(in crate::canvas) fn script_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -120,7 +122,7 @@ impl Canvas {
             return;
         }
         if key.key == "escape" {
-            if self.inspector.batch.is_some() { self.close_batch(window, cx) } else { self.leave_layer(window, cx) }
+            if self.inspector.batch.is_some() { dialog::leave_in(window, cx, Self::close_batch) } else { self.leave_layer(window, cx) }
         } else if key.key == "z"
             && (key.modifiers.platform || key.modifiers.control)
             && !key.modifiers.alt
@@ -261,7 +263,7 @@ impl Canvas {
             .child(div().flex_1().min_w_0().child(lead))
             .child(
                 press("story-close", t(if closing { "canvasDocument.keepOpen" } else { "common.close" }), false, true, p)
-                    .on_click(cx.listener(|this, _, window, cx| this.end_script(window, cx))),
+                    .on_click(cx.listener(|_, _, window, cx| dialog::leave_in(window, cx, Self::end_script))),
             )
             .child(next)
             .children(action);
@@ -302,7 +304,7 @@ impl Canvas {
             .items_center()
             .rounded(px(8.))
             .cursor_text()
-            .hover(|d| d.bg(p.surface_hover))
+            .wash(p.surface_hover)
             .t_body_strong()
             .text_color(if blank { p.tertiary } else { p.primary })
             .child(div().truncate().child(if blank { t("desktop.canvas.board.untitled") } else { title.to_owned() }))
@@ -348,7 +350,9 @@ impl Canvas {
                 }
             }))
             .child(Textarea::new(&bound.state).appearance(false).bordered(false).h(px(h - 10.)))
-            .with_animation("story-cell-in", Animation::new(Duration::from_millis(180)).with_easing(motion::ease_out), |d, t| d.opacity(t));
+            .with_animation("story-cell-in", Animation::new(Duration::from_millis(220)).with_easing(motion::cubic_out), |d, t| {
+                d.opacity(t)
+            });
         Some(deferred(field).with_priority(12).into_any_element())
     }
 

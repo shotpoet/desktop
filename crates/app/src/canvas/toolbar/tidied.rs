@@ -1,6 +1,7 @@
 //! 整理完成后的移动动画与保留、取消
 
 use super::*;
+use crate::canvas::manage::frames::frame_of;
 use std::time::Instant;
 
 const MOVE: Duration = Duration::from_millis(520);
@@ -46,6 +47,18 @@ impl Canvas {
         }
     }
 
+    /// 画框折叠与展开：画框与其余节点滑到新位置，展开的成员从折叠的画框里散开
+    pub(in crate::canvas) fn note_fold(&mut self, mut from: (Boxes, Boxes)) {
+        for node in &self.nodes {
+            let id = key(node);
+            if let (false, Some(to), Some(frame)) = (from.0.contains_key(id), self.boxes.get(id), from.1.get(frame_of(node))) {
+                from.0.insert(id.to_owned(), Rect { x: frame.x + 12., y: frame.y + 12., ..*to });
+            }
+        }
+        self.note_tidied(from);
+        self.tidied_quietly();
+    }
+
     /// 推进移动动画，并核对整理是否仍是最近一次改动
     pub(in crate::canvas) fn glide_tidied(&mut self, window: &mut Window, cx: &App) {
         let idle = !self.busy && self.writes.is_empty();
@@ -54,6 +67,7 @@ impl Canvas {
         let Some(tidied) = &mut self.tidied else { return };
         let progress: f32 = tidied.start.elapsed().as_secs_f32() / MOVE.as_secs_f32();
         let mut landed = false;
+        let moved = !tidied.moving;
         if tidied.moving && progress < 1. && !still {
             let progress = 1. - (1. - progress).powi(4);
             blend(&mut self.boxes, &tidied.from.0, &tidied.to.0, progress);
@@ -62,8 +76,9 @@ impl Canvas {
         } else {
             landed = std::mem::take(&mut tidied.moving);
         }
-        let expired = idle
+        let expired = if tidied.quiet { moved } else { idle }
             && match tidied.saved {
+                _ if tidied.quiet => true,
                 Some(saved) => saved != depth,
                 None if depth > tidied.depth => {
                     tidied.saved = Some(depth);
@@ -119,7 +134,7 @@ impl Canvas {
             .occlude()
             .child(div().size(px(32.)).flex_none().flex().items_center().justify_center().child(icon("tidy", 20, p.secondary)))
             .child(div().flex_1().min_w_0().truncate().t_body_strong().child(t("desktop.canvas.tidied.title")))
-            .child(choice("tidied-undo", t("common.cancel")).bg(p.surface_hover).hover(|d| d.bg(p.surface_pressed)).on_click(cx.listener(
+            .child(choice("tidied-undo", t("common.cancel")).bg(p.surface_hover).wash(p.surface_pressed).on_click(cx.listener(
                 |this, _, _, cx| {
                     this.tidied = None;
                     this.history(true, cx);

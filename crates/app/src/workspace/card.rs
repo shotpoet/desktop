@@ -10,6 +10,7 @@ use crate::pages::widgets::ring;
 use crate::stages::Stage;
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
+use crate::ui::wash::Wash as _;
 
 /// 哪张卡全屏：卡片读它决定外观，画布读它决定摆放
 #[derive(Clone, Copy, Default)]
@@ -43,7 +44,7 @@ pub fn head_button(id: impl Into<ElementId>, p: Palette, name: &str, label: impl
         .justify_center()
         .rounded(px(10.))
         .cursor_pointer()
-        .hover(|item| item.bg(p.alpha1))
+        .wash(p.alpha1)
         .child(icon(name, 20, p.secondary))
         .tooltip(crate::ui::tooltip::text(label))
 }
