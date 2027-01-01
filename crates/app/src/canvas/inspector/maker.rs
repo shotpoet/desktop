@@ -495,7 +495,7 @@ impl Canvas {
             )
     }
 
-    fn enhance_buttons(&self, p: Palette, cx: &Context<Self>) -> Option<Div> {
+    pub(in crate::canvas) fn enhance_buttons(&self, p: Palette, cx: &Context<Self>) -> Option<Div> {
         let (undo, waiting, disabled) = self.enhancement_state(cx)?;
         let tip = t(if waiting { "composer.enhance.running" } else { "composer.enhance.button" });
         Some(

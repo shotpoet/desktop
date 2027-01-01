@@ -50,6 +50,7 @@ fn item_face(key: &'static str, node: &Value) -> (&'static str, &'static str) {
         "erase" => ("eraser", label(key)),
         "outpaint" => ("outpaint", label(key)),
         "light" => ("theme-light", label(key)),
+        "annotate" => ("paint-brush", label(key)),
         "crop" => ("crop", label(key)),
         "turnLeft" => ("rotate-left", "canvas.picture.turnLeft"),
         "turnRight" => ("rotate-right", "canvas.picture.turnRight"),
@@ -111,7 +112,7 @@ impl Canvas {
             "source" => self.replaceable_source(node).is_some_and(|n| self.slots.on(crate::canvas::key(n))) || self.busy || self.loading,
             _ if busy(Op::Replace) => true,
             "audio" => busy(Op::Audio),
-            "crop" | "split" | "turnLeft" | "turnRight" | "flipHorizontal" | "flipVertical" => busy(Op::Picture),
+            "crop" | "split" | "annotate" | "turnLeft" | "turnRight" | "flipHorizontal" | "flipVertical" => busy(Op::Picture),
             _ => false,
         }
     }
@@ -131,7 +132,7 @@ impl Canvas {
         match key {
             "animate" => self.animate_selection(cx),
             "marks" => self.open_marks(window, cx),
-            "inpaint" | "erase" | "outpaint" | "crop" | "split" | "angle" | "light" => self.open_photo(key, None, window, cx),
+            "inpaint" | "erase" | "outpaint" | "crop" | "split" | "angle" | "light" | "annotate" => self.open_photo(key, None, window, cx),
             "turnLeft" | "turnRight" | "flipHorizontal" | "flipVertical" => {
                 let action = match key {
                     "turnLeft" => Picture::Left,
@@ -254,7 +255,7 @@ impl Canvas {
         };
         if kind == "image" {
             section(&["erase", "outpaint"]);
-            section(&["light", "crop"]);
+            section(&["light", "crop", "annotate"]);
             section(&["turnLeft", "turnRight", "flipHorizontal", "flipVertical"]);
             section(&["depth", "describe"]);
         }

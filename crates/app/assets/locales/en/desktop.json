@@ -324,6 +324,111 @@
     "tidied": {
       "title": "Canvas nodes rearranged",
       "keep": "Keep"
+    },
+    "photo": {
+      "redraw": "Redraw",
+      "redrawPlaceholder": "Describe what to redraw",
+      "original": "Original",
+      "cropHint": "Drag the frame to choose the area to keep",
+      "splitHint": "Select at least one cell",
+      "chosen": "{count} selected",
+      "group": "Create shot group",
+      "send": "Send to canvas",
+      "outputSize": "Output size",
+      "divide": "Separate",
+      "result": {
+        "cutout": "Cut out the subject on a transparent background",
+        "image": "Set the options to upscale this image",
+        "video": "Set the options to upscale this video",
+        "layers": "Split the image into layers",
+        "depth": "Generate a depth map"
+      },
+      "markHint": "Mark what you want to change",
+      "markPoint": "Mark a point",
+      "markRect": "Box select",
+      "markBrush": "Brush",
+      "mark": "Mark {number}",
+      "change": "Edit",
+      "move": "Move",
+      "moveHint": "Drag the object to where you want it",
+      "changeHint": "Describe the change",
+      "moveSentence": "Move the object at {from} to {to}, and fill the original spot to match its surroundings. ",
+      "annotate": "Annotate",
+      "annotated": "annotated",
+      "labelHint": "Type a note",
+      "done": "Done",
+      "label": "Text"
+    },
+    "angle": {
+      "title": "Multi-angle editor",
+      "yaw": "Orbit",
+      "pitch": "Tilt",
+      "shot": "Shot size",
+      "prompt": "Prompt",
+      "note": "Add details to the prompt",
+      "pick": "Select at least one angle",
+      "reset": "Reset",
+      "view": {
+        "custom": "Custom",
+        "fisheye": "Fisheye",
+        "dutch": "Dutch",
+        "high": "High",
+        "low": "Low",
+        "overhead": "Overhead",
+        "back": "Back"
+      },
+      "lens": {
+        "fisheye": " Shoot with a fisheye lens: very wide field of view, edges curving outward.",
+        "dutch": " Use a Dutch angle: roll the camera about 15° so the horizon is slanted."
+      },
+      "turn": {
+        "up": "Tilt up",
+        "down": "Tilt down",
+        "left": "Orbit left",
+        "right": "Orbit right"
+      }
+    },
+    "light": {
+      "title": "Lighting",
+      "perspective": "Perspective",
+      "front": "Front",
+      "global": "Global",
+      "smart": "Smart mode",
+      "brightness": "Brightness",
+      "tint": "Color",
+      "main": "Key light",
+      "rim": "Rim light",
+      "help": {
+        "brightness": "Strength of the key light",
+        "tint": "Color of the key light",
+        "rim": "Lights the edge of the subject from behind"
+      },
+      "side": {
+        "left": "Left",
+        "top": "Top",
+        "right": "Right",
+        "front": "Front",
+        "bottom": "Bottom",
+        "back": "Back"
+      },
+      "color": {
+        "none": "None",
+        "amber": "Amber",
+        "gold": "Warm gold",
+        "red": "Red",
+        "pink": "Pink",
+        "purple": "Purple",
+        "blue": "Blue",
+        "cyan": "Cyan",
+        "green": "Green"
+      },
+      "prompt": {
+        "main": "Relight the reference image. Key light: from the {side} of the subject, {yaw}° horizontally, {pitch}° in height; strength: {brightness}%; {tint}{rim} Shadows, highlights and reflections follow the new light. Keep the composition, camera position, faces, poses, clothing, objects and background unchanged.",
+        "smart": "Relight the reference image. Choose the light direction, strength and color that best suit the content and mood.{rim} Shadows, highlights and reflections follow the new light. Keep the composition, camera position, faces, poses, clothing, objects and background unchanged.",
+        "tint": "light color: {color}.",
+        "plain": "neutral white light.",
+        "rim": " Add a rim light from behind that outlines the subject."
+      }
     }
   },
   "guide": {

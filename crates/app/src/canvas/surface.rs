@@ -778,7 +778,9 @@ impl Canvas {
                 _ => false,
             };
             let drop = target.filter(|(key, _)| *key == id).map(|(_, valid)| valid);
-            if let Some(card) = self.card(n, tags.get(id).map_or(&[], Vec::as_slice), drop, moving, p, cx) {
+            if !self.studio.covers(id)
+                && let Some(card) = self.card(n, tags.get(id).map_or(&[], Vec::as_slice), drop, moving, p, cx)
+            {
                 if moving || matches!(&self.drag, Some(Drag::Wire { source, moved: true, .. }) if !self.auto && source == id) {
                     lifted.push(card);
                 } else if self.selected == [id] {

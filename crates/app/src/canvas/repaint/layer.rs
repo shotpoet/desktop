@@ -3,10 +3,11 @@
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{Dot, Frame, Mode, Repaint, slider_fraction};
+use super::{Dot, Frame, Mode, Repaint};
+use crate::canvas::photo::bar::rail_fraction;
 use crate::i18n::t_with;
-use crate::theme::{ThemeExt, Typography};
-use crate::ui::tooltip;
+use crate::theme::{Palette, ThemeExt};
+use crate::ui::{icon, tooltip};
 
 type Grip = (i8, i8);
 
@@ -23,16 +24,33 @@ impl Frame {
             return Self { x: (self.x + dx).clamp(0., (1. - self.w).max(0.)), y: (self.y + dy).clamp(0., (1. - self.h).max(0.)), ..self };
         }
         let (right, bottom) = (self.x + self.w, self.y + self.h);
-        let max_w = if grip.0 < 0 { right } else { 1. - self.x };
-        let max_h = if grip.1 < 0 { bottom } else { 1. - self.y };
+        let room = |side: i8, start: f32, end: f32| match side {
+            -1 => end,
+            1 => 1. - start,
+            _ if locked => 1.,
+            _ => end - start,
+        };
+        let (max_w, max_h) = (room(grip.0, self.x, right), room(grip.1, self.y, bottom));
         let mut w = (self.w + f32::from(grip.0) * dx).max(0.02).min(max_w);
         let mut h = (self.h + f32::from(grip.1) * dy).max(0.02).min(max_h);
         if locked {
             let ratio = self.w / self.h;
-            w = w.max(h * ratio).min(max_w).min(max_h * ratio);
+            w = match grip {
+                (_, 0) => w,
+                (0, _) => h * ratio,
+                _ => w.max(h * ratio),
+            }
+            .min(max_w)
+            .min(max_h * ratio);
             h = w / ratio;
         }
-        Self { x: if grip.0 < 0 { right - w } else { self.x }, y: if grip.1 < 0 { bottom - h } else { self.y }, w, h }
+        // 拖动一边时，另一方向以中线为准
+        let place = |side: i8, start: f32, end: f32, span: f32| match side {
+            -1 => end - span,
+            1 => start,
+            _ => ((start + end - span) / 2.).clamp(0., (1. - span).max(0.)),
+        };
+        Self { x: place(grip.0, self.x, right, w), y: place(grip.1, self.y, bottom, h), w, h }
     }
 
     fn dragged(self, grip: Grip, dx: f32, dy: f32) -> Self {
@@ -64,6 +82,55 @@ fn cursor(grip: Grip) -> CursorStyle {
         (x, y) if x == y => CursorStyle::ResizeUpLeftDownRight,
         _ => CursorStyle::ResizeUpRightDownLeft,
     }
+}
+
+/// 宫格之间的缝
+const SEAM: f32 = 4.;
+
+/// 控制柄：裁剪框的角为直角折线，扩图框的角为 12 的方块；边中点为 8 宽的短条
+fn handle((gx, gy): Grip, long: f32, crop: bool, p: Palette) -> Vec<Div> {
+    let block = |w: f32, h: f32, x: f32, y: f32| {
+        div().absolute().left(px(16. + x)).top(px(16. + y)).w(px(w)).h(px(h)).rounded(px(4.)).bg(p.primary)
+    };
+    let edged = |d: Div| if crop { d } else { d.border_1().border_color(p.surface) };
+    match (gx, gy) {
+        (0, _) => vec![edged(block(long, 8., -long / 2., -4.))],
+        (_, 0) => vec![edged(block(8., long, -4., -long / 2.))],
+        _ if crop => {
+            let along = |side: i8| if side < 0 { -4. } else { 4. - long };
+            vec![block(long, 8., along(gx), -4.), block(8., long, -4., along(gy))]
+        }
+        _ => vec![edged(block(12., 12., -6., -6.))],
+    }
+}
+
+/// 用卡面颜色填住圆角以外的四角
+pub(super) fn corners(radius: f32, p: Palette) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let r = px(radius);
+            let (left, top) = (bounds.origin.x, bounds.origin.y);
+            let (right, bottom) = (left + bounds.size.width, top + bounds.size.height);
+            for (corner, next, end) in [
+                (point(left, top), point(left + r, top), point(left, top + r)),
+                (point(right, top), point(right, top + r), point(right - r, top)),
+                (point(right, bottom), point(right - r, bottom), point(right, bottom - r)),
+                (point(left, bottom), point(left, bottom - r), point(left + r, bottom)),
+            ] {
+                let mut path = PathBuilder::fill();
+                path.move_to(corner);
+                path.line_to(next);
+                path.curve_to(end, corner);
+                path.close();
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, p.surface);
+                }
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 fn area(x: f32, y: f32, w: f32, h: f32) -> Div {
@@ -106,7 +173,7 @@ impl Repaint {
                 self.grid.set_line(*vertical, *index, (if *vertical { x } else { y }) - *offset);
             }
             Drag::Size => {
-                self.brush = 1. + (slider_fraction(position.x, &self.slider) * 39.).round();
+                self.brush = 1. + (rail_fraction(position.x, &self.slider) * 39.).round();
             }
             Drag::Frame { grip, start, size, frame } => {
                 let dx = (position.x - start.x) / size.width.max(px(1.));
@@ -150,45 +217,38 @@ impl Repaint {
         })
     }
 
+    /// 裁剪框与扩图框，八个方向的控制柄都可以拖动
     fn frame_layer(&self, cx: &Context<Self>) -> Div {
         let p = cx.theme();
         let Frame { x, y, w, h } = self.frame;
         let crop = self.tool == "crop";
+        let bounds = self.bounds.get().size;
+        let (width, height) = (w * f32::from(bounds.width), h * f32::from(bounds.height));
         let mut layer = div().absolute().inset_0().child(self.bounds.track());
-        let areas = if crop {
-            [(0., 0., 1., y), (0., y + h, 1., 1. - y - h), (0., y, x, h), (x + w, y, 1. - x - w, h)]
-        } else {
-            [(x, y, w, -y), (x, 1., w, y + h - 1.), (x, 0., -x, 1.), (1., 0., x + w - 1., 1.)]
-        };
-        for (x, y, w, h) in areas {
-            if w > 0. && h > 0. {
-                layer = layer.child(area(x, y, w, h).bg(if crop { p.overlay_image } else { p.accent.opacity(0.16) }));
+        if crop {
+            for (x, y, w, h) in [(0., 0., 1., y), (0., y + h, 1., 1. - y - h), (0., y, x, h), (x + w, y, 1. - x - w, h)] {
+                if w > 0. && h > 0. {
+                    layer = layer.child(area(x, y, w, h).bg(p.overlay_image));
+                }
             }
         }
         let mut frame = area(x, y, w, h)
             .id("outpaint-frame")
             .occlude()
             .cursor(cursor((0, 0)))
-            .on_mouse_down(MouseButton::Left, self.frame_drag((0, 0), cx))
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .border(px(1.5))
-                    .when(crop, |d| d.border_color(p.on_image))
-                    .when(!crop, |d| d.border_dashed().border_color(p.accent)),
-            );
+            .on_mouse_down(MouseButton::Left, self.frame_drag((0, 0), cx));
         if crop {
             for n in [1., 2.] {
                 frame = frame
-                    .child(div().absolute().left(relative(n / 3.)).top_0().h_full().w(px(1.)).bg(p.on_image.opacity(0.5)))
-                    .child(div().absolute().top(relative(n / 3.)).left_0().w_full().h(px(1.)).bg(p.on_image.opacity(0.5)));
+                    .child(div().absolute().left(relative(n / 3.)).top_0().h_full().w(px(1.)).bg(p.on_image.opacity(0.72)))
+                    .child(div().absolute().top(relative(n / 3.)).left_0().w_full().h(px(1.)).bg(p.on_image.opacity(0.72)));
             }
         }
-        for gy in -1..=1 {
-            for gx in -1..=1 {
-                let grip = (gx, gy);
-                if grip == (0, 0) || (crop && self.ratio != "free" && (gx == 0 || gy == 0)) {
+        frame = frame.child(div().absolute().inset_0().border(px(if crop { 2. } else { 1. })).border_color(p.primary));
+        let long = 32_f32.min(width.min(height) * 0.25).max(10.);
+        for gy in -1..=1_i8 {
+            for gx in -1..=1_i8 {
+                if (gx, gy) == (0, 0) {
                     continue;
                 }
                 let index = ((gy + 1) * 3 + gx + 1) as usize;
@@ -198,32 +258,36 @@ impl Repaint {
                         .absolute()
                         .left(relative(f32::from(gx + 1) / 2.))
                         .top(relative(f32::from(gy + 1) / 2.))
-                        .ml(px(-14.))
-                        .mt(px(-14.))
-                        .size(px(28.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor(cursor(grip))
-                        .on_mouse_down(MouseButton::Left, self.frame_drag(grip, cx))
-                        .child(div().size(px(12.)).rounded_full().bg(p.on_image).border_1().border_color(p.overlay_image)),
+                        .ml(px(-16.))
+                        .mt(px(-16.))
+                        .size(px(32.))
+                        .cursor(cursor((gx, gy)))
+                        .on_mouse_down(MouseButton::Left, self.frame_drag((gx, gy), cx))
+                        .children(handle((gx, gy), long, crop, p)),
                 );
             }
         }
         layer.child(frame)
     }
 
+    /// 宫格：每格单独成块，选中的格子描边并打勾，格子之间的缝可以拖动
     fn grid_layer(&self, cx: &Context<Self>) -> Div {
         let p = cx.theme();
-        let mut grid = div().absolute().inset_0().rounded(px(16.)).overflow_hidden().child(self.bounds.track());
+        let mut grid = div().absolute().inset_0().child(self.bounds.track());
+        let (columns, rows) = (self.grid.columns.len() + 1, self.grid.rows.len() + 1);
         for i in 0..self.grid.total() {
             let Frame { x, y, w, h } = self.grid.cell(i);
             let skipped = self.grid.skipped & (1 << i) != 0;
+            let half = |edge: bool| px(if edge { 0. } else { SEAM / 2. });
+            let (column, row) = (i % columns, i / columns);
             let cell = area(x, y, w, h)
                 .id(("picture-cell", i))
                 .occlude()
                 .cursor_pointer()
-                .when(skipped, |d| d.bg(p.overlay_image))
+                .pl(half(column == 0))
+                .pr(half(column + 1 == columns))
+                .pt(half(row == 0))
+                .pb(half(row + 1 == rows))
                 .tooltip(tooltip::text(t_with("canvas.picture.cell", &[("number", (i + 1).to_string())])))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -235,16 +299,30 @@ impl Repaint {
                 }))
                 .child(
                     div()
-                        .absolute()
-                        .top(px(6.))
-                        .left(px(6.))
-                        .rounded(px(6.))
-                        .py(px(3.))
-                        .px(px(6.))
-                        .t_caption()
-                        .text_color(p.on_image)
-                        .bg(if skipped { p.overlay_image } else { p.accent })
-                        .child((i + 1).to_string()),
+                        .relative()
+                        .size_full()
+                        .child(corners(12., p))
+                        .child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .rounded(px(12.))
+                                .bg(if skipped { p.overlay_image } else { rgba(0x00000029) })
+                                .when(!skipped, |d| d.border_2().border_color(p.accent)),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .top(px(8.))
+                                .right(px(8.))
+                                .size(px(24.))
+                                .rounded_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .when(skipped, |d| d.border_2().border_color(p.on_image.opacity(0.72)).bg(p.overlay_image))
+                                .when(!skipped, |d| d.bg(p.accent).child(icon("check", 16, p.on_image))),
+                        ),
                 );
             grid = grid.child(cell);
         }
@@ -257,15 +335,9 @@ impl Repaint {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .when(vertical, |d| d.top_0().left(relative(at)).ml(px(-8.)).w(px(16.)).h_full().cursor(CursorStyle::ResizeLeftRight))
-                    .when(!vertical, |d| d.left_0().top(relative(at)).mt(px(-8.)).h(px(16.)).w_full().cursor(CursorStyle::ResizeUpDown))
-                    .child(
-                        div()
-                            .bg(p.on_image)
-                            .shadow(p.tile())
-                            .when(vertical, |d| d.h_full().w(px(2.)))
-                            .when(!vertical, |d| d.w_full().h(px(2.))),
-                    )
+                    .when(vertical, |d| d.top_0().left(relative(at)).ml(px(-6.)).w(px(12.)).h_full().cursor(CursorStyle::ResizeLeftRight))
+                    .when(!vertical, |d| d.left_0().top(relative(at)).mt(px(-6.)).h(px(12.)).w_full().cursor(CursorStyle::ResizeUpDown))
+                    .child(div().bg(p.surface).when(vertical, |d| d.h_full().w(px(SEAM))).when(!vertical, |d| d.w_full().h(px(SEAM))))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, e: &MouseDownEvent, window, cx| {
@@ -286,12 +358,12 @@ impl Repaint {
             .id("repaint-mask")
             .absolute()
             .inset_0()
-            .rounded(px(16.))
+            .rounded(px(12.))
             .occlude()
             .overflow_hidden()
             .cursor(CursorStyle::Crosshair)
             .child(self.bounds.track())
-            .when_some(self.image.clone(), |d, image| d.child(img(image).size_full().object_fit(ObjectFit::Fill).opacity(0.6)))
+            .when_some(self.image.clone(), |d, image| d.child(img(image).size_full().object_fit(ObjectFit::Fill).opacity(0.56)))
             .when_some(ring, |d, (x, y)| {
                 let size = self.brush / 100.;
                 let w = size / self.aspect().max(1.);
@@ -299,9 +371,9 @@ impl Repaint {
                 d.child(
                     area(x - w / 2., y - h / 2., w, h)
                         .rounded_full()
-                        .border_1()
-                        .border_color(p.overlay_image)
-                        .child(div().size_full().rounded_full().border(px(1.5)).border_color(p.on_image)),
+                        .border_2()
+                        .border_color(rgba(0x000000D9))
+                        .child(div().absolute().inset(px(-1.)).rounded_full().border_1().border_color(p.on_image)),
                 )
             })
             .on_mouse_down(

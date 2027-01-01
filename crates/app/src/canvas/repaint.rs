@@ -12,6 +12,7 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use crate::{
+    canvas::photo::bar::{Leave, Opened},
     i18n::{t, t_with},
     theme::ThemeExt,
     ui::popup::BoundsCell,
@@ -23,6 +24,8 @@ pub(super) use raster::Prepare;
 use raster::{Dot, Preview, Step};
 
 const MAX_ASPECT: u32 = 3;
+/// 扩图按原图比例向外扩展的倍数
+const EXTENDED: f32 = 1.25;
 const RESOLUTIONS: [(&str, u32); 3] = [("1K", 1024 * 1024), ("2K", 2048 * 2048), ("4K", 3840 * 2160)];
 const QUALITIES: [&str; 3] = ["low", "medium", "high"];
 
@@ -128,7 +131,17 @@ pub(super) struct Repaint {
     focus: FocusHandle,
     slider_focus: FocusHandle,
     drag: Option<Drag>,
+
+    /// 切分结果放进一个分镜组
+    group: bool,
+    /// 扩图时展开描述输入框
+    describing: bool,
+    /// 比例、精细度、分辨率与更多按钮的位置
+    anchors: [BoundsCell; 4],
+    menu: Opened,
 }
+
+impl EventEmitter<Leave> for Repaint {}
 
 pub(super) struct Retry;
 impl EventEmitter<Retry> for Repaint {}
@@ -149,7 +162,7 @@ impl Repaint {
             .position(|r| f64::from(r.pixels) * 1.1 >= f64::from(size.0) * f64::from(size.1))
             .unwrap_or_else(|| resolutions.len().saturating_sub(1));
         let extending = tool == "outpaint";
-        let placeholder = t(if extending { "canvas.outpaint.placeholder" } else { "canvas.mask.placeholder" });
+        let placeholder = t(if extending { "canvas.outpaint.placeholder" } else { "desktop.canvas.photo.redrawPlaceholder" });
         let prompt = cx.new(|cx| TextareaState::new(window, cx).placeholder(placeholder));
         cx.subscribe_in(&prompt, window, |_, input, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::Change) {
@@ -187,15 +200,32 @@ impl Repaint {
             preview: matches!(tool, "inpaint" | "erase").then(|| Preview::new(aspect, p.accent, p.on_image)),
             image: None,
             stale: vec![],
-            frame: Frame::centered(1., 1.),
+            frame: if extending { Frame::centered(EXTENDED, EXTENDED) } else { Frame::centered(1., 1.) },
             grid: picture::Grid::even(2, 2),
-            ratio: "free",
+            ratio: "original",
             bounds: BoundsCell::default(),
             slider: BoundsCell::default(),
             focus: cx.focus_handle(),
             slider_focus: cx.focus_handle().tab_stop(true),
             drag: None,
+            group: false,
+            describing: false,
+            anchors: Default::default(),
+            menu: None,
         }
+    }
+
+    /// 释放已替换的蒙版图像
+    pub(super) fn sweep(&mut self, window: &mut Window) {
+        for old in self.stale.drain(..) {
+            let _ = window.drop_image(old);
+        }
+    }
+
+    /// 裁剪后的像素尺寸
+    pub(super) fn cropped(&self) -> (u32, u32) {
+        let side = |share: f32, size: u32| (share * size as f32).round().max(1.) as u32;
+        (side(self.frame.w, self.size.0), side(self.frame.h, self.size.1))
     }
 
     pub(super) fn frame(&self) -> (f32, f32, f32, f32) {
@@ -314,16 +344,24 @@ impl Repaint {
             .to_owned()
     }
 
-    fn disabled(&self, cx: &App) -> bool {
-        if self.original != Some(true) || self.busy || self.drag.is_some() || self.source.is_empty() || self.prompt.read(cx).is_composing()
-        {
-            return true;
+    /// 还不能提交的原因
+    fn problem(&self, cx: &App) -> Option<String> {
+        match self.original {
+            None => return Some(t("canvas.addTo.loading")),
+            Some(false) => return Some(t("canvas.picture.failed")),
+            _ => {}
         }
         match self.tool.as_str() {
-            "crop" => self.frame.w >= 1. && self.frame.h >= 1.,
-            "split" => self.grid.total() < 2 || self.grid.chosen().is_empty(),
-            _ => self.note().is_some() || self.price().1 == 0 || (self.tool == "inpaint" && self.prompt.read(cx).value().trim().is_empty()),
+            "crop" => (self.frame.w >= 1. && self.frame.h >= 1.).then(|| t("desktop.canvas.photo.cropHint")),
+            "split" => (self.grid.total() < 2 || self.grid.chosen().is_empty()).then(|| t("desktop.canvas.photo.splitHint")),
+            _ => self.note().or_else(|| (self.price().1 == 0).then(|| t("canvasRefine.unavailable"))).or_else(|| {
+                (self.tool == "inpaint" && self.prompt.read(cx).value().trim().is_empty()).then(|| t("canvas.mask.placeholder"))
+            }),
         }
+    }
+
+    fn disabled(&self, cx: &App) -> bool {
+        self.busy || self.drag.is_some() || self.source.is_empty() || self.prompt.read(cx).is_composing() || self.problem(cx).is_some()
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) {
@@ -336,7 +374,8 @@ impl Repaint {
             return cx.emit(Picture::Crop(self.frame));
         }
         if self.tool == "split" {
-            return cx.emit(Picture::Split(self.grid.columns.len() + 1, self.grid.chosen()));
+            let columns = if self.group { self.grid.columns.len() + 1 } else { 0 };
+            return cx.emit(Picture::Split(columns, self.grid.chosen()));
         }
         if let Some(edit) = self.submission(cx) {
             cx.emit(edit);

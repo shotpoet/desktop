@@ -1,7 +1,10 @@
 //! 画布原生图片编辑。选区按节点、源文件和工具保留，镜头和画笔共用原图视口
 
+mod annotate;
+pub(super) mod bar;
 mod marks;
 mod refine;
+mod stage;
 mod tools;
 
 use super::*;
@@ -9,7 +12,7 @@ use crate::ui::{menu, popup::BoundsCell};
 use media::{Op, Original};
 use refine::Tool;
 use repaint::Picture;
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 
 #[derive(Hash, PartialEq, Eq, Clone)]
 struct Target {
@@ -59,6 +62,7 @@ enum Editor {
     Marks(Entity<marks::Marks>),
     Paint(Entity<repaint::Repaint>),
     Camera(Entity<angle::Camera>),
+    Note(Entity<annotate::Annotate>),
 }
 
 #[derive(Default)]
@@ -77,10 +81,13 @@ pub(super) struct Studio {
     editors: HashMap<Target, Editor>,
     image: Option<Arc<Image>>,
     saving: bool,
-    panel: Option<XY>,
-    drag: Option<(XY, XY, bool)>,
+    drag: Option<(XY, XY)>,
     zoom: f32,
     pan: XY,
+    /// 打开编辑的时刻，镜头由此推近
+    opened: Option<Instant>,
+    /// 当前编辑视角换算到画布的镜头，关闭时从这里退回
+    view: Option<(XY, f32)>,
 }
 
 impl Studio {
@@ -94,13 +101,16 @@ impl Studio {
     pub(super) fn active(&self) -> bool {
         self.editing() || self.review.is_some()
     }
+    /// 编辑中的节点由编辑视图绘制
+    pub(super) fn covers(&self, id: &str) -> bool {
+        self.active.as_ref().is_some_and(|target| target.node == id) || self.review.as_ref().is_some_and(|review| review.covers(id))
+    }
     fn editor(&self) -> Option<Editor> {
         self.editors.get(self.active.as_ref()?).cloned()
     }
     fn reset(&mut self) {
         self.zoom = 1.;
         self.pan = (0., 0.);
-        self.panel = None;
         self.drag = None;
     }
 }
@@ -108,6 +118,7 @@ impl Studio {
 fn label(mode: &str) -> &'static str {
     match mode {
         "marks" => "canvas.tools.marks",
+        "annotate" => "desktop.canvas.photo.annotate",
         "crop" => "canvas.picture.crop",
         "split" => "canvas.picture.split",
         "angle" => "canvas.camera.angle",
@@ -277,6 +288,7 @@ impl Canvas {
         self.anchor = None;
         self.studio.reset();
         self.studio.chosen = chosen;
+        self.studio.opened = Some(Instant::now());
         self.studio.active = Some(target.clone());
         let store = self.store.read(cx);
         let image = preview(&node).and_then(|path| store.image(path));
@@ -299,6 +311,11 @@ impl Canvas {
                     }
                 })
                 .detach();
+                cx.subscribe_in(&camera, window, |this, _, _: &bar::Leave, window, cx| {
+                    this.close_photo(false, cx);
+                    this.focus.focus(window, cx);
+                })
+                .detach();
                 cx.observe(&camera, |this, camera, cx| {
                     let draft = &camera.read(cx).draft;
                     if draft != &this.studio.camera_settings {
@@ -308,10 +325,35 @@ impl Canvas {
                 })
                 .detach();
                 Editor::Camera(camera)
+            } else if mode == "annotate" {
+                let size = Target::size(out);
+                let note = cx.new(|cx| annotate::Annotate::new((size.0.max(1) as u32, size.1.max(1) as u32), cx));
+                cx.subscribe_in(&note, window, |this, _, _: &bar::Leave, window, cx| {
+                    this.close_photo(false, cx);
+                    this.focus.focus(window, cx);
+                })
+                .detach();
+                cx.subscribe_in(&note, window, |this, _, event: &annotate::Save, window, cx| {
+                    let Some(node) = this.studio.active.as_ref().map(|target| target.node.clone()) else { return };
+                    this.transform_picture(Picture::Annotate(event.0.clone()), None, cx);
+                    // 提交后退出编辑，处理进度显示在画布上
+                    if this.slots.held(&node, Op::Picture) {
+                        this.close_photo(true, cx);
+                        this.focus.focus(window, cx);
+                    }
+                })
+                .detach();
+                cx.observe(&note, |_, _, cx| cx.notify()).detach();
+                Editor::Note(note)
             } else {
                 let paint = cx.new(|cx| repaint::Repaint::new(mode, out, &self.studio.quote, window, cx));
                 cx.subscribe(&paint, |this, paint, event: &repaint::Submit, cx| this.refine(paint, event, cx)).detach();
                 cx.subscribe(&paint, |this, paint, event: &Picture, cx| this.transform_picture(event.clone(), Some(paint), cx)).detach();
+                cx.subscribe_in(&paint, window, |this, _, _: &bar::Leave, window, cx| {
+                    this.close_photo(false, cx);
+                    this.focus.focus(window, cx);
+                })
+                .detach();
                 cx.subscribe_in(&paint, window, move |this, _, _: &repaint::Retry, window, cx| {
                     let index = this.studio.active.as_ref().map(|target| target.index);
                     this.close_photo(false, cx);
@@ -349,6 +391,9 @@ impl Canvas {
                             s.set_original(Some(true), cx)
                         });
                     }
+                    if let Some(Editor::Note(note)) = this.studio.editor() {
+                        note.update(cx, |s, cx| s.set_ready(true, cx));
+                    }
                     if let Some(Editor::Camera(camera)) = this.studio.editor()
                         && this.studio.image.is_none()
                     {
@@ -375,6 +420,7 @@ impl Canvas {
             || match self.studio.editor() {
                 Some(Editor::Marks(marks)) => marks.read(cx).edited(),
                 Some(Editor::Paint(paint)) => paint.read(cx).edited(),
+                Some(Editor::Note(note)) => note.read(cx).edited(),
                 Some(Editor::Camera(_)) | None => false,
             }
     }
@@ -407,6 +453,11 @@ impl Canvas {
         }
         self.studio.image = None;
         self.studio.reset();
+        if let Some(view) = self.studio.view.take()
+            && !cx.reduce_motion()
+        {
+            self.focus_glide = Some(surface::Glide::new(view, (self.camera, self.scale)));
+        }
     }
 
     pub(super) fn sync_photo(&mut self, cx: &mut Context<Self>) {
@@ -456,9 +507,18 @@ impl Canvas {
             return;
         }
         if let Some(Editor::Camera(camera)) = self.studio.editor()
-            && camera.read(cx).searching(window, cx)
+            && camera.read(cx).typing(window, cx)
         {
             return;
+        }
+        if let Some(Editor::Note(note)) = self.studio.editor() {
+            if note.read(cx).typing(window, cx) {
+                return;
+            }
+            let m = event.keystroke.modifiers;
+            if key == "z" && (m.platform || m.control) && !m.alt {
+                note.update(cx, |editor, cx| editor.undo(m.shift, cx));
+            }
         }
         if let Some(Editor::Paint(paint)) = self.studio.editor() {
             if paint.read(cx).focused(window, cx) {
@@ -477,214 +537,6 @@ impl Canvas {
             _ => return,
         }
         cx.notify();
-    }
-
-    pub(super) fn photo_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.studio.active() || self.viewer.is_some() {
-            self.studio.last_focus = window.focused(cx);
-        } else if self.studio.last_focus.take().is_some_and(|last| last.is_focused(window))
-            && !self.focus.is_focused(window)
-            && ui::dialog::current(cx).is_none()
-        {
-            self.focus.focus(window, cx);
-        }
-        if self.studio.review.is_some() {
-            return self.refinement_dialog(window, cx);
-        }
-        let target = self.studio.active.as_ref()?;
-        let editor = self.studio.editor()?;
-        let out = self.photo_output(target)?;
-        let (mut w, mut h) = (num(&out["width"]).max(1.), num(&out["height"]).max(1.));
-        let p = cx.theme();
-        let (layer, content, body_height, frame) = match editor {
-            Editor::Marks(editor) => {
-                let layer = editor.update(cx, |s, cx| s.overlay(cx));
-                let state = editor.read(cx);
-                (w, h) = state.size;
-                (Some(layer), div().px(px(16.)).child(editor.clone()), state.height(), (0., 0., 1., 1.))
-            }
-            Editor::Paint(paint) => {
-                let layer = paint.update(cx, |editor, cx| editor.layer(cx));
-                let state = paint.read(cx);
-                let frame = if target.tool == "outpaint" { state.frame() } else { (0., 0., 1., 1.) };
-                if matches!(target.tool, "crop" | "split") {
-                    let size = state.canvas_size();
-                    (w, h) = (size.0.max(1) as f32, size.1.max(1) as f32);
-                }
-                (Some(layer), div().px(px(16.)).child(paint.clone()), state.height(), frame)
-            }
-            Editor::Camera(camera) => (None, div().child(camera.clone()), camera.read(cx).height(), (0., 0., 1., 1.)),
-        };
-        let size = window.viewport_size();
-        let (width, height) = (f32::from(size.width), f32::from(size.height));
-        let (pw, ph) = (520_f32.min(width - 24.), (body_height + 44.).min(height - 24.));
-        let side = height - ph < 220. && width >= 1024.;
-        let limits = if side { (width - pw - 48., height - 80.) } else { (width - 64., (height - ph - 76.).max(100.)) };
-        let center = if side { (limits.0 / 2. + 16., height / 2.) } else { (width / 2., limits.1 / 2. + 44.) };
-        let room = if target.tool == "outpaint" { 1.5 } else { 1. };
-        let fit = (limits.0 / w / frame.2.max(room)).min(limits.1 / h / frame.3.max(room));
-        let scale = fit * self.studio.zoom;
-        let (iw, ih) = (w * scale, h * scale);
-        let (x, y) =
-            (center.0 - iw * (frame.0 + frame.2 / 2.) + self.studio.pan.0, center.1 - ih * (frame.1 + frame.3 / 2.) + self.studio.pan.1);
-        let base = if side {
-            (width - pw - 16., (height - ph) / 2.)
-        } else {
-            (x + iw * (frame.0 + frame.2 / 2.) - pw / 2., y + ih * (frame.1 + frame.3) + 12.)
-        };
-        let base = (base.0.clamp(12., width - pw - 12.), base.1.clamp(12., height - ph - 12.));
-        let offset = self.studio.panel.unwrap_or_default();
-        let pos = ((base.0 + offset.0).clamp(12., width - pw - 12.), (base.1 + offset.1).clamp(12., height - ph - 12.));
-        let panel = div()
-            .id("photo-panel")
-            .absolute()
-            .left(px(pos.0))
-            .top(px(pos.1))
-            .w(px(pw))
-            .max_h(px(ph))
-            .v_flex()
-            .occlude()
-            .bg(p.surface)
-            .rounded(px(16.))
-            .shadow(p.popover())
-            .child(
-                div()
-                    .h_flex()
-                    .h(px(44.))
-                    .px(px(8.))
-                    .items_center()
-                    .flex_none()
-                    .child(
-                        div()
-                            .id("photo-grip")
-                            .cursor(CursorStyle::OpenHand)
-                            .h_full()
-                            .flex_1()
-                            .h_flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .pl(px(8.))
-                            .child(icon("grip", 16, p.secondary))
-                            .child(div().t_body_strong().child(t(label(target.tool))))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                                    this.focus.focus(window, cx);
-                                    this.studio.drag =
-                                        Some(((e.position.x.into(), e.position.y.into()), (pos.0 - base.0, pos.1 - base.1), false));
-                                    cx.stop_propagation();
-                                }),
-                            ),
-                    )
-                    .when(target.tool == "marks", |d| d.children(self.enhancement_controls(cx)))
-                    .child(tool("close-photo", "close", "common.close", false, p).on_click(cx.listener(|this, _, window, cx| {
-                        this.close_photo(false, cx);
-                        this.focus.focus(window, cx);
-                    }))),
-            )
-            .child(div().id("photo-content").max_h(px(ph - 44.)).overflow_y_scroll().child(content));
-        let zoom = div()
-            .absolute()
-            .top(px(10.))
-            .right(px(16.))
-            .h_flex()
-            .items_center()
-            .rounded(px(12.))
-            .bg(p.surface)
-            .shadow(p.tile())
-            .child(tool("photo-fit", "fit", "canvas.hud.fitAll", false, p).on_click(cx.listener(|this, _, _, cx| {
-                this.studio.reset();
-                cx.notify();
-            })))
-            .child(
-                tool("photo-minus", "minus", "canvas.hud.zoomOut", false, p)
-                    .on_click(cx.listener(|this, _, _, cx| this.photo_zoom(1. / 1.2, (0., 0.), (0., 0.), cx))),
-            )
-            .child(div().id("photo-actual").t_caption().cursor_pointer().child(format!("{:.0}%", scale * 100.)).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.studio.zoom = 1. / fit;
-                    this.studio.pan = (0., 0.);
-                    cx.notify();
-                },
-            )))
-            .child(
-                tool("photo-plus", "plus", "canvas.hud.zoomIn", false, p)
-                    .on_click(cx.listener(|this, _, _, cx| this.photo_zoom(1.2, (0., 0.), (0., 0.), cx))),
-            );
-        let photo = div()
-            .absolute()
-            .left(px(x))
-            .top(px(y))
-            .w(px(iw))
-            .h(px(ih))
-            .rounded(px(16.))
-            .shadow(p.tile())
-            .children(self.studio.image.clone().map(|image| img(image).size_full().rounded(px(16.)).object_fit(ObjectFit::Fill)))
-            .when(!self.space, |d| d.children(layer));
-        let rect = *self.boxes.get(&target.node)?;
-        let original = (self.camera, self.scale, self.size);
-        self.scale = iw / rect.w;
-        self.camera = (x - rect.x * self.scale, y - rect.y * self.scale);
-        self.size = (width, height);
-        let scene = self.surface(p, window, cx);
-        (self.camera, self.scale, self.size) = original;
-        let blocked = self.studio.saving || !self.reshoot_pending.is_empty();
-        let canvas = div()
-            .id("photo-surface")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .bg(p.background.opacity(0.69))
-            .when(self.space, |d| d.cursor(CursorStyle::OpenHand))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                    this.focus.focus(window, cx);
-                    this.studio.drag = Some(((e.position.x.into(), e.position.y.into()), this.studio.pan, true));
-                }),
-            )
-            .on_scroll(cx.listener(move |this, e: &ScrollEvent, window, cx| {
-                let delta = e.delta.pixel_delta(window.line_height());
-                if e.modifiers.control || e.modifiers.platform || matches!(e.delta, ScrollDelta::Lines(_)) {
-                    this.photo_zoom((f32::from(delta.y) * 0.006).exp(), (e.position.x.into(), e.position.y.into()), center, cx);
-                } else {
-                    this.studio.pan.0 += f32::from(delta.x);
-                    this.studio.pan.1 += f32::from(delta.y);
-                    cx.notify();
-                }
-                cx.stop_propagation();
-            }))
-            .on_pinch(cx.listener(move |this, e: &PinchEvent, _, cx| {
-                this.photo_zoom(1. + e.delta, (e.position.x.into(), e.position.y.into()), center, cx)
-            }))
-            .child(photo);
-        Some(
-            div()
-                .id("photo-studio")
-                .absolute()
-                .inset_0()
-                .overflow_hidden()
-                .occlude()
-                .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
-                    if let Some((start, origin, pan)) = this.studio.drag {
-                        let next = (origin.0 + f32::from(e.position.x) - start.0, origin.1 + f32::from(e.position.y) - start.1);
-                        if pan {
-                            this.studio.pan = next;
-                        } else {
-                            this.studio.panel = Some(next);
-                        }
-                        cx.notify();
-                    }
-                }))
-                .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.studio.drag = None))
-                .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.studio.drag = None))
-                .child(scene)
-                .child(canvas)
-                .child(zoom)
-                .child(panel)
-                .when(blocked, |d| d.child(div().absolute().inset_0().occlude().cursor(CursorStyle::Arrow)))
-                .into_any_element(),
-        )
     }
 }
 

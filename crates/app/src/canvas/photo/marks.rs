@@ -1,5 +1,6 @@
 //! 各输出的标注草稿只保留在当前画布。标注编号对应提示词中的行内引用
 
+mod change;
 mod controls;
 mod history;
 mod layer;
@@ -75,6 +76,14 @@ impl Asset {
     }
 }
 
+/// 在画面上标记对象的方式。点击为标记点，拖动为选区，画笔取笔迹的外接范围
+#[derive(Clone, Copy, PartialEq)]
+enum Pick {
+    Point,
+    Rect,
+    Brush,
+}
+
 pub(super) struct Marks {
     source: Asset,
     store: Entity<AppStore>,
@@ -96,7 +105,18 @@ pub(super) struct Marks {
     video: Option<Video>,
     bounds: BoundsCell,
     drag: Option<layer::Gesture>,
-    menu: Option<(Bounds<Pixels>, Entity<menu::MenuView>)>,
+    menu: bar::Opened,
+    pick: Pick,
+    /// 画笔经过的位置
+    trail: Vec<XY>,
+    /// 显示操作条的标记
+    chosen: Option<u32>,
+    /// 正在拖向新位置的标记
+    moving: bool,
+    change: Option<change::Change>,
+    /// 指针在画面上
+    hovered: bool,
+    image: Option<Arc<Image>>,
     busy: bool,
     ready: bool,
     error: Option<String>,
@@ -116,6 +136,7 @@ enum Submit {
     Reference,
 }
 impl EventEmitter<Submit> for Marks {}
+impl EventEmitter<bar::Leave> for Marks {}
 
 struct PromptActionsChanged;
 impl EventEmitter<PromptActionsChanged> for Marks {}
@@ -212,6 +233,13 @@ impl Marks {
             bounds: BoundsCell::default(),
             drag: None,
             menu: None,
+            pick: Pick::Point,
+            trail: vec![],
+            chosen: None,
+            moving: false,
+            change: None,
+            hovered: false,
+            image: None,
             busy: false,
             ready: false,
             error: None,
@@ -271,6 +299,9 @@ impl Marks {
             }
         }
         self.items = next;
+        if self.chosen.is_some_and(|id| !self.items.iter().any(|m| m.id == id)) {
+            self.release();
+        }
         self.normalize();
         self.error = None;
     }
@@ -339,7 +370,7 @@ impl Marks {
     }
 
     pub(super) fn keyboard(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.busy || self.prompt.read(cx).focus_handle(cx).is_focused(window) {
+        if self.busy || self.prompt.read(cx).focus_handle(cx).is_focused(window) || self.changing(window, cx) {
             return true;
         }
         let key = event.keystroke.key.as_str();
@@ -347,8 +378,8 @@ impl Marks {
         if key == "z" && (mods.platform || mods.control) && !mods.alt {
             self.undo(mods.shift, window, cx);
         } else if key == "backspace" || key == "delete" {
-            if let Some(m) = self.visible().last().copied() {
-                self.remove(m.id, window, cx);
+            if let Some(id) = self.chosen.or_else(|| self.visible().last().map(|m| m.id)) {
+                self.remove(id, window, cx);
             }
         } else if self.video.is_some() && !mods.platform && !mods.control && !mods.alt && self.menu.is_none() {
             return self.video_key(key, mods.shift, event.is_held, cx);
@@ -366,6 +397,7 @@ impl Marks {
         self.menu = None;
         self.error = None;
         self.choices.clear();
+        self.release();
         if let Some(v) = self.video.as_mut() {
             v.stop(cx);
         }
@@ -373,7 +405,7 @@ impl Marks {
     }
 
     pub(super) fn height(&self) -> f32 {
-        if self.video.is_some() { 310. } else { 221. }
+        if self.video.is_some() { 262. } else { 182. }
     }
 }
 
@@ -452,6 +484,11 @@ impl Canvas {
                 self.watch_presets(&editor.read(cx).prompt.clone(), window, cx);
                 cx.subscribe_in(&editor, window, |this, _, event: &PromptToken, window, cx| this.click_preset_slot(&event.0, window, cx))
                     .detach();
+                cx.subscribe_in(&editor, window, |this, _, _: &bar::Leave, window, cx| {
+                    this.close_photo(false, cx);
+                    this.focus.focus(window, cx);
+                })
+                .detach();
                 cx.subscribe(&editor, |this, editor, action: &Submit, cx| this.submit_marks(editor, *action, cx)).detach();
                 cx.subscribe(&editor, |_, _, _: &PromptActionsChanged, cx| cx.notify()).detach();
                 self.studio.editors.insert(target.clone(), Editor::Marks(editor.clone()));
@@ -473,9 +510,11 @@ impl Canvas {
         self.anchor = None;
         self.studio.reset();
         self.studio.chosen = (node["chosen"].clone(), layout::output_index(&node));
+        self.studio.opened = Some(Instant::now());
         self.studio.active = Some(target.clone());
         self.studio.image = poster.clone();
         editor.update(cx, |s, cx| {
+            s.image = self.studio.image.clone();
             s.choices = choices;
             s.models = models;
             s.normalize();
@@ -542,7 +581,8 @@ impl Canvas {
                         this.studio.image = Some(image);
                     }
                     let _ = handle.update(cx, |s, cx| {
-                        s.ready = this.studio.image.is_some();
+                        s.image = this.studio.image.clone();
+                        s.ready = s.image.is_some();
                         if !s.ready {
                             s.error = Some(t("canvas.picture.failed"));
                         }

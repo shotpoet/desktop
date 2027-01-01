@@ -324,6 +324,111 @@
     "tidied": {
       "title": "Nodos reorganizados",
       "keep": "Conservar"
+    },
+    "photo": {
+      "redraw": "Redibujar",
+      "redrawPlaceholder": "Describe lo que quieres redibujar",
+      "original": "Original",
+      "cropHint": "Arrastra el marco para elegir el área que conservas",
+      "splitHint": "Selecciona al menos una celda",
+      "chosen": "{count} seleccionadas",
+      "group": "Crear grupo de planos",
+      "send": "Enviar al lienzo",
+      "outputSize": "Tamaño de salida",
+      "divide": "Separar",
+      "result": {
+        "cutout": "Recorta el sujeto sobre fondo transparente",
+        "image": "Configura las opciones para ampliar la imagen",
+        "video": "Configura las opciones para ampliar el vídeo",
+        "layers": "Separa la imagen en capas",
+        "depth": "Genera un mapa de profundidad"
+      },
+      "markHint": "Marca lo que quieres cambiar",
+      "markPoint": "Marcar un punto",
+      "markRect": "Marcar un área",
+      "markBrush": "Pincel",
+      "mark": "Marca {number}",
+      "change": "Cambiar",
+      "move": "Mover",
+      "moveHint": "Arrastra el objeto a su nueva posición",
+      "changeHint": "Describe el cambio",
+      "moveSentence": "Mueve el objeto de {from} a {to} y rellena el hueco según el entorno. ",
+      "annotate": "Anotar",
+      "annotated": "anotada",
+      "labelHint": "Escribe una nota",
+      "done": "Listo",
+      "label": "Texto"
+    },
+    "angle": {
+      "title": "Editor multiángulo",
+      "yaw": "Órbita",
+      "pitch": "Inclinación",
+      "shot": "Encuadre",
+      "prompt": "Prompt",
+      "note": "Añade detalles al prompt",
+      "pick": "Selecciona al menos un ángulo",
+      "reset": "Restablecer",
+      "view": {
+        "custom": "A medida",
+        "fisheye": "Ojo de pez",
+        "dutch": "Holandés",
+        "high": "Picado",
+        "low": "Contrapicado",
+        "overhead": "Cenital",
+        "back": "Espalda"
+      },
+      "lens": {
+        "fisheye": " Usa un objetivo ojo de pez: campo de visión muy amplio y bordes curvados hacia fuera.",
+        "dutch": " Usa un plano holandés: gira la cámara unos 15° para que el horizonte quede inclinado."
+      },
+      "turn": {
+        "up": "Girar hacia arriba",
+        "down": "Girar hacia abajo",
+        "left": "Girar a la izquierda",
+        "right": "Girar a la derecha"
+      }
+    },
+    "light": {
+      "title": "Iluminación",
+      "perspective": "Perspectiva",
+      "front": "Frente",
+      "global": "Global",
+      "smart": "Modo inteligente",
+      "brightness": "Brillo",
+      "tint": "Color",
+      "main": "Luz principal",
+      "rim": "Contraluz",
+      "help": {
+        "brightness": "Intensidad de la luz principal",
+        "tint": "Color de la luz principal",
+        "rim": "Ilumina el contorno del sujeto desde atrás"
+      },
+      "side": {
+        "left": "Izquierda",
+        "top": "Arriba",
+        "right": "Derecha",
+        "front": "Delante",
+        "bottom": "Abajo",
+        "back": "Detrás"
+      },
+      "color": {
+        "none": "Ninguno",
+        "amber": "Ámbar",
+        "gold": "Dorado cálido",
+        "red": "Rojo",
+        "pink": "Rosa",
+        "purple": "Morado",
+        "blue": "Azul",
+        "cyan": "Cian",
+        "green": "Verde"
+      },
+      "prompt": {
+        "main": "Vuelve a iluminar la imagen de referencia. Luz principal: posición respecto al sujeto: {side}, {yaw}° en horizontal y {pitch}° de altura; intensidad: {brightness}%; {tint}{rim} Las sombras, los brillos y los reflejos siguen la nueva luz. Mantén la composición, la cámara, los rostros, las poses, la ropa, los objetos y el fondo.",
+        "smart": "Vuelve a iluminar la imagen de referencia. Elige la dirección, la intensidad y el color de la luz que mejor encajen con el contenido y el ambiente.{rim} Las sombras, los brillos y los reflejos siguen la nueva luz. Mantén la composición, la cámara, los rostros, las poses, la ropa, los objetos y el fondo.",
+        "tint": "color de la luz: {color}.",
+        "plain": "luz blanca neutra.",
+        "rim": " Añade un contraluz que perfile al sujeto."
+      }
     }
   },
   "guide": {

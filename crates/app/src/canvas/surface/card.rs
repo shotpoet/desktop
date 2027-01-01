@@ -59,13 +59,13 @@ impl Canvas {
         if node["scene"].is_object()
             && let Some(image) = self.director_thumbnail(node)
         {
-            return img(image).object_fit(ObjectFit::Contain).size_full().rounded(radius).into_any_element();
+            return img(image).object_fit(ObjectFit::Contain).w(px(size.0)).h(px(size.1)).rounded(radius).into_any_element();
         }
         if let Some(image) = preview(node).and_then(|path| self.store.read(cx).image(path)) {
-            return img(image).object_fit(fit).size_full().rounded(radius).into_any_element();
+            return img(image).object_fit(fit).w(px(size.0)).h(px(size.1)).rounded(radius).into_any_element();
         }
         if let Some(image) = self.imports.preview(key(node)).or_else(|| self.video_posters.get(node).map(|poster| poster.image.clone())) {
-            return img(image).object_fit(fit).size_full().rounded(radius).into_any_element();
+            return img(image).object_fit(fit).w(px(size.0)).h(px(size.1)).rounded(radius).into_any_element();
         }
         if node["cut"].is_object() {
             return div().size_full().rounded(radius).bg(p.surface_hover).into_any_element();

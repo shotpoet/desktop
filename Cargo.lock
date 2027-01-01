@@ -9474,6 +9474,7 @@ dependencies = [
  "rand 0.9.5",
  "regex",
  "reqwest",
+ "resvg 0.49.0",
  "rust-embed",
  "serde",
  "serde_json",

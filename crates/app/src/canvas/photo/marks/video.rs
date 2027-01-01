@@ -348,10 +348,12 @@ impl Marks {
             .w_full()
             .gap(px(4.))
             .children(actions.into_iter().map(|(key, icon, label)| {
-                tool(SharedString::from(format!("marks-{key}")), icon, label, false, p).on_click(cx.listener(move |this, _, window, cx| {
-                    this.focus.focus(window, cx);
-                    this.transport(key, cx)
-                }))
+                bar::glyph(SharedString::from(format!("marks-{key}")), icon, t(label), false, true, p).on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        this.focus.focus(window, cx);
+                        this.transport(key, cx)
+                    },
+                ))
             }))
             .child(div().t_small().child(time(v.seconds(v.cursor))))
             .child(div().flex_1().min_w_0().t_caption().truncate().text_color(p.secondary).child(range))

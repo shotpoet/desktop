@@ -3,18 +3,9 @@
 use super::super::inspector::params;
 use super::*;
 use crate::ui::{
-    icon,
     model_icon::{model_icon, model_icon_opt},
-    popup::{self, Align, Place, Side},
-    tooltip,
+    popup,
 };
-use gpui_kit::component::input::Input;
-
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum Menu {
-    Models,
-    Settings,
-}
 
 fn aspect(ratio: &str) -> Option<f64> {
     let (w, h) = ratio.split_once(':')?;
@@ -90,173 +81,104 @@ impl Camera {
         cx.notify();
     }
 
-    pub(super) fn buttons(&self, cx: &Context<Self>) -> Div {
-        let p = cx.theme();
+    /// 一个视角的积分
+    pub(super) fn price(&self) -> Option<i64> {
+        let price = params::unit_price(self.current()?, &self.draft, &json!([{"role":"ref"}]))?;
+        Some(price * self.draft["outputs"].as_i64().unwrap_or(1).max(1))
+    }
+
+    /// 模型与生成参数，`compact` 时参数按钮只显示图标
+    pub(super) fn buttons(&self, compact: bool, p: Palette, cx: &Context<Self>) -> Div {
         let current = self.current();
         let enabled = current.is_some_and(|m| !m.capabilities_of(Some(InputMode::Image)).resolutions.is_empty());
-        let trigger = |id: &'static str, menu, bounds: &BoundsCell, enabled: bool| {
+        let trigger = |id: &'static str, bounds: &BoundsCell, enabled: bool| {
             div()
                 .id(id)
                 .relative()
-                .min_w(px(36.))
                 .h(px(36.))
                 .h_flex()
-                .gap(px(8.))
+                .items_center()
+                .gap(px(6.))
                 .px(px(8.))
-                .rounded(px(12.))
-                .text_color(p.primary)
+                .rounded(px(8.))
                 .t_body()
                 .child(bounds.track())
-                .when(!enabled, |el| el.opacity(0.48))
-                .when(enabled, |el| {
-                    el.cursor_pointer().hover(|s| s.bg(p.surface_hover)).on_click(cx.listener(move |this, _, window, cx| {
-                        if menu == Menu::Models {
-                            this.search.update(cx, |s, cx| s.set_value("", window, cx));
-                        }
-                        this.menu = Some(menu);
-                        cx.notify();
-                    }))
-                })
+                .when(!enabled, |d| d.opacity(0.36))
+                .when(enabled, |d| d.cursor_pointer().hover(|d| d.bg(p.surface_hover)))
         };
         let label = current.map_or_else(|| t("composer.models"), |m| m.name.clone());
-        let settings = summary(&self.draft);
+        let summary = summary(&self.draft);
+        let at = self.anchors[1].clone();
         div()
             .h_flex()
             .min_w_0()
             .gap(px(4.))
             .child(
-                trigger("camera-models", Menu::Models, &self.model_button, current.is_some())
-                    .max_w(px(240.))
+                trigger("camera-models", &self.anchors[1], current.is_some())
+                    .max_w(px(if compact { 170. } else { 220. }))
                     .child(model_icon_opt(current, &self.icons, p))
                     .child(div().min_w_0().truncate().child(label.clone()))
-                    .tooltip(tooltip::text(label)),
+                    .child(icon("chevron-down", 16, p.primary))
+                    .tooltip(tooltip::text(label))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let entries = this
+                            .models
+                            .iter()
+                            .map(|model| {
+                                let (id, icons, shown) = (model.id.clone(), this.icons.clone(), model.clone());
+                                let target = cx.weak_entity();
+                                let item = menu::Item::new(model.name.clone(), move |_, cx| {
+                                    let _ = target.update(cx, |this, cx| this.change("model", json!(id), cx));
+                                })
+                                .leading(move |p| model_icon(&shown, &icons, p).into_any_element())
+                                .checked(this.draft["model"] == model.id);
+                                menu::Entry::Item(item)
+                            })
+                            .collect();
+                        this.open_menu(&at, entries, 260., cx);
+                    })),
             )
             .child(
-                trigger("camera-settings", Menu::Settings, &self.settings_button, enabled)
+                trigger("camera-settings", &self.anchors[2], enabled)
                     .child(icon("sliders", 20, p.primary))
-                    .child(div().min_w_0().truncate().child(settings.clone()))
-                    .tooltip(tooltip::text(settings)),
+                    .when(!compact, |d| d.child(div().min_w_0().truncate().child(summary.clone())))
+                    .tooltip(tooltip::text(summary))
+                    .when(enabled, |d| {
+                        d.on_click(cx.listener(|this, _, _, cx| {
+                            this.tuning = true;
+                            cx.notify();
+                        }))
+                    }),
             )
     }
 
-    pub(super) fn menu(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// 生成参数面板
+    pub(super) fn tuning(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.tuning {
+            return None;
+        }
         let p = cx.theme();
         let available = f32::from(window.viewport_size().height) - 32.;
-        let base = div()
+        let body = div()
             .v_flex()
-            .rounded(px(20.))
+            .w(px(344.))
+            .max_h(px(available))
+            .rounded(px(16.))
             .bg(p.surface)
+            .border_1()
+            .border_color(p.border)
             .text_color(p.primary)
             .shadow(p.popover())
             .occlude()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-        let (bounds, body) = match self.menu? {
-            Menu::Models => {
-                (&self.model_button, base.w(px(400.)).h(px(available.min(600.))).p(px(8.)).gap(px(8.)).child(self.picker(window, cx)))
-            }
-            Menu::Settings => (&self.settings_button, base.w(px(344.)).max_h(px(available)).child(self.settings(self.current()?, cx))),
-        };
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(self.settings(self.current()?, cx));
         let entity = cx.entity().downgrade();
-        Some(popup::popup(window, cx, bounds.get(), Place::new(Side::Above, Align::Start, 4.), body, move |_, cx| {
+        Some(popup::popup(window, cx, self.anchors[2].get(), Place::new(Side::Above, Align::Start, 8.), body, move |_, cx| {
             let _ = entity.update(cx, |this, cx| {
-                this.menu = None;
+                this.tuning = false;
                 cx.notify();
             });
         }))
-    }
-
-    fn picker(&self, window: &Window, cx: &Context<Self>) -> Div {
-        let p = cx.theme();
-        let keyword = self.search.read(cx).value().trim().to_lowercase();
-        let models = self
-            .models
-            .iter()
-            .enumerate()
-            .filter(|(_, m)| {
-                keyword.is_empty() || m.name.to_lowercase().contains(&keyword) || m.description.to_lowercase().contains(&keyword)
-            })
-            .collect::<Vec<_>>();
-        let list = div()
-            .id("camera-model-list")
-            .min_h_0()
-            .flex_1()
-            .overflow_y_scroll()
-            .when(models.is_empty(), |el| el.child(div().p(px(16.)).t_small().text_color(p.secondary).child(t("composer.noModels"))))
-            .children(models.into_iter().map(|(i, m)| {
-                let selected = self.draft["model"] == m.id;
-                let pill =
-                    || div().h_flex().h(px(16.)).px(px(6.)).gap(px(2.)).rounded(px(5.)).bg(p.alpha1).t_label().text_color(p.secondary);
-                let labels = div()
-                    .h_flex()
-                    .gap(px(4.))
-                    .child(model_icon(m, &self.icons, p))
-                    .child(div().t_body().min_w_0().truncate().child(m.name.clone()))
-                    .when(m.is_subscription, |el| {
-                        el.child(div().size(px(16.)).rounded(px(5.)).bg(p.accent).flex().items_center().justify_center().child(icon(
-                            "upgrade-mini",
-                            12,
-                            p.inverse,
-                        )))
-                    })
-                    .when(m.is_new, |el| el.child(pill().bg(p.tertiary).text_color(p.inverse).child(t("composer.newTag"))));
-                let tags = div()
-                    .h_flex()
-                    .gap(px(4.))
-                    .children(m.starting_price().map(|price| {
-                        pill().pl(px(2.)).child(icon("credit-solid", 12, p.tertiary)).child(crate::ui::compact_credits(price))
-                    }))
-                    .child(pill().child(t("composer.tags.imageRef")));
-                let details = div()
-                    .v_flex()
-                    .min_w_0()
-                    .flex_1()
-                    .gap(px(4.))
-                    .child(labels)
-                    .when(!m.description.is_empty(), |el| {
-                        el.child(div().t_label().text_color(p.tertiary).line_clamp(2).child(m.description.clone()))
-                    })
-                    .child(tags);
-                div()
-                    .id(("camera-model", i))
-                    .role(Role::RadioButton)
-                    .aria_label(m.name.clone())
-                    .aria_selected(selected)
-                    .flex()
-                    .gap(px(8.))
-                    .p(px(8.))
-                    .rounded(px(12.))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(p.surface_hover))
-                    .when(selected, |el| el.bg(p.surface_hover))
-                    .child(details)
-                    .when(selected, |el| el.child(icon("check", 16, p.accent)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.menu = None;
-                        this.change("model", json!(this.models[i].id), cx);
-                    }))
-            }));
-        div()
-            .v_flex()
-            .min_h_0()
-            .flex_1()
-            .gap(px(8.))
-            .child(div().px(px(8.)).pt(px(8.)).t_body().child(t("composer.models")))
-            .child(
-                div()
-                    .mx(px(8.))
-                    .h_flex()
-                    .flex_none()
-                    .gap(px(8.))
-                    .px(px(8.))
-                    .h(px(36.))
-                    .rounded(px(12.))
-                    .border_1()
-                    .border_color(if self.search.read(cx).focus_handle(cx).is_focused(window) { p.accent } else { p.border })
-                    .child(icon("search", 20, p.disabled))
-                    .child(Input::new(&self.search).appearance(false).bordered(false).aria_label(t("composer.searchModels"))),
-            )
-            .child(div().px(px(8.)).t_caption().text_color(p.tertiary).child(t("common.image")))
-            .child(list)
     }
 
     fn settings(&self, model: &Model, cx: &Context<Self>) -> impl IntoElement {

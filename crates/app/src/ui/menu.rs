@@ -332,8 +332,13 @@ impl Render for MenuView {
                 cx.stop_propagation();
             }))
             .w(px(self.width))
-            .when_some(self.max_height, |card, height| card.max_h(px(height)).overflow_y_scroll())
-            .child(card(p).w_full().children(children))
+            .child(match self.max_height {
+                Some(height) => card(p)
+                    .w_full()
+                    .max_h(px(height))
+                    .child(div().id("menu-list").v_flex().min_h_0().overflow_y_scroll().children(children)),
+                None => card(p).w_full().children(children),
+            })
             .children(nested)
     }
 }

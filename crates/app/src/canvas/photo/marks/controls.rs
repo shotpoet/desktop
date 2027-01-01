@@ -78,52 +78,38 @@ impl Marks {
         let p = cx.theme();
         let trigger = BoundsCell::default();
         let current = self.draft[key].clone();
-        div()
-            .id(SharedString::from(format!("marks-{key}")))
-            .min_w_0()
-            .flex_none()
-            .h(px(32.))
-            .rounded(px(9.))
-            .px(px(8.))
-            .max_w(px(if key == "model" { 155. } else { 110. }))
-            .h_flex()
-            .items_center()
-            .gap(px(4.))
-            .bg(p.surface_hover)
-            .child(div().min_w_0().truncate().t_small().child(label))
-            .child(trigger.track())
-            .when(choices.len() > 1 || key == "asset" && !choices.is_empty(), |d| {
-                d.cursor_pointer().child(icon("chevron-down", 12, p.secondary)).on_click(cx.listener(move |s, _, _, cx| {
-                    if s.busy {
-                        return;
-                    }
-                    let entries = choices
-                        .iter()
-                        .map(|(name, value)| {
-                            let target = cx.weak_entity();
-                            let v = value.clone();
-                            menu::Entry::Item(
-                                menu::Item::new(name.clone(), move |window, cx| {
-                                    let _ = target.update(cx, |s, cx| s.select(key, v.clone(), window, cx));
-                                })
-                                .checked(*value == current),
-                            )
-                        })
-                        .collect();
-                    let view = cx.new(|_| menu::MenuView::new(entries, 234.).max_height(300.));
-                    cx.subscribe(&view, |s, _, _, cx| {
-                        s.menu = None;
-                        cx.notify()
-                    })
-                    .detach();
-                    s.menu = Some((trigger.get(), view));
-                    cx.notify();
-                }))
-            })
+        let enabled = !self.busy && (choices.len() > 1 || matches!(key, "asset" | "capture") && !choices.is_empty());
+        let glyph = (key == "asset").then_some("picture");
+        let button = bar::select(SharedString::from(format!("marks-{key}")), glyph, label, enabled, &trigger, p)
+            .max_w(px(if key == "model" { 190. } else { 140. }));
+        if !enabled {
+            return button;
+        }
+        button.on_click(cx.listener(move |s, _, _, cx| {
+            let entries = choices
+                .iter()
+                .map(|(name, value)| {
+                    let v = value.clone();
+                    bar::choice(name.clone(), *value == current, cx, move |s: &mut Self, window, cx| s.select(key, v.clone(), window, cx))
+                })
+                .collect();
+            s.open_menu(&trigger, entries, cx);
+        }))
+    }
+
+    pub(super) fn open_menu(&mut self, at: &BoundsCell, entries: Vec<menu::Entry>, cx: &mut Context<Self>) {
+        let view = cx.new(|_| menu::MenuView::new(entries, 234.).max_height(300.));
+        cx.subscribe(&view, |s, _, _, cx| {
+            s.menu = None;
+            cx.notify()
+        })
+        .detach();
+        self.menu = Some((at.get(), view));
+        cx.notify();
     }
 
     fn settings(&self, cx: &Context<Self>) -> Stateful<Div> {
-        let mut row = div().id("marks-settings").w_full().h(px(36.)).h_flex().gap(px(5.)).items_center().overflow_x_scroll().flex_none();
+        let mut row = div().id("marks-settings").flex_1().min_w_0().h(px(32.)).h_flex().gap(px(4.)).items_center().overflow_x_scroll();
         let models =
             self.models.iter().filter(|m| matches!(m.kind, Kind::Video | Kind::Image)).map(|m| (m.name.clone(), json!(m.id))).collect();
         let Some(model) = self.current() else { return row };
@@ -156,7 +142,7 @@ impl Marks {
             if caps.sound == "optional" {
                 let on = d["sound"] == true;
                 row = row.child(
-                    tool("marks-sound", if on { "sound" } else { "sound-off" }, "common.sound", on, cx.theme())
+                    bar::glyph("marks-sound", if on { "sound" } else { "sound-off" }, t("common.sound"), on, !self.busy, cx.theme())
                         .on_click(cx.listener(move |s, _, w, cx| s.select("sound", json!(!on), w, cx))),
                 );
             }
@@ -170,7 +156,7 @@ impl Marks {
 
     fn tags(&self, cx: &Context<Self>) -> Stateful<Div> {
         let p = cx.theme();
-        let mut row = div().id("marks-tags").h_flex().items_center().gap(px(6.)).h(px(32.)).w_full().overflow_x_scroll().flex_none();
+        let mut row = div().id("marks-tags").h_flex().items_center().gap(px(6.)).h(px(32.)).flex_1().min_w_0().overflow_x_scroll();
         if self.items.is_empty() && self.assets.is_empty() {
             return row.child(div().t_caption().text_color(p.secondary).child(t("canvasMarks.hint")));
         }
@@ -184,7 +170,7 @@ impl Marks {
                 .pl(px(7.))
                 .pr(px(4.))
                 .py(px(4.))
-                .bg(p.surface_hover)
+                .bg(p.background)
                 .t_small()
         };
         for item in &self.items {
@@ -228,29 +214,51 @@ impl Marks {
     }
 }
 
-impl Render for Marks {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Marks {
+    /// 图片上方的条：取消、标记方式与撤销
+    pub(in crate::canvas::photo) fn top(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let p = cx.theme();
+        let mut row = bar::bar("marks-tools", p)
+            .child(
+                bar::press("close-photo", "close", t("common.cancel"), !self.busy, p)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(bar::Leave))),
+            )
+            .child(bar::rule(p));
+        for (pick, glyph, label) in [
+            (Pick::Point, "pin", "desktop.canvas.photo.markPoint"),
+            (Pick::Rect, "marquee", "desktop.canvas.photo.markRect"),
+            (Pick::Brush, "pencil", "desktop.canvas.photo.markBrush"),
+        ] {
+            row = row.child(bar::glyph(label, glyph, t(label), self.pick == pick, !self.busy, p).on_click(cx.listener(
+                move |s, _, window, cx| {
+                    s.pick = pick;
+                    s.focus.focus(window, cx);
+                    cx.notify();
+                },
+            )));
+        }
+        let undo = !self.busy && !self.undo.is_empty();
+        Some(
+            row.child(bar::rule(p))
+                .child(
+                    bar::glyph("marks-undo", "undo", t("canvas.tools.undo"), false, undo, p)
+                        .on_click(cx.listener(|s, _, w, cx| s.undo(false, w, cx))),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// 图片下方的面板：标记与参考、修改要求、生成参数
+    pub(in crate::canvas::photo) fn bottom(&mut self, enhance: Option<Div>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = cx.theme();
         let current = self.cost(self.store.read(cx));
         self.quote = current.as_ref().ok().copied();
-        let mut can_submit = self.ready && !self.busy && !self.enhancing && self.drag.is_none() && !self.prompt.read(cx).is_composing();
+        let waiting = !self.ready || self.busy || self.enhancing || self.drag.is_some() || self.prompt.read(cx).is_composing();
         let validation = self.order(Submit::Generate, cx).err();
-        can_submit &= validation.is_none();
-        let issue = validation.filter(|e| self.ready && *e != t("canvas.run.blocked.prompt"));
-        let caption = if let Some(error) = self.error.clone().or_else(|| current.as_ref().err().cloned()).or(issue) {
-            div().text_color(p.warning).child(error)
-        } else if !self.ready {
-            div().text_color(p.secondary).child(t("canvas.addTo.loading"))
-        } else {
-            let (_, total) = current.unwrap();
-            div()
-                .h_flex()
-                .items_center()
-                .gap(px(4.))
-                .text_color(p.secondary)
-                .child(icon("credit-solid", 16, p.secondary))
-                .child(t_with("common.erase.cost", &[("count", total.to_string())]))
-        };
+        let issue = self.error.clone().or_else(|| current.as_ref().err().cloned());
+        let shown = issue.clone().or_else(|| validation.clone().filter(|e| self.ready && *e != t("canvas.run.blocked.prompt")));
+        let reason = issue.or(validation);
+        let credits = current.ok().map(|(_, total)| total);
         let choices = self
             .choices
             .iter()
@@ -260,57 +268,48 @@ impl Render for Marks {
             .collect();
         let menu = self.menu.as_ref().map(|(bounds, view)| {
             let target = cx.weak_entity();
-            menu::show(window, cx, view, *bounds, Place::new(Side::Above, Align::Start, 4.).menu(), move |_, cx| {
+            menu::show(window, cx, view, *bounds, Place::new(Side::Above, Align::Start, 8.).menu(), move |_, cx| {
                 let _ = target.update(cx, |s, cx| {
                     s.menu = None;
                     cx.notify()
                 });
             })
         });
-        let mut panel = div().id("marks-panel").track_focus(&self.focus).w_full().v_flex().gap(px(7.)).pb(px(10.));
-        if let Some(v) = &self.video {
-            panel = panel.child(self.timeline(v, cx));
-        }
-        panel
-            .child(self.tags(cx))
+        let submit = bar::spend("marks-submit", 32., credits, t("composer.generate"), waiting || reason.is_some(), p).on_click(
+            cx.listener(move |s, _, _, cx| match &reason {
+                _ if !s.ready || s.busy || s.enhancing => {}
+                Some(reason) => toast::show(cx, reason.clone(), false),
+                None => cx.emit(Submit::Generate),
+            }),
+        );
+        bar::panel("marks-panel", 660., 16., p)
+            .track_focus(&self.focus)
+            .p(px(11.))
+            .v_flex()
+            .gap(px(8.))
+            .children(self.video.as_ref().map(|v| self.timeline(v, cx)))
             .child(
-                div().w_full().h(px(66.)).flex_none().rounded(px(12.)).bg(p.surface_hover).child(
+                div()
+                    .h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(self.pick("asset", t("canvasMarks.reference"), choices, cx))
+                    .child(self.tags(cx))
+                    .children(shown.map(|e| div().max_w(px(260.)).truncate().t_caption().text_color(p.warning).child(e))),
+            )
+            .child(
+                div().w_full().h(px(72.)).flex_none().rounded(px(8.)).bg(p.background).child(
                     Textarea::new(&self.prompt)
                         .disabled(self.busy)
                         .appearance(false)
                         .bordered(false)
-                        .h(px(66.))
+                        .h(px(72.))
                         .on_token_click(cx.listener(|_, event: &InlineTokenClickEvent, _, cx| cx.emit(PromptToken(event.clone())))),
                 ),
             )
-            .child(self.settings(cx))
-            .child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(5.))
-                    .h(px(38.))
-                    .w_full()
-                    .child(
-                        tool("marks-undo", "undo", "canvas.tools.undo", false, p)
-                            .when(self.undo.is_empty(), |d| d.opacity(0.4))
-                            .on_click(cx.listener(|s, _, w, cx| s.undo(false, w, cx))),
-                    )
-                    .child(
-                        tool("marks-redo", "redo", "canvas.tools.redo", false, p)
-                            .when(self.redo.is_empty(), |d| d.opacity(0.4))
-                            .on_click(cx.listener(|s, _, w, cx| s.undo(true, w, cx))),
-                    )
-                    .child(self.pick("asset", t("canvasMarks.reference"), choices, cx))
-                    .child(caption.flex_1().min_w_0().t_caption())
-                    .child(button::dark("marks-submit", t("composer.generate")).disabled(!can_submit).busy(self.busy).on_click(
-                        cx.listener(|s, _, _, cx| {
-                            if s.ready && !s.busy {
-                                cx.emit(Submit::Generate)
-                            }
-                        }),
-                    )),
-            )
+            .child(div().h_flex().w_full().items_center().gap(px(8.)).child(self.settings(cx)).children(enhance).child(submit))
             .children(menu)
+            .into_any_element()
     }
 }

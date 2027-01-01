@@ -9,12 +9,14 @@ use std::{io::Cursor, sync::Arc};
 #[derive(Clone)]
 pub(in crate::canvas) enum Picture {
     Crop(Frame),
-    /// 列数与要输出的格子
+    /// 列数与要输出的格子，列数为 0 时结果不归入分镜组
     Split(usize, Vec<(usize, Frame)>),
     Left,
     Right,
     Horizontal,
     Vertical,
+    /// 叠加标注，内容为按原图尺寸绘制的 SVG
+    Annotate(String),
 }
 
 pub(in crate::canvas) struct Info {
@@ -78,6 +80,10 @@ impl Picture {
             Self::Right => (image.rotate90(), "rotated"),
             Self::Horizontal => (image.fliph(), "flipped"),
             Self::Vertical => (image.flipv(), "flipped"),
+            Self::Annotate(drawing) => {
+                let result = raster::overlay(image, &drawing)?;
+                return Ok(vec![(0, encode(result, super::t("desktop.canvas.photo.annotated"))?)]);
+            }
         };
         Ok(vec![(0, encode(result, super::t(&format!("canvas.picture.{suffix}")))?)])
     }

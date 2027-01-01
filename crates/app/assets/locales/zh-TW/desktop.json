@@ -307,6 +307,111 @@
     "tidied": {
       "title": "已重新排列畫布節點",
       "keep": "保留"
+    },
+    "photo": {
+      "redraw": "重繪",
+      "redrawPlaceholder": "描述希望重繪的內容",
+      "original": "原圖比例",
+      "cropHint": "拖動邊框選擇保留的區域",
+      "splitHint": "至少選擇一格",
+      "chosen": "已選擇 {count} 項",
+      "group": "建立分鏡組",
+      "send": "傳送到畫布",
+      "outputSize": "輸出尺寸",
+      "divide": "拆分",
+      "result": {
+        "cutout": "提取主體並去除背景",
+        "image": "設定參數生成高清圖像",
+        "video": "設定參數生成高清影片",
+        "layers": "將圖片拆分為多個圖層",
+        "depth": "生成畫面的深度圖"
+      },
+      "markHint": "標記你想要修改的對象",
+      "markPoint": "標記點",
+      "markRect": "框選",
+      "markBrush": "畫筆",
+      "mark": "標記 {number}",
+      "change": "修改",
+      "move": "移動",
+      "moveHint": "拖動對象到想要的位置",
+      "changeHint": "描述你想如何修改",
+      "moveSentence": "把 {from} 處的對象移動到 {to}，原位置按周圍畫面補全。",
+      "annotate": "標註",
+      "annotated": "標註",
+      "labelHint": "輸入文字",
+      "done": "完成",
+      "label": "文字"
+    },
+    "angle": {
+      "title": "多角度編輯器",
+      "yaw": "水平環繞",
+      "pitch": "垂直俯仰",
+      "shot": "景別縮放",
+      "prompt": "提示詞",
+      "note": "補充畫面描述",
+      "pick": "至少選擇一個視角",
+      "reset": "重設參數",
+      "view": {
+        "custom": "自訂",
+        "fisheye": "魚眼視角",
+        "dutch": "傾斜視角",
+        "high": "正面俯拍",
+        "low": "正面仰拍",
+        "overhead": "全景俯拍",
+        "back": "背面視角"
+      },
+      "lens": {
+        "fisheye": "使用魚眼鏡頭拍攝，視野極寬，畫面邊緣呈弧形變形。",
+        "dutch": "使用荷蘭角構圖，相機側傾約 15°，地平線傾斜。"
+      },
+      "turn": {
+        "up": "向上轉動",
+        "down": "向下轉動",
+        "left": "向左轉動",
+        "right": "向右轉動"
+      }
+    },
+    "light": {
+      "title": "打光效果",
+      "perspective": "透視",
+      "front": "正面",
+      "global": "全域",
+      "smart": "智慧模式",
+      "brightness": "亮度",
+      "tint": "顏色",
+      "main": "主光源",
+      "rim": "輪廓光",
+      "help": {
+        "brightness": "主光源的強度",
+        "tint": "主光源的顏色",
+        "rim": "從主體後方照亮邊緣"
+      },
+      "side": {
+        "left": "左側",
+        "top": "頂部",
+        "right": "右側",
+        "front": "前方",
+        "bottom": "底部",
+        "back": "後方"
+      },
+      "color": {
+        "none": "無",
+        "amber": "琥珀色",
+        "gold": "暖金色",
+        "red": "紅色",
+        "pink": "粉色",
+        "purple": "紫色",
+        "blue": "藍色",
+        "cyan": "青色",
+        "green": "綠色"
+      },
+      "prompt": {
+        "main": "為參考圖重新布光。主光源位於主體的{side}，水平 {yaw}°，高度 {pitch}°；強度 {brightness}%；{tint}{rim}陰影、高光與反射都與新的燈光一致。構圖、機位、人物的長相與動作、服裝、物體和背景保持不變。",
+        "smart": "為參考圖重新布光。根據畫面內容與氛圍選擇合適的光源方向、強度和顏色。{rim}陰影、高光與反射都與新的燈光一致。構圖、機位、人物的長相與動作、服裝、物體和背景保持不變。",
+        "tint": "光的顏色為{color}。",
+        "plain": "中性白光。",
+        "rim": "主體後方另加一束輪廓光，勾出邊緣。"
+      }
     }
   },
   "guide": {

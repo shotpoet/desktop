@@ -30,6 +30,9 @@ pub(super) struct Review {
     player: Option<Entity<ShotPlayer>>,
     focus: FocusHandle,
     error: Option<String>,
+    /// 版本按钮的位置
+    trigger: BoundsCell,
+    menu: bar::Opened,
 }
 
 /// 关闭窗口后仍保留的设置，再次打开同一结果的同一工具时沿用，提交成功后清除
@@ -74,6 +77,10 @@ impl Review {
             count: self.count,
         };
         ((id, self.tool), settings)
+    }
+
+    pub(super) fn covers(&self, id: &str) -> bool {
+        self.node == id
     }
 
     fn valid(&self, canvas: &Canvas) -> bool {
@@ -169,6 +176,8 @@ impl Canvas {
             player: None,
             focus: cx.focus_handle(),
             error: None,
+            trigger: BoundsCell::default(),
+            menu: None,
         };
         review.select_defaults(&self.studio.quote);
         if let Some(path) = poster(out) {
@@ -182,6 +191,7 @@ impl Canvas {
         self.panel = None;
         self.anchor = None;
         review.focus.focus(window, cx);
+        self.studio.opened = Some(Instant::now());
         self.studio.review = Some(review);
         self.store.update(cx, |s, cx| s.load_profile(cx));
         self.fetch_refinement(cx);

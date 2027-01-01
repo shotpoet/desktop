@@ -1,12 +1,13 @@
 //! 选区坐标按原图归一化。只在抬起指针时提交拖动，一次移动或缩放对应一步撤销
 
 use super::*;
+use crate::ui::motion::{cubic_out, element_tween};
 
 pub(super) struct Overlay(WeakEntity<Marks>);
 
 impl Render for Overlay {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.0.update(cx, |s, cx| s.layer(cx)).unwrap_or_else(|_| div())
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.0.update(cx, |s, cx| s.layer(window, cx)).unwrap_or_else(|_| div())
     }
 }
 
@@ -15,6 +16,25 @@ pub(super) enum Gesture {
     Draw(XY),
     Change(Mark, XY, (i8, i8)),
     Seek(video::Handle),
+}
+
+/// 画笔的笔迹
+fn stroke(trail: Vec<XY>, p: Palette) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let at = |(x, y): XY| bounds.origin + point(bounds.size.width * x, bounds.size.height * y);
+            let mut path = PathBuilder::stroke(px(4.));
+            for (i, position) in trail.iter().enumerate() {
+                if i == 0 { path.move_to(at(*position)) } else { path.line_to(at(*position)) }
+            }
+            if let Ok(path) = path.build() {
+                window.paint_path(path, p.on_image);
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 fn rect(start: XY, end: XY) -> Region {
@@ -40,6 +60,13 @@ impl Region {
         let (x, width) = axis(self.x, self.width, dx, gx);
         let (y, height) = axis(self.y, self.height, dy, gy);
         Self { x, y, width, height }
+    }
+
+    /// 扩大到包含指定位置
+    fn including(self, (x, y): XY) -> Self {
+        let (left, top) = (self.x.min(x), self.y.min(y));
+        let (right, bottom) = ((self.x + self.width).max(x), (self.y + self.height).max(y));
+        Self { x: left, y: top, width: right - left, height: bottom - top }
     }
 
     fn area(self) -> Div {
@@ -93,6 +120,10 @@ impl Marks {
             return;
         }
         let start = self.locate(e.position);
+        if change.is_none_or(|(mark, _)| self.chosen != Some(mark.id)) {
+            self.release();
+        }
+        self.trail.clear();
         self.drag = Some(change.map_or(Gesture::Draw(start), |(m, grip)| Gesture::Change(m, start, grip)));
         self.pending = None;
         cx.notify();
@@ -112,7 +143,11 @@ impl Marks {
         let distance = |x: f32, y: f32| (x.abs() * f32::from(size.width), y.abs() * f32::from(size.height));
         let mark = match drag {
             Gesture::Draw(start) => {
-                let r = rect(start, at);
+                let brush = self.pick == Pick::Brush;
+                if brush {
+                    self.trail.push(at);
+                }
+                let r = if brush { self.trail.iter().fold(rect(start, at), |r, p| r.including(*p)) } else { rect(start, at) };
                 let (w, h) = distance(r.width, r.height);
                 let point = w <= 4. || h <= 4.;
                 Mark {
@@ -127,14 +162,20 @@ impl Marks {
                 let (w, h) = distance(diff.0, diff.1);
                 if finish && w < 2. && h < 2. {
                     self.pending = None;
-                    if item.point {
-                        self.remove(item.id, window, cx);
-                    } else {
-                        cx.notify();
-                    }
+                    self.chosen = Some(item.id);
+                    cx.notify();
                     return;
                 }
                 item.region = item.region.adjusted(diff, grip);
+                if self.moving && grip == (0, 0) {
+                    let from = item.id;
+                    item.id = self.last.max(from) + 1;
+                    if finish {
+                        self.pending = None;
+                        self.place(from, item, window, cx);
+                        return;
+                    }
+                }
                 item
             }
             Gesture::Seek(_) => return,
@@ -145,6 +186,8 @@ impl Marks {
             return;
         }
         self.pending = None;
+        self.trail.clear();
+        self.chosen = Some(mark.id);
         self.remember();
         let mut next = self.items.clone();
         if let Some(old) = next.iter_mut().find(|m| m.id == mark.id) {
@@ -175,7 +218,7 @@ impl Marks {
             div().absolute().left(relative(r.x + r.width / 2.)).top(relative(r.y + r.height / 2.)).mt(px(-11.)).ml(px(-11.)).child(marker)
         } else {
             let mut area =
-                r.area().border(px(2.)).border_color(p.accent).bg(p.accent.opacity(0.12)).child(marker.absolute().left(px(2.)).top(px(2.)));
+                r.area().border_1().border_color(p.on_image).bg(p.on_image.opacity(0.15)).child(marker.absolute().left(px(6.)).top(px(6.)));
             for (i, (x, y)) in [(-1, -1), (1, -1), (1, 1), (-1, 1)].into_iter().enumerate() {
                 area = area.child(
                     div()
@@ -183,13 +226,13 @@ impl Marks {
                         .absolute()
                         .left(relative(if x < 0 { 0. } else { 1. }))
                         .top(relative(if y < 0 { 0. } else { 1. }))
-                        .mt(px(-7.))
-                        .ml(px(-7.))
-                        .size(px(14.))
-                        .rounded_full()
-                        .bg(p.on_image)
-                        .border_1()
-                        .border_color(p.accent)
+                        .mt(px(-8.))
+                        .ml(px(-8.))
+                        .size(px(16.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(div().size(px(8.)).bg(rgb(0xB6B0A7)).border_1().border_color(p.on_image))
                         .cursor(if x == y { CursorStyle::ResizeUpLeftDownRight } else { CursorStyle::ResizeUpRightDownLeft })
                         .on_mouse_down(
                             MouseButton::Left,
@@ -205,8 +248,13 @@ impl Marks {
             .into_any_element()
     }
 
-    fn layer(&self, cx: &Context<Self>) -> Div {
+    fn layer(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let p = cx.theme();
+        let empty = self.ready && self.video.is_none() && self.items.is_empty() && self.pending.is_none();
+        let dim = element_tween(window, cx, "marks-dim", if empty && !self.hovered { 1. } else { 0. }, 320, cubic_out);
+        let tools = self.tools(window, cx);
         let owner = cx.entity();
+        let trail = (self.pick == Pick::Brush && self.drag.is_some()).then(|| self.trail.clone());
         let frame = self.video.as_ref().and_then(|v| v.picture(cx));
         let active = self.pending.map(|m| m.id);
         div()
@@ -217,15 +265,38 @@ impl Marks {
                     .id("mark-layer")
                     .absolute()
                     .inset_0()
-                    .rounded(px(16.))
+                    .rounded(px(12.))
                     .overflow_hidden()
                     .occlude()
                     .cursor(CursorStyle::Crosshair)
                     .child(self.bounds.track())
                     .when_some(frame, |d, f| d.child(img(f).size_full().object_fit(ObjectFit::Fill)))
                     .children(self.visible().filter(|m| Some(m.id) != active).copied().chain(self.pending).map(|m| self.draw_mark(m, cx)))
+                    .children(trail.map(|trail| stroke(trail, p)))
+                    .when(dim > 0., |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .rounded(px(12.))
+                                .bg(rgba(0x0000007A))
+                                .opacity(dim)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .t_heading()
+                                .font_weight(FontWeight::NORMAL)
+                                .text_color(p.on_image)
+                                .child(t("desktop.canvas.photo.markHint")),
+                        )
+                    })
+                    .on_hover(cx.listener(|s, over: &bool, _, cx| {
+                        s.hovered = *over;
+                        cx.notify();
+                    }))
                     .on_mouse_down(MouseButton::Left, cx.listener(|s, e, w, cx| s.begin(None, e, w, cx))),
             )
+            .children(tools)
             .child(
                 canvas(
                     |_, _, _| (),

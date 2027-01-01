@@ -159,35 +159,6 @@ impl Canvas {
         })
     }
 
-    pub(in crate::canvas) fn enhancement_controls(&self, cx: &Context<Self>) -> Option<Div> {
-        let state = &self.inspector.enhance;
-        if !self.owner() || state.available != Some(true) {
-            return None;
-        }
-        let input = self.editable_prompt(cx)?;
-        let undo = state.applied.as_ref().is_some_and(|(previous, _)| previous == &input);
-        let waiting = state.pending == Some(input.id);
-        let disabled = state.pending.is_some() || !input.has_text();
-        let button = button::outline("canvas-optimize", t(if waiting { "composer.enhance.running" } else { "composer.enhance.button" }))
-            .small()
-            .disabled(disabled)
-            .icon("enhance")
-            .on_click(cx.listener(|s, _, w, cx| s.optimize_prompt(false, w, cx)));
-        Some(
-            div()
-                .h_flex()
-                .items_center()
-                .gap(px(4.))
-                .when(undo, |d| {
-                    d.child(
-                        crate::canvas::tool("canvas-unoptimize", "undo", "composer.undoEnhancement", false, cx.theme())
-                            .on_click(cx.listener(|s, _, w, cx| s.optimize_prompt(true, w, cx))),
-                    )
-                })
-                .child(button),
-        )
-    }
-
     /// 提示词优化按钮的状态：能否撤销、是否正在优化、是否不可用。站点没有提供优化时为空
     pub(super) fn enhancement_state(&self, cx: &App) -> Option<(bool, bool, bool)> {
         let state = &self.inspector.enhance;

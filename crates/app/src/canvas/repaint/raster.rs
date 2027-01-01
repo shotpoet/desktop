@@ -130,6 +130,21 @@ pub(super) fn png(image: &RgbaImage) -> Result<Vec<u8>> {
     Ok(data)
 }
 
+/// 把 SVG 按图片尺寸绘制后叠加到图片上
+pub(super) fn overlay(image: DynamicImage, drawing: &str) -> Result<DynamicImage> {
+    let mut options = resvg::usvg::Options::default();
+    options.fontdb_mut().load_system_fonts();
+    let tree = resvg::usvg::Tree::from_str(drawing, &options)?;
+    let mut base = image.into_rgba8();
+    let mut pixels = Pixmap::new(base.width(), base.height()).context("empty picture")?;
+    let scale = Transform::from_scale(base.width() as f32 / tree.size().width(), base.height() as f32 / tree.size().height());
+    resvg::render(&tree, scale, &mut pixels.as_mut());
+    let data = pixels.take_demultiplied();
+    let layer = RgbaImage::from_raw(base.width(), base.height(), data).context("invalid drawing")?;
+    imageops::overlay(&mut base, &layer, 0, 0);
+    Ok(DynamicImage::ImageRgba8(base))
+}
+
 pub(super) fn picture(mut image: RgbaImage, white_background: bool) -> Result<UploadFile> {
     let data = png(&image)?;
     if data.len() <= PICTURE_LIMIT {
