@@ -1,4 +1,4 @@
-//! 资产阶段共用的小部件：描边阴影、动画时钟、整窗图层、圆形图标按钮、弹层外框
+//! 资产阶段共用的小部件：描边阴影、动画时钟、整窗图层、图标按钮、弹层外框
 
 use std::{sync::OnceLock, time::Instant};
 
@@ -143,7 +143,7 @@ pub fn layer(window: &Window, priority: usize, child: impl IntoElement) -> impl 
     .with_priority(priority)
 }
 
-/// 36 的圆形图标按钮：图标 20，悬停与展开时 `alpha1` 底
+/// 36 的图标按钮：圆角 10、图标 20，悬停与展开时 `alpha1` 底
 pub fn head_button(id: impl Into<ElementId>, name: &'static str, p: Palette, open: bool, disabled: bool) -> Stateful<Div> {
     div()
         .id(id)
@@ -152,7 +152,7 @@ pub fn head_button(id: impl Into<ElementId>, name: &'static str, p: Palette, ope
         .flex()
         .items_center()
         .justify_center()
-        .rounded_full()
+        .rounded(px(10.))
         .when(open, |button| button.bg(p.alpha1))
         .when(!disabled, |button| button.cursor_pointer().hover(|hover| hover.bg(p.alpha1)))
         .opacity(if disabled { 0.4 } else { 1.0 })
@@ -210,7 +210,7 @@ pub fn composer(
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded_full()
+                    .rounded(px(10.))
                     .bg(p.primary)
                     .cursor_pointer()
                     .child(icon("arrow-up", 20, p.inverse))
@@ -236,7 +236,7 @@ pub fn confirm(
         .px_4()
         .flex()
         .items_center()
-        .rounded_full()
+        .rounded(px(12.))
         .border_1()
         .border_color(p.border)
         .t_body_strong()
@@ -255,7 +255,7 @@ pub fn confirm(
         .px_4()
         .flex()
         .items_center()
-        .rounded_full()
+        .rounded(px(12.))
         .bg(if danger { p.warning } else { p.primary })
         .t_body_strong()
         .text_color(if danger { p.on_image } else { p.inverse })

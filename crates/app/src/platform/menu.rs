@@ -25,6 +25,9 @@ actions!(
         OpenLibrary,
         CloseWindow,
         ToggleSidebar,
+        GoHome,
+        GoCanvas,
+        GoEditing,
         FullScreen,
         Minimize,
         Zoom,
@@ -59,6 +62,13 @@ fn show_tab(tab: Tab, cx: &mut App) {
     }
 }
 
+/// 打开导航页，专业剪辑与账户弹窗打开时不响应
+fn visit(index: usize, cx: &mut App) {
+    if sidebar(cx).is_some() && crate::studio::active(cx).is_none() {
+        nav::go_page(index, cx);
+    }
+}
+
 /// 后台界面驱动禁止激活应用
 pub fn can_activate() -> bool {
     MainThreadMarker::new()
@@ -83,6 +93,9 @@ pub fn init(cx: &mut App, raise: impl Fn() + 'static) {
         KeyBinding::new("cmd-n", NewProject, None),
         KeyBinding::new("cmd-w", CloseWindow, None),
         KeyBinding::new("ctrl-cmd-s", ToggleSidebar, None),
+        KeyBinding::new("cmd-1", GoHome, None),
+        KeyBinding::new("cmd-2", GoCanvas, None),
+        KeyBinding::new("cmd-3", GoEditing, None),
         KeyBinding::new("ctrl-cmd-f", FullScreen, None),
         KeyBinding::new("cmd-m", Minimize, None),
         KeyBinding::new("cmd-shift-/", Help, None),
@@ -122,6 +135,9 @@ pub fn init(cx: &mut App, raise: impl Fn() + 'static) {
             Layout::toggle_sidebar(cx);
         }
     })
+    .on_action(|_: &GoHome, cx| visit(0, cx))
+    .on_action(|_: &GoCanvas, cx| visit(1, cx))
+    .on_action(|_: &GoEditing, cx| visit(2, cx))
     .on_action(|_: &FullScreen, cx| with_key_window(cx, |window| window.toggleFullScreen(None)))
     .on_action(|_: &Minimize, cx| with_key_window(cx, |window| window.performMiniaturize(None)))
     .on_action(|_: &Zoom, cx| with_key_window(cx, |window| window.performZoom(None)))
@@ -157,7 +173,14 @@ fn install(cx: &App, signed_in: bool, has_sidebar: bool) {
         if has_sidebar {
             file.push(new_project());
             dock.push(new_project());
-            view.extend([MenuItem::action(t("menu.sidebar"), ToggleSidebar), MenuItem::separator()]);
+            view.extend([
+                MenuItem::action(t("desktop.nav.home"), GoHome),
+                MenuItem::action(t("nav.canvas"), GoCanvas),
+                MenuItem::action(t("nav.editing"), GoEditing),
+                MenuItem::separator(),
+                MenuItem::action(t("menu.sidebar"), ToggleSidebar),
+                MenuItem::separator(),
+            ]);
         }
         file.extend([library(), MenuItem::separator()]);
         dock.extend([library(), settings()]);

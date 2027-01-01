@@ -36,7 +36,7 @@ pub fn host(cx: &mut App) -> Entity<Toasts> {
         success: true,
         visible: false,
         serial: 0,
-        insets: margins(crate::workspace::layout::SIDEBAR_WIDTH),
+        insets: margins(crate::workspace::layout::SIDEBAR_GAP + crate::workspace::layout::SIDEBAR_RAIL),
     });
     cx.set_global(Host(entity.clone()));
 

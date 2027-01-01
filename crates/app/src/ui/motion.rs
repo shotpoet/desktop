@@ -1,6 +1,10 @@
 //! 动效：缓动曲线与按目标值过渡的数值；曲线与时长同旧客户端的 CSS（`--ease-spring`、`ease-out`、`useTween`）
 
-use std::{cell::RefCell, collections::HashMap, time::Instant};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use gpui_kit::*;
 
@@ -48,32 +52,64 @@ struct Track {
     start: Instant,
 }
 
+impl Track {
+    /// 已停在 `value` 的过渡
+    fn settled(value: f32) -> Self {
+        let now = Instant::now();
+
+        Self { from: value, to: value, start: now.checked_sub(Duration::from_secs(60)).unwrap_or(now) }
+    }
+
+    /// 目标变化时从当前值重新开始，返回当前值与是否仍在过渡
+    fn step(&mut self, target: f32, milliseconds: u64, ease: fn(f32) -> f32) -> (f32, bool) {
+        let now = Instant::now();
+        let progress = |track: &Self| (now.duration_since(track.start).as_secs_f32() * 1000. / milliseconds as f32).min(1.);
+        let value = |track: &Self| track.from + (track.to - track.from) * ease(progress(track));
+
+        if (self.to - target).abs() > f32::EPSILON {
+            self.from = value(self);
+            self.to = target;
+            self.start = now;
+        }
+
+        (value(self), progress(self) < 1.)
+    }
+}
+
 thread_local! {
     static TRACKS: RefCell<HashMap<String, Track>> = RefCell::new(HashMap::new());
 }
 
 /// 当前过渡到 `target` 的数值：第一次见到某个 `key` 时直接取目标值；目标变化时从当前值起在 `milliseconds` 内按 `ease` 过渡，期间持续请求重绘
 pub fn tween(window: &mut Window, key: &str, target: f32, milliseconds: u64, ease: fn(f32) -> f32) -> f32 {
-    TRACKS.with(|tracks| {
-        let mut tracks = tracks.borrow_mut();
-        let now = Instant::now();
-        let track =
-            tracks.entry(key.to_owned()).or_insert(Track { from: target, to: target, start: now - std::time::Duration::from_secs(60) });
-        let progress = |track: &Track| (now.duration_since(track.start).as_secs_f32() * 1000. / milliseconds as f32).min(1.);
-        let value = |track: &Track| track.from + (track.to - track.from) * ease(progress(track));
+    let (value, running) = TRACKS.with(|tracks| {
+        tracks.borrow_mut().entry(key.to_owned()).or_insert_with(|| Track::settled(target)).step(target, milliseconds, ease)
+    });
 
-        if (track.to - target).abs() > f32::EPSILON {
-            track.from = value(track);
-            track.to = target;
-            track.start = now;
-        }
+    if running {
+        window.request_animation_frame();
+    }
 
-        if progress(track) < 1. {
-            window.request_animation_frame();
-        }
+    value
+}
 
-        value(track)
-    })
+/// 同 `tween`，进度随元素保存：元素移除后清空，再次显示时直接取目标值
+pub fn element_tween(
+    window: &mut Window,
+    cx: &mut App,
+    key: impl Into<ElementId>,
+    target: f32,
+    milliseconds: u64,
+    ease: fn(f32) -> f32,
+) -> f32 {
+    let track = window.use_keyed_state(key, cx, |_, _| Track::settled(target));
+    let (value, running) = track.update(cx, |track, _| track.step(target, milliseconds, ease));
+
+    if running {
+        window.request_animation_frame();
+    }
+
+    value
 }
 
 /// 整数的过渡（积分余额）：500ms 三次缓出，四舍五入

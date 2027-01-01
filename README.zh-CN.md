@@ -238,4 +238,4 @@ cargo test --workspace --locked
 
 ## 许可证
 
-ShotPoet 桌面客户端采用 [GNU Affero 通用公共许可证第 3 版](LICENSE)（仅限第 3 版，`AGPL-3.0-only`）。第三方组件按各自的许可证分发。安装包中 FFmpeg 程序与共享库的授权见 [FFmpeg 许可证说明](packaging/ffmpeg/NOTICE.md)。 专业剪辑使用的 Concat、Slint、字体、模型等组件见[剪辑组件许可说明](packaging/engine/NOTICE.md)和[许可正文](packaging/engine/LICENSES-STUDIO.txt)。
+ShotPoet 桌面客户端采用 [GNU Affero 通用公共许可证第 3 版](LICENSE)（仅限第 3 版，`AGPL-3.0-only`）。第三方组件按各自的许可证分发。界面标题字体是思源宋体的子集，采用 [SIL Open Font License 1.1](crates/app/assets/fonts/OFL.txt)。安装包中 FFmpeg 程序与共享库的授权见 [FFmpeg 许可证说明](packaging/ffmpeg/NOTICE.md)。 专业剪辑使用的 Concat、Slint、字体、模型等组件见[剪辑组件许可说明](packaging/engine/NOTICE.md)和[许可正文](packaging/engine/LICENSES-STUDIO.txt)。

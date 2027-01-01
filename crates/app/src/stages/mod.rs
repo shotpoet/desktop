@@ -23,7 +23,7 @@ fn pick(store: Entity<AppStore>, key: String, selected: bool, p: Palette) -> imp
         .flex()
         .items_center()
         .justify_center()
-        .rounded_full()
+        .rounded(px(8.))
         .cursor_pointer()
         .hover(|el| el.bg(p.alpha1))
         .tooltip(crate::ui::tooltip::text(crate::i18n::t("agentSelection.pick")))

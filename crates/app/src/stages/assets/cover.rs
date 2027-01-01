@@ -407,7 +407,7 @@ pub fn asset_image(store: &AppStore, p: Palette, asset: &Asset, options: &ImageO
                         .px(px(12.))
                         .flex()
                         .items_center()
-                        .rounded_full()
+                        .rounded(px(9.))
                         .bg(p.surface)
                         .border_1()
                         .border_color(p.border)

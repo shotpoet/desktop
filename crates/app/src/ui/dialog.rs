@@ -1,4 +1,4 @@
-//! 对话框：`modal` 是居中的弹窗外壳（遮罩淡出内容、点击遮罩关闭），`confirm` 是确认框（宽 420）
+//! 对话框：`modal` 是居中的弹窗外壳（遮罩淡入，内容上移淡入，点击遮罩关闭），`confirm` 是确认框（宽 420）
 
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::*;
@@ -29,7 +29,11 @@ pub fn modal(
                 .bg(p.overlay_image)
                 .occlude()
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| on_dismiss(window, cx))
-                .child(div().id("modal-panel").occlude().child(panel))
+                .child(div().id("modal-panel").relative().occlude().child(panel).with_animation(
+                    "modal-rise",
+                    Animation::new(std::time::Duration::from_millis(220)).with_easing(crate::ui::motion::cubic_out),
+                    |element, t| element.top(px(12. * (1. - t))),
+                ))
                 .with_animation(
                     "modal-fade",
                     Animation::new(std::time::Duration::from_millis(150)).with_easing(crate::ui::motion::ease_out),

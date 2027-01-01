@@ -485,7 +485,7 @@ impl Render for PreferencesDialog {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded_full()
+                            .rounded(px(10.))
                             .cursor_pointer()
                             .hover(|b| b.bg(p.surface_hover))
                             .child(icon("close", 20, p.primary))

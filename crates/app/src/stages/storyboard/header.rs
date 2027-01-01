@@ -20,14 +20,14 @@ pub(super) struct Header {
     pub settings_row: Option<AnyElement>,
 }
 
-/// 卡头与面板上的下拉胶囊：无底色，悬停与展开时 `alpha1` 底
+/// 卡头与面板上的下拉按钮：圆角 10、无底色，悬停与展开时 `alpha1` 底
 pub fn pill(id: impl Into<ElementId>, open: bool, p: Palette) -> Stateful<Div> {
     div()
         .id(id)
         .h_flex()
         .flex_none()
         .items_center()
-        .rounded_full()
+        .rounded(px(10.))
         .t_body()
         .cursor_pointer()
         .text_color(p.primary)
@@ -193,7 +193,7 @@ impl StoryboardStage {
             .flex()
             .items_center()
             .justify_center()
-            .rounded_full()
+            .rounded(px(10.))
             .cursor_pointer()
             .hover(|el| el.bg(p.alpha1))
             .tip(t(if locked { "agent.storyboard.locked" } else { "agent.storyboard.unlocked" }), p)
@@ -350,7 +350,7 @@ impl StoryboardStage {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded_full()
+                .rounded(px(10.))
                 .cursor_pointer()
                 .opacity(if syncing { 0.4 } else { 1. })
                 .hover(|el| el.bg(p.alpha1))

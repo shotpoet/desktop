@@ -1,4 +1,4 @@
-//! 起始页：新建项目的输入框、技能胶囊与项目列表；项目卡片可改名与删除
+//! 首页：创作区（新建画布、输入框与导入文件）与最近项目；项目可按类型与名称筛选，卡片可改名与删除
 
 use std::rc::Rc;
 
@@ -12,27 +12,24 @@ use super::canvas_projects::CanvasProjects;
 use super::composer::StartComposer;
 use super::nav;
 use super::projects::{self, Kind};
-use super::widgets::{date_medium, project_covers};
-use crate::i18n::{language, t, t_with};
+use super::ticket;
+use super::widgets::first_cover;
+use crate::chat::time::ago;
+use crate::i18n::{t, t_with};
 use crate::store::AppStore;
 use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::dialog::{Confirm, confirm};
 use crate::ui::menu::{Entry, Item, MenuEvent, MenuView, show};
+use crate::ui::paper::{self, Paper};
 use crate::ui::popup::{Align, CellMap, Place, Side};
-use crate::ui::{icon, tooltip};
-use crate::workspace::chrome::{TITLE_BAR, window_controls, window_start};
-use crate::workspace::layout::{Layout, SIDEBAR_WIDTH};
-
-/// 项目网格：每格至少 280、间距 16 与 32；内容区最宽 1296
-const CARD_MIN: f32 = 280.;
-const GRID_GAP: f32 = 16.;
-const GUTTER: f32 = 32.;
+use crate::ui::{icon, search::search};
+use crate::workspace::chrome::{GUTTER, PAGE_TOP, page_bar, page_width};
 
 pub struct StartPage {
     store: Entity<AppStore>,
     composer: Entity<StartComposer>,
-    /// 技能行的横向滚动
-    strip: ScrollHandle,
+    /// 按名称搜索项目
+    query: Entity<InputState>,
     /// 正在改名的项目与它的输入框
     editing: Option<(String, Entity<InputState>)>,
     /// 打开了选项菜单的项目
@@ -48,13 +45,15 @@ pub struct StartPage {
 impl StartPage {
     pub fn new(store: Entity<AppStore>, canvases: Entity<CanvasProjects>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let composer = cx.new(|cx| StartComposer::new(store.clone(), Rc::new(nav::go_project), window, cx));
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder(t("desktop.home.search")));
+        cx.observe(&query, |_, _, cx| cx.notify()).detach();
         cx.observe(&canvases, |_, _, cx| cx.notify()).detach();
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
 
         Self {
             store,
             composer,
-            strip: ScrollHandle::new(),
+            query,
             editing: None,
             menu: None,
             cells: CellMap::default(),
@@ -146,6 +145,9 @@ impl StartPage {
 
     /// 打开项目的选项菜单：重命名、删除
     fn open_menu(&mut self, project: &Project, cx: &mut Context<Self>) {
+        if self.menu.take().is_some_and(|(key, _)| key == project.key) {
+            return cx.notify();
+        }
         let page = cx.entity().downgrade();
         let (key, name, owned) = (project.key.clone(), project.name.clone(), project.clone());
         let rename = {
@@ -191,182 +193,56 @@ impl StartPage {
         });
     }
 
-    fn card(&self, p: Palette, project: &Project, width: f32, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let height = (width * 9. / 16.).round();
+    fn card(&self, p: Palette, project: &Project, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let key = project.key.clone();
-        let removing = self.removing.contains(&project.key);
-        let has_image = project.covers.iter().any(|output| output.image.is_some());
         let editing = self.editing.as_ref().filter(|(editing, _)| *editing == project.key).map(|(_, state)| state.clone());
-        let menu_open = self.menu.as_ref().is_some_and(|(key, _)| *key == project.key);
-        let cell = self.cells.get(&project.key);
-        let group = SharedString::from(format!("card-name-{}", project.key));
-        let name = project.name.clone();
-        let date = t_with("agent.projects.updated", &[("date", date_medium(&project.updated_at))]);
-
         let title = match editing {
-            Some(state) => div()
-                .h(px(20.))
-                .w_full()
-                .border_b_1()
-                .border_color(p.border)
-                .on_key_down(cx.listener({
-                    let key = key.clone();
-                    move |this, event: &KeyDownEvent, _, cx| {
-                        if event.keystroke.key == "escape" {
-                            cx.stop_propagation();
-                            this.editing = None;
-                            let _ = &key;
-                            cx.notify();
-                        }
-                    }
-                }))
-                .child(
-                    div().mx(px(-10.)).h(px(20.)).flex().items_center().child(
-                        div()
-                            .h(px(32.))
-                            .flex_none()
-                            .w_full()
-                            .child(Input::new(&state).appearance(false).bordered(false).aria_label(t("agent.projects.name"))),
-                    ),
-                )
-                .into_any_element(),
-            None => div()
-                .id(SharedString::from(format!("rename-{}", project.key)))
-                .group(group.clone())
-                .h(px(20.))
-                .max_w_full()
-                .h_flex()
-                .items_center()
-                .gap(px(4.))
-                .t_body()
-                .cursor_pointer()
-                .child(div().min_w_0().truncate().child(name.clone()))
-                .child(div().opacity(0.).group_hover(group, |i| i.opacity(1.)).child(icon("edit", 16, p.secondary)))
-                .on_click(cx.listener({
-                    let key = key.clone();
-                    let name = name.clone();
-                    move |this, _, window, cx| this.start_rename(&key, &name, window, cx)
-                }))
-                .into_any_element(),
-        };
-
-        let menu_button = div()
-            .relative()
-            .flex_none()
-            .child(
-                div()
-                    .id(SharedString::from(format!("options-{}", project.key)))
-                    .relative()
-                    .mt(px(-2.))
-                    .size(px(24.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .cursor_pointer()
-                    .when(menu_open, |b| b.bg(p.surface_hover))
-                    .hover(|b| b.bg(p.surface_hover))
-                    .child(cell.track())
-                    .child(icon("menu", 16, p.secondary))
-                    .on_click(cx.listener({
-                        let project = project.clone();
-                        move |this, _, _, cx| {
-                            if this.menu.as_ref().is_some_and(|(key, _)| *key == project.key) {
-                                this.menu = None;
-                                cx.notify();
-                            } else {
-                                this.open_menu(&project, cx);
-                            }
-                        }
-                    })),
-            )
-            .when_some(self.menu.as_ref().filter(|(key, _)| *key == project.key).map(|(_, view)| view.clone()), |holder, view| {
-                let page = cx.entity().downgrade();
-
-                holder.child(show(window, cx, &view, cell.get(), Place::new(Side::Below, Align::End, 4.), move |_, cx| {
-                    let _ = page.update(cx, |this, cx| {
-                        this.menu = None;
-                        cx.notify();
-                    });
-                }))
-            });
-
-        div()
-            .id(SharedString::from(format!("project-card-{}", project.key)))
-            .v_flex()
-            .w(px(width))
-            .flex_none()
-            .when(removing, |card| card.opacity(0.4))
-            .child(
-                div()
-                    .id(SharedString::from(format!("cover-{}", project.key)))
-                    .w(px(width))
-                    .h(px(height))
-                    .overflow_hidden()
-                    .rounded(px(16.))
-                    .bg(if has_image { p.surface } else { p.surface_hover })
-                    .cursor_pointer()
-                    .hover(|cover| cover.shadow(p.popover()))
-                    .child(project_covers(&self.store.read(cx).images, &project.covers, "nav-agent", width, height, p))
-                    .on_click(cx.listener({
-                        let key = key.clone();
-                        move |_, _, _, cx| nav::go_project(&key, cx)
-                    })),
-            )
-            .child(
-                div()
-                    .mt(px(12.))
-                    .h_flex()
-                    .items_start()
-                    .justify_between()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .h_flex()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .child(Kind::Agent.badge(p))
-                                    .child(div().flex_1().min_w_0().child(title)),
-                            )
-                            .child(div().mt(px(2.)).truncate().t_caption().text_color(p.tertiary).child(date)),
-                    )
-                    .child(menu_button),
-            )
-    }
-
-    fn new_card(&self, p: Palette, width: f32, cx: &mut Context<Self>) -> impl IntoElement {
-        let start = &self.store.read(cx).start;
-        let busy = start.creating || start.sending || self.canvases.read(cx).saving();
-        div()
-            .id("project-new")
-            .v_flex()
-            .items_start()
-            .gap(px(12.))
-            .w(px(width))
-            .flex_none()
-            .t_body()
-            .child(div().w_full().h(px((width * 9. / 16.).round())).child(projects::choices(
+            Some(state) => rename_field(
+                &state,
+                t("agent.projects.name"),
                 p,
-                None,
-                busy,
-                self.store.read(cx).agent_access(),
-            )))
-            .child(
-                div()
-                    .id("project-new-title")
-                    .h_flex()
-                    .gap(px(5.))
-                    .items_center()
-                    .cursor_pointer()
-                    .child(icon("plus", 16, p.secondary))
-                    .child(t("agent.projects.new"))
-                    .on_click(|_, _, cx| nav::new_project(None, cx)),
-            )
+                cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                    if event.keystroke.key == "escape" {
+                        cx.stop_propagation();
+                        this.editing = None;
+                        cx.notify();
+                    }
+                }),
+            ),
+            None => paper::title(project.name.clone()),
+        };
+        let cell = self.cells.get(&project.key);
+        let menu = self.menu.as_ref().filter(|(key, _)| *key == project.key).map(|(_, view)| view.clone()).map(|view| {
+            let page = cx.entity().downgrade();
+
+            show(window, cx, &view, cell.get(), Place::new(Side::Below, Align::End, 4.), move |_, cx| {
+                let _ = page.update(cx, |this, cx| {
+                    this.menu = None;
+                    cx.notify();
+                });
+            })
+        });
+        let open_menu = {
+            let (page, project) = (cx.weak_entity(), project.clone());
+
+            move |_: &mut Window, cx: &mut App| {
+                let _ = page.update(cx, |this, cx| this.open_menu(&project, cx));
+            }
+        };
+        let info = [Kind::Agent.label(), project.resolution.clone()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>();
+        let white = rgb(0xFFFFFF);
+        let card = Paper::new(format!("project-card-{}", project.key), width, title)
+            .cover(first_cover(&self.store.read(cx).images, &project.covers))
+            .info(info.join(" · "), ago(&project.updated_at))
+            .menu(cell, t_with("agent.projects.options", &[("name", project.name.clone())]), menu, open_menu)
+            .dimmed(self.removing.contains(&project.key))
+            .on_open(move |_, cx| nav::go_project(&key, cx));
+
+        if project.ratio.contains(':') {
+            card.tag(paper::ratio_glyph(&project.ratio, white), project.ratio.clone()).into_any_element()
+        } else {
+            card.tag(icon(Kind::Agent.glyph(), 14, white), Kind::Agent.label()).into_any_element()
+        }
     }
 
     fn project_filter(&self, cx: &Context<Self>) -> Div {
@@ -376,152 +252,76 @@ impl StartPage {
             (Some(Kind::Canvas), Kind::Canvas.label().into()),
             (Some(Kind::Agent), Kind::Agent.label().into()),
         ];
-        div().w(px(222.)).child(crate::ui::segmented::segmented("project-type", options, &self.filter, cx, move |choice, _, cx| {
+        let tabs = crate::ui::segmented::segmented("project-type", options, &self.filter, cx, move |choice, _, cx| {
             let _ = view.update(cx, |this, cx| {
                 this.filter = choice;
                 cx.notify();
             });
-        }))
+        });
+
+        div().w(px(216.)).flex_none().child(tabs.compact())
     }
 
-    fn skills(&self, p: Palette, width: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let skills = self.store.read(cx).start.skills.clone();
-        if skills.is_empty() {
-            return None;
-        }
+    /// 创作区：没有 Agent 权限时只有新建画布
+    fn hero(&self, agent: bool, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let p = cx.theme();
+        let composer = agent.then(|| self.composer.clone().into_any_element());
+        let source = self.composer.clone();
 
-        let offset = self.strip.offset().x;
-        let max = self.strip.max_offset().x;
-        let start = offset < px(-0.5);
-        let end = max > px(0.5) && offset > -max + px(0.5);
-        let visible = f32::from(self.strip.bounds().size.width).max(width);
+        ticket::ticket(
+            width,
+            composer,
+            move |side| {
+                ticket::import(side, p, move |window, cx| source.update(cx, |composer, cx| composer.browse(window, cx))).into_any_element()
+            },
+            window,
+            cx,
+            |_, cx| nav::new_project(Some(Kind::Canvas), cx),
+        )
+        .into_any_element()
+    }
+}
 
-        let edge = |side_end: bool, shown: bool, id: &'static str, cx: &mut Context<Self>| {
-            let direction = if side_end { 1. } else { -1. };
-
+/// 卡片里的改名输入框：文字与名称对齐，描边为强调色
+pub(super) fn rename_field(
+    state: &Entity<InputState>,
+    label: String,
+    p: Palette,
+    on_key: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    div()
+        .relative()
+        .h(px(22.))
+        .w_full()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_key_down(on_key)
+        .child(
             div()
                 .absolute()
-                .top_0()
-                .bottom_0()
-                .w(px(76.))
-                .when(side_end, |e| e.right_0().justify_end())
-                .when(!side_end, |e| e.left_0())
+                .left(px(-7.))
+                .right(px(-2.))
+                .top(px(-3.))
+                .h(px(26.))
                 .flex()
                 .items_center()
-                .when(!shown, |e| e.invisible())
-                .bg(linear_gradient(
-                    if side_end { 270. } else { 90. },
-                    linear_color_stop(p.background, 0.37),
-                    linear_color_stop(p.background.opacity(0.), 1.),
-                ))
+                .overflow_hidden()
+                .rounded(px(8.))
+                .bg(p.panel())
+                .border_1()
+                .border_color(p.accent)
                 .child(
                     div()
-                        .id(id)
-                        .size(px(36.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_full()
-                        .bg(p.surface)
-                        .shadow(super::widgets::ring(p))
-                        .cursor_pointer()
-                        .hover(|b| b.bg(p.surface_hover))
-                        .tooltip(tooltip::text(t(if side_end { "agent.storyboard.scrollForward" } else { "agent.storyboard.scrollBack" })))
-                        .child(icon(if side_end { "chevron-right" } else { "chevron-left" }, 20, p.primary))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let mut offset = this.strip.offset();
-                            let max = this.strip.max_offset().x;
-                            offset.x = (offset.x - px(direction * visible * 0.8)).clamp(-max, px(0.));
-                            this.strip.set_offset(offset);
-                            cx.notify();
-                        })),
-                )
-        };
-
-        Some(
-            div()
-                .relative()
-                .mt(px(16.))
-                .w_full()
-                .child(
-                    div()
-                        .id("skills-strip")
-                        .track_scroll(&self.strip)
                         .w_full()
-                        .h_flex()
-                        .gap(px(8.))
-                        .p(px(1.))
-                        .overflow_x_scroll()
-                        .children(skills.into_iter().map(|skill| {
-                            let key = skill.key.clone();
-                            let chip = div()
-                                .id(SharedString::from(format!("skill-{}", skill.key)))
-                                .h(px(36.))
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .px(px(16.))
-                                .rounded_full()
-                                .bg(p.surface)
-                                .shadow(super::widgets::ring(p))
-                                .t_body()
-                                .whitespace_nowrap()
-                                .cursor_pointer()
-                                .hover(|chip| chip.bg(p.surface_hover))
-                                .child(skill.name.clone())
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    let key = key.clone();
-                                    this.composer.update(cx, |composer, cx| composer.pick_skill(&key, window, cx));
-                                }));
-
-                            if skill.description.is_empty() {
-                                chip.into_any_element()
-                            } else {
-                                chip.tooltip(tooltip::text(skill.description.clone())).into_any_element()
-                            }
-                        })),
-                )
-                .child(edge(false, start, "skills-back", cx))
-                .child(edge(true, end, "skills-forward", cx))
-                .into_any_element(),
+                        .mx(px(-4.))
+                        .child(Input::new(state).text_size(px(16.)).appearance(false).bordered(false).aria_label(label)),
+                ),
         )
-    }
-
-    fn title(&self, p: Palette) -> impl IntoElement {
-        let marker = "\u{0}";
-        let text = t_with("agent.start.title", &[("accent", marker.to_owned())]);
-        let accent = t("agent.start.titleAccent");
-        let upper = |text: &str| {
-            if language() == crate::i18n::Language::En || language() == crate::i18n::Language::Es {
-                text.to_uppercase()
-            } else {
-                text.to_owned()
-            }
-        };
-        let mut pieces = text.split(marker);
-        let before = pieces.next().unwrap_or_default().to_owned();
-        let after = pieces.next().unwrap_or_default().to_owned();
-
-        div()
-            .h_flex()
-            .flex_wrap()
-            .justify_center()
-            .mt(px(2.))
-            .font_family("Times New Roman")
-            .text_size(px(36.))
-            .line_height(px(44.))
-            .font_weight(FontWeight::BOLD)
-            .text_color(p.primary)
-            .child(upper(&before))
-            .child(div().text_color(p.accent).child(upper(&accent)))
-            .child(upper(&after))
-    }
+        .into_any_element()
 }
 
 impl Render for StartPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.theme();
-        let layout = Layout::get(cx);
         let (projects, loaded, failed, agent) = {
             let store = self.store.read(cx);
             (store.projects.clone(), store.start.loaded, store.start.failed, store.agent_available())
@@ -529,31 +329,43 @@ impl Render for StartPage {
         if !agent && self.filter == Some(Kind::Agent) {
             self.filter = None;
         }
-        let rail = if layout.sidebar_collapsed { 0. } else { SIDEBAR_WIDTH };
-        let area = (f32::from(window.viewport_size().width) - rail - GUTTER * 2.).clamp(280., 1296.);
-        let columns = (((area + GRID_GAP) / (CARD_MIN + GRID_GAP)).floor() as usize).max(1);
-        let card_width = ((area - GRID_GAP * (columns as f32 - 1.)) / columns as f32).floor();
-        let space = f32::from(window.viewport_size().height) - card_width * 9. / 16.;
+        let area = page_width(window, cx);
+        let (_, card_width) = paper::columns(area);
+        let query = self.query.read(cx).value().trim().to_lowercase();
+        let found = |name: &str| query.is_empty() || name.to_lowercase().contains(&query);
         let canvases = self.canvases.read(cx);
-        let order = projects::recent(&projects, canvases.projects());
+        let order = projects::recent(&projects, canvases.projects())
+            .into_iter()
+            .filter(|&(kind, index)| {
+                self.filter.is_none_or(|chosen| chosen == kind)
+                    && match kind {
+                        Kind::Agent => agent && found(&projects[index].name),
+                        Kind::Canvas => found(&canvases.projects()[index].name),
+                    }
+            })
+            .collect::<Vec<_>>();
         let canvas_failed = canvases.failed && self.filter != Some(Kind::Agent);
         let agent_failed = agent && failed && self.filter != Some(Kind::Canvas);
-        let mut cards = vec![self.new_card(p, card_width, cx).into_any_element()];
+        let busy = {
+            let start = &self.store.read(cx).start;
+            start.creating || start.sending || canvases.saving()
+        };
+        let searching = !query.is_empty();
+        let missing = searching && order.is_empty() && loaded;
+        let mut cards = Vec::new();
+        if !searching {
+            let card = paper::create("project-new", card_width, t("agent.projects.new"), window, cx, |_, cx| nav::new_project(None, cx));
+            cards.push(div().when(busy, |card| card.opacity(0.5)).child(card).into_any_element());
+        }
         for (kind, index) in order {
-            if self.filter.is_some_and(|chosen| chosen != kind) || (kind == Kind::Agent && !agent) {
-                continue;
-            }
             cards.push(match kind {
-                Kind::Agent => self.card(p, &projects[index], card_width, window, cx).into_any_element(),
+                Kind::Agent => self.card(p, &projects[index], card_width, window, cx),
                 Kind::Canvas => self.canvases.update(cx, |page, cx| page.project_card(index, card_width, window, cx)),
             });
         }
         if agent && !loaded && self.filter != Some(Kind::Canvas) {
-            cards.extend((0..2).map(|_| {
-                div().w(px(card_width)).h(px((card_width * 9. / 16.).round())).rounded(px(16.)).bg(p.surface_hover).into_any_element()
-            }));
+            cards.extend((0..3usize).map(|index| paper::skeleton(("project-skeleton", index), card_width, p).into_any_element()));
         }
-        let grid = div().h_flex().items_start().flex_wrap().gap_x(px(GRID_GAP)).gap_y(px(32.)).children(cards);
         let failures = [(agent_failed, Kind::Agent), (canvas_failed, Kind::Canvas)]
             .into_iter()
             .filter(|(failed, _)| *failed)
@@ -579,63 +391,50 @@ impl Render for StartPage {
                     )))
             })
             .collect::<Vec<_>>();
+        let bar = div()
+            .h_flex()
+            .items_center()
+            .gap(px(12.))
+            .child(div().flex_1().min_w_0().truncate().t_display().child(t("desktop.home.recent")))
+            .when(agent, |bar| bar.child(self.project_filter(cx)))
+            .child(search("project-search", &self.query, 192., t("desktop.home.search"), window, cx));
 
         div()
             .id("start-page")
             .v_flex()
             .size_full()
-            .bg(p.background)
-            .child(
-                div()
-                    .h(px(TITLE_BAR))
-                    .flex_none()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .px(px(12.))
-                    .bg(p.background)
-                    .window_control_area(WindowControlArea::Drag)
-                    .children(window_start(cx))
-                    .child(div().flex_1())
-                    .when(crate::workspace::chrome::WINDOW_CONTROLS > 0., |header| header.child(window_controls())),
-            )
+            .when(agent, |page| {
+                page.on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                    let paths = paths.paths().to_vec();
+                    this.composer.update(cx, |composer, cx| composer.import(paths, window, cx));
+                }))
+            })
+            .children(page_bar())
             .child(
                 div().id("start-scroll").flex_1().min_h_0().overflow_y_scroll().child(
-                    div()
-                        .v_flex()
-                        .px(px(GUTTER))
-                        .pt(px(if agent { (space - 500.).clamp(16., 120.) } else { 24. }))
-                        .pb(px(48.))
-                        .when(agent, |page| {
-                            page.child(
-                                div()
-                                    .v_flex()
-                                    .items_center()
-                                    .mx_auto()
-                                    .w_full()
-                                    .max_w(px(768.))
-                                    .child(self.title(p))
-                                    .child(div().mt(px(32.)).w_full().child(self.composer.clone()))
-                                    .children(self.skills(p, 768., cx)),
-                            )
-                        })
-                        .child(
-                            div()
-                                .mx_auto()
-                                .when(agent, |grid| grid.mt(px((space - 452.).clamp(24., 60.))))
-                                .w_full()
-                                .max_w(px(1296.))
-                                .child(
+                    div().w_full().px(px(GUTTER)).pt(px(PAGE_TOP)).pb(px(48.)).child(
+                        div()
+                            .w(px(area))
+                            .mx_auto()
+                            .v_flex()
+                            .child(self.hero(agent, area, window, cx))
+                            .child(div().mt(px(40.)).child(bar))
+                            .children(failures)
+                            .when(missing, |page| {
+                                page.child(
                                     div()
-                                        .h_flex()
+                                        .mt(px(56.))
+                                        .v_flex()
                                         .items_center()
-                                        .justify_between()
-                                        .child(div().t_heading().child(t("agent.start.myProjects")))
-                                        .when(agent, |bar| bar.child(self.project_filter(cx))),
+                                        .gap(px(12.))
+                                        .t_body()
+                                        .text_color(p.tertiary)
+                                        .child(icon("search", 24, p.tertiary))
+                                        .child(t("desktop.home.noMatch")),
                                 )
-                                .children(failures)
-                                .child(div().mt(px(16.)).child(grid)),
-                        ),
+                            })
+                            .child(div().mt(px(20.)).h_flex().items_start().flex_wrap().gap(px(paper::GAP)).children(cards)),
+                    ),
                 ),
             )
     }

@@ -646,7 +646,7 @@ fn prompt_blocks(p: Palette, text: &str) -> AnyElement {
 }
 
 fn pill_button(id: &'static str) -> Stateful<Div> {
-    div().id(id).h(px(36.)).flex_none().flex().items_center().rounded_full().cursor_pointer()
+    div().id(id).h(px(36.)).flex_none().flex().items_center().rounded(px(12.)).cursor_pointer()
 }
 
 impl Render for AssetDialog {
@@ -908,7 +908,7 @@ impl Render for AssetDialog {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded_full()
+                    .rounded(px(10.))
                     .bg(p.surface)
                     .shadow(p.popover())
                     .cursor_pointer()
@@ -970,7 +970,7 @@ impl Render for AssetDialog {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .rounded_full()
+                                    .rounded(px(10.))
                                     .bg(p.primary)
                                     .cursor_pointer()
                                     .child(icon("arrow-up", 20, p.inverse))

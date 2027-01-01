@@ -208,7 +208,7 @@ impl ScriptStage {
                     .h_flex()
                     .items_center()
                     .px(px(8.))
-                    .rounded_full()
+                    .rounded(px(9.))
                     .text_color(p.warning)
                     .cursor_pointer()
                     .hover(move |s| s.bg(p.alpha1))

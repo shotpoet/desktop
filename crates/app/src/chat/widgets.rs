@@ -103,7 +103,7 @@ impl Tip for Stateful<Div> {
 /// 卡片里的主按钮：`accent` 底、高 36；不可用时底色为 `disabled`
 pub fn primary_button(id: impl Into<ElementId>, label: impl Into<SharedString>, enabled: bool, p: Palette) -> Stateful<Div> {
     let base =
-        div().id(id).h(px(36.)).px(px(16.)).flex().items_center().justify_center().rounded_full().t_body_strong().text_color(p.inverse);
+        div().id(id).h(px(36.)).px(px(16.)).flex().items_center().justify_center().rounded(px(12.)).t_body_strong().text_color(p.inverse);
 
     if enabled {
         base.bg(p.accent).cursor_pointer().hover(|s| s.opacity(0.92)).child(label.into())
@@ -123,7 +123,7 @@ pub fn solid_button(id: impl Into<ElementId>, enabled: bool, p: Palette) -> Stat
         .items_center()
         .justify_center()
         .gap(px(4.))
-        .rounded_full()
+        .rounded(px(12.))
         .t_body_strong()
         .text_color(p.surface)
         .bg(p.primary);
@@ -142,7 +142,7 @@ pub fn outline_button(id: impl Into<ElementId>, enabled: bool, p: Palette) -> St
         .items_center()
         .justify_center()
         .gap(px(4.))
-        .rounded_full()
+        .rounded(px(12.))
         .t_body_strong()
         .text_color(p.secondary)
         .bg(p.surface)
@@ -162,7 +162,7 @@ pub fn quiet_button(id: impl Into<ElementId>, enabled: bool, p: Palette) -> Stat
         .items_center()
         .justify_center()
         .gap(px(4.))
-        .rounded_full()
+        .rounded(px(12.))
         .t_body_strong()
         .text_color(p.secondary);
 
@@ -302,19 +302,33 @@ pub fn menu_separator(p: Palette) -> Div {
     div().h(px(1.)).mx(px(8.)).my(px(8.)).bg(p.surface_hover)
 }
 
-/// 点击弹层之外关闭：铺满父元素的透明遮挡层
-pub fn backdrop(id: &'static str, on_close: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
-    deferred(
-        div()
-            .id(id)
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| on_close(window, cx))
-            .on_mouse_down(MouseButton::Right, |_, _, _| {}),
-    )
-    .with_priority(1)
+/// 点击弹层之外关闭：铺满窗口的透明遮挡层
+#[derive(IntoElement)]
+pub struct Backdrop {
+    id: &'static str,
+    on_close: crate::ui::WindowCallback,
+}
+
+pub fn backdrop(id: &'static str, on_close: impl Fn(&mut Window, &mut App) + 'static) -> Backdrop {
+    Backdrop { id, on_close: Rc::new(on_close) }
+}
+
+impl RenderOnce for Backdrop {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let (size, on_close) = (window.viewport_size(), self.on_close);
+
+        deferred(
+            anchored().position(point(px(0.), px(0.))).anchor(Anchor::TopLeft).child(
+                div()
+                    .id(self.id)
+                    .w(size.width)
+                    .h(size.height)
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| on_close(window, cx)),
+            ),
+        )
+        .with_priority(1)
+    }
 }
 
 /// 缩略图：读到前与没有图时为底色加图标

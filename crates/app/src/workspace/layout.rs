@@ -1,8 +1,7 @@
-//! 外框的版面状态：侧栏是否收起、对话栏宽度与窗口位置，存于用户数据目录的 `layout.json`；
+//! 外框的版面状态：侧栏是否展开、对话栏宽度与窗口位置，存于用户数据目录的 `layout.json`；
 //! 以全局状态提供，侧栏、标题栏的开关与对话栏的拖宽都读写它
 
 use std::path::PathBuf;
-use std::time::Duration;
 
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
@@ -15,11 +14,14 @@ pub const CUT_DEFAULT_HEIGHT: f32 = 340.;
 pub const CUT_MIN_HEIGHT: f32 = 240.;
 pub const CUT_MAX_HEIGHT: f32 = 900.;
 
-/// 侧栏宽度：`w-62`
-pub const SIDEBAR_WIDTH: f32 = 248.;
+/// 悬浮侧栏与窗口边缘的距离
+pub const SIDEBAR_GAP: f32 = 8.;
+/// 侧栏收起时只显示图标，展开时显示名称与项目列表
+pub const SIDEBAR_RAIL: f32 = 64.;
+pub const SIDEBAR_PANEL: f32 = 240.;
 
-/// 展开与收起的过渡时长：`duration-250`
-pub const SIDEBAR_MS: u64 = 250;
+/// 展开与收起的过渡时长
+pub const SIDEBAR_MS: u64 = 280;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct WindowRect {
@@ -34,7 +36,7 @@ pub struct WindowRect {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Saved {
     #[serde(default)]
-    sidebar_collapsed: bool,
+    sidebar_expanded: bool,
     #[serde(default = "default_chat_width")]
     chat_width: f32,
     #[serde(default)]
@@ -53,7 +55,7 @@ fn file() -> PathBuf {
 
 fn read() -> Saved {
     std::fs::read(file()).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or(Saved {
-        sidebar_collapsed: false,
+        sidebar_expanded: false,
         chat_width: CHAT_DEFAULT_WIDTH,
         cut_height: None,
         window: None,
@@ -63,9 +65,7 @@ fn read() -> Saved {
 /// 版面状态
 #[derive(Clone)]
 pub struct Layout {
-    pub sidebar_collapsed: bool,
-    /// 侧栏开合的次数：过渡动画以它区分每一次开合，首次渲染不播放
-    pub toggles: u32,
+    pub sidebar_expanded: bool,
     pub chat_width: f32,
     pub cut_height: f32,
     pub window: Option<WindowRect>,
@@ -79,8 +79,7 @@ impl Layout {
         let width = saved.chat_width;
 
         Self {
-            sidebar_collapsed: saved.sidebar_collapsed,
-            toggles: 0,
+            sidebar_expanded: saved.sidebar_expanded,
             chat_width: if (CHAT_MIN_WIDTH..=CHAT_MAX_WIDTH).contains(&width) { width.round() } else { CHAT_DEFAULT_WIDTH },
             cut_height: saved.cut_height.filter(|h| (CUT_MIN_HEIGHT..=CUT_MAX_HEIGHT).contains(h)).unwrap_or(CUT_DEFAULT_HEIGHT),
             window: saved.window,
@@ -90,7 +89,7 @@ impl Layout {
     fn save(&self) {
         let path = file();
         let saved = Saved {
-            sidebar_collapsed: self.sidebar_collapsed,
+            sidebar_expanded: self.sidebar_expanded,
             chat_width: self.chat_width,
             cut_height: Some(self.cut_height),
             window: self.window.clone(),
@@ -108,13 +107,24 @@ impl Layout {
         cx.try_global::<Layout>().cloned().unwrap_or_else(Layout::load)
     }
 
+    /// 侧栏占用的宽度：页面内容从这里开始
+    pub fn inset(&self) -> f32 {
+        SIDEBAR_GAP + if self.sidebar_expanded { SIDEBAR_PANEL } else { SIDEBAR_RAIL }
+    }
+
+    /// 侧栏展开的进度：0 为收起，1 为展开，切换时在 `SIDEBAR_MS` 内过渡
+    pub fn expansion(window: &mut Window, cx: &App) -> f32 {
+        let target = if Self::get(cx).sidebar_expanded { 1. } else { 0. };
+
+        crate::ui::motion::tween(window, "sidebar", target, SIDEBAR_MS, crate::ui::motion::cubic_out)
+    }
+
     /// 收起或展开侧栏
     pub fn toggle_sidebar(cx: &mut App) {
         let mut layout = Self::get(cx);
-        layout.sidebar_collapsed = !layout.sidebar_collapsed;
-        layout.toggles += 1;
+        layout.sidebar_expanded = !layout.sidebar_expanded;
         layout.save();
-        crate::ui::toast::set_inset(cx, if layout.sidebar_collapsed { 0. } else { SIDEBAR_WIDTH });
+        crate::ui::toast::set_inset(cx, layout.inset());
         cx.set_global(layout);
         cx.refresh_windows();
     }
@@ -167,8 +177,4 @@ pub fn spring(t: f32) -> f32 {
     let fraction = scaled - index as f32;
 
     POINTS[index] + (POINTS[index + 1] - POINTS[index]) * fraction
-}
-
-pub fn sidebar_duration() -> Duration {
-    Duration::from_millis(SIDEBAR_MS)
 }

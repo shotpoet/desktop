@@ -260,7 +260,7 @@ impl Render for AccountDialog {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded_full()
+                    .rounded(px(10.))
                     .bg(p.surface)
                     .shadow(p.popover())
                     .cursor_pointer()

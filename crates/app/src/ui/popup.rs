@@ -112,9 +112,22 @@ pub fn popup(
                         div()
                             .occlude()
                             .child(child)
-                            .with_animation("popup-fade", Animation::new(Duration::from_millis(150)).with_easing(ease_out), |element, t| {
-                                element.opacity(t)
-                            })
+                            .relative()
+                            // 从触发元素一侧移入
+                            .with_animation(
+                                "popup-fade",
+                                Animation::new(Duration::from_millis(160)).with_easing(ease_out),
+                                move |element, t| {
+                                    let shift = px(6. * (1. - t));
+                                    let element = element.opacity(t);
+
+                                    match place.side {
+                                        Side::Below => element.top(-shift),
+                                        Side::Above => element.top(shift),
+                                        Side::Right => element.left(-shift),
+                                    }
+                                },
+                            )
                             .into_any_element(),
                     ),
                     target,

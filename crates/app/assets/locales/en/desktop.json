@@ -16,13 +16,27 @@
     "failed": "Couldn't sign in. Try again."
   },
   "sidebar": {
-    "show": "Show sidebar",
-    "hide": "Hide sidebar",
+    "show": "Expand sidebar",
+    "hide": "Collapse sidebar",
     "projects": "Projects",
     "credits": "Credits"
   },
   "update": {
     "install": "Restart to update to {version}",
     "download": "Download version {version}"
+  },
+  "nav": {
+    "home": "Home"
+  },
+  "home": {
+    "canvas": "Start on a canvas",
+    "canvasHint": "Begin with a blank canvas",
+    "import": "Start from files",
+    "importHint": "Drop or choose text, image, audio, or video files",
+    "prompt": "Describe an idea, add reference files, or press {key} for skills",
+    "recent": "Recent projects",
+    "search": "Search projects",
+    "noMatch": "No matching projects",
+    "promptPlain": "Describe an idea or add reference files"
   }
 }

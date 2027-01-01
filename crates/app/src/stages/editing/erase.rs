@@ -87,7 +87,7 @@ impl EditingStage {
                 .gap_2()
                 .items_center()
                 .justify_center()
-                .rounded_full()
+                .rounded(px(10.))
                 .bg(p.surface_hover)
                 .text_color(p.primary)
                 .t_caption()

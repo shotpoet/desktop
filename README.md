@@ -238,4 +238,4 @@ Manual runs default to `build_only`. GitHub Actions retains the packages and man
 
 ## License
 
-ShotPoet Desktop is licensed under the [GNU Affero General Public License, version 3 only](LICENSE) (`AGPL-3.0-only`). Third-party components retain their own licenses. See the [FFmpeg notice](packaging/ffmpeg/NOTICE.md) for the bundled FFmpeg binaries and libraries. See the [editor notices](packaging/engine/NOTICE.md) and [license texts](packaging/engine/LICENSES-STUDIO.txt) for Concat, Slint, fonts, models and other Studio components.
+ShotPoet Desktop is licensed under the [GNU Affero General Public License, version 3 only](LICENSE) (`AGPL-3.0-only`). Third-party components retain their own licenses. The interface font is a subset of Source Han Serif under the [SIL Open Font License 1.1](crates/app/assets/fonts/OFL.txt). See the [FFmpeg notice](packaging/ffmpeg/NOTICE.md) for the bundled FFmpeg binaries and libraries. See the [editor notices](packaging/engine/NOTICE.md) and [license texts](packaging/engine/LICENSES-STUDIO.txt) for Concat, Slint, fonts, models and other Studio components.

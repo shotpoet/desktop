@@ -296,7 +296,7 @@ pub fn labeled(label: impl Into<SharedString>, child: impl IntoElement, p: Palet
     div().mt(px(12.)).child(field_label(label, p)).child(div().mt(px(4.)).child(child))
 }
 
-/// 下拉选择框的触发按钮：高 36 的胶囊，右侧为下拉箭头
+/// 下拉选择框的触发按钮：高 36、圆角 12，右侧为下拉箭头
 pub fn select_trigger(id: impl Into<ElementId>, text: impl Into<SharedString>, disabled: bool, p: Palette) -> Stateful<Div> {
     div()
         .id(id)
@@ -307,7 +307,7 @@ pub fn select_trigger(id: impl Into<ElementId>, text: impl Into<SharedString>, d
         .h_flex()
         .items_center()
         .gap(px(8.))
-        .rounded_full()
+        .rounded(px(12.))
         .bg(p.background)
         .border_1()
         .border_color(p.border)
@@ -318,7 +318,7 @@ pub fn select_trigger(id: impl Into<ElementId>, text: impl Into<SharedString>, d
         .child(icon("chevron-down", 16, p.tertiary))
 }
 
-/// 一组可多选的胶囊：选中为 `primary` 底色
+/// 一组可多选的选项：圆角 9、选中为 `primary` 底色
 pub fn chips(id: &'static str, options: Vec<(String, String, bool)>, on_toggle: Callback<String>, p: Palette) -> Div {
     div().mt(px(4.)).h_flex().flex_wrap().gap(px(6.)).children(options.into_iter().enumerate().map(|(index, (value, label, on))| {
         let on_toggle = on_toggle.clone();
@@ -329,7 +329,7 @@ pub fn chips(id: &'static str, options: Vec<(String, String, bool)>, on_toggle: 
             .px(px(if on { 12. } else { 11. }))
             .flex()
             .items_center()
-            .rounded_full()
+            .rounded(px(9.))
             .t_caption()
             .cursor_pointer()
             .when(on, |chip| chip.bg(p.primary).text_color(p.inverse))

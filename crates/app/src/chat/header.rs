@@ -17,6 +17,9 @@ use crate::{
     ui::icon,
 };
 
+/// 顶行的高度，菜单从它下方展开
+const HEADER: f32 = 52.;
+
 impl ChatPanel {
     pub(super) fn render_header(&self, snap: &Snap, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let renaming_project = self.rename.as_ref().is_some_and(|rename| matches!(rename.target, RenameTarget::Project));
@@ -35,7 +38,7 @@ impl ChatPanel {
                 .flex()
                 .items_center()
                 .px(px(8.))
-                .rounded_full()
+                .rounded(px(12.))
                 .t_body_strong()
                 .text_color(p.primary)
                 .cursor_pointer()
@@ -44,10 +47,8 @@ impl ChatPanel {
                 .gap(px(6.))
                 .child(crate::pages::projects::Kind::Agent.badge(p))
                 .child(div().truncate().child(snap.project_name.clone()))
-                .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
-                    let at = event.position();
-
-                    this.open_popup(Popup::Project, point(this.origin.get().x + px(12.), at.y.max(px(48.)) + px(4.)), cx);
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.open_popup(Popup::Project, this.origin.get() + point(px(12.), px(HEADER)), cx);
                 }))
                 .into_any_element()
         };
@@ -67,7 +68,7 @@ impl ChatPanel {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded_full()
+                        .rounded(px(10.))
                         .cursor_pointer()
                         .group("new-session")
                         .child(icon("chat-plus", 20, p.secondary))
@@ -84,30 +85,28 @@ impl ChatPanel {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded_full()
+                        .rounded(px(12.))
                         .cursor_pointer()
                         .child(icon("chevron-down", 16, if sessions_open { p.primary } else { p.tertiary }))
                         .hover(|s| s.opacity(0.7))
-                        .tip(t("agent.chat.sessions"))
+                        .when(!sessions_open, |button| button.tip(t("agent.chat.sessions")))
                         .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
                             let at = event.position();
 
-                            this.open_popup(Popup::Sessions, point(at.x + px(12.), px(52.)), cx);
+                            this.open_popup(Popup::Sessions, point(at.x + px(12.), this.origin.get().y + px(HEADER)), cx);
                         })),
                 )
                 .into_any_element()
         };
 
         div()
-            .h(px(52.))
+            .h(px(HEADER))
             .flex_none()
             .h_flex()
             .items_center()
             .gap(px(4.))
             .px(px(12.))
-            .bg(p.surface)
             .window_control_area(WindowControlArea::Drag)
-            .children(crate::workspace::chrome::window_start(cx))
             .child(div().flex_1().min_w_0().h_flex().child(project))
             .child(controls)
     }

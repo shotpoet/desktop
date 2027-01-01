@@ -119,6 +119,7 @@ fn main() {
         cx.set_global(theme::Theme::of(cx.window_appearance()));
         cx.set_global(editors::Settings::load());
         theme::sync_components(cx);
+        theme::load_fonts(cx);
 
         // 开发时按需在运行期登记深链接协议；安装包由系统在安装时登记
         cx.register_url_scheme(config::LINK_SCHEME).detach();

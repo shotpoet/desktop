@@ -22,7 +22,7 @@
 - 抠像与防抖先分析素材（`Scene::preparation`），预览在后台完成后重新打开，导出在渲染前完成。结果与模型存在缓存目录的 `engine/`。
 - `crates/exporter` 把剪辑方案导出成 MP4：画面与声音由 `crates/engine` 渲染，再调用 ffmpeg 可执行文件统一响度并封装，AI 标识也由它写入。ffmpeg 依次取显式指定的路径、环境变量 `SHOTPOET_FFMPEG`、应用可执行文件旁的 `ffmpeg`、`PATH` 里的 `ffmpeg`；ffprobe 取 `SHOTPOET_FFPROBE`、ffmpeg 同目录、`PATH`。素材由调用方通过 `SourceResolver` 准备成本地文件，导出器不下载。端到端测试用 `lavfi` 生成素材，没有 ffmpeg 时自动跳过，设 `SHOTPOET_TEST_KEEP=<目录>` 可保留成片。
 - `crates/editor` 是剪辑方案的时间线模型与规则（保存的 JSON 与旧客户端互通）：布局、关键帧取值、分割、复制、修剪、吸附、字幕与转写辅助；`crates/player` 是单个素材的解码与播放（`probe`、`Decoder`、`Player`、`waveform`、`filmstrip`），与界面无关，依赖系统 FFmpeg 库与 `cpal`；`crates/local` 是本地任务：工作目录与资产索引、云端产物下载、任务认领与回报循环。
-- `crates/app/src` 按区域分模块：`root`、`login`、`shell`（侧栏与页面切换）、`workspace/`（工作台外框与阶段卡外壳）、`chat/`（对话栏）、`stages/{script,assets,storyboard,editing}`（画布的四个阶段，各自一个视图实体）、`pages/`（起始页与项目管理）、`account/`（账户菜单与设置）、`ui/`（共用部件）、`store/`（`AppStore`，各区域的状态与云端动作写在 `store/<区域>.rs`）、`theme`（色板与字号，深浅色以 gpui-component 的主题模式为准）、`i18n`（语言包取自旧客户端）。界面还原与验证的做法见 `UI-GUIDE.md`。
+- `crates/app/src` 按区域分模块：`root`、`login`、`shell`（悬浮侧栏与页面切换）、`workspace/`（工作台外框与阶段卡外壳）、`chat/`（对话栏）、`stages/{script,assets,storyboard,editing}`（画布的四个阶段，各自一个视图实体）、`pages/`（首页、画布页与项目管理）、`account/`（账户菜单与设置）、`ui/`（共用部件）、`store/`（`AppStore`，各区域的状态与云端动作写在 `store/<区域>.rs`）、`theme`（色板与字号，深浅色以 gpui-component 的主题模式为准）、`i18n`（语言包取自旧客户端）。外观规格、界面还原与验证的做法见 `UI-GUIDE.md`。
 - 与主站共享的 `/api/desktop/*`、`/api/agent/local-tasks/*` 接口只增字段，保留现有语义；协议版本与Electron 客户端 `~/projects/shotpoet/desktop-electron` 一致。
 - 用户数据目录一律取 `shotpoet_core::paths::data_dir()`（命令行 `--user-data-dir=<目录>` 可换成指定目录，用于隔离数据与实例），不要直接用 `ProjectDirs`；日志目录取 `paths::log_dir()`，未捕获的 panic 写入其中的 `crash.log`。
 - 渠道 API Key 与 ComfyUI 工作流存系统钥匙串，渠道元数据存用户数据目录的 `credentials.json`。

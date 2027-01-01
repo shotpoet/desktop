@@ -1019,7 +1019,7 @@ fn set_value(item: &mut Item, prop: &str, local: f64, value: f64) {
     }
 }
 
-/// 控制条上的 36 圆形图标按钮：图标 20，悬停与按下为 `alpha1` 底
+/// 控制条上的 36 图标按钮：圆角 10、图标 20，悬停与按下为 `alpha1` 底
 fn control_button(id: &'static str, name: &'static str, label: String, pressed: bool, p: crate::theme::Palette) -> Stateful<Div> {
     div()
         .id(id)
@@ -1028,7 +1028,7 @@ fn control_button(id: &'static str, name: &'static str, label: String, pressed: 
         .flex()
         .items_center()
         .justify_center()
-        .rounded_full()
+        .rounded(px(10.))
         .cursor_pointer()
         .when(pressed, |button| button.bg(p.alpha1))
         .hover(|style| style.bg(p.alpha1))

@@ -8,12 +8,15 @@ use gpui_kit::*;
 /// 按项目标识打开项目的回调
 pub type OpenProject = Rc<dyn Fn(&str, &mut App)>;
 pub type CreateProject = Rc<dyn Fn(Option<Kind>, &mut App)>;
+pub type OpenPage = Rc<dyn Fn(usize, &mut App)>;
 
 #[derive(Clone)]
 pub struct Nav {
     pub projects: Rc<dyn Fn(&mut App)>,
     pub project: OpenProject,
     pub create: CreateProject,
+    /// 按序号打开导航页：首页、画布、剪辑
+    pub page: OpenPage,
 }
 
 impl Global for Nav {}
@@ -35,5 +38,12 @@ pub fn go_projects(cx: &mut App) {
 pub fn go_project(key: &str, cx: &mut App) {
     if let Some(nav) = cx.try_global::<Nav>().cloned() {
         (nav.project)(key, cx);
+    }
+}
+
+/// 按序号打开导航页
+pub fn go_page(index: usize, cx: &mut App) {
+    if let Some(nav) = cx.try_global::<Nav>().cloned() {
+        (nav.page)(index, cx);
     }
 }

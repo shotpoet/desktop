@@ -6,7 +6,7 @@ use link::{CanvasLink, LinkEntry};
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 use gpui_kit::base::StyledExt as _;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use shotpoet_core::api::{
@@ -15,24 +15,22 @@ use shotpoet_core::api::{
     canvas_projects::{CanvasProject, LinkedProject},
 };
 
-use super::widgets::{date_medium, project_covers};
+use super::widgets::first_cover;
 use super::{nav, projects::Kind};
 use crate::chat::time::{ago_of, now_millis};
 use crate::i18n::{t, t_with};
 use crate::store::{AppStore, OpenCanvas, OpenLibrary, SessionExpired, storyboard::failure_text};
-use crate::theme::{Palette, ThemeExt, Typography};
+use crate::theme::{ThemeExt, Typography};
 use crate::ui::{
     button,
     dialog::{Confirm, confirm},
     icon,
     menu::{self, Entry, Item, MenuEvent, MenuView},
+    paper::{self, Paper},
     popup::{Align, CellMap, Place, Side},
-    toast, tooltip,
+    toast,
 };
-use crate::workspace::{
-    chrome,
-    layout::{Layout, SIDEBAR_WIDTH},
-};
+use crate::workspace::chrome;
 
 pub struct CanvasProjects {
     store: Entity<AppStore>,
@@ -202,7 +200,7 @@ impl CanvasProjects {
     }
 
     pub(super) fn project_card(&self, index: usize, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        self.card(&self.projects[index], width, cx.theme(), window, cx)
+        self.card(&self.projects[index], width, window, cx)
     }
 
     fn show_projects(&mut self, projects: Vec<CanvasProject>, cx: &mut Context<Self>) {
@@ -531,144 +529,81 @@ impl CanvasProjects {
         cx.notify();
     }
 
-    fn card(&self, project: &CanvasProject, width: f32, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let height = (width * 9. / 16.).round();
+    fn card(&self, project: &CanvasProject, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let p = cx.theme();
         let key = &project.key;
         let cell = self.cells.get(key);
-        let menu = self.menu.as_ref().filter(|(owner, _)| owner == key);
-        let name = &project.name;
         let title = if let Some((_, input)) = self.editing.as_ref().filter(|(owner, _)| owner == key) {
             div()
-                .h(px(20.))
-                .w_full()
-                .border_b_1()
-                .border_color(p.border)
                 .when(self.writing, |el| el.opacity(0.6))
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                    if event.keystroke.key == "escape" && !this.writing {
-                        cx.stop_propagation();
-                        if let Some((key, _)) = this.editing.take() {
-                            this.rename_drafts.remove(&key);
+                .child(super::start::rename_field(
+                    input,
+                    t("canvas.projects.name"),
+                    p,
+                    cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                        if event.keystroke.key == "escape" && !this.writing {
+                            cx.stop_propagation();
+                            if let Some((key, _)) = this.editing.take() {
+                                this.rename_drafts.remove(&key);
+                            }
+                            cx.notify();
                         }
-                        cx.notify();
-                    }
-                }))
-                .child(div().mx(px(-10.)).h(px(20.)).h_flex().items_center().child(div().w_full().h(px(32.)).flex_none().child(
-                    Input::new(input).appearance(false).bordered(false).readonly(self.writing).aria_label(t("canvas.projects.name")),
-                )))
+                    }),
+                ))
                 .into_any_element()
-        } else {
-            let key = key.clone();
+        } else if self.rename_drafts.contains_key(key) {
+            let owner = key.clone();
+
             div()
-                .id(SharedString::from(format!("canvas-rename-{key}")))
-                .h(px(20.))
-                .group("canvas-title")
-                .max_w_full()
                 .h_flex()
                 .items_center()
-                .gap(px(4.))
-                .t_body()
-                .cursor_pointer()
-                .child(div().min_w_0().truncate().child(name.clone()))
-                .when(self.rename_drafts.contains_key(&key), |el| {
-                    el.child(div().flex_none().t_caption().text_color(p.warning).child(t("canvas.labels.draft")))
-                })
-                .child(div().opacity(0.).group_hover("canvas-title", |el| el.opacity(1.)).child(icon("edit", 16, p.secondary)))
-                .on_click(cx.listener(move |this, _, window, cx| this.rename(&key, window, cx)))
+                .gap(px(6.))
+                .child(div().min_w_0().truncate().child(project.name.clone()))
+                .child(
+                    div()
+                        .id(SharedString::from(format!("canvas-rename-{key}")))
+                        .flex_none()
+                        .t_caption()
+                        .text_color(p.warning)
+                        .child(t("canvas.labels.draft"))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _, window, cx| this.rename(&owner, window, cx))),
+                )
                 .into_any_element()
+        } else {
+            paper::title(project.name.clone())
         };
+        let menu = self.menu.as_ref().filter(|(owner, _)| owner == key).map(|(_, view)| {
+            let page = cx.entity().downgrade();
 
-        let options = div()
-            .id(SharedString::from(format!("canvas-options-{key}")))
-            .relative()
-            .mt(px(-2.))
-            .size(px(24.))
-            .flex_none()
-            .h_flex()
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .cursor_pointer()
-            .when(menu.is_some(), |el| el.bg(p.surface_hover))
-            .when(menu.is_none(), |el| el.opacity(0.).group_hover("canvas-project", |el| el.opacity(1.)))
-            .hover(|el| el.bg(p.surface_hover))
-            .tooltip(tooltip::text(t_with("canvas.projects.options", &[("name", name.clone())])))
-            .child(cell.track())
-            .child(icon("menu", 16, p.secondary))
-            .on_click(cx.listener({
-                let key = key.clone();
-                move |this, _, _, cx| this.menu(&key, cx)
-            }))
-            .when_some(menu, |holder, (_, view)| {
-                let page = cx.entity().downgrade();
-                holder.child(menu::show(window, cx, view, cell.get(), Place::new(Side::Below, Align::End, 4.), move |_, cx| {
-                    let _ = page.update(cx, |this, cx| {
-                        this.menu = None;
-                        cx.notify();
-                    });
-                }))
-            });
-
+            menu::show(window, cx, view, cell.get(), Place::new(Side::Below, Align::End, 4.), move |_, cx| {
+                let _ = page.update(cx, |this, cx| {
+                    this.menu = None;
+                    cx.notify();
+                });
+            })
+        });
+        let (page, slug, menu_page, menu_key) = (cx.weak_entity(), project.slug.clone(), cx.weak_entity(), key.clone());
         let mut info = vec![t_with("canvas.projects.nodes", &[("count", project.nodes.to_string())])];
-        if project.updated_at > 0 {
-            let seconds = (now_millis() - project.updated_at) / 1000;
-            if seconds >= 30 * 86_400
-                && let Some(date) = chrono::DateTime::from_timestamp_millis(project.updated_at)
-            {
-                info.push(date_medium(&date.with_timezone(&chrono::Local).to_rfc3339()));
-            } else {
-                info.push(ago_of(seconds, project.updated_at));
-            }
-        }
         if let Some(agent) = &project.agent {
             info.push(t_with("canvas.projects.linked", &[("name", agent.name.clone())]));
         }
+        let updated = if project.updated_at > 0 {
+            ago_of((now_millis() - project.updated_at).max(0) / 1000, project.updated_at)
+        } else {
+            String::new()
+        };
 
-        div()
-            .id(SharedString::from(format!("canvas-card-{key}")))
-            .group("canvas-project")
-            .w(px(width))
-            .flex_none()
-            .v_flex()
-            .child(
-                div()
-                    .id(SharedString::from(format!("canvas-cover-{key}")))
-                    .w_full()
-                    .h(px(height))
-                    .overflow_hidden()
-                    .rounded(px(16.))
-                    .bg(if project.covers.iter().any(|out| out.image.is_some()) { p.surface } else { p.surface_hover })
-                    .cursor_pointer()
-                    .hover(|el| el.shadow(p.popover()))
-                    .child(project_covers(&self.store.read(cx).images, &project.covers, "nav-canvas", width, height, p))
-                    .on_click(cx.listener({
-                        let slug = project.slug.clone();
-                        move |this, _, _, cx| this.open(slug.clone(), cx)
-                    })),
-            )
-            .child(
-                div()
-                    .mt(px(12.))
-                    .h_flex()
-                    .items_start()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .h_flex()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .child(Kind::Canvas.badge(p))
-                                    .child(div().flex_1().min_w_0().child(title)),
-                            )
-                            .child(div().mt(px(2.)).truncate().t_caption().text_color(p.tertiary).child(info.join(" · "))),
-                    )
-                    .child(options),
-            )
+        Paper::new(format!("canvas-card-{key}"), width, title)
+            .cover(first_cover(&self.store.read(cx).images, &project.covers))
+            .tag(icon(Kind::Canvas.glyph(), 14, rgb(0xFFFFFF)), Kind::Canvas.label())
+            .info(info.join(" · "), updated)
+            .menu(cell, t_with("canvas.projects.options", &[("name", project.name.clone())]), menu, move |_, cx| {
+                let _ = menu_page.update(cx, |this, cx| this.menu(&menu_key, cx));
+            })
+            .on_open(move |_, cx| {
+                let _ = page.update(cx, |this, cx| this.open(slug.clone(), cx));
+            })
             .into_any_element()
     }
 }
@@ -676,14 +611,12 @@ impl CanvasProjects {
 impl Render for CanvasProjects {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.theme();
-        let rail = if Layout::get(cx).sidebar_collapsed { 0. } else { SIDEBAR_WIDTH };
-        let width = (f32::from(window.viewport_size().width) - rail - 64.).max(1.);
-        let columns = ((width + 16.) / 296.).floor().max(1.);
-        let card = ((width - (columns - 1.) * 16.) / columns).floor();
-        let grid = div().h_flex().items_start().flex_wrap().gap_x(px(16.)).gap_y(px(32.));
+        let area = chrome::page_width(window, cx);
+        let (columns, card) = paper::columns(area);
+        let grid = div().mt(px(24.)).h_flex().items_start().flex_wrap().gap(px(paper::GAP));
         let content = if self.failed {
             div()
-                .mt(px(72.))
+                .mt(px(96.))
                 .v_flex()
                 .items_center()
                 .gap(px(16.))
@@ -693,51 +626,30 @@ impl Render for CanvasProjects {
                 .child(button::outline("canvas-retry", t("common.retry")).on_click(cx.listener(|this, _, _, cx| this.reload(cx))))
                 .into_any_element()
         } else if self.projects.is_empty() && self.loading.is_some() {
-            grid.children((0..4).map(|_| {
-                div()
-                    .w(px(card))
-                    .v_flex()
-                    .child(div().h(px(card * 9. / 16.)).rounded(px(16.)).bg(p.surface_hover))
-                    .child(div().mt(px(12.)).h(px(20.)).w(px(card * 0.4)).rounded_full().bg(p.surface_hover))
-            }))
-            .into_any_element()
-        } else if self.projects.is_empty() {
-            div().mt(px(72.)).t_lead().text_center().text_color(p.tertiary).child(t("canvas.projects.empty")).into_any_element()
+            grid.children((0..columns).map(|index| paper::skeleton(("canvas-skeleton", index), card, p))).into_any_element()
         } else {
-            grid.children(self.projects.iter().map(|project| self.card(project, card, p, window, cx))).into_any_element()
+            let create = paper::create("canvas-new-card", card, t("desktop.home.canvas"), window, cx, |_, cx| {
+                nav::new_project(Some(Kind::Canvas), cx)
+            })
+            .into_any_element();
+            let cards = self.projects.iter().map(|project| self.card(project, card, window, cx)).collect::<Vec<_>>();
+
+            grid.child(div().when(self.writing, |card| card.opacity(0.5)).child(create)).children(cards).into_any_element()
         };
 
-        div()
-            .id("canvas-projects-page")
-            .v_flex()
-            .size_full()
-            .bg(p.background)
-            .child(
-                div()
-                    .h(px(chrome::TITLE_BAR))
-                    .flex_none()
-                    .h_flex()
-                    .items_center()
-                    .px(px(12.))
-                    .window_control_area(WindowControlArea::Drag)
-                    .children(chrome::window_start(cx))
-                    .child(div().flex_1())
-                    .when(chrome::WINDOW_CONTROLS > 0., |el| el.child(chrome::window_controls())),
-            )
-            .child(
-                div().id("canvas-projects-scroll").flex_1().min_h_0().overflow_y_scroll().child(
+        div().id("canvas-projects-page").v_flex().size_full().children(chrome::page_bar()).child(
+            div().id("canvas-projects-scroll").flex_1().min_h_0().overflow_y_scroll().child(
+                div().w_full().px(px(chrome::GUTTER)).pt(px(chrome::PAGE_TOP)).pb(px(48.)).child(
                     div()
-                        .v_flex()
-                        .px(px(32.))
-                        .pt(px(16.))
-                        .pb(px(48.))
+                        .w(px(area))
+                        .mx_auto()
                         .child(
                             div()
+                                .h(px(36.))
                                 .h_flex()
                                 .items_center()
                                 .gap(px(8.))
-                                .mb(px(16.))
-                                .child(div().t_title().flex_1().child(t("canvas.projects.title")))
+                                .child(div().t_display().flex_1().min_w_0().truncate().child(t("canvas.projects.title")))
                                 .child(self.link.clone())
                                 .child(
                                     button::outline("canvas-disk", t("nav.folder"))
@@ -753,7 +665,8 @@ impl Render for CanvasProjects {
                         )
                         .child(content),
                 ),
-            )
+            ),
+        )
     }
 }
 

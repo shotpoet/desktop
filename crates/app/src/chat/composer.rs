@@ -630,7 +630,7 @@ impl Composer {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .rounded_full()
+                .rounded(px(12.))
                 .t_body()
                 .text_color(p.primary)
                 .hover(|s| s.bg(p.surface_hover))
@@ -655,7 +655,7 @@ impl Composer {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded_full()
+                .rounded(px(10.))
                 .bg(alpha(p.accent, if self.model_open { 0.16 } else { 0.08 }))
                 .hover(|s| s.bg(alpha(p.accent, 0.16)))
                 .child(icon("cube", 20, p.accent))
@@ -693,7 +693,7 @@ impl Composer {
                 .px(px(12.))
                 .flex()
                 .items_center()
-                .rounded_full()
+                .rounded(px(9.))
                 .t_body()
                 .cursor_pointer()
                 .text_color(if active { p.primary } else { p.secondary })
@@ -1361,7 +1361,7 @@ impl Render for Composer {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .rounded_full()
+                                    .rounded(px(10.))
                                     .cursor_pointer()
                                     .hover(|s| s.bg(p.surface_hover))
                                     .child(icon("plus", 20, p.primary))
@@ -1379,7 +1379,7 @@ impl Render for Composer {
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .rounded_full()
+                                        .rounded(px(10.))
                                         .cursor_pointer()
                                         .hover(|s| s.bg(p.surface_hover))
                                         .child(icon("time", 20, p.primary))
@@ -1431,7 +1431,7 @@ impl Composer {
             format!("{}  ⌘↩", t(if steer { "agent.composer.steer" } else { "agent.composer.send" }))
         };
         let active = ready || stopping;
-        let button = div().id("send").size(px(36.)).flex_none().flex().items_center().justify_center().rounded_full().bg(if active {
+        let button = div().id("send").size(px(36.)).flex_none().flex().items_center().justify_center().rounded(px(10.)).bg(if active {
             p.primary
         } else {
             p.disabled
@@ -1470,7 +1470,7 @@ impl Composer {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded_full()
+                .rounded(px(9.))
                 .cursor_pointer()
                 .hover(|s| s.bg(p.surface_hover))
                 .child(icon(name, 16, p.tertiary))

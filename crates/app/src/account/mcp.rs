@@ -428,7 +428,7 @@ impl Render for McpPanel {
                                 .px(px(16.))
                                 .flex()
                                 .items_center()
-                                .rounded_full()
+                                .rounded(px(12.))
                                 .bg(p.surface)
                                 .border_1()
                                 .border_color(p.border)

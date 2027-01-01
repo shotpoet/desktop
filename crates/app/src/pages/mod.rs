@@ -8,6 +8,7 @@ pub mod nav;
 pub mod projects;
 pub mod start;
 pub mod styles;
+pub mod ticket;
 pub mod widgets;
 
 pub use start::StartPage;

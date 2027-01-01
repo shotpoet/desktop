@@ -379,7 +379,7 @@ impl ChatPanel {
                 .gap(px(4.))
                 .pl(px(8.))
                 .pr(px(12.))
-                .rounded_full()
+                .rounded(px(10.))
                 .bg(p.surface)
                 .shadow(p.popover())
                 .t_caption()
@@ -665,7 +665,7 @@ impl ChatPanel {
             .into_any_element()
     }
 
-    /// 消息下方的操作按钮：24 的圆形，悬停这条消息时淡入；用户消息的在右侧，Agent 文字的在左侧
+    /// 消息下方的操作按钮：24 见方、圆角 8，悬停这条消息时淡入；用户消息的在右侧，Agent 文字的在左侧
     #[allow(clippy::too_many_arguments)]
     fn message_actions(
         &self,
@@ -686,7 +686,7 @@ impl ChatPanel {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded_full()
+                .rounded(px(8.))
                 .cursor_pointer()
                 .hover(|s| s.bg(p.surface_hover))
                 .child(icon(name, 16, color))
@@ -845,7 +845,7 @@ impl ChatPanel {
                             .px(px(12.))
                             .flex()
                             .items_center()
-                            .rounded_full()
+                            .rounded(px(10.))
                             .t_caption_strong()
                             .text_color(p.secondary)
                             .cursor_pointer()
@@ -863,7 +863,7 @@ impl ChatPanel {
                             .px(px(12.))
                             .flex()
                             .items_center()
-                            .rounded_full()
+                            .rounded(px(10.))
                             .bg(p.primary)
                             .t_caption_strong()
                             .text_color(p.inverse)

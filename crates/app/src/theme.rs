@@ -71,6 +71,35 @@ impl Palette {
         alpha2: rgba_u32(0xFFFFFF1A),
     };
 
+    /// 悬浮面板的底色：侧栏、创作区、搜索框与对话栏
+    pub fn panel(&self) -> Rgba {
+        if self.dark { Self::DARK.surface_hover } else { self.surface }
+    }
+
+    /// 悬浮面板的描边
+    pub fn panel_border(&self) -> Rgba {
+        if self.dark { self.border_strong } else { self.border }
+    }
+
+    /// 嵌在悬浮面板里的凹槽底色
+    pub fn well(&self) -> Rgba {
+        self.background
+    }
+
+    /// 分段控件与页签里选中块的底色
+    pub fn slider(&self) -> Rgba {
+        if self.dark { Self::DARK.border_strong } else { self.surface }
+    }
+
+    /// 悬浮面板的投影：`y` 为下移距离
+    pub fn floating(&self, y: f32) -> Vec<BoxShadow> {
+        if self.dark {
+            vec![shadow(0., y, 20., 0., 0x0000007A), shadow(0., 1., 2., 0., 0x0000003D)]
+        } else {
+            vec![shadow(0., y, 20., 0., 0xB9AC9652), shadow(0., 1., 2., 0., 0x1918160A)]
+        }
+    }
+
     /// 弹层阴影：`--shadow-popover`
     pub fn popover(&self) -> Vec<BoxShadow> {
         if self.dark {
@@ -125,6 +154,20 @@ fn shadow(x: f32, y: f32, blur: f32, spread: f32, color: u32) -> BoxShadow {
 /// 界面字体：同旧客户端的 `--font-sans` 首选项，没有时回退到系统字体
 /// 界面字体：macOS 用 SF Pro Text（与旧界面一致），其他平台用系统界面字体
 pub const FONT: &str = if cfg!(target_os = "macos") { "SF Pro Text" } else { ".SystemUIFont" };
+
+/// 标题字体：思源宋体 Bold 的子集，随应用嵌入；子集之外的字由系统字体补齐
+pub const SERIF: &str = "ShotPoet Serif";
+
+/// 登记随应用嵌入的字体
+pub fn load_fonts(cx: &App) {
+    let fonts = cx.asset_source().load("fonts/ShotPoetSerif-Bold.otf").ok().flatten();
+
+    if let Some(font) = fonts
+        && let Err(error) = cx.text_system().add_fonts(vec![font])
+    {
+        eprintln!("load fonts: {error}");
+    }
+}
 
 /// 全局主题：深浅色跟随系统
 #[derive(Clone, Copy)]
@@ -223,6 +266,11 @@ impl ThemeExt for App {
 
 /// 字号与行高：`text-body`、`text-caption` 等；`strong` 为 500 字重
 pub trait Typography: Styled + Sized {
+    /// 页面与区块标题：宋体，24/32
+    fn t_display(self) -> Self {
+        self.font_family(SERIF).text_size(px(24.)).line_height(px(32.)).font_weight(FontWeight::BOLD)
+    }
+
     fn t_headline(self) -> Self {
         self.text_size(px(24.)).line_height(px(32.)).font_weight(FontWeight::MEDIUM)
     }

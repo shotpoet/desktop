@@ -513,7 +513,7 @@ impl Render for UsagePanel {
                                 .h_flex()
                                 .items_center()
                                 .gap(px(2.))
-                                .rounded_full()
+                                .rounded(px(9.))
                                 .bg(p.surface)
                                 .border_1()
                                 .border_color(p.border)

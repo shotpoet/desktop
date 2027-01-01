@@ -73,13 +73,17 @@ pub fn choices(p: Palette, selected: Option<Kind>, busy: bool, agent: Option<boo
             .items_center()
             .justify_center()
             .gap(px(10.))
-            .rounded(px(16.))
-            .bg(p.surface_hover)
+            .rounded(px(12.))
+            .bg(if current { p.well().blend(p.accent.opacity(0.07)) } else { p.well() })
             .text_color(p.primary)
             .border_1()
-            .border_color(if current { p.accent } else { p.alpha1 })
+            .border_color(if current { p.accent } else { p.panel_border() })
             .t_body_strong()
-            .child(icon(kind.glyph(), 28, color))
+            .child(div().size(px(44.)).flex().items_center().justify_center().rounded(px(12.)).bg(color.opacity(0.1)).child(icon(
+                kind.glyph(),
+                24,
+                color,
+            )))
             .child(kind.label())
             .when(denied, |el| {
                 el.child(div().t_caption().child(t(if agent.is_none() { "common.loading" } else { "canvasAgent.unavailable" })))
@@ -87,7 +91,8 @@ pub fn choices(p: Palette, selected: Option<Kind>, busy: bool, agent: Option<boo
             .when(busy || denied, |el| el.opacity(0.55))
             .when(!busy && !denied, |el| {
                 el.cursor_pointer()
-                    .hover(move |el| el.bg(p.surface_pressed).border_color(p.border_strong))
+                    .hover(move |el| if current { el } else { el.border_color(p.border_strong) })
+                    .active(move |el| el.bg(p.surface_hover))
                     .on_click(move |_, _, cx| nav::new_project(Some(kind), cx))
             })
     }))

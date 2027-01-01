@@ -12,7 +12,10 @@ use shotpoet_core::agent::{Message, MessageContent, Session};
 use crate::i18n::t;
 use crate::store::{AppStore, StoreEvent, chat::HistoryTarget};
 use crate::theme::{Palette, ThemeExt, Typography};
-use crate::ui::icon;
+use crate::ui::{
+    icon,
+    popup::{Align, Place, Side, popup},
+};
 
 mod cards;
 mod composer;
@@ -23,12 +26,12 @@ pub mod text;
 pub mod time;
 mod timeline;
 mod visuals;
-mod widgets;
+pub(crate) mod widgets;
 
 use cards::CardUi;
 use composer::{Composer, ComposerEvent, ResultsRef};
+use widgets::alpha;
 pub(crate) use widgets::{Large, context_usage, copy_text, menu_item, model_row, preview, skill_chip, skill_menu};
-use widgets::{alpha, backdrop};
 
 /// 对话栏向外框与工作台发出的事件，外框订阅 `ChatPanel`（`cx.subscribe(&chat, ..)`）后处理
 pub enum ChatEvent {
@@ -415,7 +418,6 @@ impl Render for ChatPanel {
             .relative()
             .v_flex()
             .size_full()
-            .bg(p.surface)
             .on_action(cx.listener(header::escape_cancel))
             .child({
                 let origin = self.origin.clone();
@@ -436,7 +438,7 @@ impl Render for ChatPanel {
                     .child(dock)
                     .children(com.then(|| crate::ui::ai_label::assistant(p))),
             )
-            .when(self.popup.is_some(), |panel| panel.child(self.render_popup(&snap, p, cx)))
+            .when(self.popup.is_some(), |panel| panel.child(self.render_popup(&snap, p, window, cx)))
             .when_some(self.confirm.clone(), |panel, confirm| panel.child(self.render_confirm(confirm, p, cx)))
             .child(self.render_toasts(&snap, p))
     }
@@ -459,7 +461,7 @@ impl ChatPanel {
         }))
     }
 
-    fn render_popup(&self, snap: &Snap, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_popup(&self, snap: &Snap, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some((kind, at)) = self.popup.clone() else { return div().into_any_element() };
         let content = match &kind {
             Popup::Project => self.project_menu(p, cx).into_any_element(),
@@ -467,25 +469,13 @@ impl ChatPanel {
             Popup::PlanModel(item) => self.plan_model_menu(snap, item, p, cx).into_any_element(),
             Popup::RetryModel(item) => self.retry_model_menu(snap, item, p, cx).into_any_element(),
         };
-        let anchor = match kind {
-            Popup::Sessions => Anchor::TopRight,
-            _ => Anchor::TopLeft,
-        };
-        let this = cx.entity();
+        let align = if matches!(kind, Popup::Sessions) { Align::End } else { Align::Start };
+        let this = cx.weak_entity();
+        let content = div().id(SharedString::from(format!("popup-{}", self.popup_id))).child(content);
 
-        div()
-            .child(backdrop("popup-backdrop", move |_, cx| this.update(cx, |this, cx| this.close_popup(cx))))
-            .child(
-                deferred(
-                    anchored()
-                        .position(at)
-                        .anchor(anchor)
-                        .snap_to_window_with_margin(px(16.))
-                        .child(widgets::fade_in(div().child(content), SharedString::from(format!("popup-{}", self.popup_id)))),
-                )
-                .with_priority(3),
-            )
-            .into_any_element()
+        popup(window, cx, Bounds::new(at, size(px(0.), px(0.))), Place::new(Side::Below, align, 0.), content, move |_, cx| {
+            let _ = this.update(cx, |this, cx| this.close_popup(cx));
+        })
     }
 
     fn render_confirm(&self, confirm: Confirm, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
@@ -518,6 +508,7 @@ impl ChatPanel {
             .flex()
             .items_center()
             .justify_center()
+            .rounded(px(16.))
             .bg(p.overlay_image)
             .occlude()
             .on_mouse_down(
@@ -552,7 +543,7 @@ impl ChatPanel {
                                     .px(px(16.))
                                     .flex()
                                     .items_center()
-                                    .rounded_full()
+                                    .rounded(px(12.))
                                     .bg(p.surface)
                                     .border_1()
                                     .border_color(p.border)
@@ -573,7 +564,7 @@ impl ChatPanel {
                                     .px(px(16.))
                                     .flex()
                                     .items_center()
-                                    .rounded_full()
+                                    .rounded(px(12.))
                                     .bg(p.warning)
                                     .t_body_strong()
                                     .text_color(p.inverse)

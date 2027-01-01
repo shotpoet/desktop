@@ -361,7 +361,7 @@ pub fn credit_button(
         .h_flex()
         .items_center()
         .gap(px(if compact { 4. } else { 8. }))
-        .rounded_full()
+        .rounded(px(if large { 12. } else { 10. }))
         .t_body_strong()
         .font_weight(FontWeight::SEMIBOLD)
         .whitespace_nowrap()

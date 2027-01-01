@@ -8,6 +8,8 @@ use crate::theme::{Palette, Typography};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
+    /// 侧栏的账户头像：首字母用宋体
+    Primary,
     Secondary,
     Tertiary,
 }
@@ -24,7 +26,11 @@ pub fn avatar(size: f32, name: &str, image: Option<Arc<Image>>, tone: Tone, p: P
         .justify_center()
         .overflow_hidden()
         .rounded_full()
-        .bg(if tone == Tone::Secondary { p.secondary } else { p.tertiary })
+        .bg(match tone {
+            Tone::Primary => p.primary,
+            Tone::Secondary => p.secondary,
+            Tone::Tertiary => p.tertiary,
+        })
         .text_color(p.surface);
     let base = if size <= 24. {
         base.t_caption()
@@ -33,6 +39,8 @@ pub fn avatar(size: f32, name: &str, image: Option<Arc<Image>>, tone: Tone, p: P
     } else {
         base.t_body()
     };
+
+    let base = if tone == Tone::Primary { base.font_family(crate::theme::SERIF).text_size(px((size / 2.).round())) } else { base };
 
     base.child(initial)
         .children(image.map(|image| img(image).rounded_full().absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover)))

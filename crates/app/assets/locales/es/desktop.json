@@ -16,13 +16,27 @@
     "failed": "No se pudo iniciar sesión. Inténtalo de nuevo."
   },
   "sidebar": {
-    "show": "Mostrar barra lateral",
-    "hide": "Ocultar barra lateral",
+    "show": "Expandir barra lateral",
+    "hide": "Contraer barra lateral",
     "projects": "Proyectos",
     "credits": "Créditos"
   },
   "update": {
     "install": "Reiniciar para actualizar a {version}",
     "download": "Descargar la versión {version}"
+  },
+  "nav": {
+    "home": "Inicio"
+  },
+  "home": {
+    "canvas": "Crear en un lienzo",
+    "canvasHint": "Empieza con un lienzo en blanco",
+    "import": "Crear con archivos",
+    "importHint": "Suelta o elige archivos de texto, imagen, audio o vídeo",
+    "prompt": "Describe una idea, añade archivos o pulsa {key} para usar habilidades",
+    "recent": "Proyectos recientes",
+    "search": "Buscar proyectos",
+    "noMatch": "No hay proyectos que coincidan",
+    "promptPlain": "Describe una idea o añade archivos de referencia"
   }
 }

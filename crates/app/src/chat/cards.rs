@@ -282,7 +282,7 @@ impl ChatPanel {
                             .gap(px(4.))
                             .pr(px(12.))
                             .pl(px(8.))
-                            .rounded_full()
+                            .rounded(px(10.))
                             .t_caption()
                             .text_color(p.secondary)
                             .cursor_pointer()
@@ -629,7 +629,7 @@ impl ChatPanel {
 
     // ---------- 剧本确认卡 ----------
 
-    /// 一行原因输入：高 36、圆角 12、`background` 底，右侧 24 的清除按钮收起，其后 8 为 36 圆形的发送；Enter 发送、Esc 收起
+    /// 一行原因输入：高 36、圆角 12、`background` 底，右侧 24 的清除按钮收起，其后 8 为 36 见方的发送按钮；Enter 发送、Esc 收起
     #[allow(clippy::too_many_arguments)] // 输入框、回调与绘制上下文各为独立参数
     fn reason_input(
         &self,
@@ -671,7 +671,7 @@ impl ChatPanel {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded_full()
+                            .rounded(px(8.))
                             .cursor_pointer()
                             .hover(|s| s.bg(p.surface_hover))
                             .child(icon("close", 16, p.secondary))
@@ -687,7 +687,7 @@ impl ChatPanel {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded_full()
+                    .rounded(px(10.))
                     .bg(if busy { p.disabled } else { p.primary })
                     .when(!busy, |s| s.cursor_pointer())
                     .child(icon("arrow-up", 20, p.inverse))
@@ -781,7 +781,7 @@ impl ChatPanel {
                                         .items_center()
                                         .gap(px(4.))
                                         .px(px(8.))
-                                        .rounded_full()
+                                        .rounded(px(10.))
                                         .t_body()
                                         .text_color(p.accent)
                                         .cursor_pointer()
@@ -1622,7 +1622,7 @@ impl ChatPanel {
                                                 .flex_none()
                                                 .h_flex()
                                                 .items_center()
-                                                .rounded_full()
+                                                .rounded(px(8.))
                                                 .pl(px(6.))
                                                 .t_body()
                                                 .text_color(p.accent)

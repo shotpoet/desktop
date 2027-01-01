@@ -496,7 +496,7 @@ impl EditingStage {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded_full()
+                            .rounded(px(8.))
                             .cursor_pointer()
                             .hover(move |style| style.bg(p.surface_hover))
                             .child(icon("close", 16, p.secondary))

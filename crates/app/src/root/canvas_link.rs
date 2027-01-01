@@ -144,8 +144,8 @@ impl Root {
                         this.resume_switch(cx);
                         return;
                     }
-                    let sidebar = this.shell.is_some() && !crate::workspace::layout::Layout::get(cx).sidebar_collapsed;
-                    toast::set_inset(cx, if sidebar { crate::workspace::layout::SIDEBAR_WIDTH } else { 0. });
+                    let inset = if this.shell.is_some() { crate::workspace::layout::Layout::get(cx).inset() } else { 0. };
+                    toast::set_inset(cx, inset);
                     cx.notify();
                 })
                 .detach();

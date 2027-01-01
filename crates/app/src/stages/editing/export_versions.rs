@@ -136,7 +136,7 @@ impl Render for VersionMenu {
             .items_center()
             .gap(px(8.))
             .px(px(12.))
-            .rounded_full()
+            .rounded(px(10.))
             .t_body_strong()
             .bg(p.surface)
             .border_1()

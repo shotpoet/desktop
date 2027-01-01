@@ -412,7 +412,7 @@ impl Render for ShotPlayer {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded_full()
+                .rounded(px(10.))
                 .cursor_pointer()
                 .hover(|el| el.bg(Rgba { r: 1., g: 1., b: 1., a: 0.12 }))
         };

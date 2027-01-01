@@ -354,7 +354,7 @@ impl ScriptStage {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded_full()
+                            .rounded(px(8.))
                             .child(icon("delete", 16, p.tertiary))
                             .tooltip(|window, cx| Tooltip::new(t("agent.notes.remove")).build(window, cx))
                             .when(!busy, |el| {

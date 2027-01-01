@@ -60,7 +60,7 @@ impl EditingStage {
             .items_center()
             .gap_2()
             .px(px(if compact { 7. } else { 12. }))
-            .rounded_full()
+            .rounded(px(10.))
             .bg(p.accent)
             .text_color(p.inverse)
             .t_body_strong()

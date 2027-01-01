@@ -116,7 +116,7 @@ impl EditingStage {
             .px(px(12.))
             .gap_2()
             .items_center()
-            .rounded_full()
+            .rounded(px(10.))
             .bg(p.surface)
             .t_body_strong()
             .shadow(vec![inset_ring(p.alpha2)])
@@ -142,7 +142,7 @@ impl EditingStage {
             .px(px(12.))
             .gap_2()
             .items_center()
-            .rounded_full()
+            .rounded(px(10.))
             .bg(p.primary)
             .t_body_strong()
             .text_color(p.inverse)
@@ -188,7 +188,7 @@ impl EditingStage {
                         .gap_1()
                         .h(px(32.))
                         .px_2()
-                        .rounded_full()
+                        .rounded(px(10.))
                         .bg(p.accent)
                         .text_color(p.inverse)
                         .t_body_strong()
@@ -254,7 +254,7 @@ impl EditingStage {
         cx.notify();
     }
 
-    /// 弹出的菜单：锚在触发的胶囊下方，点击遮罩关闭
+    /// 弹出的菜单：锚在触发按钮下方，点击遮罩关闭
     pub(super) fn render_menu(&mut self, p: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu = self.menu.clone()?;
         let compare = matches!(menu, Menu::Compare);
@@ -424,7 +424,7 @@ impl EditingStage {
                 .size(px(28.))
                 .items_center()
                 .justify_center()
-                .rounded_full()
+                .rounded(px(9.))
                 .hover(|style| style.bg(p.surface_pressed))
                 .tip(t("agent.editing.renameCut"))
                 .child(icon("edit", 16, p.secondary))

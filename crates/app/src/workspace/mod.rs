@@ -26,7 +26,7 @@ mod viewport;
 
 use card::Fullscreen;
 use chrome::{TITLE_BAR, stage_tabs, window_controls};
-use layout::{CHAT_MIN_WIDTH, Layout, SIDEBAR_WIDTH, clamp_chat, spring};
+use layout::{CHAT_MIN_WIDTH, Layout, SIDEBAR_GAP, clamp_chat, spring};
 use overlays::{Overlays, ShareDialog, ShareTarget};
 use viewport::Viewport;
 
@@ -269,7 +269,7 @@ impl WorkspaceView {
         }
     }
 
-    fn header(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    fn header(&self, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .h(px(TITLE_BAR))
             .flex_none()
@@ -277,11 +277,10 @@ impl WorkspaceView {
             .items_center()
             .gap(px(8.))
             .px(px(12.))
-            .bg(p.surface)
-            .shadow(ring(p))
+            .when(Fullscreen::get(cx), |header| header.bg(p.surface))
             .window_control_area(WindowControlArea::Drag)
             .child(div().flex_1())
-            .child(stage_tabs(p, self.stage, cx, |this: &mut Self, stage, cx| this.set_stage(stage, cx)))
+            .child(stage_tabs(p, self.stage, window, cx, |this: &mut Self, stage, cx| this.set_stage(stage, cx)))
             .when(chrome::WINDOW_CONTROLS > 0., |header| header.child(window_controls()))
     }
 
@@ -294,7 +293,7 @@ impl WorkspaceView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded_full()
+                .rounded(px(9.))
                 .cursor_pointer()
                 .hover(|item| item.bg(p.alpha1))
                 .child(icon(name, 16, p.tertiary))
@@ -314,8 +313,10 @@ impl WorkspaceView {
             .items_center()
             .gap(px(2.))
             .px(px(4.))
-            .rounded_full()
-            .bg(p.background)
+            .rounded(px(12.))
+            .bg(p.panel())
+            .border_1()
+            .border_color(p.panel_border())
             .occlude()
             .child(
                 div()
@@ -325,7 +326,7 @@ impl WorkspaceView {
                     .items_center()
                     .gap(px(6.))
                     .px(px(8.))
-                    .rounded_full()
+                    .rounded(px(9.))
                     .cursor_pointer()
                     .hover(|el| el.bg(p.alpha1))
                     .t_caption()
@@ -345,7 +346,7 @@ impl WorkspaceView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded_full()
+                    .rounded(px(9.))
                     .t_caption()
                     .tabular()
                     .text_color(p.tertiary)
@@ -421,7 +422,7 @@ impl WorkspaceView {
             .flex_1()
             .min_h_0()
             .overflow_hidden()
-            .bg(if fullscreen { p.surface } else { p.background })
+            .when(fullscreen, |canvas| canvas.bg(p.surface))
             .child(self.measure_view(cx))
             .child(
                 div()
@@ -507,8 +508,7 @@ impl Render for WorkspaceView {
             self.script.update(cx, |script, cx| script.set_view_scale(scale, cx));
         }
         let layout = Layout::get(cx);
-        let sidebar = if layout.sidebar_collapsed { 0. } else { SIDEBAR_WIDTH };
-        let available = f32::from(window.viewport_size().width) - sidebar;
+        let available = f32::from(window.viewport_size().width) - layout.inset();
         let width = clamp_chat(self.live_width.unwrap_or(layout.chat_width)).min((available - CARD_MIN_WIDTH).max(CHAT_MIN_WIDTH));
         let loading = {
             let store = self.store.read(cx);
@@ -521,9 +521,22 @@ impl Render for WorkspaceView {
             .absolute()
             .top_0()
             .bottom_0()
-            .right(px(-3.))
-            .w(px(6.))
+            .right(px(-8.))
+            .w(px(8.))
+            .flex()
+            .items_center()
+            .justify_center()
             .occlude()
+            .group("chat-resize")
+            .child(
+                div()
+                    .w(px(3.))
+                    .h(px(40.))
+                    .rounded_full()
+                    .bg(p.border_strong)
+                    .when(!matches!(self.drag, Some(Drag::Chat { .. })), |grip| grip.opacity(0.))
+                    .group_hover("chat-resize", |grip| grip.opacity(1.)),
+            )
             .cursor(CursorStyle::ResizeLeftRight)
             .on_mouse_down(
                 MouseButton::Left,
@@ -578,9 +591,18 @@ impl Render for WorkspaceView {
                     .w(px(width))
                     .h_full()
                     .flex_none()
-                    .bg(p.surface)
-                    .shadow(ring(p))
-                    .child(div().size_full().child(self.chat.clone()))
+                    .p(px(SIDEBAR_GAP))
+                    .pr_0()
+                    .child(
+                        div()
+                            .size_full()
+                            .rounded(px(16.))
+                            .bg(p.surface)
+                            .border_1()
+                            .border_color(p.panel_border())
+                            .shadow(p.floating(4.))
+                            .child(self.chat.clone()),
+                    )
                     .child(handle),
             )
             .child(
@@ -590,7 +612,9 @@ impl Render for WorkspaceView {
                     .min_w_0()
                     .h_full()
                     .when(loading && load_failed, |column| column.child(self.failed(p)))
-                    .when(!(loading && load_failed), |column| column.child(self.header(p, cx)).child(self.canvas(p, fullscreen, cx))),
+                    .when(!(loading && load_failed), |column| {
+                        column.child(self.header(p, window, cx)).child(self.canvas(p, fullscreen, cx))
+                    }),
             )
             .children(capture)
             // 资产详情窗从别的阶段打开时，资产阶段隐藏渲染，浮层照常显示

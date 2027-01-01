@@ -32,7 +32,7 @@ impl Fullscreen {
     }
 }
 
-/// 卡头的 36 圆形图标按钮：图标 20、`secondary`，悬停 `alpha1` 底
+/// 卡头的 36 图标按钮：圆角 10、图标 20、`secondary`，悬停 `alpha1` 底
 pub fn head_button(id: impl Into<ElementId>, p: Palette, name: &str, label: impl Into<SharedString>) -> Stateful<Div> {
     div()
         .id(id)
@@ -41,7 +41,7 @@ pub fn head_button(id: impl Into<ElementId>, p: Palette, name: &str, label: impl
         .flex()
         .items_center()
         .justify_center()
-        .rounded_full()
+        .rounded(px(10.))
         .cursor_pointer()
         .hover(|item| item.bg(p.alpha1))
         .child(icon(name, 20, p.secondary))

@@ -4,7 +4,7 @@ mod cards;
 
 use std::{collections::HashMap, path::PathBuf};
 
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 
 use super::{projects::Entry, *};
 use crate::{
@@ -13,12 +13,8 @@ use crate::{
         icon,
         menu::{self, MenuEvent, MenuView},
         popup::{Align, CellMap, Place, Side},
-        tooltip,
     },
-    workspace::{
-        chrome,
-        layout::{Layout, SIDEBAR_WIDTH},
-    },
+    workspace::chrome,
 };
 
 struct Cover {

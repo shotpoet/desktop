@@ -1,12 +1,13 @@
 # 界面开发指南
 
-目标：把旧客户端（Electron + React，`~/projects/shotpoet/desktop-electron`）的界面与功能在 GPUI 上原样还原，视觉与交互与旧界面一致，功能逐项对齐。
+功能与旧客户端（Electron + React，`~/projects/shotpoet/desktop-electron`）逐项对齐。侧栏、首页、画布页、剪辑页与共用部件按客户端设计稿实现，规格见「外观规格」；其余界面的布局与旧界面一致，按钮、弹层与输入框用共用部件。
 旧代码只读，不要改。云端是 `~/projects/shotpoet/shotpoet`（只读参考，不要改）。
 
 ## 代码结构（`crates/app/src`）
 
 ```
-main.rs root.rs login.rs shell.rs        根视图、登录页、登录后的外框（侧栏与页面切换）
+main.rs root.rs login.rs shell.rs        根视图、登录页、登录后的外框（页面切换）
+shell/sidebar.rs                         悬浮侧栏
 theme.rs i18n.rs assets.rs images.rs     色板与字号、多语言、嵌入资源、带会话的预览图缓存
 ui/                                      共用部件；优先用已套用品牌主题的 gpui-component 部件，没有现成的再在这里新增，一个部件一个文件
 store/                                   AppStore：项目、对话、消息、工作台数据与云端动作；各区域的状态与动作写在 store/<区域>.rs 的 `impl AppStore` 里
@@ -14,11 +15,21 @@ chat/                                    对话栏
 stages/{script,assets,storyboard,editing} 画布的四个阶段，每个阶段一个视图实体
 workspace/                               工作台外框：对话栏 + 画布（阶段页签、点阵背景、视图控制）
 account/                                 账户菜单、账户管理弹窗、积分抽屉、更新提示
-pages/                                   整页内容：新建项目起始页、项目列表
+pages/                                   整页内容：首页（`start` 与创作区 `ticket`、`composer`）、画布页、新建项目对话框
 ```
 
 `crates/core` 是云端接口层（类型化的 async 方法，`shotpoet_core::agent::*`、`api::*`）；需要的接口缺失时在 `crates/core` 里补（`api/` 或 `agent/` 目录，一组接口一个文件），并带模拟服务测试。
 `crates/{local,runner,exporter,editor,player}` 是本地任务、生成、导出、时间线模型与播放引擎，界面调用它们，不要在界面里重写。
+
+## 外观规格
+
+- 侧栏是悬浮面板，距窗口边缘 8px。收起时宽 64px，只显示图标，悬停显示名称与快捷键；展开时宽 240px，列出项目与对话。宽度取 `Layout::inset()`，动画进度取 `Layout::expansion()`，展开状态随布局保存。首页、画布、剪辑对应 ⌘1、⌘2、⌘3。
+- 首页、画布页、剪辑页的顶栏用 `chrome::page_bar()`，内容宽度用 `chrome::page_width()`，标题用 `paper::title()`，搜索框用 `ui::search`。
+- 项目卡片用 `ui::paper::Paper`，新建卡片用 `paper::create()`，加载占位用 `paper::skeleton()`，列数用 `paper::columns()`。
+- 页面标题用 `theme::SERIF`（`ShotPoet Serif`）。字体是思源宋体的子集，只含常用字与界面用字；项目名、对话等用户内容用正文字体。新增衬线文案时核对字形是否在子集中。
+- 悬浮面板的底色与描边取 `Palette::panel()`、`panel_border()`，凹陷区取 `well()`，投影取 `floating()`，选中滑块取 `slider()`。
+- 按钮是圆角矩形：高 24px 的圆角 8px，28px 的 9px，32px 的 10px，36px 与 40px 的 12px，48px 的 14px，36px 的图标按钮 10px。圆形只用于头像、开关、状态点与播放按钮。
+- 分段控件与阶段页签的选中块滑动切换。弹层从触发侧移入并淡入，按 Esc 或点击弹层以外的位置关闭。动效用 `ui/motion.rs`，同一列表里的多个元素用 `element_tween`。
 
 ## 还原界面的方法
 
@@ -61,7 +72,7 @@ scripts/drive.py /tmp/shotpoet-driver-$(basename $PWD).sock 'wait 1500' 'click 1
 
 ## 约定
 
-- 所有界面文案用 `i18n::t("键")`、`t_with("键", &[("name", ..)])`，键与旧界面的语言包一致（`crates/app/assets/locales/<语言>/<分区>.json`，分区名即键的第一段）；新增文案不应出现，旧界面没有的文案不要加。服务端的英文提示用 `translate_server`。
+- 所有界面文案用 `i18n::t("键")`、`t_with("键", &[("name", ..)])`，键与旧界面的语言包一致（`crates/app/assets/locales/<语言>/<分区>.json`，分区名即键的第一段）；侧栏与首页的文案在 `desktop.json`，新增文案补齐五种语言。服务端的英文提示用 `translate_server`。
 - 颜色、阴影只取 `cx.theme()`（`Palette`），不要写死色值；字号用 `Typography` 的 `t_body()` 等；图标用 `ui::icon(名称, 尺寸, 颜色)`（GPUI 的 SVG 不继承父元素文字颜色，必须显式给色），图标名与旧界面一致，素材在 `assets/icons`。
 - 深色模式也要对：驱动命令 `appearance dark` 切换后截图检查。
 - 窗口左上角的红绿灯占位用 `ui::TRAFFIC_LIGHTS`，可拖动区域用 `window_control_area(WindowControlArea::Drag)`。

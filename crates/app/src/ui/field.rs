@@ -1,4 +1,4 @@
-//! 文本输入框：全圆角胶囊，高 36、`background` 底色、`border` 描边，聚焦时描边为 `accent`
+//! 文本输入框：圆角 12、高 36、`background` 底色、`border` 描边，聚焦时描边为 `accent`
 
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::*;
@@ -16,7 +16,7 @@ pub fn input(state: &Entity<InputState>, window: &Window, cx: &App) -> Div {
         .px(px(4.))
         .flex()
         .items_center()
-        .rounded_full()
+        .rounded(px(12.))
         .bg(p.background)
         .border_1()
         .border_color(if focused { p.accent } else { p.border })

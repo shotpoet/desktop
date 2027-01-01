@@ -351,41 +351,13 @@ impl Render for ModelMenu {
         let p = cx.theme();
         let auto = self.picked.auto();
 
-        let trigger = if auto {
-            div()
-                .id("model-button")
-                .h(px(36.))
-                .flex_none()
-                .h_flex()
-                .items_center()
-                .gap(px(8.))
-                .pl(px(8.))
-                .pr(px(12.))
-                .rounded_full()
-                .t_body()
-                .cursor_pointer()
-                .when(self.open, |b| b.bg(p.surface_hover))
-                .hover(|b| b.bg(p.surface_hover))
-                .child(icon("cube", 20, p.primary))
-                .child(t("agent.composer.auto"))
-        } else {
-            div()
-                .id("model-button")
-                .size(px(36.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .bg(p.accent.opacity(if self.open { 0.16 } else { 0.08 }))
-                .cursor_pointer()
-                .hover(|b| b.bg(p.accent.opacity(0.16)))
-                .child(icon("cube", 20, p.accent))
-        }
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.open = !this.open;
-            cx.notify();
-        }));
+        // 选了具体模型时图标为强调色
+        let trigger = super::composer::tool("model-button", "cube", t("composer.models"), self.open, p)
+            .when(!auto, |button| button.bg(p.accent.opacity(0.1)).child(div().absolute().child(icon("cube", 20, p.accent))))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.open = !this.open;
+                cx.notify();
+            }));
         let trigger = div().relative().child(trigger).child(self.bounds.track());
 
         div().relative().flex_none().child(trigger).when(self.open, |wrapper| {
@@ -410,7 +382,7 @@ impl Render for ModelMenu {
                 })
             };
 
-            wrapper.child(popup(window, cx, target, Place::new(side, Align::Start, 8.), panel, dismiss))
+            wrapper.child(popup(window, cx, target, Place::new(side, Align::End, 8.), panel, dismiss))
         })
     }
 }

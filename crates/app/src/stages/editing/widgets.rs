@@ -1,4 +1,4 @@
-//! 剪辑区域的基础部件：按钮、胶囊、分组、字段、开关、分段控件与滑块
+//! 剪辑区域的基础部件：按钮、分组、字段、开关、分段控件与滑块
 
 use std::rc::Rc;
 
@@ -33,7 +33,7 @@ impl<T: StatefulInteractiveElement> Tip for T {
     }
 }
 
-/// 时间轴工具条上的按钮：24 圆形图标按钮，图标 16，不可用时为 `disabled`，开启的开关为 `accent`
+/// 时间轴工具条上的按钮：24 图标按钮，圆角 8、图标 16，不可用时为 `disabled`，开启的开关为 `accent`
 pub fn tool_button(
     id: impl Into<ElementId>,
     name: &str,
@@ -62,13 +62,13 @@ pub fn tool_button(
         .flex()
         .items_center()
         .justify_center()
-        .rounded_full()
+        .rounded(px(8.))
         .when(!disabled, |button| button.cursor_pointer().hover(move |style| style.bg(p.surface_hover)))
         .child(icon(name, 16, color))
         .tip(tip)
 }
 
-/// 顶栏的胶囊：高 32、左右 12、内容间距 8，`surface` 底加 1px 内描边，悬停与展开时描边换成 `border`
+/// 顶栏的按钮：高 32、圆角 10、左右 12、内容间距 8，`surface` 底加 1px 内描边，悬停与展开时描边换成 `border`
 pub fn pill(id: impl Into<ElementId>, open: bool, p: Palette) -> Stateful<Div> {
     div()
         .id(id)
@@ -79,7 +79,7 @@ pub fn pill(id: impl Into<ElementId>, open: bool, p: Palette) -> Stateful<Div> {
         .gap_2()
         .px(px(12.))
         .items_center()
-        .rounded_full()
+        .rounded(px(10.))
         .bg(p.surface)
         .t_body_strong()
         .text_color(p.primary)
@@ -112,7 +112,7 @@ pub fn reset_button(id: impl Into<ElementId>, label: String, p: Palette) -> Stat
         .px(px(8.))
         .flex()
         .items_center()
-        .rounded_full()
+        .rounded(px(9.))
         .t_caption()
         .text_color(p.secondary)
         .cursor_pointer()
@@ -182,14 +182,14 @@ pub fn segmented(
                 .whitespace_nowrap()
                 .cursor_pointer()
                 .text_color(p.primary)
-                .when(active, |tab| tab.bg(p.surface).shadow(p.thumb()))
+                .when(active, |tab| tab.bg(p.slider()).shadow(p.thumb()))
                 .child(label)
                 .on_click(cx.listener(move |this, _, window, cx| on_pick(index, this, window, cx)))
         },
     ))
 }
 
-/// 开关切换的小标签：圆角胶囊，选中为 `primary` 底
+/// 开关切换的小标签：圆角 10，选中为 `primary` 底
 pub fn chip(id: impl Into<ElementId>, active: bool, p: Palette) -> Stateful<Div> {
     div()
         .id(id)
@@ -199,7 +199,7 @@ pub fn chip(id: impl Into<ElementId>, active: bool, p: Palette) -> Stateful<Div>
         .items_center()
         .justify_center()
         .gap_2()
-        .rounded_full()
+        .rounded(px(10.))
         .t_caption()
         .cursor_pointer()
         .when(active, |chip| chip.bg(p.primary).text_color(p.inverse))

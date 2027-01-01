@@ -267,7 +267,7 @@ impl SegmentBlock {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded_full()
+                .rounded(px(10.))
                 .when(enabled, |el| el.cursor_pointer().hover(|el| el.bg(p.alpha1)))
                 .child(icon(name, 16, if enabled { p.secondary } else { p.disabled }))
         };
@@ -347,7 +347,7 @@ impl SegmentBlock {
                 .flex_none()
                 .flex()
                 .items_center()
-                .rounded_full()
+                .rounded(px(10.))
                 .bg(p.accent)
                 .text_color(p.inverse)
                 .t_body_strong()

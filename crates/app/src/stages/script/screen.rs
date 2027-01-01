@@ -50,7 +50,7 @@ pub(super) fn chip(id: impl Into<ElementId>, name: String, active: bool, p: Pale
         .gap(px(4.))
         .px(px(8.))
         .items_center()
-        .rounded_full()
+        .rounded(px(9.))
         .cursor_pointer()
         .hover(move |s| s.bg(p.alpha1).text_color(p.primary))
         .t_caption()

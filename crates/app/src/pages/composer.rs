@@ -1,4 +1,4 @@
-//! 起始页的大输入框：宽 768、圆角 24；文字区在上，其下为工具栏（添加文件、模型、风格与发送）；
+//! 首页的输入框：一行文字，左侧添加文件，右侧为技能、模型、风格与发送，内容多时向下增高；文件、技能与风格显示在文字上方；
 //! 发送时新建项目（名称取第一行文字），按所选模型与风格写入项目设置，新建对话并发出这条消息，随后进入工作台
 
 use std::path::PathBuf;
@@ -15,8 +15,10 @@ use super::styles::{StyleDialog, StylePicked};
 use crate::i18n::{t, t_with};
 use crate::store::AppStore;
 use crate::store::start::{StartInput, file_kind};
-use crate::theme::{ThemeExt, Typography};
-use crate::ui::icon;
+use crate::theme::{Palette, ThemeExt, Typography};
+use crate::ui::motion::{cubic_out, element_tween};
+use crate::ui::popup::{Align, BoundsCell, Place, Side, popup};
+use crate::ui::{icon, tooltip};
 
 /// 本机文件合计不超过 40 MB，与后端一致
 const MAX_TOTAL: u64 = 40 << 20;
@@ -31,12 +33,14 @@ pub struct StartComposer {
     models: Entity<ModelMenu>,
     picked: Picked,
     style_dialog: Option<Entity<StyleDialog>>,
+    skills_open: bool,
+    skills_cell: BoundsCell,
     opener: OpenProject,
 }
 
 impl StartComposer {
     pub fn new(store: Entity<AppStore>, opener: OpenProject, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let editor = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 10).placeholder(t("agent.start.placeholder")));
+        let editor = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8));
         let models = cx.new(|cx| ModelMenu::new(store.clone(), window, cx));
         let panel = cx.weak_entity();
         store.update(cx, |store, _| store.watch_agent_draft(panel, Self::unsent));
@@ -45,8 +49,16 @@ impl StartComposer {
         cx.observe(&editor, |_, _, cx| cx.notify()).detach();
         cx.subscribe_in(&editor, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::PressEnter { secondary: true, .. } => this.send(window, cx),
-            InputEvent::Change => cx.notify(),
-            _ => {}
+            InputEvent::Change => {
+                // 空白时输入「/」打开技能菜单
+                if this.editor.read(cx).value().as_ref() == "/" && !this.store.read(cx).start.skills.is_empty() {
+                    this.editor.update(cx, |editor, cx| editor.set_value(String::new(), window, cx));
+                    this.skills_open = true;
+                }
+                cx.notify();
+            }
+            InputEvent::Focus | InputEvent::Blur => cx.notify(),
+            InputEvent::PressEnter { .. } => {}
         })
         .detach();
         cx.subscribe(&models, |this, _, Changed(picked): &Changed, cx| {
@@ -55,14 +67,25 @@ impl StartComposer {
         })
         .detach();
 
-        Self { store, editor, files: Vec::new(), skill: None, style: None, models, picked: Picked::default(), style_dialog: None, opener }
+        Self {
+            store,
+            editor,
+            files: Vec::new(),
+            skill: None,
+            style: None,
+            models,
+            picked: Picked::default(),
+            style_dialog: None,
+            skills_open: false,
+            skills_cell: BoundsCell::default(),
+            opener,
+        }
     }
 
-    /// 选用技能并让输入框取得焦点
-    pub fn pick_skill(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.skill = Some(key.to_owned());
+    /// 导入文件并让输入框取得焦点
+    pub fn import(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        self.add_files(paths, cx);
         self.editor.update(cx, |state, cx| state.focus(window, cx));
-        cx.notify();
     }
 
     fn text(&self, cx: &App) -> String {
@@ -114,12 +137,12 @@ impl StartComposer {
         cx.notify();
     }
 
-    fn browse(&mut self, cx: &mut Context<Self>) {
+    pub fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
 
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else { return };
-            let _ = this.update(cx, |this, cx| this.add_files(paths, cx));
+            let _ = this.update_in(cx, |this, window, cx| this.import(paths, window, cx));
         })
         .detach();
     }
@@ -195,221 +218,271 @@ impl StartComposer {
         cx.notify();
     }
 
-    /// 文字工具按钮：高 36、左 8 右 12、20 的图标与文字
-    fn text_tool(&self, id: &'static str, p: crate::theme::Palette, name: &str, label: String) -> Stateful<Div> {
-        div()
-            .id(id)
-            .h(px(36.))
-            .min_w_0()
-            .flex_none()
-            .h_flex()
-            .items_center()
-            .gap(px(8.))
-            .pl(px(8.))
-            .pr(px(12.))
-            .rounded_full()
-            .t_body()
-            .text_color(p.primary)
-            .cursor_pointer()
-            .hover(|b| b.bg(p.surface_hover))
-            .child(icon(name, 20, p.primary))
-            .child(label)
+    /// 已选的技能、风格与文件
+    fn chips(&self, p: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let skill = self.skill.as_ref().and_then(|key| self.store.read(cx).start.skills.iter().find(|item| &item.key == key)).cloned();
+        let mut chips = Vec::new();
+
+        if let Some(skill) = skill {
+            chips.push(chip(
+                "skill-remove".into(),
+                Some("skill"),
+                skill.name,
+                true,
+                p,
+                cx.listener(|this, _, _, cx| {
+                    this.skill = None;
+                    cx.notify();
+                }),
+            ));
+        }
+        if let Some(style) = &self.style {
+            chips.push(chip(
+                "style-remove".into(),
+                Some("palette"),
+                style.name.clone(),
+                true,
+                p,
+                cx.listener(|this, _, _, cx| {
+                    this.style = None;
+                    cx.notify();
+                }),
+            ));
+        }
+        for (index, path) in self.files.iter().enumerate() {
+            let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+            let glyph = match file_kind(path).map(|(kind, _, _)| kind) {
+                Some("image") => "type-image",
+                Some("video") => "type-video",
+                Some("audio") => "music",
+                _ => "agent-script",
+            };
+            let remove = path.clone();
+
+            chips.push(chip(
+                SharedString::from(format!("file-remove-{index}")),
+                Some(glyph),
+                name,
+                false,
+                p,
+                cx.listener(move |this, _, _, cx| {
+                    this.files.retain(|path| *path != remove);
+                    cx.notify();
+                }),
+            ));
+        }
+
+        chips
+    }
+
+    fn skills_popup(&self, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let skills = self.store.read(cx).start.skills.clone();
+        let (pick, close) = (cx.weak_entity(), cx.weak_entity());
+        let menu = crate::chat::widgets::skill_menu(&skills, self.skill.as_deref(), p, move |skill, window, cx| {
+            let _ = pick.update(cx, |this, cx| {
+                this.skill = skill;
+                this.skills_open = false;
+                this.editor.update(cx, |state, cx| state.focus(window, cx));
+                cx.notify();
+            });
+        });
+
+        popup(window, cx, self.skills_cell.get(), Place::new(Side::Below, Align::End, 8.), menu, move |window, cx| {
+            let _ = close.update(cx, |this, cx| {
+                this.skills_open = false;
+                this.editor.update(cx, |state, cx| state.focus(window, cx));
+                cx.notify();
+            });
+        })
     }
 }
 
+/// 输入框里的图标按钮：36 见方、圆角 10
+pub(super) fn tool(id: &'static str, glyph: &'static str, label: String, active: bool, p: Palette) -> Stateful<Div> {
+    div()
+        .id(id)
+        .size(px(36.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(10.))
+        .cursor_pointer()
+        .when(active, |button| button.bg(p.alpha1))
+        .hover(|button| button.bg(p.alpha1))
+        .active(|button| button.bg(p.alpha2))
+        .when(!active, |button| button.tooltip(tooltip::text(label)))
+        .child(icon(glyph, 20, p.secondary))
+}
+
+/// 已选内容：图标、名称与移除按钮；`accent` 为强调色，否则为中性色
+fn chip(
+    id: SharedString,
+    glyph: Option<&'static str>,
+    name: String,
+    accent: bool,
+    p: Palette,
+    on_remove: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let (fill, color) = if accent { (p.accent.opacity(0.1), p.accent) } else { (p.alpha2, p.primary) };
+
+    div()
+        .h(px(28.))
+        .max_w(px(240.))
+        .h_flex()
+        .items_center()
+        .gap(px(6.))
+        .pl(px(8.))
+        .pr(px(4.))
+        .rounded(px(8.))
+        .bg(fill)
+        .t_caption()
+        .text_color(color)
+        .children(glyph.map(|glyph| icon(glyph, 16, if accent { p.accent } else { p.secondary })))
+        .child(div().min_w_0().truncate().child(name.clone()))
+        .child(
+            div()
+                .id(id)
+                .size(px(20.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .hover(|button| button.bg(p.alpha2))
+                .tooltip(tooltip::text(t_with("agent.composer.remove", &[("name", name)])))
+                .child(icon("close", 12, color))
+                .on_click(on_remove),
+        )
+        .into_any_element()
+}
+
+/// 空白时的提示；有技能可用时提到 `/`，画成键帽
+fn prompt(p: Palette, skills: bool) -> impl IntoElement {
+    let text = if skills { t_with("desktop.home.prompt", &[("key", "\u{0}".to_owned())]) } else { t("desktop.home.promptPlain") };
+    let (before, after) = text.split_once('\u{0}').map_or((text.clone(), String::new()), |(a, b)| (a.to_owned(), b.to_owned()));
+
+    div()
+        .absolute()
+        .inset_0()
+        .overflow_hidden()
+        .h_flex()
+        .items_center()
+        .gap(px(6.))
+        .t_body()
+        .text_color(if p.dark { p.tertiary } else { p.disabled })
+        .whitespace_nowrap()
+        .child(div().flex_none().child(before.trim_end().to_owned()))
+        .when(skills, |line| {
+            line.child(
+                div()
+                    .size(px(22.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(p.panel_border())
+                    .bg(p.panel())
+                    .t_caption()
+                    .text_color(p.secondary)
+                    .child("/"),
+            )
+        })
+        .child(div().flex_none().child(after.trim_start().to_owned()))
+}
+
 impl Render for StartComposer {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.theme();
-        let (sending, skills) = {
+        let (sending, has_skills) = {
             let store = self.store.read(cx);
-            (store.start.sending, store.start.skills.clone())
+            (store.start.sending, !store.start.skills.is_empty())
         };
         let ready = self.ready(cx);
-        let skill = self.skill.as_ref().and_then(|key| skills.iter().find(|item| &item.key == key)).cloned();
-
-        let pill = skill.map(|skill| {
-            div().mb(px(8.)).pr(px(8.)).h_flex().child(
-                div()
-                    .h(px(24.))
-                    .max_w_full()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .pr(px(2.))
-                    .pl(px(6.))
-                    .rounded_full()
-                    .bg(p.accent.opacity(0.08))
-                    .t_caption()
-                    .text_color(p.accent)
-                    .child(icon("skill", 16, p.accent))
-                    .child(div().min_w_0().truncate().child(skill.name.clone()))
-                    .child(
-                        div()
-                            .id("skill-remove")
-                            .size(px(20.))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .cursor_pointer()
-                            .hover(|b| b.bg(p.accent.opacity(0.16)))
-                            .child(icon("close", 12, p.accent))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.skill = None;
-                                cx.notify();
-                            })),
-                    ),
-            )
-        });
-
-        let chips = (!self.files.is_empty()).then(|| {
-            div().mb(px(8.)).pr(px(8.)).h_flex().flex_wrap().gap(px(8.)).children(self.files.iter().enumerate().map(|(index, path)| {
-                let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-                let remove = path.clone();
-
-                div()
-                    .h(px(28.))
-                    .max_w(px(240.))
-                    .h_flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .pr(px(2.))
-                    .pl(px(8.))
-                    .rounded_full()
-                    .bg(p.surface_hover)
-                    .t_caption()
-                    .child(div().min_w_0().truncate().child(name.clone()))
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("file-remove-{index}")))
-                            .size(px(20.))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .cursor_pointer()
-                            .hover(|b| b.bg(p.surface_pressed))
-                            .tooltip(crate::ui::tooltip::text(t_with("agent.composer.remove", &[("name", name)])))
-                            .child(icon("close", 12, p.primary))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.files.retain(|path| *path != remove);
-                                cx.notify();
-                            })),
-                    )
-            }))
-        });
-
-        let style_tool = match &self.style {
-            Some(style) => div()
-                .h(px(36.))
-                .min_w_0()
-                .flex_shrink(1.)
-                .h_flex()
-                .items_center()
-                .rounded_full()
-                .bg(p.surface_hover)
-                .pr(px(8.))
-                .t_body()
-                .child(
-                    div()
-                        .id("style-change")
-                        .h_full()
-                        .min_w_0()
-                        .h_flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .pl(px(8.))
-                        .rounded_l_full()
-                        .cursor_pointer()
-                        .child(icon("palette", 20, p.primary))
-                        .child(div().min_w_0().truncate().child(style.name.clone()))
-                        .on_click(cx.listener(|this, _, window, cx| this.open_styles(window, cx))),
-                )
-                .child(
-                    div()
-                        .id("style-remove")
-                        .ml(px(8.))
-                        .size(px(20.))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_full()
-                        .cursor_pointer()
-                        .hover(|b| b.bg(p.surface_pressed))
-                        .child(icon("close", 20, p.primary))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.style = None;
-                            cx.notify();
-                        })),
-                )
-                .into_any_element(),
-            None => self
-                .text_tool("style-button", p, "palette", t("agent.styles.title"))
-                .on_click(cx.listener(|this, _, window, cx| this.open_styles(window, cx)))
-                .into_any_element(),
-        };
+        let empty = self.editor.read(cx).value().is_empty();
+        let focused = self.editor.read(cx).focus_handle(cx).is_focused(window);
+        let chips = self.chips(p, cx);
+        let skills = self.skills_open.then(|| self.skills_popup(p, window, cx));
+        let armed = element_tween(window, cx, "send-armed", if ready { 1. } else { 0. }, 160, cubic_out);
 
         let send = div()
             .id("start-send")
+            .relative()
             .size(px(36.))
             .flex_none()
             .flex()
             .items_center()
             .justify_center()
-            .rounded_full()
-            .bg(if ready { p.primary } else { p.disabled })
-            .child(icon("arrow-up", 20, if ready { p.inverse } else { p.on_image }))
-            .when(ready, |button| button.cursor_pointer().on_click(cx.listener(|this, _, window, cx| this.send(window, cx))));
+            .rounded(px(10.))
+            .bg(p.disabled)
+            .child(div().absolute().inset_0().rounded(px(10.)).bg(p.accent).opacity(armed))
+            .child(div().relative().child(icon("arrow-up", 20, p.on_image)))
+            .when(ready, |button| {
+                button
+                    .cursor_pointer()
+                    .hover(|button| button.opacity(0.9))
+                    .active(|button| button.opacity(0.8))
+                    .tooltip(tooltip::keyed(t("agent.composer.send"), if cfg!(target_os = "macos") { "⌘↩" } else { "Ctrl ↩" }))
+                    .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
+            });
 
         div()
             .id("start-composer")
+            .relative()
             .v_flex()
             .w_full()
-            .pt(px(16.))
-            .pr(px(8.))
-            .pb(px(8.))
-            .pl(px(16.))
-            .rounded(px(24.))
-            .bg(p.surface)
-            .shadow(p.popover())
+            .px(px(7.))
+            .py(px(7.))
+            .rounded(px(12.))
+            .bg(p.well())
+            .border_1()
+            .border_color(if focused { p.accent.opacity(0.7) } else { p.panel_border() })
+            .when(!focused, |composer| composer.hover(|composer| composer.border_color(p.border_strong)))
+            .drag_over::<ExternalPaths>(move |composer, _, _, _| composer.border_color(p.accent).bg(p.accent.opacity(0.08)))
             .when(sending, |composer| composer.opacity(0.6))
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.add_files(paths.paths().to_vec(), cx)))
-            .children(pill)
-            .children(chips)
-            .child(
-                div().pr(px(8.)).child(div().mx(px(-10.)).my(px(-8.)).child(Textarea::new(&self.editor).appearance(false).bordered(false))),
-            )
+            .when(!chips.is_empty(), |composer| {
+                composer.child(div().h_flex().flex_wrap().gap(px(6.)).px(px(3.)).pt(px(3.)).pb(px(7.)).children(chips))
+            })
             .child(
                 div()
-                    .mt(px(24.))
-                    .ml(px(-8.))
                     .h_flex()
                     .min_w_0()
-                    .items_center()
+                    .items_end()
                     .gap(px(4.))
                     .child(
-                        div()
-                            .id("start-attach")
-                            .size(px(36.))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .cursor_pointer()
-                            .hover(|b| b.bg(p.surface_hover))
-                            .tooltip(crate::ui::tooltip::text(t("agent.composer.attach")))
-                            .child(icon("plus", 20, p.primary))
-                            .on_click(cx.listener(|this, _, _, cx| this.browse(cx))),
+                        tool("start-attach", "plus", t("agent.composer.attach"), false, p)
+                            .on_click(cx.listener(|this, _, window, cx| this.browse(window, cx))),
                     )
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .mx(px(4.))
+                            .child(div().mx(px(-10.)).child(Textarea::new(&self.editor).appearance(false).bordered(false)))
+                            .when(empty, |field| field.child(prompt(p, has_skills))),
+                    )
+                    .when(has_skills, |row| {
+                        row.child(
+                            tool("start-skills", "skill", t("agent.start.skills"), self.skills_open, p)
+                                .child(self.skills_cell.track())
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.skills_open = !this.skills_open;
+                                    cx.notify();
+                                })),
+                        )
+                    })
                     .child(self.models.clone())
-                    .child(style_tool)
-                    .child(div().flex_1())
-                    .child(send),
+                    .child(
+                        tool("style-button", "palette", t("agent.styles.title"), self.style_dialog.is_some(), p)
+                            .on_click(cx.listener(|this, _, window, cx| this.open_styles(window, cx))),
+                    )
+                    .child(div().ml(px(4.)).child(send)),
             )
+            .children(skills)
             .children(self.style_dialog.clone().map(|dialog| div().child(dialog)))
             .when(sending, |composer| composer.occlude())
     }

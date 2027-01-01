@@ -903,7 +903,7 @@ impl EditingStage {
                             .px(px(12.))
                             .gap_2()
                             .items_center()
-                            .rounded_full()
+                            .rounded(px(10.))
                             .bg(p.primary)
                             .text_color(p.inverse)
                             .t_body_strong()

@@ -9,12 +9,14 @@ use shotpoet_core::api::account::Team;
 
 use crate::canvas::Canvas;
 use crate::i18n::{self, Language, t};
+use crate::shell::{rail_row, reveal};
 use crate::store::AppStore;
 use crate::theme::{self, Palette, Preference, ThemeExt, Typography};
 use crate::ui::avatar::{Tone, avatar};
 use crate::ui::menu::{Entry, Item, MenuEvent, MenuView};
 use crate::ui::popup::{Align, BoundsCell, Place, Side, popup};
-use crate::ui::{account_name, compact_credits, icon};
+use crate::ui::{account_name, icon, tooltip};
+use crate::workspace::layout::Layout;
 
 mod billing;
 mod channels;
@@ -92,7 +94,10 @@ pub struct Footer {
     canvas: Option<WeakEntity<Canvas>>,
     account_cell: BoundsCell,
     pill_cell: BoundsCell,
+    help_cell: BoundsCell,
     menu: Option<(Entity<MenuView>, Subscription)>,
+    /// 打开的是帮助菜单，否则是账户菜单
+    helping: bool,
     drawer: bool,
     dialog: Option<(Entity<AccountDialog>, Subscription)>,
     request: Option<Request>,
@@ -124,7 +129,9 @@ impl Footer {
             canvas: None,
             account_cell: BoundsCell::default(),
             pill_cell: BoundsCell::default(),
+            help_cell: BoundsCell::default(),
             menu: None,
+            helping: false,
             drawer: false,
             dialog: None,
             request: None,
@@ -219,6 +226,7 @@ impl Footer {
         }
 
         self.drawer = false;
+        self.helping = false;
         self.store.update(cx, |store, cx| store.load_profile(cx));
         if self.loading_teams.is_none() {
             self.load_teams(cx);
@@ -235,6 +243,21 @@ impl Footer {
         cx.notify();
     }
 
+    fn toggle_help(&mut self, cx: &mut Context<Self>) {
+        if self.menu.is_some() {
+            return self.close_menu(cx);
+        }
+
+        let entries = self.support_entries(cx);
+        let view = cx.new(|_| MenuView::new(entries, 220.));
+        let subscription = cx.subscribe(&view, |this, _, _: &MenuEvent, cx| this.close_menu(cx));
+
+        self.drawer = false;
+        self.helping = true;
+        self.menu = Some((view, subscription));
+        cx.notify();
+    }
+
     fn load_teams(&mut self, cx: &mut Context<Self>) {
         let client = self.store.read(cx).client.clone();
 
@@ -247,7 +270,7 @@ impl Footer {
                     && teams != this.teams
                 {
                     this.teams = teams;
-                    if this.menu.is_some() {
+                    if this.menu.is_some() && !this.helping {
                         this.show_menu(cx);
                     }
                 }
@@ -296,7 +319,7 @@ impl Footer {
         })
     }
 
-    /// 积分胶囊：在项目里打开项目的积分抽屉，否则打开账户的用量
+    /// 积分按钮：在项目里打开项目的积分抽屉，否则打开账户的用量
     fn open_credits(&mut self, cx: &mut Context<Self>) {
         if !self.in_project {
             return self.request(Request::Dialog(Tab::Usage), cx);
@@ -311,11 +334,38 @@ impl Footer {
         cx.notify();
     }
 
+    /// 帮助、反馈、使用条款与隐私政策
+    fn support_entries(&self, cx: &App) -> Vec<Entry> {
+        let store = self.store.read(cx);
+        let site = store.client.site().clone();
+        let page = |path: &'static str| {
+            let site = site.clone();
+
+            move |_: &mut Window, cx: &mut App| {
+                if let Ok(url) = site.join(path) {
+                    cx.open_url(url.as_str());
+                }
+            }
+        };
+        let feedback = store.acct.support.as_ref().map_or_else(|| "mailto:support@shotpoet.ai".to_owned(), |links| links.feedback.clone());
+        let mut entries = vec![Entry::Item(Item::new(t("nav.support.help"), page("/help")).icon("help"))];
+
+        if !feedback.is_empty() {
+            entries.push(Entry::Item(Item::new(t("nav.support.feedback"), move |_, cx| cx.open_url(&feedback)).icon("feedback")));
+        }
+        entries.extend([
+            Entry::Separator,
+            Entry::Item(Item::new(t("nav.support.terms"), page("/terms.html")).icon("terms")),
+            Entry::Item(Item::new(t("nav.support.privacy"), page("/privacy.html")).icon("privacy")),
+        ]);
+
+        entries
+    }
+
     fn menu_entries(&self, cx: &mut Context<Self>) -> Vec<Entry> {
         let me = cx.entity().downgrade();
         let store = self.store.clone();
         let site = self.store.read(cx).client.site().clone();
-        let support = self.store.read(cx).acct.support.clone();
         let open_tab = |tab: Tab| {
             let me = me.clone();
 
@@ -452,15 +502,6 @@ impl Footer {
             })
             .collect();
 
-        let mut support_entries = vec![Entry::Item(Item::new(t("nav.support.help"), page("/help")).icon("help"))];
-        let feedback = support.as_ref().map_or_else(|| "mailto:support@shotpoet.ai".to_owned(), |links| links.feedback.clone());
-        if !feedback.is_empty() {
-            support_entries.push(Entry::Item(Item::new(t("nav.support.feedback"), move |_, cx| cx.open_url(&feedback)).icon("feedback")));
-        }
-        support_entries.push(Entry::Separator);
-        support_entries.push(Entry::Item(Item::new(t("nav.support.terms"), page("/terms.html")).icon("terms")));
-        support_entries.push(Entry::Item(Item::new(t("nav.support.privacy"), page("/privacy.html")).icon("privacy")));
-
         let canvas = self.canvas.clone();
         let logout = self.sign_out.clone();
         let sign_out = Rc::new(move |cx: &mut App| leave_for_account(canvas.as_ref(), logout.clone(), cx));
@@ -483,7 +524,7 @@ impl Footer {
                 label: t("nav.support.title").into(),
                 trail: None,
                 width: 220.,
-                entries: support_entries,
+                entries: self.support_entries(cx),
             },
             Entry::Separator,
             Entry::Item(
@@ -534,35 +575,159 @@ impl Footer {
         cx.notify();
     }
 
-    fn update_notice(&self, p: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// 新版本：收起的侧栏显示带圆点的下载图标，展开时显示版本号
+    fn update_notice(&self, p: Palette, expansion: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let release = self.store.read(cx).acct.update.clone()?;
+        let label = i18n::t_with("desktop.update.download", &[("version", release.version.clone())]);
 
         Some(
-            div()
-                .px(px(8.))
-                .pb(px(8.))
-                .child(
-                    div()
-                        .id("update-notice")
-                        .h(px(36.))
-                        .w_full()
-                        .min_w_0()
-                        .h_flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .px(px(8.))
-                        .rounded(px(8.))
-                        .bg(p.accent.opacity(0.08))
-                        .hover(|notice| notice.bg(p.accent.opacity(0.16)))
-                        .cursor_pointer()
-                        .t_body()
-                        .text_color(p.primary)
-                        .child(icon("download", 16, p.accent))
-                        .child(div().truncate().child(i18n::t_with("desktop.update.download", &[("version", release.version.clone())])))
-                        .on_click(move |_, _, cx| cx.open_url(&release.page)),
-                )
+            rail_row("update-notice", expansion, ROW)
+                .bg(p.accent.opacity(0.08))
+                .hover(|notice| notice.bg(p.accent.opacity(0.16)))
+                .child(rail_icon("download", p.accent))
+                .children(reveal(expansion, LABEL, || {
+                    div().h_flex().items_center().pr(px(8.)).t_small().text_color(p.primary).child(div().truncate().child(label.clone()))
+                }))
+                .when(expansion < 0.5, |row| row.tooltip(tooltip::text(label)))
+                .on_click(move |_, _, cx| cx.open_url(&release.page))
                 .into_any_element(),
         )
+    }
+
+    /// 展开或收起侧栏、帮助
+    fn tools(&self, p: Palette, expansion: f32, cx: &mut Context<Self>) -> impl IntoElement {
+        let expanded = Layout::get(cx).sidebar_expanded;
+        let row = |id: &'static str, glyph: &'static str, label: String, key: Option<&str>, active: bool| {
+            let tip = label.clone();
+            let row = rail_row(id, expansion, ROW)
+                .when(active, |row| row.bg(p.alpha1))
+                .hover(|row| row.bg(p.alpha1))
+                .active(|row| row.bg(p.alpha2))
+                .child(rail_icon(glyph, p.secondary))
+                .children(reveal(expansion, LABEL, || {
+                    div().h_flex().items_center().pr(px(12.)).t_small().text_color(p.secondary).child(div().truncate().child(label))
+                }));
+
+            match key {
+                _ if expansion >= 0.5 || active => row,
+                Some(key) => row.tooltip(tooltip::keyed(tip, key.to_owned())),
+                None => row.tooltip(tooltip::text(tip)),
+            }
+        };
+        let (glyph, label) = if expanded { ("panel-collapse", "desktop.sidebar.hide") } else { ("panel-expand", "desktop.sidebar.show") };
+
+        div()
+            .v_flex()
+            .gap(px(4.))
+            .child(
+                row("sidebar-toggle", glyph, t(label), cfg!(target_os = "macos").then_some("⌃⌘S"), false)
+                    .on_click(|_, _, cx| Layout::toggle_sidebar(cx)),
+            )
+            .child(
+                row("sidebar-help", "help", t("nav.support.help"), None, self.menu.is_some() && self.helping)
+                    .child(self.help_cell.track())
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.toggle_help(cx))),
+            )
+    }
+
+    /// 头像与积分：收起时积分写在头像下方，展开时头像右侧为名称与工作区、积分按钮靠右
+    fn account_block(&self, p: Palette, expansion: f32, cx: &mut Context<Self>) -> impl IntoElement {
+        let (name, credits, image, team) = {
+            let store = self.store.read(cx);
+
+            (
+                account_name(&store.account.name, &store.account.email),
+                store.spendable_credits(),
+                store.acct.avatar.clone(),
+                store.account.workspace.as_ref().map(|workspace| workspace.name.clone()),
+            )
+        };
+        let open = self.menu.is_some() && !self.helping;
+        let tip = format!("{} {}", i18n_number(credits), t("nav.credit"));
+
+        div()
+            .relative()
+            .h(px(60.))
+            .flex_none()
+            .child(
+                rail_row("account", expansion, 60.)
+                    .when(open, |row| row.bg(p.alpha1))
+                    .hover(|row| row.bg(p.alpha1))
+                    .child(self.account_cell.track())
+                    .child(div().absolute().left(px(4.)).top(px(5. + 9. * expansion)).child(avatar(32., &name, image, Tone::Primary, p)))
+                    .children(reveal(expansion, 48., || {
+                        div()
+                            .v_flex()
+                            .justify_center()
+                            .pr(px(76.))
+                            .child(div().truncate().t_body_strong().text_color(p.primary).child(name.clone()))
+                            .children(team.map(|team| div().truncate().t_caption().text_color(p.tertiary).child(team)))
+                    }))
+                    .when(expansion < 0.5 && !open, |row| row.tooltip(tooltip::text(name.clone())))
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.toggle_menu(cx))),
+            )
+            .child(
+                div()
+                    .id("credits")
+                    .absolute()
+                    .map(|pill| {
+                        if expansion < 0.5 {
+                            pill.left_0()
+                                .bottom(px(3.))
+                                .w(px(40.))
+                                .h(px(16.))
+                                .justify_center()
+                                .gap(px(2.))
+                                .text_size(px(9.))
+                                .line_height(px(12.))
+                                .opacity(1. - expansion * 2.)
+                        } else {
+                            pill.right(px(8.))
+                                .top(px(16.))
+                                .h(px(28.))
+                                .px(px(8.))
+                                .gap(px(4.))
+                                .rounded(px(8.))
+                                .t_caption()
+                                .opacity(expansion * 2. - 1.)
+                                .hover(|pill| pill.bg(p.alpha1))
+                        }
+                    })
+                    .flex()
+                    .items_center()
+                    .font_weight(FontWeight::MEDIUM)
+                    .tabular()
+                    .whitespace_nowrap()
+                    .text_color(p.secondary)
+                    .cursor_pointer()
+                    .occlude()
+                    .child(self.pill_cell.track())
+                    .child(icon("credit-solid", if expansion < 0.5 { 10 } else { 14 }, p.accent))
+                    .child(brief_credits(credits))
+                    .tooltip(tooltip::text(tip))
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.open_credits(cx))),
+            )
+    }
+}
+
+/// 侧栏底部各行的高度与名称的左边距
+const ROW: f32 = 32.;
+/// 弹层与触发行的距离：越过面板的内边距后再留 8
+const PANEL_GAP: f32 = 20.;
+const LABEL: f32 = 44.;
+
+fn rail_icon(name: &str, color: Rgba) -> Div {
+    div().w(px(40.)).h(px(ROW)).flex().items_center().justify_center().child(icon(name, 20, color))
+}
+
+/// 侧栏里的积分：一万以内写全，以上取一位小数的 k 与 m
+fn brief_credits(value: i64) -> String {
+    let short = |value: f64, unit: &str| format!("{}{unit}", format!("{:.1}", (value * 10.).floor() / 10.).trim_end_matches(".0"));
+
+    match value {
+        ..10_000 => value.to_string(),
+        10_000..1_000_000 => short(value as f64 / 1_000., "k"),
+        _ => short(value as f64 / 1_000_000., "m"),
     }
 }
 
@@ -577,24 +742,13 @@ impl Render for Footer {
         }
 
         let p = cx.theme();
-        let (name, credits, image, team) = {
-            let store = self.store.read(cx);
-
-            (
-                account_name(&store.account.name, &store.account.email),
-                store.spendable_credits(),
-                store.acct.avatar.clone(),
-                store.account.workspace.as_ref().map(|workspace| workspace.name.clone()),
-            )
-        };
-        let menu_open = self.menu.is_some();
-        let notice = self.update_notice(p, cx);
 
         let menu = self.menu.as_ref().map(|(view, _)| {
             let me = cx.entity().downgrade();
 
-            let side = if self.canvas.is_some() { Side::Below } else { Side::Right };
-            popup(window, cx, self.account_cell.get(), Place::new(side, Align::End, 8.).menu(), view.clone(), move |_, cx| {
+            let (side, gap) = if self.canvas.is_some() { (Side::Below, 8.) } else { (Side::Right, PANEL_GAP) };
+            let cell = if self.helping { &self.help_cell } else { &self.account_cell };
+            popup(window, cx, cell.get(), Place::new(side, Align::End, gap).menu(), view.clone(), move |_, cx| {
                 let _ = me.update(cx, |footer, cx| footer.close_menu(cx));
             })
         });
@@ -602,7 +756,7 @@ impl Render for Footer {
             let me = cx.entity().downgrade();
             let content = drawer::view(&self.store, p, cx);
 
-            popup(window, cx, self.pill_cell.get(), Place::new(Side::Below, Align::End, 8.), content, move |_, cx| {
+            popup(window, cx, self.account_cell.get(), Place::new(Side::Right, Align::End, PANEL_GAP), content, move |_, cx| {
                 let _ = me.update(cx, |footer, cx| {
                     footer.drawer = false;
                     cx.notify();
@@ -621,70 +775,15 @@ impl Render for Footer {
             return div().absolute().children(menu).children(dialog);
         }
 
+        let expansion = Layout::expansion(window, cx);
+
         div()
             .v_flex()
             .flex_none()
-            .children(notice)
-            .child(
-                div()
-                    .h_flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(4.))
-                    .p(px(8.))
-                    .border_t_1()
-                    .border_color(p.alpha1)
-                    .child(
-                        div()
-                            .id("account")
-                            .relative()
-                            .flex_1()
-                            .min_w_0()
-                            .h(px(44.))
-                            .h_flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .px(px(8.))
-                            .rounded(px(8.))
-                            .cursor_pointer()
-                            .when(menu_open, |item| item.bg(p.alpha1))
-                            .hover(|item| item.bg(p.alpha1))
-                            .child(self.account_cell.track())
-                            .child(avatar(28., &name, image, Tone::Tertiary, p))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .v_flex()
-                                    .child(div().truncate().t_body().text_color(p.primary).child(name))
-                                    .when_some(team, |column, name| {
-                                        column.child(div().truncate().t_caption().text_color(p.secondary).child(name))
-                                    }),
-                            )
-                            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.toggle_menu(cx))),
-                    )
-                    .child(
-                        div()
-                            .id("credits")
-                            .relative()
-                            .h(px(32.))
-                            .flex_none()
-                            .h_flex()
-                            .items_center()
-                            .gap(px(4.))
-                            .px(px(8.))
-                            .rounded_full()
-                            .t_caption_strong()
-                            .tabular()
-                            .text_color(p.secondary)
-                            .cursor_pointer()
-                            .hover(|item| item.bg(p.alpha1))
-                            .child(self.pill_cell.track())
-                            .child(icon("credit-solid", 16, p.accent))
-                            .child(compact_credits(credits))
-                            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.open_credits(cx))),
-                    ),
-            )
+            .gap(px(4.))
+            .children(self.update_notice(p, expansion, cx))
+            .child(self.tools(p, expansion, cx))
+            .child(div().mt(px(8.)).child(self.account_block(p, expansion, cx)))
             .children(menu)
             .children(drawer)
             .children(dialog)

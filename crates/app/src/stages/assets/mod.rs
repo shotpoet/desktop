@@ -214,7 +214,7 @@ impl AssetsStage {
                 .flex_none()
                 .flex()
                 .items_center()
-                .rounded_full()
+                .rounded(px(12.))
                 .t_body()
                 .cursor_pointer()
                 .text_color(if active { p.inverse } else { p.primary })

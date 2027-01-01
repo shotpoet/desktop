@@ -16,13 +16,27 @@
     "failed": "登入失敗，請重試。"
   },
   "sidebar": {
-    "show": "顯示側欄",
-    "hide": "隱藏側欄",
+    "show": "展開側欄",
+    "hide": "收合側欄",
     "projects": "專案",
     "credits": "點數"
   },
   "update": {
     "install": "重新啟動以更新到 {version}",
     "download": "下載新版本 {version}"
+  },
+  "nav": {
+    "home": "首頁"
+  },
+  "home": {
+    "canvas": "新建畫布創作",
+    "canvasHint": "從空白畫布開始創作",
+    "import": "匯入檔案創作",
+    "importHint": "拖入或選擇文字、圖片、音訊與影片檔案",
+    "prompt": "描述想法、加入參考檔案，或輸入 {key} 使用技能",
+    "recent": "最近專案",
+    "search": "搜尋專案",
+    "noMatch": "沒有符合的專案",
+    "promptPlain": "描述想法，或加入參考檔案"
   }
 }
