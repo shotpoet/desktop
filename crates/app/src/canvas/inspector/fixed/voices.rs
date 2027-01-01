@@ -1,9 +1,13 @@
 //! 配音音色与角色库共用选择器。角色只提供配音参数，台词和输入连线留在当前节点
 
+mod sample;
+
 use super::*;
 use crate::canvas::media::Scope;
+use crate::i18n::Language;
+use crate::stages::storyboard::kit::progress_ring;
 use crate::store::{SessionExpired, assets::thumb};
-use crate::ui::popup;
+use crate::ui::{popup, tooltip};
 use gpui_kit::component::input::{Escape, MoveDown, MoveUp};
 use shotpoet_core::api::Error;
 
@@ -21,6 +25,7 @@ pub(in crate::canvas::inspector) struct Voices {
     request: Option<Task<()>>,
     checking: bool,
     failed: bool,
+    sample: Option<sample::Sample>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -206,6 +211,7 @@ impl Canvas {
             request: None,
             checking: false,
             failed: false,
+            sample: None,
         };
         if !picker.matches(self, cx) {
             return;
@@ -415,7 +421,8 @@ impl Canvas {
                 });
             }
             let choice = entry.clone();
-            let row = Self::voice_row(row, name, note, selected, p).when(!picker.checking, |row| {
+            let listen = self.sample_button(picker, entry, index, p, cx);
+            let row = Self::voice_row(row, name, note, selected, p).child(listen).when(!picker.checking, |row| {
                 row.on_click(cx.listener(move |this, _, window, cx| this.select_voice(choice.clone(), window, cx)))
             });
             list = list.child(

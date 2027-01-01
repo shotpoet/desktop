@@ -192,6 +192,10 @@ impl Canvas {
                 }
                 _ => continue,
             }
+            if matches!(n["kind"].as_str(), Some("text" | "script")) && n["width"].is_number() {
+                item["width"] = n["width"].clone();
+                item["height"] = n["height"].clone();
+            }
             if !template {
                 item["kind"] = if item["draft"].is_object() { json!("draft") } else { n["kind"].clone() };
                 if let Some(frame) = manage::member_frame(n, &membership) {
@@ -398,6 +402,10 @@ impl Canvas {
                 let mut n = json!({"kind":if item["kind"]=="script"{"script"}else{"text"},"text":text});
                 if n["kind"] == "script" && item["script"].is_object() {
                     n["script"] = item["script"].clone()
+                }
+                if item["width"].is_number() && item["height"].is_number() {
+                    n["width"] = item["width"].clone();
+                    n["height"] = item["height"].clone();
                 }
                 n
             } else {

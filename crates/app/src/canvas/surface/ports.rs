@@ -24,7 +24,7 @@ impl Port {
 
     fn bounds(self, w: f32, h: f32, offset: f32, factor: f32) -> Rect {
         let (x, y) = self.center(w, h, offset);
-        let half = if offset == 0. { 10. * factor } else { 12. * factor };
+        let half = if offset == 0. && self != Self::Output { 10. * factor } else { 12. * factor };
         let gap = (offset - half).max(0.);
         let mut rect = Rect { x: x - half, y: y - half, w: 2. * half, h: 2. * half };
         match self {
@@ -112,7 +112,7 @@ impl Canvas {
             let (x, y) = port.center(w, h, offset);
             let hit = port.bounds(w, h, offset, factor);
             let badge = port == Port::Output && count > 1;
-            let plus = self.auto || badge;
+            let plus = self.auto || port == Port::Output;
             let active = matches!(&self.drag, Some(Drag::Wire { source, port: start, .. }) if source == key(node) && *start == port);
             if self.drag.is_some() && !active && !target && !selected {
                 return None;

@@ -231,6 +231,15 @@ impl Canvas {
                 ));
             }
         }
+        let all: Vec<_> = items.clone().map(|n| key(n).to_owned()).collect();
+        if self.can_download(&all) {
+            body = body.child(
+                button::outline("download-frame", t("canvas.frames.download"))
+                    .small()
+                    .icon("download")
+                    .on_click(cx.listener(move |this, _, _, cx| this.download_nodes(&all, cx))),
+            );
+        }
         let shown: Vec<_> = items.filter(|n| self.boxes.contains_key(key(n))).map(|n| key(n).to_owned()).collect();
         if !shown.is_empty() {
             if !self.auto && frame["locked"] != true {

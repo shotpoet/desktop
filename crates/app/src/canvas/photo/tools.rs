@@ -77,6 +77,7 @@ impl Canvas {
             return tool.available(out, &self.studio.quote);
         }
         match key {
+            "animate" => self.can_animate(node, cx),
             "finalize" => self.can_finalize(node),
             "subtitles" | "precise" => self.can_erase(node, key == "precise"),
             "edit" => self.realtime() && Self::VIDEO_EDITS.iter().any(|op| self.operation_available(op, true)),
@@ -128,6 +129,7 @@ impl Canvas {
             return self.open_output_tool(&asset.node, &json!(asset.id), tool, window, cx);
         }
         match key {
+            "animate" => self.animate_selection(cx),
             "marks" => self.open_marks(window, cx),
             "inpaint" | "erase" | "outpaint" | "crop" | "split" | "angle" | "light" => self.open_photo(key, None, window, cx),
             "turnLeft" | "turnRight" | "flipHorizontal" | "flipVertical" => {

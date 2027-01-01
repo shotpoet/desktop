@@ -97,6 +97,15 @@ impl Canvas {
         )
     }
 
+    pub(super) fn can_replace(&self, node: &Value) -> bool {
+        replaceable(node)
+            && !self.denied
+            && !self.failed
+            && (node["kind"] != "draft" || self.realtime())
+            && !self.in_run(key(node))
+            && !self.slots.on(key(node))
+    }
+
     pub(super) fn replace_target(&self) -> Option<&Value> {
         if !self.owner() || self.denied || self.failed || self.selected.len() != 1 {
             return None;
@@ -123,6 +132,13 @@ pub(super) struct Original {
     file: Value,
     pub(super) name: String,
     url: String,
+    /// 宫格切分的列数，其他处理为 0
+    pub(super) columns: usize,
+}
+
+fn asset_rect(asset: &Upload) -> Rect {
+    let output = json!({"width":asset.output.width,"height":asset.output.height});
+    Rect::from_node(&json!({"kind":"asset","upload":{"kind":asset.kind,"output":output}}))
 }
 
 impl Original {
@@ -154,6 +170,7 @@ impl Original {
             file: out["file"].clone(),
             name: basename(node),
             url: url.to_owned(),
+            columns: 0,
         })
     }
 
@@ -231,6 +248,62 @@ impl Canvas {
         self.derived_nodes(&original.node, original.index, assets, reference, cx)
     }
 
+    /// 切分出的图片按原来的行列放进一个新画框，画框在来源右侧的空位
+    pub(super) fn sheet_nodes(
+        &self,
+        original: &Original,
+        cells: &[usize],
+        assets: Vec<Upload>,
+        cx: &mut Context<Self>,
+    ) -> (Vec<Value>, Vec<Value>) {
+        let sizes: Vec<_> = assets.iter().map(asset_rect).map(|r| (r.w, r.h)).collect();
+        let mut nodes = self.extracted_nodes(original, assets, false, cx);
+        if nodes.len() < 2 || nodes.len() != cells.len() {
+            return (nodes, vec![]);
+        }
+        let Some(source) = self.node(&original.node) else { return (vec![], vec![]) };
+        const GAP: f32 = 24.;
+        let (w, h) = sizes.iter().fold((0_f32, 0_f32), |(w, h), size| (w.max(size.0), h.max(size.1)));
+        let places: Vec<_> = cells.iter().map(|cell| (cell % original.columns, cell / original.columns)).collect();
+        let left = places.iter().map(|place| place.0).min().unwrap_or_default();
+        let top = places.iter().map(|place| place.1).min().unwrap_or_default();
+        let boxes: Vec<_> = places
+            .iter()
+            .zip(&sizes)
+            .map(|(&(column, row), &(w0, h0))| Rect {
+                x: (column - left) as f32 * (w + GAP),
+                y: (row - top) as f32 * (h + HEAD + GAP * 2.),
+                w: w0,
+                h: h0,
+            })
+            .collect();
+        let area = boxes.iter().copied().reduce(Rect::union).unwrap_or_default().around();
+        let home = source["frame"].as_str().and_then(|id| self.frame_boxes.get(id));
+        let origin = home.or_else(|| self.boxes.get(&original.node)).copied().unwrap_or_else(|| Rect::from_node(source));
+        // 画框上方留出标题的位置
+        const TITLE: f32 = 80.;
+        let start = Rect { x: origin.x + origin.w + 160., y: origin.y - TITLE, w: area.w, h: area.h + TITLE };
+        let taken = self
+            .occupied_nodes()
+            .into_iter()
+            .chain(self.frame_boxes.values().copied())
+            .chain(self.pending_frames().map(manage::frames::bounds));
+        let spot = layout::free_spot(start, taken);
+        let spot = Rect { y: spot.y + TITLE, ..spot };
+        let id = new_key();
+        for (node, cell) in nodes.iter_mut().zip(&boxes) {
+            node["frame"] = json!(id);
+            if !self.auto {
+                node["x"] = json!((spot.x + cell.x - area.x).round());
+                node["y"] = json!((spot.y + cell.y - area.y).round());
+            }
+        }
+        let number = self.frames.len() + self.pending_frames().count();
+        let frame = json!({"key":id,"title":t_with("canvas.frames.sheetTitle", &[("name", edit::title(source))]),"color":number % 7,
+            "collapsed":false,"locked":false,"x":spot.x,"y":spot.y,"w":area.w.round(),"h":area.h.round()});
+        (nodes, vec![frame])
+    }
+
     fn derived_nodes(&self, id: &str, index: usize, assets: Vec<Upload>, reference: bool, cx: &mut Context<Self>) -> Vec<Value> {
         let Some(source) = self.node(id) else { return vec![] };
         let role = if source["kind"] == "text" {
@@ -255,9 +328,7 @@ impl Canvas {
                 node["frame"] = json!(frame);
             }
             if !self.auto {
-                let mut rect = Rect::from_node(&json!({"kind":"asset","upload":{"kind":asset.kind,"output":{
-                    "width":asset.output.width,"height":asset.output.height
-                }}}));
+                let mut rect = asset_rect(&asset);
                 rect.x = snap(origin.x + origin.w + 160.);
                 rect.y = snap(origin.y);
                 while let Some(previous) = placed.iter().find(|r| r.overlaps(rect.around())) {

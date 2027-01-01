@@ -43,10 +43,12 @@ pub mod preview;
 mod timeline;
 mod widgets;
 
+pub(crate) use cut::RATIOS;
 use export::{ExportDialog, ExportDialogEvent};
 use export_versions::VersionMenu;
 use material::MaterialDrag;
 use preview::{PreviewView, PreviewViewEvent};
+pub(crate) use rough::RoughDialog;
 use timeline::{ClipDrag, Marquee, TrimDrag};
 use widgets::SliderTarget;
 
@@ -333,6 +335,12 @@ impl EditingStage {
     /// 预览区域
     fn preview_pane(&self) -> AnyElement {
         div().size_full().child(self.preview.clone().cached(StyleRefinement::default().size_full())).into_any_element()
+    }
+
+    /// 剪辑台收起、在画布节点内播放时对齐预览
+    pub(crate) fn sync_inline(&mut self, cx: &mut Context<Self>) {
+        let (timeline, _) = self.snapshot(cx);
+        self.sync_preview(&timeline, cx);
     }
 
     /// 把编辑状态对齐到预览：时间线、画幅、选中片段、成片版本、播放与播放头；预览汇报的变化已在 `new` 里写回，这里只发出有差别的指令

@@ -25,9 +25,9 @@ enum Source {
 
 #[derive(Clone)]
 pub(in crate::canvas) struct Item {
-    output: Value,
+    pub(in crate::canvas) output: Value,
     generation: String,
-    ai_generated: bool,
+    pub(in crate::canvas) ai_generated: bool,
     chosen: usize,
     pub(in crate::canvas) kind: String,
     pub(in crate::canvas) name: String,

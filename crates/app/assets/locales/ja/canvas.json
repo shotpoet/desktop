@@ -45,7 +45,9 @@
     "loadFailed": "このプロジェクトを読み込めませんでした",
     "title": "ストーリーボード",
     "open": "ストーリーボードを開く",
-    "close": "キャンバスに戻る"
+    "close": "キャンバスに戻る",
+    "clip": "クリップ",
+    "film": "完成動画"
   },
   "header": {
     "mode": "レイアウトモード",
@@ -256,7 +258,17 @@
     },
     "open": "編集で開く",
     "gone": "この編集案は削除されています",
-    "renameFailed": "編集案の名前を変更できませんでした"
+    "renameFailed": "編集案の名前を変更できませんでした",
+    "references": "参照素材",
+    "addReference": "参照",
+    "removeReference": "この参照を削除",
+    "askAgent": "Agent で編集",
+    "added": "「{name}」に追加しました",
+    "presets": {
+      "trailer": "テンポの速い予告編にする",
+      "highlights": "見どころだけを残す",
+      "trim": "間と重複ショットを取り除く"
+    }
   },
   "stale": {
     "label": "ソース更新済み",
@@ -391,6 +403,7 @@
   },
   "menu": {
     "continue": "ここから続ける",
+    "generateFrom": "この内容から生成",
     "newVersion": "新しいバージョン",
     "duplicate": "下書きとして複製",
     "animate": "動画化",
@@ -660,7 +673,10 @@
     "remove": "フレームを外してノードを残す",
     "createFailed": "フレームを作成できませんでした",
     "saveFailed": "フレームを更新できませんでした",
-    "deleteFailed": "フレームを外せませんでした"
+    "deleteFailed": "フレームを外せませんでした",
+    "sheetTitle": "{name} 絵コンテ",
+    "download": "すべてダウンロード",
+    "branch": "この {count} 個のノードから生成"
   },
   "minimap": {
     "title": "ミニマップ",
@@ -827,6 +843,8 @@
     "voice": "声",
     "searchVoices": "声を検索",
     "noVoices": "声が見つかりません",
+    "sample": "試聴",
+    "sampleFailed": "試聴を再生できませんでした",
     "female": "女性",
     "male": "男性",
     "style": "話し方",

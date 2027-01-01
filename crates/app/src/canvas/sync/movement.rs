@@ -137,6 +137,19 @@ impl Canvas {
         }
     }
 
+    pub(in crate::canvas) fn apply_pending_sizes(&mut self) {
+        let commands = self.active_write.as_deref().into_iter().chain(self.writes.iter().filter_map(Queued::command));
+        for patch in commands.filter(|cmd| cmd.method == Method::PATCH).flat_map(|cmd| array(&cmd.body["nodes"])) {
+            if patch["width"].is_number()
+                && patch["height"].is_number()
+                && let Some(rect) = self.boxes.get_mut(key(patch))
+            {
+                rect.w = num(&patch["width"]);
+                rect.h = num(&patch["height"]);
+            }
+        }
+    }
+
     pub(in crate::canvas) fn send_move(&mut self, nodes: Vec<Value>, frames: Vec<Value>, cx: &mut Context<Self>) {
         if self.read_only || self.board.is_empty() {
             return;

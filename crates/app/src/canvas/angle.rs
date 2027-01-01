@@ -400,6 +400,6 @@ impl Canvas {
         }
         self.flush_inspector(cx);
         self.reshoot_pending = nodes.iter().map(|node| key(node).to_owned()).collect();
-        self.send_derived(nodes, guard, false, cx);
+        self.send_derived(nodes, vec![], guard, false, cx);
     }
 }

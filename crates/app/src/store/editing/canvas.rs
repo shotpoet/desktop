@@ -261,6 +261,11 @@ impl AppStore {
         }
     }
 
+    /// 正在读取要打开的方案
+    pub(crate) fn opening_cut(&self) -> bool {
+        self.editing.cuts.opening.is_some()
+    }
+
     pub(crate) fn refresh_canvas_cuts(&mut self, cx: &mut Context<Self>) {
         if !self.editing.cuts.reading {
             self.edit_reload_board(cx);
@@ -599,6 +604,7 @@ impl AppStore {
                                 cx.emit(rough::Compare);
                             }
                         }
+                        cx.emit(crate::store::RoughCut(key));
                         this.notify_editing(t_with("canvas.cut.roughDone", &[("name", name)]), true, cx);
                     }
                     Ok(Err(Error::Unauthorized)) => cx.emit(SessionExpired),

@@ -73,15 +73,23 @@ impl Download {
 
 impl Canvas {
     pub(in crate::canvas) fn can_download_selection(&self) -> bool {
-        self.owner() && self.selected.iter().filter_map(|k| self.node(k)).any(|node| Download::from_node(node).is_some())
+        self.can_download(&self.selected)
+    }
+
+    pub(in crate::canvas) fn can_download(&self, ids: &[String]) -> bool {
+        self.owner() && ids.iter().filter_map(|k| self.node(k)).any(|node| Download::from_node(node).is_some())
     }
 
     pub(in crate::canvas) fn download_media(&mut self, cx: &mut Context<Self>) {
+        self.download_nodes(&self.selected.clone(), cx);
+    }
+
+    pub(in crate::canvas) fn download_nodes(&mut self, ids: &[String], cx: &mut Context<Self>) {
         if !self.owner() {
             return;
         }
         self.panel = None;
-        let files: Vec<_> = self.selected.iter().filter_map(|k| self.node(k)).filter_map(Download::from_node).collect();
+        let files: Vec<_> = ids.iter().filter_map(|k| self.node(k)).filter_map(Download::from_node).collect();
         let workspace = self.store.read(cx).local.as_ref().map(|local| local.workspace.clone());
         let client = self.client(cx);
         if files.is_empty() {

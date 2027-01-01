@@ -58,6 +58,52 @@ impl Canvas {
         Some(self.frame_area(r).rounded(px(12.)).border_1().border_color(color).bg(p.alpha1).when(leaving, |d| d.border_dashed()))
     }
 
+    /// 画框右侧的「＋」，把框内的图片与视频一起作为参考来生成
+    fn frame_branch(&self, id: &str, r: Rect, color: Rgba, p: Palette, cx: &Context<Self>) -> Option<Stateful<Div>> {
+        if self.drag.is_some() || self.hand || self.space || self.commenting() || r.w * self.scale < 120. {
+            return None;
+        }
+        let membership = self.pending_membership();
+        let mut members: Vec<_> = self
+            .nodes
+            .iter()
+            .filter(|node| manage::member_frame(node, &membership) == Some(id) && matches!(media(node), "image" | "video"))
+            .filter(|node| edit::can_feed(node))
+            .filter_map(|node| Some((self.boxes.get(key(node))?, key(node).to_owned())))
+            .collect();
+        if members.len() < 2 {
+            return None;
+        }
+        members.sort_by(|(a, _), (b, _)| (a.y, a.x).partial_cmp(&(b.y, b.x)).unwrap_or(std::cmp::Ordering::Equal));
+        let members: Vec<_> = members.into_iter().map(|(_, id)| id).collect();
+        let label = t_with("canvas.frames.branch", &[("count", members.len().to_string())]);
+        Some(
+            div()
+                .id(SharedString::from(format!("frame-branch-{id}")))
+                .absolute()
+                .right(px(-16.))
+                .top(px(r.h * self.scale / 2. - 16.))
+                .size(px(32.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(p.surface)
+                .border_1()
+                .border_color(color)
+                .shadow(p.tile())
+                .hover(|d| d.bg(p.surface_hover))
+                .cursor_pointer()
+                .child(icon("plus", 18, p.primary))
+                .tooltip(ui::tooltip::text(label))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    let at = this.local(event.position());
+                    this.branch_menu(members.clone(), at, false, Some(r), cx);
+                })),
+        )
+    }
+
     pub(in crate::canvas) fn frame_surface(&self, f: &Value, count: usize, p: Palette, cx: &Context<Self>) -> Option<Div> {
         let id = key(f);
         let r = *self.frame_boxes.get(id)?;
@@ -198,6 +244,9 @@ impl Canvas {
                     .on_mouse_down(MouseButton::Right, menu())
                     .child(div().size(px(11.)).border_r_2().border_b_2().rounded_br(px(4.)).border_color(color)),
             );
+        }
+        if editable && !folded && self.owner() {
+            frame = frame.children(self.frame_branch(id, r, color, p, cx));
         }
         Some(frame)
     }

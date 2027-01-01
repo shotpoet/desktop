@@ -14,7 +14,10 @@ pub(in crate::canvas) struct Order {
 impl Order {
     fn defaults(kind: &str) -> Self {
         let (order, visible) = match kind {
-            "image" => (vec!["cutout", "upscale", "marks", "source", "replace", "history", "download", "info", "layers", "fullscreen"], 8),
+            "image" => (
+                vec!["animate", "cutout", "upscale", "marks", "source", "replace", "history", "download", "info", "layers", "fullscreen"],
+                9,
+            ),
             "video" => (
                 vec![
                     "finalize",
@@ -60,12 +63,17 @@ impl Order {
             return defaults;
         }
         let mut hidden = known("hidden");
+        // 保存的顺序里没有的工具，排在默认顺序中它前一项的后面
+        let mut at = 0;
         for key in defaults.order {
-            if !order.contains(&key) {
-                order.push(key);
-                if defaults.hidden.contains(&key) && !hidden.contains(&key) {
-                    hidden.push(key);
-                }
+            if let Some(index) = order.iter().position(|item| *item == key) {
+                at = index + 1;
+                continue;
+            }
+            order.insert(at, key);
+            at += 1;
+            if defaults.hidden.contains(&key) && !hidden.contains(&key) {
+                hidden.push(key);
             }
         }
         Self { order, hidden }
@@ -78,6 +86,7 @@ pub(super) fn load(value: &Value) -> HashMap<&'static str, Order> {
 
 pub(in crate::canvas) fn face(key: &str, kind: &str) -> (&'static str, &'static str) {
     match key {
+        "animate" => ("type-video", "canvas.menu.animate"),
         "finalize" => ("finalize", "common.finalize"),
         "cutout" => ("cutout", "common.refine.cutout"),
         "upscale" if kind == "video" => ("upscale-video", "canvas.tools.upscaleVideo"),

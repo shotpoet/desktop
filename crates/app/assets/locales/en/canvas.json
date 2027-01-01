@@ -47,7 +47,9 @@
     "loadFailed": "Couldn't load this project",
     "title": "Storyboard",
     "open": "Open storyboard",
-    "close": "Back to canvas"
+    "close": "Back to canvas",
+    "clip": "Clips",
+    "film": "Final cuts"
   },
   "header": {
     "mode": "Layout mode",
@@ -264,7 +266,17 @@
     },
     "open": "Open in editing",
     "gone": "This cut has been deleted",
-    "renameFailed": "Couldn't rename the cut"
+    "renameFailed": "Couldn't rename the cut",
+    "references": "References",
+    "addReference": "Reference",
+    "removeReference": "Remove this reference",
+    "askAgent": "Edit with Agent",
+    "added": "Added to “{name}”",
+    "presets": {
+      "trailer": "Cut a fast-paced trailer",
+      "highlights": "Keep only the highlights",
+      "trim": "Remove pauses and repeated shots"
+    }
   },
   "stale": {
     "label": "Source updated",
@@ -402,6 +414,7 @@
   },
   "menu": {
     "continue": "Continue from this",
+    "generateFrom": "Generate from this",
     "newVersion": "New version",
     "duplicate": "Duplicate as draft",
     "animate": "Animate into video",
@@ -682,7 +695,10 @@
     "remove": "Remove frame, keep nodes",
     "createFailed": "Couldn't create the frame",
     "saveFailed": "Couldn't update the frame",
-    "deleteFailed": "Couldn't remove the frame"
+    "deleteFailed": "Couldn't remove the frame",
+    "sheetTitle": "{name} storyboard",
+    "download": "Download all",
+    "branch": "Generate from these {count} nodes"
   },
   "minimap": {
     "title": "Minimap",
@@ -855,6 +871,8 @@
     "voice": "Voice",
     "searchVoices": "Search voices",
     "noVoices": "No voices found",
+    "sample": "Play sample",
+    "sampleFailed": "Couldn't play the sample",
     "female": "Female",
     "male": "Male",
     "style": "Delivery",

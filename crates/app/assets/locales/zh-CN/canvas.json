@@ -45,7 +45,9 @@
     "loadFailed": "无法加载此项目",
     "title": "素材视图",
     "open": "打开素材视图",
-    "close": "返回画布"
+    "close": "返回画布",
+    "clip": "片段",
+    "film": "成片"
   },
   "header": {
     "mode": "排版方式",
@@ -256,7 +258,17 @@
     },
     "open": "打开剪辑台",
     "gone": "这套剪辑方案已删除",
-    "renameFailed": "无法重命名方案"
+    "renameFailed": "无法重命名方案",
+    "references": "参考",
+    "addReference": "参考",
+    "removeReference": "移除这段参考",
+    "askAgent": "交给 Agent 修改",
+    "added": "已加入「{name}」",
+    "presets": {
+      "trailer": "剪成节奏紧凑的预告",
+      "highlights": "只保留精彩片段",
+      "trim": "去掉停顿和重复的镜头"
+    }
   },
   "stale": {
     "label": "来源已更新",
@@ -391,6 +403,7 @@
   },
   "menu": {
     "continue": "从此继续",
+    "generateFrom": "引用此内容生成",
     "newVersion": "新版本",
     "duplicate": "复制为草稿",
     "animate": "生成视频",
@@ -660,7 +673,10 @@
     "remove": "去掉画框，保留节点",
     "createFailed": "无法新建画框",
     "saveFailed": "无法更新画框",
-    "deleteFailed": "无法去掉画框"
+    "deleteFailed": "无法去掉画框",
+    "sheetTitle": "{name} 分镜组",
+    "download": "下载全部",
+    "branch": "引用这 {count} 个节点生成"
   },
   "minimap": {
     "title": "缩略导航图",
@@ -827,6 +843,8 @@
     "voice": "音色",
     "searchVoices": "搜索音色",
     "noVoices": "没有找到音色",
+    "sample": "试听",
+    "sampleFailed": "无法播放试听",
     "female": "女声",
     "male": "男声",
     "style": "语气",

@@ -346,18 +346,24 @@ def patch_nodes(data, body):
                 return 409, {}
             if any(item.get(k) != v for k, v in patch.get('expect', {}).items()):
                 return 409, {}
-            for before, field_name in [('expectScript', 'script'), ('expectScene', 'scene'), ('expectText', 'text'), ('expectName', 'name'), ('expectFrame', 'frame')]:
+            for before, field_name in [('expectScript', 'script'), ('expectScene', 'scene'), ('expectText', 'text'), ('expectName', 'name'), ('expectFrame', 'frame'),
+                                       ('expectCategory', 'category')]:
                 if before in patch and patch[before] != item.get(field_name, ''):
                     return 409, {}
             if any(item.get(k) != v for k, v in patch.get('expectPosition', {}).items()):
                 return 409, {}
+            if 'expectSize' in patch and any(item.get(k) != patch['expectSize'].get(k) for k in ('width', 'height')):
+                return 409, {}
             changes.append((field, item, patch))
     updated = []
     for field, item, patch in changes:
-        item.update({k: v for k, v in patch.items() if not k.startswith('expect') and k != 'unplaced'})
+        item.update({k: v for k, v in patch.items() if not k.startswith('expect') and k not in ('unplaced', 'unsized')})
+        if patch.get('unsized'):
+            item.pop('width', None)
+            item.pop('height', None)
         if patch.get('unplaced'):
             item.update(x=None, y=None)
-        if field == 'nodes' and any(k in patch for k in ('name', 'draft', 'text', 'inputs', 'bypass', 'frame', 'scene')):
+        if field == 'nodes' and any(k in patch for k in ('name', 'draft', 'text', 'inputs', 'bypass', 'frame', 'scene', 'category', 'width', 'unsized')):
             updated.append(item)
     return 200, {'nodes': updated}
 
@@ -607,6 +613,8 @@ def handle_http(method, path, query, body, state, headers):
                          voices=[dict(id='voice', name='旁白')] if op == 'speech' else [])
                      for op, name, unit in [('speech', '配音', 'characters'), ('music', '音乐', 'call'),
                                            ('effect', '音效', 'call'), ('dub', '视频配音', 'minute'), ('separate', '人声分离', 'minute')]]
+    if method == 'GET' and re.fullmatch(r'/api/audio-models/[^/]+/voices/[^/]+/sample', path):
+        return 200, lambda http: http.media('/api/files/tone.mp3')
     if method == 'GET' and path == '/api/video-edit-models':
         return 200, [dict(id=op, name=name, operation=op, tiers=[dict(key='standard', name='标准', credits=2)],
                          keepAudio=True, minAdded=1, maxAdded=10, directions=['before', 'after'])

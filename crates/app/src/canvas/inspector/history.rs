@@ -13,6 +13,8 @@ pub(super) struct History {
     open: Option<Review>,
     toolbar: BoundsCell,
     sidebar: BoundsCell,
+    // 从节点角标打开历史时，等检查器换到该节点后再读取
+    waiting: Option<(String, BoundsCell)>,
     pub(super) recovery: BoundsCell,
 }
 
@@ -114,6 +116,19 @@ impl Record {
 impl Canvas {
     pub(in crate::canvas) fn history_anchor(&self) -> BoundsCell {
         self.inspector.history.toolbar.clone()
+    }
+
+    pub(in crate::canvas) fn show_node_history(&mut self, key: &str, anchor: BoundsCell, cx: &mut Context<Self>) {
+        self.select(vec![key.to_owned()], cx);
+        self.inspector.history.waiting = Some((key.to_owned(), anchor));
+        cx.notify();
+    }
+
+    /// 检查器绑定所选节点后调用，打开等待中的版本历史
+    pub(super) fn open_waiting_history(&mut self, cx: &mut Context<Self>) {
+        if let Some((key, anchor)) = self.inspector.history.waiting.take() {
+            self.open_node_history(&key, anchor, cx);
+        }
     }
 
     pub(super) fn node_history_button(&self, node: &Value, cx: &Context<Self>) -> AnyElement {

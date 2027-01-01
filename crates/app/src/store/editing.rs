@@ -1115,6 +1115,12 @@ impl AppStore {
         cx.notify();
     }
 
+    /// 已停在成片末尾
+    pub fn cut_finished(&self) -> bool {
+        let duration = self.current_layout(&self.current_timeline()).duration;
+        !self.editing.playing && duration > 0. && self.editing.playhead >= duration - 0.05
+    }
+
     pub fn toggle_play(&mut self, cx: &mut Context<Self>) {
         self.editing.version = None;
         self.editing.playing = !self.editing.playing;

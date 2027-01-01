@@ -232,7 +232,7 @@ impl Face {
         self.ui.failed = false;
         self.playback = Some(cx.spawn(async move |this, cx| {
             if preview {
-                cx.background_executor().timer(Duration::from_millis(175)).await;
+                cx.background_executor().timer(Duration::from_millis(80)).await;
             }
             let Ok(permit) = gate.acquire_owned().await else { return };
             let source = input.resolve(id).await;

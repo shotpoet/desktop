@@ -318,6 +318,8 @@ impl Canvas {
             self.fetch_fixed_models(cx);
         }
         self.bind_editor(&node, window, cx);
+        self.bind_cut(&node, window, cx);
+        self.open_waiting_history(cx);
         self.reconcile_voices(cx);
         self.bind_video_ranges(cx);
         if self.inspector.audio.is_some()
@@ -371,6 +373,19 @@ impl Canvas {
                         .on_click(cx.listener(|this, _, window, cx| this.open_inputs(false, window, cx))),
                 )
             })
+            .when(!self.read_only, |header| {
+                header.child(
+                    div()
+                        .id("canvas-inspector-remove")
+                        .cursor_pointer()
+                        .rounded_full()
+                        .p(px(5.))
+                        .hover(|s| s.bg(p.surface_hover))
+                        .child(icon("delete", 16, p.secondary))
+                        .tooltip(tooltip::text(t("canvas.menu.removeFromCanvas")))
+                        .on_click(cx.listener(|this, event: &ClickEvent, window, cx| this.ask_remove(event.position(), window, cx))),
+                )
+            })
             .child(
                 div()
                     .id("canvas-inspector-close")
@@ -414,6 +429,9 @@ impl Canvas {
                         .fill()
                         .on_click(cx.listener(move |this, _, window, cx| this.open_cut_node(&id, window, cx))),
                 );
+                if self.realtime() {
+                    body = body.child(self.cut_inspector(&node, p, cx));
+                }
             }
         } else if kind == "tool" {
             let id = edit.key.clone();

@@ -3,6 +3,7 @@
 use super::*;
 
 mod node;
+mod panel;
 use crate::editors::{Settings, Tool};
 use crate::stages::editing::{CutView, EditingStage};
 use crate::store::{CanvasFilm, PreviewEvent};
@@ -38,6 +39,14 @@ pub(super) struct Cut {
     resize: Option<(f32, f32)>,
     pub(super) closing: bool,
     published: Option<CanvasFilm>,
+    /// 选中的剪辑节点
+    bound: panel::Bound,
+    /// 正在为选中的剪辑节点挑选参考
+    pub(super) adding: bool,
+    /// 队列里的片段要接入的方案，为空时接入当前方案
+    target: Option<String>,
+    /// 片段保存后在画布上显示的剪辑节点
+    placing: bool,
     sync: Option<Task<()>>,
 }
 
@@ -54,7 +63,7 @@ impl Cut {
     }
 
     fn interacting(&self, cx: &App) -> bool {
-        self.open()
+        (self.open() || self.bound.playing())
             && self.stage.as_ref().is_some_and(|stage| {
                 let stage = stage.read(cx);
                 stage.renaming.is_some()
@@ -436,11 +445,18 @@ impl Canvas {
             this.place(body, cx);
         })
         .detach();
-        cx.observe(&store, |this, store, cx| {
+        cx.subscribe_in(&store, window, |this, sender, event: &crate::store::RoughCut, window, cx| {
+            if this.cut.store.as_ref() == Some(sender) && !this.cut.open() {
+                this.show_cut_node(&event.0, window, cx);
+            }
+        })
+        .detach();
+        cx.observe_in(&store, window, |this, store, window, cx| {
             if this.cut.store.as_ref() != Some(&store) {
                 return;
             }
             this.drain_clips(cx);
+            this.show_placed_cut(window, cx);
             if this.closing
                 && this.cut.closing
                 && (store.read(cx).editing.save_retrying() || (!this.cut.queue.is_empty() && store.read(cx).editing.cuts_failed))
@@ -502,12 +518,12 @@ impl Canvas {
             cx.notify();
             return;
         }
-        if !self.cut.open() {
-            self.set_cut_view(CutView::Dock, cx);
-        }
         if let Some(clips) = insert {
             self.cut.queue.extend(clips);
+            self.cut.placing = !self.cut.open();
             self.drain_clips(cx);
+        } else if !self.cut.open() {
+            self.set_cut_view(CutView::Dock, cx);
         }
         cx.notify();
     }
@@ -517,14 +533,44 @@ impl Canvas {
         if self.cut.queue.is_empty() || !store.read(cx).editing.cuts_ready || !self.owner() {
             return;
         }
+        if let Some(target) = &self.cut.target {
+            let saved = store.read(cx);
+            if saved.current_edit_ref().is_none_or(|edit| &edit.key != target) {
+                // 读取方案后仍然找不到时，方案已被删除
+                if !saved.board.as_ref().is_some_and(|board| board.edits.iter().any(|edit| &edit.key == target)) && !saved.opening_cut() {
+                    self.cut.queue.clear();
+                    self.cut.target = None;
+                }
+                return;
+            }
+        }
+        self.cut.target = None;
         let queue = std::mem::take(&mut self.cut.queue);
         store.update(cx, |s, cx| s.append_canvas_clips(queue, cx));
+    }
+
+    /// 剪辑台收起时送入片段，保存后在画布上显示剪辑节点：已有节点时只提示，没有时新建并定位
+    fn show_placed_cut(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.cut.placing || !self.cut.queue.is_empty() {
+            return;
+        }
+        let Some(store) = self.cut.store.as_ref().map(|store| store.read(cx)) else { return };
+        let Some(edit) = store.current_edit_ref().filter(|edit| !edit.key.is_empty() && !store.has_pending_edits()) else { return };
+        let (id, name) = (edit.key.clone(), edit.name.clone());
+        self.cut.placing = false;
+        let placed = self.cut_node(&id).map(str::to_owned);
+        if placed.is_some_and(|node| self.shown_size(&node).is_some()) {
+            toast::show(cx, t_with("canvas.cut.added", &[("name", name)]), true);
+        } else {
+            self.show_cut_node(&id, window, cx);
+        }
     }
 
     fn set_cut_view(&mut self, view: CutView, cx: &mut Context<Self>) {
         if self.cut.view == view {
             return;
         }
+        self.stop_cut_node(cx);
         self.cut.view = view;
         if let Some(stage) = &self.cut.stage {
             stage.update(cx, |stage, cx| {

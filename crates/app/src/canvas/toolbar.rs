@@ -195,7 +195,8 @@ impl Canvas {
         if panel == Panel::Nodes && self.manage.list.quick {
             return Rect { x: (width - w) / 2., y: TOP, w, h };
         }
-        if let Some((x, y)) = self.anchor {
+        let branch = self.branch.filter(|_| panel == Panel::Add).map(|branch| branch.at);
+        if let Some((x, y)) = self.anchor.or(branch) {
             return Rect { x, y, w, h };
         }
         let bounds = self.tools.bounds.get();

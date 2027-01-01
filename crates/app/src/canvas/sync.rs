@@ -1056,8 +1056,15 @@ impl Canvas {
         self.enqueue(command, Direction::Normal, cx);
     }
 
-    pub(super) fn send_derived(&mut self, nodes: Vec<Value>, source: media::Derivative, marked: bool, cx: &mut Context<Self>) {
-        self.enqueue_import(nodes, vec![], marked.then_some(Completion::MarkedStill), Some(Guard::Derive(source)), cx);
+    pub(super) fn send_derived(
+        &mut self,
+        nodes: Vec<Value>,
+        frames: Vec<Value>,
+        source: media::Derivative,
+        marked: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.enqueue_import(nodes, frames, marked.then_some(Completion::MarkedStill), Some(Guard::Derive(source)), cx);
     }
 
     pub(super) fn send_director_outputs(&mut self, nodes: Vec<Value>, source: director::output::Source, cx: &mut Context<Self>) {
@@ -1847,7 +1854,7 @@ impl Canvas {
                     }
                     if let Some(fields) = patch.as_object() {
                         for (name, value) in fields {
-                            if !name.starts_with("expect") && !matches!(name.as_str(), "key" | "unplaced") {
+                            if !name.starts_with("expect") && !matches!(name.as_str(), "key" | "unplaced" | "unsized") {
                                 item[name] = value.clone();
                             }
                         }
@@ -1855,6 +1862,10 @@ impl Canvas {
                     if patch["unplaced"] == true {
                         item["x"] = Value::Null;
                         item["y"] = Value::Null;
+                    }
+                    if patch["unsized"] == true {
+                        item["width"] = Value::Null;
+                        item["height"] = Value::Null;
                     }
                 }
             }
@@ -2087,7 +2098,7 @@ impl Canvas {
             let id = if batch { key(change) } else { path.rsplit('/').next()? };
             let node = self.node(id)?;
             let mut patch = json!({"key":id});
-            for field in ["scene", "script", "name", "order", "text", "frame", "bypass", "draft", "inputs"] {
+            for field in ["scene", "script", "name", "order", "text", "frame", "bypass", "draft", "inputs", "category"] {
                 if change.get(field).is_none() {
                     continue;
                 }
@@ -2095,21 +2106,35 @@ impl Canvas {
                     match field {
                         "bypass" => json!(false),
                         "inputs" => json!([]),
-                        "text" | "name" | "frame" => json!(""),
+                        "text" | "name" | "frame" | "category" => json!(""),
                         _ => return None,
                     }
                 } else {
                     node[field].clone()
                 };
             }
-            for (field, expected) in [("text", "expectText"), ("name", "expectName"), ("frame", "expectFrame"), ("script", "expectScript")]
-            {
+            for (field, expected) in [
+                ("text", "expectText"),
+                ("name", "expectName"),
+                ("frame", "expectFrame"),
+                ("script", "expectScript"),
+                ("category", "expectCategory"),
+            ] {
                 if let Some(value) = change.get(field) {
                     patch[expected] = value.clone();
                 }
             }
             if let Some(scene) = change.get("scene") {
                 patch["expectScene"] = scene.clone();
+            }
+            if change["expectSize"].is_object() {
+                patch["expectSize"] = json!({"width":change["width"],"height":change["height"]});
+                if change["expectSize"]["width"].is_number() {
+                    patch["width"] = change["expectSize"]["width"].clone();
+                    patch["height"] = change["expectSize"]["height"].clone();
+                } else {
+                    patch["unsized"] = json!(true);
+                }
             }
             // 仅移动时核对归属，仅改变归属时也核对当时的位置
             if let Some(frame) = change.get("expectFrame").filter(|_| change.get("frame").is_none()) {

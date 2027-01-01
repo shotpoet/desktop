@@ -183,7 +183,13 @@ impl Canvas {
                 }
                 if !assets.is_empty() {
                     if attached {
+                        let mut frames = vec![];
                         let nodes = match &source.source {
+                            Source::Media(original) if original.columns > 0 => {
+                                let (nodes, sheet) = this.sheet_nodes(original, &saved, assets, cx);
+                                frames = sheet;
+                                nodes
+                            }
                             Source::Media(original) => this.extracted_nodes(original, assets, false, cx),
                             Source::Motion(motion) => {
                                 for asset in &assets {
@@ -193,7 +199,7 @@ impl Canvas {
                             }
                         };
                         if !nodes.is_empty() {
-                            this.send_derived(nodes, source, false, cx);
+                            this.send_derived(nodes, frames, source, false, cx);
                         }
                     } else {
                         for upload in &assets {

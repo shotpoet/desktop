@@ -115,6 +115,7 @@ impl Canvas {
                 Some(Pick::Look) => "canvasLibrary.addLook",
                 Some(Pick::Sample) => "canvasLibrary.chooseSample",
                 None if panel == Panel::Inputs && self.choosing_version_source() => "canvas.plus.newSource",
+                None if panel == Panel::Inputs && self.cut.adding => "canvas.cut.addReference",
                 None if panel == Panel::Inputs => "canvas.wire.addInput",
                 _ => "canvas.node.replace",
             };
@@ -210,14 +211,14 @@ impl Canvas {
                         .disabled(lib.saving() || picture.is_some_and(|source| !source.origin.current(self)))
                         .on_click(cx.listener(|this, _, window, cx| this.edit_character(None, window, cx))),
                 );
-            } else if panel != Panel::Library || picking.is_some() {
-                search = search.child(tool("library-upload", "upload", "canvas.add.upload", false, p).on_click(cx.listener(
-                    move |this, _, window, cx| match panel {
+            } else if (panel != Panel::Library || picking.is_some()) && !self.cut.adding {
+                search = search.child(button::outline("library-upload", t("canvas.add.upload")).small().icon("upload").on_click(
+                    cx.listener(move |this, _, window, cx| match panel {
                         Panel::Replace => this.replace_file(cx),
                         Panel::Inputs => this.pick_files(true, cx),
                         _ => this.upload_character_file(window, cx),
-                    },
-                )));
+                    }),
+                ));
             }
             card = card.child(search);
             if !list_characters {
@@ -444,6 +445,7 @@ impl Canvas {
                 }
                 self.choose_replacement(&item.input(), window, cx)
             }
+            Panel::Inputs if self.cut.adding => self.add_cut_reference(item, cx),
             Panel::Inputs => {
                 let mut input = item.input();
                 input["aspect"] = item.output["aspect"].clone();

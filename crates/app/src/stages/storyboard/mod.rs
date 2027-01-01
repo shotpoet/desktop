@@ -3,7 +3,7 @@
 mod block;
 mod fit;
 mod header;
-mod kit;
+pub(crate) mod kit;
 mod layout;
 pub(crate) mod logic;
 pub(crate) mod player;

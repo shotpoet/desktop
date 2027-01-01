@@ -8,6 +8,14 @@ pub(in crate::canvas) struct Landing {
     pub left: bool,
 }
 
+/// 点击「＋」打开的新建菜单：菜单的位置、新节点是否排在同级最前，以及引用整个画框时画框的区域
+#[derive(Clone, Copy)]
+pub(in crate::canvas) struct Branch {
+    pub at: XY,
+    pub first: bool,
+    pub group: Option<Rect>,
+}
+
 impl Landing {
     pub(in crate::canvas) fn place(self, size: Rect) -> Rect {
         let x = self.point.0 - if self.left { size.w } else { 0. };
@@ -24,6 +32,11 @@ impl Canvas {
         let review = inspector::Launch::new_node(self, &node);
         self.place(node, cx);
         self.send_launch(path, body, review, None, cx);
+    }
+
+    /// 新建菜单引用整个画框时，画框的区域
+    pub(in crate::canvas) fn branch_group(&self) -> Option<Rect> {
+        self.branch.filter(|_| self.panel == Some(Panel::Add))?.group
     }
 
     // 隐藏节点没有屏幕矩形，按最后一次待保存的拖动计算位置
@@ -84,6 +97,8 @@ impl Canvas {
                 };
                 let (x, y) = if let Some(original) = duplicate {
                     (original.x, original.y + original.h + HEAD + 72.)
+                } else if let Some(group) = self.branch_group() {
+                    (group.x + group.w + 160., group.y + HEAD)
                 } else if let Some(parent) = source.as_deref().and_then(|id| self.boxes.get(id)) {
                     (parent.x + parent.w + 160., parent.y)
                 } else {
@@ -104,6 +119,7 @@ impl Canvas {
             && target.is_none()
             && wire.is_none()
             && self.anchor.is_none()
+            && self.branch_group().is_none()
             && matches!(placement, Placement::Append)
             && body["kind"] == "draft"
             && layout::parent(&body).is_some()

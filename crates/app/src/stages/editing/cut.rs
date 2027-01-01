@@ -10,7 +10,7 @@ use crate::ui::{button, dialog};
 use shotpoet_core::agent::Workspace;
 use shotpoet_editor::{Material, MaterialKind, source_span, speed_of};
 
-const RATIOS: [&str; 8] = ["16:9", "3:2", "4:3", "1:1", "3:4", "2:3", "9:16", "21:9"];
+pub(crate) const RATIOS: [&str; 8] = ["16:9", "3:2", "4:3", "1:1", "3:4", "2:3", "9:16", "21:9"];
 fn ratio(label: &str) -> f64 {
     let (x, y) = label.split_once(':').unwrap_or(("16", "9"));
     x.parse::<f64>().unwrap_or(16.) / y.parse::<f64>().unwrap_or(9.)

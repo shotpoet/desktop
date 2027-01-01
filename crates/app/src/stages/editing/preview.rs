@@ -258,6 +258,8 @@ pub struct PreviewView {
     state: PreviewState,
     actual: bool,
     fullscreen: bool,
+    /// 在画布节点内播放，画面铺满节点，控件为播放、进度与静音
+    compact: bool,
     selected: Option<String>,
     guides: (bool, bool),
     drag: Option<Gesture>,
@@ -298,6 +300,7 @@ impl PreviewView {
             state: PreviewState::default(),
             actual: false,
             fullscreen: false,
+            compact: false,
             selected: None,
             guides: (false, false),
             drag: None,
@@ -372,6 +375,26 @@ impl PreviewView {
         };
         self.version = upload;
         self.reload(cx);
+    }
+
+    /// 切换画布节点与剪辑台两处的显示，切换后暂停，并按新的显示尺寸重新打开预览
+    pub(crate) fn set_compact(&mut self, compact: bool, cx: &mut Context<Self>) {
+        if self.compact == compact {
+            return;
+        }
+
+        self.compact = compact;
+        self.actual = false;
+        self.last_area = Size::default();
+        self.serial += 1;
+        self.loading = false;
+
+        if let Some(engine) = self.engine.take() {
+            self.resume = Some((engine.preview.position(), false));
+            engine.preview.pause();
+        }
+
+        cx.notify();
     }
 
     pub(crate) fn dragging(&self) -> bool {
@@ -1015,9 +1038,160 @@ fn control_button(id: &'static str, name: &'static str, label: String, pressed: 
 
 impl PreviewView {
     /// 预览区域：画面与控制条；`fullscreen` 时铺满窗口
+    /// 记录画面区域的尺寸，首次得到尺寸时打开预览
+    fn measure_area(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let view = cx.weak_entity();
+        let last = self.last_area;
+
+        canvas(
+            move |bounds, _, cx| {
+                if bounds.size != last {
+                    let size = bounds.size;
+                    let view = view.clone();
+
+                    cx.defer(move |cx| {
+                        let _ = view.update(cx, |this, cx| {
+                            let first = f32::from(this.last_area.width) <= 0.0;
+
+                            this.last_area = size;
+
+                            if first && this.engine.is_none() && !this.timeline.tracks.is_empty() {
+                                this.reload(cx);
+                            }
+
+                            cx.notify();
+                        });
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full()
+    }
+
+    /// 画布节点内的画面与控制条
+    fn compact_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = cx.theme();
+        let PreviewState { position, duration, playing } = self.state;
+        let width = f32::from(self.last_area.width);
+        let share = if duration > 0.0 { (position / duration).clamp(0.0, 1.0) } else { 0.0 };
+        let muted = self.store.read(cx).export.muted;
+        let opening = self.loading || (self.engine.is_none() && self.image.is_none());
+        let track = Rc::new(Cell::new(Bounds::<Pixels>::default()));
+        let area = track.clone();
+        let button = |id: &'static str, glyph: &'static str, label: &'static str| {
+            div()
+                .id(id)
+                .size(px(32.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .cursor_pointer()
+                .hover(|d| d.bg(p.on_image.opacity(0.14)))
+                .child(icon(glyph, 20, p.on_image))
+                .tooltip(crate::ui::tooltip::text(t(label)))
+        };
+        let seek = div()
+            .id("compact-seek")
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .mx(px(4.))
+            .flex()
+            .items_center()
+            .cursor_pointer()
+            .child(canvas(move |bounds, _, _| area.set(bounds), |_, _, _, _| {}).absolute().size_full())
+            .child(
+                div()
+                    .w_full()
+                    .h(px(4.))
+                    .rounded_full()
+                    .bg(p.on_image.opacity(0.25))
+                    .child(div().h_full().rounded_full().bg(p.on_image).w(relative(share as f32))),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    let bounds = track.get();
+                    let share = f32::from(event.position.x - bounds.origin.x) / f32::from(bounds.size.width).max(1.0);
+                    let time = f64::from(share.clamp(0.0, 1.0)) * this.state.duration;
+
+                    this.store.update(cx, |store, cx| store.seek_preview(time, cx));
+                }),
+            );
+
+        div()
+            .id("compact-preview")
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .rounded(px(12.))
+            .bg(rgb(0x000000))
+            .child(self.measure_area(cx))
+            .children(self.image.clone().map(|image| img(ImageSource::Render(image)).absolute().size_full().object_fit(ObjectFit::Contain)))
+            .when(opening, |view| {
+                view.child(
+                    div().absolute().inset_0().flex().items_center().justify_center().child(crate::stages::storyboard::kit::progress_ring(
+                        "compact-loading",
+                        28.,
+                        p.on_image,
+                    )),
+                )
+            })
+            .child(
+                div()
+                    .absolute()
+                    .left(px(6.))
+                    .right(px(6.))
+                    .bottom(px(6.))
+                    .h(px(40.))
+                    .flex()
+                    .items_center()
+                    .px(px(4.))
+                    .gap(px(4.))
+                    .rounded(px(12.))
+                    .bg(p.overlay_image)
+                    .t_caption()
+                    .text_color(p.on_image)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        button(
+                            "compact-play",
+                            if playing { "pause" } else { "play" },
+                            if playing { "detail.video.pause" } else { "detail.video.play" },
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle(cx))),
+                    )
+                    .child(seek)
+                    .when(width >= 304.0, |bar| {
+                        bar.child(div().flex_none().child(format!("{} / {}", duration_label(position.floor()), duration_label(duration))))
+                    })
+                    .when(width >= 150.0, |bar| {
+                        bar.child(
+                            button(
+                                "compact-mute",
+                                if muted { "sound-off" } else { "sound" },
+                                if muted { "detail.video.unmute" } else { "detail.video.mute" },
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.store.update(cx, |store, cx| {
+                                    store.export.muted = !store.export.muted;
+                                    cx.emit(PreviewEvent::Changed);
+                                });
+                                cx.notify();
+                            })),
+                        )
+                    }),
+            )
+            .into_any_element()
+    }
+
     fn content(&mut self, cx: &mut Context<Self>, fullscreen: bool) -> Div {
         let p = cx.theme();
-        let view = cx.weak_entity();
         let (fit_w, fit_h) = self.fit_box();
         let short = short_edge(&self.resolution);
         let (box_w, box_h) = if self.actual {
@@ -1030,7 +1204,6 @@ impl PreviewView {
         let selection =
             self.selected.clone().filter(|_| !playing).and_then(|key| self.active().into_iter().find(|visual| visual.item.key == key));
         let placed = selection.as_ref().map(|visual| self.placed(visual, (f64::from(box_w), f64::from(box_h))));
-        let last = self.last_area;
         let bounds_cell = self.frame_bounds.clone();
 
         // 画面框：黑底、圆角 12，帧图片铺满
@@ -1158,33 +1331,7 @@ impl PreviewView {
             .justify_center()
             .overflow_hidden()
             .when(self.actual, |area| area.overflow_scroll())
-            .child(
-                canvas(
-                    move |bounds, _, cx| {
-                        if bounds.size != last {
-                            let size = bounds.size;
-                            let view = view.clone();
-
-                            cx.defer(move |cx| {
-                                let _ = view.update(cx, |this, cx| {
-                                    let first = f32::from(this.last_area.width) <= 0.0;
-
-                                    this.last_area = size;
-
-                                    if first && this.engine.is_none() && !this.timeline.tracks.is_empty() {
-                                        this.reload(cx);
-                                    }
-
-                                    cx.notify();
-                                });
-                            });
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .size_full(),
-            )
+            .child(self.measure_area(cx))
             .child(frame)
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
                 if event.dragging() || this.drag.is_some() {
@@ -1282,6 +1429,10 @@ impl Render for PreviewView {
         }
 
         let p = cx.theme();
+
+        if self.compact {
+            return self.compact_view(cx);
+        }
 
         if self.fullscreen {
             let size = window.viewport_size();

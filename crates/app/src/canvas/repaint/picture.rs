@@ -9,7 +9,8 @@ use std::{io::Cursor, sync::Arc};
 #[derive(Clone)]
 pub(in crate::canvas) enum Picture {
     Crop(Frame),
-    Split(Vec<(usize, Frame)>),
+    /// 列数与要输出的格子
+    Split(usize, Vec<(usize, Frame)>),
     Left,
     Right,
     Horizontal,
@@ -67,7 +68,7 @@ impl Picture {
         let encode = |part: DynamicImage, suffix: String| image_file(part.into_rgba8(), &format!("{name} {suffix}"));
         let (result, suffix) = match self {
             Self::Crop(frame) => (crop(&image, frame), "cropped"),
-            Self::Split(frames) => {
+            Self::Split(_, frames) => {
                 return frames
                     .into_iter()
                     .map(|(i, frame)| encode(crop(&image, frame), (i + 1).to_string()).map(|file| (i, file)))

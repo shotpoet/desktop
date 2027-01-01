@@ -100,7 +100,7 @@ impl Playback {
         self.face.as_ref().filter(|view| view.read(cx).ui.track.as_ref() == track)
     }
 
-    fn stop(&mut self, cx: &mut App) {
+    pub(super) fn stop(&mut self, cx: &mut App) {
         if let Some(view) = self.face.take() {
             view.update(cx, |face, cx| face.stop(cx));
         }
@@ -148,7 +148,7 @@ impl Playback {
 }
 
 impl Canvas {
-    fn playback_ready(&self, cx: &App) -> bool {
+    pub(super) fn playback_ready(&self, cx: &App) -> bool {
         let client = self.client(cx);
         !self.playback.blurred
             && !self.denied
@@ -164,7 +164,10 @@ impl Canvas {
     }
 
     /// 节点在屏幕上的尺寸，隐藏或在视野外时为空
-    fn shown_size(&self, id: &str) -> Option<XY> {
+    pub(super) fn shown_size(&self, id: &str) -> Option<XY> {
+        if self.storyboard_active() {
+            return self.board_size(id);
+        }
         let r = self.boxes.get(id)?;
         let (x, y) = self.screen(r.x, r.y);
         let (w, h) = (r.w * self.scale, r.h * self.scale);
@@ -263,7 +266,7 @@ impl Canvas {
         if url.is_empty() || self.guest && !headers.is_empty() {
             return None;
         }
-        let gate = self.playback.gate.get_or_init(|| Arc::new(Semaphore::new(1))).clone();
+        let gate = self.playback.gate.get_or_init(|| Arc::new(Semaphore::new(2))).clone();
         let local = self.store.read(cx).local.as_ref().filter(|_| !self.guest).map(|l| l.workspace.clone());
         Some(Input { remote: shotpoet_player::Source::url(url, headers), local, gate })
     }
@@ -342,9 +345,9 @@ impl Canvas {
             || self.drag.is_some()
             || self.space
             || self.hand
-            || self.panel.is_some()
+            || !matches!(self.panel, None | Some(Panel::Nodes | Panel::Groups | Panel::Library | Panel::Templates))
             || self.cut_playing(cx)
-            || self.playback.face.as_ref().is_some_and(|face| face.read(cx).manual)
+            || self.playback.face.as_ref().map(|face| face.read(cx)).is_some_and(|face| face.manual && face.ui.playing)
         {
             return;
         }
@@ -386,6 +389,7 @@ impl Canvas {
             self.playback.board.clone_from(&self.board);
             self.playback.epoch = self.access_epoch;
         }
+        self.sync_cut_node(cx);
         if !self.playback_ready(cx) || self.cut_playing(cx) {
             self.playback.stop(cx);
             self.playback.gesture = None;
@@ -417,6 +421,9 @@ impl Canvas {
     }
 
     pub(super) fn node_playback(&self, node: &Value, size: XY, selected: bool, p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
+        if node["cut"].is_object() {
+            return Some(self.cut_face(node, size, p, cx));
+        }
         let track = Rc::new(Track::from(node)?);
         let mut layer = div().id("node-media").absolute().inset_0();
         if !track.audio {

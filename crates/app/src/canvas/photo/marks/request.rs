@@ -502,7 +502,7 @@ impl Canvas {
                                 && let Some(source) = media::Derivative::capture(this, original)
                             {
                                 this.studio.saving = true;
-                                this.send_derived(nodes, source, true, cx);
+                                this.send_derived(nodes, vec![], source, true, cx);
                                 return;
                             }
                         }

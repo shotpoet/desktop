@@ -336,7 +336,7 @@ impl Repaint {
             return cx.emit(Picture::Crop(self.frame));
         }
         if self.tool == "split" {
-            return cx.emit(Picture::Split(self.grid.chosen()));
+            return cx.emit(Picture::Split(self.grid.columns.len() + 1, self.grid.chosen()));
         }
         if let Some(edit) = self.submission(cx) {
             cx.emit(edit);

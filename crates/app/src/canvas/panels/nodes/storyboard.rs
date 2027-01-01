@@ -1,4 +1,7 @@
-//! 素材视图与节点列表共享排序和状态筛选，各媒体栏独立滚动
+//! 素材视图与节点列表共享排序和状态筛选。各类素材分区显示，选中的素材就地预览和编辑
+
+mod preview;
+mod zones;
 
 use super::*;
 use crate::ui::{
@@ -6,16 +9,61 @@ use crate::ui::{
     popup::{Align, BoundsCell, Place, Side},
 };
 
+use preview::classes;
+use zones::{Slot, Zone, Zones};
+
+const TITLE: f32 = 52.;
 const GAP: f32 = 12.;
-const MIN_COLUMN: f32 = 240.;
 const MIN_CARD: f32 = 160.;
 
-#[derive(Default)]
+enum Grab {
+    Column { index: usize, x: f32, zones: Zones, places: Vec<Slot> },
+    Zone { column: usize, row: usize, y: f32, zones: Zones, places: Vec<Slot> },
+    Move { kind: usize, start: XY, at: Option<XY> },
+    Preview,
+}
+
 pub(super) struct Board {
+    zones: Zones,
+    grab: Option<Grab>,
+    scroll: ScrollHandle,
+    /// 图片与视频分区当前的分类，空值为全部
+    tabs: [&'static str; 2],
     targets: [BoundsCell; 2],
     menu: Option<(usize, Entity<MenuView>, Subscription)>,
     grid: [UniformListScrollHandle; 2],
     list: [ScrollHandle; 2],
+}
+
+impl Board {
+    fn new() -> Self {
+        Self {
+            zones: Zones::load(),
+            grab: None,
+            scroll: Default::default(),
+            tabs: [""; 2],
+            targets: Default::default(),
+            menu: None,
+            grid: Default::default(),
+            list: Default::default(),
+        }
+    }
+}
+
+fn chip(id: SharedString, label: String, active: bool, p: Palette) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .px(px(8.))
+        .py(px(4.))
+        .rounded(px(8.))
+        .cursor_pointer()
+        .t_caption()
+        .text_color(if active { p.accent } else { p.secondary })
+        .when(active, |d| d.bg(p.alpha2))
+        .hover(|d| d.bg(p.surface_hover))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(label)
 }
 
 struct Card {
@@ -36,7 +84,7 @@ fn duration(node: &Value) -> Option<String> {
 
 impl Canvas {
     pub(in crate::canvas) fn storyboard_active(&self) -> bool {
-        self.panel == Some(Panel::Nodes) && !self.manage.list.quick && self.manage.list.board.is_some()
+        self.manage.list.board.is_some()
     }
 
     pub(in crate::canvas::panels) fn open_storyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -44,7 +92,9 @@ impl Canvas {
             return;
         }
         self.playback.clear(cx);
-        self.manage.list.board = Some(Board::default());
+        self.manage.list.board = Some(Board::new());
+        self.panel = None;
+        self.anchor = None;
         self.focus.focus(window, cx);
         cx.notify();
     }
@@ -115,7 +165,7 @@ impl Canvas {
         let mut header = div()
             .h_flex()
             .flex_none()
-            .h(px(52.))
+            .h(px(TITLE))
             .items_center()
             .gap(px(6.))
             .px(px(16.))
@@ -160,74 +210,296 @@ impl Canvas {
             ));
         }
         header.child(tool("close-storyboard", "close", "canvas.board.close", false, p).on_click(cx.listener(|this, _, window, cx| {
-            this.close_storyboard();
-            this.focus.focus(window, cx);
-            cx.notify();
+            this.leave_storyboard(window, cx);
         })))
+    }
+
+    /// 返回画布，选中的节点移到可见处
+    pub(in crate::canvas) fn leave_storyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_storyboard();
+        self.playback.clear(cx);
+        self.focus.focus(window, cx);
+        self.bring_into_view();
+        self.viewport_changed(cx);
+        cx.notify();
+    }
+
+    fn zone_header(&self, place: &Slot, count: usize, tab: Option<&'static str>, cx: &Context<Self>) -> Div {
+        let p = cx.theme();
+        let kind = place.zone.kind;
+        let mut tabs = div().id(("storyboard-tabs", kind)).h_flex().flex_1().min_w_0().gap(px(2.)).overflow_x_scroll();
+        if place.open && !classes(kind).is_empty() && count > 0 {
+            for &(class, label) in std::iter::once(&("", "canvas.list.allKinds")).chain(classes(kind)) {
+                let id = SharedString::from(format!("storyboard-tab-{kind}-{class}"));
+                tabs = tabs.child(chip(id, t(label), tab.unwrap_or_default() == class, p).on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(board) = &mut this.manage.list.board {
+                        board.tabs[kind - 1] = class;
+                        board.grid[kind - 1] = Default::default();
+                        cx.notify();
+                    }
+                })));
+            }
+        }
+        let fold = if place.zone.folded { ("chevron-right", "canvas.frames.expand") } else { ("chevron-down", "canvas.frames.collapse") };
+        div()
+            .h_flex()
+            .flex_none()
+            .h(px(zones::HEADER))
+            .items_center()
+            .gap(px(6.))
+            .pl(px(8.))
+            .pr(px(12.))
+            .cursor(CursorStyle::OpenHand)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    let start = this.board_point(event.position);
+                    if let Some(board) = &mut this.manage.list.board {
+                        board.grab = Some(Grab::Move { kind, start, at: None });
+                        cx.notify();
+                    }
+                }),
+            )
+            .child(
+                tool(("storyboard-fold", kind), fold.0, fold.1, false, p)
+                    .size(px(28.))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(board) = &mut this.manage.list.board {
+                            board.zones.fold(kind);
+                            board.zones.save();
+                            cx.notify();
+                        }
+                    })),
+            )
+            .child(div().flex_none().t_body().text_color(p.secondary).child(t(KINDS[kind])))
+            .child(div().flex_none().t_body().tabular().text_color(p.tertiary).child(count.to_string()))
+            .child(div().w(px(4.)).flex_none())
+            .child(tabs)
+    }
+
+    /// 鼠标在素材区内容里的位置
+    fn board_point(&self, position: Point<Pixels>) -> XY {
+        let (x, y) = self.local(position);
+        let scrolled = self.manage.list.board.as_ref().map_or(0., |board| f32::from(board.scroll.offset().x));
+        (x - scrolled, y - TITLE)
+    }
+
+    fn board_places(&self, board: &Board, counts: &[usize; 5]) -> Vec<Slot> {
+        let width = board.zones.width(self.board_widths(&board.zones).0);
+        board.zones.places(width, (self.size.1 - TITLE).max(1.), counts)
+    }
+
+    fn drag_board(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if self.manage.list.board.as_ref().is_none_or(|board| board.grab.is_none()) {
+            return;
+        }
+        if event.pressed_button != Some(MouseButton::Left) {
+            return self.drop_board(cx);
+        }
+        let (x, y) = self.board_point(event.position);
+        let total = (self.size.0 - self.inspector_width()).max(1.);
+        let left = self.local(event.position).0;
+        let Some(board) = &mut self.manage.list.board else { return };
+        match &mut board.grab {
+            Some(Grab::Column { index, x: start, zones, places }) => {
+                board.zones = zones.clone();
+                board.zones.resize_column(*index, places, x - *start);
+            }
+            Some(Grab::Zone { column, row, y: start, zones, places }) => {
+                board.zones = zones.clone();
+                board.zones.resize_zone(*column, *row, places, y - *start);
+            }
+            Some(Grab::Preview) => board.zones.preview = ((total - left) / total).clamp(0.1, 0.9),
+            Some(Grab::Move { start, at, .. }) => {
+                if at.is_some() || (x - start.0).hypot(y - start.1) > 4. {
+                    *at = Some((x, y));
+                }
+            }
+            None => return,
+        }
+        cx.notify();
+    }
+
+    fn drop_board(&mut self, cx: &mut Context<Self>) {
+        let Some(grab) = self.manage.list.board.as_mut().and_then(|board| board.grab.take()) else { return };
+        if let Grab::Move { kind, at: Some(at), .. } = grab {
+            let counts = self.board_counts();
+            let places = self.manage.list.board.as_ref().map(|board| self.board_places(board, &counts)).unwrap_or_default();
+            if let Some(board) = &mut self.manage.list.board
+                && let Some(drop) = Zones::drop_at(&places, at)
+            {
+                board.zones.relocate(kind, drop);
+            }
+        }
+        if let Some(board) = &self.manage.list.board {
+            board.zones.save();
+        }
+        cx.notify();
+    }
+
+    /// 各类素材的数量，不随状态与分类筛选变化
+    fn board_counts(&self) -> [usize; 5] {
+        let mut counts = [0; 5];
+        for node in self.nodes.iter().filter(|node| self.boxes.contains_key(key(node))) {
+            counts[category(node)] += 1;
+        }
+        counts
     }
 
     pub(in crate::canvas) fn storyboard(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(board) = &self.manage.list.board else { return div().into_any_element() };
         let p = cx.theme();
-        // 音频栏是否出现取决于显示范围，不随状态筛选变化
-        let audio = self.nodes.iter().any(|n| self.boxes.contains_key(key(n)) && category(n) == 3);
-        let columns = if audio { [4, 1, 2, 3].as_slice() } else { [4, 1, 2].as_slice() };
-        let width = (self.size.0 / columns.len() as f32).max(MIN_COLUMN);
+        let counts = self.board_counts();
         let mut items: [Vec<Card>; 5] = Default::default();
         for Entry { node, label, state } in self.matches(cx) {
+            let kind = category(node);
+            if matches!(kind, 1 | 2) && !board.tabs[kind - 1].is_empty() && self.class(node) != board.tabs[kind - 1] {
+                continue;
+            }
             let label = if matches!(state, 1 | 2) { t(STATES[state]) } else { label };
-            items[category(node)].push(Card { id: key(node).to_owned(), state, label });
+            items[kind].push(Card { id: key(node).to_owned(), state, label });
         }
+        let (width, side) = self.board_widths(&board.zones);
+        let height = (self.size.1 - TITLE).max(1.);
+        let places = self.board_places(board, &counts);
+        let moving = match &board.grab {
+            Some(Grab::Move { kind, at: Some(at), .. }) => Some((*kind, *at)),
+            _ => None,
+        };
         let header = self.storyboard_header(board, window, cx);
-        let mut body = div().id("storyboard-columns").h_flex().flex_1().min_h_0().overflow_x_scroll();
-        for &kind in columns {
+        let mut body = div().relative().w(px(board.zones.width(width))).h(px(height)).flex_none();
+        for place in &places {
+            let Zone { kind, .. } = place.zone;
+            let Rect { x, y, w, h } = place.rect;
             let cards = std::mem::take(&mut items[kind]);
-            let column = div()
-                .w(px(width))
-                .flex_none()
-                .h_full()
-                .v_flex()
-                .min_h_0()
-                .when(kind != 4, |el| el.border_l_1().border_color(p.border))
+            let tab = matches!(kind, 1 | 2).then(|| board.tabs[kind - 1]);
+            let content = if !place.open {
+                None
+            } else if cards.is_empty() {
+                Some(div().px(px(16.)).t_caption().text_color(p.tertiary).child(t("canvas.find.empty")).into_any_element())
+            } else if matches!(kind, 1 | 2) {
+                Some(self.storyboard_grid(kind, w - 33., cards, &board.grid[kind - 1], cx))
+            } else {
+                Some(
+                    div()
+                        .id(("storyboard-column", kind))
+                        .track_scroll(&board.list[kind - 3])
+                        .v_flex()
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .px(px(8.))
+                        .pb(px(16.))
+                        .children(cards.iter().filter_map(|card| self.storyboard_card(card, kind, None, cx)))
+                        .into_any_element(),
+                )
+            };
+            body = body.child(
+                div()
+                    .absolute()
+                    .left(px(x))
+                    .top(px(y))
+                    .w(px(w))
+                    .h(px(h))
+                    .v_flex()
+                    .overflow_hidden()
+                    .when(place.column > 0, |d| d.border_l_1().border_color(p.border))
+                    .when(place.row > 0, |d| d.border_t_1().border_color(p.border))
+                    .when(moving.is_some_and(|(moved, _)| moved == kind), |d| d.opacity(0.5))
+                    .child(self.zone_header(place, counts[kind], tab, cx))
+                    .children(content),
+            );
+        }
+        for (column, row) in places.iter().filter(|place| place.open).map(|place| (place.column, place.row)) {
+            let Some(place) = places.iter().find(|place| place.column == column && place.row == row) else { continue };
+            if !places.iter().any(|next| next.column == column && next.row > row && next.open) {
+                continue;
+            }
+            let Rect { x, y, w, h } = place.rect;
+            body = body.child(
+                div()
+                    .id(SharedString::from(format!("storyboard-row-{column}-{row}")))
+                    .absolute()
+                    .left(px(x))
+                    .top(px(y + h - 4.))
+                    .w(px(w))
+                    .h(px(8.))
+                    .cursor(CursorStyle::ResizeUpDown)
+                    .hover(|d| d.bg(p.alpha2))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            let y = this.board_point(event.position).1;
+                            this.grab_board(|zones, places| Grab::Zone { column, row, y, zones, places }, cx);
+                        }),
+                    ),
+            );
+        }
+        for place in places.iter().filter(|place| place.row == 0 && place.column > 0) {
+            let index = place.column - 1;
+            body = body.child(
+                div()
+                    .id(("storyboard-divider", index))
+                    .absolute()
+                    .left(px(place.rect.x - 4.))
+                    .top_0()
+                    .w(px(8.))
+                    .h_full()
+                    .cursor(CursorStyle::ResizeLeftRight)
+                    .hover(|d| d.bg(p.alpha2))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            let x = this.board_point(event.position).0;
+                            this.grab_board(|zones, places| Grab::Column { index, x, zones, places }, cx);
+                        }),
+                    ),
+            );
+        }
+        if let Some((kind, at)) = moving {
+            let line = Zones::drop_at(&places, at).and_then(|drop| Zones::drop_line(&places, drop, height));
+            body = body
+                .children(line.map(|r| div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).rounded_full().bg(p.accent)))
                 .child(
                     div()
-                        .h_flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .h(px(40.))
-                        .px(px(16.))
-                        .flex_none()
+                        .absolute()
+                        .left(px(at.0 + 10.))
+                        .top(px(at.1 + 10.))
+                        .px(px(12.))
+                        .py(px(6.))
+                        .rounded(px(10.))
+                        .bg(p.surface)
+                        .shadow(p.popover())
                         .t_body()
-                        .text_color(p.secondary)
-                        .child(t(KINDS[kind]))
-                        .child(div().tabular().text_color(p.tertiary).child(cards.len().to_string())),
+                        .child(t(KINDS[kind])),
                 );
-            let content = if cards.is_empty() {
-                div().px(px(16.)).t_caption().text_color(p.tertiary).child(t("canvas.find.empty")).into_any_element()
-            } else if matches!(kind, 1 | 2) {
-                self.storyboard_grid(kind, width - 33., cards, &board.grid[kind - 1], cx)
-            } else {
-                div()
-                    .id(("storyboard-column", kind))
-                    .track_scroll(&board.list[kind - 3])
-                    .v_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .gap(px(GAP))
-                    .px(px(16.))
-                    .pb(px(16.))
-                    .children(cards.iter().filter_map(|card| self.storyboard_card(card, kind, None, cx)))
-                    .into_any_element()
-            };
-            body = body.child(column.child(content));
         }
         let measure = self.bounds.clone();
+        let split = (side > 0.).then(|| {
+            div()
+                .id("storyboard-preview-divider")
+                .absolute()
+                .left(px(width - 4.))
+                .top(px(TITLE))
+                .bottom_0()
+                .w(px(8.))
+                .cursor(CursorStyle::ResizeLeftRight)
+                .hover(|d| d.bg(p.alpha2))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.grab_board(|_, _| Grab::Preview, cx);
+                    }),
+                )
+        });
         div()
             .id("canvas-storyboard")
             .absolute()
             .inset_0()
-            .v_flex()
             .occlude()
             .bg(p.background)
             .child(
@@ -242,12 +514,52 @@ impl Canvas {
                 .absolute()
                 .inset_0(),
             )
-            .child(header)
-            .child(body)
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                this.scrub(event, cx);
+                this.drag_board(event, cx);
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                    this.end_scrub(event, window, cx);
+                    this.drop_board(cx);
+                }),
+            )
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.drop_board(cx)))
+            .child(
+                div().absolute().left_0().top_0().bottom_0().w(px(width + side)).v_flex().child(header).child(
+                    div()
+                        .h_flex()
+                        .flex_1()
+                        .min_h_0()
+                        .child(
+                            div()
+                                .id("storyboard-zones")
+                                .track_scroll(&board.scroll)
+                                .w(px(width))
+                                .h_full()
+                                .flex_none()
+                                .overflow_x_scroll()
+                                .child(body),
+                        )
+                        .children(self.board_preview(side, p, cx)),
+                ),
+            )
+            .children(split)
             .with_animation("storyboard-enter", Animation::new(Duration::from_millis(150)).with_easing(ui::motion::ease_out), |el, t| {
                 el.opacity(t)
             })
             .into_any_element()
+    }
+
+    fn grab_board(&mut self, grab: impl FnOnce(Zones, Vec<Slot>) -> Grab, cx: &mut Context<Self>) {
+        let counts = self.board_counts();
+        let Some(board) = &self.manage.list.board else { return };
+        let grab = grab(board.zones.clone(), self.board_places(board, &counts));
+        if let Some(board) = &mut self.manage.list.board {
+            board.grab = Some(grab);
+            cx.notify();
+        }
     }
 
     fn storyboard_grid(
@@ -266,7 +578,7 @@ impl Canvas {
             let visible = &cards[start..end];
             if kind == 2 {
                 let keys = visible.iter().map(|card| card.id.as_str()).collect::<HashSet<_>>();
-                this.load_matching_poster(|_, node| keys.contains(key(node)), cx);
+                this.load_matching_poster(|this, node| keys.contains(key(node)) || this.selected.iter().any(|id| id == key(node)), cx);
             }
             visible
                 .chunks(count)
@@ -307,8 +619,9 @@ impl Canvas {
             .hover(|s| s.bg(p.surface_hover))
             .when(primary, |el| el.bg(p.surface_hover))
             .on_click(cx.listener(move |this, _, window, cx| {
-                if this.storyboard_active() && this.node(&id).is_some_and(|node| category(node) == kind) {
-                    this.choose_match(Some(&id), window, cx);
+                if this.storyboard_active() && this.boxes.contains_key(&id) {
+                    this.select(vec![id.clone()], cx);
+                    this.focus.focus(window, cx);
                 }
             }));
         if let Some(width) = width {
@@ -330,20 +643,16 @@ impl Canvas {
                 )
             });
         button = button.child(title_row);
-        if kind == 4 {
-            let content = layout::prompt(node);
-            let text = content.trim();
-            let body = text.strip_prefix(title).and_then(|s| s.strip_prefix('\n')).unwrap_or(text).trim();
-            if !body.is_empty() {
-                button = button.child(div().t_small().text_color(p.secondary).line_clamp(6).child(body.to_owned()));
-            }
-        }
         Some(button.into_any_element())
     }
 
     fn storyboard_face(&self, node: &Value, prompt: &str, size: f32, cx: &App) -> Div {
         let p = cx.theme();
         let draft = node["kind"] == "draft";
+        if !draft && preview(node).is_none() && matches!(output(node)["status"].as_str(), Some("pending" | "running" | "queued")) {
+            let size = (size, size * 0.75);
+            return div().w(px(size.0)).h(px(size.1)).flex_none().child(self.media_face(node, size, p, cx));
+        }
         let face = div()
             .w(px(size))
             .h(px(size * 0.75))

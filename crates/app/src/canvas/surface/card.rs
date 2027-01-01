@@ -1,6 +1,8 @@
 //! 节点画面、状态与选框。选框在画面外绘制，不参与布局和命中
 
 use super::*;
+use crate::stages::storyboard::kit::{blob, progress_ring};
+use crate::ui::popup::BoundsCell;
 
 fn selection_frame(radius: f32, factor: f32, p: Palette) -> impl IntoElement {
     canvas(
@@ -40,6 +42,43 @@ fn cover(glyph: &str, label: &str, (w, h): XY, color: Rgba) -> Div {
         .text_color(color)
         .child(icon(glyph, side as u32, color))
         .when(w >= 80. && h >= 76., |d| d.child(div().max_w_full().truncate().child(t(label))))
+}
+
+/// 生成中的画面：两团光斑缓慢漂移，中央的进度环持续转动，下方为当前阶段
+fn generating(id: &str, label: &str, (w, h): XY, radius: Pixels, p: Palette) -> AnyElement {
+    let side = (w.min(h) * 0.48).clamp(2., 36.);
+    let glow = px(w.min(h) * 0.3);
+    let name = |part: &str| SharedString::from(format!("generating-{part}-{id}"));
+    div()
+        .relative()
+        .size_full()
+        .rounded(radius)
+        .bg(p.surface_hover)
+        .when(w.min(h) >= 76., |d| {
+            d.child(blob(name("accent"), p.accent, glow, Some(px(w * 0.12)), Some(px(h * 0.12)), 0.)).child(blob(
+                name("warning"),
+                p.warning,
+                glow,
+                Some(px(w * 0.58)),
+                Some(px(h * 0.6)),
+                0.5,
+            ))
+        })
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .v_flex()
+                .items_center()
+                .justify_center()
+                .gap(px(8.))
+                .px(px(4.))
+                .t_caption()
+                .text_color(p.accent)
+                .child(progress_ring(name("ring"), side, p.accent))
+                .when(w >= 80. && h >= 76., |d| d.child(div().max_w_full().truncate().child(t(label)))),
+        )
+        .into_any_element()
 }
 
 impl Canvas {
@@ -118,7 +157,7 @@ impl Canvas {
         .into_any_element()
     }
 
-    fn media_face(&self, node: &Value, size: XY, p: Palette, cx: &App) -> AnyElement {
+    pub(in crate::canvas) fn media_face(&self, node: &Value, size: XY, p: Palette, cx: &App) -> AnyElement {
         let out = output(node);
         let radius = px(self.card_radius(size));
         let known_size = num(&out["aspect"]) > 0. || (num(&out["width"]) > 0. && num(&out["height"]) > 0.);
@@ -134,11 +173,16 @@ impl Canvas {
         if let Some(image) = self.imports.preview(key(node)).or_else(|| self.video_posters.get(node).map(|poster| poster.image.clone())) {
             return img(image).object_fit(fit).size_full().rounded(radius).into_any_element();
         }
+        if matches!(out["status"].as_str(), Some("pending" | "running" | "queued")) && !cx.reduce_motion() {
+            return generating(key(node), self.generation_stage(node, out), size, radius, p);
+        }
+        if node["cut"].is_object() {
+            return div().size_full().bg(p.surface_hover).into_any_element();
+        }
         let (glyph, label, color) = match out["status"].as_str() {
             Some("failed") if out["error"] == "Cancelled by the user" => ("close", "errors.agent.assetCancelled", p.tertiary),
             Some("failed") => ("retry", "canvas.list.status.failed", p.warning),
             Some("pending" | "running" | "queued") => ("progress-ring", self.generation_stage(node, out), p.accent),
-            _ if node["cut"].is_object() => (node_icon(node), "canvas.labels.cut", p.tertiary),
             _ if node["scene"].is_object() => (node_icon(node), "canvas.director.label", p.tertiary),
             _ if media(node) == "audio" => (node_icon(node), "common.audio", p.tertiary),
             _ if media(node) == "video" => (node_icon(node), "common.video", p.tertiary),
@@ -146,6 +190,74 @@ impl Canvas {
             _ => (node_icon(node), "canvas.results.unavailable", p.tertiary),
         };
         cover(glyph, label, size, color).into_any_element()
+    }
+
+    /// 图片与视频节点右上角的替换和版本历史，悬停或选中时显示
+    fn corner_tools(&self, node: &Value, (w, h): XY, selected: bool, p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
+        if !matches!(media(node), "image" | "video")
+            || !matches!(node["kind"].as_str(), Some("generation" | "asset"))
+            || w < 150.
+            || h < 54.
+            || self.drag.is_some()
+            || self.hand
+            || self.space
+            || self.commenting()
+        {
+            return None;
+        }
+        let replace = self.can_import(cx) && self.can_replace(node);
+        let history = self.owner() && array(&node["versions"]).len() > 1;
+        if !replace && !history {
+            return None;
+        }
+        let id = key(node).to_owned();
+        let button = |name: &'static str, glyph: &'static str, label: &'static str| {
+            div()
+                .id(name)
+                .relative()
+                .size(px(28.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .cursor_pointer()
+                .hover(|d| d.bg(p.on_image.opacity(0.14)))
+                .child(icon(glyph, 16, p.on_image))
+                .tooltip(ui::tooltip::text(t(label)))
+        };
+        let row = div()
+            .id("node-corner")
+            .absolute()
+            .top(px(7.))
+            .right(px(7.))
+            .h_flex()
+            .rounded_full()
+            .bg(p.overlay_image)
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .when(!selected, |d| d.opacity(0.).group_hover("canvas-card", |d| d.opacity(1.)))
+            .when(replace, |d| {
+                let id = id.clone();
+                d.child(button("node-replace", "replace", "canvas.node.replace").on_click(cx.listener(
+                    move |this, event: &ClickEvent, window, cx| {
+                        this.select(vec![id.clone()], cx);
+                        let at = this.local(event.position());
+                        this.start_replace(window, cx);
+                        if this.panel == Some(Panel::Replace) {
+                            this.anchor = Some(at);
+                        }
+                    },
+                )))
+            })
+            .when(history, |d| {
+                let anchor = BoundsCell::default();
+                d.child(
+                    button("node-history", "history", "canvas.history.title")
+                        .child(anchor.track())
+                        .on_click(cx.listener(move |this, _, _, cx| this.show_node_history(&id, anchor.clone(), cx))),
+                )
+            });
+        Some(row.into_any_element())
     }
 
     pub(super) fn card(
@@ -204,7 +316,8 @@ impl Canvas {
             .child(content)
             .children(self.node_playback(node, (w, h), selected, p, cx))
             .children(self.result_pager(node, (w, h), p, cx))
-            .children(self.stale_badge(node, (w, h), selected, p, cx));
+            .children(self.stale_badge(node, (w, h), selected, p, cx))
+            .children(self.corner_tools(node, (w, h), selected, p, cx));
         let mut card = div()
             .id(SharedString::from(format!("node-{id}")))
             .group("canvas-card")
@@ -228,6 +341,7 @@ impl Canvas {
         if ports && target != Some(false) {
             card = card.children(self.draw_ports(node, w, h, selected, target.is_some(), p));
         }
+        card = card.children(self.resize_handle(node, selected, p, cx));
         Some(card.into_any_element())
     }
 }

@@ -214,6 +214,7 @@ impl<'a> NodeSizes<'a> {
         let y = num(&node["y"]);
         let kind = media(node);
         let (w, h) = match kind {
+            "text" | "script" if node["width"].is_number() && node["height"].is_number() => (num(&node["width"]), num(&node["height"])),
             "text" | "script" => {
                 let lines: f32 = prompt(node)
                     .split('\n')

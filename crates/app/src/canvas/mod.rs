@@ -91,6 +91,7 @@ enum Drag {
     Pan { last: XY, moved: bool, clear_on_click: bool, dismiss_groups: bool },
     Move { start: XY, node: String, offset: Option<XY>, original: HashMap<String, Rect> },
     Frame(manage::frames::FrameDrag),
+    Size(surface::Resize),
     Select { start: XY, end: Option<XY>, dismiss_groups: bool },
     Wire { source: String, sources: Vec<String>, start: XY, moved: bool, end: XY, left: bool, port: surface::Port },
 }
@@ -165,6 +166,7 @@ pub struct Canvas {
     anchor: Option<XY>,
     last_paste: Option<pieces::Paste>,
     wire_drop: Option<edit::Landing>,
+    branch: Option<edit::Branch>,
     wire_preview: Option<surface::WirePreview>,
     cutter: edges::Cutter,
     sources: Vec<String>,
@@ -314,6 +316,7 @@ impl Canvas {
             anchor: None,
             last_paste: None,
             wire_drop: None,
+            branch: None,
             wire_preview: None,
             cutter: Default::default(),
             sources: vec![],
@@ -457,11 +460,14 @@ impl Canvas {
         if self.auto {
             (self.boxes, self.frame_boxes) = layout::arrange_frames(&all, &visible, &self.frames, false);
             self.imports.take_boxes(&waiting, &mut self.boxes);
+            self.apply_pending_sizes();
+            self.apply_drag_preview();
         } else {
             let center = self.world(self.size.0 / 2., self.size.1 / 2.);
             self.boxes = layout::arrange(&all, &visible, Some(center));
             self.imports.take_boxes(&waiting, &mut self.boxes);
             self.apply_pending_moves();
+            self.apply_pending_sizes();
             self.frame_boxes.clear();
             for frame in &self.frames {
                 let mut r = manage::frames::bounds(&self.current_frame(frame));
@@ -595,6 +601,7 @@ impl Canvas {
                     .child(div().min_w_0().truncate().child(name))
                     .on_click(cx.listener(|this, _, _, cx| this.open_team(cx)))
             }))
+            .when(ready && !self.read_only && self.agent_enabled(cx), |d| d.child(self.assistant_entry(p, cx)))
             .child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag));
         if ready && self.guest_notes.any() {
             header = header.child(button::outline("guest-notes", t("canvasGuest.title")).small().on_click(cx.listener(
@@ -664,14 +671,33 @@ impl Canvas {
                             .on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |_, cx| cx.emit(OpenLibrary)))),
                     )
                 })
-                .child(self.live_toolbar(window, cx))
-                .when(self.agent_enabled(cx), |d| {
-                    d.child(tool("board-agent", "nav-agent", "nav.agent", self.chat_open, p).on_click(cx.listener(|this, _, _, cx| {
-                        this.toggle_assistant(cx);
-                    })))
-                });
+                .child(self.live_toolbar(window, cx));
         }
         header.child(chrome::window_controls()).into_any_element()
+    }
+
+    // 对话面板从左侧展开，入口紧跟画布名称
+    fn assistant_entry(&self, p: Palette, cx: &Context<Self>) -> AnyElement {
+        let on = self.chat_open;
+        div()
+            .id("board-agent")
+            .h_flex()
+            .flex_none()
+            .items_center()
+            .h(px(30.))
+            .ml(px(6.))
+            .px(px(10.))
+            .gap(px(6.))
+            .rounded(px(10.))
+            .cursor_pointer()
+            .t_small()
+            .bg(if on { p.accent } else { p.alpha1 })
+            .text_color(if on { p.inverse } else { p.primary })
+            .when(!on, |d| d.hover(|d| d.bg(p.surface_hover)))
+            .child(icon("nav-agent", 16, if on { p.inverse } else { p.accent }))
+            .child(t("nav.agent"))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_assistant(cx)))
+            .into_any_element()
     }
 
     fn position_toast(&self, window: &Window, controls: bool, cx: &mut App) {
@@ -721,10 +747,11 @@ impl Canvas {
                             .on_click(cx.listener(|this, _, window, cx| this.toggle_cut(true, window, cx))),
                     )
                 })
-                .child(
-                    tool("board-continue", "plus", "canvas.menu.continue", false, p)
-                        .on_click(cx.listener(|this, _, _, cx| this.add_menu(this.selected.clone(), None, cx))),
-                )
+                .child(tool("board-continue", "plus", "canvas.menu.continue", false, p).on_click(cx.listener(
+                    |this, event: &ClickEvent, _, cx| {
+                        this.branch_menu(this.selected.clone(), this.local(event.position()), false, None, cx);
+                    },
+                )))
                 .child(tool("board-more", "more", "canvas.tools.title", false, p).on_click(cx.listener(
                     |this, event: &ClickEvent, window, cx| {
                         this.open_panel(Panel::Selection, window, cx);
@@ -775,6 +802,45 @@ impl Canvas {
                 .on_click(cx.listener(|this, _, _, cx| this.zoom(this.center(), this.scale * 1.2, cx))),
         )
         .into_any_element()
+    }
+}
+
+impl Canvas {
+    /// 检查器、面板与查看器。画布和素材视图共用，`alone` 表示没有打开结果图库
+    fn overlays(&mut self, mut area: Div, alone: bool, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        if self.inspector_width() > 0.
+            && !matches!(self.drag, Some(Drag::Select { .. }))
+            && !self.moving_cards()
+            && !matches!(self.inspector.pending_reveal, Some((true, _)))
+        {
+            area = area.child(div().absolute().top_0().bottom_0().right_0().w(px(310.)).occlude().child(self.inspector(window, cx)));
+        }
+        area = area.children(self.recovery_notice(cx));
+        if let Some(panel) = self.panel {
+            area = area.child(self.panel_view(panel, window, cx));
+        }
+        if self.failed && self.panel.is_none() {
+            area = area.child(
+                div().absolute().top(px(12.)).left(px(84.)).child(
+                    button::outline("refresh-board", t("common.retry"))
+                        .icon("sync")
+                        .on_click(cx.listener(|this, _, _, cx| this.retry_board(cx))),
+                ),
+            );
+        }
+        if let Some(view) = &self.viewer
+            && alone
+        {
+            area = area.child(div().absolute().inset_0().bg(p.overlay_image).occlude().p(px(50.)).child(view.clone()).child(
+                div().absolute().right(px(14.)).top(px(12.)).bg(p.surface).rounded_full().child(
+                    tool("close-media", "close", "common.close", false, p).on_click(cx.listener(|this, _, _, cx| {
+                        this.viewer = None;
+                        cx.notify();
+                    })),
+                ),
+            ));
+        }
+        area
     }
 }
 
@@ -853,6 +919,7 @@ impl Render for Canvas {
                 });
         } else if self.storyboard_active() && !self.studio.editing() && !self.cut.full() {
             area = area.child(self.storyboard(window, cx));
+            area = self.overlays(area, gallery.is_none(), p, window, cx);
         } else if !self.studio.editing() && !self.cut.full() {
             controls_visible = true;
             self.load_video_poster(cx);
@@ -878,38 +945,7 @@ impl Render for Canvas {
                 .children(selection_tools)
                 .children(comments)
                 .children(self.control_popup(window, cx));
-            if self.inspector_width() > 0.
-                && !matches!(self.drag, Some(Drag::Select { .. }))
-                && !self.moving_cards()
-                && !matches!(self.inspector.pending_reveal, Some((true, _)))
-            {
-                area = area.child(div().absolute().top_0().bottom_0().right_0().w(px(310.)).occlude().child(self.inspector(window, cx)));
-            }
-            area = area.children(self.recovery_notice(cx));
-            if let Some(panel) = self.panel {
-                area = area.child(self.panel_view(panel, window, cx));
-            }
-            if self.failed && self.panel.is_none() {
-                area = area.child(
-                    div().absolute().top(px(12.)).left(px(84.)).child(
-                        button::outline("refresh-board", t("common.retry"))
-                            .icon("sync")
-                            .on_click(cx.listener(|this, _, _, cx| this.retry_board(cx))),
-                    ),
-                );
-            }
-            if let Some(view) = &self.viewer
-                && gallery.is_none()
-            {
-                area = area.child(div().absolute().inset_0().bg(p.overlay_image).occlude().p(px(50.)).child(view.clone()).child(
-                    div().absolute().right(px(14.)).top(px(12.)).bg(p.surface).rounded_full().child(
-                        tool("close-media", "close", "common.close", false, p).on_click(cx.listener(|this, _, _, cx| {
-                            this.viewer = None;
-                            cx.notify();
-                        })),
-                    ),
-                ));
-            }
+            area = self.overlays(area, gallery.is_none(), p, window, cx);
         }
         self.position_toast(window, controls_visible, cx);
         let mut content = div().h_flex().flex_1().min_h_0();
@@ -1019,11 +1055,18 @@ impl Render for Canvas {
                     return;
                 }
                 if this.storyboard_active() && !this.planning() {
-                    if event.keystroke.key == "escape" && this.focus.is_focused(window) {
-                        this.close_storyboard();
-                        cx.stop_propagation();
-                        cx.notify();
+                    let escape = event.keystroke.key == "escape";
+                    if escape && this.viewer.take().is_some() || escape && this.panel.take().is_some() {
+                        this.focus.focus(window, cx);
+                    } else if escape && this.focus.is_focused(window) {
+                        this.leave_storyboard(window, cx);
+                    } else if escape || matches!(event.keystroke.key.as_str(), "backspace" | "delete" | "z" | "y") {
+                        return this.key_down(event, window, cx);
+                    } else {
+                        return;
                     }
+                    cx.stop_propagation();
+                    cx.notify();
                     return;
                 }
                 if event.keystroke.key == "escape" {

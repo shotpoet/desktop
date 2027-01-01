@@ -4,10 +4,12 @@ mod card;
 mod header;
 mod ports;
 mod preview;
+mod resize;
 
 pub(super) use header::node_icon;
 pub(super) use ports::Port;
 pub(super) use preview::WirePreview;
+pub(super) use resize::Resize;
 
 use super::*;
 use std::time::Instant;
@@ -16,6 +18,7 @@ enum WireAction {
     Version,
     Reverse,
     Append,
+    Cut,
     Continue,
     Cycle,
     Queued,
@@ -96,6 +99,7 @@ impl Canvas {
                 }
             }
             Some(Drag::Frame(frame)) => frame.apply(&mut self.frame_boxes, &mut self.boxes),
+            Some(Drag::Size(resize)) => resize.apply(&mut self.boxes),
             _ => {}
         }
     }
@@ -105,7 +109,7 @@ impl Canvas {
         self.card_press = None;
         self.inspector.pending_reveal = None;
         match drag {
-            Drag::Move { .. } | Drag::Frame(_) => self.relayout(),
+            Drag::Move { .. } | Drag::Frame(_) | Drag::Size(_) => self.relayout(),
             Drag::Pan { moved: true, .. } => self.viewport_changed(cx),
             Drag::Wire { .. } => self.wire_preview = None,
             _ => {}
@@ -327,6 +331,7 @@ impl Canvas {
                 }
             }
             Some(Drag::Frame(drag)) => drag.update(pos, self.scale, &mut self.frame_boxes, &mut self.boxes),
+            Some(Drag::Size(resize)) => resize.update(pos, self.scale, &mut self.boxes),
             Some(Drag::Move { start, node, offset, original }) => {
                 let (x, y) = (pos.0 - start.0, pos.1 - start.1);
                 // 移动超过 4 个屏幕像素后才开始拖动，按下的节点负责吸附网格
@@ -383,6 +388,9 @@ impl Canvas {
                 return WireAction::Queued;
             }
             return if self.creates_cycle(source, target) { WireAction::Cycle } else { WireAction::Append };
+        }
+        if port != Port::Input && to["cut"].is_object() {
+            return if self.can_cut(from) { WireAction::Cut } else { WireAction::Refused };
         }
         if !edit::can_feed(to) {
             return WireAction::Refused;
@@ -456,6 +464,10 @@ impl Canvas {
                         }
                         self.continue_keys(sources, false, cx);
                     }
+                    Some((target, WireAction::Cut)) => {
+                        sources.retain(|id| id != target);
+                        self.wire_to_cut(&sources, target, window, cx);
+                    }
                     Some((target, WireAction::Append)) => {
                         // 多选追加时，其他来源各自判断环路，合法的输入按选中顺序一次保存
                         let mut skipped = false;
@@ -491,7 +503,7 @@ impl Canvas {
                         }
                     }
                     _ if self.auto || !moved => {
-                        self.continue_keys(sources, port == Port::First, cx);
+                        self.branch_menu(sources, pos, port == Port::First, None, cx);
                     }
                     _ => {
                         self.add_menu(sources, Some(pos), cx);
@@ -519,6 +531,7 @@ impl Canvas {
             }
             Some(Drag::Move { original, .. }) => self.finish_node_move(original, cx),
             Some(Drag::Frame(drag)) => drag.finish(self, cx),
+            Some(Drag::Size(resize)) => self.finish_resize(resize, cx),
         }
         if self.refresh_pending {
             self.refresh(cx);

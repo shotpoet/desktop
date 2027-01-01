@@ -151,6 +151,11 @@ impl Canvas {
                     save.opacity(0.4).cursor_default()
                 });
         }
+        width += 36.;
+        row = row.child(
+            tool("selection-remove", "delete", "canvas.menu.removeFromCanvas", false, p)
+                .on_click(cx.listener(|this, event: &ClickEvent, window, cx| this.ask_remove(event.position(), window, cx))),
+        );
         let spot = self.selection_spot(bounds, width);
         Some(row.left(px(spot.x)).top(px(spot.y)).w(px(spot.w)).h(px(spot.h)).children(self.align_popup(window, cx)).into_any_element())
     }

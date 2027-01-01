@@ -689,7 +689,7 @@ impl Canvas {
             self.selected.first().and_then(|id| self.node(id))
         }
         .and_then(Original::picture);
-        let Some(original) = original.filter(|image| self.owner() && !self.studio.saving && !self.slots.held(&image.node, Op::Picture))
+        let Some(mut original) = original.filter(|image| self.owner() && !self.studio.saving && !self.slots.held(&image.node, Op::Picture))
         else {
             if let Some(editor) = paint {
                 editor.update(cx, |paint, cx| paint.reset_busy(cx));
@@ -697,6 +697,9 @@ impl Canvas {
             toast::error(cx, t("canvas.history.conflict"));
             return;
         };
+        if let Picture::Split(columns, _) = &action {
+            original.columns = *columns;
+        }
         self.flush_inspector(cx);
         self.studio.saving = paint.is_some();
         let image = paint.as_ref().and_then(|_| self.studio.image.clone());

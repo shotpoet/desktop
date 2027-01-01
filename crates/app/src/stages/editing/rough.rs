@@ -19,9 +19,13 @@ use crate::ui::icon;
 mod compare;
 
 const TARGETS: [u32; 5] = [0, 15, 30, 60, 90];
+const PRESETS: [&str; 3] = ["canvas.cut.presets.trailer", "canvas.cut.presets.highlights", "canvas.cut.presets.trim"];
 
-pub(in crate::stages) struct RoughDialog {
+/// 智能粗剪的要求、目标时长与报价，用于剪辑台的对话框和画布检查器
+pub(crate) struct RoughDialog {
     store: Entity<AppStore>,
+    /// 放在检查器里，没有标题与取消按钮，内容跟随当前方案
+    inline: bool,
     prompt: Entity<TextareaState>,
     seconds: u32,
     dialogue: bool,
@@ -64,43 +68,15 @@ impl EditingStage {
             .when(disabled, |button| button.opacity(0.48).cursor_default())
             .when(!disabled, |button| {
                 button.on_click(cx.listener(|this, _, window, cx| {
-                    let Some(source) = this.store.read(cx).current_edit() else { return };
+                    if this.store.read(cx).current_edit_ref().is_none() {
+                        return;
+                    }
                     this.store.update(cx, |store, cx| {
                         store.editing.playing = false;
                         cx.notify();
                     });
-                    let prompt = cx.new(|cx| TextareaState::new(window, cx).rows(3).placeholder(t("canvas.cut.roughPlaceholder")));
-                    prompt.update(cx, |state, cx| state.focus(window, cx));
-                    let dialog = cx.new(|cx| {
-                        cx.subscribe_in(&prompt, window, |_, input, event: &InputEvent, window, cx| {
-                            if matches!(event, InputEvent::Change) {
-                                let value = input.read(cx).value();
-                                let mut units = 0;
-                                if let Some((end, _)) = value.char_indices().find(|(_, ch)| {
-                                    units += ch.len_utf16();
-                                    units > 2000
-                                }) {
-                                    input.update(cx, |input, cx| input.set_value(value[..end].to_owned(), window, cx));
-                                }
-                            }
-                        })
-                        .detach();
-                        cx.observe(&this.store, |_, _, cx| cx.notify()).detach();
-                        let mut dialog = RoughDialog {
-                            store: this.store.clone(),
-                            prompt,
-                            seconds: 0,
-                            dialogue: true,
-                            source,
-                            offer: None,
-                            loading: false,
-                            checking: false,
-                            error: None,
-                            cancelled: false,
-                        };
-                        dialog.quote(cx);
-                        dialog
-                    });
+                    let store = this.store.clone();
+                    let dialog = cx.new(|cx| RoughDialog::new(store, false, window, cx));
                     cx.subscribe_in(&dialog, window, |this, _, _: &Close, window, cx| {
                         this.rough = None;
                         if this.cut_view != super::CutView::Closed {
@@ -122,6 +98,76 @@ impl EditingStage {
 }
 
 impl RoughDialog {
+    pub(crate) fn new(store: Entity<AppStore>, inline: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let prompt = cx.new(|cx| {
+            TextareaState::new(window, cx).rows(3).placeholder(t(if inline {
+                "canvas.cut.roughPrompt"
+            } else {
+                "canvas.cut.roughPlaceholder"
+            }))
+        });
+        if !inline {
+            prompt.update(cx, |state, cx| state.focus(window, cx));
+        }
+        cx.subscribe_in(&prompt, window, |_, input, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::Change) {
+                let value = input.read(cx).value();
+                let mut units = 0;
+                if let Some((end, _)) = value.char_indices().find(|(_, ch)| {
+                    units += ch.len_utf16();
+                    units > 2000
+                }) {
+                    input.update(cx, |input, cx| input.set_value(value[..end].to_owned(), window, cx));
+                }
+            }
+        })
+        .detach();
+        cx.observe(&store, |this, _, cx| {
+            this.follow(cx);
+            cx.notify();
+        })
+        .detach();
+        let source = store.read(cx).current_edit().unwrap_or_else(|| Edit {
+            key: String::new(),
+            name: String::new(),
+            episode: String::new(),
+            created_at: None,
+            revision: None,
+            timeline: Default::default(),
+        });
+        let mut dialog = Self {
+            store,
+            inline,
+            prompt,
+            seconds: 0,
+            dialogue: true,
+            source,
+            offer: None,
+            loading: false,
+            checking: false,
+            error: None,
+            cancelled: false,
+        };
+        dialog.quote(cx);
+        dialog
+    }
+
+    /// 检查器里的表单以方案的最新内容为准
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        if !self.inline || self.checking {
+            return;
+        }
+        let Some(edit) = self.store.read(cx).current_edit_ref().filter(|edit| edit.key == self.source.key) else { return };
+        if edit.timeline == self.source.timeline {
+            return;
+        }
+        self.source = edit.clone();
+        self.error = None;
+        if self.offer.is_none() {
+            self.quote(cx);
+        }
+    }
+
     fn cancel(&mut self, cx: &mut Context<Self>) {
         self.cancelled = true;
         cx.emit(Close);
@@ -327,13 +373,52 @@ impl Render for RoughDialog {
         } else {
             None
         };
-        let cancel =
-            outline_button("cut-rough-cancel", p, t("common.cancel"), false).on_click(cx.listener(|this, _, _, cx| this.cancel(cx)));
-        let start = solid_button("cut-rough-start", p, t("canvas.cut.roughStart"), blocked).when(!blocked, |button| {
+        let label = t(if store.editing.roughing { "canvas.cut.roughBusy" } else { "canvas.cut.roughStart" });
+        let start = solid_button("cut-rough-start", p, label, blocked).when(!blocked, |button| {
             button.on_click(cx.listener(move |this, _, _, cx| {
                 this.submit((clips, seconds, longest), offer, cx);
             }))
         });
+        let presets = div().h_flex().flex_wrap().gap(px(6.)).children(PRESETS.into_iter().enumerate().map(|(index, name)| {
+            let text = t(name);
+            div()
+                .id(("rough-preset", index))
+                .px(px(10.))
+                .py(px(4.))
+                .rounded_full()
+                .bg(p.surface_hover)
+                .hover(|d| d.bg(p.alpha2))
+                .t_caption()
+                .text_color(p.secondary)
+                .cursor_pointer()
+                .child(text.clone())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.prompt.update(cx, |input, cx| {
+                        input.set_value(text.clone(), window, cx);
+                        input.focus(window, cx);
+                    });
+                }))
+        }));
+        let fields = div()
+            .v_flex()
+            .child(
+                div().rounded(px(12.)).bg(p.surface_hover).px(px(if self.inline { 4. } else { 12. })).py_2().child(
+                    Textarea::new(&self.prompt).appearance(false).bordered(false).h(px(66.)).aria_label(t("canvas.cut.roughPrompt")),
+                ),
+            )
+            .child(div().mt_2().child(presets))
+            .child(div().mt(px(if self.inline { 14. } else { 20. })).mb_2().t_body().child(t("canvas.cut.roughLength")))
+            .child(duration)
+            .children(speech)
+            .children(quote)
+            .children(
+                problem.or_else(|| self.error.clone()).map(|message| div().mt(px(16.)).t_caption().text_color(p.warning).child(message)),
+            );
+        if self.inline {
+            return fields.child(div().mt(px(14.)).h_flex().child(start)).into_any_element();
+        }
+        let cancel =
+            outline_button("cut-rough-cancel", p, t("common.cancel"), false).on_click(cx.listener(|this, _, _, cx| this.cancel(cx)));
         let body = div()
             .v_flex()
             .key_context("RoughCutDialog")
@@ -345,19 +430,8 @@ impl Render for RoughDialog {
             }))
             .child(div().t_title().child(t("canvas.cut.rough")))
             .child(div().mt(px(12.)).t_small().text_color(p.secondary).child(t("canvas.cut.roughNote")))
-            .child(
-                div().mt(px(20.)).rounded(px(12.)).bg(p.surface_hover).px_3().py_2().child(
-                    Textarea::new(&self.prompt).appearance(false).bordered(false).h(px(66.)).aria_label(t("canvas.cut.roughPrompt")),
-                ),
-            )
-            .child(div().mt(px(20.)).mb_2().t_body().child(t("canvas.cut.roughLength")))
-            .child(duration)
-            .children(speech)
-            .children(quote)
-            .children(
-                problem.or_else(|| self.error.clone()).map(|message| div().mt(px(16.)).t_caption().text_color(p.warning).child(message)),
-            )
+            .child(div().mt(px(20.)).child(fields))
             .child(div().mt(px(24.)).h_flex().justify_end().gap_2().child(cancel).child(start));
-        modal(window, p, 480., 20., 32., body, move |_, cx| entity.update(cx, |this, cx| this.cancel(cx)))
+        modal(window, p, 480., 20., 32., body, move |_, cx| entity.update(cx, |this, cx| this.cancel(cx))).into_any_element()
     }
 }

@@ -45,7 +45,9 @@
     "loadFailed": "無法載入此專案",
     "title": "素材檢視",
     "open": "開啟素材檢視",
-    "close": "返回畫布"
+    "close": "返回畫布",
+    "clip": "片段",
+    "film": "成片"
   },
   "header": {
     "mode": "排版方式",
@@ -256,7 +258,17 @@
     },
     "open": "開啟剪輯台",
     "gone": "這套剪輯方案已刪除",
-    "renameFailed": "無法重新命名方案"
+    "renameFailed": "無法重新命名方案",
+    "references": "參考",
+    "addReference": "參考",
+    "removeReference": "移除這段參考",
+    "askAgent": "交給 Agent 修改",
+    "added": "已加入「{name}」",
+    "presets": {
+      "trailer": "剪成節奏緊湊的預告",
+      "highlights": "只保留精彩片段",
+      "trim": "去掉停頓和重複的鏡頭"
+    }
   },
   "stale": {
     "label": "來源已更新",
@@ -391,6 +403,7 @@
   },
   "menu": {
     "continue": "從此繼續",
+    "generateFrom": "引用此內容生成",
     "newVersion": "新版本",
     "duplicate": "複製為草稿",
     "animate": "生成影片",
@@ -660,7 +673,10 @@
     "remove": "移除畫框，保留節點",
     "createFailed": "無法新增畫框",
     "saveFailed": "無法更新畫框",
-    "deleteFailed": "無法移除畫框"
+    "deleteFailed": "無法移除畫框",
+    "sheetTitle": "{name} 分鏡組",
+    "download": "下載全部",
+    "branch": "引用這 {count} 個節點生成"
   },
   "minimap": {
     "title": "縮圖導覽",
@@ -827,6 +843,8 @@
     "voice": "音色",
     "searchVoices": "搜尋音色",
     "noVoices": "找不到音色",
+    "sample": "試聽",
+    "sampleFailed": "無法播放試聽",
     "female": "女聲",
     "male": "男聲",
     "style": "語氣",

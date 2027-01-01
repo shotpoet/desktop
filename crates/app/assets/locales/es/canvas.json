@@ -47,7 +47,9 @@
     "loadFailed": "No se pudo cargar este proyecto",
     "title": "Storyboard",
     "open": "Abrir el storyboard",
-    "close": "Volver al lienzo"
+    "close": "Volver al lienzo",
+    "clip": "Clips",
+    "film": "Montajes finales"
   },
   "header": {
     "mode": "Modo de diseño",
@@ -264,7 +266,17 @@
     },
     "open": "Abrir en el montaje",
     "gone": "Este montaje se ha eliminado",
-    "renameFailed": "No se pudo renombrar el montaje"
+    "renameFailed": "No se pudo renombrar el montaje",
+    "references": "Referencias",
+    "addReference": "Referencia",
+    "removeReference": "Quitar esta referencia",
+    "askAgent": "Editar con Agent",
+    "added": "Añadido a «{name}»",
+    "presets": {
+      "trailer": "Crear un tráiler con ritmo rápido",
+      "highlights": "Conservar solo los mejores momentos",
+      "trim": "Quitar pausas y planos repetidos"
+    }
   },
   "stale": {
     "label": "Fuente actualizada",
@@ -402,6 +414,7 @@
   },
   "menu": {
     "continue": "Continuar desde aquí",
+    "generateFrom": "Generar a partir de esto",
     "newVersion": "Nueva versión",
     "duplicate": "Duplicar como borrador",
     "animate": "Animar en vídeo",
@@ -682,7 +695,10 @@
     "remove": "Quitar marco y conservar nodos",
     "createFailed": "No se pudo crear el marco",
     "saveFailed": "No se pudo actualizar el marco",
-    "deleteFailed": "No se pudo quitar el marco"
+    "deleteFailed": "No se pudo quitar el marco",
+    "sheetTitle": "{name}: guion gráfico",
+    "download": "Descargar todo",
+    "branch": "Generar a partir de estos {count} nodos"
   },
   "minimap": {
     "title": "Minimapa",
@@ -855,6 +871,8 @@
     "voice": "Voz",
     "searchVoices": "Buscar voces",
     "noVoices": "No se encontraron voces",
+    "sample": "Escuchar muestra",
+    "sampleFailed": "No se pudo reproducir la muestra",
     "female": "Femenina",
     "male": "Masculina",
     "style": "Entonación",

@@ -1,7 +1,8 @@
-"""按画布隔离的时间线、粗剪和语音识别，资源库导出由 `canvas.py` 处理。"""
+"""按画布隔离的时间线、剪辑节点、粗剪和语音识别，资源库导出由 `canvas.py` 处理。"""
 from copy import deepcopy
 import json
 import re
+import time
 
 
 def create(db, board, body):
@@ -46,9 +47,40 @@ def rough_cut(db, edit, body):
     return 200, stream
 
 
+def describe(edit):
+    timeline = edit['timeline']
+    main = next((track for track in timeline['tracks'] if track.get('main')), {})
+    items = main.get('items') or []
+    seconds = sum(item.get('duration') or item.get('out', 0) - item.get('in', 0) for item in items)
+    return {'edit': edit['key'], 'revision': edit['revision'], 'name': edit['name'], 'ratio': timeline.get('ratio') or '16:9',
+            'clips': len(items), 'seconds': seconds, 'cover': '/api/files/sb-a.jpg' if items else ''}
+
+
+def place(edit, state):
+    """剪辑节点与方案一一对应，重复放置时返回原节点"""
+    data = next((item for item in state['canvas']['boards'] if item['board']['key'] == edit['board']), None)
+    if not data:
+        return 404, {}
+    for node in data['nodes']:
+        if node.get('cut', {}).get('edit') == edit['key']:
+            return 200, node
+    right = max([node.get('x') or 0 for node in data['nodes']], default=0)
+    node = {'key': f'n{time.time_ns()}', 'kind': 'tool', 'x': right + 800, 'y': 0, 'createdAt': time.time_ns() // 1_000_000,
+            'order': len(data['nodes']), 'inputs': [], 'chosen': 0, 'cut': describe(edit)}
+    data['nodes'].append(node)
+    return 201, node
+
+
+def refresh(edit, state):
+    for data in state.get('canvas', {}).get('boards', []):
+        for node in data['nodes']:
+            if node.get('cut', {}).get('edit') == edit['key']:
+                node['cut'] = describe(edit)
+
+
 def handle(method, path, query, body, state):
     collection = re.fullmatch(r'/api/canvas/boards/([^/]+)/edits', path)
-    item = re.fullmatch(r'/api/canvas/edits/([^/]+)(?:/(roughcut|transcribe))?', path)
+    item = re.fullmatch(r'/api/canvas/edits/([^/]+)(?:/(roughcut|transcribe|node))?', path)
     speech = re.fullmatch(r'/api/canvas/transcriptions/([^/]+)(/applied)?', path)
     if path == '/api/canvas/transcription':
         return 200, {'available': True, 'creditsPerMinute': 5, 'usable': 120}
@@ -84,6 +116,8 @@ def handle(method, path, query, body, state):
         return 404, {}
     if method == 'POST' and item[2] == 'roughcut':
         return rough_cut(db, edit, body)
+    if method == 'POST' and item[2] == 'node':
+        return place(edit, state)
     if method == 'POST' and item[2] == 'transcribe':
         if not body.get('_raw', b'').startswith(b'RIFF'):
             return 400, {}
@@ -92,7 +126,9 @@ def handle(method, path, query, body, state):
         db['jobs'][key] = edit
         return 200, {'key': key, 'credits': 1, 'balance': 119}
     if method == 'PUT':
-        return save(db, edit, body)
+        result = save(db, edit, body)
+        refresh(edit, state)
+        return result
     if method == 'PATCH':
         edit.update(name=body['name'], revision=edit['revision'] + 1)
         return 200, edit

@@ -15,6 +15,7 @@ use crate::images::{self, Images};
 pub use export::*;
 
 mod account;
+pub(crate) use account::message as error_message;
 pub use account::{AccountState, Load};
 pub mod assets;
 pub mod chat;
@@ -148,6 +149,10 @@ impl EventEmitter<CutCharged> for AppStore {}
 
 pub struct ShowCut(pub String);
 impl EventEmitter<ShowCut> for AppStore {}
+
+/// 粗剪完成后新方案的标识
+pub struct RoughCut(pub String);
+impl EventEmitter<RoughCut> for AppStore {}
 
 /// 团队工作区不可用，重新读取当前账号的工作区
 pub struct WorkspaceGone;

@@ -46,7 +46,9 @@ impl Canvas {
         if self.denied || self.closing || edit.is_empty() || !self.realtime() || !self.owner() {
             return;
         }
-        self.dock_for_node(window, cx);
+        if self.cut.open() {
+            self.dock_for_node(window, cx);
+        }
         self.flush_inspector(cx);
         self.stop_following(cx);
         self.close_storyboard();

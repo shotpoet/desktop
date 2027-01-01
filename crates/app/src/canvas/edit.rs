@@ -4,7 +4,7 @@ mod placement;
 mod removal;
 mod tidy;
 mod watch;
-pub(super) use placement::Landing;
+pub(super) use placement::{Branch, Landing};
 pub(super) use removal::{Members, Removal};
 pub(super) use tidy::{Arrange, Tidy};
 pub(super) use watch::Watch;
@@ -124,11 +124,22 @@ impl Canvas {
         self.panel = Some(Panel::Add);
         self.sources = sources;
         self.anchor = anchor;
+        self.branch = None;
         self.wire_drop = None;
         if self.realtime() {
             self.fetch_fixed_models(cx);
         }
         cx.notify();
+    }
+
+    /// 在 `at` 处列出可以生成的类型，选定后新节点按来源排到空位
+    pub(super) fn branch_menu(&mut self, sources: Vec<String>, at: XY, first: bool, group: Option<Rect>, cx: &mut Context<Self>) {
+        let sources: Vec<_> = sources.into_iter().filter(|id| self.node(id).is_some_and(can_feed)).collect();
+        if sources.is_empty() {
+            return;
+        }
+        self.add_menu(sources, None, cx);
+        self.branch = self.panel.map(|_| Branch { at, first, group });
     }
 
     pub(super) fn continue_from(&mut self, cx: &mut Context<Self>) {
@@ -165,7 +176,8 @@ impl Canvas {
     }
 
     pub(super) fn create(&mut self, kind: &str, role: Option<&str>, cx: &mut Context<Self>) {
-        self.create_node(kind, role, false, cx);
+        let first = self.panel == Some(Panel::Add) && self.branch.is_some_and(|branch| branch.first);
+        self.create_node(kind, role, first, cx);
     }
 
     fn create_node(&mut self, kind: &str, role: Option<&str>, first: bool, cx: &mut Context<Self>) {
@@ -235,7 +247,9 @@ impl Canvas {
             draft[field] = json!({"operation":operation});
             inputs.sort_by_key(|i| i["role"] != "video");
         } else {
-            let main_key = main.map(key).unwrap_or_default();
+            // 引用整个画框时按框内的先后引用，作为尾帧时以最后一张为主来源
+            let ordered = self.branch_group().is_some() && role != Some("end");
+            let main_key = main.map(key).filter(|_| !ordered).unwrap_or_default();
             inputs.sort_by_key(|i| match i["role"].as_str() {
                 Some("prompt") => 3,
                 Some("audio") => 2,
@@ -269,7 +283,10 @@ impl Canvas {
             }
             if kind == "video" {
                 // 主来源让出的首帧由下一张参考图接替，接替的这张排到最前
-                if yielded && let Some(index) = inputs.iter().skip(1).position(|i| i["role"] == "ref") {
+                if yielded
+                    && !ordered
+                    && let Some(index) = inputs.iter().skip(1).position(|i| i["role"] == "ref")
+                {
                     inputs[index + 1]["role"] = json!("start");
                     inputs[..=index + 1].rotate_right(1);
                 }
@@ -536,7 +553,7 @@ impl Canvas {
     pub(super) fn canvas_shortcuts(&self) -> bool {
         match self.panel {
             None => true,
-            Some(Panel::Nodes) => !self.manage.list.quick && !self.storyboard_active(),
+            Some(Panel::Nodes) => !self.manage.list.quick,
             _ => false,
         }
     }

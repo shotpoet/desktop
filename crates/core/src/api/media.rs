@@ -60,6 +60,16 @@ impl Client {
         (url.into(), headers)
     }
 
+    /// 读取音色的试听音频，站点首次收到请求时合成
+    pub async fn voice_sample(&self, model: &str, voice: &str, language: &str) -> Result<Vec<u8>, Error> {
+        let mut url = self.site.join("/api/audio-models/").map_err(|_| denied())?;
+        url.path_segments_mut().map_err(|_| denied())?.pop_if_empty().extend([model, "voices", voice, "sample"]);
+        url.query_pairs_mut().append_pair("language", language);
+        let path = &url[Position::BeforePath..];
+        let reply = self.exec(self.request(Method::GET, path)?.timeout(Duration::from_secs(100))).await?;
+        if reply.is_success() { Ok(reply.body) } else { Err(reply.failure()) }
+    }
+
     /// 读取原件或预览，站内鉴权通过后至多跟随一次无凭据的 HTTPS 跳转
     pub async fn media_response(&self, path: &str) -> Result<Response, Error> {
         let path = self
