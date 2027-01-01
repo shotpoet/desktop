@@ -157,5 +157,222 @@
     "now": "刚刚",
     "minutes": "{count} 分钟前",
     "hours": "{count} 小时前"
+  },
+  "canvas": {
+    "settings": "设置",
+    "showWires": "显示连线",
+    "hideWires": "隐藏连线",
+    "zoom": "画布缩放",
+    "fit": "适合屏幕",
+    "zoomTo": "缩放至 {value}",
+    "map": "小地图",
+    "snap": "网格吸附",
+    "agent": "智能体",
+    "start": {
+      "script": "创建原创剧本",
+      "image": "生成图片",
+      "video": "生成视频",
+      "audio": "生成音频",
+      "hint": "双击画布添加节点，或拖入文件"
+    },
+    "closeTab": "关闭标签",
+    "closeOthers": "关闭其他标签",
+    "list": "全部画布",
+    "cut": "剪辑",
+    "new": "新建画布",
+    "add": "添加节点",
+    "tools": "全部功能",
+    "pin": "固定面板",
+    "unpin": "取消固定",
+    "script": "分镜脚本",
+    "editor": "剪辑器",
+    "fromAssets": "从资产库添加",
+    "create": "创作",
+    "view": "浏览",
+    "options": "画布选项",
+    "labels": "显示名称",
+    "chat": {
+      "title": "新对话",
+      "dock": "停靠到右侧",
+      "float": "悬浮在画布上",
+      "start": "从哪里开始创作？",
+      "breakdown": "拆解剧本，整理分集大纲",
+      "extract": "提取角色、场景和道具",
+      "style": "根据参考图确定视觉风格",
+      "storyboard": "将剧本转成分镜脚本"
+    },
+    "entry": {
+      "imageToImage": "图生图",
+      "upscale": "图片高清",
+      "frames": "首尾帧生成视频",
+      "first": "首帧生成视频",
+      "write": "自己编写内容",
+      "textToVideo": "文生视频",
+      "describe": "图片反推提示词",
+      "music": "文字生音乐",
+      "audioToVideo": "音频生视频",
+      "cancelQueue": "取消排队"
+    },
+    "tool": {
+      "inpaint": "局部重绘",
+      "upscale": "高清",
+      "angle": "多角度",
+      "more": "更多",
+      "write": "编写"
+    },
+    "searchNodes": "搜索节点",
+    "maker": {
+      "chosen": "{label}：{value}",
+      "input": "输入内容",
+      "removeInput": "移除{name}",
+      "fromCanvas": "画布参考",
+      "presets": "预设提示词",
+      "characters": "角色库",
+      "advanced": "高级设置",
+      "scriptHint": "输入剧本，或添加角色参考图",
+      "soundHint": "描述你想要的声音。例如「木门缓慢打开的吱呀声」",
+      "videoHint": "描述镜头运动、人物动作和声音",
+      "imageHint": "描述画面，或上传参考图",
+      "options": "选项",
+      "pickModel": "选择模型",
+      "allModels": "全部",
+      "frequent": "常用",
+      "params": "生成参数",
+      "ratio": "画面比例",
+      "adaptive": "自适应",
+      "count": "生成数量",
+      "sound": "生成音频",
+      "locate": "生成后定位结果",
+      "enterSends": "按回车键生成",
+      "details": "节点详情",
+      "regenerate": "重新生成",
+      "sounds": {
+        "footsteps": "脚步声",
+        "door": "开门声",
+        "rain": "雨声",
+        "wind": "风声",
+        "keyboard": "键盘敲击",
+        "glass": "玻璃碎裂"
+      },
+      "pictures": {
+        "other": "{count} 张"
+      },
+      "clips": {
+        "other": "{count} 个"
+      },
+      "autoWire": "自动连线",
+      "mode": "生成模式",
+      "modes": {
+        "text": "文生视频",
+        "image": "图生视频",
+        "frames": "首尾帧"
+      }
+    },
+    "frame": {
+      "replace": "替换",
+      "remove": "移除"
+    },
+    "wire": {
+      "cut": "断开连接",
+      "update": "查看更新",
+      "unsupported": "不支持此类型",
+      "replace": "替换参考",
+      "timeline": "加入时间线",
+      "into": "输入{name}",
+      "from": "从{name}生成",
+      "context": "添加上下文",
+      "generate": "引用该节点生成",
+      "box": "3D-BOX",
+      "watch": "逐帧拉片",
+      "reference": "参考节点",
+      "as": {
+        "start": "设为首帧",
+        "end": "设为尾帧",
+        "ref": "设为参考图",
+        "video": "设为参考视频",
+        "audio": "设为参考音频",
+        "prompt": "并入提示词"
+      }
+    },
+    "menu": {
+      "copy": "复制节点",
+      "more": "更多操作",
+      "tidy": "自动整理",
+      "save": "保存到我的资产",
+      "subject": "创建主体",
+      "clipboard": "复制到剪贴板",
+      "copied": "已复制到剪贴板",
+      "copyFailed": "无法读取图片"
+    },
+    "tidied": {
+      "title": "已重新排列画布节点",
+      "keep": "保留"
+    }
+  },
+  "guide": {
+    "title": "影视指导",
+    "recommended": "推荐{topic}",
+    "recent": "最近使用",
+    "search": "搜索{topic}",
+    "none": "没有匹配的内容",
+    "noRecent": "还没有使用记录",
+    "style": {
+      "label": "风格",
+      "lead": "画面风格："
+    },
+    "palette": {
+      "label": "配色",
+      "lead": "画面配色：",
+      "jade": "诡秘暗绿",
+      "rain": "雨夜冷青",
+      "lake": "湖畔月蓝",
+      "wheat": "麦田金黄",
+      "desert": "赤沙余晖",
+      "velvet": "丝绒酒红",
+      "dusk": "海岸暮紫",
+      "sand": "风蚀米白",
+      "silver": "银盐黑白",
+      "amber": "琥珀灯影",
+      "alley": "旧城红绿",
+      "neon": "霓虹青粉"
+    },
+    "composition": {
+      "label": "构图",
+      "lead": "画面构图：",
+      "thirds": "三分法",
+      "symmetry": "中心对称",
+      "diagonal": "对角线",
+      "horizon": "水平线",
+      "leading": "引导线",
+      "center": "中心构图",
+      "triangle": "三角构图",
+      "frame": "框架构图",
+      "golden": "黄金分割",
+      "axis": "十字对称",
+      "radial": "放射构图",
+      "cross": "交叉构图"
+    },
+    "pace": {
+      "label": "节奏",
+      "lead": "镜头节奏：",
+      "slow": "舒缓长镜",
+      "steady": "平稳叙事",
+      "building": "渐快",
+      "fast": "快切",
+      "pause": "定格停顿",
+      "slowMotion": "慢动作"
+    },
+    "camera": {
+      "label": "镜头",
+      "lead": "镜头运动：",
+      "static": "固定镜头",
+      "pushIn": "推镜头",
+      "pullBack": "拉镜头",
+      "pan": "摇镜头",
+      "tracking": "跟拍镜头",
+      "orbit": "环绕镜头",
+      "crane": "升镜头",
+      "handheld": "手持晃动"
+    }
   }
 }

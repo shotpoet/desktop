@@ -663,7 +663,7 @@ impl Canvas {
     pub(super) fn sync_dock_area(&mut self, window: &Window, cx: &App) {
         if self.cut.view == CutView::Dock {
             let available = f32::from(window.viewport_size().height);
-            self.size.1 = (available - chrome::TITLE_BAR - self.dock_height(available, cx)).max(1.);
+            self.size.1 = (available - chrome::TITLE_BAR - frame::INSET - self.dock_height(available, cx)).max(1.);
         }
     }
 

@@ -32,6 +32,7 @@ mod close;
 mod controls;
 mod edges;
 mod edit;
+mod frame;
 mod guest;
 mod imports;
 mod inspector;
@@ -71,6 +72,10 @@ impl EventEmitter<CloseCanvas> for Canvas {}
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Panel {
     Add,
+    /// 为草稿新建上游节点
+    Feed,
+    /// 节点的右键菜单
+    Menu,
     Selection,
     Nodes,
     Groups,
@@ -85,7 +90,11 @@ enum Panel {
     Templates,
     Dock,
     Mode,
+    Tools,
 }
+
+/// 属性面板的宽度
+const DETAILS: f32 = 310.;
 
 enum Drag {
     Pan { last: XY, moved: bool, clear_on_click: bool, dismiss_groups: bool },
@@ -168,6 +177,12 @@ pub struct Canvas {
     wire_drop: Option<edit::Landing>,
     branch: Option<edit::Branch>,
     wire_preview: Option<surface::WirePreview>,
+    /// 松手后正在收回的连线
+    returning: Option<edges::Returning>,
+    /// 拖线经过的卡片的侧倾
+    tilt: Option<surface::Tilt>,
+    /// 刚完成的整理
+    tidied: Option<toolbar::Tidied>,
     cutter: edges::Cutter,
     sources: Vec<String>,
     filter: Entity<InputState>,
@@ -177,6 +192,8 @@ pub struct Canvas {
     imports: imports::Imports,
     slots: media::Slots,
     chat_open: bool,
+    /// 选中单个节点时显示右侧的详情面板
+    details: bool,
     assistant: assistant::Assistant,
     viewer: Option<AnyView>,
     public_share: Option<share_output::Dialog>,
@@ -298,7 +315,7 @@ impl Canvas {
             scale: 1.,
             focus_glide: None,
             bounds: Rc::new(Cell::default()),
-            size: (viewport.width.into(), f32::from(viewport.height) - chrome::TITLE_BAR),
+            size: (f32::from(viewport.width) - frame::INSET * 2., f32::from(viewport.height) - chrome::TITLE_BAR - frame::INSET),
             focus,
             member_view: None,
             viewport_dirty: false,
@@ -318,6 +335,9 @@ impl Canvas {
             wire_drop: None,
             branch: None,
             wire_preview: None,
+            returning: None,
+            tilt: None,
+            tidied: None,
             cutter: Default::default(),
             sources: vec![],
             filter,
@@ -327,6 +347,7 @@ impl Canvas {
             imports: imports::Imports::default(),
             slots: Default::default(),
             chat_open: false,
+            details: false,
             assistant: Default::default(),
             viewer: None,
             public_share: None,
@@ -355,6 +376,9 @@ impl Canvas {
         }
         this.sync_agent_access(cx);
         this.load(true, cx);
+        if !this.guest {
+            frame::remember(&this.store, &this.slug, cx);
+        }
         this
     }
 
@@ -434,10 +458,27 @@ impl Canvas {
         }
     }
     fn center(&self) -> XY {
-        ((self.size.0 - self.inspector_width() + 56.) * 0.5, self.size.1 * 0.5)
+        ((self.visible_size().0 + 56.) * 0.5, self.size.1 * 0.5)
     }
+    /// 属性面板及其右边距的宽度
+    fn details_width(&self) -> f32 {
+        let shown = (self.details || self.storyboard_active())
+            && self.selected.len() == 1
+            && self.node_name_input().is_none()
+            && self.boxes.contains_key(&self.selected[0]);
+
+        if shown { DETAILS + frame::INSET } else { 0. }
+    }
+
+    fn show_details(&mut self, cx: &mut Context<Self>) {
+        self.panel = None;
+        self.details = true;
+        cx.notify();
+    }
+
+    /// 画布右侧被悬浮面板占用的宽度：对话面板与属性面板
     fn inspector_width(&self) -> f32 {
-        if self.selected.len() == 1 && self.node_name_input().is_none() && self.boxes.contains_key(&self.selected[0]) { 310. } else { 0. }
+        self.details_width() + self.chat_width()
     }
 
     fn visible_size(&self) -> XY {
@@ -557,271 +598,56 @@ impl Canvas {
 use surface::tool;
 
 impl Canvas {
-    fn topbar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = cx.theme();
-        let ready = !self.board.is_empty();
-        let store = self.store.read(cx);
-        let (sync, warning) = store.library_status();
-        let pending = store.sync.pending;
-        let scanning = store.sync.scanning;
-        let scope = store.account.workspace.as_ref().filter(|_| !self.guest).map(|v| v.name.clone());
-        let mut header = div()
-            .h_flex()
-            .px(px(12.))
-            .gap(px(6.))
-            .items_center()
-            .flex_none()
-            .h(px(chrome::TITLE_BAR))
-            .bg(p.surface)
-            .border_b_1()
-            .border_color(p.border)
-            .child(chrome::traffic_lights())
-            .child(tool("board-close", "chevron-left", "common.back", false, p).on_click(cx.listener(|this, _, _, cx| {
-                this.title.open_agent = None;
-                this.close(cx);
-            })))
-            .child(crate::pages::projects::Kind::Canvas.badge(p))
-            .child(self.board_title(p, cx))
-            .children(scope.map(|name| {
-                div()
-                    .id("canvas-team")
-                    .cursor_pointer()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .max_w(px(120.))
-                    .t_caption()
-                    .text_color(p.secondary)
-                    .rounded(px(8.))
-                    .bg(p.alpha1)
-                    .px(px(8.))
-                    .py(px(4.))
-                    .hover(|s| s.bg(p.surface_hover))
-                    .child(ui::icon("group", 14, p.secondary))
-                    .child(div().min_w_0().truncate().child(name))
-                    .on_click(cx.listener(|this, _, _, cx| this.open_team(cx)))
-            }))
-            .when(ready && !self.read_only && self.agent_enabled(cx), |d| d.child(self.assistant_entry(p, cx)))
-            .child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag));
-        if ready && self.guest_notes.any() {
-            header = header.child(button::outline("guest-notes", t("canvasGuest.title")).small().on_click(cx.listener(
-                |this, _, window, cx| {
-                    if !this.denied && this.guest_notes.any() {
-                        this.retain_rename(None, cx);
-                        this.guest_notes.open = true;
-                        this.focus.focus(window, cx);
-                        cx.notify();
-                    }
-                },
-            )));
-        }
-        if ready && self.guest {
-            let access = if self.read_only { "canvas.share.view" } else { "canvas.share.edit" };
-            header = header.child(div().t_caption().text_color(p.secondary).child(t(access))).when(self.sign_in, |d| {
-                d.child(
-                    button::primary("canvas-guest-sign-in", t("canvas.share.signIn"))
-                        .small()
-                        .on_click(cx.listener(|this, _, _, cx| this.request_close(close::Destination::SignIn, None, cx))),
-                )
-            });
-        }
-        if ready && !self.read_only {
-            let status = if warning { p.warning } else { p.secondary };
-            let mode = if self.auto { "canvas.header.auto" } else { "canvas.header.free" };
-            header = header
-                .child(
-                    tool("board-undo", "undo", "canvas.history.undo", false, p)
-                        .on_click(cx.listener(|this, _, _, cx| this.history(true, cx))),
-                )
-                .child(
-                    tool("board-redo", "redo", "canvas.history.redo", false, p)
-                        .on_click(cx.listener(|this, _, _, cx| this.history(false, cx))),
-                )
-                .child(
-                    button::outline("board-mode", t(mode))
-                        .small()
-                        .icon(if self.auto { "layout-auto" } else { "layout-free" })
-                        .on_click(cx.listener(|this, _, window, cx| this.open_panel(Panel::Mode, window, cx))),
-                )
-                .when(self.owner(), |d| {
-                    d.child(
-                        tool("board-cut", "agent-editing", "canvas.cut.title", self.cut.open(), p)
-                            .on_click(cx.listener(|this, _, window, cx| this.toggle_cut(false, window, cx))),
-                    )
-                    .children(self.run_control(window, cx))
-                    .child(div().h(px(20.)).w(px(1.)).mx(px(4.)).bg(p.border))
-                    .child(
-                        div()
-                            .id("board-library")
-                            .h_flex()
-                            .h(px(32.))
-                            .px(px(8.))
-                            .gap(px(6.))
-                            .items_center()
-                            .cursor_pointer()
-                            .rounded(px(10.))
-                            .hover(|d| d.bg(p.alpha1))
-                            .text_color(status)
-                            .t_caption()
-                            .child(icon(if pending > 0 || scanning { "sync" } else { "download" }, 16, status))
-                            .when(self.size.0 > 1060., |d| d.child(t("nav.folder")))
-                            .when(pending > 0, |d| d.child(pending.to_string()))
-                            .when(warning, |d| d.child(div().size(px(6.)).rounded_full().bg(p.warning)))
-                            .tooltip(ui::tooltip::text(sync))
-                            .on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |_, cx| cx.emit(OpenLibrary)))),
-                    )
-                })
-                .child(self.live_toolbar(window, cx));
-        }
-        header.child(chrome::window_controls()).into_any_element()
-    }
-
-    // 对话面板从左侧展开，入口紧跟画布名称
-    fn assistant_entry(&self, p: Palette, cx: &Context<Self>) -> AnyElement {
-        let on = self.chat_open;
-        div()
-            .id("board-agent")
-            .h_flex()
-            .flex_none()
-            .items_center()
-            .h(px(30.))
-            .ml(px(6.))
-            .px(px(10.))
-            .gap(px(6.))
-            .rounded(px(10.))
-            .cursor_pointer()
-            .t_small()
-            .bg(if on { p.accent } else { p.alpha1 })
-            .text_color(if on { p.inverse } else { p.primary })
-            .when(!on, |d| d.hover(|d| d.bg(p.surface_hover)))
-            .child(icon("nav-agent", 16, if on { p.inverse } else { p.accent }))
-            .child(t("nav.agent"))
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_assistant(cx)))
-            .into_any_element()
-    }
-
     fn position_toast(&self, window: &Window, controls: bool, cx: &mut App) {
         let dock = if self.cut.open() && !self.cut.full() && !self.studio.editing() {
-            (f32::from(window.viewport_size().height) - chrome::TITLE_BAR - self.size.1).max(0.)
+            (f32::from(window.viewport_size().height) - chrome::TITLE_BAR - frame::INSET - self.size.1).max(0.)
         } else {
             0.
         };
         let mut margins = Edges { left: 16., right: 16., top: 16., bottom: dock + 16. };
         if controls {
-            let mut area = self.overlay_area();
-            if let Some(map) = self.map_bounds() {
-                // 缩略图左侧放不下常用提示时，改在图上方显示
-                let free = map.x - area.x - 16.;
-                if free >= 280. || map.y < 96. {
-                    area.w = free;
-                } else {
-                    area.h = map.y - area.y - 16.;
-                }
-            }
-            margins.left = f32::from(self.bounds.get().origin.x) + area.x;
-            margins.right = self.size.0 - area.x - area.w;
-            margins.bottom = dock + self.size.1 - area.y - area.h;
+            let area = self.overlay_area();
+            let left = f32::from(self.bounds.get().origin.x);
+            margins.left = left + area.x;
+            margins.right = f32::from(window.viewport_size().width) - left - area.x - area.w;
+            margins.bottom = dock + frame::INSET + self.size.1 - area.y - area.h;
         }
         toast::set_margins(cx, margins);
-    }
-
-    fn controls(&self, p: Palette, cx: &Context<Self>) -> AnyElement {
-        let mut hud = div()
-            .id("board-view")
-            .absolute()
-            .bottom(px(self.hud_bottom()))
-            .right(px(self.inspector_width() + self.hud_right()))
-            .h_flex()
-            .items_center()
-            .p(px(4.))
-            .rounded(px(14.))
-            .bg(p.surface)
-            .shadow(p.tile())
-            .occlude();
-        if !self.selected.is_empty() && !self.read_only {
-            let count = if self.owner() && self.selected.len() == 1 { self.clips().len() } else { 0 };
-            hud = hud
-                .when(count > 0, |d| {
-                    d.child(
-                        surface::named_tool("board-to-cut", "agent-editing", crate::canvas::cut::label(count, cx), false, p)
-                            .on_click(cx.listener(|this, _, window, cx| this.toggle_cut(true, window, cx))),
-                    )
-                })
-                .child(tool("board-continue", "plus", "canvas.menu.continue", false, p).on_click(cx.listener(
-                    |this, event: &ClickEvent, _, cx| {
-                        this.branch_menu(this.selected.clone(), this.local(event.position()), false, None, cx);
-                    },
-                )))
-                .child(tool("board-more", "more", "canvas.tools.title", false, p).on_click(cx.listener(
-                    |this, event: &ClickEvent, window, cx| {
-                        this.open_panel(Panel::Selection, window, cx);
-                        this.anchor = this.panel.map(|_| this.local(event.position()));
-                    },
-                )))
-                .child(div().mx(px(4.)).w(px(1.)).h(px(16.)).bg(p.border));
-        }
-        hud.when(self.size.0 >= 768., |hud| {
-            hud.child(
-                tool(
-                    "board-map",
-                    "map",
-                    if self.tools.minimap { "canvas.minimap.hide" } else { "canvas.minimap.show" },
-                    self.tools.minimap,
-                    p,
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_map(cx))),
-            )
-        })
-        .child(tool("board-fit", "fit", "canvas.hud.fitAll", false, p).on_click(cx.listener(|this, _, _, cx| {
-            this.show(false, cx);
-        })))
-        .child(
-            tool("board-minus", "minus", "canvas.hud.zoomOut", false, p)
-                .on_click(cx.listener(|this, _, _, cx| this.zoom(this.center(), this.scale / 1.2, cx))),
-        )
-        .child(
-            div()
-                .id("board-actual")
-                .relative()
-                .h(px(32.))
-                .h_flex()
-                .items_center()
-                .cursor_pointer()
-                .t_caption_strong()
-                .tabular()
-                .rounded(px(8.))
-                .hover(|s| s.bg(p.surface_hover))
-                .px(px(5.))
-                .child(self.controls.zoom.track())
-                .child(format!("{:.0}%", self.scale * 100.))
-                .tooltip(ui::tooltip::text(t("canvas.hud.zoomLevel")))
-                .on_click(cx.listener(|this, _, _, cx| this.zoom_menu(cx))),
-        )
-        .child(
-            tool("board-plus", "plus", "canvas.hud.zoomIn", false, p)
-                .on_click(cx.listener(|this, _, _, cx| this.zoom(this.center(), this.scale * 1.2, cx))),
-        )
-        .into_any_element()
     }
 }
 
 impl Canvas {
     /// 检查器、面板与查看器。画布和素材视图共用，`alone` 表示没有打开结果图库
     fn overlays(&mut self, mut area: Div, alone: bool, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        if self.inspector_width() > 0.
+        if self.details_width() > 0.
             && !matches!(self.drag, Some(Drag::Select { .. }))
             && !self.moving_cards()
             && !matches!(self.inspector.pending_reveal, Some((true, _)))
         {
-            area = area.child(div().absolute().top_0().bottom_0().right_0().w(px(310.)).occlude().child(self.inspector(window, cx)));
+            area = area.child(
+                div()
+                    .absolute()
+                    .top(px(frame::INSET))
+                    .bottom(px(frame::INSET))
+                    .right(px(self.chat_width() + frame::INSET))
+                    .w(px(DETAILS))
+                    .rounded(px(20.))
+                    .border_1()
+                    .border_color(p.border)
+                    .bg(p.surface)
+                    .shadow(p.rail())
+                    .overflow_hidden()
+                    .occlude()
+                    .child(self.inspector(window, cx)),
+            );
         }
-        area = area.children(self.recovery_notice(cx));
+        area = area.children(self.maker_popup(window, cx)).children(self.inspector_popup(window, cx)).children(self.recovery_notice(cx));
         if let Some(panel) = self.panel {
             area = area.child(self.panel_view(panel, window, cx));
         }
         if self.failed && self.panel.is_none() {
             area = area.child(
-                div().absolute().top(px(12.)).left(px(84.)).child(
+                div().absolute().top(px(12.)).left(px(72.)).child(
                     button::outline("refresh-board", t("common.retry"))
                         .icon("sync")
                         .on_click(cx.listener(|this, _, _, cx| this.retry_board(cx))),
@@ -884,9 +710,17 @@ impl Render for Canvas {
             self.playback.clear(cx);
             return table;
         }
+        if let [id] = self.selected.as_slice()
+            && let Some(node) = self.node(id).cloned()
+        {
+            self.bind_selected(&node, window, cx);
+            self.follow_upscale(&node, window, cx);
+        }
         self.sync_follow(window);
+        self.follow_results(window, cx);
         self.sync_extractor(cx);
         let gallery = self.sync_gallery(cx);
+        let chat = self.chat_open && self.chat_ready(cx);
         self.sync_playback(cx);
         let mut area = div()
             .relative()
@@ -898,7 +732,8 @@ impl Render for Canvas {
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| this.move_tools(e, cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.release_tools(cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.release_tools(cx)));
-        let selection_tools = self.selection_tools(window, cx);
+        let selection_tools = self.selection_tools(window, cx).or_else(|| self.node_bar(window, cx));
+        let maker = self.maker_view(window, cx);
         let mut controls_visible = false;
         if self.board.is_empty() || (self.failed && self.nodes.is_empty()) {
             area = area
@@ -923,35 +758,52 @@ impl Render for Canvas {
         } else if !self.studio.editing() && !self.cut.full() {
             controls_visible = true;
             self.load_video_poster(cx);
-            area = area.child(self.surface(p, cx));
+            self.glide_tidied(window, cx);
+            area = area.child(self.surface(p, window, cx));
             let comments = self.comment_popovers(cx);
             if self.nodes.is_empty() && self.frames.is_empty() && !self.read_only && !self.busy && !self.commenting() && comments.is_none()
             {
-                area = area.child(
-                    div().absolute().left(px(self.size.0 / 2. - 72.)).top(px(self.size.1 / 2. - 18.)).child(
-                        button::primary("board-first", t("canvas.menu.newNode"))
-                            .icon("plus")
-                            .on_click(cx.listener(|this, _, window, cx| this.open_panel(Panel::Add, window, cx))),
-                    ),
-                );
+                self.fetch_fixed_models(cx);
+                area = area.child(self.empty_board(p, cx));
             }
             area = area.child(self.live_overlay(window, cx)).child(self.toolbar(p, cx)).child(self.controls(p, cx));
             if self.group_panel_rect().is_some() {
                 area = area.child(self.panel_view(Panel::Groups, window, cx));
             }
             area = area
-                .children(self.canvas_account(window, cx))
+                .when(!chat && !self.read_only && self.agent_enabled(cx), |area| area.child(self.assistant_entry(p, cx)))
                 .children(self.map_view(p, cx))
+                .children(maker)
                 .children(selection_tools)
+                .children(self.tidied_bar(p, cx))
                 .children(comments)
                 .children(self.control_popup(window, cx));
             area = self.overlays(area, gallery.is_none(), p, window, cx);
         }
         self.position_toast(window, controls_visible, cx);
-        let mut content = div().h_flex().flex_1().min_h_0();
-        if self.chat_open && self.agent_enabled(cx) && !self.studio.editing() && !self.cut.full() {
-            content = content.child(self.assistant_panel(window, cx));
-        }
+        area = area.child(frame::corners(p));
+        let content = div().h_flex().flex_1().min_h_0().px(px(frame::INSET)).pb(px(frame::INSET)).bg(p.surface);
+        // 收起时先淡出再移除
+        let shown = ui::motion::tween(window, "canvas-chat", if chat { 1. } else { 0. }, 320, ui::motion::cubic_out);
+        let panel = (chat || (shown > 0.01 && self.chat_ready(cx))).then(|| {
+            let docked = self.assistant.docked();
+            let width = self.chat_panel_width(window);
+
+            div()
+                .id("canvas-chat-frame")
+                .relative()
+                .left(px(20. * (1. - shown)))
+                .opacity(shown)
+                .w(px(width))
+                .h_full()
+                .flex_none()
+                .when(docked, |panel| panel.ml(px(frame::INSET)))
+                .child(self.assistant_panel(window, cx))
+        });
+        let (floating, beside) = if self.assistant.docked() { (None, panel) } else { (panel, None) };
+        area = area.children(
+            floating.map(|panel| div().absolute().top(px(frame::INSET)).right(px(frame::INSET)).bottom(px(frame::INSET)).child(panel)),
+        );
         let canvas = div()
             .id("native-canvas")
             .relative()
@@ -1107,7 +959,9 @@ impl Render for Canvas {
                     cx.notify();
                 }
             }))
-            .when(!self.cut.full() && !self.studio.editing(), |d| d.child(self.topbar(window, cx)).child(content.child(area)))
+            .when(!self.cut.full() && !self.studio.editing(), |d| {
+                d.child(self.topbar(window, cx)).child(content.child(area).children(beside))
+            })
             .when(!self.studio.editing(), |d| d.children(self.cut_view(window, cx)).children(self.resize_cut(cx)))
             .children(self.resize_chat(cx))
             .children(self.photo_view(window, cx))
@@ -1122,6 +976,7 @@ impl Render for Canvas {
             .children(gallery)
             .children(self.transfer_dialog(window, cx))
             .children(self.preset_view(window, cx))
+            .children(self.maker_dialog())
             .children(self.public_share_view(cx))
             .into_any_element()
     }

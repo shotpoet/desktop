@@ -78,6 +78,10 @@ pub(super) struct Assistant {
 }
 
 impl Assistant {
+    pub(super) fn docked(&self) -> bool {
+        self.layout.docked
+    }
+
     pub(super) fn pause_current_queue(&mut self) {
         self.locate = None;
         self.models.tab = None;
@@ -523,25 +527,108 @@ impl Canvas {
         .detach();
     }
 
+    /// 空对话的四条建议，点击后写入输入框
+    fn openings(&self, p: Palette, cx: &Context<Self>) -> Vec<AnyElement> {
+        [
+            ("breakdown", "agent-script", "desktop.canvas.chat.breakdown"),
+            ("extract", "cube", "desktop.canvas.chat.extract"),
+            ("style", "palette", "desktop.canvas.chat.style"),
+            ("storyboard", "clapper", "desktop.canvas.chat.storyboard"),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (id, glyph, label))| {
+            let text = t(label);
+
+            crate::ui::motion::enter(
+                ("canvas-chat-opening", index),
+                index + 1,
+                div()
+                    .id(SharedString::from(format!("canvas-chat-opening-{id}")))
+                    .h_flex()
+                    .items_center()
+                    .h(px(36.))
+                    .px(px(12.))
+                    .gap(px(6.))
+                    .rounded(px(8.))
+                    .bg(p.background)
+                    .t_body()
+                    .cursor_pointer()
+                    .hover(|item| item.bg(p.surface_hover))
+                    .active(|item| item.bg(p.surface_pressed))
+                    .child(icon(glyph, 20, p.tertiary))
+                    .child(text.clone())
+                    .child(icon("suggestion", 20, p.tertiary))
+                    .on_click(cx.listener(move |this, _, window, cx| this.draft_opening(&text, window, cx))),
+            )
+            .into_any_element()
+        })
+        .collect()
+    }
+
+    fn draft_opening(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = self.assistant.composer.input.clone().filter(|_| !self.assistant.saving) else { return };
+        editor.update(cx, |editor, cx| {
+            editor.set_value(text.to_owned(), window, cx);
+            editor.set_cursor_position(
+                gpui_kit::component::input::Position { line: 0, character: text.encode_utf16().count() as u32 },
+                window,
+                cx,
+            );
+            editor.focus(window, cx);
+        });
+        cx.notify();
+    }
+
     pub(super) fn assistant_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.init_assistant(window, cx);
         self.finish_locate(cx);
         self.assistant.sync_log();
         let p = cx.theme();
         let state = &self.assistant;
-        let width = state.layout.width(window.viewport_size().width.into(), self.inspector_width());
+        let width = self.chat_panel_width(window);
         let grip = self.chat_grip(width, cx);
-        let title = state.session().map(session_title).unwrap_or_else(|| t("agent.chat.sessionTitle"));
+        let title =
+            state.session().filter(|session| !session.title.is_empty()).map_or_else(|| t("desktop.canvas.chat.title"), session_title);
         let unread = !state.activity.unread.is_empty();
         let history = if unread { "canvasAgent.activity.sessions" } else { "agent.chat.sessions" };
+        let docked = state.docked();
+        let action = |id: &'static str, glyph: &str, tip: String, on: bool| {
+            div()
+                .id(id)
+                .relative()
+                .size(px(36.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8.))
+                .cursor_pointer()
+                .when(on, |button| button.bg(p.surface_hover))
+                .hover(|button| button.bg(p.surface_hover))
+                .active(|button| button.bg(p.surface_pressed))
+                .child(icon(glyph, 20, if on { p.primary } else { p.secondary }))
+                .tooltip(tooltip::text(tip))
+        };
+        let toggle = cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.assistant.menu = !this.assistant.menu;
+            if this.assistant.menu {
+                this.read_conversations(cx);
+            }
+            cx.notify();
+        });
+        let toggle = Rc::new(toggle);
+        let open = toggle.clone();
         let mut panel = div()
             .id("canvas-assistant")
             .relative()
-            .w(px(width))
-            .h_full()
-            .flex_none()
+            .size_full()
             .v_flex()
+            .rounded(px(20.))
+            .border_1()
+            .border_color(p.border)
             .bg(p.surface)
+            .when(!docked, |panel| panel.shadow(p.rail()))
             .text_color(p.primary)
             .occlude()
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
@@ -557,28 +644,46 @@ impl Canvas {
                     .h_flex()
                     .items_center()
                     .flex_none()
-                    .h(px(52.))
-                    .pl(px(16.))
-                    .pr(px(8.))
-                    .gap(px(4.))
-                    .child(div().flex_1().min_w_0().truncate().t_body_strong().child(title))
+                    .h(px(59.))
+                    .px(px(11.))
+                    .gap(px(8.))
                     .child(
-                        super::live::action("canvas-chat-add", "chat-plus", "agent.chat.newSession", p)
+                        div().flex_1().min_w_0().h_flex().child(
+                            div()
+                                .id("canvas-chat-title")
+                                .h_flex()
+                                .items_center()
+                                .min_w_0()
+                                .h(px(36.))
+                                .px(px(8.))
+                                .gap(px(8.))
+                                .rounded(px(6.))
+                                .cursor_pointer()
+                                .hover(|title| title.bg(p.surface_hover))
+                                .child(div().min_w_0().truncate().t_heading().child(title))
+                                .child(icon("chevron-down", 16, p.primary))
+                                .on_click(move |event, window, cx| open(event, window, cx)),
+                        ),
+                    )
+                    .child(
+                        action("canvas-chat-add", "chat-plus", t("agent.chat.newSession"), false)
                             .on_click(cx.listener(|this, _, window, cx| this.assistant_action(ChatAction::Create, window, cx))),
                     )
                     .child(
-                        super::live::action("canvas-chat-menu", "history", history, p)
-                            .relative()
-                            .when(unread, |d| d.child(div().absolute().top(px(2.)).right(px(2.)).size(px(6.)).rounded_full().bg(p.accent)))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.assistant.menu = !this.assistant.menu;
-                                if this.assistant.menu {
-                                    this.read_conversations(cx);
-                                }
-                                cx.notify();
-                            })),
+                        action("canvas-chat-menu", "history", t(history), state.menu)
+                            .when(unread, |d| d.child(div().absolute().top(px(6.)).right(px(6.)).size(px(6.)).rounded_full().bg(p.accent)))
+                            .on_click(move |event, window, cx| toggle(event, window, cx)),
                     )
-                    .child(super::live::action("canvas-chat-hide", "panel-collapse", "agent.chat.collapse", p).on_click(cx.listener(
+                    .child(
+                        action(
+                            "canvas-chat-dock",
+                            "panel-right",
+                            t(if docked { "desktop.canvas.chat.float" } else { "desktop.canvas.chat.dock" }),
+                            docked,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.dock_assistant(cx))),
+                    )
+                    .child(action("canvas-chat-hide", "minus", t("agent.chat.collapse"), false).on_click(cx.listener(
                         |this, _, window, cx| {
                             this.toggle_assistant(cx);
                             this.focus.focus(window, cx);
@@ -647,11 +752,14 @@ impl Canvas {
                 div()
                     .size_full()
                     .v_flex()
+                    .items_center()
                     .justify_center()
-                    .px(px(10.))
-                    .gap(px(10.))
-                    .child(div().t_title().child(t("canvas.chat.emptyTitle")))
-                    .child(div().t_body().text_color(p.secondary).child(t("canvas.chat.emptyText"))),
+                    .pt(px(38.))
+                    .child(
+                        img(if p.dark { "illustrations/quill-dark.webp" } else { "illustrations/quill-light.webp" }).w(px(72.)).h(px(70.)),
+                    )
+                    .child(div().mt(px(15.)).t_display().text_center().child(t("desktop.canvas.chat.start")))
+                    .child(div().mt(px(24.)).v_flex().items_center().gap(px(8.)).children(self.openings(p, cx))),
             );
         }
         for row in timeline::rows(&state.history()) {

@@ -1,15 +1,21 @@
 //! 视口、节点、连接端口与画框。鼠标位置统一换算成画布坐标再做命中测试
 
+mod blank;
 mod card;
+mod guides;
 mod header;
 mod ports;
 mod preview;
+pub(super) mod prose;
 mod resize;
+mod tilt;
 
+pub(super) use blank::Framing;
 pub(super) use header::node_icon;
 pub(super) use ports::Port;
 pub(super) use preview::WirePreview;
 pub(super) use resize::Resize;
+pub(super) use tilt::Tilt;
 
 use super::*;
 use std::time::Instant;
@@ -74,8 +80,13 @@ pub(super) fn named_tool(id: impl Into<ElementId>, glyph: &str, label: String, o
 }
 
 impl Canvas {
+    /// 节点内文字的缩放：50% 到 100% 之间保持原字号，再小时随画面缩小，放大时随画面放大
+    pub(super) fn text_scale(&self) -> f32 {
+        if self.scale > 1. { self.scale } else { (self.scale / 0.5).min(1.) }
+    }
+
     /// 低于 30% 时，标题、选框和端口随画面一起缩小
-    fn node_ui_scale(&self) -> f32 {
+    pub(super) fn node_ui_scale(&self) -> f32 {
         (self.scale / 0.3).min(1.)
     }
 
@@ -197,12 +208,12 @@ impl Canvas {
                 if !self.selected.contains(&id) {
                     self.select(vec![id], cx);
                 }
-                self.panel = Some(Panel::Selection);
+                self.panel = Some(if self.read_only { Panel::Selection } else { Panel::Menu });
                 self.anchor = Some(pos);
             } else if let Some(port) = self.node(&id).and_then(|node| self.hit_port(node, r, world)) {
                 self.flush_inspector(cx);
                 let sources = self.wire_sources(&id, port);
-                self.wire_preview = if !self.auto && port == Port::Output { self.preview_wire(&sources, world, cx) } else { None };
+                self.wire_preview = if !self.auto && port == Port::Output { self.preview_wire(&sources, world) } else { None };
                 self.drag = Some(Drag::Wire { source: id, sources, start: pos, moved: false, end: world, left: port == Port::Input, port });
             } else if multi {
                 let mut next = self.selected.clone();
@@ -235,7 +246,7 @@ impl Canvas {
         } else if event.button == MouseButton::Right || event.click_count >= 2 {
             self.select(vec![], cx);
             if self.read_only {
-                self.panel = Some(Panel::Add);
+                self.panel = Some(Panel::Tools);
                 self.sources.clear();
                 self.anchor = Some(pos);
             } else {
@@ -296,6 +307,7 @@ impl Canvas {
 
     fn drag_to(&mut self, pos: XY, cx: &mut Context<Self>) {
         let world = self.world(pos.0, pos.1);
+        let view = self.world_view();
         match &mut self.drag {
             None => return,
             Some(Drag::Pan { last, moved, .. }) => {
@@ -339,7 +351,14 @@ impl Canvas {
                     return;
                 }
                 let Some(base) = original.get(node) else { return };
-                let (dx, dy) = (snap(base.x + x / self.scale) - base.x, snap(base.y + y / self.scale) - base.y);
+                let align = |n: f32| if self.tools.snap { snap(n) } else { n.round() };
+                let (mut dx, mut dy) = (align(base.x + x / self.scale) - base.x, align(base.y + y / self.scale) - base.y);
+                if self.tools.snap {
+                    let loose = Rect { x: base.x + x / self.scale, y: base.y + y / self.scale, ..*base };
+                    let (across, down) = guides::pull(loose, &self.boxes, original, view, self.scale);
+                    dx = across.map_or(dx, |gap| loose.x + gap - base.x);
+                    dy = down.map_or(dy, |gap| loose.y + gap - base.y);
+                }
                 *offset = Some((dx, dy));
                 self.card_press = None;
                 self.inspector.pending_reveal = None;
@@ -447,6 +466,13 @@ impl Canvas {
                 let inward = port == Port::Input;
                 let version = inward && self.node(&source).is_some_and(|n| self.can_fork_version(n));
                 let hit = moved.then(|| self.wire_hit(&source, world)).flatten();
+                if let Some(id) = hit.as_deref().filter(|id| *id != source) {
+                    let joined = matches!(
+                        self.wire_action(&source, port, id),
+                        WireAction::Version | WireAction::Reverse | WireAction::Append | WireAction::Cut | WireAction::Continue
+                    );
+                    self.return_wire(&source, port, world, joined.then_some(id), cx);
+                }
                 match hit.as_ref().map(|id| (id, self.wire_action(&source, port, id))) {
                     Some((target, WireAction::Version)) => {
                         if let Some(link) = self.node(target).map(edit::input) {
@@ -496,8 +522,12 @@ impl Canvas {
                         {
                             let point = if moved { world } else { (rect.x - 160., rect.y + rect.h / 2.) };
                             self.select(vec![source], cx);
-                            self.open_inputs(version, window, cx);
-                            self.wire_drop = (!self.auto).then_some(edit::Landing { point, left });
+                            if version {
+                                self.open_inputs(true, window, cx);
+                                self.wire_drop = (!self.auto).then_some(edit::Landing { point, left });
+                            } else {
+                                self.feed_menu(edit::Landing { point, left: left || !moved }, (!moved).then_some(pos), cx);
+                            }
                         } else {
                             toast::error(cx, t(if self.owner() { "canvas.wire.refused" } else { "canvas.share.ownerOnly" }));
                         }
@@ -541,13 +571,14 @@ impl Canvas {
 
     fn backdrop(&self, p: Palette, lines: Rc<Vec<edges::Line>>) -> impl IntoElement {
         let pan = self.camera;
-        let mut step = 24. * self.scale;
-        while step < 14. {
+        let mut step = 15. * self.scale;
+        while step < 12. {
             step *= 2.;
         }
-        while step > 32. {
+        while step > 24. {
             step /= 2.;
         }
+        let dot = if p.dark { rgba(0xFFFFFF0D) } else { rgba(0x0000000D) };
         let measure = self.bounds.clone();
         canvas(
             move |bounds, _, _| measure.set(bounds),
@@ -559,7 +590,7 @@ impl Canvas {
                 while y < h {
                     let mut x = pan.0.rem_euclid(step);
                     while x < w {
-                        window.paint_quad(fill(Bounds::new(at(x, y), size(px(1.8), px(1.8))), p.alpha2).corner_radii(px(1.)));
+                        window.paint_quad(fill(Bounds::new(at(x, y), size(px(3.), px(3.))), dot));
                         x += step;
                     }
                     y += step;
@@ -573,25 +604,87 @@ impl Canvas {
         .size_full()
     }
 
-    pub(super) fn surface(&mut self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+    /// 拖线悬在节点上时的判定，与松手时的处理一致
+    fn aim(&self, hit: Option<&str>, cx: &App) -> Option<edges::Aim> {
+        let Some(Drag::Wire { source, port, end, .. }) = &self.drag else { return None };
+        let id = hit.filter(|id| *id != source)?;
+        let verdict = match self.wire_action(source, *port, id) {
+            WireAction::Refused if self.auto => return None,
+            WireAction::Refused => Err(t("desktop.canvas.wire.unsupported")),
+            WireAction::Cycle => Err(t("canvas.wire.loop")),
+            WireAction::Queued => Err(t("canvas.run.locked")),
+            WireAction::Append => self.wire_role(source, id, cx),
+            WireAction::Reverse => self.wire_role(id, source, cx),
+            WireAction::Cut => Ok(t("desktop.canvas.wire.timeline")),
+            WireAction::Version => Ok(t("canvas.plus.newSource")),
+            WireAction::Continue => Ok(t("canvas.plus.continue")),
+        };
+        Some(edges::Aim { id: id.to_owned(), snapped: self.aim_snaps(source, *port, id, *end), verdict })
+    }
+
+    /// 拖线时指针处的光点。经过空白处时为加号，右侧说明松手后的结果
+    fn wire_cursor(&self, over: bool, p: Palette) -> Option<AnyElement> {
+        let (at, source, port) = match &self.drag {
+            Some(Drag::Wire { source, end, port, moved: true, .. }) => (*end, source, *port),
+            _ => {
+                let drop = self.wire_drop?;
+                match self.panel {
+                    Some(Panel::Feed) => (drop.point, self.selected.first()?, Port::Input),
+                    Some(Panel::Add) => (drop.point, self.sources.last()?, Port::Output),
+                    _ => return None,
+                }
+            }
+        };
+        let (x, y) = self.screen(at.0, at.1);
+        let spot = |side: f32| {
+            div()
+                .absolute()
+                .left(px(x - side / 2.))
+                .top(px(y - side / 2.))
+                .size(px(side))
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+        };
+        if over {
+            return Some(spot(24.).bg(p.accent.opacity(0.13)).into_any_element());
+        }
+        let hint = ports::port_hint(self.node(source)?, port);
+        Some(
+            spot(22.)
+                .bg(p.surface)
+                .border_1()
+                .border_color(p.accent)
+                .child(icon("plus", 16, p.accent))
+                .when(self.drag.is_some(), |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .left(px(42.))
+                            .top(px(0.))
+                            .whitespace_nowrap()
+                            .t_small()
+                            .line_height(px(20.))
+                            .text_color(p.secondary)
+                            .child(hint),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
+
+    pub(super) fn surface(&mut self, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let hit = match &self.drag {
             Some(Drag::Wire { source, moved: true, end, .. }) => self.wire_hit(source, *end),
             _ => None,
         };
-        let preview = self.placed_wire_preview(hit.is_none());
-        let target = match (&self.drag, hit.as_deref()) {
-            (Some(Drag::Wire { source, port, .. }), Some(id)) if source != id => {
-                let action = self.wire_action(source, *port, id);
-                match action {
-                    WireAction::Refused if self.auto => None,
-                    WireAction::Cycle | WireAction::Queued | WireAction::Refused => Some((id, false)),
-                    _ => Some((id, true)),
-                }
-            }
-            _ => None,
-        };
-        let landing = target.and_then(|(id, valid)| valid.then(|| self.boxes[id]));
-        let (lines, labels) = self.edges(preview.map(|(rect, _)| rect), landing, p, cx);
+        let preview = self.placed_wire_preview();
+        let aim = self.aim(hit.as_deref(), cx);
+        self.lean_card(aim.as_ref(), window, cx);
+        self.settle_wire(window);
+        let target = aim.as_ref().map(|aim| (aim.id.as_str(), aim.verdict.is_ok()));
+        let (lines, labels) = self.edges(preview.map(|(rect, _)| rect), aim.as_ref(), p, cx);
         let lines = Rc::new(lines);
         let hover_lines = lines.clone();
         let mut stage = div()
@@ -599,11 +692,11 @@ impl Canvas {
             .relative()
             .size_full()
             .overflow_hidden()
-            .bg(p.background)
+            .bg(p.board())
             .when(self.space || self.hand, |d| d.cursor(CursorStyle::OpenHand))
             .when(self.moving_cards() || matches!(self.drag, Some(Drag::Pan { .. })), |d| d.cursor(CursorStyle::ClosedHand))
             .when(matches!(self.drag, Some(Drag::Wire { .. })), |d| {
-                d.cursor(if matches!(target, Some((_, false))) { CursorStyle::OperationNotAllowed } else { CursorStyle::Crosshair })
+                d.cursor(if matches!(target, Some((_, false))) { CursorStyle::OperationNotAllowed } else { CursorStyle::Arrow })
             })
             .capture_any_mouse_down(cx.listener(|this, e, window, cx| this.capture_card_click(e, window, cx)))
             .on_hover(cx.listener(|this, over: &bool, _, cx| {
@@ -667,7 +760,6 @@ impl Canvas {
         for frame in &self.frames {
             stage = stage.children(self.frame_backdrop(frame, leaving.contains(key(frame)), p));
         }
-        stage = stage.children(labels);
         let mut tags: HashMap<&str, Vec<&Value>> = HashMap::new();
         for group in &self.groups {
             for id in array(&group["members"]).iter().filter_map(Value::as_str) {
@@ -699,7 +791,7 @@ impl Canvas {
                 *counts.entry(id).or_default() += 1;
             }
         }
-        stage = stage.children(selected_card).children(self.upload_cards(p, cx));
+        stage = stage.children(selected_card).children(self.upload_cards(p, cx)).children(labels);
         for frame in &self.frames {
             stage = stage.children(self.frame_surface(frame, counts.get(key(frame)).copied().unwrap_or(0), p, cx));
         }
@@ -707,6 +799,7 @@ impl Canvas {
         if let Some((rect, glyph)) = preview {
             stage = stage.child(self.wire_card(rect, glyph, p));
         }
+        stage = stage.children(self.guides(p)).children(self.wire_cursor(target.is_some(), p));
         if let Some(Drag::Select { start, end: Some(end), .. }) = self.drag {
             let area = Rect::between(start, end);
             stage = stage.child(

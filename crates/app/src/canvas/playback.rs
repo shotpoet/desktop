@@ -18,6 +18,23 @@ struct Track {
     audio: bool,
 }
 
+/// 画面左下角的说明：时长与首尾帧
+pub(super) fn picture_tag(text: String, p: Palette) -> Div {
+    div()
+        .absolute()
+        .left(px(10.))
+        .bottom(px(10.))
+        .h(px(24.))
+        .px(px(6.))
+        .flex()
+        .items_center()
+        .rounded(px(6.))
+        .bg(p.shade())
+        .t_caption_strong()
+        .text_color(p.on_image)
+        .child(text)
+}
+
 /// 节点在屏幕上的尺寸够不够显示波形与按钮
 fn roomy((w, h): XY) -> bool {
     w >= 92. && h >= 54.
@@ -73,7 +90,6 @@ struct Card {
     size: XY,
     radius: f32,
     selected: bool,
-    capture: bool,
     playing: bool,
     failed: bool,
     muted: bool,
@@ -176,7 +192,12 @@ impl Canvas {
 
     fn track_size(&self, track: &Track) -> Option<XY> {
         let size = self.shown_size(&track.node)?;
+        let size = if track.audio || self.storyboard_active() { size } else { self.media_size(size) };
         (Track::from(self.node(&track.node)?).as_ref() == Some(track)).then_some(size)
+    }
+
+    fn track_radius(&self, track: &Track, size: XY) -> f32 {
+        if track.audio { self.card_radius(size) } else { self.media_radius(size) }
     }
 
     /// 依次读取视野内音频节点的波形，选中的节点优先
@@ -223,6 +244,11 @@ impl Canvas {
         }
     }
 
+    /// 视频的播放条只在单独选中时显示
+    fn only_selected(&self, id: &str) -> bool {
+        matches!(self.selected.as_slice(), [only] if only == id)
+    }
+
     fn playback_card(&self, node: &Value, track: Rc<Track>, size: XY, selected: bool, cx: &Context<Self>) -> Card {
         let wave = self.playback.waves.get(&track).copied();
         let duration = wave
@@ -236,9 +262,8 @@ impl Canvas {
         Card {
             controller: Controller::Node(cx.weak_entity()),
             size,
-            radius: self.card_radius(size),
+            radius: self.track_radius(&track, size),
             selected,
-            capture: self.owner(),
             wave,
             duration,
             muted: !self.tools.sound,
@@ -281,7 +306,7 @@ impl Canvas {
         }
         let input = self.playback_input(&track.path, cx)?;
         self.playback.stop(cx);
-        let selected = self.selected.contains(&track.node);
+        let selected = self.only_selected(&track.node);
         let card = self.playback_card(self.node(&track.node)?, track, size, selected, cx);
         let view = cx.new(|cx| Face::new(card, input, cx));
         self.playback.face = Some(view.clone());
@@ -400,17 +425,17 @@ impl Canvas {
         }
         if let Some(view) = &self.playback.face {
             let face = view.read(cx);
-            let selected = self.selected.contains(&face.ui.track.node);
+            let selected = self.only_selected(&face.ui.track.node);
             if let Some(size) = self.track_size(&face.ui.track)
                 && (selected || !face.manual && !face.ui.track.audio)
                 && (face.manual || matches!(self.drag, None | Some(Drag::Move { .. })) || face.ui.track.audio)
             {
-                if face.ui.selected != selected || face.ui.size != size || face.ui.capture != self.owner() {
+                if face.ui.selected != selected || face.ui.size != size {
+                    let radius = self.track_radius(&face.ui.track, size);
                     view.update(cx, |face, cx| {
                         face.ui.selected = selected;
                         face.ui.size = size;
-                        face.ui.radius = self.card_radius(size);
-                        face.ui.capture = self.owner();
+                        face.ui.radius = radius;
                         cx.notify();
                     });
                 }
@@ -436,7 +461,20 @@ impl Canvas {
             layer = layer.child(self.playback_card(node, track, size, selected, cx).view(None, p));
         } else if size.0.min(size.1) >= 24. {
             let side = (size.0.min(size.1) * 0.5).min(36.);
-            layer = layer.flex().items_center().justify_center().child(icon("play-circle", side as u32, p.on_image));
+            let seconds = layout::output_seconds(output(node))
+                .or_else(|| self.video_posters.get(node).map(|poster| poster.seconds))
+                .or_else(|| node["generation"]["duration"].as_f64())
+                .filter(|seconds| *seconds > 0. && size.0 >= 120. && size.1 >= 76.);
+            layer = layer
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(div().size(px(side)).rounded_full().bg(p.shade()).flex().items_center().justify_center().child(icon(
+                    "play",
+                    (side * 20. / 36.) as u32,
+                    p.on_image,
+                )))
+                .when_some(seconds, |d, seconds| d.child(picture_tag(crate::stages::storyboard::logic::clock(seconds), p)));
         }
         Some(layer.into_any_element())
     }

@@ -46,6 +46,10 @@ pub(crate) struct SwitchWorkspace(pub String);
 pub(crate) struct OpenCanvasAccount(pub BoundsCell);
 impl EventEmitter<OpenCanvasAccount> for AppStore {}
 
+/// 从画布顶栏打开帮助菜单
+pub(crate) struct OpenCanvasHelp(pub BoundsCell);
+impl EventEmitter<OpenCanvasHelp> for AppStore {}
+
 fn leave_for_account(canvas: Option<&WeakEntity<Canvas>>, next: Rc<dyn Fn(&mut App)>, cx: &mut App) {
     if let Some(canvas) = canvas {
         let _ = canvas.update(cx, |this, cx| this.leave_for_account(next, cx));
@@ -118,6 +122,13 @@ impl Footer {
             }
         })
         .detach();
+        cx.subscribe(&store, |this, _, open: &OpenCanvasHelp, cx| {
+            if this.canvas.is_some() {
+                this.help_cell = open.0.clone();
+                this.toggle_help(cx);
+            }
+        })
+        .detach();
         cx.subscribe(&store, |this, _, _: &crate::store::OpenLibrary, cx| this.request(Request::Dialog(Tab::Folder), cx)).detach();
         cx.subscribe(&store, |this, _, _: &crate::store::OpenTeam, cx| this.request(Request::Dialog(Tab::Team), cx)).detach();
         cx.subscribe(&store, |this, _, _: &crate::store::TeamsChanged, cx| this.load_teams(cx)).detach();
@@ -161,6 +172,7 @@ impl Footer {
     pub fn set_canvas(&mut self, canvas: Option<WeakEntity<Canvas>>, cx: &mut Context<Self>) {
         self.canvas = canvas;
         self.account_cell = BoundsCell::default();
+        self.help_cell = BoundsCell::default();
         self.dialog = None;
         self.request = None;
         #[cfg(target_os = "macos")]

@@ -6,9 +6,10 @@ use super::super::layout::{media, output};
 use super::super::results::Source;
 use super::controls::{label, section};
 use super::*;
+use crate::canvas::toolbar::node::BarButton;
 use crate::ui::tooltip;
 
-fn token_chip(token: &gpui_kit::component::input::InlineTokenContext, _: &mut Window, cx: &mut App) -> AnyElement {
+pub(super) fn token_chip(token: &gpui_kit::component::input::InlineTokenContext, _: &mut Window, cx: &mut App) -> AnyElement {
     let p = cx.theme();
     div()
         .h(token.line_height())
@@ -169,8 +170,6 @@ impl Canvas {
     }
 
     fn text_actions(&self, node: &Value, edit: &Edit, cx: &Context<Self>) -> Div {
-        let blank = string(&edit.value["text"]).trim().is_empty();
-        let disabled = self.busy || self.working(&edit.key) || edit.save_error.is_some() || edit.too_long();
         if edit.kind == "script" {
             let script = &edit.value["script"];
             let action = if edit.dirty() || edit.showing_prefill(cx) || self.script_video(node) {
@@ -190,89 +189,62 @@ impl Canvas {
                 })
                 .when(script.is_object(), |b| b.child(self.script_expansion(script, edit, cx)));
         }
-        let tools = ["expand", "polish"].into_iter().map(|action| {
-            button::outline(action, t(&format!("canvas.text.{action}")))
-                .small()
-                .disabled(disabled || blank)
-                .on_click(cx.listener(move |this, _, _, cx| this.save_and_send(Method::POST, "write", json!({"action":action}), cx)))
-        });
-        div().h_flex().gap(px(6.)).flex_wrap().children(tools).when(!array(&node["inputs"]).is_empty(), |b| {
-            b.child(button::outline("canvas-describe", t("canvas.text.describe")).small().disabled(disabled).on_click(
-                cx.listener(|this, _, _, cx| this.save_and_send(Method::POST, "describe", json!({"language":language().code()}), cx)),
-            ))
-        })
+        div()
     }
 
-    fn generation_footer(&self, node: &Value, edit: &Edit, cx: &Context<Self>) -> Div {
-        let p = cx.theme();
-        let mut footer = section().border_t_1().border_color(p.border).p(px(16.));
-        if running(node) {
-            return self.generation_progress(footer, node, p, cx);
-        }
-        if node["bypass"] == true {
-            let id = edit.key.clone();
-            return footer.child(label(t("canvas.bypass.notice"), p)).child(
-                button::outline("resume-draft", t("canvas.menu.unbypass"))
-                    .small()
-                    .disabled(self.busy || edit.save_error.is_some() || !self.realtime())
-                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                        if event.click_count() <= 1
-                            && this.selected.as_slice() == [id.as_str()]
-                            && this.node(&id).is_some_and(|n| n["kind"] == "draft" && n["bypass"] == true)
-                        {
-                            this.bypass(cx);
-                        }
-                    })),
-            );
-        }
-        let value = self.sending_fields(edit, cx);
-        let problem = self.blocked(&value, cx);
-        if edit.kind == "draft" && problem.is_some() {
-            let ids = self.ancestors(&edit.key);
-            if ids.len() > 1 {
-                footer = footer.child(
-                    button::outline("generate-to", t("canvas.menu.generateTo"))
-                        .small()
-                        .disabled(self.busy || edit.save_error.is_some())
-                        .on_click(cx.listener(move |this, _, _, cx| this.plan_nodes(ids.clone(), cx))),
-                );
+    /// 文本节点工具条：编写、扩写、润色与反推
+    pub(in crate::canvas) fn text_buttons(&self, node: &Value) -> Vec<Vec<BarButton>> {
+        let Some(edit) = self.inspector.active.as_ref().filter(|edit| edit.matches(node)) else { return vec![] };
+        let blank = string(&edit.value["text"]).trim().is_empty();
+        let disabled = self.busy || self.working(&edit.key) || edit.save_error.is_some() || edit.too_long();
+        let script = edit.kind == "script";
+        let label = if script { "canvas.script.edit" } else { "desktop.canvas.tool.write" };
+        let mut groups = vec![vec![BarButton::new("node-write", "edit", t(label), |this, _, window, cx| this.focus_inspector(window, cx))]];
+        if script {
+            if edit.value["script"].is_object() {
+                groups[0].push(BarButton::new("node-shots", "agent-storyboard", t("composer.script.editShots"), |this, _, window, cx| {
+                    this.open_script(window, cx);
+                }));
             }
+            return groups;
         }
-        let disabled = edit.save_error.is_some() || self.busy || problem.is_some() || self.enhancing(edit.editor.entity_id());
-        if let Some(problem) = problem {
-            footer = footer.child(label(problem, p));
+        let mut tools = vec![];
+        for (action, glyph) in [("expand", "expand"), ("polish", "wand")] {
+            let mut button = BarButton::new(action, glyph, t(&format!("canvas.text.{action}")), move |this, _, _, cx| {
+                this.save_and_send(Method::POST, "write", json!({"action":action}), cx);
+            });
+            button.disabled = disabled || blank;
+            tools.push(button);
         }
-        let action = if edit.modified() {
-            "canvas.composer.newVersion"
-        } else if edit.kind == "generation"
-            && array(&node["generation"]["outputs"]).iter().all(|o| o["status"] == "failed" || o["error"].is_string())
-        {
-            "common.retry"
-        } else if edit.kind == "generation" {
-            "create.rerun"
-        } else {
-            "composer.generate"
-        };
-        let title = if let Some(credits) = self.quote_label(&value, cx) { format!("{} · {credits}", t(action)) } else { t(action) };
-        footer
-            .when(edit.modified(), |b| {
-                b.child(button::outline("canvas-discard", t("canvas.composer.discard")).small().on_click(cx.listener(|this, _, _, cx| {
-                    this.flush_inspector(cx);
-                    this.discard_extra();
-                    this.inspector.active = None;
-                    cx.notify();
-                })))
-            })
-            .child(button::primary("canvas-generate", title).disabled(disabled).fill().on_click(cx.listener(
-                |this, event: &ClickEvent, _, cx| {
-                    if event.click_count() <= 1 {
-                        this.generate_selected(cx);
-                    }
-                },
-            )))
+        if !array(&node["inputs"]).is_empty() {
+            let mut button = BarButton::new("canvas-describe", "prompt", t("canvas.text.describe"), |this, _, _, cx| {
+                this.save_and_send(Method::POST, "describe", json!({"language":language().code()}), cx);
+            });
+            button.disabled = disabled;
+            tools.push(button);
+        }
+        groups.push(tools);
+        groups
     }
 
-    pub(super) fn inspector_popup(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn bypass_notice(&self, edit: &Edit, p: Palette, cx: &Context<Self>) -> Div {
+        let id = edit.key.clone();
+        section().child(label(t("canvas.bypass.notice"), p)).child(
+            button::outline("resume-draft", t("canvas.menu.unbypass"))
+                .small()
+                .disabled(self.busy || edit.save_error.is_some() || !self.realtime())
+                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    if event.click_count() <= 1
+                        && this.selected.as_slice() == [id.as_str()]
+                        && this.node(&id).is_some_and(|n| n["kind"] == "draft" && n["bypass"] == true)
+                    {
+                        this.bypass(cx);
+                    }
+                })),
+        )
+    }
+
+    pub(in crate::canvas) fn inspector_popup(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if let Some(popup) = self.voice_popup(window, cx) {
             return Some(popup);
         }
@@ -310,37 +282,42 @@ impl Canvas {
         self.history(undo, cx);
     }
 
+    /// 生成器与详情面板共用的键盘动作：撤销、重做与发送
+    pub(super) fn composer_keys(&self, area: Stateful<Div>, generates: bool, cx: &Context<Self>) -> Stateful<Div> {
+        area.capture_action(cx.listener(|this, _: &Undo, window, cx| this.composer_history(true, window, cx)))
+            .capture_action(cx.listener(|this, _: &Redo, window, cx| this.composer_history(false, window, cx)))
+            .when(generates, |d| {
+                d.capture_action(cx.listener(|this, action: &gpui_kit::component::input::Enter, window, cx| {
+                    let Some(edit) = this.inspector.active.as_ref() else { return };
+                    if this.inspector.menu.is_some()
+                        || this.inspector.voices.is_some()
+                        || this.prompt_picker_active(cx)
+                        || this.enhancing(edit.editor.entity_id())
+                        || edit.composing(cx)
+                        || ![&edit.editor, &edit.audio_input].iter().any(|e| e.read(cx).focus_handle(cx).is_focused(window))
+                    {
+                        return;
+                    }
+                    if !action.secondary && this.tools.enter_sends == action.shift {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    if !this.tools.enter_held && !this.busy && !this.closing && this.panel.is_none() {
+                        this.tools.enter_held = true;
+                        this.generate_selected(cx);
+                    }
+                }))
+            })
+    }
+
     pub(in crate::canvas) fn inspector(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(node) = self.selected.first().and_then(|id| self.node(id)).cloned() else { return div().into_any_element() };
         let p = cx.theme();
         let kind = media(&node);
-        if matches!(kind, "audio" | "video") && !self.read_only {
-            self.fetch_fixed_models(cx);
-        }
-        self.bind_editor(&node, window, cx);
-        self.bind_cut(&node, window, cx);
-        self.open_waiting_history(cx);
-        self.reconcile_voices(cx);
-        self.bind_video_ranges(cx);
-        if self.inspector.audio.is_some()
-            && self.inspector.catalog.pending.is_none()
-            && let Some((id, sources, before)) = self.inspector.pending_wire.take()
-            && let Some(edit) = self.inspector.active.as_ref().filter(|edit| edit.editor.entity_id() == id)
-        {
-            if edit.value["inputs"] == before {
-                self.connect(&sources, string(&node["key"]), window, cx);
-            } else {
-                toast::error(cx, t("canvas.history.changed"));
-            }
-        }
         let author = self.generation_author(&node, cx);
         let info = self.node_info(&node, author.as_deref(), window, cx);
-        if self.inspector.focus_new.as_ref().is_some_and(|id| node["key"] == *id) {
-            self.inspector.focus_new = None;
-            self.focus_inspector(window, cx);
-        }
         let library = self.library_control(&node, cx);
-        let edit = self.inspector.active.as_ref().unwrap();
+        let Some(edit) = self.inspector.active.as_ref() else { return div().into_any_element() };
         let textual = matches!(edit.kind.as_str(), "text" | "script");
         let generation = matches!(edit.kind.as_str(), "draft" | "generation") && !tool(&node);
         let draft = &edit.value["draft"];
@@ -395,7 +372,8 @@ impl Canvas {
                     .hover(|s| s.bg(p.surface_hover))
                     .child(icon("close", 16, p.secondary))
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.select(Vec::new(), cx);
+                        this.details = false;
+                        cx.notify();
                         this.focus.focus(window, cx);
                     })),
             );
@@ -539,51 +517,18 @@ impl Canvas {
             if !array(&edit.value["inputs"]).is_empty() {
                 body = body.child(self.inputs_panel(edit, cx));
             }
-            if generation && matches!(kind, "audio" | "video") && (edit.kind == "draft" || fixed) {
+            if generation && fixed {
                 body = body.children(self.operation_control(edit, cx)).children(self.fixed_retry(
                     kind == "audio",
                     self.fixed_missing(draft),
                     cx,
                 ));
             }
-            if (textual || generation)
-                && self.inspector.inline.is_none()
-                && draft["audio"]["operation"] != "separate"
-                && self.video_prompt_enabled(draft)
-            {
-                let label_text = if edit.kind == "script" && self.script_video(&node) {
-                    "canvas.script.notes"
-                } else if edit.kind == "script" {
-                    "canvas.script.edit"
-                } else if textual {
-                    "canvas.text.edit"
-                } else {
-                    "common.prompt"
-                };
-                let mut input = Textarea::new(&edit.editor).h(px(if textual { 176. } else { 108. })).token(token_chip);
-                if generation && !fixed {
-                    input = input.on_token_click(cx.listener(|this, event, window, cx| this.click_token(event, window, cx)));
+            if generation && !self.maker_shown() {
+                let text = self.prompt_text(&edit.value);
+                if !text.is_empty() {
+                    body = body.child(section().child(label(t("common.prompt"), p)).child(div().t_body().child(text)));
                 }
-                if generation && self.owner() && self.accepts_inputs(&node) && edit.save_error.is_none() {
-                    let canvas = cx.entity().downgrade();
-                    let key = edit.key.clone();
-                    input =
-                        input.on_paste(move |item, _, cx| canvas.update(cx, |this, cx| this.paste_input(&key, item, cx)).unwrap_or(false));
-                }
-                let heading = div()
-                    .h_flex()
-                    .items_center()
-                    .justify_between()
-                    .child(label(t(label_text), p))
-                    .when(generation && !fixed && !locked, |d| d.children(self.enhancement_controls(cx)));
-                let typed = (generation && !fixed).then(|| hints::typed_reference(&edit.value)).flatten();
-                body = body.child(
-                    section()
-                        .child(heading)
-                        .child(input)
-                        .children(self.prompt_picker(p, window, cx))
-                        .children(typed.map(|text| label(text, p))),
-                );
             }
             if edit.value["script"].is_object() {
                 body = body.child(
@@ -594,37 +539,12 @@ impl Canvas {
             }
             if textual && self.owner() {
                 body = body.child(self.text_actions(&node, edit, cx));
-            } else if generation {
-                body = body.child(if fixed { self.fixed_controls(edit, cx) } else { self.visual_controls(edit, cx) });
+            } else if generation && fixed {
+                body = body.child(self.fixed_controls(edit, cx));
             }
         }
-        let popup = self.inspector_popup(window, cx);
         div()
             .id("canvas-inspector")
-            .capture_action(cx.listener(|this, _: &Undo, window, cx| this.composer_history(true, window, cx)))
-            .capture_action(cx.listener(|this, _: &Redo, window, cx| this.composer_history(false, window, cx)))
-            .when(generation && self.owner() && !locked, |d| {
-                d.capture_action(cx.listener(|this, action: &gpui_kit::component::input::Enter, window, cx| {
-                    let Some(edit) = this.inspector.active.as_ref() else { return };
-                    if this.inspector.menu.is_some()
-                        || this.inspector.voices.is_some()
-                        || this.prompt_picker_active(cx)
-                        || this.enhancing(edit.editor.entity_id())
-                        || edit.composing(cx)
-                        || ![&edit.editor, &edit.audio_input].iter().any(|e| e.read(cx).focus_handle(cx).is_focused(window))
-                    {
-                        return;
-                    }
-                    if !action.secondary && this.tools.enter_sends == action.shift {
-                        return;
-                    }
-                    cx.stop_propagation();
-                    if !this.tools.enter_held && !this.busy && !this.closing && this.panel.is_none() {
-                        this.tools.enter_held = true;
-                        this.generate_selected(cx);
-                    }
-                }))
-            })
             .when(self.owner() && self.accepts_inputs(&node), |d| {
                 d.on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| this.drop_files(paths, window, cx)))
             })
@@ -639,12 +559,7 @@ impl Canvas {
             .text_color(p.primary)
             .occlude()
             .child(header)
-            .children(self.media_tools(&node, window, p, cx))
             .child(body)
-            .when(generation && !locked && (self.owner() || !self.read_only && node["bypass"] == true), |b| {
-                b.child(self.generation_footer(&node, edit, cx))
-            })
-            .children(popup)
             .into_any_element()
     }
 }

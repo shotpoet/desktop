@@ -129,7 +129,7 @@ impl Canvas {
         Source::for_input(self.node(string(&edit.value["inputs"][index]["node"]))?)
     }
 
-    fn parameter_menu(
+    pub(super) fn parameter_menu(
         &mut self,
         id: &str,
         current: &Value,
@@ -274,7 +274,33 @@ impl Canvas {
         self.parameter_menu(&format!("input-{index}"), &expected["role"], &roles, at, window, cx);
     }
 
-    fn choose_parameter(&mut self, id: &str, choice: Value, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::canvas) fn drop_input(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.choose_parameter(&format!("input-{index}"), json!("remove"), window, cx);
+        self.flush_inspector(cx);
+    }
+
+    /// 调换视频草稿的首帧与尾帧
+    pub(in crate::canvas) fn swap_frames(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(node) = self.node(id).cloned() else { return };
+        self.focus.focus(window, cx);
+        self.select(vec![id.to_owned()], cx);
+        self.bind_selected(&node, window, cx);
+        let Some(edit) = self.inspector.active.as_ref().filter(|edit| edit.matches(&node) && edit.save_error.is_none()) else { return };
+        let mut value = edit.value.clone();
+        for input in value["inputs"].as_array_mut().into_iter().flatten() {
+            let role = match input["role"].as_str() {
+                Some("start") => "end",
+                Some("end") => "start",
+                _ => continue,
+            };
+            input["role"] = json!(role);
+        }
+        self.normalize_draft(&mut value, cx);
+        self.set_parameters(value, false, false, window, cx);
+        self.flush_inspector(cx);
+    }
+
+    pub(super) fn choose_parameter(&mut self, id: &str, choice: Value, window: &mut Window, cx: &mut Context<Self>) {
         let Some(edit) = self.inspector.active.as_ref() else { return };
         if self.read_only || self.in_run(&edit.key) || edit.save_error.is_some() {
             return;
@@ -422,11 +448,6 @@ impl Canvas {
             edit.audio_input.update(cx, |state, cx| state.set_value(audio, window, cx));
         }
         self.schedule_save(cx);
-    }
-
-    pub(super) fn visual_controls(&self, edit: &Edit, cx: &Context<Self>) -> Div {
-        let preview = self.preview_offered(&edit.value, cx).then(|| self.previewing(edit, &edit.value, cx));
-        self.spec_controls(&edit.value["draft"], &edit.value["inputs"], false, preview, cx)
     }
 
     // `preview` 为样片预览的开关状态，型号不支持时为空

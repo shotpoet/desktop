@@ -271,42 +271,6 @@ impl AppStore {
         self.reset_project(None, cx);
     }
 
-    /// 在项目里新建对话：已打开的项目直接切到新对话，其他项目打开工作台（对话按最近更新排列，新对话排在最前）
-    pub fn new_session_in(&mut self, key: &str, done: impl FnOnce(&mut App) + 'static, cx: &mut Context<Self>) {
-        if !self.agent_available() {
-            return;
-        }
-        let done = later(move |_: (), cx: &mut App| done(cx));
-        if self.project.as_deref() == Some(key) {
-            self.create_session(cx);
-            done((), cx);
-            return;
-        }
-
-        let client = self.client.clone();
-        let key = key.to_owned();
-        let epoch = self.epoch;
-
-        cx.spawn(async move |this, cx| {
-            let target = key.clone();
-            let result = shotpoet_core::spawn(async move { client.create_session(&target, "").await }).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.epoch != epoch {
-                    return;
-                }
-                match result {
-                    Ok(Ok(_)) => {
-                        this.select_project(&key, cx);
-                        done((), cx);
-                    }
-                    Ok(Err(error)) => this.toast(error_text(&error, "agent.chat.createFailed"), cx),
-                    Err(_) => {}
-                }
-            });
-        })
-        .detach();
-    }
-
     /// 读取技能、风格与账户是否有自带渠道，起始页与项目设置用
     pub fn load_start(&mut self, cx: &mut Context<Self>) {
         if !self.agent_available() {

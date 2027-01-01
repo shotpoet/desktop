@@ -1,6 +1,5 @@
 //! 取消以当前生成版本为准。画布快照不含发起人和所属项目，只有生成详情可以授权
 
-use super::controls::label;
 use super::*;
 use crate::canvas::{layout::key, media::Scope, panels::row};
 use crate::store::SessionExpired;
@@ -40,7 +39,7 @@ fn cancellable(record: &Value, team: bool) -> bool {
     waiting_generation(record) && (record["member"]["self"] == true || (!team && record["member"].is_null()))
 }
 
-pub(super) fn generation_error(node: &Value) -> Option<String> {
+pub(in crate::canvas) fn generation_error(node: &Value) -> Option<String> {
     let outputs = array(&node["generation"]["outputs"]);
     let error = outputs.iter().find_map(|o| o["error"].as_str().filter(|text| !text.is_empty()))?;
     let mut message = crate::i18n::translate_server(error);
@@ -110,6 +109,23 @@ impl Canvas {
         cancel.current(self, cx).then_some(cancel)
     }
 
+    /// 可以取消的生成版本，不要求节点已选中
+    pub(in crate::canvas) fn waiting_version(&self, node: &Value) -> Option<()> {
+        let version = generation_key(&node["generation"])?;
+        (self.inspector.cancellable.contains(version)
+            && waiting_generation(&node["generation"])
+            && self.inspector.cancelling.as_deref() != Some(version)
+            && !self.in_run(key(node)))
+        .then_some(())
+    }
+
+    pub(in crate::canvas) fn cancel_selected(&mut self, cx: &mut Context<Self>) {
+        let Some(node) = self.selected.first().and_then(|id| self.node(id)) else { return };
+        if let Some(cancel) = self.cancellation(node, cx) {
+            self.cancel_generation(cancel, cx);
+        }
+    }
+
     pub(in crate::canvas) fn cancel_action(&self, node: &Value, p: Palette, cx: &Context<Self>) -> Option<Stateful<Div>> {
         if self.busy {
             return None;
@@ -136,27 +152,6 @@ impl Canvas {
             _ if node["kind"] == "generation" => "agent.assets.generating",
             _ => "canvas.list.status.running",
         }
-    }
-
-    pub(super) fn generation_progress(&self, mut footer: Div, node: &Value, p: Palette, cx: &Context<Self>) -> Div {
-        let record = &node["generation"];
-        let outputs = array(&record["outputs"]);
-        let output = outputs.iter().find(|o| waiting(o)).or_else(|| outputs.iter().find(|o| pending(o))).unwrap_or(&Value::Null);
-        footer = footer.child(label(t(self.generation_stage(node, output)), p));
-        if self.inspector.cancelling.as_deref() == Some(key(record)) {
-            return footer;
-        }
-        if let Some(cancel) = self.cancellation(node, cx) {
-            if outputs.iter().any(|o| pending(o) && !waiting(o)) {
-                footer = footer.child(label(t("canvasGeneration.partial"), p));
-            }
-            footer = footer.child(
-                button::outline("canvas-cancel-generation", t("agent.assets.cancelGeneration"))
-                    .disabled(self.busy)
-                    .on_click(cx.listener(move |this, _, _, cx| this.cancel_generation(cancel.clone(), cx))),
-            );
-        }
-        footer
     }
 
     fn cancel_generation(&mut self, cancel: Cancel, cx: &mut Context<Self>) {

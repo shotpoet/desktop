@@ -1,89 +1,39 @@
-//! 节点画面、状态与选框。选框在画面外绘制，不参与布局和命中
+//! 节点的卡面：底板、描边、画面与悬停工具
 
 use super::*;
-use crate::stages::storyboard::kit::{blob, progress_ring};
 use crate::ui::popup::BoundsCell;
 
-fn selection_frame(radius: f32, factor: f32, p: Palette) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let gap = px((5. * factor).max(1.));
-            let bounds = bounds.dilate(gap);
-            let radius = px(radius) + gap;
-            let arm = radius + px(14. * factor);
-            let border = outline(bounds, p.accent, BorderStyle::Solid).corner_radii(radius).border_widths(px((2.5 * factor).max(1.5)));
-            if bounds.size.width.min(bounds.size.height) < arm * 2.5 {
-                window.paint_quad(border);
-                return;
-            }
-            for x in [bounds.left(), bounds.right() - arm] {
-                for y in [bounds.top(), bounds.bottom() - arm] {
-                    let clip = Bounds::new(point(x, y), size(arm, arm));
-                    window.with_content_mask(Some(ContentMask { bounds: clip }), |window| window.paint_quad(border.clone()));
-                }
-            }
-        },
-    )
-    .absolute()
-    .inset_0()
-}
-
-fn cover(glyph: &str, label: &str, (w, h): XY, color: Rgba) -> Div {
-    let side = (w.min(h) * 0.48).clamp(2., 36.);
-    div()
-        .size_full()
-        .v_flex()
-        .items_center()
-        .justify_center()
-        .gap(px(8.))
-        .px(px(4.))
-        .t_caption()
-        .text_color(color)
-        .child(icon(glyph, side as u32, color))
-        .when(w >= 80. && h >= 76., |d| d.child(div().max_w_full().truncate().child(t(label))))
-}
-
-/// 生成中的画面：两团光斑缓慢漂移，中央的进度环持续转动，下方为当前阶段
-fn generating(id: &str, label: &str, (w, h): XY, radius: Pixels, p: Palette) -> AnyElement {
-    let side = (w.min(h) * 0.48).clamp(2., 36.);
-    let glow = px(w.min(h) * 0.3);
-    let name = |part: &str| SharedString::from(format!("generating-{part}-{id}"));
-    div()
-        .relative()
-        .size_full()
-        .rounded(radius)
-        .bg(p.surface_hover)
-        .when(w.min(h) >= 76., |d| {
-            d.child(blob(name("accent"), p.accent, glow, Some(px(w * 0.12)), Some(px(h * 0.12)), 0.)).child(blob(
-                name("warning"),
-                p.warning,
-                glow,
-                Some(px(w * 0.58)),
-                Some(px(h * 0.6)),
-                0.5,
-            ))
-        })
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .v_flex()
-                .items_center()
-                .justify_center()
-                .gap(px(8.))
-                .px(px(4.))
-                .t_caption()
-                .text_color(p.accent)
-                .child(progress_ring(name("ring"), side, p.accent))
-                .when(w >= 80. && h >= 76., |d| d.child(div().max_w_full().truncate().child(t(label)))),
-        )
-        .into_any_element()
-}
+/// 卡面圆角与媒体内缩在小尺寸下按短边收敛
+const RADIUS: f32 = 16.;
+const INSET: f32 = 4.;
 
 impl Canvas {
     pub(in crate::canvas) fn card_radius(&self, (w, h): XY) -> f32 {
-        (16. * self.scale).clamp(3., 24.).min(w.min(h) * 0.5)
+        RADIUS.min(w.min(h) * 0.16).max(1.)
+    }
+
+    /// 媒体四周的留白，按卡片的屏幕尺寸计算
+    pub(in crate::canvas) fn media_inset(&self, (w, h): XY) -> f32 {
+        INSET.min(w.min(h) * 0.04)
+    }
+
+    /// 媒体区域的尺寸，不含四周留白
+    pub(in crate::canvas) fn media_size(&self, size: XY) -> XY {
+        let inset = self.media_inset(size) * 2.;
+        ((size.0 - inset).max(1.), (size.1 - inset).max(1.))
+    }
+
+    pub(in crate::canvas) fn media_radius(&self, size: XY) -> f32 {
+        self.card_radius(size) * 0.75
+    }
+
+    /// 结果尚未就绪或已失败
+    fn awaiting(&self, node: &Value) -> bool {
+        let out = output(node);
+        matches!(out["status"].as_str(), Some("pending" | "running" | "queued" | "failed"))
+            && preview(node).is_none_or(|path| path.is_empty())
+            && self.video_posters.get(node).is_none()
+            && self.imports.preview(key(node)).is_none()
     }
 
     fn draft_status(&self, node: &Value) -> Option<String> {
@@ -101,65 +51,9 @@ impl Canvas {
         waiting.then(|| t("canvas.node.waiting"))
     }
 
-    fn draft_face(&self, node: &Value, text: String, (w, h): XY, p: Palette) -> AnyElement {
-        let status = self.draft_status(node);
-        let compact = h < 200. * self.scale;
-        let short = text.chars().map(|c| if c > '\u{2e7f}' { 2 } else { 1 }).take(73).sum::<usize>() <= 72;
-        let (font, line, pad) = if compact {
-            (18., 26., 20.)
-        } else if short {
-            (34., 48., 32.)
-        } else {
-            (24., 36., 32.)
-        };
-        let pad = (pad * self.scale).min(w * 0.16).min(h * 0.16);
-        let font = (font * self.scale).max(5.);
-        let line = (line * self.scale).max(7.);
-        let note_line = (26. * self.scale).max(10.);
-        let gap = (if compact { 8. } else { 16. }) * self.scale;
-        let note = status.filter(|_| w >= 68. && h >= 2. * pad + line + gap + note_line);
-        let rows = if compact { 1 } else { 2 };
-        let footer = if note.is_some() { gap + note_line * rows as f32 } else { 0. };
-        let lines = ((h - 2. * pad - footer) / line).floor().clamp(1., 6.) as usize;
-        let skipped = node["bypass"] == true;
-        let mut face = div().size_full().v_flex().justify_center().gap(px(gap)).p(px(pad)).text_color(p.tertiary);
-        if text.is_empty() || w < 2. * pad + font || h < 2. * pad + line {
-            let side = (48. * self.scale).min(w.min(h) * 0.45).max(2.) as u32;
-            face = face.items_center().child(icon(node_icon(node), side, p.tertiary));
-        } else {
-            face = face.child(
-                div().flex_1().min_h_0().flex().items_center().overflow_hidden().child(
-                    div()
-                        .w_full()
-                        .font_family("Times New Roman")
-                        .text_size(px(font))
-                        .line_height(px(line))
-                        .text_color(if skipped { p.disabled } else { p.secondary })
-                        .when(skipped, |d| d.line_through())
-                        .line_clamp(lines)
-                        .text_ellipsis()
-                        .child(text),
-                ),
-            );
-        }
-        face.when_some(note, |d, note| {
-            d.child(
-                div()
-                    .flex_none()
-                    .max_w_full()
-                    .text_size(px((18. * self.scale).max(8.)))
-                    .line_height(px(note_line))
-                    .line_clamp(rows)
-                    .text_ellipsis()
-                    .child(note),
-            )
-        })
-        .into_any_element()
-    }
-
     pub(in crate::canvas) fn media_face(&self, node: &Value, size: XY, p: Palette, cx: &App) -> AnyElement {
         let out = output(node);
-        let radius = px(self.card_radius(size));
+        let radius = px(self.media_radius(size));
         let known_size = num(&out["aspect"]) > 0. || (num(&out["width"]) > 0. && num(&out["height"]) > 0.);
         let fit = if node["cut"].is_object() || known_size { ObjectFit::Cover } else { ObjectFit::Contain };
         if node["scene"].is_object()
@@ -173,23 +67,33 @@ impl Canvas {
         if let Some(image) = self.imports.preview(key(node)).or_else(|| self.video_posters.get(node).map(|poster| poster.image.clone())) {
             return img(image).object_fit(fit).size_full().rounded(radius).into_any_element();
         }
-        if matches!(out["status"].as_str(), Some("pending" | "running" | "queued")) && !cx.reduce_motion() {
-            return generating(key(node), self.generation_stage(node, out), size, radius, p);
-        }
         if node["cut"].is_object() {
-            return div().size_full().bg(p.surface_hover).into_any_element();
+            return div().size_full().rounded(radius).bg(p.surface_hover).into_any_element();
         }
-        let (glyph, label, color) = match out["status"].as_str() {
-            Some("failed") if out["error"] == "Cancelled by the user" => ("close", "errors.agent.assetCancelled", p.tertiary),
-            Some("failed") => ("retry", "canvas.list.status.failed", p.warning),
-            Some("pending" | "running" | "queued") => ("progress-ring", self.generation_stage(node, out), p.accent),
-            _ if node["scene"].is_object() => (node_icon(node), "canvas.director.label", p.tertiary),
-            _ if media(node) == "audio" => (node_icon(node), "common.audio", p.tertiary),
-            _ if media(node) == "video" => (node_icon(node), "common.video", p.tertiary),
-            _ if preview(node).is_some() => (node_icon(node), "common.image", p.tertiary),
-            _ => (node_icon(node), "canvas.results.unavailable", p.tertiary),
+        if matches!(out["status"].as_str(), Some("pending" | "running" | "queued" | "failed")) {
+            return self.pending_face(node, size, p, cx);
+        }
+        let label = match media(node) {
+            _ if node["scene"].is_object() => "canvas.director.label",
+            "audio" => "common.audio",
+            "video" => "common.video",
+            _ if preview(node).is_some() => "common.image",
+            _ => "canvas.results.unavailable",
         };
-        cover(glyph, label, size, color).into_any_element()
+        let (w, h) = size;
+        let side = (w.min(h) * 0.48).clamp(2., 36.);
+        div()
+            .size_full()
+            .v_flex()
+            .items_center()
+            .justify_center()
+            .gap(px(8.))
+            .px(px(4.))
+            .t_caption()
+            .text_color(p.tertiary)
+            .child(icon(node_icon(node), side as u32, p.tertiary))
+            .when(w >= 80. && h >= 76., |d| d.child(div().max_w_full().truncate().child(t(label))))
+            .into_any_element()
     }
 
     /// 图片与视频节点右上角的替换和版本历史，悬停或选中时显示
@@ -284,6 +188,11 @@ impl Canvas {
         let radius = self.card_radius((w, h));
         let cursor = (!self.hand && !self.space && !self.commenting() && self.drag.is_none())
             .then(|| if self.movable(id) { CursorStyle::OpenHand } else { CursorStyle::PointingHand });
+        let size = (w, h);
+        let inset = self.media_inset(size);
+        let inner = self.media_size(size);
+        let hovered = !selected && cursor.is_some();
+        let framed = |face: AnyElement| div().absolute().inset(px(inset)).child(face).into_any_element();
         let content = if draft {
             let text = panels::prompt_text(self.card_draft(node));
             if w <= 52.
@@ -299,25 +208,60 @@ impl Canvas {
             {
                 return Some(preview::draft(Rect { x, y, w, h }, text, radius, cursor, p));
             }
-            self.draft_face(node, text, (w, h), p)
+            match self.frames_face(node, inner, p, cx) {
+                Some(face) => framed(face),
+                None => self.blank_face(node, text, self.draft_status(node), size, p, cx),
+            }
         } else if matches!(media(node), "text" | "script") {
-            self.text_face(node, h, selected, p, cx)
+            self.text_face(node, size, selected, p, cx)
+        } else if media(node) == "audio" || self.awaiting(node) {
+            self.media_face(node, size, p, cx)
         } else {
-            self.media_face(node, (w, h), p, cx)
+            framed(self.media_face(node, inner, p, cx))
         };
+        // 声音铺满卡面，画面四周留白
+        let playback = if media(node) == "audio" {
+            self.node_playback(node, size, selected && self.selected.len() == 1, p, cx)
+        } else {
+            self.node_playback(node, inner, selected && self.selected.len() == 1, p, cx).map(framed)
+        };
+        let tilt = self.card_tilt(id);
+        let border = match target {
+            Some(true) if tilt.is_some_and(|tilt| !tilt.snapped) => p.border,
+            Some(_) => p.accent,
+            None if (selected || marked) && !self.renaming_node(node) => p.accent,
+            None if self.cutter.touches(id) => p.accent,
+            None => p.border,
+        };
+        let thick = target.is_none() && (selected || marked) && border == p.accent;
+        // 描边覆盖在画面之上，粗细变化不影响内容位置
+        let edge = div()
+            .absolute()
+            .inset_0()
+            .rounded(px(radius))
+            .border_color(border)
+            .map(|d| if thick { d.border(px((2. * self.node_ui_scale()).max(1.))) } else { d.border_1() })
+            .when(hovered && target.is_none() && !marked, |d| d.group_hover("canvas-card", |d| d.border_color(p.border_strong)));
+        // 插画与文字随侧倾轻移，画面只在留白范围内侧倾
+        let plain = draft && self.frames_face(node, inner, p, cx).is_none() || matches!(media(node), "text" | "script");
+        let limit = if plain { f32::MAX } else { inset };
+        let drift = tilt.filter(|_| plain).map_or((0., 0.), |tilt| (tilt.lean.0 * -5., tilt.lean.1 * -4.));
+        let content = div().absolute().left(px(drift.0)).top(px(drift.1)).size_full().child(content);
         let body = div()
             .relative()
             .size_full()
             .rounded(px(radius))
-            .overflow_hidden()
-            .when(draft, |d| d.bg(p.background).border(px(1.5)).border_dashed().border_color(p.border_strong))
-            .when(!draft, |d| d.bg(p.surface).shadow(if moving { p.popover() } else { p.tile() }))
-            .when(!draft && !selected && cursor.is_some(), |d| d.group_hover("canvas-card", |style| style.shadow(p.popover())))
+            .map(|d| match tilt {
+                Some(tilt) => d.child(tilt::face(size, tilt.lean, limit, radius, border, p)),
+                None => d.overflow_hidden().bg(p.surface).shadow(if moving { p.maker() } else { p.node() }),
+            })
             .child(content)
-            .children(self.node_playback(node, (w, h), selected, p, cx))
-            .children(self.result_pager(node, (w, h), p, cx))
-            .children(self.stale_badge(node, (w, h), selected, p, cx))
-            .children(self.corner_tools(node, (w, h), selected, p, cx));
+            .children(playback)
+            .children(self.cancel_waiting(node, size, p, cx))
+            .when(tilt.is_none(), |d| d.child(edge))
+            .children(self.result_pager(node, size, p, cx))
+            .children(self.stale_badge(node, size, selected, p, cx))
+            .children(self.corner_tools(node, size, selected, p, cx));
         let mut card = div()
             .id(SharedString::from(format!("node-{id}")))
             .group("canvas-card")
@@ -328,18 +272,12 @@ impl Canvas {
             .h(px(h))
             .when_some(cursor, |d, cursor| d.cursor(cursor))
             .child(body);
-        if let Some(valid) = target {
-            let outline = div().absolute().inset(px(-2.)).rounded(px(radius + 2.)).border_2();
-            card = card.child(if valid { outline.border_color(p.accent) } else { outline.border_dashed().border_color(p.warning) });
-        } else if (selected || marked) && !self.renaming_node(node) {
-            card = card.child(selection_frame(radius, self.node_ui_scale(), p));
-        }
         let head = self.header_height(node, r);
         if head > 0. {
             card = card.child(self.node_header(node, groups, w, head, p, cx));
         }
-        if ports && target != Some(false) {
-            card = card.children(self.draw_ports(node, w, h, selected, target.is_some(), p));
+        if ports {
+            card = card.children(self.draw_ports(node, w, h, selected, target, cx.reduce_motion(), p));
         }
         card = card.children(self.resize_handle(node, selected, p, cx));
         Some(card.into_any_element())

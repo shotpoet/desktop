@@ -8,21 +8,6 @@ use std::{
 
 use gpui_kit::*;
 
-/// `--ease-spring` 的采样点：带轻微回弹
-const SPRING: [f32; 33] = [
-    0., 0.0275, 0.0969, 0.1913, 0.2981, 0.4079, 0.5141, 0.6123, 0.6998, 0.7756, 0.8392, 0.8914, 0.9328, 0.9648, 0.9886, 1.0055, 1.0169,
-    1.0238, 1.0274, 1.0284, 1.0276, 1.0256, 1.023, 1.0199, 1.0168, 1.0138, 1.011, 1.0085, 1.0064, 1.0046, 1.0031, 1.0019, 1.,
-];
-
-/// 弹簧缓动，`t` 为 0 到 1 的进度
-pub fn spring(t: f32) -> f32 {
-    let t = t.clamp(0., 1.) * (SPRING.len() - 1) as f32;
-    let index = (t as usize).min(SPRING.len() - 2);
-    let fraction = t - index as f32;
-
-    SPRING[index] + (SPRING[index + 1] - SPRING[index]) * fraction
-}
-
 /// CSS `ease-out`（`cubic-bezier(0, 0, 0.58, 1)`）
 pub fn ease_out(t: f32) -> f32 {
     bezier(t, 0., 0., 0.58, 1.)
@@ -159,11 +144,10 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn curves_start_at_zero_and_end_at_one() {
-        for ease in [spring, ease_out, cubic_out] {
+        for ease in [ease_out, cubic_out] {
             assert!(ease(0.).abs() < 1e-3);
             assert!((ease(1.) - 1.).abs() < 1e-3);
         }
-        assert!(spring(0.5) > 0.9);
         assert!(ease_out(0.5) > 0.5);
     }
 }

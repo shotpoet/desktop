@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use serde_json::Value;
 
 pub(super) type XY = (f32, f32);
-pub(super) const HEAD: f32 = 28.;
+pub(super) const HEAD: f32 = 32.;
 pub(super) const ROOT_GAP: f32 = 240.;
 const SPOT_X: f32 = 16.;
 const SPOT_Y: f32 = HEAD + 48.;

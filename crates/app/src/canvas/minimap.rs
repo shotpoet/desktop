@@ -2,9 +2,9 @@
 
 use super::*;
 
-const WIDTH: f32 = 200.;
-const HEIGHT: f32 = 128.;
-const PAD: f32 = 10.;
+const WIDTH: f32 = 128.;
+const HEIGHT: f32 = 96.;
+const PAD: f32 = 8.;
 
 #[derive(Clone, Copy)]
 pub(super) struct Projection {
@@ -40,7 +40,10 @@ impl Canvas {
         if !self.tools.minimap || self.size.0 < 768. || w < WIDTH + 110. || h < HEIGHT + 180. {
             return None;
         }
-        Some(Rect { x: w - WIDTH - self.hud_right(), y: h - HEIGHT - self.hud_bottom() - 52., w: WIDTH, h: HEIGHT })
+        let y = h - HEIGHT - self.dock_bottom() - frame::DOCK_HEIGHT - 10.;
+        // 工具栏较长时让到工具栏右侧
+        let x = if self.tools.pinned("left") && self.toolbar_bottom() > y - 8. { toolbar::EDGE * 2. + self.tools.cross() } else { 12. };
+        Some(Rect { x, y, w: WIDTH, h: HEIGHT })
     }
 
     pub(super) fn map_view(&self, p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
@@ -66,9 +69,10 @@ impl Canvas {
             .top(px(projection.top))
             .w(px(WIDTH))
             .h(px(HEIGHT))
-            .rounded(px(14.))
-            .bg(p.surface)
-            .shadow(p.popover())
+            .rounded(px(8.))
+            .border_1()
+            .border_color(p.border)
+            .bg(p.map())
             .occlude()
             .overflow_hidden()
             .cursor_pointer()
@@ -119,9 +123,9 @@ impl Canvas {
                 let color = if selected.contains(id) {
                     p.accent
                 } else if node["kind"] == "draft" {
-                    p.border_strong
+                    p.border
                 } else {
-                    p.tertiary
+                    p.disabled
                 };
                 marks.push((projection.bounds(r), color));
             }
@@ -140,7 +144,7 @@ impl Canvas {
             .size_full(),
         );
         Some(
-            map.child(projection.rect(view).bg(p.alpha1).border_1().border_color(p.secondary))
+            map.child(projection.rect(view).bg(p.surface.opacity(0.72)).border_1().border_color(p.border_strong))
                 .children(self.map_peers(projection, p, cx))
                 .into_any_element(),
         )

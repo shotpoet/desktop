@@ -152,19 +152,19 @@ impl Canvas {
         .detach();
     }
 
-    pub(super) fn share_button(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(in crate::canvas) fn share_button(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = cx.theme();
         let panel = &self.room.sharing;
-        let mut trigger = action("canvas-share", "share", "canvas.share.title", p).relative().child(panel.target.track()).on_click(
-            cx.listener(|this, _, _, cx| {
+        let mut trigger = crate::canvas::frame::bar_button("canvas-share", "share", t("canvas.share.title"), panel.open, p)
+            .child(panel.target.track())
+            .on_click(cx.listener(|this, _, _, cx| {
                 this.room.sharing.open = true;
                 this.room.sharing.opening += 1;
                 if this.realtime() {
                     this.request_link(Request::Refresh, cx);
                 }
                 cx.notify();
-            }),
-        );
+            }));
         if panel.open {
             let size = window.viewport_size();
             let content = div()
@@ -172,7 +172,7 @@ impl Canvas {
                 .w(px(360.).min(size.width - px(32.)))
                 .max_h((size.height - panel.target.get().bottom() - px(28.)).max(px(72.)))
                 .overflow_y_scroll()
-                .rounded(px(16.))
+                .rounded(px(20.))
                 .bg(p.surface)
                 .shadow(p.popover())
                 .child(self.share_panel(cx));

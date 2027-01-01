@@ -60,7 +60,7 @@ fn speed_range(model: &Value) -> Option<(f64, f64)> {
     (min > 0. && max >= min).then_some((min, max))
 }
 
-pub(super) fn speeds(model: &Value, current: f64) -> Vec<(String, Value)> {
+pub(in crate::canvas::inspector) fn speeds(model: &Value, current: f64) -> Vec<(String, Value)> {
     let Some((min, max)) = speed_range(model) else { return vec![] };
     let mut values: Vec<_> = (0..=200).map(|n| n as f64 / 20.).filter(|n| (min..=max).contains(n)).collect();
     for v in [min, max, current] {

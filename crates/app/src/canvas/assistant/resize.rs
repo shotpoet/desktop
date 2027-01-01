@@ -1,8 +1,8 @@
-//! 画布助手共用展开状态和宽度。拖动时采用当前可见宽度，松开后保存
+//! 画布助手共用展开状态、停靠方式和宽度。拖动时采用当前可见宽度，松开后保存
 
 use super::*;
 
-const DEFAULT_WIDTH: f32 = 380.;
+const DEFAULT_WIDTH: f32 = 400.;
 const MIN_WIDTH: f32 = 320.;
 const MAX_WIDTH: f32 = 640.;
 const CANVAS_MIN: f32 = 320.;
@@ -16,7 +16,7 @@ struct Resize {
 
 impl Resize {
     fn at(self, x: Pixels) -> f32 {
-        (self.start + f32::from(x) - self.x).round().clamp(MIN_WIDTH, MAX_WIDTH)
+        (self.start + self.x - f32::from(x)).round().clamp(MIN_WIDTH, MAX_WIDTH)
     }
 }
 
@@ -24,6 +24,8 @@ pub(super) struct Layout {
     pub(super) restore: Option<bool>,
     /// 发送方式：为真时 ⇧↩ 或 ⌘↩ 发送、↩ 换行，否则 ↩ 发送、⇧↩ 换行
     pub(super) modifier: bool,
+    /// 停靠在画布右侧，否则悬浮在画布上
+    pub(super) docked: bool,
     width: f32,
     drag: Option<Resize>,
 }
@@ -32,7 +34,13 @@ impl Default for Layout {
     fn default() -> Self {
         let state: Value = std::fs::read(Self::file()).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
         let width = state["width"].as_f64().map_or(DEFAULT_WIDTH, |w| (w as f32).round().clamp(MIN_WIDTH, MAX_WIDTH));
-        Self { restore: Some(state["collapsed"] == false), modifier: state["sendKey"] == "modifier", width, drag: None }
+        Self {
+            restore: Some(state["collapsed"] == false),
+            modifier: state["sendKey"] == "modifier",
+            docked: state["docked"] == true,
+            width,
+            drag: None,
+        }
     }
 }
 
@@ -47,7 +55,7 @@ impl Layout {
             let _ = std::fs::create_dir_all(parent);
         }
         let key = if self.modifier { "modifier" } else { "enter" };
-        let state = json!({ "width": self.width, "collapsed": !open, "sendKey": key });
+        let state = json!({ "width": self.width, "collapsed": !open, "sendKey": key, "docked": self.docked });
         let _ = std::fs::write(file, state.to_string());
     }
 
@@ -58,6 +66,30 @@ impl Layout {
 }
 
 impl Canvas {
+    /// 对话面板可以显示：账户能使用 Agent，且没有展开剪辑台或图片编辑
+    pub(in crate::canvas) fn chat_ready(&self, cx: &App) -> bool {
+        self.agent_enabled(cx) && !self.studio.editing() && !self.cut.full()
+    }
+
+    pub(in crate::canvas) fn chat_panel_width(&self, window: &Window) -> f32 {
+        self.assistant.layout.width(window.viewport_size().width.into(), self.details_width())
+    }
+
+    /// 悬浮的对话面板及其右边距占用的画布宽度
+    pub(in crate::canvas) fn chat_width(&self) -> f32 {
+        if self.chat_open && !self.assistant.layout.docked {
+            self.assistant.layout.width(self.size.0 + 2. * crate::canvas::frame::INSET, self.details_width()) + crate::canvas::frame::INSET
+        } else {
+            0.
+        }
+    }
+
+    pub(super) fn dock_assistant(&mut self, cx: &mut Context<Self>) {
+        self.assistant.layout.docked = !self.assistant.layout.docked;
+        self.assistant.layout.save(self.chat_open);
+        cx.notify();
+    }
+
     pub(in crate::canvas) fn toggle_assistant(&mut self, cx: &mut Context<Self>) {
         if !self.agent_enabled(cx) {
             return;
@@ -82,13 +114,13 @@ impl Canvas {
         div()
             .id("canvas-chat-resize")
             .absolute()
-            .right_0()
+            .left_0()
             .top_0()
             .bottom_0()
             .w(px(6.))
             .occlude()
             .cursor_ew_resize()
-            .hover(|d| d.bg(p.alpha2))
+            .hover(|d| d.bg(p.alpha1))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, e: &MouseDownEvent, _, cx| {

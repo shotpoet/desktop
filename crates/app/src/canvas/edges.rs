@@ -1,9 +1,10 @@
 //! 节点连线、隐藏路径与输入标签。曲线、命中区和卡片共用屏幕坐标
 
 use super::*;
-use crate::ui::popup::BoundsCell;
 mod cutter;
+mod drawing;
 pub(super) use cutter::{Cutter, Wire};
+pub(super) use drawing::{Aim, Returning};
 
 type Curve = [XY; 4];
 
@@ -17,19 +18,41 @@ fn port(r: Rect, left: bool) -> XY {
     (if left { r.x } else { r.x + r.w }, r.y + r.h * 0.5)
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Tone {
+    /// 来源为文字的连线
+    Faint,
+    Plain,
+    /// 跟随指针的预览线
+    Ink,
+    Accent,
+}
+
 pub(super) struct Line {
     start: Curve,
     end: Option<Curve>,
-    active: bool,
-    skipped: bool,
+    tone: Tone,
+    dashed: bool,
     highlight: bool,
+    /// 来源已有新版本
+    stale: bool,
+    opacity: f32,
     wire: Option<Wire>,
 }
 
 impl Line {
-    fn new(a: XY, b: XY, dir: f32, scale: f32, active: bool, skipped: bool) -> Self {
+    fn new(a: XY, b: XY, dir: f32, scale: f32, tone: Tone, dashed: bool) -> Self {
         let bend = dir * (100. * scale).max((a.0 - b.0).abs() * 0.5);
-        Self { start: [a, (a.0 + bend, a.1), (b.0 - bend, b.1), b], end: None, active, skipped, highlight: false, wire: None }
+        Self {
+            start: [a, (a.0 + bend, a.1), (b.0 - bend, b.1), b],
+            end: None,
+            tone,
+            dashed,
+            highlight: false,
+            stale: false,
+            opacity: 1.,
+            wire: None,
+        }
     }
 
     fn point(&self, t: f32) -> XY {
@@ -82,47 +105,27 @@ impl Line {
 
     pub(super) fn paint(&self, origin: Point<Pixels>, p: Palette, window: &mut Window) {
         let at = |(x, y)| origin + point(px(x), px(y));
-        let color = if self.active { p.accent } else { p.border_strong };
-        let stroke = if self.highlight {
-            3.
-        } else if self.active {
-            2.
-        } else {
-            1.5
+        let (color, stroke) = match self.tone {
+            Tone::Faint => (p.disabled, 1.),
+            Tone::Plain => (p.tertiary, 1.),
+            Tone::Ink => (p.secondary, 2.),
+            Tone::Accent => (p.accent, 2.),
         };
+        let color = color.opacity(self.opacity);
         let [a, c, d, b] = self.start;
         let (left, right) = (a.0.min(b.0), a.0.max(b.0));
-        let straight = self.end.is_none() && !self.skipped && a.1 == b.1 && (left..=right).contains(&c.0) && (left..=right).contains(&d.0);
-        let mut draw = |width: f32, color: Rgba| {
-            if straight {
-                window.paint_quad(fill(Bounds::new(at((left, a.1 - width * 0.5)), size(px(right - left), px(width))), color));
-            } else {
-                self.paint_curve(origin, color, width, window);
-            }
-        };
-        if self.active && !self.skipped {
-            draw(stroke + 6., p.accent.opacity(0.12));
+        let straight = self.end.is_none() && !self.dashed && a.1 == b.1 && (left..=right).contains(&c.0) && (left..=right).contains(&d.0);
+        if straight {
+            window.paint_quad(fill(Bounds::new(at((left, a.1 - stroke * 0.5)), size(px(right - left), px(stroke))), color));
+            return;
         }
-        draw(stroke, color);
-        let (x, y) = self.end.unwrap_or(self.start)[3];
-        window.paint_quad(fill(Bounds::new(at((x - 3., y - 3.)), size(px(6.), px(6.))), color).corner_radii(px(3.)));
-    }
-
-    fn paint_curve(&self, origin: Point<Pixels>, color: Rgba, stroke: f32, window: &mut Window) {
-        let at = |(x, y)| origin + point(px(x), px(y));
         let mut path = PathBuilder::stroke(px(stroke));
-        path.move_to(at(self.start[0]));
-        for curve in std::iter::once(self.start).chain(self.end) {
-            let [a, c, d, b] = curve;
-            if self.skipped {
-                let count = ((b.0 - a.0).hypot(b.1 - a.1) / 10.).ceil().clamp(2., 256.) as usize;
-                for i in 0..count {
-                    path.move_to(at(sample(curve, i as f32 / count as f32)));
-                    path.line_to(at(sample(curve, (i as f32 + 0.55) / count as f32)));
-                }
-            } else {
-                path.cubic_bezier_to(at(b), at(c), at(d));
-            }
+        if self.dashed {
+            path = path.dash_array(&[px(6.), px(6.)]);
+        }
+        path.move_to(at(a));
+        for [_, c, d, b] in std::iter::once(self.start).chain(self.end) {
+            path.cubic_bezier_to(at(b), at(c), at(d));
         }
         if let Ok(line) = path.build() {
             window.paint_path(line, color);
@@ -207,13 +210,7 @@ fn chain<'a>(parents: &HashMap<&'a str, &'a str>, selection: &'a [String]) -> Ha
     lit
 }
 impl Canvas {
-    pub(super) fn edges(
-        &self,
-        preview: Option<Rect>,
-        landing: Option<Rect>,
-        p: Palette,
-        cx: &Context<Self>,
-    ) -> (Vec<Line>, Vec<AnyElement>) {
+    pub(super) fn edges(&self, preview: Option<Rect>, aim: Option<&Aim>, p: Palette, cx: &Context<Self>) -> (Vec<Line>, Vec<AnyElement>) {
         let screen = |r: Rect| {
             let (x, y) = self.screen(r.x, r.y);
             Rect { x, y, w: r.w * self.scale, h: r.h * self.scale }
@@ -242,14 +239,11 @@ impl Canvas {
             let Some(target) = self.boxes.get(id).copied().map(screen) else {
                 continue;
             };
-            let mut refs = 0;
             let inputs = self.edge_inputs(node);
+            let stale = if self.owner() { self.stale_sources(node) } else { vec![] };
             let mut counts = HashMap::new();
             for (index, input) in inputs.iter().enumerate() {
                 let Some(mut source) = input["node"].as_str().filter(|&s| s != id) else { continue };
-                if input["role"] == "ref" {
-                    refs += 1;
-                }
                 let mut skipped = 0;
                 if !self.boxes.contains_key(source) {
                     if index != 0 {
@@ -277,8 +271,22 @@ impl Canvas {
                     continue;
                 }
                 let active = from.is_some() && if index == 0 { lit.contains(source) && lit.contains(id) } else { selected.contains(id) };
+                if !self.tools.wires && !active && !selected.contains(source) && !selected.contains(id) {
+                    continue;
+                }
                 let dir = if left { -1. } else { 1. };
-                let mut line = Line::new(a, b, dir, self.scale, active, skipped > 0);
+                let faint = self.node(source).is_some_and(|node| matches!(media(node), "text" | "script"));
+                let tone = match (active, faint) {
+                    (true, _) => Tone::Accent,
+                    (_, true) => Tone::Faint,
+                    _ => Tone::Plain,
+                };
+                let mut line = Line::new(a, b, dir, self.scale, tone, skipped > 0);
+                if skipped == 0 && stale.iter().any(|id| id == source) {
+                    line.stale = true;
+                    line.dashed = true;
+                    line.tone = Tone::Accent;
+                }
                 if from.is_none() {
                     line.start = [a, a, b, b];
                 } else {
@@ -287,96 +295,37 @@ impl Canvas {
                     *twin += 1;
                 }
                 self.mark_edge(&mut line, node, input);
-                let active = line.active;
-                let mut label_rect = None;
-                if (self.scale >= 0.25 || line.highlight) && (skipped > 0 || (!self.auto && node["kind"] == "draft")) {
-                    let label = if skipped > 0 {
-                        format!("… {skipped}")
-                    } else {
-                        let role = input["role"].as_str().unwrap_or("ref");
-                        t_with(&format!("canvas.edges.{role}"), &[("index", refs.to_string())])
-                    };
+                if skipped > 0 && self.scale >= 0.25 {
+                    let label = format!("… {skipped}");
                     let w = label.chars().map(|c| if c.is_ascii() { 7. } else { 12. }).sum::<f32>() + 18.;
                     if let Some(rect) = grid.place(&line, w.clamp(38., 110.)) {
-                        label_rect = Some(rect);
-                        let cell = BoundsCell::default();
-                        let mut badge = div()
+                        let badge = div()
                             .id(SharedString::from(format!("edge-{id}-{index}")))
                             .absolute()
                             .left(px(rect.x))
                             .top(px(rect.y))
                             .w(px(rect.w))
                             .h(px(rect.h))
-                            .rounded(px(7.))
+                            .rounded_full()
                             .border_1()
-                            .border_color(if active { p.accent } else { p.border_strong })
+                            .border_color(p.border)
                             .bg(p.surface)
                             .flex()
                             .items_center()
                             .justify_center()
                             .t_caption()
-                            .text_color(if active { p.accent } else { p.secondary })
-                            .child(cell.track())
-                            .child(label);
-                        if skipped > 0 {
-                            badge = badge.tooltip(ui::tooltip::text(t_with("canvas.edges.skipped", &[("count", skipped.to_string())])));
-                        } else if self.can_edit_edges() && !self.in_run(id) {
-                            let target = id.to_owned();
-                            let expected = input.clone();
-                            let menu_target = target.clone();
-                            let menu_input = expected.clone();
-                            let menu_cell = cell.clone();
-                            badge = badge
-                                .cursor_pointer()
-                                .hover(|s| s.bg(p.surface_hover).border_color(p.accent).text_color(p.accent))
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_mouse_down(
-                                    MouseButton::Right,
-                                    cx.listener(move |this, _, window, cx| {
-                                        this.edit_edge(&menu_target, index, &menu_input, menu_cell.get(), window, cx);
-                                        cx.stop_propagation();
-                                    }),
-                                )
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.edit_edge(&target, index, &expected, cell.get(), window, cx);
-                                    cx.stop_propagation();
-                                }));
-                        }
+                            .text_color(p.secondary)
+                            .child(label)
+                            .tooltip(ui::tooltip::text(t_with("canvas.edges.skipped", &[("count", skipped.to_string())])));
                         labels.push(badge.into_any_element());
                     }
                 }
-                labels.extend(self.edge_button(&line, label_rect, &mut grid, p, cx));
+                labels.extend(self.edge_pill(&line, index, p, cx));
                 lines.push(line);
             }
         }
-        if let Some(Drag::Wire { source, end, port: origin, left: toward_left, moved: true, .. }) = &self.drag
-            && let Some(r) = self.boxes.get(source)
-        {
-            let left = *origin == surface::Port::Input;
-            let source = screen(*r);
-            let a = match origin {
-                surface::Port::First => (source.x + source.w / 2., source.y),
-                surface::Port::Last => (source.x + source.w / 2., source.y + source.h),
-                _ => port(source, left),
-            };
-            let (b, enter_left) = if let Some(target) = landing.map(screen) {
-                let enter_left = target.x + target.w / 2. >= source.x + source.w / 2.;
-                (port(target, enter_left), enter_left)
-            } else if let Some(target) = preview.map(screen) {
-                (port(target, !toward_left), !toward_left)
-            } else {
-                (self.screen(end.0, end.1), !left)
-            };
-            let mut wire = Line::new(a, b, if enter_left { 1. } else { -1. }, self.scale, true, landing.is_none());
-            if matches!(origin, surface::Port::First | surface::Port::Last) {
-                let dir = if *origin == surface::Port::First { -1. } else { 1. };
-                wire.start[1] = (a.0, a.1 + dir * (60. * self.scale).max((b.1 - a.1).abs() * 0.5));
-            } else if left == enter_left {
-                // 两端位于同一侧，起点的切线仍朝卡片外
-                wire.start[1].0 = 2. * a.0 - wire.start[1].0;
-            }
-            lines.push(wire);
-        }
+        lines.extend(self.drawn_wire(preview.map(screen), aim));
+        labels.extend(self.aim_pill(lines.last(), aim, p));
         (lines, labels)
     }
 }

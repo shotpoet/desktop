@@ -106,6 +106,16 @@ pub fn sunken_search(id: &'static str, state: &Entity<InputState>, width: Option
         .child(div().flex_1().min_w_0().ml(px(-2.)).child(Input::new(state).appearance(false).bordered(false).focus_bordered(false)))
 }
 
+/// 弹层里的搜索框：高 36、圆角 8、1px 描边
+pub fn lined_search(id: &'static str, state: &Entity<InputState>, p: Palette) -> Stateful<Div> {
+    sunken_search(id, state, None, p)
+        .pl(px(7.))
+        .bg(p.surface)
+        .border_1()
+        .border_color(p.border)
+        .hover(|field| field.bg(p.surface).border_color(p.border_strong))
+}
+
 pub struct Sheet {
     size: (f32, f32),
     tabs: Vec<String>,
@@ -239,13 +249,23 @@ pub struct Tile {
     picture: AnyElement,
     label: Option<SharedString>,
     caption: Option<SharedString>,
+    swatches: Option<[u32; 5]>,
     selected: bool,
     badge: Option<AnyElement>,
 }
 
 impl Tile {
     pub fn new(id: impl Into<SharedString>, size: (f32, f32), picture: impl IntoElement) -> Self {
-        Self { id: id.into(), size, picture: picture.into_any_element(), label: None, caption: None, selected: false, badge: None }
+        Self {
+            id: id.into(),
+            size,
+            picture: picture.into_any_element(),
+            label: None,
+            caption: None,
+            swatches: None,
+            selected: false,
+            badge: None,
+        }
     }
 
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
@@ -255,6 +275,12 @@ impl Tile {
 
     pub fn caption(mut self, caption: impl Into<SharedString>) -> Self {
         self.caption = Some(caption.into());
+        self
+    }
+
+    /// 图片右下角的五个色样
+    pub fn swatches(mut self, colors: Option<[u32; 5]>) -> Self {
+        self.swatches = colors;
         self
     }
 
@@ -316,6 +342,24 @@ impl Tile {
                                     .child(caption),
                             )
                     })
+                    .children(self.swatches.map(|colors| {
+                        div()
+                            .absolute()
+                            .right(px(16.))
+                            .bottom(px(18. + 3. * lift))
+                            .h_flex()
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(rgba(0xFFFFFF42))
+                            .children(colors.into_iter().enumerate().map(|(index, color)| {
+                                div()
+                                    .w(px(23.6))
+                                    .h(px(18.))
+                                    .bg(rgb(color))
+                                    .when(index == 0, |cell| cell.rounded_l(px(7.)))
+                                    .when(index == 4, |cell| cell.rounded_r(px(7.)))
+                            }))
+                    }))
                     .children(self.badge.map(|badge| div().absolute().left(px(8.)).bottom(px(8.)).child(badge)))
                     .child(div().absolute().inset_0().rounded(px(12.)).border(px(4.)).border_color(p.surface).opacity(on))
                     .child(div().absolute().inset_0().rounded(px(12.)).border_2().border_color(p.primary).opacity(on))

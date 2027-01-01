@@ -101,6 +101,26 @@ impl Palette {
         vec![shadow(0., 4., 40., 0., if self.dark { 0x0000007A } else { 0xEAE5DCFF })]
     }
 
+    /// 顶栏标志的投影
+    pub fn badge(&self) -> Vec<BoxShadow> {
+        vec![shadow(0., 4., 20., 0., if self.dark { 0x00000066 } else { 0x00000014 })]
+    }
+
+    /// 画布的底色
+    pub fn board(&self) -> Rgba {
+        if self.dark { self.background } else { rgb(0xF3F0E9) }
+    }
+
+    /// 小地图的底色
+    pub fn map(&self) -> Rgba {
+        if self.dark { self.surface_hover } else { rgb(0xE6E4DF) }
+    }
+
+    /// 画布悬浮工具栏的投影
+    pub fn tools(&self) -> Vec<BoxShadow> {
+        vec![shadow(0., 5., 18., 0., if self.dark { 0x00000066 } else { 0xEAE5DCFF })]
+    }
+
     /// 票券投影
     pub fn ticket(&self) -> Vec<BoxShadow> {
         vec![shadow(0., 10., 40., 0., if self.dark { 0x0000007A } else { 0xE0D9CEFF })]
@@ -117,16 +137,15 @@ impl Palette {
         vec![shadow(0., 5., 18., 0., far), shadow(0., 2., 5., 0., near)]
     }
 
+    /// 悬浮输入框的投影
+    pub fn field(&self) -> Vec<BoxShadow> {
+        vec![shadow(0., 4., 8., 0., if self.dark { 0x0000003D } else { 0x0000000D })]
+    }
+
     /// 节点生成器的投影
     pub fn maker(&self) -> Vec<BoxShadow> {
         let (far, near) = if self.dark { (0x00000080, 0x0000003D) } else { (0x00000014, 0x0000000A) };
         vec![shadow(0., 9., 32., 0., far), shadow(0., 2., 9., 0., near)]
-    }
-
-    /// 悬浮工具条的投影
-    pub fn bar(&self) -> Vec<BoxShadow> {
-        let (far, near) = if self.dark { (0x00000066, 0x0000003D) } else { (0x00000014, 0x0000000A) };
-        vec![shadow(0., 6., 20., 0., far), shadow(0., 2., 4., 0., near)]
     }
 
     /// 图片与视频上的衬底

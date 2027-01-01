@@ -1,4 +1,4 @@
-//! 分段控件：轨道 `surface_hover`，选中块 `surface` 加缩略图阴影，切换时滑到目标项；各项等宽，高 36
+//! 分段控件：轨道为 15% 的 `disabled`，选中块 `surface` 加缩略图阴影，切换时滑到目标项；各项等宽，单行总高 36
 
 use std::rc::Rc;
 
@@ -17,16 +17,7 @@ pub struct Segmented {
     icons: Vec<&'static str>,
     selected: Option<usize>,
     columns: usize,
-    compact: bool,
     on_change: Change,
-}
-
-impl Segmented {
-    /// 与 36 高的搜索框、按钮同排：整体高 36，文字 13
-    pub fn compact(mut self) -> Self {
-        self.compact = true;
-        self
-    }
 }
 
 pub fn segmented<T: Clone + PartialEq + 'static>(
@@ -41,7 +32,7 @@ pub fn segmented<T: Clone + PartialEq + 'static>(
     segmented_grid(id, options, &[], value, columns, cx, on_change)
 }
 
-/// 多行与带图标的分段控件：每行 `columns` 项，各项等宽、高 36；`icons` 与 `options` 一一对应（可为空），图标 20、与文字相隔 8
+/// 多行与带图标的分段控件：每行 `columns` 项，各项等宽、高 32；`icons` 与 `options` 一一对应（可为空），图标 20、与文字相隔 8
 #[allow(clippy::too_many_arguments)]
 pub fn segmented_grid<T: Clone + PartialEq + 'static>(
     id: &'static str,
@@ -61,7 +52,6 @@ pub fn segmented_grid<T: Clone + PartialEq + 'static>(
         icons: icons.to_vec(),
         selected,
         columns: columns.max(1),
-        compact: false,
         on_change: Rc::new(move |index, window, cx| on_change(values[index].clone(), window, cx)),
     }
 }
@@ -69,8 +59,8 @@ pub fn segmented_grid<T: Clone + PartialEq + 'static>(
 impl RenderOnce for Segmented {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = cx.theme();
-        let height = if self.compact { 32. } else { 36. };
-        let radius = if self.compact { 9. } else { 10. };
+        let height = 32.;
+        let radius = 10.;
         let columns = self.columns;
         let rows = self.labels.len().div_ceil(columns);
         let cell = relative(1. / columns as f32);
@@ -84,7 +74,7 @@ impl RenderOnce for Segmented {
             )
         });
 
-        div().id(self.id).w_full().p(px(2.)).rounded(px(radius + 2.)).bg(p.surface_hover).child(
+        div().id(self.id).w_full().p(px(2.)).rounded(px(radius + 2.)).bg(Hsla::from(p.disabled).opacity(0.15)).child(
             div()
                 .relative()
                 .w_full()
@@ -117,7 +107,7 @@ impl RenderOnce for Segmented {
                         .justify_center()
                         .gap(px(8.))
                         .rounded(px(radius))
-                        .map(|item| if self.compact { item.t_small() } else { item.t_body() })
+                        .map(|item| if selected { item.t_body_strong() } else { item.t_body() })
                         .whitespace_nowrap()
                         .cursor_pointer()
                         .text_color(if selected { p.primary } else { p.secondary })

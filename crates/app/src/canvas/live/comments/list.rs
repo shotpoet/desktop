@@ -22,16 +22,18 @@ impl Canvas {
         self.open_thread(spot, Some(key.to_owned()), None, window, cx);
     }
 
-    pub(in crate::canvas::live) fn comment_button(&self, cx: &Context<Self>) -> AnyElement {
+    pub(in crate::canvas::live) fn comment_button(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let state = &self.room.comments;
         let count = self.discussions().filter(|item| !item.resolved).count();
         let empty = self.discussions().next().is_none();
         let unread = !state.unread.is_empty() && self.discussions().any(|item| state.unread.contains_key(&item.key));
         let add = state.active || (state.listing.is_none() && empty && state.drafts.is_empty() && !state.read_failed);
+        if add && !state.active {
+            return None;
+        }
         let (glyph, label) = if add { ("chat-plus", "canvas.comments.add") } else { ("feedback", "canvas.comments.list") };
         let p = cx.theme();
-        action("canvas-comments", glyph, label, p)
-            .relative()
+        let button = crate::canvas::frame::bar_button("canvas-comments", glyph, t(label), false, p)
             .child(state.target.track())
             .when(state.active || state.listing.is_some(), |el| el.bg(p.surface_pressed))
             .when(unread, |el| el.child(unread_dot(p).top(px(-1.)).left(px(-1.))))
@@ -74,7 +76,9 @@ impl Canvas {
                 }
                 cx.notify();
             }))
-            .into_any_element()
+            .into_any_element();
+
+        Some(button)
     }
 
     pub(super) fn comment_list(&self, tab: Tab, cx: &mut Context<Self>) -> AnyElement {

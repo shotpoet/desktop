@@ -1,7 +1,10 @@
 //! 按媒体类型排列可用工具，菜单中的操作固定到打开菜单时的输出
 
 use super::*;
-use crate::canvas::{media::Asset, toolbar::arrange::face};
+use crate::canvas::{
+    media::Asset,
+    toolbar::{arrange::face, node::BarButton},
+};
 
 fn kind(node: &Value) -> &'static str {
     match media(node) {
@@ -44,13 +47,10 @@ fn identify(key: &'static str, kind: &str) -> &'static str {
 
 fn item_face(key: &'static str, node: &Value) -> (&'static str, &'static str) {
     match key {
-        "inpaint" => ("inpaint", label(key)),
         "erase" => ("eraser", label(key)),
         "outpaint" => ("outpaint", label(key)),
-        "angle" => ("cube", label(key)),
         "light" => ("theme-light", label(key)),
         "crop" => ("crop", label(key)),
-        "split" => ("grid-split", label(key)),
         "turnLeft" => ("rotate-left", "canvas.picture.turnLeft"),
         "turnRight" => ("rotate-right", "canvas.picture.turnRight"),
         "flipHorizontal" => ("flip-horizontal", "canvas.picture.flipHorizontal"),
@@ -158,7 +158,7 @@ impl Canvas {
             "replace" => self.start_replace(window, cx),
             "source" => self.replace_source(cx),
             "favorite" => self.favorite_output(asset.clone(), output(node)["favorite"] != true, cx),
-            "info" => self.show_node_info(cx),
+            "info" => self.show_details(cx),
             "history" => self.open_node_history(&asset.node, self.history_anchor(), cx),
             "fullscreen" => {
                 self.focus.focus(window, cx);
@@ -253,9 +253,8 @@ impl Canvas {
             }
         };
         if kind == "image" {
-            section(&["inpaint", "erase", "outpaint"]);
-            section(&["angle", "light"]);
-            section(&["crop", "split"]);
+            section(&["erase", "outpaint"]);
+            section(&["light", "crop"]);
             section(&["turnLeft", "turnRight", "flipHorizontal", "flipVertical"]);
             section(&["depth", "describe"]);
         }
@@ -275,69 +274,40 @@ impl Canvas {
         self.show_inspector_menu(anchor, menu, window, cx);
     }
 
-    pub(in crate::canvas) fn output_tools(&self, node: &Value, asset: Asset, window: &Window, cx: &Context<Self>) -> AnyElement {
+    /// 节点上方工具条里的按钮：左侧为编辑工具与更多，右侧为下载与全屏
+    pub(in crate::canvas) fn output_buttons(&self, node: &Value, asset: &Asset, cx: &Context<Self>) -> Vec<Vec<BarButton>> {
         let kind = kind(node);
         let group = &self.tools.node_tools[kind];
-        let keys = group
-            .order
-            .iter()
-            .copied()
-            .filter(|key| !group.hidden.contains(key) && self.output_tool_available(node, key, cx))
-            .collect::<Vec<_>>();
-        let p = cx.theme();
-        let mut row = div().id("node-output-tools").h_flex().items_center().flex_wrap().flex_none().px(px(10.)).pb(px(6.));
-        let mut spare = 288. - (keys.len() + 1) as f32 * 32.;
-        let info_at = if keys.contains(&"info") { "info" } else { "more" };
-        let history_at = if keys.contains(&"history") { "history" } else { "more" };
-        for key in keys.into_iter().chain(["more"]) {
+        let trailing = ["download", "fullscreen"];
+        let visible = |key: &&&'static str| !group.hidden.contains(key) && self.output_tool_available(node, key, cx);
+        let button = |key: &'static str, icon_only: bool| {
             let (glyph, label) = face(key, kind);
-            let label = crate::canvas::cut::tool_label(label, cx);
-            let mut width = 32.;
-            if spare > 0. && !matches!(key, "replace" | "history" | "download" | "fullscreen" | "info" | "more") {
-                let run = window.text_style().to_run(label.len());
-                let extra = f32::from(window.text_system().layout_line(label.clone(), px(14.), &[run], None).width).ceil() + 12.;
-                if extra <= spare {
-                    width += extra;
-                    spare -= extra;
-                }
+            let menu = matches!(key, "more" | "edit" | "extract");
+            let owner = asset.clone();
+            BarButton {
+                id: identify(key, kind),
+                glyph: if key == "more" { None } else { Some(glyph) },
+                label: if key == "more" { t("desktop.canvas.tool.more") } else { crate::canvas::cut::tool_label(label, cx) },
+                icon_only,
+                menu,
+                accent: false,
+                disabled: self.output_tool_disabled(node, key),
+                anchor: match key {
+                    "history" => Some(self.history_anchor()),
+                    "more" if group.hidden.contains(&"history") => Some(self.history_anchor()),
+                    _ => None,
+                },
+                run: Rc::new(move |this, at, window, cx| {
+                    if menu {
+                        this.open_output_menu(&owner, key, at, window, cx);
+                    } else {
+                        this.output_action(&owner, key, window, cx);
+                    }
+                }),
             }
-            let disabled = self.output_tool_disabled(node, key);
-            let anchor = BoundsCell::default();
-            let asset = asset.clone();
-            let button = div()
-                .id(identify(key, kind))
-                .relative()
-                .h_flex()
-                .h(px(34.))
-                .w(px(width))
-                .items_center()
-                .justify_center()
-                .flex_none()
-                .gap(px(5.))
-                .rounded(px(10.))
-                .child(anchor.track())
-                .when(key == info_at, |d| d.child(self.info_anchor().track()))
-                .when(key == history_at, |d| d.child(self.history_anchor().track()))
-                .child(icon(glyph, 17, p.primary))
-                .tooltip(ui::tooltip::text(label.clone()))
-                .when(width > 32., |d| d.child(div().t_body().min_w_0().truncate().child(label)))
-                .when(disabled, |d| d.opacity(0.42))
-                .when(!disabled, |d| {
-                    d.cursor_pointer().hover(|d| d.bg(p.surface_hover)).on_click(cx.listener(
-                        move |this, event: &ClickEvent, window, cx| {
-                            if event.click_count() > 1 {
-                                return;
-                            }
-                            if matches!(key, "more" | "edit" | "extract") {
-                                this.open_output_menu(&asset, key, anchor.get(), window, cx);
-                            } else {
-                                this.output_action(&asset, key, window, cx);
-                            }
-                        },
-                    ))
-                });
-            row = row.child(button);
-        }
-        row.into_any_element()
+        };
+        let main = group.order.iter().filter(visible).filter(|key| !trailing.contains(key)).map(|key| button(key, false));
+        let tail = group.order.iter().filter(visible).filter(|key| trailing.contains(key)).map(|key| button(key, true));
+        vec![main.chain([button("more", false)]).collect(), tail.collect()]
     }
 }

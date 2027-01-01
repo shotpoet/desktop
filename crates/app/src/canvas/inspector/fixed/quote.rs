@@ -81,7 +81,7 @@ fn frame_issue(model: &Value, spec: &Value, movie: &Value) -> Option<String> {
 }
 
 impl Canvas {
-    pub(super) fn video_edit_model(&self, draft: &Value) -> Option<&Value> {
+    pub(in crate::canvas::inspector) fn video_edit_model(&self, draft: &Value) -> Option<&Value> {
         self.inspector.video.as_deref()?.iter().find(|m| m["id"] == draft["model"] && m["operation"] == draft["videoEdit"]["operation"])
     }
 

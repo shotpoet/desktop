@@ -1,6 +1,7 @@
 //! 节点正文与侧栏共用输入状态。就地编辑在失焦或按下 `Esc` 时保存
 
 use super::*;
+use crate::canvas::surface::prose::prose;
 use crate::{canvas::layout, ui::tooltip};
 use gpui_kit::component::input::RopeExt as _;
 
@@ -358,11 +359,19 @@ impl Canvas {
         row
     }
 
-    pub(in crate::canvas) fn text_face(&self, node: &Value, h: f32, selected: bool, p: Palette, cx: &Context<Self>) -> AnyElement {
+    pub(in crate::canvas) fn text_face(
+        &self,
+        node: &Value,
+        (w, h): (f32, f32),
+        selected: bool,
+        p: Palette,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let active = self.inspector.active.as_ref().filter(|edit| edit.matches(node));
-        let pad = 24. * self.scale;
-        let font = px((16. * self.scale).max(5.));
-        let line = px((24. * self.scale).max(7.));
+        let factor = self.text_scale();
+        let pad = 16. * factor;
+        let font = px((14. * factor).max(4.));
+        let line = px((20. * factor).max(6.));
         if let Some(label) = self.work_label(node) {
             return div()
                 .size_full()
@@ -430,33 +439,15 @@ impl Canvas {
             layout::prompt(node)
         };
         if text.trim().is_empty() {
-            let script = node["kind"] == "script";
-            let label = if self.script_video(node) {
-                "canvas.script.notesEmpty"
-            } else if script {
-                "canvas.script.empty"
-            } else {
-                "canvas.text.empty"
-            };
-            return div()
-                .size_full()
-                .v_flex()
-                .items_center()
-                .justify_center()
-                .gap(px(10. * self.scale))
-                .text_size(font)
-                .line_height(line)
-                .text_color(p.tertiary)
-                .child(icon(if script { "agent-script" } else { "text" }, (36. * self.scale).clamp(4., 48.) as u32, p.tertiary))
-                .when(!self.read_only && h >= 72., |d| d.child(div().max_w_full().truncate().child(t(label))))
-                .into_any_element();
+            let note = self.script_video(node).then(|| t("canvas.script.notesEmpty"));
+            return self.blank_face(node, String::new(), note, (w, h), p, cx);
         }
-        let body = div().size_full().p(px(pad)).text_size(font).line_height(line).text_color(p.primary);
+        let body = div().size_full().p(px(pad));
         if selected {
-            SelectedText(body.child(text)).into_any_element()
+            SelectedText(body.child(prose(&text, factor, None, p))).into_any_element()
         } else {
             let rows = ((h - 2. * pad) / f32::from(line)).floor().max(1.) as usize;
-            body.child(div().line_clamp(rows).text_ellipsis().child(text)).into_any_element()
+            body.overflow_hidden().child(prose(&text, factor, Some(rows), p)).into_any_element()
         }
     }
 }

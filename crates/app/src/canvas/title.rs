@@ -23,7 +23,7 @@ impl Canvas {
         (!name.is_empty() && name != self.name).then_some(name)
     }
 
-    fn rename_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn rename_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.owner() || self.title.project.is_empty() {
             return;
         }
@@ -118,14 +118,15 @@ impl Canvas {
         })
     }
 
+    /// 画布名称，关联了 Agent 项目时显示项目名称并打开它
     pub(super) fn board_title(&self, p: Palette, cx: &Context<Self>) -> AnyElement {
-        let title = div().max_w(px(210.)).t_body_strong();
+        let title = div().max_w(px(220.)).t_heading();
         if !self.owner() || self.title.project.is_empty() {
             return title.truncate().child(self.name.clone()).into_any_element();
         }
         if let Some(input) = &self.title.input {
             return title
-                .w(px(210.))
+                .w(px(220.))
                 .child(Input::new(input).aria_label(t("canvas.projects.name")))
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape" {
@@ -137,38 +138,28 @@ impl Canvas {
                 }))
                 .into_any_element();
         }
+        let linked = self.title.linked.as_ref().filter(|_| self.agent_enabled(cx));
+        let name = linked.map_or_else(|| self.name.clone(), |linked| linked.name.clone());
+        let title = title.id("canvas-title").min_w_0().truncate().cursor_pointer().hover(|title| title.text_color(p.secondary)).child(name);
+
         div()
             .h_flex()
             .items_center()
             .min_w_0()
-            .gap(px(4.))
-            .child(
-                title
-                    .id("canvas-title")
-                    .group("canvas-name")
-                    .h_flex()
-                    .items_center()
-                    .min_w_0()
-                    .cursor_pointer()
-                    .child(div().min_w_0().truncate().child(self.name.clone()))
-                    .child(div().opacity(0.).group_hover("canvas-name", |v| v.opacity(1.)).child(icon("edit", 16, p.secondary)))
+            .gap(px(8.))
+            .child(match linked {
+                Some(linked) => {
+                    let project = linked.key.clone();
+                    title
+                        .when(self.title.checking, |title| title.opacity(0.5))
+                        .tooltip(ui::tooltip::text(t_with("canvas.projects.openLinked", &[("name", linked.name.clone())])))
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_linked(project.clone(), cx)))
+                }
+                None => title
+                    .tooltip(ui::tooltip::text(t("agent.projects.rename")))
                     .on_click(cx.listener(|this, _, window, cx| this.rename_project(window, cx))),
-            )
-            .when(self.client(cx).is_com() && self.has_generated(), |el| el.child(ui::ai_label::canvas(p)))
-            .when_some(self.title.linked.as_ref().filter(|_| self.agent_enabled(cx)), |el, linked| {
-                let project = linked.key.clone();
-                el.child(
-                    surface::named_tool(
-                        "canvas-open-agent",
-                        "nav-agent",
-                        t_with("canvas.projects.openLinked", &[("name", linked.name.clone())]),
-                        false,
-                        p,
-                    )
-                    .when(self.title.checking, |button| button.opacity(0.5))
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_linked(project.clone(), cx))),
-                )
             })
+            .when(self.client(cx).is_com() && self.has_generated(), |el| el.child(ui::ai_label::canvas(p)))
             .into_any_element()
     }
 }

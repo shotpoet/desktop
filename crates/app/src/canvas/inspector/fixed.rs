@@ -12,7 +12,7 @@ mod voices;
 pub(super) use audio::oversized;
 pub(super) use catalog::Catalog;
 pub(super) use ranges::Ranges;
-pub(super) use voices::Voices;
+pub(super) use voices::{Voices, speeds};
 
 use super::controls::{label, seconds, section, toggle};
 use super::*;
@@ -52,7 +52,7 @@ pub(super) fn remove(spec: &mut Value, key: &str) {
 }
 
 impl Canvas {
-    const AUDIO_OPERATIONS: [&str; 5] = ["speech", "effect", "music", "dub", "separate"];
+    pub(in crate::canvas::inspector) const AUDIO_OPERATIONS: [&str; 5] = ["speech", "effect", "music", "dub", "separate"];
     pub(in crate::canvas) const VIDEO_EDITS: [&str; 5] = ["edit", "erase", "extend", "swap", "motion"];
 
     pub(in crate::canvas) fn new_audio_operation(&self) -> Option<&'static str> {

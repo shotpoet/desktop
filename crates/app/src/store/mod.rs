@@ -44,6 +44,13 @@ impl Drop for Local {
     }
 }
 
+/// 画布标签的地址与名称
+#[derive(Clone)]
+pub struct BoardTab {
+    pub slug: String,
+    pub name: String,
+}
+
 /// 从画布列表或故事板打开原生画布，保留指定的节点选择
 #[derive(Clone)]
 pub struct OpenCanvas {
@@ -89,6 +96,8 @@ pub struct AppStore {
     pub sessions: Vec<Session>,
     pub board: Option<Board>,
     pub canvas_board: Option<String>,
+    /// 画布顶栏的标签：本次打开过的画布
+    pub board_tabs: Vec<BoardTab>,
     pub canvas_clips: Vec<shotpoet_editor::Material>,
     /// 同一个文件可在多个画布节点上分别命名
     pub(crate) canvas_clip_titles: std::collections::HashMap<String, String>,
@@ -274,6 +283,7 @@ impl AppStore {
             sessions: Vec::new(),
             board: None,
             canvas_board: None,
+            board_tabs: Vec::new(),
             canvas_clips: vec![],
             canvas_clip_titles: Default::default(),
             sources: std::collections::HashMap::new(),

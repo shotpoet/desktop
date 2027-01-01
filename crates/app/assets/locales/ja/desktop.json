@@ -157,5 +157,222 @@
     "now": "たった今",
     "minutes": "{count} 分前",
     "hours": "{count} 時間前"
+  },
+  "canvas": {
+    "settings": "設定",
+    "showWires": "接続線を表示",
+    "hideWires": "接続線を隠す",
+    "zoom": "キャンバスの拡大率",
+    "fit": "画面に合わせる",
+    "zoomTo": "{value} に拡大縮小",
+    "map": "ミニマップ",
+    "snap": "グリッドに吸着",
+    "agent": "エージェント",
+    "start": {
+      "script": "脚本を書く",
+      "image": "画像を生成",
+      "video": "動画を生成",
+      "audio": "音声を生成",
+      "hint": "キャンバスをダブルクリックしてノードを追加、またはファイルをドロップ"
+    },
+    "closeTab": "タブを閉じる",
+    "closeOthers": "他のタブを閉じる",
+    "list": "すべてのキャンバス",
+    "cut": "編集",
+    "new": "新しいキャンバス",
+    "add": "ノードを追加",
+    "tools": "すべてのツール",
+    "pin": "開いたままにする",
+    "unpin": "固定を解除",
+    "script": "絵コンテ台本",
+    "editor": "エディター",
+    "fromAssets": "アセットから追加",
+    "create": "作成",
+    "view": "表示",
+    "options": "キャンバスの設定",
+    "labels": "名前を表示",
+    "chat": {
+      "title": "新しいチャット",
+      "dock": "右側に固定",
+      "float": "キャンバス上に浮かせる",
+      "start": "どこから始めますか？",
+      "breakdown": "脚本を分解して各話の構成を整理",
+      "extract": "人物・場面・小道具を抽出",
+      "style": "参考画像からビジュアルスタイルを決める",
+      "storyboard": "脚本を絵コンテ台本に変換"
+    },
+    "entry": {
+      "imageToImage": "画像から画像",
+      "upscale": "高解像度化",
+      "frames": "最初と最後のフレームから動画",
+      "first": "最初のフレームから動画",
+      "write": "自分で書く",
+      "textToVideo": "テキストから動画",
+      "describe": "画像からプロンプト",
+      "music": "テキストから音楽",
+      "audioToVideo": "音声から動画",
+      "cancelQueue": "待機を取り消す"
+    },
+    "tool": {
+      "inpaint": "部分編集",
+      "upscale": "高画質化",
+      "angle": "アングル",
+      "more": "その他",
+      "write": "書く"
+    },
+    "searchNodes": "ノードを検索",
+    "maker": {
+      "chosen": "{label}：{value}",
+      "input": "入力内容",
+      "removeInput": "{name}を削除",
+      "fromCanvas": "キャンバスから",
+      "presets": "プリセット",
+      "characters": "キャラクター",
+      "advanced": "詳細設定",
+      "scriptHint": "脚本を入力、またはキャラクター参考画像を追加",
+      "soundHint": "欲しい音を説明してください。例：「木の扉がゆっくり開くきしみ音」",
+      "videoHint": "カメラの動き、人物の動作、音を説明",
+      "imageHint": "画面を説明、または参考画像をアップロード",
+      "options": "オプション",
+      "pickModel": "モデルを選択",
+      "allModels": "すべて",
+      "frequent": "よく使う",
+      "params": "生成パラメータ",
+      "ratio": "アスペクト比",
+      "adaptive": "自動",
+      "count": "生成数",
+      "sound": "音声を生成",
+      "locate": "生成後に結果へ移動",
+      "enterSends": "Enter キーで生成",
+      "details": "ノードの詳細",
+      "regenerate": "再生成",
+      "sounds": {
+        "footsteps": "足音",
+        "door": "ドアの開く音",
+        "rain": "雨音",
+        "wind": "風の音",
+        "keyboard": "キーボードの打鍵音",
+        "glass": "ガラスの割れる音"
+      },
+      "pictures": {
+        "other": "{count} 枚"
+      },
+      "clips": {
+        "other": "{count} 本"
+      },
+      "autoWire": "自動で接続",
+      "mode": "生成モード",
+      "modes": {
+        "text": "テキストから動画",
+        "image": "画像から動画",
+        "frames": "最初と最後のフレーム"
+      }
+    },
+    "frame": {
+      "replace": "差し替え",
+      "remove": "削除"
+    },
+    "wire": {
+      "cut": "接続を解除",
+      "update": "更新を見る",
+      "unsupported": "この種類は接続できません",
+      "replace": "参照を置き換え",
+      "timeline": "タイムラインに追加",
+      "into": "{name}への入力",
+      "from": "{name}から生成",
+      "context": "コンテキストを追加",
+      "generate": "このノードを参照して生成",
+      "box": "3D-BOX",
+      "watch": "カット分析",
+      "reference": "参照ノード",
+      "as": {
+        "start": "先頭フレームに設定",
+        "end": "最終フレームに設定",
+        "ref": "参照画像に設定",
+        "video": "参照動画に設定",
+        "audio": "参照音声に設定",
+        "prompt": "プロンプトに追加"
+      }
+    },
+    "menu": {
+      "copy": "ノードをコピー",
+      "more": "その他の操作",
+      "tidy": "自動整列",
+      "save": "マイアセットに保存",
+      "subject": "被写体を作成",
+      "clipboard": "クリップボードにコピー",
+      "copied": "クリップボードにコピーしました",
+      "copyFailed": "画像を読み込めませんでした"
+    },
+    "tidied": {
+      "title": "ノードを並べ替えました",
+      "keep": "保持"
+    }
+  },
+  "guide": {
+    "title": "映像ガイド",
+    "recommended": "おすすめの{topic}",
+    "recent": "最近使った項目",
+    "search": "{topic}を検索",
+    "none": "一致する項目がありません",
+    "noRecent": "使用履歴はありません",
+    "style": {
+      "label": "スタイル",
+      "lead": "画面スタイル："
+    },
+    "palette": {
+      "label": "配色",
+      "lead": "画面の配色：",
+      "jade": "妖しい深緑",
+      "rain": "雨夜の青緑",
+      "lake": "月夜の湖の青",
+      "wheat": "麦畑の金色",
+      "desert": "赤砂の残照",
+      "velvet": "ベルベットの赤",
+      "dusk": "海辺の夕紫",
+      "sand": "風化した砂色",
+      "silver": "銀塩モノクロ",
+      "amber": "琥珀の灯り",
+      "alley": "旧市街の赤と緑",
+      "neon": "ネオンの青と桃"
+    },
+    "composition": {
+      "label": "構図",
+      "lead": "画面の構図：",
+      "thirds": "三分割法",
+      "symmetry": "中央対称",
+      "diagonal": "対角線",
+      "horizon": "水平線",
+      "leading": "視線誘導",
+      "center": "中央構図",
+      "triangle": "三角構図",
+      "frame": "額縁構図",
+      "golden": "黄金比",
+      "axis": "十字対称",
+      "radial": "放射構図",
+      "cross": "交差構図"
+    },
+    "pace": {
+      "label": "テンポ",
+      "lead": "カットのテンポ：",
+      "slow": "ゆったりした長回し",
+      "steady": "落ち着いた語り",
+      "building": "徐々に速く",
+      "fast": "速いカット割り",
+      "pause": "静止と間",
+      "slowMotion": "スローモーション"
+    },
+    "camera": {
+      "label": "カメラ",
+      "lead": "カメラワーク：",
+      "static": "固定カメラ",
+      "pushIn": "ドリーイン",
+      "pullBack": "ドリーアウト",
+      "pan": "パン",
+      "tracking": "トラッキング",
+      "orbit": "オービット",
+      "crane": "クレーンアップ",
+      "handheld": "手持ち"
+    }
   }
 }

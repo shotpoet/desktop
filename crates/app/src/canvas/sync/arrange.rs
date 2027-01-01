@@ -21,11 +21,15 @@ impl Canvas {
             return;
         }
         self.flush_inspector(cx);
+        let before = (!matches!(layout, edit::Arrange::Align(..))).then(|| (self.boxes.clone(), self.frame_boxes.clone()));
         let body = plan.map_or_else(|| json!({"nodes":[],"frames":[]}), |(body, _)| body);
         let mut command = Command::new(Method::PATCH, self.endpoint("nodes"), body);
         command.arrangement = Some(Box::new(Arrangement { layout, moved: HashSet::new(), synced: false }));
         self.enqueue(command, Direction::Normal, cx);
         self.relayout();
+        if let Some(before) = before {
+            self.note_tidied(before);
+        }
         cx.notify();
     }
 

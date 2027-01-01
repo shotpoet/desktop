@@ -211,10 +211,6 @@ impl Canvas {
         true
     }
 
-    pub(in crate::canvas) fn info_anchor(&self) -> BoundsCell {
-        self.inspector.info.target.clone()
-    }
-
     pub(in crate::canvas) fn show_node_info(&mut self, cx: &mut Context<Self>) {
         let Some(node) = self.selected.first().and_then(|key| self.node(key)) else { return };
         if self.denied || self.selected.len() != 1 {

@@ -1,4 +1,4 @@
-//! 头像：有图片时铺满圆形，没有时在底色上显示名称的首字母；`secondary` 与 `tertiary` 为首字母的底色
+//! 头像：有图片时铺满圆形，没有时在底色上显示名称的首字母
 
 use std::sync::Arc;
 
@@ -10,7 +10,6 @@ use crate::theme::{Palette, Typography};
 pub enum Tone {
     /// 账户头像：首字母用 `Georgia` Bold
     Primary,
-    Secondary,
     Tertiary,
 }
 
@@ -28,7 +27,6 @@ pub fn avatar(size: f32, name: &str, image: Option<Arc<Image>>, tone: Tone, p: P
         .rounded_full()
         .bg(match tone {
             Tone::Primary => p.primary,
-            Tone::Secondary => p.secondary,
             Tone::Tertiary => p.tertiary,
         })
         .text_color(p.surface);

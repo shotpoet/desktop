@@ -31,7 +31,7 @@ fn length_issue(model: &Value, seconds: Option<f64>, source: bool) -> Option<Str
 }
 
 impl Canvas {
-    pub(super) fn audio_model(&self, draft: &Value) -> Option<&Value> {
+    pub(in crate::canvas::inspector) fn audio_model(&self, draft: &Value) -> Option<&Value> {
         self.inspector.audio.as_deref()?.iter().find(|m| m["id"] == draft["model"] && m["operation"] == draft["audio"]["operation"])
     }
 

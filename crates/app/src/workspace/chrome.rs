@@ -1,4 +1,4 @@
-//! 窗口标题栏的部件：红绿灯占位、Windows 与 Linux 窗口按钮的占位、阶段页签；标题栏高 52，整行可拖动窗口
+//! 窗口标题栏的部件：红绿灯占位、Windows 与 Linux 窗口按钮的占位、阶段页签；标题栏高 56，整行可拖动窗口
 
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -11,8 +11,8 @@ use crate::ui::motion::{cubic_out, tween};
 use crate::ui::popup::BoundsCell;
 use crate::ui::{TRAFFIC_LIGHTS, icon};
 
-/// 标题栏高度：`h-13`
-pub const TITLE_BAR: f32 = 52.;
+/// 标题栏高度
+pub const TITLE_BAR: f32 = 56.;
 
 /// Windows 与 Linux 的窗口按钮占位：`w-36`
 pub const WINDOW_CONTROLS: f32 = if cfg!(target_os = "macos") { 0.0 } else { 144.0 };

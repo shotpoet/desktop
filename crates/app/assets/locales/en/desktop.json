@@ -172,5 +172,224 @@
       "one": "{count} hour ago",
       "other": "{count} hours ago"
     }
+  },
+  "canvas": {
+    "settings": "Settings",
+    "showWires": "Show connections",
+    "hideWires": "Hide connections",
+    "zoom": "Canvas zoom",
+    "fit": "Fit to screen",
+    "zoomTo": "Zoom to {value}",
+    "map": "Minimap",
+    "snap": "Snap to grid",
+    "agent": "Agent",
+    "start": {
+      "script": "Write a script",
+      "image": "Generate images",
+      "video": "Generate video",
+      "audio": "Generate audio",
+      "hint": "Double-click the canvas to add a node, or drop in a file"
+    },
+    "closeTab": "Close tab",
+    "closeOthers": "Close other tabs",
+    "list": "All canvases",
+    "cut": "Edit",
+    "new": "New canvas",
+    "add": "Add node",
+    "tools": "All tools",
+    "pin": "Keep open",
+    "unpin": "Stop keeping open",
+    "script": "Storyboard script",
+    "editor": "Editor",
+    "fromAssets": "Add from assets",
+    "create": "Create",
+    "view": "View",
+    "options": "Canvas options",
+    "labels": "Show tool names",
+    "chat": {
+      "title": "New chat",
+      "dock": "Dock to the right",
+      "float": "Float over the canvas",
+      "start": "Where to start?",
+      "breakdown": "Break down the script into episodes",
+      "extract": "Extract characters, scenes and props",
+      "style": "Set the visual style from references",
+      "storyboard": "Turn the script into a storyboard"
+    },
+    "entry": {
+      "imageToImage": "Image to image",
+      "upscale": "Upscale image",
+      "frames": "First and last frame to video",
+      "first": "First frame to video",
+      "write": "Write it yourself",
+      "textToVideo": "Text to video",
+      "describe": "Prompt from image",
+      "music": "Text to music",
+      "audioToVideo": "Audio to video",
+      "cancelQueue": "Leave queue"
+    },
+    "tool": {
+      "inpaint": "Inpaint",
+      "upscale": "Upscale",
+      "angle": "Angles",
+      "more": "More",
+      "write": "Write"
+    },
+    "searchNodes": "Search nodes",
+    "maker": {
+      "chosen": "{label}: {value}",
+      "input": "Input",
+      "removeInput": "Remove {name}",
+      "fromCanvas": "From canvas",
+      "presets": "Presets",
+      "characters": "Characters",
+      "advanced": "Advanced settings",
+      "scriptHint": "Enter a story, or add character references",
+      "soundHint": "Describe the sound you want, such as “a wooden door creaking open slowly”",
+      "videoHint": "Describe the camera movement, action and sound",
+      "imageHint": "Describe the picture, or upload a reference",
+      "options": "Options",
+      "pickModel": "Choose a model",
+      "allModels": "All",
+      "frequent": "Frequent",
+      "params": "Generation settings",
+      "ratio": "Aspect ratio",
+      "adaptive": "Auto",
+      "count": "Count",
+      "sound": "Generate audio",
+      "locate": "Go to the result when done",
+      "enterSends": "Press Enter to generate",
+      "details": "Node details",
+      "regenerate": "Regenerate",
+      "sounds": {
+        "footsteps": "Footsteps",
+        "door": "Door opening",
+        "rain": "Rain",
+        "wind": "Wind",
+        "keyboard": "Keyboard typing",
+        "glass": "Glass breaking"
+      },
+      "pictures": {
+        "one": "{count} image",
+        "other": "{count} images"
+      },
+      "clips": {
+        "one": "{count} video",
+        "other": "{count} videos"
+      },
+      "autoWire": "Connect automatically",
+      "mode": "Generation mode",
+      "modes": {
+        "text": "Text to video",
+        "image": "Image to video",
+        "frames": "First and last frames"
+      }
+    },
+    "frame": {
+      "replace": "Replace",
+      "remove": "Remove"
+    },
+    "wire": {
+      "cut": "Disconnect",
+      "update": "View update",
+      "unsupported": "Not supported here",
+      "replace": "Replace reference",
+      "timeline": "Add to timeline",
+      "into": "Input for {name}",
+      "from": "Generate from {name}",
+      "context": "Add context",
+      "generate": "Generate from this node",
+      "box": "3D-BOX",
+      "watch": "Shot breakdown",
+      "reference": "Reference node",
+      "as": {
+        "start": "Set as first frame",
+        "end": "Set as last frame",
+        "ref": "Use as reference",
+        "video": "Use as reference video",
+        "audio": "Use as reference audio",
+        "prompt": "Add to prompt"
+      }
+    },
+    "menu": {
+      "copy": "Copy node",
+      "more": "More actions",
+      "tidy": "Tidy up",
+      "save": "Save to my assets",
+      "subject": "Create subject",
+      "clipboard": "Copy to clipboard",
+      "copied": "Copied to clipboard",
+      "copyFailed": "Could not read the picture"
+    },
+    "tidied": {
+      "title": "Canvas nodes rearranged",
+      "keep": "Keep"
+    }
+  },
+  "guide": {
+    "title": "Cinematic guide",
+    "recommended": "Recommended: {topic}",
+    "recent": "Recent",
+    "search": "Search {topic}",
+    "none": "No matches",
+    "noRecent": "Nothing used yet",
+    "style": {
+      "label": "Style",
+      "lead": "Visual style: "
+    },
+    "palette": {
+      "label": "Palette",
+      "lead": "Color palette: ",
+      "jade": "Eerie jade",
+      "rain": "Rainy teal",
+      "lake": "Moonlit lake blue",
+      "wheat": "Wheat gold",
+      "desert": "Desert afterglow",
+      "velvet": "Velvet wine red",
+      "dusk": "Coastal dusk purple",
+      "sand": "Weathered sand",
+      "silver": "Silver black and white",
+      "amber": "Amber lamplight",
+      "alley": "Old town red and green",
+      "neon": "Neon cyan and pink"
+    },
+    "composition": {
+      "label": "Composition",
+      "lead": "Composition: ",
+      "thirds": "Rule of thirds",
+      "symmetry": "Central symmetry",
+      "diagonal": "Diagonal",
+      "horizon": "Horizon line",
+      "leading": "Leading lines",
+      "center": "Centered",
+      "triangle": "Triangle",
+      "frame": "Framing",
+      "golden": "Golden ratio",
+      "axis": "Cross symmetry",
+      "radial": "Radial",
+      "cross": "Crossing lines"
+    },
+    "pace": {
+      "label": "Pace",
+      "lead": "Pacing: ",
+      "slow": "Slow long take",
+      "steady": "Steady narrative",
+      "building": "Building up",
+      "fast": "Fast cuts",
+      "pause": "Freeze and hold",
+      "slowMotion": "Slow motion"
+    },
+    "camera": {
+      "label": "Camera",
+      "lead": "Camera movement: ",
+      "static": "Static shot",
+      "pushIn": "Push in",
+      "pullBack": "Pull back",
+      "pan": "Pan",
+      "tracking": "Tracking",
+      "orbit": "Orbit",
+      "crane": "Crane up",
+      "handheld": "Handheld"
+    }
   }
 }

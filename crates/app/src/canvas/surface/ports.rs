@@ -24,7 +24,7 @@ impl Port {
 
     fn bounds(self, w: f32, h: f32, offset: f32, factor: f32) -> Rect {
         let (x, y) = self.center(w, h, offset);
-        let half = if offset == 0. && self != Self::Output { 10. * factor } else { 12. * factor };
+        let half = 12. * factor;
         let gap = (offset - half).max(0.);
         let mut rect = Rect { x: x - half, y: y - half, w: 2. * half, h: 2. * half };
         match self {
@@ -40,6 +40,22 @@ impl Port {
             }
         }
         rect
+    }
+}
+
+/// 端口的用途说明
+pub(super) fn port_hint(node: &Value, port: Port) -> String {
+    let name = t(match media(node) {
+        "text" => "canvas.labels.text",
+        "script" => "canvas.labels.script",
+        "video" => "common.video",
+        "audio" => "common.audio",
+        _ => "common.image",
+    });
+    match port {
+        Port::Input if node["kind"] == "draft" => t_with("desktop.canvas.wire.into", &[("name", name)]),
+        Port::Input => t("canvas.plus.newSource"),
+        _ => t_with("desktop.canvas.wire.from", &[("name", name)]),
     }
 }
 
@@ -102,69 +118,70 @@ impl Canvas {
         w: f32,
         h: f32,
         selected: bool,
-        target: bool,
+        target: Option<bool>,
+        still: bool,
         p: Palette,
     ) -> impl IntoIterator<Item = Stateful<Div>> {
         let count = self.port_count(node);
         let factor = self.node_ui_scale();
+        // 连线接入的一侧
+        let entry = target.and_then(|_| match &self.drag {
+            Some(Drag::Wire { port: Port::Input, .. }) => Some(Port::Output),
+            Some(Drag::Wire { .. }) => Some(Port::Input),
+            _ => None,
+        });
         Port::ALL.into_iter().filter_map(move |port| {
-            let offset = self.port_offset(node, port, count)?;
+            let refused = target == Some(false);
+            if refused && entry != Some(port) {
+                return None;
+            }
+            let offset = self.port_offset(node, port, count).or_else(|| refused.then_some(0.))?;
+            let target = target.is_some();
             let (x, y) = port.center(w, h, offset);
             let hit = port.bounds(w, h, offset, factor);
             let badge = port == Port::Output && count > 1;
-            let plus = self.auto || port == Port::Output;
             let active = matches!(&self.drag, Some(Drag::Wire { source, port: start, .. }) if source == key(node) && *start == port);
             if self.drag.is_some() && !active && !target && !selected {
                 return None;
             }
             let show = selected || active || target;
-            let color = if active || target { p.accent } else { p.border_strong };
-            let hover_size = 15. * factor;
-            let size = if plus {
-                24. * factor
-            } else if active {
-                hover_size
-            } else {
-                12. * factor
+            let label = port_hint(node, port);
+            // 连线端平时为圆点，悬停或选中时换成加号
+            let middle = (x - hit.x, y - hit.y);
+            let circle = |side: f32| {
+                div()
+                    .absolute()
+                    .left(px(middle.0 - side / 2.))
+                    .top(px(middle.1 - side / 2.))
+                    .size(px(side))
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
             };
-            let label = match port {
-                Port::Input if node["kind"] == "draft" => "canvas.wire.addInput",
-                Port::Input => "canvas.plus.newSource",
-                _ => "canvas.plus.continue",
-            };
-            let button = div()
-                .absolute()
-                .top(px(y - hit.y - size / 2.))
-                .left(px(x - hit.x - size / 2.))
-                .size(px(size))
-                .map(|d| if plus { d.rounded(px(8. * factor)) } else { d.rounded_full() })
-                .bg(p.surface)
-                .border_color(color)
-                .flex()
-                .items_center()
-                .justify_center()
-                .when(!plus, |d| {
-                    d.border(px((2. * factor).max(1.))).when(self.drag.is_none(), |d| {
-                        d.group_hover("canvas-port", |s| {
-                            s.border_color(p.accent)
-                                .size(px(hover_size))
-                                .top(px(y - hit.y - hover_size / 2.))
-                                .left(px(x - hit.x - hover_size / 2.))
-                        })
-                    })
-                })
-                .when(plus, |d| {
-                    d.shadow(p.popover())
-                        .when(active, |d| d.bg(p.accent))
-                        .group_hover("canvas-port", |s| s.border_1().border_color(p.accent))
-                        .child(icon("plus", (16. * factor).round() as u32, if active { p.inverse } else { p.secondary }))
-                })
+            let dot = circle(10. * factor)
+                .bg(if active || target { p.accent } else { p.tertiary })
+                .child(div().size(px(6. * factor)).rounded_full().bg(p.surface));
+            let halo = (entry == Some(port) && !refused).then(|| circle(36. * factor).bg(p.accent.opacity(0.14)));
+            let side = 22. * factor;
+            let tone = if show { p.accent } else { p.tertiary };
+            let active = active || refused;
+            let plus = circle(side)
+                .bg(if active { p.accent } else { p.surface })
+                .border_1()
+                .border_color(tone)
+                .group_hover("canvas-port", |d| d.border_color(p.accent).bg(if active { p.accent } else { p.surface_hover }))
+                .child(icon(
+                    if refused { "close" } else { "plus" },
+                    (16. * factor).round().max(1.) as u32,
+                    if active { p.inverse } else { tone },
+                ))
                 .when(badge, |d| {
                     d.child(
                         div()
                             .absolute()
-                            .top(px(-6.))
-                            .right(px(-6.))
+                            .top(px(-7.))
+                            .right(px(-7.))
                             .h(px(16.))
                             .min_w(px(16.))
                             .h_flex()
@@ -178,6 +195,20 @@ impl Canvas {
                             .child(count.to_string()),
                     )
                 });
+            let grown = if show && !still {
+                plus.with_animation(
+                    SharedString::from(format!("port-grow-{}-{}", key(node), port as usize)),
+                    Animation::new(Duration::from_millis(220)),
+                    move |d, t| {
+                        let t = ui::motion::cubic_out(t);
+                        let side = side * (0.45 + 0.55 * t);
+                        d.opacity(t).size(px(side)).left(px(middle.0 - side / 2.)).top(px(middle.1 - side / 2.))
+                    },
+                )
+                .into_any_element()
+            } else {
+                plus.when(!show, |d| d.opacity(0.).group_hover("canvas-card", |d| d.opacity(1.))).into_any_element()
+            };
             Some(
                 div()
                     .id(("port", port as usize))
@@ -187,11 +218,10 @@ impl Canvas {
                     .top(px(hit.y))
                     .w(px(hit.w))
                     .h(px(hit.h))
-                    .when(!show, |d| d.opacity(0.).group_hover("canvas-card", |d| d.opacity(1.)).hover(|d| d.opacity(1.)))
-                    .when(self.drag.is_none(), |d| {
-                        d.cursor(if plus { CursorStyle::PointingHand } else { CursorStyle::Crosshair }).tooltip(ui::tooltip::text(t(label)))
-                    })
-                    .child(button),
+                    .when(self.drag.is_none(), |d| d.cursor(CursorStyle::PointingHand).tooltip(ui::tooltip::text(label)))
+                    .when(!show, |d| d.child(div().absolute().inset_0().group_hover("canvas-card", |d| d.opacity(0.)).child(dot)))
+                    .children(halo)
+                    .child(grown),
             )
         })
     }

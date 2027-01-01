@@ -66,7 +66,6 @@ struct Asset {
     image: Option<String>,
     file: Option<String>,
     favorite: bool,
-    uploaded: bool,
     /// 所在的固定分类与标签
     categories: Vec<usize>,
     tags: Vec<String>,
@@ -86,7 +85,6 @@ impl Asset {
             image: output.image.clone(),
             file: output.video.clone().or_else(|| output.file.clone()),
             favorite: output.favorite,
-            uploaded,
             categories: Vec::new(),
             tags: Vec::new(),
         })

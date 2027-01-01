@@ -1,32 +1,57 @@
-//! 画布账户、用量和缩放档位
+//! 画布的用量、缩放与顶栏菜单
 
 use super::*;
-use crate::account::OpenCanvasAccount;
-use crate::ui::avatar::{Tone, avatar};
+use crate::ui::menu::MenuView;
 use crate::ui::number::integer;
-use crate::ui::popup::{Align, BoundsCell, Place, Side, popup};
+use crate::ui::popup::{Align, BoundsCell, CellMap, Place, Side, popup};
 use shotpoet_core::api::canvas::BoardCredits;
 
 #[derive(Default)]
 pub(super) struct Controls {
     pub(super) zoom: BoundsCell,
-    credits: BoundsCell,
-    account: BoundsCell,
-    menu: Option<Menu>,
+    pub(super) credits: BoundsCell,
+    pub(super) account: BoundsCell,
+    pub(super) help: BoundsCell,
+    pub(super) pointer: BoundsCell,
+    pub(super) boards: BoundsCell,
+    pub(super) tabs: CellMap,
+    /// 正在新建画布
+    pub(super) creating: bool,
+    pub(super) menu: Option<Menu>,
 }
 
-enum Menu {
-    Zoom,
+pub(super) enum Menu {
+    Zoom { input: Entity<InputState>, _submit: Subscription },
+    List { view: Entity<MenuView>, anchor: BoundsCell, place: Place, _closed: Subscription },
     Credits { board: String, summary: Option<Result<BoardCredits, ()>>, _load: Task<()> },
 }
 
 impl Canvas {
-    pub(super) fn zoom_menu(&mut self, cx: &mut Context<Self>) {
-        self.controls.menu = Some(Menu::Zoom);
+    pub(super) fn zoom_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input =
+            cx.new(|cx| InputState::new(window, cx).validate(|text, _| text.len() <= 3 && text.chars().all(|c| c.is_ascii_digit())));
+        let submit = cx.subscribe_in(&input, window, |this, input, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. })
+                && let Ok(level) = input.read(cx).value().trim().parse::<f32>()
+            {
+                this.zoom(this.center(), (level / 100.).max(0.01), cx);
+                this.dismiss_control(window, cx);
+            }
+        });
+        self.controls.menu = Some(Menu::Zoom { input, _submit: submit });
+        self.sync_zoom(window, cx);
+    }
+
+    /// 比例改变后更新输入框
+    pub(super) fn sync_zoom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Menu::Zoom { input, .. }) = &self.controls.menu {
+            let level = format!("{:.0}", self.scale * 100.);
+            input.update(cx, |input, cx| input.set_value(level, window, cx));
+        }
         cx.notify();
     }
 
-    fn open_credits(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn open_credits(&mut self, cx: &mut Context<Self>) {
         if !self.owner() || self.board.is_empty() {
             return;
         }
@@ -54,72 +79,7 @@ impl Canvas {
         cx.notify();
     }
 
-    pub(super) fn canvas_account(&self, window: &mut Window, cx: &Context<Self>) -> Option<AnyElement> {
-        if !self.owner() || self.visible_size().0 < 768. {
-            return None;
-        }
-        let p = cx.theme();
-        let store = self.store.read(cx);
-        let name = ui::account_name(&store.account.name, &store.account.email);
-        let balance = ui::motion::tween_int(window, "canvas-credits", store.spendable_credits());
-        let active = matches!(self.controls.menu, Some(Menu::Credits { .. }));
-        let top = if self.tools.pinned("top") { 68. } else { 16. };
-        let trigger = |id| {
-            div()
-                .id(id)
-                .relative()
-                .h_flex()
-                .flex_none()
-                .items_center()
-                .h(px(32.))
-                .gap(px(4.))
-                .rounded(px(10.))
-                .cursor_pointer()
-                .hover(|s| s.bg(p.alpha1))
-        };
-        Some(
-            div()
-                .absolute()
-                .top(px(top))
-                .right(px(self.inspector_width() + self.hud_right()))
-                .h_flex()
-                .items_center()
-                .occlude()
-                .rounded(px(12.))
-                .p(px(2.))
-                .bg(p.surface)
-                .shadow(p.tile())
-                .child(
-                    trigger("canvas-credits")
-                        .px(px(8.))
-                        .when(active, |d| d.bg(p.alpha1))
-                        .t_caption_strong()
-                        .tabular()
-                        .text_color(p.secondary)
-                        .child(self.controls.credits.track())
-                        .child(icon("credit-solid", 16, p.accent))
-                        .child(integer(balance))
-                        .tooltip(ui::tooltip::text(t("common.credits")))
-                        .on_click(cx.listener(|this, _, _, cx| this.open_credits(cx))),
-                )
-                .child(
-                    trigger("canvas-account")
-                        .pl(px(2.))
-                        .pr(px(5.))
-                        .child(self.controls.account.track())
-                        .child(avatar(28., &name, store.acct.avatar.clone(), Tone::Secondary, p))
-                        .child(icon("chevron-down", 16, p.tertiary))
-                        .tooltip(ui::tooltip::text(t("nav.manageAccount")))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let anchor = this.controls.account.clone();
-                            this.store.update(cx, |_, cx| cx.emit(OpenCanvasAccount(anchor)));
-                        })),
-                )
-                .into_any_element(),
-        )
-    }
-
-    fn dismiss_control(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn dismiss_control(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.controls.menu = None;
         self.focus.focus(window, cx);
         cx.notify();
@@ -127,44 +87,25 @@ impl Canvas {
 
     pub(super) fn control_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = cx.theme();
+        if let Some(Menu::List { view, anchor, place, .. }) = &self.controls.menu {
+            let (view, anchor, place) = (view.clone(), anchor.get(), *place);
+            let target = cx.weak_entity();
+            return Some(popup(window, cx, anchor, place, view, move |window, cx| {
+                let _ = target.update(cx, |this, cx| this.dismiss_control(window, cx));
+            }));
+        }
+        if let Some(Menu::Zoom { input, .. }) = &self.controls.menu {
+            let content = self.zoom_view(&input.clone(), window, cx);
+            let target = cx.weak_entity();
+            let place = Place::new(Side::Above, Align::Start, 8.).menu();
+            return Some(popup(window, cx, self.controls.zoom.get(), place, content, move |window, cx| {
+                let _ = target.update(cx, |this, cx| this.dismiss_control(window, cx));
+            }));
+        }
         let (anchor, side, content) = match self.controls.menu.as_ref()? {
-            Menu::Zoom => {
-                let mut menu = div().v_flex().p(px(6.)).w(px(138.)).rounded(px(14.)).bg(p.surface).shadow(p.tile());
-                for level in [200, 100, 50, 25] {
-                    let selected = (self.scale * 100.).round() as i32 == level;
-                    menu = menu.child(
-                        div()
-                            .id(("zoom-percent", level as usize))
-                            .h_flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .justify_between()
-                            .cursor_pointer()
-                            .h(px(36.))
-                            .px(px(9.))
-                            .rounded(px(9.))
-                            .t_body()
-                            .tabular()
-                            .hover(|d| d.bg(p.surface_hover))
-                            .child(format!("{level}%"))
-                            .when(selected, |d| d.child(icon("check", 16, p.accent)))
-                            .when(!selected && level == 100, |d| {
-                                d.child(div().t_caption().text_color(p.tertiary).child(if cfg!(target_os = "macos") {
-                                    "⌘1"
-                                } else {
-                                    "Ctrl+1"
-                                }))
-                            })
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.zoom(this.center(), level as f32 / 100., cx);
-                                this.dismiss_control(window, cx);
-                            })),
-                    );
-                }
-                (self.controls.zoom.get(), Side::Above, menu)
-            }
+            Menu::List { .. } | Menu::Zoom { .. } => return None,
             Menu::Credits { board, summary, .. } => {
-                if !self.owner() || self.board != *board || self.visible_size().0 < 768. {
+                if !self.owner() || self.board != *board {
                     self.controls.menu = None;
                     return None;
                 }
@@ -185,9 +126,9 @@ impl Canvas {
                     .v_flex()
                     .p(px(16.))
                     .w(px(300.))
-                    .rounded(px(16.))
+                    .rounded(px(20.))
                     .bg(p.surface)
-                    .shadow(p.tile())
+                    .shadow(p.popover())
                     .child(div().mb(px(8.)).t_body_strong().child(t("common.credits")))
                     .child(row("canvas.credits.available", integer(store.spendable_credits()), true));
                 match summary {

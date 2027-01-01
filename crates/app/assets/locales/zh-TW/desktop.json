@@ -157,5 +157,222 @@
     "now": "剛剛",
     "minutes": "{count} 分鐘前",
     "hours": "{count} 小時前"
+  },
+  "canvas": {
+    "settings": "設定",
+    "showWires": "顯示連線",
+    "hideWires": "隱藏連線",
+    "zoom": "畫布縮放",
+    "fit": "符合螢幕",
+    "zoomTo": "縮放至 {value}",
+    "map": "小地圖",
+    "snap": "網格吸附",
+    "agent": "智慧體",
+    "start": {
+      "script": "建立原創劇本",
+      "image": "生成圖片",
+      "video": "生成影片",
+      "audio": "生成音訊",
+      "hint": "按兩下畫布新增節點，或拖入檔案"
+    },
+    "closeTab": "關閉分頁",
+    "closeOthers": "關閉其他分頁",
+    "list": "全部畫布",
+    "cut": "剪輯",
+    "new": "新增畫布",
+    "add": "新增節點",
+    "tools": "全部功能",
+    "pin": "固定面板",
+    "unpin": "取消固定",
+    "script": "分鏡腳本",
+    "editor": "剪輯器",
+    "fromAssets": "從資產庫新增",
+    "create": "創作",
+    "view": "瀏覽",
+    "options": "畫布選項",
+    "labels": "顯示名稱",
+    "chat": {
+      "title": "新對話",
+      "dock": "停靠到右側",
+      "float": "懸浮在畫布上",
+      "start": "從哪裡開始創作？",
+      "breakdown": "拆解劇本，整理分集大綱",
+      "extract": "擷取角色、場景和道具",
+      "style": "根據參考圖確定視覺風格",
+      "storyboard": "將劇本轉成分鏡腳本"
+    },
+    "entry": {
+      "imageToImage": "圖生圖",
+      "upscale": "圖片高清",
+      "frames": "首尾幀生成影片",
+      "first": "首幀生成影片",
+      "write": "自己編寫內容",
+      "textToVideo": "文生影片",
+      "describe": "圖片反推提示詞",
+      "music": "文字生音樂",
+      "audioToVideo": "音訊生影片",
+      "cancelQueue": "取消排隊"
+    },
+    "tool": {
+      "inpaint": "局部重繪",
+      "upscale": "高清",
+      "angle": "多角度",
+      "more": "更多",
+      "write": "編寫"
+    },
+    "searchNodes": "搜尋節點",
+    "maker": {
+      "chosen": "{label}：{value}",
+      "input": "輸入內容",
+      "removeInput": "移除{name}",
+      "fromCanvas": "畫布參考",
+      "presets": "預設提示詞",
+      "characters": "角色庫",
+      "advanced": "進階設定",
+      "scriptHint": "輸入劇本，或新增角色參考圖",
+      "soundHint": "描述你想要的聲音。例如「木門緩慢打開的吱呀聲」",
+      "videoHint": "描述鏡頭運動、人物動作和聲音",
+      "imageHint": "描述畫面，或上傳參考圖",
+      "options": "選項",
+      "pickModel": "選擇模型",
+      "allModels": "全部",
+      "frequent": "常用",
+      "params": "生成參數",
+      "ratio": "畫面比例",
+      "adaptive": "自適應",
+      "count": "生成數量",
+      "sound": "生成音訊",
+      "locate": "生成後定位結果",
+      "enterSends": "按 Enter 鍵生成",
+      "details": "節點詳情",
+      "regenerate": "重新生成",
+      "sounds": {
+        "footsteps": "腳步聲",
+        "door": "開門聲",
+        "rain": "雨聲",
+        "wind": "風聲",
+        "keyboard": "鍵盤敲擊",
+        "glass": "玻璃碎裂"
+      },
+      "pictures": {
+        "other": "{count} 張"
+      },
+      "clips": {
+        "other": "{count} 個"
+      },
+      "autoWire": "自動連線",
+      "mode": "生成模式",
+      "modes": {
+        "text": "文生影片",
+        "image": "圖生影片",
+        "frames": "首尾幀"
+      }
+    },
+    "frame": {
+      "replace": "替換",
+      "remove": "移除"
+    },
+    "wire": {
+      "cut": "斷開連接",
+      "update": "查看更新",
+      "unsupported": "不支援此類型",
+      "replace": "替換參考",
+      "timeline": "加入時間軸",
+      "into": "輸入{name}",
+      "from": "從{name}生成",
+      "context": "新增上下文",
+      "generate": "引用該節點生成",
+      "box": "3D-BOX",
+      "watch": "逐格拉片",
+      "reference": "參考節點",
+      "as": {
+        "start": "設為首格",
+        "end": "設為尾格",
+        "ref": "設為參考圖",
+        "video": "設為參考影片",
+        "audio": "設為參考音訊",
+        "prompt": "併入提示詞"
+      }
+    },
+    "menu": {
+      "copy": "複製節點",
+      "more": "更多操作",
+      "tidy": "自動整理",
+      "save": "儲存到我的資產",
+      "subject": "建立主體",
+      "clipboard": "複製到剪貼簿",
+      "copied": "已複製到剪貼簿",
+      "copyFailed": "無法讀取圖片"
+    },
+    "tidied": {
+      "title": "已重新排列畫布節點",
+      "keep": "保留"
+    }
+  },
+  "guide": {
+    "title": "影視指導",
+    "recommended": "推薦{topic}",
+    "recent": "最近使用",
+    "search": "搜尋{topic}",
+    "none": "沒有符合的內容",
+    "noRecent": "尚無使用紀錄",
+    "style": {
+      "label": "風格",
+      "lead": "畫面風格："
+    },
+    "palette": {
+      "label": "配色",
+      "lead": "畫面配色：",
+      "jade": "詭祕暗綠",
+      "rain": "雨夜冷青",
+      "lake": "湖畔月藍",
+      "wheat": "麥田金黃",
+      "desert": "赤沙餘暉",
+      "velvet": "絲絨酒紅",
+      "dusk": "海岸暮紫",
+      "sand": "風蝕米白",
+      "silver": "銀鹽黑白",
+      "amber": "琥珀燈影",
+      "alley": "舊城紅綠",
+      "neon": "霓虹青粉"
+    },
+    "composition": {
+      "label": "構圖",
+      "lead": "畫面構圖：",
+      "thirds": "三分法",
+      "symmetry": "中心對稱",
+      "diagonal": "對角線",
+      "horizon": "水平線",
+      "leading": "引導線",
+      "center": "中心構圖",
+      "triangle": "三角構圖",
+      "frame": "框架構圖",
+      "golden": "黃金分割",
+      "axis": "十字對稱",
+      "radial": "放射構圖",
+      "cross": "交叉構圖"
+    },
+    "pace": {
+      "label": "節奏",
+      "lead": "鏡頭節奏：",
+      "slow": "舒緩長鏡",
+      "steady": "平穩敘事",
+      "building": "漸快",
+      "fast": "快切",
+      "pause": "定格停頓",
+      "slowMotion": "慢動作"
+    },
+    "camera": {
+      "label": "鏡頭",
+      "lead": "鏡頭運動：",
+      "static": "固定鏡頭",
+      "pushIn": "推鏡頭",
+      "pullBack": "拉鏡頭",
+      "pan": "搖鏡頭",
+      "tracking": "跟拍鏡頭",
+      "orbit": "環繞鏡頭",
+      "crane": "升鏡頭",
+      "handheld": "手持晃動"
+    }
   }
 }

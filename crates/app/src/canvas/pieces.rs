@@ -280,7 +280,7 @@ impl Canvas {
 
     // 菜单粘贴使用菜单打开处，键盘粘贴使用画布上的指针位置
     fn paste_center(&self) -> XY {
-        let point = if self.panel == Some(Panel::Add) {
+        let point = if matches!(self.panel, Some(Panel::Add | Panel::Menu)) {
             self.anchor
         } else {
             self.room.point.filter(|&(x, y)| x >= 0. && y >= 0. && x < self.size.0 - self.inspector_width() && y < self.size.1)

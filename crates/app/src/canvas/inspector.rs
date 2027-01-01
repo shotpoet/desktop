@@ -21,7 +21,7 @@ use crate::ui::{
 };
 use shotpoet_core::api::models::Model;
 
-mod cancel;
+pub(super) mod cancel;
 mod changes;
 mod controls;
 mod direct;
@@ -33,6 +33,7 @@ mod history;
 mod info;
 mod inline;
 mod launch;
+pub(super) mod maker;
 pub(super) mod mentions;
 mod motion;
 mod panel;
@@ -47,7 +48,6 @@ pub(super) mod sources;
 mod stale;
 pub(super) mod stills;
 pub(super) mod wiring;
-pub(super) use controls::quality_label;
 pub(super) use launch::{Bypass, Launch};
 pub(super) use motion::Source as MotionSource;
 
@@ -90,6 +90,7 @@ pub(super) struct Inspector {
     info: info::Info,
     catalog: fixed::Catalog,
     run: run::RunState,
+    maker: maker::Maker,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -353,6 +354,33 @@ impl Canvas {
         }
     }
 
+    /// 把选中的节点绑定到编辑状态：草稿与参数、剪辑方案、音色与片段范围
+    pub(super) fn bind_selected(&mut self, node: &Value, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(super::layout::media(node), "audio" | "video") && !self.read_only {
+            self.fetch_fixed_models(cx);
+        }
+        self.bind_editor(node, window, cx);
+        self.bind_cut(node, window, cx);
+        self.open_waiting_history(cx);
+        self.reconcile_voices(cx);
+        self.bind_video_ranges(cx);
+        if self.inspector.audio.is_some()
+            && self.inspector.catalog.pending.is_none()
+            && let Some((id, sources, before)) = self.inspector.pending_wire.take()
+            && let Some(edit) = self.inspector.active.as_ref().filter(|edit| edit.editor.entity_id() == id)
+        {
+            if edit.value["inputs"] == before {
+                self.connect(&sources, string(&node["key"]), window, cx);
+            } else {
+                toast::error(cx, t("canvas.history.changed"));
+            }
+        }
+        if self.inspector.focus_new.as_ref().is_some_and(|id| node["key"] == *id) {
+            self.inspector.focus_new = None;
+            self.focus_inspector(window, cx);
+        }
+    }
+
     fn bind_editor(&mut self, node: &Value, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(super::layout::media(node), "image" | "video") {
             self.load_enhancement(cx);
@@ -456,9 +484,10 @@ impl Canvas {
             "text" => "canvas.text.placeholder",
             "script" if video_notes => "canvas.script.notesPlaceholder",
             "script" => "canvas.script.placeholder",
-            _ => "canvas.composer.placeholder",
+            _ => "",
         };
-        let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder(t(placeholder)));
+        let hint = if placeholder.is_empty() { String::new() } else { t(placeholder) };
+        let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder(hint));
         editor.update(cx, |state, cx| state.set_value(display_prompt(&value), window, cx));
         if matches!(kind, "draft" | "generation") {
             self.watch_presets(&editor, window, cx);
@@ -711,6 +740,7 @@ impl Canvas {
         let draft = &edit.value["draft"];
         let visual = draft["audio"].is_null() && draft["videoEdit"].is_null();
         let direct = self.sends_directly(edit, &value, cx);
+        let launched = edit.key.clone();
         if !direct && !self.realtime() && edit.kind == "draft" {
             let mut member = json!({"node":edit.key});
             if let Some(price) = price {
@@ -746,6 +776,7 @@ impl Canvas {
             }
             self.save_and_send(Method::POST, "launch", body, cx);
         }
+        self.launched(&launched, cx);
     }
 
     fn blocked(&self, value: &Value, cx: &App) -> Option<String> {

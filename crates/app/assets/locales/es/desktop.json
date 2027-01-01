@@ -172,5 +172,224 @@
       "one": "Hace {count} hora",
       "other": "Hace {count} horas"
     }
+  },
+  "canvas": {
+    "settings": "Ajustes",
+    "showWires": "Mostrar conexiones",
+    "hideWires": "Ocultar conexiones",
+    "zoom": "Zoom del lienzo",
+    "fit": "Ajustar a la pantalla",
+    "zoomTo": "Zoom al {value}",
+    "map": "Minimapa",
+    "snap": "Ajustar a la cuadrícula",
+    "agent": "Agente",
+    "start": {
+      "script": "Escribir un guion",
+      "image": "Generar imágenes",
+      "video": "Generar vídeo",
+      "audio": "Generar audio",
+      "hint": "Haz doble clic en el lienzo para añadir un nodo o suelta un archivo"
+    },
+    "closeTab": "Cerrar pestaña",
+    "closeOthers": "Cerrar las demás pestañas",
+    "list": "Todos los lienzos",
+    "cut": "Edición",
+    "new": "Nuevo lienzo",
+    "add": "Añadir nodo",
+    "tools": "Todas las herramientas",
+    "pin": "Mantener abierto",
+    "unpin": "Dejar de mantener abierto",
+    "script": "Guion gráfico",
+    "editor": "Editor",
+    "fromAssets": "Añadir desde recursos",
+    "create": "Crear",
+    "view": "Ver",
+    "options": "Opciones del lienzo",
+    "labels": "Mostrar nombres",
+    "chat": {
+      "title": "Nuevo chat",
+      "dock": "Acoplar a la derecha",
+      "float": "Flotar sobre el lienzo",
+      "start": "¿Por dónde empezamos?",
+      "breakdown": "Desglosar el guion en episodios",
+      "extract": "Extraer personajes, escenas y utilería",
+      "style": "Definir el estilo visual con referencias",
+      "storyboard": "Convertir el guion en guion gráfico"
+    },
+    "entry": {
+      "imageToImage": "Imagen a imagen",
+      "upscale": "Ampliar imagen",
+      "frames": "Vídeo con primer y último fotograma",
+      "first": "Vídeo con primer fotograma",
+      "write": "Escribir el contenido",
+      "textToVideo": "Texto a vídeo",
+      "describe": "Prompt a partir de imagen",
+      "music": "Texto a música",
+      "audioToVideo": "Audio a vídeo",
+      "cancelQueue": "Salir de la cola"
+    },
+    "tool": {
+      "inpaint": "Retocar zona",
+      "upscale": "Ampliar",
+      "angle": "Ángulos",
+      "more": "Más",
+      "write": "Escribir"
+    },
+    "searchNodes": "Buscar nodos",
+    "maker": {
+      "chosen": "{label}: {value}",
+      "input": "Entrada",
+      "removeInput": "Quitar {name}",
+      "fromCanvas": "Del lienzo",
+      "presets": "Preajustes",
+      "characters": "Personajes",
+      "advanced": "Ajustes avanzados",
+      "scriptHint": "Escribe un guion o añade referencias de personajes",
+      "soundHint": "Describe el sonido, por ejemplo «una puerta de madera que cruje al abrirse»",
+      "videoHint": "Describe la cámara, la acción y el sonido",
+      "imageHint": "Describe la imagen o sube una referencia",
+      "options": "Opciones",
+      "pickModel": "Elegir modelo",
+      "allModels": "Todos",
+      "frequent": "Frecuentes",
+      "params": "Parámetros",
+      "ratio": "Proporción",
+      "adaptive": "Auto",
+      "count": "Cantidad",
+      "sound": "Generar audio",
+      "locate": "Ir al resultado al terminar",
+      "enterSends": "Generar con Intro",
+      "details": "Detalles del nodo",
+      "regenerate": "Regenerar",
+      "sounds": {
+        "footsteps": "Pasos",
+        "door": "Puerta al abrirse",
+        "rain": "Lluvia",
+        "wind": "Viento",
+        "keyboard": "Teclado",
+        "glass": "Cristal roto"
+      },
+      "pictures": {
+        "one": "{count} imagen",
+        "other": "{count} imágenes"
+      },
+      "clips": {
+        "one": "{count} vídeo",
+        "other": "{count} vídeos"
+      },
+      "autoWire": "Conectar automáticamente",
+      "mode": "Modo de generación",
+      "modes": {
+        "text": "Texto a vídeo",
+        "image": "Imagen a vídeo",
+        "frames": "Primer y último fotograma"
+      }
+    },
+    "frame": {
+      "replace": "Reemplazar",
+      "remove": "Quitar"
+    },
+    "wire": {
+      "cut": "Desconectar",
+      "update": "Ver actualización",
+      "unsupported": "Tipo no compatible",
+      "replace": "Reemplazar referencia",
+      "timeline": "Añadir a la línea de tiempo",
+      "into": "Entrada de {name}",
+      "from": "Generar desde {name}",
+      "context": "Añadir contexto",
+      "generate": "Generar a partir de este nodo",
+      "box": "3D-BOX",
+      "watch": "Desglose de planos",
+      "reference": "Nodo de referencia",
+      "as": {
+        "start": "Usar como primer fotograma",
+        "end": "Usar como último fotograma",
+        "ref": "Usar como referencia",
+        "video": "Usar como vídeo de referencia",
+        "audio": "Usar como audio de referencia",
+        "prompt": "Añadir al prompt"
+      }
+    },
+    "menu": {
+      "copy": "Copiar nodo",
+      "more": "Más acciones",
+      "tidy": "Ordenar",
+      "save": "Guardar en mis recursos",
+      "subject": "Crear sujeto",
+      "clipboard": "Copiar al portapapeles",
+      "copied": "Copiado al portapapeles",
+      "copyFailed": "No se pudo leer la imagen"
+    },
+    "tidied": {
+      "title": "Nodos reorganizados",
+      "keep": "Conservar"
+    }
+  },
+  "guide": {
+    "title": "Guía cinematográfica",
+    "recommended": "Recomendado: {topic}",
+    "recent": "Recientes",
+    "search": "Buscar {topic}",
+    "none": "Sin resultados",
+    "noRecent": "Aún no hay elementos usados",
+    "style": {
+      "label": "Estilo",
+      "lead": "Estilo visual: "
+    },
+    "palette": {
+      "label": "Paleta",
+      "lead": "Paleta de color: ",
+      "jade": "Jade siniestro",
+      "rain": "Verde lluvia",
+      "lake": "Azul lago lunar",
+      "wheat": "Oro trigo",
+      "desert": "Ocaso del desierto",
+      "velvet": "Rojo terciopelo",
+      "dusk": "Púrpura costero",
+      "sand": "Arena erosionada",
+      "silver": "Plata en blanco y negro",
+      "amber": "Luz ámbar",
+      "alley": "Rojo y verde antiguo",
+      "neon": "Cian y rosa neón"
+    },
+    "composition": {
+      "label": "Composición",
+      "lead": "Composición: ",
+      "thirds": "Regla de los tercios",
+      "symmetry": "Simetría central",
+      "diagonal": "Diagonal",
+      "horizon": "Línea del horizonte",
+      "leading": "Líneas guía",
+      "center": "Centrada",
+      "triangle": "Triangular",
+      "frame": "Enmarcada",
+      "golden": "Proporción áurea",
+      "axis": "Simetría en cruz",
+      "radial": "Radial",
+      "cross": "Líneas cruzadas"
+    },
+    "pace": {
+      "label": "Ritmo",
+      "lead": "Ritmo: ",
+      "slow": "Plano largo pausado",
+      "steady": "Narración estable",
+      "building": "Aceleración gradual",
+      "fast": "Cortes rápidos",
+      "pause": "Pausa congelada",
+      "slowMotion": "Cámara lenta"
+    },
+    "camera": {
+      "label": "Cámara",
+      "lead": "Movimiento de cámara: ",
+      "static": "Plano fijo",
+      "pushIn": "Acercamiento",
+      "pullBack": "Alejamiento",
+      "pan": "Panorámica",
+      "tracking": "Seguimiento",
+      "orbit": "Órbita",
+      "crane": "Grúa ascendente",
+      "handheld": "Cámara en mano"
+    }
   }
 }

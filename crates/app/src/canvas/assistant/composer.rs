@@ -236,15 +236,15 @@ impl Canvas {
         div()
             .id("canvas-chat-send-key")
             .relative()
-            .size(px(28.))
+            .size(px(36.))
             .flex_none()
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(9.))
+            .rounded(px(8.))
             .cursor_pointer()
             .hover(|d| d.bg(p.surface_hover))
-            .child(icon("keyboard", 16, p.secondary))
+            .child(icon("keyboard", 20, p.secondary))
             .child(self.assistant.send_key.anchor.track())
             .tooltip(tooltip::text(format!("{}  {}", t("composer.sendKey"), send_keys(self.assistant.layout.modifier))))
             .on_click(cx.listener(|this, _, _, cx| {
@@ -479,7 +479,18 @@ impl Canvas {
 
     pub(super) fn assistant_composer(&self, editor: &Entity<TextareaState>, running: bool, p: Palette, cx: &mut Context<Self>) -> Div {
         let composer = &self.assistant.composer;
-        let mut wrapper = div().relative().m(px(12.)).v_flex().gap(px(6.)).flex_none().bg(p.background).rounded(px(18.)).p(px(8.));
+        let mut wrapper = div()
+            .relative()
+            .m(px(11.))
+            .v_flex()
+            .gap(px(6.))
+            .flex_none()
+            .p(px(7.))
+            .rounded(px(16.))
+            .border_1()
+            .border_color(p.border)
+            .bg(p.surface)
+            .shadow(p.field());
         if let Some(choices) = self.mention_picker(p, cx) {
             wrapper = wrapper.child(choices);
         } else {
@@ -560,9 +571,11 @@ impl Canvas {
         let mut bar = div()
             .h_flex()
             .items_center()
-            .gap(px(6.))
+            .gap(px(4.))
             .child(
                 live::action("canvas-chat-attach", "plus", "agent.composer.attach", p)
+                    .size(px(36.))
+                    .rounded(px(8.))
                     .when(locked, |d| d.opacity(0.35))
                     .when(!locked, |d| d.on_click(cx.listener(|this, _, _, cx| this.attach_files(None, cx)))),
             )
@@ -589,7 +602,7 @@ impl Canvas {
                 });
         }
         bar = bar.children(crate::chat::context_usage(self.assistant.session().map_or(0, |s| s.context), p));
-        if !running {
+        if !running && send {
             bar = bar.child(self.send_key_button(p, cx));
         }
         let paste_target = cx.entity().downgrade();
@@ -597,25 +610,29 @@ impl Canvas {
             .disabled(self.assistant.saving)
             .appearance(false)
             .bordered(false)
+            .p(px(0.))
             .on_paste(move |item, _, cx| paste_target.update(cx, |this, cx| this.paste_attachment(item, cx)).unwrap_or(false));
-        wrapper.child(self.assistant.skills.anchor.track()).child(input).child(
+        wrapper.child(self.assistant.skills.anchor.track()).child(div().min_h(px(58.)).child(input)).child(
             bar.child(
                 div()
                     .id("canvas-chat-send")
-                    .size(px(32.))
-                    .rounded(px(10.))
-                    .bg(p.primary)
+                    .size(px(36.))
+                    .rounded(px(12.))
+                    .bg(if send { p.accent } else { p.disabled })
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(icon("arrow-up", 16, p.inverse))
+                    .child(icon("arrow-up", 24, if send { p.on_image } else { p.surface }))
                     .tooltip(tooltip::text(format!(
                         "{}  {}",
                         t(if running { "agent.composer.steer" } else { "agent.composer.send" }),
                         send_keys(self.assistant.layout.modifier)
                     )))
-                    .when(!send, |el| el.opacity(0.35))
-                    .when(send, |el| el.cursor_pointer().on_click(cx.listener(|this, _, window, cx| this.ask_assistant(window, cx)))),
+                    .when(send, |el| {
+                        el.cursor_pointer()
+                            .hover(|el| el.opacity(0.9))
+                            .on_click(cx.listener(|this, _, window, cx| this.ask_assistant(window, cx)))
+                    }),
             ),
         )
     }

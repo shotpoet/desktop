@@ -131,12 +131,40 @@ impl Canvas {
 
     pub(super) fn open_inputs(&mut self, version: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.wire_drop = None;
+        self.tools.framing = None;
         let Some(target) = self.selected.first().and_then(|id| self.input_target(id, version)) else { return };
         self.imports.picker = Some(target);
         self.open_panel(Panel::Inputs, window, cx);
         if self.panel == Some(Panel::Inputs) {
             self.anchor = Some(((self.size.0 - self.inspector_width() - 334.).max(8.), 14.));
         }
+    }
+
+    /// 新建上游节点并接到选中的草稿
+    pub(super) fn feed(&mut self, kind: &'static str, cx: &mut Context<Self>) {
+        let drop = self.wire_drop.take();
+        let Some(target) = self.selected.first().and_then(|id| self.input_target(id, false)) else { return };
+        let mut body = match kind {
+            "text" => json!({"kind":"text","text":"","inputs":[]}),
+            _ => self.continuation_draft(&[], kind, (kind == "audio").then(|| self.new_audio_operation()).flatten(), cx),
+        };
+        body["key"] = json!(new_key());
+        if let Some(rect) = self.boxes.get(&target.key).copied() {
+            let size = layout::NodeSizes::new(&self.nodes).rect(&body);
+            let at = drop.unwrap_or(edit::Landing { point: (rect.x - 160., rect.y + rect.h / 2.), left: true }).place(size);
+            self.anchor = Some(self.screen(at.x + at.w / 2., at.y + at.h / 2.));
+        }
+        let links = vec![edit::input(&body)];
+        self.place(body, cx);
+        self.imports.ready.push(Attachment { target, links, mention: None, tries: 0 });
+    }
+
+    /// 选择文件并作为选中节点的输入
+    pub(super) fn upload_input(&mut self, cx: &mut Context<Self>) {
+        self.wire_drop = None;
+        let Some(target) = self.selected.first().and_then(|id| self.input_target(id, false)) else { return };
+        self.imports.picker = Some(target);
+        self.pick_files(true, cx);
     }
 
     pub(super) fn finish_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -179,6 +207,13 @@ impl Canvas {
     fn attach(&mut self, link: Attachment, window: Option<&mut Window>, cx: &mut Context<Self>) -> Option<Attachment> {
         let target = &link.target;
         let selected = self.selected == [target.key.as_str()];
+        // 新建的上游节点还在保存时稍后再接
+        if !self.closing
+            && (self.busy || !self.writes.is_empty())
+            && link.links.iter().any(|input| self.node(input["node"].as_str().unwrap_or_default()).is_none())
+        {
+            return Some(link);
+        }
         if link.mention.is_some() || target.version {
             let current = selected && !self.closing && self.input_target(&target.key, target.version).as_ref() == Some(target);
             let (Some(window), Some(first)) = (window.filter(|_| current), link.links.first()) else {

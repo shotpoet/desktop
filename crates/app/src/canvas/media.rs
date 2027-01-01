@@ -57,46 +57,6 @@ impl Canvas {
         Some(if media(node) == "video" { "canvas.draft.existing.video" } else { "canvas.draft.existing.image" })
     }
 
-    pub(super) fn media_tools(&self, node: &Value, window: &Window, p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
-        if let Some(label) = self.existing_label(node, cx) {
-            return Some(
-                div()
-                    .px(px(16.))
-                    .pb(px(6.))
-                    .flex_none()
-                    .child(
-                        button::outline("draft-existing", t(label))
-                            .small()
-                            .icon("replace")
-                            .busy(self.slots.held(key(node), Op::Replace))
-                            .disabled(self.busy || self.in_run(key(node)))
-                            .on_click(cx.listener(|this, _, window, cx| this.start_replace(window, cx))),
-                    )
-                    .into_any_element(),
-            );
-        }
-        if !self.owner() || !matches!(node["kind"].as_str(), Some("asset" | "generation")) {
-            return None;
-        }
-        if let Some(asset) = Asset::selected(self).filter(|asset| asset.node == key(node)) {
-            return Some(self.output_tools(node, asset, window, cx));
-        }
-        if !self.can_import(cx) || !self.replace_target().is_some_and(|target| key(target) == key(node)) {
-            return None;
-        }
-        Some(
-            div()
-                .px(px(16.))
-                .pb(px(6.))
-                .flex_none()
-                .child(
-                    tool("media-replace", "replace", "canvas.node.replace", false, p)
-                        .on_click(cx.listener(|this, _, window, cx| this.start_replace(window, cx))),
-                )
-                .into_any_element(),
-        )
-    }
-
     pub(super) fn can_replace(&self, node: &Value) -> bool {
         replaceable(node)
             && !self.denied

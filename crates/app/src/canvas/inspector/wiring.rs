@@ -218,8 +218,34 @@ impl Canvas {
         }
         let reset_text = value["draft"]["prompt"] != edit.value["draft"]["prompt"];
         let reset_extra = value["draft"]["audio"]["operation"] != edit.value["draft"]["audio"]["operation"];
+        if self
+            .tools
+            .framing
+            .as_ref()
+            .is_some_and(|framing| framing.replace.is_some() || array(&value["inputs"]).iter().any(|input| input["role"] == "end"))
+        {
+            self.tools.framing = None;
+        }
         self.set_parameters(value, reset_text, reset_extra, window, cx);
         self.flush_inspector(cx);
+    }
+
+    /// 来源接到草稿后的用途，不能接入时为原因
+    pub(in crate::canvas) fn wire_role(&self, source: &str, target: &str, cx: &App) -> Result<String, String> {
+        let refused = || t("desktop.canvas.wire.unsupported");
+        let (Some(from), Some(node)) = (self.node(source), self.node(target)) else { return Err(refused()) };
+        if self.tools.framing.as_ref().is_some_and(|framing| framing.node == target && framing.replace.is_some()) {
+            return Ok(t("desktop.canvas.wire.replace"));
+        }
+        let link = super::super::edit::input(from);
+        let base = match self.inspector.active.as_ref().filter(|edit| edit.matches(node)) {
+            Some(edit) => edit.value.clone(),
+            None => fields(node),
+        };
+        let value = self.with_sources(base, std::slice::from_ref(&link), target, node["kind"] == "draft", cx)?;
+        let role =
+            array(&value["inputs"]).iter().rev().find(|input| input["node"] == link["node"]).map(|input| string(&input["role"]).to_owned());
+        role.map(|role| t(&format!("desktop.canvas.wire.as.{role}"))).ok_or_else(refused)
     }
 
     fn with_sources(&self, mut value: Value, sources: &[Value], target: &str, is_draft: bool, cx: &App) -> Result<Value, String> {
@@ -233,7 +259,28 @@ impl Canvas {
             if self.creates_cycle(source, target) {
                 return Err(t("canvas.wire.loop"));
             }
+            let framing = self.tools.framing.as_ref().filter(|framing| framing.node == target);
+            if let Some(old) = framing.and_then(|framing| framing.replace.as_ref())
+                && self.input_source(link).is_some_and(|(from, result)| matches_role(from, "ref", result))
+                && let Some(index) = array(&value["inputs"]).iter().position(|input| input == old)
+            {
+                let before = array(&value["inputs"]).to_vec();
+                value["inputs"][index]["node"] = link["node"].clone();
+                value["inputs"][index]["index"] = link["index"].clone();
+                let next = array(&value["inputs"]).to_vec();
+                prompt::remap(&mut value["draft"]["prompt"], &before, &next);
+                continue;
+            }
             self.append_source(&mut value, link.clone(), is_draft, false, cx)?;
+            let inputs = array(&value["inputs"]);
+            let has = |role: &str| inputs.iter().any(|input| input["role"] == role);
+            if framing.is_some()
+                && has("start")
+                && !has("end")
+                && let Some(last) = inputs.len().checked_sub(1).filter(|&i| inputs[i]["role"] == "ref")
+            {
+                value["inputs"][last]["role"] = json!("end");
+            }
         }
         Ok(value)
     }

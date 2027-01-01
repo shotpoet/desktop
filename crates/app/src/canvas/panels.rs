@@ -1,6 +1,7 @@
 //! 画布工具栏、节点搜索、编组与资源库
 
 mod adding;
+mod context;
 mod nodes;
 pub(super) mod resources;
 mod shortcuts;
@@ -19,18 +20,36 @@ pub(super) fn row(id: impl Into<ElementId>, glyph: &str, label: String, p: Palet
         .items_center()
         .h(px(36.))
         .flex_none()
-        .gap(px(10.))
-        .px(px(10.))
-        .rounded(px(8.))
+        .gap(px(8.))
+        .px(px(8.))
+        .rounded(px(12.))
         .t_body()
         .cursor_pointer()
         .hover(|d| d.bg(p.surface_hover))
-        .child(icon(glyph, 16, p.secondary))
-        .child(div().truncate().child(label))
+        .child(icon(glyph, 20, p.primary))
+        .child(div().flex_1().min_w_0().truncate().child(label))
+}
+
+/// 面板标题栏的按钮：24 见方、圆角 6
+pub(super) fn panel_tool(id: impl Into<ElementId>, glyph: &str, tip: String, on: bool, p: Palette) -> Stateful<Div> {
+    div()
+        .id(id)
+        .size(px(24.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.))
+        .cursor_pointer()
+        .when(on, |button| button.bg(p.surface_hover))
+        .hover(|button| button.bg(p.surface_hover))
+        .active(|button| button.bg(p.surface_pressed))
+        .child(icon(glyph, 16, if on { p.primary } else { p.secondary }))
+        .tooltip(ui::tooltip::text(tip))
 }
 
 impl Canvas {
-    fn fixed_actions(&self, category: &str, selected: bool, cx: &Context<Self>) -> Vec<AnyElement> {
+    fn fixed_actions(&self, category: &str, cx: &Context<Self>) -> Vec<AnyElement> {
         let mut items = Vec::new();
         if !self.realtime() {
             return items;
@@ -55,10 +74,8 @@ impl Canvas {
                 items.push(
                     row(op, glyph, t(&format!("{group}.{op}")), cx.theme())
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            if selected {
-                                this.sources = this.selected.clone();
-                                this.anchor = None;
-                            }
+                            this.sources = this.selected.clone();
+                            this.anchor = None;
                             this.create(kind, Some(op), cx);
                         }))
                         .into_any_element(),
@@ -132,18 +149,23 @@ impl Canvas {
     }
 
     pub(super) fn panel_view(&mut self, panel: Panel, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let fixed_menu = panel == Panel::Add
+        let fixed_menu = matches!(panel, Panel::Add | Panel::Feed)
             || (panel == Panel::Selection
                 && self.selected.len() == 1
                 && self.node(&self.selected[0]).is_some_and(|node| matches!(media(node), "text" | "video" | "audio")));
         if fixed_menu && self.realtime() && !self.read_only {
             self.fetch_fixed_models(cx);
         }
+        if panel == Panel::Menu {
+            return self.node_menu(cx);
+        }
+        if panel == Panel::Feed || (panel == Panel::Add && !self.read_only && self.main_source().is_some()) {
+            return self.link_menu(cx);
+        }
         let p = cx.theme();
         let label = match panel {
-            Panel::Add if self.main_source().is_some() => "canvas.menu.generateFrom",
-            Panel::Add => "canvas.menu.newNode",
-            Panel::Selection => "canvas.tools.title",
+            Panel::Add => "desktop.canvas.add",
+            Panel::Selection | Panel::Menu | Panel::Feed => "canvas.tools.title",
             Panel::Nodes => "canvas.find.title",
             Panel::Groups | Panel::Group => "canvas.groups.title",
             Panel::Frame => "canvas.frames.menu",
@@ -155,6 +177,7 @@ impl Canvas {
             Panel::Remove => "canvas.remove.ok",
             Panel::Templates => "canvas.templates.title",
             Panel::Dock => "canvas.toolbar.position",
+            Panel::Tools => "desktop.canvas.tools",
             Panel::Mode => {
                 if self.auto {
                     "canvas.mode.freeTitle"
@@ -164,77 +187,9 @@ impl Canvas {
             }
         };
         let mut node_count = 0;
-        let mut body = div().id("canvas-panel-items").v_flex().min_h_0().overflow_y_scroll().gap(px(2.));
+        let mut body = div().id("canvas-panel-items").v_flex().min_h_0().overflow_y_scroll().gap(px(1.)).mx(px(-4.));
         let item = |glyph: &str, name: &'static str| row(name, glyph, t(name), p);
         match panel {
-            Panel::Add if !self.read_only => {
-                if let Some(main) = self.main_source() {
-                    let category = media(main);
-                    let still = inspector::sources::matches_role(main, "ref", output(main));
-                    let audio = self.sources.iter().any(|id| self.node(id).is_some_and(|n| media(n) == "audio"));
-                    let mut actions = Vec::new();
-                    if matches!(category, "text" | "script") {
-                        actions.extend([("image", "prompt", "image"), ("video", "prompt", "prompt")]);
-                    } else if category == "audio" {
-                        actions.push(("video", "audio", "audio"));
-                    } else if still {
-                        if !audio {
-                            actions.push(("image", "ref", "image"));
-                        }
-                        actions.push(("video", "start", "start"));
-                        if !audio {
-                            actions.push(("video", "end", "end"));
-                        }
-                        actions.push(("video", "ref", "ref"));
-                    }
-                    if category == "video" {
-                        actions.push(("video", "video", "video"));
-                    }
-                    for (kind, role, label) in actions {
-                        let glyph = if kind == "image" { "type-image" } else { "type-video" };
-                        body = body.child(
-                            row(label, glyph, t(&format!("canvas.wire.menu.{label}")), p)
-                                .on_click(cx.listener(move |this, _, _, cx| this.create(kind, Some(role), cx))),
-                        );
-                    }
-                    body = body.children(self.fixed_actions(category, false, cx));
-                    if self.owner()
-                        && main["kind"] == "text"
-                        && !self.copy_fields(main)["text"].as_str().unwrap_or_default().trim().is_empty()
-                    {
-                        body = body.child(
-                            item("agent-script", "canvas.script.fromText")
-                                .on_click(cx.listener(|this, _, _, cx| this.create("script", None, cx))),
-                        );
-                    }
-                    let ready = output(main)["status"] == "succeeded" && matches!(category, "image" | "video");
-                    if self.owner() && self.realtime() && ready {
-                        body = body.child(
-                            item("text-node", "canvas.text.describe").on_click(cx.listener(|this, _, _, cx| this.create("text", None, cx))),
-                        );
-                        if category == "video" {
-                            let source = key(main).to_owned();
-                            body = body.child(item("agent-storyboard", "canvas.script.fromVideo").on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    this.select(vec![source.clone()], cx);
-                                    this.prepare_watch(cx);
-                                },
-                            )));
-                        }
-                    }
-                    if self.owner() && matches!(main["kind"].as_str(), Some("generation" | "asset")) {
-                        let sources = self.sources.clone();
-                        body = body.child(item("agent-editing", "canvas.menu.toCut").on_click(cx.listener(move |this, _, window, cx| {
-                            this.select(sources.clone(), cx);
-                            this.toggle_cut(true, window, cx);
-                        })));
-                    }
-                    if self.realtime() && still && category == "image" && output(main)["image"].is_string() {
-                        body =
-                            body.child(item("type-video", "canvasMotion.new").on_click(cx.listener(|this, _, _, cx| this.new_motion(cx))));
-                    }
-                }
-            }
             Panel::Selection if !self.read_only => {
                 // 反推、收藏、分享等整理类操作排在创作与编辑之后
                 let mut later: Vec<AnyElement> = Vec::new();
@@ -396,12 +351,12 @@ impl Canvas {
                         );
                     }
                     if node["kind"] == "text" {
-                        body = body.children(self.fixed_actions("text", true, cx));
+                        body = body.children(self.fixed_actions("text", cx));
                     } else if layout::output_ready(result) {
                         if result["video"].as_str().is_some_and(|file| !file.is_empty()) {
-                            body = body.children(self.fixed_actions("video", true, cx));
+                            body = body.children(self.fixed_actions("video", cx));
                         } else if result["kind"] == "audio" {
-                            body = body.children(self.fixed_actions("audio", true, cx));
+                            body = body.children(self.fixed_actions("audio", cx));
                         }
                     }
                     if let Some(label) = self.existing_label(node, cx) {
@@ -612,7 +567,7 @@ impl Canvas {
                     });
                 }
             }
-            Panel::Add | Panel::Selection => {}
+            Panel::Add | Panel::Selection | Panel::Tools | Panel::Menu | Panel::Feed => {}
             Panel::Mode => {
                 body = body
                     .child(div().p(px(8.)).t_body().child(t(if self.auto { "canvas.mode.freeText" } else { "canvas.mode.autoText" })))
@@ -662,10 +617,12 @@ impl Canvas {
             Panel::Templates => body = body.child(self.template_panel(window, cx)),
             Panel::Library | Panel::Replace | Panel::Inputs => return self.resource_panel(panel, window, cx),
         }
-        let body = if panel == Panel::Add && (self.read_only || self.main_source().is_none()) {
+        let body = if panel == Panel::Add {
             self.additions_view(cx)
+        } else if panel == Panel::Tools {
+            body.children(self.menu_lines(self.all_tools(), false, None, cx)).into_any_element()
         } else if panel == Panel::Selection && self.read_only {
-            body.children(self.menu_lines(self.board_actions(), false, None, cx)).into_any_element()
+            body.children(self.menu_lines(self.all_tools(), false, None, cx)).into_any_element()
         } else {
             body.into_any_element()
         };
@@ -690,7 +647,7 @@ impl Canvas {
             self.flyout_rect(panel)
         };
         let close_id = if groups { "canvas-groups-close" } else { "canvas-panel-close" };
-        let close = tool(close_id, "close", "common.close", false, p).on_click(cx.listener(move |this, _, window, cx| {
+        let close = panel_tool(close_id, "close", t("common.close"), false, p).on_click(cx.listener(move |this, _, window, cx| {
             if groups {
                 this.dismiss_groups();
             } else {
@@ -707,9 +664,11 @@ impl Canvas {
             .w(px(width))
             .max_h(px(height))
             .v_flex()
-            .p(px(8.))
-            .gap(px(4.))
-            .rounded(px(16.))
+            .pt(px(12.))
+            .pb(px(12.))
+            .px(px(16.))
+            .gap(px(8.))
+            .rounded(px(20.))
             .bg(p.surface)
             .shadow(p.popover())
             .occlude()
@@ -736,26 +695,34 @@ impl Canvas {
                     .items_center()
                     .justify_between()
                     .gap(px(4.))
-                    .when(search.is_none(), |header| header.pl(px(10.)))
+                    .h(px(24.))
                     .flex_none()
                     .t_body_strong()
-                    .child(div().flex_1().min_w_0().map(|title| match search {
-                        Some(search) => title.child(search),
-                        None => title.truncate().child(label),
-                    }))
+                    .child(div().flex_1().min_w_0().truncate().child(label))
+                    .when(panel == Panel::Add, |header| {
+                        let tip = if self.tools.keep_adding { "desktop.canvas.unpin" } else { "desktop.canvas.pin" };
+                        header.child(panel_tool("canvas-panel-pin", "panel-right", t(tip), self.tools.keep_adding, p).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.tools.keep_adding = !this.tools.keep_adding;
+                                this.tools.save();
+                                cx.notify();
+                            }),
+                        ))
+                    })
                     .when(panel == Panel::Nodes && !self.manage.list.quick, |header| {
                         header
                             .child(
-                                tool("board-find", "search", "canvas.find.title", false, p)
+                                panel_tool("board-find", "search", t("canvas.find.title"), false, p)
                                     .on_click(cx.listener(|this, _, window, cx| this.quick_find(window, cx))),
                             )
                             .child(
-                                tool("open-storyboard", "fullscreen", "canvas.board.open", false, p)
+                                panel_tool("open-storyboard", "fullscreen", t("canvas.board.open"), false, p)
                                     .on_click(cx.listener(|this, _, window, cx| this.open_storyboard(window, cx))),
                             )
                     })
                     .child(close),
             )
+            .children(search)
             .child(body)
             .into_any_element()
     }

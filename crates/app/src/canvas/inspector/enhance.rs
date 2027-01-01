@@ -188,6 +188,17 @@ impl Canvas {
         )
     }
 
+    /// 提示词优化按钮的状态：能否撤销、是否正在优化、是否不可用。站点没有提供优化时为空
+    pub(super) fn enhancement_state(&self, cx: &App) -> Option<(bool, bool, bool)> {
+        let state = &self.inspector.enhance;
+        if !self.owner() || state.available != Some(true) {
+            return None;
+        }
+        let input = self.editable_prompt(cx)?;
+        let undo = state.applied.as_ref().is_some_and(|(previous, _)| previous == &input);
+        Some((undo, state.pending == Some(input.id), state.pending.is_some() || !input.has_text()))
+    }
+
     fn apply_prompt(&mut self, previous: Prompt, parts: Value, record: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let enhanced = record.is_some();
         if self.studio.active() {
@@ -203,7 +214,7 @@ impl Canvas {
         cx.notify();
     }
 
-    fn optimize_prompt(&mut self, undo: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn optimize_prompt(&mut self, undo: bool, window: &mut Window, cx: &mut Context<Self>) {
         let state = &self.inspector.enhance;
         if state.available != Some(true) || state.pending.is_some() {
             return;

@@ -305,7 +305,6 @@ impl Gallery {
                     size: (560., 260.),
                     radius: 16.,
                     selected: true,
-                    capture: false,
                     wave: None,
                     duration: item.duration,
                     muted: !item.track.audio,

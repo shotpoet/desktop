@@ -148,7 +148,7 @@ impl Canvas {
             self.selected.clear();
             self.card_press = None;
             self.inspector.pending_reveal = None;
-            if self.panel == Some(super::Panel::Selection) {
+            if matches!(self.panel, Some(super::Panel::Selection | super::Panel::Menu)) {
                 self.panel = None;
                 self.anchor = None;
             }
@@ -426,7 +426,7 @@ impl Canvas {
 
     pub(super) fn live_toolbar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = cx.theme();
-        let mut row = div().h_flex().items_center().flex_none().gap(px(2.));
+        let mut row = div().h_flex().items_center().flex_none().gap(px(8.));
         if self.room.online == Some(false) {
             row = row.child(
                 div()
@@ -439,10 +439,7 @@ impl Canvas {
             );
         }
         if self.realtime() && !self.read_only {
-            row = row.children(self.member_button(window, cx)).child(self.comment_button(cx));
-        }
-        if self.owner() && (self.realtime() || self.store.read(cx).account.workspace.is_some()) {
-            row = row.child(self.share_button(window, cx));
+            row = row.children(self.member_button(window, cx)).children(self.comment_button(cx));
         }
         row.into_any_element()
     }

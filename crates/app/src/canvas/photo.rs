@@ -175,6 +175,18 @@ impl Canvas {
         self.studio.quote = quote;
     }
 
+    /// 从空卡选了「图片高清」时，换成现有图片后打开高清
+    pub(super) fn follow_upscale(&mut self, node: &Value, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tools.upscale_next.as_deref() != Some(key(node)) || node["kind"] == "draft" {
+            return;
+        }
+        self.tools.upscale_next = None;
+        let id = json!(output(node)["id"]);
+        if id.is_string() {
+            self.open_output_tool(key(node), &id, Tool::Image, window, cx);
+        }
+    }
+
     fn open_output_tool(&mut self, id: &str, asset: &Value, tool: Tool, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected.first().is_none_or(|key| key != id) || self.node(id).is_none_or(|node| &output(node)["id"] != asset) {
             toast::error(cx, t("canvas.history.changed"));
@@ -614,7 +626,7 @@ impl Canvas {
         self.scale = iw / rect.w;
         self.camera = (x - rect.x * self.scale, y - rect.y * self.scale);
         self.size = (width, height);
-        let scene = self.surface(p, cx);
+        let scene = self.surface(p, window, cx);
         (self.camera, self.scale, self.size) = original;
         let blocked = self.studio.saving || !self.reshoot_pending.is_empty();
         let canvas = div()

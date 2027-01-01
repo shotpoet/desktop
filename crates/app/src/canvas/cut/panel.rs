@@ -142,7 +142,7 @@ impl Canvas {
         cx.notify();
     }
 
-    /// 剪辑节点的画面：封面上为播放与打开剪辑台，底部为时间刻度与主轨片段
+    /// 剪辑节点的画面：封面上为播放，下方为主轨片段与声音
     pub(in crate::canvas) fn cut_face(&self, node: &Value, (w, h): XY, p: Palette, cx: &Context<Self>) -> AnyElement {
         let id = key(node).to_owned();
         let cut = &node["cut"];
@@ -155,83 +155,111 @@ impl Canvas {
         let clips = cut["clips"].as_u64().unwrap_or_default() as usize;
         let seconds = cut["seconds"].as_f64().unwrap_or_default();
         let open = self.owner() && self.realtime();
-        let roomy = w >= 190. && h >= 112.;
-        let layer = div().absolute().inset_0().v_flex().bg(p.overlay_image).text_color(p.on_image);
+        // 缩小后只显示主图
+        let roomy = w >= 190. && h >= 150.;
+        let side = (w.min(h) * 0.28).clamp(2., 38.);
+        let play = div()
+            .id("cut-play")
+            .size(px(side))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(p.overlay_image)
+            .child(icon(if clips > 0 { "play" } else { "scissors" }, (side * 0.42).max(1.) as u32, p.on_image))
+            .when(open, |d| {
+                let id = id.clone();
+                d.cursor_pointer()
+                    .hover(|d| d.opacity(0.86))
+                    .tooltip(tooltip::text(t(if clips > 0 { "detail.video.play" } else { "canvas.cut.open" })))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if clips > 0 {
+                            this.play_cut_node(&id, window, cx);
+                        } else {
+                            this.open_cut_node(&id, window, cx);
+                        }
+                    }))
+            });
+        let radius = px(if roomy { 8. } else { self.media_radius((w, h)) });
+        let cover = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .rounded(radius)
+            .bg(p.surface_hover)
+            .child(div().absolute().inset_0().child(self.cut_cover(node, radius, cx)))
+            .child(div().absolute().inset_0().flex().items_center().justify_center().child(play))
+            .when(roomy && seconds > 0., |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .right(px(8.))
+                        .bottom(px(8.))
+                        .h(px(20.))
+                        .px(px(6.))
+                        .h_flex()
+                        .items_center()
+                        .rounded(px(6.))
+                        .bg(p.overlay_image)
+                        .t_caption()
+                        .text_color(p.on_image)
+                        .child(timecode(seconds)),
+                )
+            });
+        let layer = div().absolute().inset_0().v_flex().rounded(radius).bg(p.surface);
         if !roomy {
-            let side = (w.min(h) * 0.45).clamp(2., 32.) as u32;
-            return layer.items_center().justify_center().child(icon("agent-editing", side, p.on_image)).into_any_element();
+            return layer.child(cover).into_any_element();
         }
-        let play = (open && clips > 0).then(|| {
-            let id = id.clone();
-            div()
-                .id("cut-play")
-                .size(px(32.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .bg(p.on_image.opacity(0.18))
-                .hover(|d| d.bg(p.on_image.opacity(0.3)))
-                .cursor_pointer()
-                .child(icon("play", 18, p.on_image))
-                .tooltip(tooltip::text(t("detail.video.play")))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |this, _, window, cx| this.play_cut_node(&id, window, cx)))
-        });
-        let expand = open.then(|| {
-            div()
-                .id("cut-expand")
-                .h_flex()
-                .flex_none()
-                .items_center()
-                .h(px(32.))
-                .px(px(12.))
-                .rounded(px(10.))
-                .bg(p.on_image.opacity(0.18))
-                .hover(|d| d.bg(p.on_image.opacity(0.3)))
-                .cursor_pointer()
-                .t_small()
-                .child(t("canvas.cut.open"))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |this, _, window, cx| this.open_cut_node(&id, window, cx)))
-        });
-        let strip = (h * 0.16).clamp(16., 36.);
-        let marks = if w >= 360. { 5 } else { 3 };
-        let ruler = div()
+        let stills = self.cut_stills(node, cx);
+        let count = clips.clamp(1, SEGMENTS);
+        let strip =
+            div().h_flex().flex_none().h(px(32.)).mt(px(8.)).gap(px(2.)).rounded(px(8.)).overflow_hidden().children((0..count).map(|i| {
+                let frame = div().flex_1().min_w_0().h_full().rounded(px(4.)).bg(p.surface_hover);
+                match stills.get(i % stills.len().max(1)) {
+                    Some(image) if clips > 0 => frame.child(img(image.clone()).object_fit(ObjectFit::Cover).size_full().rounded(px(4.))),
+                    _ => frame,
+                }
+            }));
+        let bars = ((w - 16.) / 5.).floor().max(1.) as usize;
+        let wave = div()
             .h_flex()
-            .justify_between()
-            .t_caption()
-            .text_color(p.on_image.opacity(0.7))
-            .children((0..marks).map(|i| timecode(seconds * i as f64 / (marks - 1) as f64)));
-        let lane = div().h_flex().h(px(strip)).gap(px(2.)).children((0..clips.clamp(1, SEGMENTS)).map(|_| {
-            div().flex_1().h_full().rounded(px(4.)).map(|d| {
-                if clips == 0 { d.border_1().border_dashed().border_color(p.on_image.opacity(0.4)) } else { d.bg(p.on_image.opacity(0.28)) }
-            })
-        }));
-        layer
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .v_flex()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(10.))
-                    .when(h >= 170., |d| d.child(icon("agent-editing", 28, p.on_image)))
-                    .child(div().h_flex().gap(px(8.)).children(play).children(expand)),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .v_flex()
-                    .gap(px(4.))
-                    .px(px(10.))
-                    .pb(px(10.))
-                    .when(seconds > 0. && h >= 140., |d| d.child(ruler))
-                    .child(lane),
-            )
-            .into_any_element()
+            .flex_none()
+            .items_center()
+            .h(px(22.))
+            .mt(px(4.))
+            .px(px(8.))
+            .gap(px(3.))
+            .rounded(px(8.))
+            .bg(p.surface_hover)
+            .overflow_hidden()
+            .children((0..bars).map(|i| {
+                let tall = if clips == 0 { 2. } else { 3. + 9. * ((i as f32 * 1.7).sin() * (i as f32 * 0.61).cos()).abs() };
+                div().flex_none().w(px(2.)).h(px(tall)).rounded_full().bg(if clips > 0 && i * 5 < bars * 2 {
+                    p.primary
+                } else {
+                    p.disabled
+                })
+            }));
+        layer.child(cover).child(strip).child(wave).into_any_element()
+    }
+
+    fn cut_cover(&self, node: &Value, radius: Pixels, cx: &App) -> AnyElement {
+        match preview(node).and_then(|path| self.store.read(cx).image(path)) {
+            Some(image) => img(image).object_fit(ObjectFit::Cover).size_full().rounded(radius).into_any_element(),
+            None => div().into_any_element(),
+        }
+    }
+
+    /// 接入剪辑节点的画面
+    fn cut_stills(&self, node: &Value, cx: &App) -> Vec<std::sync::Arc<Image>> {
+        let store = self.store.read(cx);
+        let sources = array(&node["inputs"]).iter().filter_map(|input| self.node(input["node"].as_str()?));
+        let mut stills: Vec<_> = sources.filter_map(|source| store.image(preview(source)?)).collect();
+        if stills.is_empty() {
+            stills.extend(preview(node).and_then(|path| store.image(path)));
+        }
+        stills
     }
 
     /// 检查器里剪辑节点的参考、画幅、粗剪要求与助手入口

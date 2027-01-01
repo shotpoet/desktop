@@ -7,8 +7,9 @@ use gpui_kit::*;
 use shotpoet_core::api::models::{Kind, Model, default_model};
 
 use crate::i18n::t;
+use crate::images::Images;
 use crate::store::AppStore;
-use crate::theme::{ThemeExt, Typography};
+use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::icon;
 use crate::ui::popup::{Align, BoundsCell, Place, Side, popup};
 use crate::ui::segmented::segmented_grid;
@@ -51,6 +52,123 @@ pub struct ModelMenu {
     bounds: BoundsCell,
 }
 
+/// 模型弹层里的一行：图标、名称、说明、积分与能力标签
+pub fn model_row(model: &Model, checked: bool, images: &Images, p: Palette) -> Stateful<Div> {
+    let kind = model.kind;
+    let refs = model.capabilities_by_input.values().map(|c| c.max_references).max().unwrap_or(model.capabilities.max_references);
+    let mut tags: Vec<String> = Vec::new();
+    if refs > 0 {
+        tags.push(t("composer.tags.imageRef"));
+    }
+    if model.capabilities_by_input.contains_key(&shotpoet_core::api::models::InputMode::Frames) {
+        tags.push(t("composer.frames.button"));
+    }
+    if model.capabilities_by_input.get(&shotpoet_core::api::models::InputMode::Video).is_some_and(|c| c.max_videos > 0) {
+        tags.push(t("composer.tags.videoRef"));
+    }
+    if model.capabilities_by_input.get(&shotpoet_core::api::models::InputMode::Video).is_some_and(|c| c.max_audios > 0) {
+        tags.push(t("composer.tags.audioRef"));
+    }
+    let price = model.starting_price();
+
+    div()
+        .id(SharedString::from(format!("model-{}", model.id)))
+        .relative()
+        .w_full()
+        .py(px(8.))
+        .pr(px(32.))
+        .pl(px(8.))
+        .rounded(px(12.))
+        .when(checked, |row| row.bg(p.surface_hover))
+        .when(!checked, |row| row.cursor_pointer().hover(|row| row.bg(p.surface_hover)))
+        .child(
+            div()
+                .h(px(20.))
+                .h_flex()
+                .items_center()
+                .gap(px(8.))
+                .child(crate::ui::model_icon::model_icon(model, images, p))
+                .child(div().min_w_0().truncate().t_body().child(model.name.clone()))
+                .when(model.is_subscription || model.is_new, |row| {
+                    row.child(
+                        div()
+                            .h_flex()
+                            .gap(px(4.))
+                            .flex_none()
+                            .when(model.is_subscription, |row| {
+                                row.child(
+                                    div().size(px(16.)).flex().items_center().justify_center().rounded(px(8.)).bg(p.accent).child(icon(
+                                        "upgrade-mini",
+                                        12,
+                                        p.inverse,
+                                    )),
+                                )
+                            })
+                            .when(model.is_new, |row| {
+                                row.child(
+                                    div()
+                                        .h(px(16.))
+                                        .min_w(px(34.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(px(8.))
+                                        .bg(p.tertiary)
+                                        .px(px(6.))
+                                        .t_label()
+                                        .text_color(p.inverse)
+                                        .child(t("composer.newTag")),
+                                )
+                            }),
+                    )
+                }),
+        )
+        .when(!model.description.is_empty(), |row| {
+            row.child(div().mt(px(4.)).t_label().text_color(p.tertiary).line_clamp(2).child(model.description.clone()))
+        })
+        .when(price.is_some() || !tags.is_empty(), |row| {
+            row.child(
+                div()
+                    .mt(px(4.))
+                    .h_flex()
+                    .flex_wrap()
+                    .gap(px(4.))
+                    .children(price.map(|price| {
+                        div()
+                            .h(px(16.))
+                            .h_flex()
+                            .items_center()
+                            .gap(px(2.))
+                            .pr(px(6.))
+                            .pl(px(2.))
+                            .rounded(px(8.))
+                            .bg(p.alpha1)
+                            .t_label()
+                            .text_color(p.secondary)
+                            .child(icon("credit-solid", 12, p.tertiary))
+                            .child(if kind == Kind::Video {
+                                t_with_price("composer.perSecond", price)
+                            } else {
+                                crate::ui::compact_credits(price)
+                            })
+                    }))
+                    .children(tags.into_iter().map(|tag| {
+                        div()
+                            .h(px(16.))
+                            .flex()
+                            .items_center()
+                            .px(px(6.))
+                            .rounded(px(8.))
+                            .bg(p.alpha1)
+                            .t_label()
+                            .text_color(p.secondary)
+                            .child(tag)
+                    })),
+            )
+        })
+        .child(div().absolute().top(px(10.)).right(px(10.)).when(!checked, |mark| mark.invisible()).child(icon("check", 16, p.primary)))
+}
+
 impl ModelMenu {
     pub fn new(store: Entity<AppStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let query = cx.new(|cx| InputState::new(window, cx).placeholder(t("common.search")));
@@ -73,134 +191,19 @@ impl ModelMenu {
     }
 
     fn option(&self, model: &Model, checked: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = cx.theme();
         let id = model.id.clone();
         let kind = model.kind;
-        let refs = model.capabilities_by_input.values().map(|c| c.max_references).max().unwrap_or(model.capabilities.max_references);
-        let mut tags: Vec<String> = Vec::new();
-        if refs > 0 {
-            tags.push(t("composer.tags.imageRef"));
-        }
-        if model.capabilities_by_input.contains_key(&shotpoet_core::api::models::InputMode::Frames) {
-            tags.push(t("composer.frames.button"));
-        }
-        if model.capabilities_by_input.get(&shotpoet_core::api::models::InputMode::Video).is_some_and(|c| c.max_videos > 0) {
-            tags.push(t("composer.tags.videoRef"));
-        }
-        if model.capabilities_by_input.get(&shotpoet_core::api::models::InputMode::Video).is_some_and(|c| c.max_audios > 0) {
-            tags.push(t("composer.tags.audioRef"));
-        }
-        let price = model.starting_price();
 
-        div()
-            .id(SharedString::from(format!("model-{}", model.id)))
-            .relative()
-            .w_full()
-            .py(px(8.))
-            .pr(px(32.))
-            .pl(px(8.))
-            .rounded(px(12.))
-            .when(checked, |row| row.bg(p.surface_hover))
-            .when(!checked, |row| row.cursor_pointer().hover(|row| row.bg(p.surface_hover)))
-            .child(
-                div()
-                    .h(px(20.))
-                    .h_flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(crate::ui::model_icon::model_icon(model, &self.store.read(cx).images, p))
-                    .child(div().min_w_0().truncate().t_body().child(model.name.clone()))
-                    .when(model.is_subscription || model.is_new, |row| {
-                        row.child(
-                            div()
-                                .h_flex()
-                                .gap(px(4.))
-                                .flex_none()
-                                .when(model.is_subscription, |row| {
-                                    row.child(
-                                        div()
-                                            .size(px(16.))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .rounded(px(8.))
-                                            .bg(p.accent)
-                                            .child(icon("upgrade-mini", 12, p.inverse)),
-                                    )
-                                })
-                                .when(model.is_new, |row| {
-                                    row.child(
-                                        div()
-                                            .h(px(16.))
-                                            .min_w(px(34.))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .rounded(px(8.))
-                                            .bg(p.tertiary)
-                                            .px(px(6.))
-                                            .t_label()
-                                            .text_color(p.inverse)
-                                            .child(t("composer.newTag")),
-                                    )
-                                }),
-                        )
-                    }),
-            )
-            .when(!model.description.is_empty(), |row| {
-                row.child(div().mt(px(4.)).t_label().text_color(p.tertiary).line_clamp(2).child(model.description.clone()))
-            })
-            .when(price.is_some() || !tags.is_empty(), |row| {
-                row.child(
-                    div()
-                        .mt(px(4.))
-                        .h_flex()
-                        .flex_wrap()
-                        .gap(px(4.))
-                        .children(price.map(|price| {
-                            div()
-                                .h(px(16.))
-                                .h_flex()
-                                .items_center()
-                                .gap(px(2.))
-                                .pr(px(6.))
-                                .pl(px(2.))
-                                .rounded(px(8.))
-                                .bg(p.alpha1)
-                                .t_label()
-                                .text_color(p.secondary)
-                                .child(icon("credit-solid", 12, p.tertiary))
-                                .child(if kind == Kind::Video {
-                                    t_with_price("composer.perSecond", price)
-                                } else {
-                                    crate::ui::compact_credits(price)
-                                })
-                        }))
-                        .children(tags.into_iter().map(|tag| {
-                            div()
-                                .h(px(16.))
-                                .flex()
-                                .items_center()
-                                .px(px(6.))
-                                .rounded(px(8.))
-                                .bg(p.alpha1)
-                                .t_label()
-                                .text_color(p.secondary)
-                                .child(tag)
-                        })),
-                )
-            })
-            .child(div().absolute().top(px(10.)).right(px(10.)).when(!checked, |mark| mark.invisible()).child(icon("check", 16, p.accent)))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                let mut picked = this.picked.clone();
-                if kind == Kind::Image {
-                    picked.image = id.clone();
-                } else {
-                    picked.video = id.clone();
-                }
-                this.open = false;
-                this.set(picked, cx);
-            }))
+        model_row(model, checked, &self.store.read(cx).images, cx.theme()).on_click(cx.listener(move |this, _, _, cx| {
+            let mut picked = this.picked.clone();
+            if kind == Kind::Image {
+                picked.image = id.clone();
+            } else {
+                picked.video = id.clone();
+            }
+            this.open = false;
+            this.set(picked, cx);
+        }))
     }
 
     fn panel(&self, p: crate::theme::Palette, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

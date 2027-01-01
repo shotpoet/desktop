@@ -44,6 +44,11 @@ impl Cutter {
         self.leave = None;
     }
 
+    /// 节点是否为选中连线的一端
+    pub(in crate::canvas) fn touches(&self, id: &str) -> bool {
+        self.picked.as_ref().is_some_and(|wire| wire.target == id || wire.input["node"] == id)
+    }
+
     pub(in crate::canvas) fn deselect(&mut self) -> bool {
         self.picked.take().is_some()
     }
@@ -150,7 +155,10 @@ impl Canvas {
     }
 
     pub(super) fn mark_edge(&self, line: &mut Line, node: &Value, input: &Value) {
-        if !self.can_edit_edges() || line.skipped || !matches!(node["kind"].as_str(), Some("draft" | "generation" | "asset")) {
+        if !self.can_edit_edges()
+            || (line.dashed && !line.stale)
+            || !matches!(node["kind"].as_str(), Some("draft" | "generation" | "asset"))
+        {
             return;
         }
         let wire = Wire { target: key(node).to_owned(), input: input.clone() };
@@ -158,92 +166,97 @@ impl Canvas {
             && (self.cutter.hovered(&wire).is_some() || self.cutter.picked.as_ref().is_some_and(|old| old.same(&wire)))
         {
             line.highlight = true;
-            line.active = true;
+            line.dashed = false;
+            line.tone = Tone::Accent;
         }
         line.wire = Some(wire);
     }
 
-    pub(super) fn edge_button(
-        &self,
-        line: &Line,
-        label: Option<Rect>,
-        grid: &mut Grid,
-        p: Palette,
-        cx: &Context<Self>,
-    ) -> Option<AnyElement> {
+    /// 连线上方的胶囊：悬停时为用途，选中时为断开，来源更新后为查看更新
+    pub(super) fn edge_pill(&self, line: &Line, index: usize, p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
+        if line.stale && !line.highlight && self.scale >= 0.25 {
+            return self.stale_pill(line, p, cx);
+        }
         let wire = line.wire.as_ref()?;
         let hovered = self.cutter.hovered(wire);
+        let id = |kind: &str| {
+            SharedString::from(format!("{kind}-{}-{}-{}-{}", wire.target, wire.input["node"], wire.input["role"], wire.input["index"]))
+        };
+        let clamp = |(x, y): XY| (x.clamp(80., (self.visible_size().0 - 80.).max(80.)), y.clamp(70., self.size.1.max(70.)));
         if !line.highlight {
             let at = hovered.filter(|_| self.cutter.note)?;
-            let note = t("canvas.edges.locked");
-            let width = note.chars().map(|c| if c.is_ascii() { 7. } else { 12. }).sum::<f32>() + 20.;
-            let x = (at.0 - width / 2.).clamp(0., (self.visible_size().0 - width).max(0.));
-            return Some(
-                div()
-                    .absolute()
-                    .left(px(x))
-                    .top(px((at.1 - 32.).max(0.)))
-                    .rounded(px(8.))
-                    .px(px(10.))
-                    .h(px(24.))
-                    .h_flex()
-                    .items_center()
-                    .bg(p.surface)
-                    .shadow(p.popover())
-                    .whitespace_nowrap()
-                    .t_caption()
-                    .text_color(p.primary)
-                    .child(note)
-                    .into_any_element(),
-            );
+            return Some(drawing::pill(id("edge-locked"), "lock", t("canvas.edges.locked"), clamp(at), p).into_any_element());
         }
-        let middle = line.point(0.5);
-        let room = |(x, y): XY| x > 24. && y > 24. && x < self.size.0 - self.inspector_width() - 24. && y < self.size.1 - 24.;
-        let mut at = label.map_or(middle, |r| (r.x + r.w + 16., r.y + r.h / 2.));
-        if !room(at) || grid.at(at.0, at.1).iter().any(|r| r.contains(at)) {
-            at = hovered.or_else(|| grid.place(line, 24.).map(|r| (r.x + r.w / 2., r.y + r.h / 2.)))?;
-        }
-        let stay = wire.clone();
-        let wire = wire.clone();
-        Some(
-            div()
-                .id(SharedString::from(format!(
-                    "cut-edge-{}-{}-{}-{}",
-                    wire.target, wire.input["node"], wire.input["role"], wire.input["index"]
-                )))
-                .absolute()
-                .left(px(at.0 - 12.))
-                .top(px(at.1 - 12.))
-                .size(px(24.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(8.))
-                .border_1()
-                .border_color(p.accent)
-                .bg(p.surface)
-                .cursor_pointer()
-                .hover(|s| s.bg(p.surface_hover))
-                .child(icon("agent-editing", 16, p.accent))
-                .tooltip(ui::tooltip::text(t("canvas.edges.cut")))
-                .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                    if this.cutter.hovered(&stay).is_none() {
-                        this.cutter.blur();
-                        this.cutter.hover = Some((stay.clone(), at));
-                        cx.notify();
-                    }
-                    this.cutter.leave = None;
-                    cx.stop_propagation();
-                }))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |this, _, window, cx| {
+        let at = clamp(line.point(0.5));
+        let picked = self.cutter.picked.as_ref().is_some_and(|old| old.same(wire));
+        let (kind, glyph, label) = if picked {
+            ("cut-edge", "close", t("desktop.canvas.wire.cut"))
+        } else {
+            ("edge-role", "link", t(&format!("canvas.edges.menu.{}", wire.input["role"].as_str().unwrap_or("ref"))))
+        };
+        let (stay, wire) = (wire.clone(), wire.clone());
+        let cell = crate::ui::popup::BoundsCell::default();
+        let anchor = cell.clone();
+        let element = id(kind);
+        let pill = drawing::pill(element.clone(), glyph, label, at, p)
+            .cursor_pointer()
+            .hover(|s| s.bg(p.surface_hover))
+            .child(cell.track())
+            .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                if this.cutter.hovered(&stay).is_none() {
+                    this.cutter.blur();
+                    this.cutter.hover = Some((stay.clone(), at));
+                    cx.notify();
+                }
+                this.cutter.leave = None;
+                cx.stop_propagation();
+            }))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                if picked {
                     this.cutter.blur();
                     this.cutter.deselect();
                     this.cut_edge_input(&wire, window, cx);
+                } else {
+                    this.edit_edge(&wire.target, index, &wire.input, anchor.get(), window, cx);
+                }
+                cx.notify();
+            }));
+        Some(rise(pill, element, at.1 - 58., cx))
+    }
+
+    fn stale_pill(&self, line: &Line, p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
+        let target = line.wire.as_ref()?.target.clone();
+        if self.in_run(&target) {
+            return None;
+        }
+        let at = line.point(0.5);
+        let id = SharedString::from(format!("edge-stale-{target}-{}", at.1 as i32));
+        Some(
+            drawing::pill(id, "link", t("desktop.canvas.wire.update"), at, p)
+                .cursor_pointer()
+                .hover(|s| s.bg(p.surface_hover))
+                .tooltip(ui::tooltip::text(t("canvas.stale.refresh")))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    cx.notify();
+                    this.select(vec![target.clone()], cx);
+                    this.plan_nodes(vec![target.clone()], cx);
                 }))
                 .into_any_element(),
         )
     }
+}
+
+/// 淡入并上移 4
+fn rise(pill: Stateful<Div>, id: SharedString, top: f32, cx: &App) -> AnyElement {
+    if cx.reduce_motion() {
+        return pill.into_any_element();
+    }
+    pill.with_animation(id, Animation::new(Duration::from_millis(200)), move |pill, t| {
+        let t = ui::motion::cubic_out(t);
+        pill.opacity(t).top(px(top + 4. * (1. - t)))
+    })
+    .into_any_element()
 }

@@ -8,7 +8,7 @@ const GAP: f32 = 8.;
 
 impl Canvas {
     pub(in crate::canvas) fn groups_open(&self) -> bool {
-        self.manage.groups_open.unwrap_or(!self.read_only)
+        self.manage.groups_open.unwrap_or(false)
     }
 
     fn group_flyout(&self) -> Option<Panel> {

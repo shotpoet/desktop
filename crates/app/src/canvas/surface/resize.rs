@@ -53,19 +53,28 @@ impl Canvas {
         let handle = div()
             .id("node-resize")
             .absolute()
-            .right(px(-4. * factor))
-            .bottom(px(-4. * factor))
-            .size(px(22. * factor))
-            .flex()
-            .items_center()
-            .justify_center()
+            .right_0()
+            .bottom_0()
+            .size(px(24. * factor))
             .cursor(CursorStyle::ResizeUpLeftDownRight)
             .when(!selected, |d| d.opacity(0.).group_hover("canvas-card", |d| d.opacity(1.)))
-            .child(div().size(px(11. * factor)).border_r_2().border_b_2().rounded_br(px(5. * factor)).border_color(if selected {
-                p.accent
-            } else {
-                p.border_strong
-            }))
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        let corner = bounds.bottom_right() - point(px(8. * factor), px(8. * factor));
+                        for reach in [8., 4.] {
+                            let mut path = PathBuilder::stroke(px((1.25 * factor).max(1.)));
+                            path.move_to(corner - point(px(reach * factor), px(0.)));
+                            path.line_to(corner - point(px(0.), px(reach * factor)));
+                            if let Ok(line) = path.build() {
+                                window.paint_path(line, p.tertiary);
+                            }
+                        }
+                    },
+                )
+                .size_full(),
+            )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {

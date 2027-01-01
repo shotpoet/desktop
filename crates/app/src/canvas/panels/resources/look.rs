@@ -14,24 +14,24 @@ fn included(role: &Value, asset: &str) -> bool {
 }
 
 impl Canvas {
-    pub(in crate::canvas::panels) fn save_look_action(&self, node: &Value, p: Palette, cx: &Context<Self>) -> Option<Stateful<Div>> {
+    /// 选中图片可以存入角色库时，返回它的来源
+    pub(in crate::canvas::panels) fn look_source(&self, cx: &App) -> Option<Asset> {
         let origin = Asset::selected(self)?;
-        if !self.can_import(cx)
-            || origin.node != key(node)
-            || media(node) != "image"
-            || output(node)["kind"] != "image"
-            || preview(node).is_none()
-        {
-            return None;
-        }
+        let node = self.node(&origin.node)?;
+        let usable = self.can_import(cx) && media(node) == "image" && output(node)["kind"] == "image" && preview(node).is_some();
+        usable.then_some(origin)
+    }
+
+    pub(in crate::canvas::panels) fn save_look_action(&self, node: &Value, p: Palette, cx: &Context<Self>) -> Option<Stateful<Div>> {
+        let origin = self.look_source(cx).filter(|origin| origin.node == key(node))?;
         Some(
             row("save-character-look", "asset-character", t("canvasLibrary.saveLook"), p)
                 .on_click(cx.listener(move |this, _, window, cx| this.open_look(&origin, window, cx))),
         )
     }
 
-    fn open_look(&mut self, origin: &Asset, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_import(cx) || self.library.saving() || self.panel != Some(Panel::Selection) {
+    pub(in crate::canvas::panels) fn open_look(&mut self, origin: &Asset, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_import(cx) || self.library.saving() || !matches!(self.panel, Some(Panel::Selection | Panel::Menu)) {
             return;
         }
         if !origin.current(self) {

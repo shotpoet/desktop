@@ -75,6 +75,19 @@ pub enum Entry {
     Custom(Custom),
 }
 
+impl Entry {
+    /// 分组标题
+    pub fn head(label: impl Into<SharedString>) -> Self {
+        let label = label.into();
+
+        Entry::Custom(Rc::new(move |_, cx, _| {
+            let p = cx.theme();
+
+            div().h(px(32.)).px(px(8.)).flex().items_center().t_caption().text_color(p.tertiary).child(label.clone()).into_any_element()
+        }))
+    }
+}
+
 pub enum MenuEvent {
     Dismiss,
     /// 子菜单按左方向键，回到父菜单
@@ -257,7 +270,7 @@ impl Render for MenuView {
                             .children(item.leading.as_ref().map(|build| build(p)))
                             .child(div().flex_1().min_w_0().truncate().child(item.label.clone()))
                             .when_some(item.trail.clone(), |row, text| row.child(div().t_caption().text_color(p.secondary).child(text)))
-                            .when(item.checked == Some(true), |row| row.child(icon("check", 16, p.accent)))
+                            .when(item.checked == Some(true), |row| row.child(icon("check", 16, p.primary)))
                             .when(item.checked == Some(false), |row| row.child(div().size(px(16.))))
                             .when(!item.disabled, |row| {
                                 row.on_click(move |_, window, cx| {

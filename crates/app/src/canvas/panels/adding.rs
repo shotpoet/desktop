@@ -1,6 +1,7 @@
 //! 空白处的添加菜单。没有输入时列出固定操作，输入后列出匹配的节点、工具、模板与资源库素材
 
 use super::{resources::Item, *};
+use gpui_kit::component::input::Input;
 
 /// 搜索时列出的资源库素材上限
 const MATCHES: usize = 12;
@@ -23,6 +24,8 @@ pub(super) struct Choice {
     label: String,
     note: Option<String>,
     cover: Option<String>,
+    /// 已开启的选项带勾选标记
+    on: bool,
     run: Run,
 }
 
@@ -34,7 +37,7 @@ pub(super) enum Line {
 }
 
 fn choice(glyph: &'static str, name: &'static str, run: impl Fn(&mut Canvas, &mut Window, &mut Context<Canvas>) + 'static) -> Choice {
-    Choice { id: name.into(), glyph, label: t(name), note: None, cover: None, run: Rc::new(run) }
+    Choice { id: name.into(), glyph, label: t(name), note: None, cover: None, on: false, run: Rc::new(run) }
 }
 
 fn item(glyph: &'static str, name: &'static str, run: impl Fn(&mut Canvas, &mut Window, &mut Context<Canvas>) + 'static) -> Line {
@@ -66,7 +69,7 @@ impl Canvas {
             .detach();
             input
         });
-        let hint = t(if self.owner() { "canvas.add.placeholder" } else { "common.search" });
+        let hint = t(if self.owner() { "desktop.canvas.searchNodes" } else { "common.search" });
         input.update(cx, |input, cx| {
             input.set_placeholder(hint, window, cx);
             input.set_value("", window, cx);
@@ -114,7 +117,7 @@ impl Canvas {
         let models = &self.store.read(cx).acct.models;
         let mut nodes = vec![];
         for (kind, node, glyph, name) in
-            [(Kind::Image, "image", "type-image", "canvas.add.image"), (Kind::Video, "video", "type-video", "canvas.add.video")]
+            [(Kind::Image, "image", "picture", "canvas.add.image"), (Kind::Video, "video", "clapper", "canvas.add.video")]
         {
             if models.iter().any(|model| model.kind == kind) {
                 nodes.push(choice(glyph, name, move |this, _, cx| this.create(node, None, cx)));
@@ -150,6 +153,7 @@ impl Canvas {
                     label: item["name"].as_str().unwrap_or_default().to_owned(),
                     note: Some(t_with("canvas.templates.nodes", &[("count", array(&content["nodes"]).len().to_string())])),
                     cover: None,
+                    on: false,
                     run: Rc::new(move |this, _, cx| this.insert_pieces(&content, cx)),
                 }
             }));
@@ -167,6 +171,7 @@ impl Canvas {
                 label: file.name.clone(),
                 note: None,
                 cover: file.cover(),
+                on: false,
                 run: Rc::new(move |this, window, cx| this.add_resource(&entry, window, cx)),
             }
         });
@@ -212,14 +217,14 @@ impl Canvas {
     fn fixed_additions(&self, cx: &Context<Self>) -> Vec<Line> {
         let mut lines = vec![];
         for (kind, glyph, name) in [
-            ("image", "type-image", "canvas.node.newImage"),
-            ("video", "type-video", "canvas.node.newVideo"),
-            ("audio", "music", "canvas.audio.new"),
-            ("text", "text-node", "canvas.text.new"),
-            ("script", "agent-script", "canvas.script.new"),
+            ("text", "text-node", "canvas.labels.text"),
+            ("image", "picture", "canvas.add.image"),
+            ("video", "clapper", "canvas.add.video"),
+            ("audio", "music", "common.audio"),
+            ("script", "agent-script", "desktop.canvas.script"),
         ] {
             if matches!(kind, "image" | "video") || (self.realtime() && (kind != "audio" || self.new_audio_operation().is_some())) {
-                lines.push(item(glyph, name, move |this, _, cx| this.create(kind, None, cx)));
+                lines.push(item(glyph, name, move |this, _, cx| this.add_node(kind, cx)));
             }
         }
         if self.realtime() {
@@ -227,29 +232,85 @@ impl Canvas {
         }
         if self.owner() {
             lines.extend([
+                item("scissors", "desktop.canvas.editor", |this, window, cx| this.toggle_cut(false, window, cx)),
                 Line::Rule,
                 item("upload", "canvas.add.upload", |this, _, cx| this.pick_files(false, cx)),
-                item("nav-library", "canvas.menu.addFromLibrary", |this, window, cx| this.open_panel(Panel::Library, window, cx)),
+                item("folder", "desktop.canvas.fromAssets", |this, window, cx| this.open_panel(Panel::Library, window, cx)),
             ]);
-            if self.realtime() {
+        }
+        lines
+    }
+
+    /// 新建节点，面板固定时保持打开
+    fn add_node(&mut self, kind: &'static str, cx: &mut Context<Self>) {
+        if self.tools.auto_wire && self.sources.is_empty() && matches!(kind, "image" | "video") && self.usable_selection() == 1 {
+            self.sources = self.selected.clone();
+        }
+        let keep = self.tools.keep_adding && self.sources.is_empty();
+        self.create(kind, None, cx);
+        if keep {
+            self.panel = Some(Panel::Add);
+            self.anchor = None;
+        }
+    }
+
+    /// 全部功能：创作、整理与画布设置，只读时只列出浏览相关的操作
+    pub(super) fn all_tools(&self) -> Vec<Line> {
+        let mut lines = vec![];
+        if !self.read_only {
+            lines.push(Line::Head("desktop.canvas.create"));
+            if self.owner() && self.realtime() {
                 lines.push(item("cube", "canvas.templates.title", |this, window, cx| this.open_panel(Panel::Templates, window, cx)));
             }
+            if self.realtime() {
+                lines.extend([
+                    item("type-video", "canvasMotion.new", |this, _, cx| this.new_motion(cx)),
+                    item("director", "canvas.director.new", |this, _, cx| this.new_director(cx)),
+                    item("frame", "canvas.menu.newFrame", new_frame),
+                ]);
+            }
+            lines.push(item("group", "canvas.header.group", |this, _, cx| {
+                this.panel = None;
+                this.group(false, cx);
+            }));
+            if self.realtime() {
+                lines.push(item("chat-plus", "canvas.comments.add", |this, _, cx| {
+                    this.panel = None;
+                    this.toggle_comments(cx);
+                }));
+            }
+            lines.push(item("copy", "canvas.menu.paste", |this, _, cx| this.paste(cx)));
+            lines.push(Line::Rule);
         }
-        if self.realtime() {
-            lines.extend([
-                item("type-video", "canvasMotion.new", |this, _, cx| this.new_motion(cx)),
-                item("director", "canvas.director.new", |this, _, cx| this.new_director(cx)),
-                item("frame", "canvas.menu.newFrame", new_frame),
-            ]);
+        lines.push(Line::Head("desktop.canvas.view"));
+        lines.extend(self.board_actions());
+        lines.push(Line::Rule);
+        lines.push(Line::Head("desktop.canvas.options"));
+        if !self.read_only {
+            let (glyph, mode) = if self.auto { ("layout-auto", "canvas.header.auto") } else { ("layout-free", "canvas.header.free") };
+            let mut choice = choice(glyph, "canvas.header.mode", |this, window, cx| this.open_panel(Panel::Mode, window, cx));
+            choice.note = Some(t(mode));
+            lines.push(Line::Item(choice));
         }
-        lines.push(item("copy", "canvas.menu.paste", |this, _, cx| this.paste(cx)));
+        let position = format!("canvas.toolbar.{}", self.tools.dock);
+        let mut dock = choice("crafts", "canvas.toolbar.position", |this, window, cx| this.open_panel(Panel::Dock, window, cx));
+        dock.note = ["left", "right", "top", "bottom"].contains(&self.tools.dock).then(|| t(&position));
+        let mut labels = choice("text-node", "desktop.canvas.labels", |this, _, cx| {
+            this.tools.labels = !this.tools.labels;
+            this.tools.save();
+            cx.notify();
+        });
+        labels.on = self.tools.labels;
+        let glyph = if self.tools.sound { "sound" } else { "sound-off" };
+        let mut sound = choice(glyph, "canvas.toolbar.sound", |this, _, cx| this.toggle_canvas_sound(cx));
+        sound.on = self.tools.sound;
+        lines.extend([Line::Item(dock), Line::Item(labels), Line::Item(sound)]);
         lines
     }
 
     /// 选择、缩放与面板操作，只读时也可用
-    pub(super) fn board_actions(&self) -> Vec<Line> {
+    fn board_actions(&self) -> Vec<Line> {
         let mut lines = vec![
-            Line::Rule,
             item("select", "canvas.menu.selectAll", |this, _, cx| this.select_all(cx)),
             item("zoom-focus", "canvas.menu.fitCurrentTree", |this, _, cx| {
                 this.panel = None;
@@ -295,11 +356,7 @@ impl Canvas {
         if !query.is_empty() {
             return self.matching_additions(&query, cx);
         }
-        let mut lines = if self.read_only { vec![] } else { self.fixed_additions(cx) };
-        if self.sources.is_empty() {
-            lines.extend(self.board_actions());
-        }
-        lines
+        self.fixed_additions(cx)
     }
 
     fn active_addition(&self, count: usize) -> Option<usize> {
@@ -316,7 +373,7 @@ impl Canvas {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.adding.scroll)
-            .gap(px(2.))
+            .gap(px(1.))
             .children(self.menu_lines(lines, search, active, cx))
             .into_any_element()
     }
@@ -328,11 +385,11 @@ impl Canvas {
         for line in lines {
             views.push(match line {
                 Line::Head(name) => {
-                    div().flex_none().px(px(10.)).pt(px(8.)).pb(px(2.)).t_caption().text_color(p.tertiary).child(t(name)).into_any_element()
+                    div().flex_none().px(px(8.)).pt(px(8.)).pb(px(4.)).t_caption().text_color(p.tertiary).child(t(name)).into_any_element()
                 }
-                Line::Rule => div().flex_none().h(px(1.)).bg(p.border).my(px(4.)).into_any_element(),
+                Line::Rule => div().flex_none().h(px(1.)).mx(px(8.)).my(px(8.)).bg(p.border).into_any_element(),
                 Line::View(view) => view,
-                Line::Item(Choice { id, glyph, label, note, cover, run }) => {
+                Line::Item(Choice { id, glyph, label, note, cover, on, run }) => {
                     let order = index;
                     index += 1;
                     let image = cover.and_then(|path| self.store.read(cx).image(&path));
@@ -343,9 +400,9 @@ impl Canvas {
                         .items_center()
                         .h(px(36.))
                         .flex_none()
-                        .gap(px(10.))
-                        .px(px(10.))
-                        .rounded(px(8.))
+                        .gap(px(8.))
+                        .px(px(8.))
+                        .rounded(px(12.))
                         .t_body()
                         .cursor_pointer();
                     let el = if search {
@@ -369,11 +426,12 @@ impl Canvas {
                             .child(img(image).size_full().object_fit(ObjectFit::Cover))
                             .into_any_element()
                     } else {
-                        icon(glyph, 16, p.secondary).into_any_element()
+                        icon(glyph, 20, p.primary).into_any_element()
                     };
                     el.child(mark)
                         .child(div().flex_1().min_w_0().truncate().child(label))
                         .children(note.map(|note| div().flex_none().t_caption().text_color(p.tertiary).child(note)))
+                        .when(on, |el| el.child(icon("check", 16, p.accent)))
                         .on_click(cx.listener(move |this, _, window, cx| this.choose_addition(&run, window, cx)))
                         .into_any_element()
                 }
@@ -384,7 +442,23 @@ impl Canvas {
 
     pub(super) fn additions_field(&self, window: &Window, cx: &App) -> Option<Div> {
         let input = self.adding.input.as_ref().filter(|_| self.can_search_additions())?;
-        Some(ui::field::input(input, window, cx))
+        let p = cx.theme();
+        let focused = input.read(cx).focus_handle(cx).is_focused(window);
+        Some(
+            div()
+                .h_flex()
+                .flex_none()
+                .items_center()
+                .h(px(36.))
+                .pl(px(7.))
+                .pr(px(8.))
+                .gap(px(6.))
+                .rounded(px(9.))
+                .border_1()
+                .border_color(if focused { p.border_strong } else { p.border })
+                .child(icon("search", 20, p.secondary))
+                .child(div().flex_1().min_w_0().child(Input::new(input).appearance(false).bordered(false).px_0())),
+        )
     }
 
     fn choose_addition(&mut self, run: &Run, window: &mut Window, cx: &mut Context<Self>) {
