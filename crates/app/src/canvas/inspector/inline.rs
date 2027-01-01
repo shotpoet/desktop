@@ -377,19 +377,12 @@ impl Canvas {
         let pad = 20. * factor;
         let font = px((14. * factor).max(4.));
         let line = px((20. * factor).max(6.));
-        if let Some(label) = self.work_label(node).filter(|_| node["kind"] == "text") {
-            return self.writing_pending(t(label), (w, h), p, cx);
-        }
         if let Some(label) = self.work_label(node) {
-            return div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(font)
-                .text_color(p.tertiary)
-                .child(t(label))
-                .into_any_element();
+            return if node["kind"] == "text" {
+                self.writing_pending(t(label), (w, h), p, cx)
+            } else {
+                self.story_pending(layout::key(node), t(label), (w, h), p, cx)
+            };
         }
         if let Some((body, scroll)) = active.and_then(|edit| edit.writing.as_ref()).and_then(|writing| writing.face(pad, cx)) {
             return div().size_full().child(SelectedText(div().size_full().child(body), Some(scroll.clone()))).into_any_element();
@@ -444,11 +437,10 @@ impl Canvas {
                 .into_any_element();
         }
 
-        let text = if let Some(edit) = active.filter(|e| !node["script"].is_object() && e.keep()) {
-            string(&edit.value["text"]).to_owned()
-        } else {
-            layout::prompt(node)
-        };
+        if node["script"].is_object() {
+            return self.story_face(node, (w, h), p, cx);
+        }
+        let text = if let Some(edit) = active.filter(|e| e.keep()) { string(&edit.value["text"]).to_owned() } else { layout::prompt(node) };
         if text.trim().is_empty() && node["kind"] == "text" && self.inspector.handwritten.contains(layout::key(node)) {
             let placeholder = t("desktop.canvas.writing.placeholder");
             return div()

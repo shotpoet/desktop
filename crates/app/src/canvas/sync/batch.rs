@@ -5,7 +5,6 @@ use shotpoet_core::api::Client;
 
 #[derive(Clone)]
 pub(super) struct History {
-    source: Option<String>,
     frames: Vec<Value>,
     members: edit::Members,
     restoring: bool,
@@ -23,19 +22,12 @@ impl History {
         }
     }
 
-    pub(super) fn capture(source: Option<&str>, frames: &[Value], nodes: &[Value]) -> Option<Self> {
+    pub(super) fn capture(frames: &[Value], nodes: &[Value]) -> Option<Self> {
         if frames.is_empty() || nodes.is_empty() || frames.len() > 100 || frames.iter().any(|frame| key(frame).is_empty()) {
             return None;
         }
         let members = edit::Members::capture(nodes.iter(), &[]);
         if members.len() != nodes.len() || nodes.iter().any(|node| key(node).is_empty()) {
-            return None;
-        }
-        if source.is_some()
-            && (frames.len() > 3
-                || frames.iter().any(|frame| members.inside(key(frame)) == 0)
-                || nodes.iter().any(|node| node["kind"] != "draft" || !frames.iter().any(|f| node["frame"] == key(f))))
-        {
             return None;
         }
         let mut frames = frames.to_vec();
@@ -44,11 +36,7 @@ impl History {
             f["locked"] = json!(f["locked"] == true);
             f["collapsed"] = json!(f["collapsed"] == true);
         }
-        Some(Self { source: source.map(str::to_owned), frames, members, restoring: false })
-    }
-
-    pub(super) fn owner_only(&self) -> bool {
-        self.source.is_some()
+        Some(Self { frames, members, restoring: false })
     }
 
     pub(super) fn reversed(&self) -> Self {
@@ -80,30 +68,22 @@ impl History {
             toast::error(cx, t("canvasExpand.partial"));
         }
         if self.restoring {
-            if let Some(source) = &self.source {
-                canvas.expansion_created(source, reply, cx);
-            } else {
-                for frame in array(&reply["frames"]) {
-                    if !canvas.frames.iter().any(|other| key(other) == key(frame)) {
-                        canvas.frames.push(frame.clone());
-                    }
-                }
-                for node in array(&reply["nodes"]) {
-                    canvas.merge_node(node.clone());
-                }
-                canvas.relayout();
-                if canvas.selected.is_empty() {
-                    canvas.select(array(&reply["nodes"]).iter().map(|n| key(n).to_owned()).collect(), cx);
-                    canvas.bring_into_view();
+            for frame in array(&reply["frames"]) {
+                if !canvas.frames.iter().any(|other| key(other) == key(frame)) {
+                    canvas.frames.push(frame.clone());
                 }
             }
+            for node in array(&reply["nodes"]) {
+                canvas.merge_node(node.clone());
+            }
+            canvas.relayout();
+            if canvas.selected.is_empty() {
+                canvas.select(array(&reply["nodes"]).iter().map(|n| key(n).to_owned()).collect(), cx);
+                canvas.bring_into_view();
+            }
         } else {
-            let selected = canvas.selected.len() == self.members.len() && canvas.selected.iter().all(|id| self.members.contains(id));
             canvas.frames.retain(|f| !array(&reply["frames"]).iter().any(|gone| key(gone) == key(f)));
-            if selected && let Some(source) = self.source.as_ref().filter(|source| canvas.boxes.contains_key(*source)) {
-                canvas.select(vec![source.clone()], cx);
-                canvas.show(true, cx);
-            } else if canvas.selected.iter().any(|id| self.members.contains(id)) {
+            if canvas.selected.iter().any(|id| self.members.contains(id)) {
                 let remaining = canvas.selected.iter().filter(|id| !self.members.contains(id)).cloned().collect();
                 canvas.select(remaining, cx);
             }
@@ -120,11 +100,7 @@ impl History {
         for frame in &self.frames {
             let Ok(snapshot) = client.canvas_snapshot(author, slug, team).await else { break };
             let content = &snapshot.content;
-            if key(&snapshot.board) != board
-                || content.at == 0
-                || !editable(client, content)
-                || self.owner_only() && client.is_canvas_guest()
-            {
+            if key(&snapshot.board) != board || content.at == 0 || !editable(client, content) {
                 break;
             }
             let id = key(frame);

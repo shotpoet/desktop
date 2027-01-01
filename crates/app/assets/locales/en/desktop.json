@@ -226,7 +226,10 @@
       "describe": "Prompt from image",
       "music": "Text to music",
       "audioToVideo": "Audio to video",
-      "cancelQueue": "Leave queue"
+      "cancelQueue": "Leave queue",
+      "story": "Storyboard from a script",
+      "cast": "Storyboard from characters",
+      "board": "Write the storyboard yourself"
     },
     "tool": {
       "inpaint": "Inpaint",
@@ -459,6 +462,128 @@
         "character": "Character sheet with front, side and back views at the same height and under the same light, on a white background.",
         "scene": "Scene concept image showing the whole space, with no people.",
         "prop": "Prop sheet with a single object shown in full, on a white background."
+      }
+    },
+    "board": {
+      "step": {
+        "shots": "Check shots",
+        "assets": "Prepare assets",
+        "prompts": "Compose prompts"
+      },
+      "summary": "{shots} shots  ·  {assets} assets",
+      "open": "Open storyboard",
+      "regenerate": "Regenerate",
+      "unnamed": "Unnamed",
+      "untitled": "Untitled storyboard",
+      "add": "Add",
+      "addShot": "Add shot",
+      "drawAll": "Generate all assets",
+      "next": "Next",
+      "done": "Done",
+      "waiting": "Not written yet",
+      "shot": "Shot {number}",
+      "appears": "{count} shots",
+      "missing": {
+        "blank": "{count} characters or scenes have no picture and no description. Add a description, upload a picture or delete them.",
+        "pictures": "{count} characters or scenes have no reference picture"
+      },
+      "picture": {
+        "character": "Generate or upload a character picture",
+        "scene": "Generate or upload a scene picture",
+        "draft": "Draft ready to generate",
+        "pending": "Generating",
+        "failed": "Generation failed"
+      },
+      "card": {
+        "edit": "Edit details",
+        "draw": "Generate picture",
+        "pick": "Choose from canvas",
+        "noPictures": "There are no pictures on this canvas"
+      },
+      "style": {
+        "title": "Visual style",
+        "empty": "Describe the look shared by every picture, such as lighting, palette and lens"
+      },
+      "state": {
+        "ready": "Ready",
+        "waiting": "To compose",
+        "lacking": "Missing assets"
+      },
+      "writer": {
+        "title": "Shot {number} · Final prompts",
+        "still": "Storyboard picture prompt",
+        "motion": "Video motion prompt",
+        "done": "Written",
+        "saved": "Saved automatically",
+        "reference": "Reference",
+        "edit": "Edit prompts",
+        "again": "Recompose prompts",
+        "help": "The picture prompt draws the storyboard frame, and the motion prompt drives the video. Type @ to reference a character or scene."
+      },
+      "compose": {
+        "action": "Compose prompts",
+        "comma": ", ",
+        "stop": ".",
+        "space": " "
+      },
+      "columns": {
+        "number": "No.",
+        "seconds": "Length",
+        "action": "Action",
+        "size": "Shot size",
+        "light": "Lighting",
+        "dialogue": "Dialogue",
+        "cast": "Cast",
+        "camera": "Camera",
+        "prompt": "Final prompt",
+        "tools": "Actions",
+        "shot": "Shot",
+        "refs": "References",
+        "status": "Status"
+      },
+      "size": {
+        "extremeLong": "Extreme long shot",
+        "long": "Long shot",
+        "full": "Full shot",
+        "medium": "Medium shot",
+        "mediumClose": "Medium close-up",
+        "close": "Close shot",
+        "closeUp": "Close-up",
+        "extremeCloseUp": "Extreme close-up",
+        "custom": "Custom"
+      },
+      "batch": {
+        "assets": {
+          "title": "Generate all assets",
+          "action": "Generate",
+          "frame": "Assets"
+        },
+        "stills": {
+          "title": "Generate storyboard pictures",
+          "action": "Generate",
+          "frame": "Storyboard",
+          "note": "Character and scene pictures in each shot are used as references."
+        },
+        "clips": {
+          "title": "Generate videos",
+          "action": "Create video group ({count})",
+          "frame": "Videos",
+          "note": "Shots with a storyboard picture start from it. Other shots reference their characters and scenes."
+        },
+        "clipName": "{shot} video",
+        "remark": {
+          "sound": "Audio is on. Lengths changed here apply only to this batch.",
+          "silent": "Audio is off. Lengths changed here apply only to this batch.",
+          "stills": "One picture is generated for each shot."
+        },
+        "sound": "Audio",
+        "all": "Select all",
+        "none": "Clear",
+        "chosen": "{count}/{total} selected",
+        "groupChosen": "{count} selected",
+        "length": "{seconds} s in total",
+        "noPrompt": "No description. The name will be used.",
+        "nothing": "Select at least one item"
       }
     }
   },

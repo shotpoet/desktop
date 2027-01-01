@@ -233,10 +233,18 @@ impl Canvas {
                                     .on_click(cx.listener(|this, _, window, cx| this.open_script(window, cx))),
                             );
                             if self.owner() {
-                                body = body.child(
-                                    item("frame", "canvas.script.expand")
-                                        .on_click(cx.listener(|this, _, window, cx| this.expand_script(window, cx))),
-                                );
+                                use inspector::script::batch::Kind;
+                                for (glyph, kind, label) in [
+                                    ("user-circle", Kind::Assets, "desktop.canvas.board.batch.assets.title"),
+                                    ("film-strip", Kind::Stills, "desktop.canvas.board.batch.stills.title"),
+                                    ("video", Kind::Clips, "desktop.canvas.board.batch.clips.title"),
+                                ] {
+                                    let id = id.clone();
+                                    body = body
+                                        .child(item(glyph, label).on_click(
+                                            cx.listener(move |this, _, window, cx| this.open_batch(&id, kind, None, window, cx)),
+                                        ));
+                                }
                             }
                         }
                         if has_text {

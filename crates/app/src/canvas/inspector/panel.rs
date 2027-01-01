@@ -179,35 +179,28 @@ impl Canvas {
             } else {
                 "canvas.script.breakdown"
             };
-            return section()
-                .when(self.inspector.inline.is_none(), |d| {
-                    d.child(
-                        button::primary("canvas-breakdown", t(action))
-                            .disabled(self.story_blocked(node, edit, cx))
-                            .on_click(cx.listener(|this, _, _, cx| this.generate_selected(cx))),
-                    )
-                })
-                .when(script.is_object(), |b| b.child(self.script_expansion(script, edit, cx)));
+            return section().when(self.inspector.inline.is_none(), |d| {
+                d.child(
+                    button::primary("canvas-breakdown", t(action))
+                        .disabled(self.story_blocked(node, edit, cx))
+                        .on_click(cx.listener(|this, _, _, cx| this.generate_selected(cx))),
+                )
+            });
         }
         div()
     }
 
-    /// 文本节点工具条：编写、扩写、润色与反推
+    /// 文本节点工具条：编写、扩写、润色与反推。已有镜头的脚本为重新生成、批量生成与下载
     pub(in crate::canvas) fn text_buttons(&self, node: &Value) -> Vec<Vec<BarButton>> {
         let Some(edit) = self.inspector.active.as_ref().filter(|edit| edit.matches(node)) else { return vec![] };
         let blank = string(&edit.value["text"]).trim().is_empty();
         let disabled = self.busy || self.working(&edit.key) || edit.save_error.is_some() || edit.too_long();
-        let script = edit.kind == "script";
-        let label = if script { "canvas.script.edit" } else { "desktop.canvas.tool.write" };
-        let mut groups = vec![vec![BarButton::new("node-write", "edit", t(label), |this, _, window, cx| this.focus_inspector(window, cx))]];
-        if script {
-            if edit.value["script"].is_object() {
-                groups[0].push(BarButton::new("node-shots", "agent-storyboard", t("composer.script.editShots"), |this, _, window, cx| {
-                    this.open_script(window, cx);
-                }));
-            }
-            return groups;
+        if edit.kind == "script" {
+            return if edit.value["script"].is_object() { self.story_buttons(&edit.key, disabled) } else { vec![] };
         }
+        let mut groups = vec![vec![BarButton::new("node-write", "edit", t("desktop.canvas.tool.write"), |this, _, window, cx| {
+            this.focus_inspector(window, cx);
+        })]];
         let mut tools = vec![];
         for (action, glyph) in [("expand", "expand"), ("polish", "wand")] {
             let mut button = BarButton::new(action, glyph, t(&format!("canvas.text.{action}")), move |this, _, _, cx| {
@@ -225,6 +218,32 @@ impl Canvas {
         }
         groups.push(tools);
         groups
+    }
+
+    fn story_buttons(&self, id: &str, disabled: bool) -> Vec<Vec<BarButton>> {
+        let again = id.to_owned();
+        let regenerate = BarButton::new("story-regenerate", "refresh", t("desktop.canvas.board.regenerate"), move |this, _, window, cx| {
+            this.toggle_maker(&again, window, cx);
+        });
+        let batch = |button: &'static str, glyph: &'static str, kind: script::batch::Kind, label: &str| {
+            let id = id.to_owned();
+            let mut button =
+                BarButton::new(button, glyph, t(label), move |this, _, window, cx| this.open_batch(&id, kind, None, window, cx));
+            button.disabled = disabled;
+            button
+        };
+        let source = id.to_owned();
+        let mut save =
+            BarButton::new("story-download", "download", t("common.download"), move |this, _, _, cx| this.download_story(&source, cx));
+        save.icon_only = true;
+        vec![
+            vec![
+                regenerate,
+                batch("story-stills", "film-strip", script::batch::Kind::Stills, "desktop.canvas.board.batch.stills.title"),
+                batch("story-clips", "video", script::batch::Kind::Clips, "desktop.canvas.board.batch.clips.title"),
+            ],
+            vec![save],
+        ]
     }
 
     pub(super) fn bypass_notice(&self, edit: &Edit, p: Palette, cx: &Context<Self>) -> Div {

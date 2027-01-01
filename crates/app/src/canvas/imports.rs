@@ -54,8 +54,16 @@ impl Attachment {
 #[derive(Default)]
 pub(super) struct Imports {
     picker: Option<Target>,
+    /// 下一批上传的第一张图片作为脚本里某个角色或场景的设定图
+    part: Option<(String, String)>,
     pub(super) ready: Vec<Attachment>,
     uploads: uploads::Uploads,
+}
+
+impl Imports {
+    pub(super) fn keep_for(&mut self, script: String, part: String) {
+        self.part = Some((script, part));
+    }
 }
 
 impl Canvas {

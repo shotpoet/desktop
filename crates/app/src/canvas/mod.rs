@@ -705,17 +705,14 @@ impl Render for Canvas {
             self.playback.clear(cx);
             return studio;
         }
-        if let Some(table) = self.script_view(window, cx) {
-            toast::set_inset(cx, 0.);
-            self.playback.clear(cx);
-            return table;
-        }
         if let [id] = self.selected.as_slice()
             && let Some(node) = self.node(id).cloned()
         {
             self.bind_selected(&node, window, cx);
             self.follow_upscale(&node, window, cx);
         }
+        let story = self.script_view(window, cx);
+        let batch = self.batch_view(window, cx);
         self.sync_follow(window);
         self.follow_results(window, cx);
         self.sync_extractor(cx);
@@ -825,6 +822,7 @@ impl Render for Canvas {
             .when(
                 self.focus.is_focused(window)
                     && !self.guest_notes.open
+                    && !self.scripting()
                     && !self.selected.is_empty()
                     && !self.read_only
                     && !self.planning()
@@ -841,6 +839,7 @@ impl Render for Canvas {
         let canvas = canvas.when(
             self.focus.is_focused(window)
                 && !self.guest_notes.open
+                && !self.scripting()
                 && !self.planning()
                 && !self.inspector_focused(window, cx)
                 && self.viewer.is_none()
@@ -879,6 +878,9 @@ impl Render for Canvas {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.preset_dialog_open() {
                     return;
+                }
+                if this.scripting() && !this.planning() {
+                    return this.script_key(event, window, cx);
                 }
                 if this.public_share.is_some() {
                     cx.stop_propagation();
@@ -978,6 +980,8 @@ impl Render for Canvas {
             .children(self.director_progress(cx))
             .children(gallery)
             .children(self.transfer_dialog(window, cx))
+            .children(story)
+            .children(batch)
             .children(self.writing_sheet(window, cx))
             .children(self.preset_view(window, cx))
             .children(self.maker_dialog())

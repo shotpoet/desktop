@@ -8,6 +8,7 @@ mod ports;
 mod preview;
 pub(super) mod prose;
 mod resize;
+mod story;
 mod tilt;
 
 pub(super) use blank::Framing;

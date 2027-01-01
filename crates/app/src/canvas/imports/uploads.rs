@@ -82,6 +82,10 @@ fn kind_of(file: &UploadFile) -> Option<&'static str> {
     }
 }
 
+fn key_of(link: &Value) -> &str {
+    link["node"].as_str().unwrap_or_default()
+}
+
 /// 画面按显示方向的宽高，读不出时占位按默认比例显示
 fn dimensions(file: &UploadFile) -> Option<Size> {
     let size = match (kind_of(file)?, &file.source) {
@@ -132,6 +136,10 @@ impl Imports {
     /// 文件还在上传，离开画布前等它们结束
     pub(in crate::canvas) fn uploading(&self) -> bool {
         self.uploads.items.iter().any(|item| matches!(item.state, State::Queued | State::Sending(_)))
+    }
+
+    pub(in crate::canvas) fn holding(&self, id: &str) -> bool {
+        self.uploads.items.iter().any(|item| key(&item.node) == id && !matches!(item.state, State::Failed(_)))
     }
 
     pub(in crate::canvas) fn preview(&self, id: &str) -> Option<Arc<RenderImage>> {
@@ -223,8 +231,12 @@ impl Canvas {
             }
             items.push(Placeholder { node, file, batch, index, asset: None, refused: None, state: State::Queued });
         }
-        let last = items.last().map(|item| key(&item.node).to_owned());
-        if target.is_none() {
+        let quiet = self.scripting();
+        if let (Some((script, part)), Some(first)) = (self.imports.part.take(), items.first()) {
+            self.inspector.record_part(&script, part, key(&first.node).to_owned());
+        }
+        let last = items.last().filter(|_| !quiet).map(|item| key(&item.node).to_owned());
+        if target.is_none() && !quiet {
             self.select(vec![], cx);
         }
         let uploads = &mut self.imports.uploads;
@@ -353,6 +365,7 @@ impl Canvas {
         let Some(asset) = self.imports.uploads.items[index].asset.clone() else { return };
         // 同一文件在画布上只有一个素材节点
         if let Some(link) = self.placed_asset(&asset) {
+            self.inspector.follow_part(id, key_of(&link));
             let uploads = &mut self.imports.uploads;
             let item = uploads.items.remove(index);
             if let Some(batch) = uploads.batches.iter_mut().find(|batch| batch.id == item.batch) {

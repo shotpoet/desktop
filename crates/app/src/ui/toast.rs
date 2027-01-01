@@ -119,32 +119,30 @@ impl Render for Toasts {
                 center = width / 2.;
             }
         }
-        anchored()
-            .anchor(Anchor::BottomCenter)
-            .position(point(px(center), bottom))
-            .snap_to_window_with_margin(px(16.))
-            .child(
-                div()
-                    .max_w(px(max))
-                    .min_h(px(40.))
-                    .px(px(16.))
-                    .py(px(10.))
-                    .h_flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .rounded(px(12.))
-                    .bg(p.surface)
-                    .shadow(p.popover())
-                    .t_body()
-                    .text_color(p.primary)
-                    .when(self.success, |toast| toast.child(icon("check", 16, p.success)))
-                    .child(div().min_w_0().child(self.message.clone()))
-                    .with_animation(
-                        ("toast-fade", self.serial as usize),
-                        Animation::new(std::time::Duration::from_millis(200)).with_easing(crate::ui::motion::ease_out),
-                        |element, t| element.opacity(t),
-                    ),
-            )
-            .into_any_element()
+        let toast = anchored().anchor(Anchor::BottomCenter).position(point(px(center), bottom)).snap_to_window_with_margin(px(16.)).child(
+            div()
+                .max_w(px(max))
+                .min_h(px(40.))
+                .px(px(16.))
+                .py(px(10.))
+                .h_flex()
+                .items_center()
+                .gap(px(8.))
+                .rounded(px(12.))
+                .bg(p.surface)
+                .shadow(p.popover())
+                .t_body()
+                .text_color(p.primary)
+                .when(self.success, |toast| toast.child(icon("check", 16, p.success)))
+                .child(div().min_w_0().child(self.message.clone()))
+                .with_animation(
+                    ("toast-fade", self.serial as usize),
+                    Animation::new(std::time::Duration::from_millis(200)).with_easing(crate::ui::motion::ease_out),
+                    |element, t| element.opacity(t),
+                ),
+        );
+
+        // 显示在弹窗与菜单之上
+        deferred(toast).with_priority(30).into_any_element()
     }
 }

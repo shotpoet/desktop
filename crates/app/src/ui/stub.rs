@@ -15,8 +15,8 @@ use crate::ui::{WindowCallback, icon, tooltip};
 const MARGIN: f32 = 12.;
 /// 分类栏的高度、切口半径与圆角
 const BAR: f32 = 28.;
-const NOTCH: f32 = 4.7;
-const RADIUS: f32 = 12.;
+/// 窄于此宽度时使用小票的圆角与比例
+const SMALL: f32 = 260.;
 /// 悬停时分类栏离开撕线的距离
 const TEAR: f32 = 4.;
 /// 条码各条的左边距、宽度与透明度
@@ -104,9 +104,15 @@ impl Tint {
     }
 }
 
-/// 预览图的高度：`290x162` 的比例
+/// 圆角与撕线两端缺口的半径
+fn corners(width: f32) -> (f32, f32) {
+    if width < SMALL { (6., 3.6) } else { (12., 4.7) }
+}
+
+/// 预览图的高度：`290x162` 的比例，小票为 `204x112`
 fn cover_height(width: f32) -> f32 {
-    ((width - MARGIN * 2.) * 162. / 290.).round()
+    let ratio = if width < SMALL { 112. / 204. } else { 162. / 290. };
+    ((width - MARGIN * 2.) * ratio).round()
 }
 
 /// 资产票的高度
@@ -117,6 +123,8 @@ pub fn height(width: f32) -> f32 {
 pub enum Cover {
     Image(Arc<Image>),
     Glyph(&'static str),
+    /// 没有画面时的图标与说明
+    Note(&'static str, SharedString),
 }
 
 struct Menu {
@@ -206,30 +214,31 @@ impl Stub {
 fn half(bounds: Bounds<Pixels>, upper: bool, mut path: PathBuilder) -> Option<Path> {
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     let at = |x: f32, y: f32| bounds.origin + point(px(x), px(y));
-    let round = point(px(RADIUS), px(RADIUS));
-    let bite = point(px(NOTCH), px(NOTCH));
+    let (radius, notch) = corners(w);
+    let round = point(px(radius), px(radius));
+    let bite = point(px(notch), px(notch));
     let (l, r) = (0.5, w - 0.5);
 
     if upper {
-        path.move_to(at(l + RADIUS, 0.5));
-        path.line_to(at(r - RADIUS, 0.5));
-        path.arc_to(round, px(0.), false, true, at(r, 0.5 + RADIUS));
-        path.line_to(at(r, BAR - NOTCH));
-        path.arc_to(bite, px(0.), false, false, at(r - NOTCH, BAR));
-        path.line_to(at(l + NOTCH, BAR));
-        path.arc_to(bite, px(0.), false, false, at(l, BAR - NOTCH));
-        path.line_to(at(l, 0.5 + RADIUS));
-        path.arc_to(round, px(0.), false, true, at(l + RADIUS, 0.5));
+        path.move_to(at(l + radius, 0.5));
+        path.line_to(at(r - radius, 0.5));
+        path.arc_to(round, px(0.), false, true, at(r, 0.5 + radius));
+        path.line_to(at(r, BAR - notch));
+        path.arc_to(bite, px(0.), false, false, at(r - notch, BAR));
+        path.line_to(at(l + notch, BAR));
+        path.arc_to(bite, px(0.), false, false, at(l, BAR - notch));
+        path.line_to(at(l, 0.5 + radius));
+        path.arc_to(round, px(0.), false, true, at(l + radius, 0.5));
     } else {
-        path.move_to(at(l + NOTCH, BAR));
-        path.line_to(at(r - NOTCH, BAR));
-        path.arc_to(bite, px(0.), false, false, at(r, BAR + NOTCH));
-        path.line_to(at(r, h - 0.5 - RADIUS));
-        path.arc_to(round, px(0.), false, true, at(r - RADIUS, h - 0.5));
-        path.line_to(at(l + RADIUS, h - 0.5));
-        path.arc_to(round, px(0.), false, true, at(l, h - 0.5 - RADIUS));
-        path.line_to(at(l, BAR + NOTCH));
-        path.arc_to(bite, px(0.), false, false, at(l + NOTCH, BAR));
+        path.move_to(at(l + notch, BAR));
+        path.line_to(at(r - notch, BAR));
+        path.arc_to(bite, px(0.), false, false, at(r, BAR + notch));
+        path.line_to(at(r, h - 0.5 - radius));
+        path.arc_to(round, px(0.), false, true, at(r - radius, h - 0.5));
+        path.line_to(at(l + radius, h - 0.5));
+        path.arc_to(round, px(0.), false, true, at(l, h - 0.5 - radius));
+        path.line_to(at(l, BAR + notch));
+        path.arc_to(bite, px(0.), false, false, at(l + notch, BAR));
     }
     path.close();
 
@@ -240,29 +249,30 @@ fn half(bounds: Bounds<Pixels>, upper: bool, mut path: PathBuilder) -> Option<Pa
 fn rim(bounds: Bounds<Pixels>, upper: bool) -> Option<Path> {
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     let at = |x: f32, y: f32| bounds.origin + point(px(x), px(y));
-    let round = point(px(RADIUS), px(RADIUS));
-    let bite = point(px(NOTCH), px(NOTCH));
+    let (radius, notch) = corners(w);
+    let round = point(px(radius), px(radius));
+    let bite = point(px(notch), px(notch));
     let (l, r) = (0.5, w - 0.5);
     let mut path = PathBuilder::stroke(px(0.9));
 
     if upper {
-        path.move_to(at(l + NOTCH, BAR));
-        path.arc_to(bite, px(0.), false, false, at(l, BAR - NOTCH));
-        path.line_to(at(l, 0.5 + RADIUS));
-        path.arc_to(round, px(0.), false, true, at(l + RADIUS, 0.5));
-        path.line_to(at(r - RADIUS, 0.5));
-        path.arc_to(round, px(0.), false, true, at(r, 0.5 + RADIUS));
-        path.line_to(at(r, BAR - NOTCH));
-        path.arc_to(bite, px(0.), false, false, at(r - NOTCH, BAR));
+        path.move_to(at(l + notch, BAR));
+        path.arc_to(bite, px(0.), false, false, at(l, BAR - notch));
+        path.line_to(at(l, 0.5 + radius));
+        path.arc_to(round, px(0.), false, true, at(l + radius, 0.5));
+        path.line_to(at(r - radius, 0.5));
+        path.arc_to(round, px(0.), false, true, at(r, 0.5 + radius));
+        path.line_to(at(r, BAR - notch));
+        path.arc_to(bite, px(0.), false, false, at(r - notch, BAR));
     } else {
-        path.move_to(at(r - NOTCH, BAR));
-        path.arc_to(bite, px(0.), false, false, at(r, BAR + NOTCH));
-        path.line_to(at(r, h - 0.5 - RADIUS));
-        path.arc_to(round, px(0.), false, true, at(r - RADIUS, h - 0.5));
-        path.line_to(at(l + RADIUS, h - 0.5));
-        path.arc_to(round, px(0.), false, true, at(l, h - 0.5 - RADIUS));
-        path.line_to(at(l, BAR + NOTCH));
-        path.arc_to(bite, px(0.), false, false, at(l + NOTCH, BAR));
+        path.move_to(at(r - notch, BAR));
+        path.arc_to(bite, px(0.), false, false, at(r, BAR + notch));
+        path.line_to(at(r, h - 0.5 - radius));
+        path.arc_to(round, px(0.), false, true, at(r - radius, h - 0.5));
+        path.line_to(at(l + radius, h - 0.5));
+        path.arc_to(round, px(0.), false, true, at(l, h - 0.5 - radius));
+        path.line_to(at(l, BAR + notch));
+        path.arc_to(bite, px(0.), false, false, at(l + notch, BAR));
     }
 
     path.build().ok()
@@ -315,8 +325,25 @@ impl RenderOnce for Stub {
                 img(ImageSource::Image(image)).size_full().rounded(px(3.)).object_fit(ObjectFit::Cover).into_any_element()
             }
             Cover::Glyph(name) => icon(name, 36, ink.edge).into_any_element(),
+            Cover::Note(glyph, text) => div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(8.))
+                .rounded(px(3.))
+                .border_1()
+                .border_color(p.border)
+                .bg(p.background)
+                .t_caption()
+                .text_color(p.tertiary)
+                .child(icon(glyph, 20, p.tertiary))
+                .child(text)
+                .into_any_element(),
         };
 
+        let (radius, notch) = corners(width);
         div()
             .id(self.id)
             .relative()
@@ -345,13 +372,13 @@ impl RenderOnce for Stub {
                 .size_full(),
             )
             .child(
-                div().absolute().left_0().right_0().top(px(BAR + NOTCH)).bottom_0().rounded_b(px(RADIUS)).overflow_hidden().child(
+                div().absolute().left_0().right_0().top(px(BAR + notch)).bottom_0().rounded_b(px(radius)).overflow_hidden().child(
                     img("images/paper.png")
                         .absolute()
                         .top_0()
                         .left_0()
                         .size_full()
-                        .rounded_b(px(RADIUS))
+                        .rounded_b(px(radius))
                         .object_fit(ObjectFit::Cover)
                         .opacity(grain),
                 ),

@@ -151,14 +151,23 @@ impl Guard {
 pub(super) enum Completion {
     AgentRun(Value),
     InitialDraft,
-    Script { session: std::sync::Arc<()>, output: String, retried: bool },
-    Draft { retried: bool },
+    Script {
+        session: std::sync::Arc<()>,
+        output: String,
+        retried: bool,
+    },
+    Draft {
+        retried: bool,
+    },
     Version(EntityId, Value),
     Attach(imports::Attachment),
     Link(imports::Attachment),
     Imported,
     Uploaded(u64),
     MarkedStill,
+    Story(Box<inspector::script::batch::Created>),
+    /// 空白的脚本节点换成已有镜头的脚本，值为要移除的节点
+    Board(String),
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -1049,6 +1058,28 @@ impl Canvas {
         self.enqueue_import(vec![node], vec![], Some(Completion::Uploaded(batch)), None, cx);
     }
 
+    pub(super) fn send_story(
+        &mut self,
+        nodes: Vec<Value>,
+        frames: Vec<Value>,
+        created: inspector::script::batch::Created,
+        cx: &mut Context<Self>,
+    ) {
+        self.enqueue_import(nodes, frames, Some(Completion::Story(Box::new(created))), None, cx);
+    }
+
+    pub(super) fn send_board(&mut self, node: Value, old: String, cx: &mut Context<Self>) {
+        self.enqueue_import(vec![node], vec![], Some(Completion::Board(old)), None, cx);
+    }
+
+    /// 移除被替换的空白节点，保持当前选择
+    fn drop_blank(&mut self, old: String, cx: &mut Context<Self>) {
+        let chosen = std::mem::replace(&mut self.selected, vec![old]);
+        self.removal = self.confirm_removal(cx);
+        self.selected = chosen;
+        self.remove(false, cx);
+    }
+
     pub(super) fn send_link(&mut self, patch: Value, link: imports::Attachment, cx: &mut Context<Self>) {
         let body = json!({"nodes":[patch],"layoutVersion":LAYOUT_VERSION});
         let mut command = Command::new(Method::PATCH, self.endpoint("nodes"), body);
@@ -1103,7 +1134,16 @@ impl Canvas {
     }
 
     pub(super) fn name_fork(&mut self, key: String, name: String, cx: &mut Context<Self>) {
-        let body = json!({"nodes":[{"key":key,"name":name,"expectName":""}],"layoutVersion":LAYOUT_VERSION});
+        self.name_nodes(&[(key, name)], cx);
+    }
+
+    /// 为刚建立的节点补写名称，与建立节点合为一次撤销
+    pub(super) fn name_nodes(&mut self, names: &[(String, String)], cx: &mut Context<Self>) {
+        if names.is_empty() {
+            return;
+        }
+        let nodes: Vec<_> = names.iter().map(|(key, name)| json!({"key":key,"name":name,"expectName":""})).collect();
+        let body = json!({"nodes":nodes,"layoutVersion":LAYOUT_VERSION});
         let command = Command::new(Method::PATCH, self.endpoint("nodes"), body);
         self.writes.push_front(Queued::Write(command, Direction::ForkName));
         self.run_next(cx);
@@ -1319,7 +1359,7 @@ impl Canvas {
                             | Guard::Director(_)
                             | Guard::Replacement(_)
                             | Guard::Redirect(_)
-                    ) || matches!(guard, Guard::Batch(batch) if batch.owner_only());
+                    );
                     if (owner && client.is_canvas_guest())
                         || (live || owner || matches!(guard, Guard::Choice(_) | Guard::Tidy(_) | Guard::Group(_) | Guard::Members(_)))
                             && (!editable(&client, &snapshot.content) || (live && snapshot.content.at == 0))
@@ -1737,9 +1777,11 @@ impl Canvas {
         if direction == Direction::ForkName
             && let Some(undo) = self.undo.last_mut()
             && let Some(nodes) = undo.body.get_mut("expect").and_then(|v| v.get_mut("nodes"))
-            && let Some(node) = nodes.get_mut(key(&command.body["nodes"][0]))
+            && array(&command.body["nodes"]).iter().all(|named| nodes.get(key(named)).is_some())
         {
-            node["name"] = command.body["nodes"][0]["name"].clone();
+            for named in array(&command.body["nodes"]) {
+                nodes[key(named)]["name"] = named["name"].clone();
+            }
         } else if !matches!(command.on_success.as_deref(), Some(Completion::InitialDraft))
             && let Some(inverse) = self.inverse(command, code, reply)
         {
@@ -1919,9 +1961,9 @@ impl Canvas {
         } else if let Some(Guard::Batch(group)) = command.guard.as_deref() {
             group.apply(self, reply, cx);
         } else if path.ends_with("/removals") {
-            self.selected.clear();
-        } else if let Some(source) = path.strip_suffix("/expand").and_then(|p| p.rsplit('/').next()) {
-            self.expansion_created(source, reply, cx);
+            if array(&command.body["nodes"]).iter().any(|gone| self.selected.iter().any(|id| gone == id)) {
+                self.selected.clear();
+            }
         } else if path.ends_with("/nodes/batch") || path.ends_with("/restore") {
             let reshoot = self.reshoot_pending.first().is_some_and(|id| id == key(&command.body["nodes"][0]));
             let mut attaching = if let Some(Completion::Attach(link)) = command.on_success.as_deref() {
@@ -1946,7 +1988,11 @@ impl Canvas {
                 }
                 self.finish_fork(cx);
                 self.relayout();
-                if !attaching {
+                if let Some(Completion::Story(created)) = command.on_success.as_deref() {
+                    self.story_created(created, cx);
+                } else if let Some(Completion::Board(old)) = command.on_success.as_deref() {
+                    self.drop_blank(old.clone(), cx);
+                } else if !attaching {
                     self.bring_into_view();
                 }
                 if reshoot {
@@ -2036,12 +2082,6 @@ impl Canvas {
                 _ => None,
             };
         }
-        if self.realtime()
-            && let Some(source) = path.strip_suffix("/expand").and_then(|p| p.rsplit('/').next())
-        {
-            let group = batch::History::capture(Some(source), array(&reply["frames"]), array(&reply["nodes"]))?;
-            return remove(array(&reply["nodes"]), Some(group));
-        }
         if let Some(Guard::Batch(group)) = cmd.guard.as_deref() {
             if path.ends_with("/removals") {
                 let token = reply["removal"].as_str()?;
@@ -2055,7 +2095,7 @@ impl Canvas {
             return Some(Command::new(Method::POST, format!("{path}/{token}/restore"), Value::Null));
         }
         if self.realtime() && path.ends_with("/nodes/batch") && !array(&body["frames"]).is_empty() {
-            let group = batch::History::capture(None, array(&body["frames"]), array(&reply["nodes"]))?;
+            let group = batch::History::capture(array(&body["frames"]), array(&reply["nodes"]))?;
             return remove(array(&reply["nodes"]), Some(group));
         }
         if path.ends_with("/restore") || path.ends_with("/nodes/batch") {

@@ -51,6 +51,13 @@ fn entries(kind: &str) -> &'static [Entry] {
         }),
         entry("entry-music", "music", "desktop.canvas.entry.music", |this, id, _, cx| this.continue_as(id, "audio", Some("music"), cx)),
     ];
+    const SCRIPT: &[Entry] = &[
+        entry("entry-story", "scroll", "desktop.canvas.entry.story", |this, _, window, cx| this.focus_maker(window, cx)),
+        entry("entry-cast", "venetian-mask", "desktop.canvas.entry.cast", |this, id, window, cx| {
+            this.add_reference(&id, false, window, cx)
+        }),
+        entry("entry-board", "pencil", "desktop.canvas.entry.board", |this, id, _, cx| this.start_board(&id, cx)),
+    ];
     const AUDIO: &[Entry] = &[entry("entry-animate", "picture", "desktop.canvas.entry.audioToVideo", |this, id, _, cx| {
         this.continue_as(id, "video", None, cx)
     })];
@@ -60,12 +67,13 @@ fn entries(kind: &str) -> &'static [Entry] {
         "video" => VIDEO,
         "text" => TEXT,
         "audio" => AUDIO,
+        "script" => SCRIPT,
         _ => &[],
     }
 }
 
 /// 节点类型的插画，随可用的宽高等比缩小
-fn art(kind: &str, factor: f32, p: Palette) -> Img {
+pub(super) fn art(kind: &str, factor: f32, p: Palette) -> Img {
     let name = match kind {
         "video" | "text" | "audio" => kind,
         "script" => "storyboard",
@@ -79,7 +87,7 @@ fn art(kind: &str, factor: f32, p: Palette) -> Img {
 }
 
 /// 生成时插画缓慢浮动
-fn floating(id: &str, art: Img, still: bool) -> AnyElement {
+pub(super) fn floating(id: &str, art: Img, still: bool) -> AnyElement {
     if still {
         return art.into_any_element();
     }
@@ -102,6 +110,24 @@ impl Canvas {
     fn add_reference(&mut self, id: &str, both: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.open_inputs(false, window, cx);
         self.tools.framing = both.then(|| Framing { node: id.to_owned(), replace: None });
+    }
+
+    /// 自己编写分镜：原位换成带一个空镜头的脚本，并打开三步弹窗
+    fn start_board(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(node) = self.node(id).cloned().filter(|_| !self.read_only && self.owner()) else { return };
+        let board = new_key();
+        let mut next = json!({"key":board,"kind":"script","script":inspector::script::blank(),"inputs":array(&node["inputs"])});
+        for field in ["order", "category", "frame"] {
+            if !node[field].is_null() {
+                next[field] = node[field].clone();
+            }
+        }
+        if let Some(rect) = self.boxes.get(id).filter(|_| !self.auto) {
+            next["x"] = json!(rect.x);
+            next["y"] = json!(rect.y);
+        }
+        self.inspector.focus_new = Some(board);
+        self.send_board(next, id.to_owned(), cx);
     }
 
     fn continue_as(&mut self, id: String, kind: &str, role: Option<&str>, cx: &mut Context<Self>) {

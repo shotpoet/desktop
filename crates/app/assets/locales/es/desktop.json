@@ -226,7 +226,10 @@
       "describe": "Prompt a partir de imagen",
       "music": "Texto a música",
       "audioToVideo": "Audio a vídeo",
-      "cancelQueue": "Salir de la cola"
+      "cancelQueue": "Salir de la cola",
+      "story": "Storyboard desde un guion",
+      "cast": "Storyboard desde personajes",
+      "board": "Escribir el storyboard"
     },
     "tool": {
       "inpaint": "Retocar zona",
@@ -459,6 +462,128 @@
         "character": "Hoja de personaje con vistas frontal, lateral y posterior, a la misma altura y con la misma luz, sobre fondo blanco.",
         "scene": "Imagen de escena que muestra todo el espacio, sin personas.",
         "prop": "Hoja de utilería con un solo objeto completo y detallado, sobre fondo blanco."
+      }
+    },
+    "board": {
+      "step": {
+        "shots": "Revisar planos",
+        "assets": "Preparar recursos",
+        "prompts": "Componer prompts"
+      },
+      "summary": "{shots} planos  ·  {assets} recursos",
+      "open": "Abrir storyboard",
+      "regenerate": "Regenerar",
+      "unnamed": "Sin nombre",
+      "untitled": "Storyboard sin título",
+      "add": "Añadir",
+      "addShot": "Añadir plano",
+      "drawAll": "Generar todos los recursos",
+      "next": "Siguiente",
+      "done": "Listo",
+      "waiting": "Pendiente",
+      "shot": "Plano {number}",
+      "appears": "{count} planos",
+      "missing": {
+        "blank": "{count} personajes o escenas no tienen imagen ni descripción. Descríbelos, sube una imagen o elimínalos.",
+        "pictures": "{count} personajes o escenas no tienen imagen de referencia"
+      },
+      "picture": {
+        "character": "Genera o sube la imagen del personaje",
+        "scene": "Genera o sube la imagen de la escena",
+        "draft": "Borrador por generar",
+        "pending": "Generando",
+        "failed": "Error al generar"
+      },
+      "card": {
+        "edit": "Editar detalles",
+        "draw": "Generar imagen",
+        "pick": "Elegir del lienzo",
+        "noPictures": "No hay imágenes en este lienzo"
+      },
+      "style": {
+        "title": "Estilo visual",
+        "empty": "Describe el aspecto común de todas las imágenes: luz, paleta y lente"
+      },
+      "state": {
+        "ready": "Listo",
+        "waiting": "Por componer",
+        "lacking": "Faltan recursos"
+      },
+      "writer": {
+        "title": "Plano {number} · Prompts finales",
+        "still": "Prompt de la imagen",
+        "motion": "Prompt de movimiento",
+        "done": "Escrito",
+        "saved": "Guardado",
+        "reference": "Referencia",
+        "edit": "Editar prompts",
+        "again": "Recomponer prompts",
+        "help": "El prompt de imagen genera el storyboard y el de movimiento, el vídeo. Escribe @ para citar un personaje o una escena."
+      },
+      "compose": {
+        "action": "Componer prompts",
+        "comma": ", ",
+        "stop": ".",
+        "space": " "
+      },
+      "columns": {
+        "number": "N.º",
+        "seconds": "Duración",
+        "action": "Acción",
+        "size": "Encuadre",
+        "light": "Iluminación",
+        "dialogue": "Diálogo",
+        "cast": "Reparto",
+        "camera": "Cámara",
+        "prompt": "Prompt final",
+        "tools": "Acciones",
+        "shot": "Plano",
+        "refs": "Referencias",
+        "status": "Estado"
+      },
+      "size": {
+        "extremeLong": "Gran plano general",
+        "long": "Plano general",
+        "full": "Plano entero",
+        "medium": "Plano medio",
+        "mediumClose": "Plano medio corto",
+        "close": "Plano corto",
+        "closeUp": "Primer plano",
+        "extremeCloseUp": "Primerísimo plano",
+        "custom": "Personalizado"
+      },
+      "batch": {
+        "assets": {
+          "title": "Generar todos los recursos",
+          "action": "Generar",
+          "frame": "Recursos"
+        },
+        "stills": {
+          "title": "Generar storyboard",
+          "action": "Generar",
+          "frame": "Storyboard",
+          "note": "Se usan como referencia los personajes y escenas de cada plano."
+        },
+        "clips": {
+          "title": "Generar vídeos",
+          "action": "Crear grupo de vídeos ({count})",
+          "frame": "Vídeos",
+          "note": "Los planos con imagen parten de ella; los demás usan sus personajes y escenas como referencia."
+        },
+        "clipName": "{shot} vídeo",
+        "remark": {
+          "sound": "El audio está activado. La duración elegida aquí solo se aplica a este lote.",
+          "silent": "El audio está desactivado. La duración elegida aquí solo se aplica a este lote.",
+          "stills": "Se genera una imagen por plano."
+        },
+        "sound": "Audio",
+        "all": "Seleccionar todo",
+        "none": "Quitar selección",
+        "chosen": "{count}/{total} elegidos",
+        "groupChosen": "{count} elegidos",
+        "length": "{seconds} s en total",
+        "noPrompt": "Sin descripción: se usará el nombre",
+        "nothing": "Elige al menos un elemento"
       }
     }
   },

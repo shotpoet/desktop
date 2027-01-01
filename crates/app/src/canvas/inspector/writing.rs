@@ -116,6 +116,13 @@ impl Edit {
     }
 }
 
+/// 存为 `.md` 文件，名称里不能用于文件名的字符换成连字符
+pub(super) fn save_markdown(name: &str, text: &str, cx: &mut Context<Canvas>) {
+    let name: String =
+        name.chars().map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '-' } else { c }).collect();
+    crate::account::save_file(cx, &format!("{name}.md"), text.as_bytes().to_vec());
+}
+
 impl Canvas {
     fn writing(&self) -> Option<&Writing> {
         self.inspector.active.as_ref()?.writing.as_ref().filter(|_| self.inspector.inline.is_some())
@@ -130,7 +137,10 @@ impl Canvas {
     pub(super) fn refocus(&self, window: &mut Window, cx: &mut App) {
         match self.writing() {
             Some(writing) => writing.focus(window, cx),
-            None => self.focus.focus(window, cx),
+            None => match self.script_field() {
+                Some(field) => field.update(cx, |field, cx| field.focus(window, cx)),
+                None => self.focus.focus(window, cx),
+            },
         }
     }
 
@@ -503,9 +513,7 @@ impl Canvas {
         let Some(edit) = &self.inspector.active else { return };
         let name = string(&edit.value["name"]).trim();
         let name = if name.is_empty() { t("canvas.labels.text") } else { name.to_owned() };
-        let name: String =
-            name.chars().map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '-' } else { c }).collect();
-        crate::account::save_file(cx, &format!("{name}.md"), string(&edit.value["text"]).as_bytes().to_vec());
+        save_markdown(&name, string(&edit.value["text"]), cx);
     }
 
     // ---------- 生成中 ----------

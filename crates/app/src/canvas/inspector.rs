@@ -26,7 +26,6 @@ mod changes;
 mod controls;
 mod direct;
 pub(super) mod enhance;
-mod expansion;
 mod fixed;
 mod hints;
 mod history;
@@ -71,6 +70,8 @@ pub(super) struct Inspector {
     motion: Option<motion::Studio>,
     motion_requests: HashMap<String, Entity<TextareaState>>,
     sheet: Option<script::Sheet>,
+    batch: Option<script::batch::Batch>,
+    progress: script::Progress,
     pub(super) focus_new: Option<String>,
     timer: Option<Task<()>>,
     retry: Option<Task<()>>,
@@ -123,10 +124,7 @@ struct Edit {
     save_error: Option<SaveError>,
     retrying_text: bool,
     saving: usize,
-    selected_parts: Option<HashSet<String>>,
-    media: &'static str,
     hints: hints::Hints,
-    expansion_models: HashMap<String, Value>,
     portrait: Option<String>,
     // 在代码成片面板中编辑
     motion: bool,
@@ -352,6 +350,9 @@ impl Canvas {
         let Some(node) = self.node(&self.selected[0]).cloned() else { return };
         self.bind_editor(&node, window, cx);
         let Some(edit) = &self.inspector.active else { return };
+        if edit.value["script"].is_object() {
+            return self.open_script(window, cx);
+        }
         if matches!(edit.kind.as_str(), "text" | "script") {
             return self.begin_inline(&node, window, cx);
         }
@@ -598,10 +599,7 @@ impl Canvas {
             save_error: None,
             retrying_text: false,
             saving: 0,
-            selected_parts: None,
-            media: "both",
             hints,
-            expansion_models: HashMap::new(),
             portrait: None,
             motion: false,
             writing: None,

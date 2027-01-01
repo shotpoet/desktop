@@ -90,7 +90,10 @@ impl Canvas {
     fn makes(&self, node: &Value) -> bool {
         match string(&node["kind"]) {
             "draft" => true,
-            "script" => !node["script"].is_object() && !self.working(string(&node["key"])),
+            "script" => {
+                let id = string(&node["key"]);
+                !self.working(id) && (!node["script"].is_object() || self.inspector.maker.open.as_deref() == Some(id))
+            }
             "generation" => {
                 !tool(node)
                     && (self.inspector.maker.open.as_deref() == Some(string(&node["key"]))
@@ -137,7 +140,7 @@ impl Canvas {
         cx.notify();
     }
 
-    pub(super) fn focus_maker(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::canvas) fn focus_maker(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(edit) = &self.inspector.active {
             edit.editor.update(cx, |state, cx| state.focus(window, cx));
         }

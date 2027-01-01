@@ -5,7 +5,7 @@ use super::*;
 pub(in crate::canvas) fn node_icon(node: &Value) -> &'static str {
     match media(node) {
         "text" => "text-node",
-        "script" => "agent-script",
+        "script" => "file-script",
         "tool" if node["cut"].is_object() => "scissors",
         "tool" => "director",
         "video" => "clapper",

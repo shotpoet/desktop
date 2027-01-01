@@ -15,6 +15,20 @@ pub fn modal(
     panel: impl IntoElement,
     on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
+    layer(window, p.overlay_image, panel, on_dismiss)
+}
+
+/// 叠在另一个弹窗上的弹窗，遮罩为一半浓度
+pub fn nested(
+    window: &Window,
+    p: crate::theme::Palette,
+    panel: impl IntoElement,
+    on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
+) -> AnyElement {
+    layer(window, p.overlay_image.opacity(0.5), panel, on_dismiss)
+}
+
+fn layer(window: &Window, shade: Rgba, panel: impl IntoElement, on_dismiss: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
     let size = window.viewport_size();
 
     deferred(
@@ -26,7 +40,7 @@ pub fn modal(
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(p.overlay_image)
+                .bg(shade)
                 .occlude()
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| on_dismiss(window, cx))
                 .child(div().id("modal-panel").relative().occlude().child(panel).with_animation(

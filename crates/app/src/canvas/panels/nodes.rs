@@ -98,7 +98,7 @@ fn glyph(node: &Value) -> &'static str {
         "audio" => "music",
         "video" => "type-video",
         "tool" => "cube",
-        "script" => "agent-script",
+        "script" => "file-script",
         "text" => "text",
         _ => "type-image",
     }

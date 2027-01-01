@@ -211,7 +211,10 @@
       "describe": "图片反推提示词",
       "music": "文字生音乐",
       "audioToVideo": "音频生视频",
-      "cancelQueue": "取消排队"
+      "cancelQueue": "取消排队",
+      "story": "从剧本生成分镜",
+      "cast": "从角色生成分镜",
+      "board": "自己编写分镜脚本"
     },
     "tool": {
       "inpaint": "局部重绘",
@@ -442,6 +445,128 @@
         "character": "绘制角色设定图：正面、侧面和背面三视图，同一高度、同一光源，白色背景。",
         "scene": "绘制场景设定图：完整呈现空间，画面中没有人物。",
         "prop": "绘制道具设定图：单个物体，完整呈现细节，白色背景。"
+      }
+    },
+    "board": {
+      "step": {
+        "shots": "确认镜头",
+        "assets": "准备资产",
+        "prompts": "合成提示词"
+      },
+      "summary": "{shots} 个镜头  ·  {assets} 项资产",
+      "open": "打开分镜脚本",
+      "regenerate": "重新生成",
+      "unnamed": "未命名",
+      "untitled": "未命名脚本",
+      "add": "添加",
+      "addShot": "添加镜头",
+      "drawAll": "一键生成所有资产",
+      "next": "下一步",
+      "done": "完成",
+      "waiting": "待生成",
+      "shot": "镜头 {number}",
+      "appears": "{count} 个镜头",
+      "missing": {
+        "blank": "检测到有 {count} 个角色或场景没有设定图且缺少描述，请补充描述、手动上传或删除",
+        "pictures": "检测到有 {count} 个角色或场景没有设定图"
+      },
+      "picture": {
+        "character": "生成或上传角色图",
+        "scene": "生成或上传场景图",
+        "draft": "草稿待生成",
+        "pending": "生成中",
+        "failed": "生成失败"
+      },
+      "card": {
+        "edit": "编辑资料",
+        "draw": "生成设定图",
+        "pick": "从画布选图",
+        "noPictures": "画布上没有可用的图片"
+      },
+      "style": {
+        "title": "画面风格",
+        "empty": "填写所有画面共用的风格，如光线、色调与镜头质感"
+      },
+      "state": {
+        "ready": "已就绪",
+        "waiting": "待合成",
+        "lacking": "待补充"
+      },
+      "writer": {
+        "title": "第 {number} 镜 · 最终提示词",
+        "still": "分镜图提示词",
+        "motion": "视频运动提示词",
+        "done": "已生成",
+        "saved": "已自动保存",
+        "reference": "引用",
+        "edit": "编辑提示词",
+        "again": "重新合成提示词",
+        "help": "分镜图提示词用于生成分镜图，视频运动提示词用于生成视频。输入 @ 可引用角色与场景。"
+      },
+      "compose": {
+        "action": "合成提示词",
+        "comma": "，",
+        "stop": "。",
+        "space": ""
+      },
+      "columns": {
+        "number": "镜号",
+        "seconds": "时长",
+        "action": "画面描述",
+        "size": "景别",
+        "light": "光影氛围",
+        "dialogue": "对白·旁白",
+        "cast": "出场",
+        "camera": "运镜",
+        "prompt": "最终提示词",
+        "tools": "操作",
+        "shot": "镜头",
+        "refs": "参考资产",
+        "status": "生成状态"
+      },
+      "size": {
+        "extremeLong": "大远景",
+        "long": "远景",
+        "full": "全景",
+        "medium": "中景",
+        "mediumClose": "中近景",
+        "close": "近景",
+        "closeUp": "特写",
+        "extremeCloseUp": "大特写",
+        "custom": "自定义"
+      },
+      "batch": {
+        "assets": {
+          "title": "一键生成全部资产",
+          "action": "生成资产",
+          "frame": "资产组"
+        },
+        "stills": {
+          "title": "批量生成分镜",
+          "action": "生成分镜",
+          "frame": "分镜组",
+          "note": "以各镜头出场的角色与场景设定图为参考图。"
+        },
+        "clips": {
+          "title": "批量生成视频",
+          "action": "创建视频组（{count}）",
+          "frame": "视频组",
+          "note": "已有分镜图的镜头以分镜图为首帧，其余镜头引用角色与场景设定图。"
+        },
+        "clipName": "{shot} 视频",
+        "remark": {
+          "sound": "音频已开启。此处修改的时长仅对本次生成生效。",
+          "silent": "音频已关闭。此处修改的时长仅对本次生成生效。",
+          "stills": "每个镜头生成一张分镜图。"
+        },
+        "sound": "音频",
+        "all": "全选",
+        "none": "取消全选",
+        "chosen": "已选 {count}/{total}",
+        "groupChosen": "已选 {count} 项",
+        "length": "共 {seconds} 秒",
+        "noPrompt": "没有描述，将按名称生成",
+        "nothing": "请至少选择一项"
       }
     }
   },

@@ -14,10 +14,6 @@ pub(super) fn section() -> Div {
     div().w_full().flex_none().v_flex().gap(px(8.))
 }
 
-pub(super) fn options(values: &[String]) -> Vec<(String, Value)> {
-    values.iter().map(|v| (v.clone(), json!(v))).collect()
-}
-
 pub(super) fn seconds(values: impl IntoIterator<Item = i64>) -> Vec<(String, Value)> {
     values.into_iter().map(|n| (t_with("composer.seconds", &[("seconds", n.to_string())]), json!(n))).collect()
 }
@@ -306,18 +302,6 @@ impl Canvas {
         if self.read_only || self.in_run(&edit.key) || edit.save_error.is_some() {
             return;
         }
-        if let Some(field) = id.strip_prefix("expand.") {
-            return self.expansion_option(field, choice, cx);
-        }
-        if id == "media" {
-            self.inspector.active.as_mut().unwrap().media = match string(&choice) {
-                "stills" => "stills",
-                "clips" => "clips",
-                _ => "both",
-            };
-            cx.notify();
-            return;
-        }
         if (id.starts_with("input-") || id.starts_with("result-"))
             && !self.node(&edit.key).is_some_and(|n| edit.matches(n) && self.accepts_inputs(n))
         {
@@ -449,57 +433,6 @@ impl Canvas {
             edit.audio_input.update(cx, |state, cx| state.set_value(audio, window, cx));
         }
         self.schedule_save(cx);
-    }
-
-    // `preview` 为样片预览的开关状态，型号不支持时为空
-    pub(super) fn spec_controls(&self, draft: &Value, inputs: &Value, expansion: bool, preview: Option<bool>, cx: &Context<Self>) -> Div {
-        let pick = |field: &str, title: String, value: &Value, choices| {
-            if expansion {
-                self.pick(&format!("expand.{}.{field}", string(&draft["kind"])), title, value, choices, cx)
-            } else {
-                self.pick(field, title, value, choices, cx)
-            }
-        };
-        let models = &self.store.read(cx).acct.models;
-        let names = models.iter().filter(|m| m.kind == params::kind(draft)).map(|m| (m.name.clone(), json!(m.id))).collect();
-        let mut box_ = section().child(pick("model", t("common.model"), &draft["model"], names));
-        let Some(model) = params::model(draft, models) else { return box_ };
-        let caps = model.capabilities_of(Some(params::mode(draft, inputs)));
-        let resolution = string(&draft["resolution"]);
-        let ratios = caps.ratios_by_resolution.get(resolution).unwrap_or(&caps.ratios);
-        let qualities = model.qualities_of(resolution, caps);
-        let durations = caps.duration_by_resolution.get(resolution).unwrap_or(&caps.durations);
-        if !ratios.is_empty() {
-            let ratios = ratios.iter().map(|r| (if r == "auto" { t("common.ratioAuto") } else { r.to_owned() }, json!(r))).collect();
-            box_ = box_.child(pick("ratio", t("common.ratio"), &draft["ratio"], ratios));
-        }
-        let mut resolutions = options(&caps.resolutions);
-        if preview == Some(true) {
-            resolutions.retain(|(_, value)| value == direct::PREVIEW);
-        }
-        box_ = box_.child(pick("resolution", t("common.resolution"), &draft["resolution"], resolutions));
-        if let Some(on) = preview {
-            box_ = box_
-                .child(pick("preview", t("composer.draft.title"), &json!(on), toggle()))
-                .child(label(t("composer.draft.hint"), cx.theme()));
-        }
-        if !qualities.is_empty() {
-            let choices = qualities.iter().map(|q| (quality_label(q), json!(q))).collect();
-            box_ = box_.child(pick("quality", t("common.quality"), &draft["quality"], choices));
-        }
-        if draft["kind"] == "video" {
-            if !expansion {
-                box_ = box_.child(pick("duration", t("common.duration"), &draft["duration"], seconds(durations.iter().copied())));
-            }
-            if caps.sound == "optional" {
-                box_ = box_.child(pick("sound", t("common.sound"), &json!(draft["sound"] == true), toggle()));
-            }
-        } else if caps.transparent {
-            let choices = vec![(t("composer.background.opaque"), json!(false)), (t("composer.background.transparent"), json!(true))];
-            box_ = box_.child(pick("transparent", t("composer.background.title"), &json!(draft["transparent"] == true), choices));
-        }
-        let counts = (1..=4).map(|n| (n.to_string(), json!(n))).collect();
-        box_.child(pick("outputs", t("common.output"), &json!(draft["outputs"].as_u64().unwrap_or(1).max(1)), counts))
     }
 
     fn input_roles(&self, edit: &Edit, input: &Value, source: &Value, cx: &App) -> Vec<(String, Value)> {
