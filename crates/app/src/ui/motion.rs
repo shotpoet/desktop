@@ -117,6 +117,42 @@ pub fn tween_int(window: &mut Window, key: &str, target: i64) -> i64 {
     tween(window, key, target as f32, 500, cubic_out).round() as i64
 }
 
+/// 入场的时长、上移距离与相邻两项错开的时间
+const ENTER_MS: u64 = 420;
+const ENTER_RISE: f32 = 12.;
+const ENTER_STEP: u64 = 40;
+const ENTER_MAX: usize = 8;
+
+/// 第 `index` 个卡片的入场：淡入并上移，依次错开，第 8 个之后同时出现
+pub fn enter(id: impl Into<ElementId>, index: usize, child: impl IntoElement) -> AnyElement {
+    let delay = (index.min(ENTER_MAX) as u64 * ENTER_STEP) as f32;
+    let total = ENTER_MS as f32 + delay;
+
+    div()
+        .relative()
+        .child(child)
+        .with_animation(id, Animation::new(Duration::from_millis(total as u64)), move |element, t| {
+            let t = cubic_out(((t * total - delay) / ENTER_MS as f32).clamp(0., 1.));
+
+            if t >= 1. { element } else { element.opacity(t).top(px(ENTER_RISE * (1. - t))) }
+        })
+        .into_any_element()
+}
+
+/// 页面切换：淡入并上移 8
+pub fn page(id: impl Into<ElementId>, child: impl IntoElement) -> AnyElement {
+    div()
+        .relative()
+        .size_full()
+        .child(child)
+        .with_animation(id, Animation::new(Duration::from_millis(360)), |element, t| {
+            let t = cubic_out(t);
+
+            if t >= 1. { element } else { element.opacity(t).top(px(8. * (1. - t))) }
+        })
+        .into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

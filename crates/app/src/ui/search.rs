@@ -30,7 +30,7 @@ pub fn search(
         .flex_none()
         .h_flex()
         .items_center()
-        .pl(px(10.))
+        .pl(px(8.))
         .pr(px(4.))
         .rounded(px(12.))
         .bg(p.panel())

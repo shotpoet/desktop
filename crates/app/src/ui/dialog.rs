@@ -31,12 +31,12 @@ pub fn modal(
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| on_dismiss(window, cx))
                 .child(div().id("modal-panel").relative().occlude().child(panel).with_animation(
                     "modal-rise",
-                    Animation::new(std::time::Duration::from_millis(220)).with_easing(crate::ui::motion::cubic_out),
+                    Animation::new(std::time::Duration::from_millis(320)).with_easing(crate::ui::motion::cubic_out),
                     |element, t| element.top(px(12. * (1. - t))),
                 ))
                 .with_animation(
                     "modal-fade",
-                    Animation::new(std::time::Duration::from_millis(150)).with_easing(crate::ui::motion::ease_out),
+                    Animation::new(std::time::Duration::from_millis(220)).with_easing(crate::ui::motion::ease_out),
                     |element, t| element.opacity(t),
                 ),
         ),
@@ -114,24 +114,27 @@ impl Render for Confirms {
         };
         let cancel = dismiss.clone();
         let accept = dismiss.clone();
-        let ok_button =
-            if request.danger { button::danger("confirm-ok", request.ok.clone()) } else { button::dark("confirm-ok", request.ok.clone()) };
+        let ok_button = if request.danger {
+            button::danger("confirm-ok", request.ok.clone()).wide()
+        } else {
+            button::dark("confirm-ok", request.ok.clone()).wide()
+        };
         let panel = div()
             .w(px(420f32.min(width - 32.)))
-            .p(px(32.))
-            .rounded(px(20.))
+            .p(px(24.))
+            .rounded(px(24.))
             .bg(p.surface)
             .shadow(p.dialog())
             .text_color(p.primary)
-            .child(div().t_title().child(request.title.clone()))
+            .child(div().t_heading().child(request.title.clone()))
             .child(div().mt(px(12.)).t_body().text_color(p.secondary).child(request.text.clone()))
             .child(
                 div()
-                    .mt(px(32.))
+                    .mt(px(24.))
                     .h_flex()
                     .justify_end()
                     .gap(px(8.))
-                    .child(button::outline("confirm-cancel", t("common.cancel")).on_click(move |_, _, cx| {
+                    .child(button::outline("confirm-cancel", t("common.cancel")).wide().on_click(move |_, _, cx| {
                         cancel(cx);
                     }))
                     .child(ok_button.on_click(move |_, window, cx| {

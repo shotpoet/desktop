@@ -72,7 +72,7 @@ impl ModelMenu {
         cx.notify();
     }
 
-    fn option(&self, model: &Model, checked: bool, disabled: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn option(&self, model: &Model, checked: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.theme();
         let id = model.id.clone();
         let kind = model.kind;
@@ -91,7 +91,6 @@ impl ModelMenu {
             tags.push(t("composer.tags.audioRef"));
         }
         let price = model.starting_price();
-        let dim = if disabled { 0.48 } else { 1. };
 
         div()
             .id(SharedString::from(format!("model-{}", model.id)))
@@ -102,15 +101,14 @@ impl ModelMenu {
             .pl(px(8.))
             .rounded(px(12.))
             .when(checked, |row| row.bg(p.surface_hover))
-            .when(!checked && !disabled, |row| row.cursor_pointer().hover(|row| row.bg(p.surface_hover)))
+            .when(!checked, |row| row.cursor_pointer().hover(|row| row.bg(p.surface_hover)))
             .child(
                 div()
                     .h(px(20.))
                     .h_flex()
                     .items_center()
                     .gap(px(8.))
-                    .opacity(dim)
-                    .child(icon(if kind == Kind::Video { "type-video" } else { "image-sparkle" }, 20, p.primary))
+                    .child(crate::ui::model_icon::model_icon(model, &self.store.read(cx).images, p))
                     .child(div().min_w_0().truncate().t_body().child(model.name.clone()))
                     .when(model.is_subscription || model.is_new, |row| {
                         row.child(
@@ -125,7 +123,7 @@ impl ModelMenu {
                                             .flex()
                                             .items_center()
                                             .justify_center()
-                                            .rounded(px(5.))
+                                            .rounded(px(8.))
                                             .bg(p.accent)
                                             .child(icon("upgrade-mini", 12, p.inverse)),
                                     )
@@ -138,7 +136,7 @@ impl ModelMenu {
                                             .flex()
                                             .items_center()
                                             .justify_center()
-                                            .rounded(px(5.))
+                                            .rounded(px(8.))
                                             .bg(p.tertiary)
                                             .px(px(6.))
                                             .t_label()
@@ -150,7 +148,7 @@ impl ModelMenu {
                     }),
             )
             .when(!model.description.is_empty(), |row| {
-                row.child(div().mt(px(4.)).t_label().text_color(p.tertiary).opacity(dim).line_clamp(2).child(model.description.clone()))
+                row.child(div().mt(px(4.)).t_label().text_color(p.tertiary).line_clamp(2).child(model.description.clone()))
             })
             .when(price.is_some() || !tags.is_empty(), |row| {
                 row.child(
@@ -159,7 +157,6 @@ impl ModelMenu {
                         .h_flex()
                         .flex_wrap()
                         .gap(px(4.))
-                        .opacity(dim)
                         .children(price.map(|price| {
                             div()
                                 .h(px(16.))
@@ -168,7 +165,7 @@ impl ModelMenu {
                                 .gap(px(2.))
                                 .pr(px(6.))
                                 .pl(px(2.))
-                                .rounded(px(5.))
+                                .rounded(px(8.))
                                 .bg(p.alpha1)
                                 .t_label()
                                 .text_color(p.secondary)
@@ -185,7 +182,7 @@ impl ModelMenu {
                                 .flex()
                                 .items_center()
                                 .px(px(6.))
-                                .rounded(px(5.))
+                                .rounded(px(8.))
                                 .bg(p.alpha1)
                                 .t_label()
                                 .text_color(p.secondary)
@@ -194,22 +191,20 @@ impl ModelMenu {
                 )
             })
             .child(div().absolute().top(px(10.)).right(px(10.)).when(!checked, |mark| mark.invisible()).child(icon("check", 16, p.accent)))
-            .when(!disabled, |row| {
-                row.on_click(cx.listener(move |this, _, _, cx| {
-                    let mut picked = this.picked.clone();
-                    if kind == Kind::Image {
-                        picked.image = id.clone();
-                    } else {
-                        picked.video = id.clone();
-                    }
-                    this.open = false;
-                    this.set(picked, cx);
-                }))
-            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let mut picked = this.picked.clone();
+                if kind == Kind::Image {
+                    picked.image = id.clone();
+                } else {
+                    picked.video = id.clone();
+                }
+                this.open = false;
+                this.set(picked, cx);
+            }))
     }
 
     fn panel(&self, p: crate::theme::Palette, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let height = 528f32.min(f32::from(window.viewport_size().height) - 32.);
+        let height = 500f32.min(f32::from(window.viewport_size().height) - 32.);
         let models = self.store.read(cx).start.models.clone();
         let keyword = self.query.read(cx).value().trim().to_lowercase();
         let auto = self.picked.auto();
@@ -263,7 +258,11 @@ impl ModelMenu {
                             .bg(p.surface)
                             .shadow(super::widgets::ring(p))
                             .child(icon("search", 20, p.disabled))
-                            .child(Input::new(&self.query).appearance(false).bordered(false).aria_label(t("composer.searchModels"))),
+                            .child(
+                                div().flex_1().min_w_0().ml(px(-10.)).child(
+                                    Input::new(&self.query).appearance(false).bordered(false).aria_label(t("composer.searchModels")),
+                                ),
+                            ),
                     )
                     .child(div().py(px(8.)).t_caption().text_color(p.tertiary).child(label))
                     .child(if shown.is_empty() {
@@ -279,7 +278,7 @@ impl ModelMenu {
                         {
                             let mut rows = Vec::new();
                             for model in shown {
-                                rows.push(self.option(model, model.id == current, auto, cx).into_any_element());
+                                rows.push(self.option(model, !auto && model.id == current, cx).into_any_element());
                             }
                             div().v_flex().gap(px(4.)).children(rows).into_any_element()
                         }
@@ -292,6 +291,7 @@ impl ModelMenu {
                     .left_0()
                     .right_0()
                     .p(px(16.))
+                    .rounded_t(px(20.))
                     .bg(linear_gradient(180., linear_color_stop(p.surface, 0.5), linear_color_stop(p.surface.opacity(0.), 1.)))
                     .child(
                         div()
@@ -355,8 +355,8 @@ impl Render for ModelMenu {
         let auto = self.picked.auto();
 
         // 选了具体模型时图标为强调色
-        let trigger = super::composer::tool("model-button", "cube", t("composer.models"), self.open, p)
-            .when(!auto, |button| button.bg(p.accent.opacity(0.1)).child(div().absolute().child(icon("cube", 20, p.accent))))
+        let trigger = super::composer::tool("model-button", "sliders", t("composer.models"), self.open, p)
+            .when(!auto, |button| button.child(div().absolute().child(icon("sliders", 20, p.accent))))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.open = !this.open;
                 cx.notify();
@@ -367,11 +367,11 @@ impl Render for ModelMenu {
             // 下方放得下就在下方，否则上方，都放不下时在按钮右侧并贴着窗口上下边缘移动
             let target = self.bounds.get();
             let win_h = f32::from(window.viewport_size().height);
-            let below = win_h - f32::from(target.bottom()) - 24.;
-            let above = f32::from(target.top()) - 24.;
-            let side = if below >= 528. {
+            let below = win_h - f32::from(target.bottom()) - 16.;
+            let above = f32::from(target.top()) - 16.;
+            let side = if below >= 500. {
                 Side::Below
-            } else if above >= 528. {
+            } else if above >= 500. {
                 Side::Above
             } else {
                 Side::Right
@@ -385,7 +385,7 @@ impl Render for ModelMenu {
                 })
             };
 
-            wrapper.child(popup(window, cx, target, Place::new(side, Align::End, 8.), panel, dismiss))
+            wrapper.child(popup(window, cx, target, Place::new(side, Align::End, 0.).shifted(6.), panel, dismiss))
         })
     }
 }

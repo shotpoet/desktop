@@ -16,12 +16,12 @@ pub const CUT_MAX_HEIGHT: f32 = 900.;
 
 /// 悬浮侧栏与窗口边缘的距离
 pub const SIDEBAR_GAP: f32 = 8.;
-/// 侧栏收起时只显示图标，展开时显示名称与项目列表
-pub const SIDEBAR_RAIL: f32 = 64.;
-pub const SIDEBAR_PANEL: f32 = 240.;
+/// 侧栏收起时只显示图标，展开时显示名称
+pub const SIDEBAR_RAIL: f32 = 60.;
+pub const SIDEBAR_PANEL: f32 = 200.;
 
 /// 展开与收起的过渡时长
-pub const SIDEBAR_MS: u64 = 280;
+pub const SIDEBAR_MS: u64 = 420;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct WindowRect {

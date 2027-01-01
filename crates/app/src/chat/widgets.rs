@@ -239,45 +239,45 @@ pub fn skill_menu(
 ) -> Div {
     let on_pick = Rc::new(on_pick);
 
-    popup(p).w(px(288.)).max_h(px(360.)).child(
-        div()
-            .id("skills-list")
-            .v_flex()
-            .overflow_y_scroll()
-            .when(skills.is_empty(), |s| {
-                s.child(div().px(px(8.)).py(px(8.)).t_body().text_color(p.tertiary).child(crate::i18n::t("agent.composer.noSkills")))
-            })
-            .children(skills.iter().map(|skill| {
-                let selected = selected == Some(skill.key.as_str());
-                let key = skill.key.clone();
-                let on_pick = on_pick.clone();
+    div()
+        .v_flex()
+        .w(px(316.))
+        .max_h(px(384.))
+        .overflow_hidden()
+        .rounded(px(20.))
+        .bg(p.surface)
+        .shadow(p.popover())
+        .text_color(p.primary)
+        .occlude()
+        .child(div().flex_none().px(px(16.)).pt(px(16.)).pb(px(8.)).t_body().child(crate::i18n::t("desktop.home.skills")))
+        .child(
+            div()
+                .id("skills-list")
+                .v_flex()
+                .flex_1()
+                .min_h_0()
+                .gap(px(1.))
+                .px(px(8.))
+                .pb(px(8.))
+                .overflow_y_scroll()
+                .when(skills.is_empty(), |s| {
+                    s.child(div().px(px(8.)).py(px(8.)).t_body().text_color(p.tertiary).child(crate::i18n::t("agent.composer.noSkills")))
+                })
+                .children(skills.iter().map(|skill| {
+                    let selected = selected == Some(skill.key.as_str());
+                    let key = skill.key.clone();
+                    let on_pick = on_pick.clone();
 
-                div()
-                    .id(SharedString::from(format!("skill-{}", skill.key)))
-                    .flex_none()
-                    .h_flex()
-                    .items_start()
-                    .gap(px(8.))
-                    .px(px(8.))
-                    .py(px(8.))
-                    .rounded(px(12.))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(p.surface_hover))
-                    .child(div().mt(px(1.)).child(icon("skill", 20, p.secondary)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .v_flex()
-                            .child(div().t_body().text_color(p.primary).truncate().child(skill.name.clone()))
-                            .when(!skill.description.is_empty(), |s| {
-                                s.child(div().mt(px(2.)).t_caption().text_color(p.tertiary).line_clamp(2).child(skill.description.clone()))
-                            }),
-                    )
-                    .when(selected, |s| s.child(icon("check", 16, p.accent)))
-                    .on_click(move |_, window, cx| on_pick((!selected).then(|| key.clone()), window, cx))
-            })),
-    )
+                    crate::ui::menu::row(SharedString::from(format!("skill-{}", skill.key)), p, selected)
+                        .child(icon("skill", 20, if selected { p.primary } else { p.secondary }))
+                        .child(div().flex_1().min_w_0().truncate().child(skill.name.clone()))
+                        .when(!skill.description.is_empty(), |row| {
+                            row.tooltip(crate::ui::tooltip::detail(skill.name.clone(), skill.description.clone()))
+                        })
+                        .when(selected, |row| row.child(icon("check", 16, p.accent)))
+                        .on_click(move |_, window, cx| on_pick((!selected).then(|| key.clone()), window, cx))
+                })),
+        )
 }
 
 /// 技能标签：高 24、强调色淡底，图标后接技能名称

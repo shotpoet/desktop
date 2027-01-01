@@ -1,9 +1,9 @@
-//! 开关：32 x 20，关闭为 `border`，开启为 `accent`，滑块 16，切换时滑块带回弹地平移 12、底色 150ms 过渡
+//! 开关：32 x 20，关闭为 `border_strong`，开启为 `primary`，滑块 16，切换时滑块平移 12，底色随之过渡
 
 use gpui_kit::*;
 
 use crate::theme::ThemeExt;
-use crate::ui::motion::{ease_out, spring, tween};
+use crate::ui::motion::{cubic_out, tween};
 
 fn mix(from: Rgba, to: Rgba, t: f32) -> Rgba {
     Rgba {
@@ -25,8 +25,7 @@ pub fn switch(
     let id: ElementId = id.into();
     let key = format!("{id:?}");
     let target = if checked { 1. } else { 0. };
-    let knob = tween(window, &format!("switch-knob-{key}"), target, 400, spring);
-    let color = tween(window, &format!("switch-color-{key}"), target, 150, ease_out);
+    let knob = tween(window, &format!("switch-{key}"), target, 220, cubic_out);
 
     div()
         .id(id)
@@ -36,7 +35,7 @@ pub fn switch(
         .relative()
         .rounded_full()
         .cursor_pointer()
-        .bg(mix(p.border, p.accent, color))
+        .bg(mix(p.border_strong, p.primary, knob))
         .child(div().absolute().top(px(2.)).left(px(2. + 12. * knob)).size(px(16.)).rounded_full().bg(p.surface))
         .on_click(move |_, window, cx| on_change(!checked, window, cx))
 }

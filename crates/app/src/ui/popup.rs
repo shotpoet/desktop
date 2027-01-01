@@ -4,7 +4,7 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 
 use gpui_kit::*;
 
-use crate::ui::motion::ease_out;
+use crate::ui::motion::cubic_out;
 
 /// 触发元素的位置：绘制时记录，弹层据此定位；触发元素须是 `relative` 的并包含 `track()`
 #[derive(Clone, Default)]
@@ -60,6 +60,12 @@ impl Place {
         Self { side: Side::Right, align: Align::Start, gap: 4., cross_axis: false, align_offset: -8., flip_align: true }
     }
 
+    /// 沿对齐方向移动 `offset`
+    pub const fn shifted(mut self, offset: f32) -> Self {
+        self.align_offset = offset;
+        self
+    }
+
     /// 菜单：只在指定的一侧与对侧之间选
     pub const fn menu(mut self) -> Self {
         self.cross_axis = false;
@@ -68,7 +74,7 @@ impl Place {
 }
 
 /// 在触发元素的 `target` 旁显示 `child`，位置规则同 Base UI 的弹层：优先放在 `place.side`，放不下时换到对侧，
-/// 再放不下依次试右侧与左侧，都放不下取溢出最少的一侧；沿对齐方向的位置内缩到窗口边缘 16 以内。
+/// 再放不下依次试右侧与左侧，都放不下取溢出最少的一侧；沿对齐方向的位置内缩到窗口边缘 8 以内。
 /// 窗口内其他位置按下时调用 `on_dismiss`
 pub fn popup(
     window: &mut Window,
@@ -116,7 +122,7 @@ pub fn popup(
                             // 从触发元素一侧移入
                             .with_animation(
                                 "popup-fade",
-                                Animation::new(Duration::from_millis(160)).with_easing(ease_out),
+                                Animation::new(Duration::from_millis(220)).with_easing(cubic_out),
                                 move |element, t| {
                                     let shift = px(6. * (1. - t));
                                     let element = element.opacity(t);
@@ -140,7 +146,7 @@ pub fn popup(
 }
 
 /// 弹层距窗口边缘的最小距离
-const MARGIN: f32 = 16.;
+const MARGIN: f32 = 8.;
 
 /// 按 Base UI 的规则摆放弹层的元素
 pub struct Placed {
@@ -194,7 +200,7 @@ impl Placed {
 
         match (side, left) {
             (Side::Below, _) | (Side::Above, _) => {
-                let mut x = if end { t.right() - content.width } else { t.left() };
+                let mut x = px(self.place.align_offset) + if end { t.right() - content.width } else { t.left() };
                 // 一端对齐放不下时改为另一端对齐
                 if end && x < margin {
                     x = t.left();
@@ -356,7 +362,7 @@ mod tests {
         let target = at(8., 748., 169., 44.);
         let origin = choose(&placed(target, Place::new(Side::Right, Align::End, 8.).menu()), size(px(288.), px(412.)));
 
-        assert_eq!((f32::from(origin.x), f32::from(origin.y)), (185., 372.));
+        assert_eq!((f32::from(origin.x), f32::from(origin.y)), (185., 380.));
     }
 
     #[::core::prelude::v1::test]

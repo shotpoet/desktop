@@ -56,7 +56,7 @@ impl LinkEntry {
         Self { site: site.clone(), input: None }
     }
 
-    fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(t("canvasLink.placeholder")));
         cx.subscribe(&input, |this, _, event, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
@@ -87,8 +87,7 @@ impl LinkEntry {
 impl Render for LinkEntry {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.theme();
-        let mut root = div()
-            .child(button::outline("canvas-link", t("canvasLink.open")).on_click(cx.listener(|this, _, window, cx| this.open(window, cx))));
+        let mut root = div();
         if let Some(input) = &self.input {
             let panel = div()
                 .w(px(460f32.min(f32::from(window.viewport_size().width) - 32.)))

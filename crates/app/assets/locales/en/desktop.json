@@ -19,24 +19,158 @@
     "show": "Expand sidebar",
     "hide": "Collapse sidebar",
     "projects": "Projects",
-    "credits": "Credits"
+    "credits": "Credits",
+    "help": "Help"
   },
   "update": {
     "install": "Restart to update to {version}",
     "download": "Download version {version}"
   },
   "nav": {
-    "home": "Home"
+    "home": "Home",
+    "projects": "My projects",
+    "assets": "Assets",
+    "recycle": "Recycle bin"
   },
   "home": {
     "canvas": "Start on a canvas",
     "canvasHint": "Begin with a blank canvas",
     "import": "Start from files",
-    "importHint": "Drop or choose text, image, audio, or video files",
-    "prompt": "Describe an idea, add reference files, or press {key} for skills",
+    "importHint": "Drop or choose text, images, audio or video",
+    "prompt": "Describe an idea, upload references, or type {key} to use a skill and let the Agent start your canvas.",
     "recent": "Recent projects",
     "search": "Search projects",
     "noMatch": "No matching projects",
-    "promptPlain": "Describe an idea or add reference files"
+    "promptPlain": "Describe an idea or upload references and let the Agent start your canvas.",
+    "empty": "No projects yet",
+    "journey": "Your work",
+    "year": "Past year",
+    "month": "Past 30 days",
+    "week": "Past 7 days",
+    "projects": "Projects",
+    "images": "Images",
+    "videos": "Videos",
+    "reminders": "On set",
+    "calm": "All clear on set",
+    "failedTasks": {
+      "one": "{count} failed generation",
+      "other": "{count} failed generations"
+    },
+    "standalone": "Generated outside projects",
+    "upload": "Upload files",
+    "fromAssets": "Add from assets",
+    "pickSkill": "Choose a skill",
+    "pickStyle": "Choose a style",
+    "fetchFailed": "Could not read “{name}”",
+    "skills": "Skills"
+  },
+  "notice": {
+    "title": "Notifications",
+    "markAll": "Mark all as read",
+    "all": "All",
+    "unread": "Unread",
+    "announcement": "Announcement",
+    "release": "Release",
+    "expand": "Expand",
+    "collapse": "Collapse",
+    "noUnread": "No unread notifications",
+    "empty": "No notifications",
+    "failed": "Couldn't load notifications"
+  },
+  "account": {
+    "personal": "Personal account",
+    "balance": "Credit balance",
+    "profile": "Profile",
+    "billing": "Billing",
+    "appearance": "Appearance",
+    "settings": "Settings"
+  },
+  "shelf": {
+    "saveFailed": "Couldn't save changes on this device: {reason}"
+  },
+  "folder": {
+    "new": "New folder",
+    "untitled": "Untitled folder",
+    "name": "Folder name",
+    "rename": "Rename",
+    "options": "Folder options",
+    "move": "Move to folder",
+    "takeOut": "Remove from folder",
+    "empty": "This folder is empty"
+  },
+  "recycle": {
+    "move": "Move to recycle bin",
+    "moved": "Moved to recycle bin",
+    "restore": "Restore",
+    "purge": "Delete permanently",
+    "purgeText": {
+      "one": "{count} selected item will be deleted permanently. Deleted projects cannot be recovered; projects inside deleted folders are kept.",
+      "other": "{count} selected items will be deleted permanently. Deleted projects cannot be recovered; projects inside deleted folders are kept."
+    },
+    "pick": "Select",
+    "picked": "{count} selected",
+    "pickAll": "Select all",
+    "pickNone": "Deselect all",
+    "hint": "Stored on this device. Projects stay available on the web until deleted permanently.",
+    "empty": "The recycle bin is empty"
+  },
+  "assets": {
+    "history": "History",
+    "personal": "My assets",
+    "uploads": "Uploads",
+    "search": "Search assets",
+    "noMatch": "No matching assets",
+    "empty": "No assets yet",
+    "loadFailed": "Couldn’t load assets",
+    "all": "All",
+    "image": "Images",
+    "video": "Videos",
+    "audio": "Audio",
+    "character": "Characters",
+    "scene": "Scenes",
+    "prop": "Props",
+    "style": "Styles",
+    "sound": "Sound effects",
+    "tags": "Tags",
+    "newTag": "New tag",
+    "renameTag": "Rename tag",
+    "deleteTag": "Delete tag",
+    "tagName": "Tag name",
+    "tagOptions": "Tag options",
+    "options": "Asset options",
+    "view": "View",
+    "favorite": "Add to favorites",
+    "unfavorite": "Remove from favorites",
+    "saveAs": "Save as…",
+    "saved": "File saved",
+    "downloadFailed": "Couldn’t save the file: {reason}",
+    "delete": "Delete asset",
+    "deleteText": "“{name}” will be deleted and can’t be recovered.",
+    "deleteFailed": "Couldn’t delete the asset",
+    "saveFailed": "Couldn’t save the change",
+    "upload": "Upload",
+    "uploadFailed": "Couldn’t upload the file",
+    "filter": "Sort and filter",
+    "newest": "Newest first",
+    "oldest": "Oldest first",
+    "byName": "By name",
+    "onlyFavorites": "Favorites only",
+    "more": "Show more",
+    "use": "Add",
+    "picked": {
+      "one": "{count} selected",
+      "other": "{count} selected"
+    }
+  },
+  "time": {
+    "now": "Just now",
+    "minutes": {
+      "one": "{count} min ago",
+      "other": "{count} min ago"
+    },
+    "hours": {
+      "one": "{count} hour ago",
+      "other": "{count} hours ago"
+    }
   }
 }

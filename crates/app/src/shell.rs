@@ -1,4 +1,4 @@
-//! 登录后的导航与项目页面：侧栏悬浮在页面左侧，页面底部铺顶部纸纹；原生画布占满窗口，关闭时回到原页面
+//! 登录后的导航与各页面：侧栏悬浮在页面左侧，页面顶部铺纸纹；原生画布占满窗口，关闭时回到原页面
 
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -6,7 +6,11 @@ use gpui_kit::*;
 
 use crate::canvas::{Canvas, CloseCanvas};
 use crate::i18n::t;
+use crate::pages::assets::AssetLibrary;
 use crate::pages::canvas_projects::CanvasProjects;
+use crate::pages::cards::ProjectCards;
+use crate::pages::my_projects::MyProjects;
+use crate::pages::recycle::RecycleBin;
 use crate::pages::{
     StartPage, nav,
     projects::{self, Kind},
@@ -14,25 +18,33 @@ use crate::pages::{
 use crate::store::{AppStore, OpenCanvas};
 use crate::studio::ProjectBrowser;
 use crate::theme::{Palette, ThemeExt, Typography};
-use crate::ui::icon;
+use crate::ui::{icon, motion};
 use crate::workspace::WorkspaceView;
 use crate::workspace::layout::{Layout, SIDEBAR_PANEL, SIDEBAR_RAIL};
 
 mod sidebar;
-pub(crate) use sidebar::{rail_row, reveal};
+pub(crate) use sidebar::{rail_icon, rail_row, reveal};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
-    /// 项目列表与「新建项目」起始页
+    Home,
+    /// 我的项目
     Projects,
-    Workspace,
-    Canvases,
+    /// 剪辑工程，与「我的项目」用页签切换
     Editing,
+    Assets,
+    Recycle,
+    /// 打开的 Agent 项目
+    Workspace,
 }
 
 pub struct Shell {
     store: Entity<AppStore>,
     workspace: Entity<WorkspaceView>,
     start: Entity<StartPage>,
+    projects: Entity<MyProjects>,
+    assets: Entity<AssetLibrary>,
+    recycle: Entity<RecycleBin>,
     footer: Entity<crate::account::Footer>,
     page: Page,
     canvases: Entity<CanvasProjects>,
@@ -42,7 +54,6 @@ pub struct Shell {
     canvas: Option<Entity<Canvas>>,
     /// 最近选中的导航项，离开导航页时选中底块在原处淡出
     last_slot: std::cell::Cell<usize>,
-    list_scroll: ScrollHandle,
 }
 
 impl Shell {
@@ -51,7 +62,11 @@ impl Shell {
         let canvases = cx.new(|cx| CanvasProjects::new(store.clone(), cx));
         let editing = cx.new(|cx| ProjectBrowser::new(store.clone(), window, cx));
         cx.observe(&canvases, |_, _, cx| cx.notify()).detach();
-        let start = cx.new(|cx| StartPage::new(store.clone(), canvases.clone(), window, cx));
+        let cards = cx.new(|cx| ProjectCards::new(store.clone(), canvases.clone(), cx));
+        let start = cx.new(|cx| StartPage::new(store.clone(), cards.clone(), window, cx));
+        let projects = cx.new(|cx| MyProjects::new(store.clone(), cards.clone(), window, cx));
+        let assets = cx.new(|cx| AssetLibrary::new(store.clone(), cards.clone(), window, cx));
+        let recycle = cx.new(|cx| RecycleBin::new(store.clone(), cards, cx));
         let shell = cx.entity().downgrade();
 
         cx.set_global(nav::Nav {
@@ -91,7 +106,7 @@ impl Shell {
 
         cx.observe(&store, |this, store, cx| {
             if !store.read(cx).agent_available() && matches!(this.page, Page::Workspace) {
-                this.page = Page::Projects;
+                this.page = Page::Home;
                 this.footer.update(cx, |footer, cx| footer.set_in_project(false, cx));
             }
             cx.notify();
@@ -103,7 +118,10 @@ impl Shell {
         .detach();
         let inset = Layout::get(cx).inset();
         crate::ui::toast::set_inset(cx, inset);
-        store.update(cx, |store, cx| store.load_start(cx));
+        store.update(cx, |store, cx| {
+            store.load_start(cx);
+            store.pull_library(cx);
+        });
         let sign_out: std::rc::Rc<dyn Fn(&mut App)> = std::rc::Rc::new(sign_out);
         let footer = cx.new(|cx| crate::account::Footer::new(store.clone(), sign_out.clone(), cx));
         let switch_account = sign_out.clone();
@@ -169,15 +187,17 @@ impl Shell {
             store,
             workspace,
             start,
+            projects,
+            assets,
+            recycle,
             footer,
-            page: Page::Projects,
+            page: Page::Home,
             canvas: None,
             canvases,
             editing,
             choosing: None,
             chooser_focus: cx.focus_handle(),
             last_slot: Default::default(),
-            list_scroll: ScrollHandle::new(),
         }
     }
 
@@ -207,14 +227,6 @@ impl Shell {
             return;
         }
         self.choosing = None;
-        if let Some(kind) = kind
-            && self.start.read(cx).filter.is_some_and(|selected| selected != kind)
-        {
-            self.start.update(cx, |start, cx| {
-                start.filter = None;
-                cx.notify();
-            });
-        }
         match kind {
             None => self.choosing = Some(Kind::Canvas),
             Some(Kind::Canvas) => self.canvases.update(cx, CanvasProjects::create),
@@ -265,7 +277,30 @@ impl Shell {
                         })),
                 ),
             )
-            .child(div().h(px(136.)).child(projects::choices(p, Some(selected), false, self.store.read(cx).agent_access())));
+            .child(div().h(px(136.)).child(projects::choices(p, Some(selected), false, self.store.read(cx).agent_access())))
+            .child(
+                div()
+                    .id("canvas-link")
+                    .mt(px(-4.))
+                    .h(px(36.))
+                    .h_flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(6.))
+                    .rounded(px(12.))
+                    .t_body()
+                    .text_color(p.secondary)
+                    .cursor_pointer()
+                    .hover(|button| button.bg(p.surface_hover))
+                    .child(icon("link", 18, p.secondary))
+                    .child(t("canvasLink.open"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.choosing = None;
+                        let link = this.canvases.read(cx).link();
+                        link.update(cx, |link, cx| link.open(window, cx));
+                        cx.notify();
+                    })),
+            );
         let shell = cx.weak_entity();
         Some(crate::ui::dialog::modal(window, p, panel, move |_, cx| {
             let _ = shell.update(cx, |this, cx| {
@@ -275,32 +310,52 @@ impl Shell {
         }))
     }
 
-    fn canvas_projects(&mut self, cx: &mut Context<Self>) {
+    /// 切换到 `page`，离开打开的 Agent 项目；正在移除设备时不响应
+    fn turn(&mut self, page: Page, cx: &mut Context<Self>) -> bool {
+        if self.store.read(cx).acct.removing_devices {
+            return false;
+        }
         self.choosing = None;
         self.store.update(cx, |store, _| store.start.navigation += 1);
-        self.canvases.update(cx, CanvasProjects::reload);
-        if matches!(self.page, Page::Canvases) {
-            return;
+        if self.page != page {
+            self.page = page;
+            self.footer.update(cx, |footer, cx| footer.set_in_project(false, cx));
+            self.store.update(cx, |store, cx| store.clear_project(cx));
         }
-        self.footer.update(cx, |footer, cx| footer.set_in_project(false, cx));
-        self.store.update(cx, |store, cx| store.clear_project(cx));
-        self.page = Page::Canvases;
         cx.notify();
+
+        true
+    }
+
+    fn refresh_projects(&mut self, cx: &mut Context<Self>) {
+        self.canvases.update(cx, CanvasProjects::reload);
+        self.store.update(cx, |store, cx| store.reload_projects(cx));
+    }
+
+    fn my_projects(&mut self, cx: &mut Context<Self>) {
+        if self.turn(Page::Projects, cx) {
+            self.projects.update(cx, MyProjects::enter);
+            self.refresh_projects(cx);
+        }
+    }
+
+    fn asset_library(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if self.turn(Page::Assets, cx) {
+            self.assets.update(cx, AssetLibrary::enter);
+        }
+    }
+
+    fn recycle_bin(&mut self, cx: &mut Context<Self>) {
+        if self.turn(Page::Recycle, cx) {
+            self.recycle.update(cx, RecycleBin::enter);
+            self.refresh_projects(cx);
+        }
     }
 
     fn editing_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.store.read(cx).acct.removing_devices {
-            return;
+        if self.turn(Page::Editing, cx) {
+            self.editing.update(cx, |page, cx| page.enter(window, cx));
         }
-        self.choosing = None;
-        self.store.update(cx, |store, _| store.start.navigation += 1);
-        if !matches!(self.page, Page::Editing) {
-            self.footer.update(cx, |footer, cx| footer.set_in_project(false, cx));
-            self.store.update(cx, |store, cx| store.clear_project(cx));
-            self.page = Page::Editing;
-        }
-        self.editing.update(cx, |page, cx| page.enter(window, cx));
-        cx.notify();
     }
 
     fn open_canvas(&mut self, target: &OpenCanvas, window: &mut Window, cx: &mut Context<Self>) {
@@ -345,58 +400,25 @@ impl Shell {
         cx.notify();
     }
 
+    /// 首页
     fn all_projects(&mut self, cx: &mut Context<Self>) {
-        if self.store.read(cx).acct.removing_devices {
-            return;
+        if self.turn(Page::Home, cx) {
+            self.refresh_projects(cx);
+            self.store.update(cx, |store, cx| store.pull_library(cx));
         }
-        self.choosing = None;
-        self.page = Page::Projects;
-        self.start.update(cx, |start, cx| {
-            start.filter = None;
-            cx.notify();
-        });
-        self.canvases.update(cx, CanvasProjects::reload);
-        self.footer.update(cx, |footer, cx| footer.set_in_project(false, cx));
-        self.store.update(cx, |store, cx| {
-            store.start.navigation += 1;
-            store.clear_project(cx);
-            store.reload_projects(cx);
-        });
-        cx.notify();
     }
 
     /// 页面顶部的纸纹：首页较深，其余页面较淡；按窗口宽度等比缩放
     fn texture(&self, p: Palette, width: f32) -> Option<Img> {
         let (file, height) = match (&self.page, p.dark) {
-            (Page::Projects, false) => ("images/texture-home-light.webp", 362.),
-            (Page::Projects, true) => ("images/texture-home-dark.webp", 362.),
-            (Page::Canvases | Page::Editing, false) => ("images/texture-page-light.webp", 260.),
-            (Page::Canvases | Page::Editing, true) => ("images/texture-page-dark.webp", 260.),
             (Page::Workspace, _) => return None,
+            (Page::Home, false) => ("images/texture-home-light.webp", 362.),
+            (Page::Home, true) => ("images/texture-home-dark.webp", 362.),
+            (_, false) => ("images/texture-page-light.webp", 260.),
+            (_, true) => ("images/texture-page-dark.webp", 260.),
         };
 
         Some(img(file).absolute().top_0().left_0().w(px(width)).h(px(width * height / 1440.)))
-    }
-
-    fn new_session(&mut self, key: &str, cx: &mut Context<Self>) {
-        let shell = cx.entity().downgrade();
-        let key = key.to_owned();
-        let target = key.clone();
-
-        self.store.update(cx, |store, cx| {
-            store.start.navigation += 1;
-            store.new_session_in(
-                &key,
-                move |cx| {
-                    let _ = shell.update(cx, |this, cx| {
-                        this.page = Page::Workspace;
-                        cx.notify();
-                    });
-                },
-                cx,
-            )
-        });
-        let _ = target;
     }
 }
 
@@ -440,12 +462,18 @@ impl Render for Shell {
                 }
                 shell
                     .children(self.texture(p, width))
-                    .child(div().size_full().pl(px(inset)).child(div().relative().size_full().child(match &self.page {
-                        Page::Projects => self.start.clone().into_any_element(),
-                        Page::Workspace => self.workspace.clone().into_any_element(),
-                        Page::Canvases => self.canvases.clone().into_any_element(),
-                        Page::Editing => self.editing.clone().into_any_element(),
-                    })))
+                    .child(div().size_full().pl(px(inset)).child(motion::page(
+                        ("page", self.page as usize),
+                        match self.page {
+                            Page::Home => self.start.clone().into_any_element(),
+                            Page::Projects => self.projects.clone().into_any_element(),
+                            Page::Editing => self.editing.clone().into_any_element(),
+                            Page::Assets => self.assets.clone().into_any_element(),
+                            Page::Recycle => self.recycle.clone().into_any_element(),
+                            Page::Workspace => self.workspace.clone().into_any_element(),
+                        },
+                    )))
+                    .child(self.canvases.read(cx).link())
                     .child(self.sidebar(p, window, cx))
             })
             .children(self.chooser(window, cx))

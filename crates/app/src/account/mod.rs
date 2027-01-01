@@ -9,14 +9,14 @@ use shotpoet_core::api::account::Team;
 
 use crate::canvas::Canvas;
 use crate::i18n::{self, Language, t};
-use crate::shell::{rail_row, reveal};
+use crate::shell::{rail_icon, rail_row, reveal};
 use crate::store::AppStore;
 use crate::theme::{self, Palette, Preference, ThemeExt, Typography};
 use crate::ui::avatar::{Tone, avatar};
 use crate::ui::menu::{Entry, Item, MenuEvent, MenuView};
 use crate::ui::popup::{Align, BoundsCell, Place, Side, popup};
 use crate::ui::{account_name, icon, tooltip};
-use crate::workspace::layout::Layout;
+use crate::workspace::layout::{Layout, SIDEBAR_PANEL, SIDEBAR_RAIL};
 
 mod billing;
 mod channels;
@@ -25,6 +25,7 @@ mod drawer;
 mod editors;
 mod folder;
 mod mcp;
+mod notices;
 mod ownmodels;
 mod parts;
 mod profile;
@@ -93,8 +94,12 @@ pub struct Footer {
     in_project: bool,
     canvas: Option<WeakEntity<Canvas>>,
     account_cell: BoundsCell,
-    pill_cell: BoundsCell,
     help_cell: BoundsCell,
+    /// 侧栏面板与账户卡在窗口中的下沿，通知与账户菜单据此定位
+    panel_cell: BoundsCell,
+    card_cell: BoundsCell,
+    notices: Entity<notices::Notices>,
+    notifying: bool,
     menu: Option<(Entity<MenuView>, Subscription)>,
     /// 打开的是帮助菜单，否则是账户菜单
     helping: bool,
@@ -120,6 +125,7 @@ impl Footer {
         #[cfg(target_os = "macos")]
         crate::platform::menu::attach_account(cx);
 
+        let notices = cx.new(|cx| notices::Notices::new(store.clone(), cx));
         let mut footer = Self {
             store,
             sign_out,
@@ -128,8 +134,11 @@ impl Footer {
             in_project: false,
             canvas: None,
             account_cell: BoundsCell::default(),
-            pill_cell: BoundsCell::default(),
             help_cell: BoundsCell::default(),
+            panel_cell: BoundsCell::default(),
+            card_cell: BoundsCell::default(),
+            notices,
+            notifying: false,
             menu: None,
             helping: false,
             drawer: false,
@@ -158,6 +167,7 @@ impl Footer {
         crate::platform::menu::refresh(cx);
         self.menu = None;
         self.drawer = false;
+        self.notifying = false;
         cx.notify();
     }
 
@@ -255,6 +265,16 @@ impl Footer {
         self.drawer = false;
         self.helping = true;
         self.menu = Some((view, subscription));
+        cx.notify();
+    }
+
+    fn toggle_notices(&mut self, cx: &mut Context<Self>) {
+        self.notifying = !self.notifying;
+        self.menu = None;
+        self.drawer = false;
+        if self.notifying {
+            self.notices.update(cx, |notices, cx| notices.load(cx));
+        }
         cx.notify();
     }
 
@@ -383,30 +403,29 @@ impl Footer {
             }
         };
 
-        let header =
-            {
-                let store = store.clone();
+        let header = {
+            let store = store.clone();
 
-                Entry::Custom(Rc::new(move |_, cx, _| {
-                    let p = cx.theme();
-                    let store = store.read(cx);
-                    let name = account_name(&store.account.name, &store.account.email);
+            Entry::Custom(Rc::new(move |_, cx, _| {
+                let p = cx.theme();
+                let store = store.read(cx);
+                let name = account_name(&store.account.name, &store.account.email);
 
-                    div()
-                        .h(px(52.))
-                        .p(px(8.))
-                        .h_flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(avatar(36., &name, store.acct.avatar.clone(), Tone::Secondary, p))
-                        .child(div().min_w_0().child(div().truncate().t_body_strong().child(name)).child(
-                            div().truncate().t_caption().text_color(p.disabled).child(
-                                store.account.workspace.as_ref().map_or_else(|| store.account.email.clone(), |team| team.name.clone()),
-                            ),
-                        ))
-                        .into_any_element()
-                }))
-            };
+                div()
+                    .h(px(52.))
+                    .p(px(8.))
+                    .h_flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(avatar(36., &name, store.acct.avatar.clone(), Tone::Primary, p))
+                    .child(div().min_w_0().child(div().truncate().t_body_strong().child(name)).child(
+                        div().truncate().t_caption().text_color(p.tertiary).child(
+                            store.account.workspace.as_ref().map_or_else(|| t("desktop.account.personal"), |team| team.name.clone()),
+                        ),
+                    ))
+                    .into_any_element()
+            }))
+        };
 
         let credit = {
             let store = store.clone();
@@ -425,7 +444,7 @@ impl Footer {
                     .gap(px(8.))
                     .p(px(8.))
                     .rounded(px(12.))
-                    .bg(p.background)
+                    .bg(p.well())
                     .child(
                         div()
                             .id("menu-credit")
@@ -435,8 +454,9 @@ impl Footer {
                             .gap(px(2.))
                             .cursor_pointer()
                             .t_caption_strong()
-                            .child(div().flex_1().child(t("nav.credit")))
-                            .child(div().mr(px(2.)).t_caption().tabular().text_color(p.secondary).child(credits))
+                            .child(div().flex_1().child(t("desktop.account.balance")))
+                            .child(icon("credit-solid", 14, p.accent))
+                            .child(div().mr(px(2.)).t_body().tabular().text_color(p.secondary).child(credits))
                             .child(icon("chevron-right", 16, p.tertiary))
                             .on_click(move |_, window, cx| {
                                 usage(window, cx);
@@ -506,26 +526,29 @@ impl Footer {
         let logout = self.sign_out.clone();
         let sign_out = Rc::new(move |cx: &mut App| leave_for_account(canvas.as_ref(), logout.clone(), cx));
 
-        let mut entries = vec![header, credit, Entry::Item(Item::new(t("nav.manageAccount"), open_tab(Tab::Profile)).icon("account"))];
+        let billing = store.read(cx).can_manage_billing();
+        let mut entries = vec![header, credit];
         entries.extend(self.workspace_menu(cx));
-        entries.extend([
-            Entry::Item(Item::new(t("account.team.membership"), open_tab(Tab::Team)).icon("group")),
-            Entry::Item(Item::new(t("nav.folder"), open_tab(Tab::Folder)).icon("download")),
-            Entry::Item(Item::new(t("account.tabs.editors"), open_tab(Tab::Editors)).icon("agent-editing")),
-        ]);
-        if store.read(cx).account.workspace.is_none() {
-            entries.push(Entry::Item(Item::new(t("nav.channels"), open_tab(Tab::Channels)).icon("layers")));
+        entries.push(Entry::Item(Item::new(t("desktop.account.profile"), open_tab(Tab::Profile)).icon("menu-profile")));
+        if billing {
+            entries.push(Entry::Item(Item::new(t("desktop.account.billing"), open_tab(Tab::Billing)).icon("menu-billing")));
         }
         entries.extend([
-            Entry::Submenu { icon: Some("theme"), label: t("common.theme").into(), trail: None, width: 196., entries: themes },
-            Entry::Submenu { icon: Some("globe"), label: t("common.language").into(), trail: None, width: 196., entries: languages },
             Entry::Submenu {
-                icon: Some("support"),
-                label: t("nav.support.title").into(),
-                trail: None,
-                width: 220.,
-                entries: self.support_entries(cx),
+                icon: Some("menu-appearance"),
+                label: t("desktop.account.appearance").into(),
+                trail: Some(t(&format!("nav.themes.{}", theme::preference().code())).into()),
+                width: 196.,
+                entries: themes,
             },
+            Entry::Submenu {
+                icon: Some("globe"),
+                label: t("common.language").into(),
+                trail: Some(i18n::language().label().into()),
+                width: 196.,
+                entries: languages,
+            },
+            Entry::Item(Item::new(t("desktop.account.settings"), open_tab(Tab::Folder)).icon("menu-settings")),
             Entry::Separator,
             Entry::Item(
                 Item::new(t("nav.logOut"), move |_, cx| {
@@ -575,7 +598,7 @@ impl Footer {
         cx.notify();
     }
 
-    /// 新版本：收起的侧栏显示带圆点的下载图标，展开时显示版本号
+    /// 新版本：收起的侧栏显示下载图标，展开时显示版本号
     fn update_notice(&self, p: Palette, expansion: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let release = self.store.read(cx).acct.update.clone()?;
         let label = i18n::t_with("desktop.update.download", &[("version", release.version.clone())]);
@@ -584,8 +607,8 @@ impl Footer {
             rail_row("update-notice", expansion, ROW)
                 .bg(p.accent.opacity(0.08))
                 .hover(|notice| notice.bg(p.accent.opacity(0.16)))
-                .child(rail_icon("download", p.accent))
-                .children(reveal(expansion, LABEL, || {
+                .child(rail_icon("download", 20., expansion, p.accent))
+                .children(reveal(expansion, ROW, || {
                     div().h_flex().items_center().pr(px(8.)).t_small().text_color(p.primary).child(div().truncate().child(label.clone()))
                 }))
                 .when(expansion < 0.5, |row| row.tooltip(tooltip::text(label)))
@@ -594,131 +617,152 @@ impl Footer {
         )
     }
 
-    /// 展开或收起侧栏、帮助
+    /// 通知与帮助
     fn tools(&self, p: Palette, expansion: f32, cx: &mut Context<Self>) -> impl IntoElement {
-        let expanded = Layout::get(cx).sidebar_expanded;
-        let row = |id: &'static str, glyph: &'static str, label: String, key: Option<&str>, active: bool| {
+        let row = |id: &'static str, glyph: &'static str, label: String, active: bool| {
             let tip = label.clone();
-            let row = rail_row(id, expansion, ROW)
-                .when(active, |row| row.bg(p.alpha1))
-                .hover(|row| row.bg(p.alpha1))
-                .active(|row| row.bg(p.alpha2))
-                .child(rail_icon(glyph, p.secondary))
-                .children(reveal(expansion, LABEL, || {
-                    div().h_flex().items_center().pr(px(12.)).t_small().text_color(p.secondary).child(div().truncate().child(label))
-                }));
 
-            match key {
-                _ if expansion >= 0.5 || active => row,
-                Some(key) => row.tooltip(tooltip::keyed(tip, key.to_owned())),
-                None => row.tooltip(tooltip::text(tip)),
-            }
+            rail_row(id, expansion, ROW)
+                .rounded(px(8.))
+                .when(active, |row| row.bg(p.chosen()))
+                .when(!active, |row| row.hover(|row| row.bg(p.alpha1)).active(|row| row.bg(p.alpha2)))
+                .child(rail_icon(glyph, 20., expansion, if active { p.primary } else { p.secondary }))
+                .children(reveal(expansion, ROW, || {
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .pr(px(12.))
+                        .text_size(px(15.))
+                        .line_height(px(22.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(if active { p.primary } else { p.secondary })
+                        .child(div().truncate().child(label))
+                }))
+                .when(expansion < 0.5 && !active, |row| row.tooltip(tooltip::text(tip)))
         };
-        let (glyph, label) = if expanded { ("panel-collapse", "desktop.sidebar.hide") } else { ("panel-expand", "desktop.sidebar.show") };
 
         div()
             .v_flex()
-            .gap(px(4.))
+            .gap(px(8.))
             .child(
-                row("sidebar-toggle", glyph, t(label), cfg!(target_os = "macos").then_some("⌃⌘S"), false)
-                    .on_click(|_, _, cx| Layout::toggle_sidebar(cx)),
+                row("sidebar-notices", "nav-bell", t("desktop.notice.title"), self.notifying)
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.toggle_notices(cx))),
             )
             .child(
-                row("sidebar-help", "help", t("nav.support.help"), None, self.menu.is_some() && self.helping)
+                row("sidebar-help", "nav-help", t("desktop.sidebar.help"), self.menu.is_some() && self.helping)
                     .child(self.help_cell.track())
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.toggle_help(cx))),
             )
     }
 
-    /// 头像与积分：收起时积分写在头像下方，展开时头像右侧为名称与工作区、积分按钮靠右
-    fn account_block(&self, p: Palette, expansion: f32, cx: &mut Context<Self>) -> impl IntoElement {
-        let (name, credits, image, team) = {
+    /// 账户：收起时头像下方为积分，展开时头像右侧为名称与积分；点击打开账户菜单，点击积分打开用量
+    fn account_block(&self, p: Palette, expansion: f32, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (name, credits, image) = {
             let store = self.store.read(cx);
 
-            (
-                account_name(&store.account.name, &store.account.email),
-                store.spendable_credits(),
-                store.acct.avatar.clone(),
-                store.account.workspace.as_ref().map(|workspace| workspace.name.clone()),
-            )
+            (account_name(&store.account.name, &store.account.email), store.spendable_credits(), store.acct.avatar.clone())
         };
         let open = self.menu.is_some() && !self.helping;
-        let tip = format!("{} {}", i18n_number(credits), t("nav.credit"));
+        let credits = crate::ui::motion::tween_int(window, "rail-credits", credits);
+        let shrink = 1. - expansion;
+        let pill = |id: &'static str| {
+            div()
+                .id(id)
+                .absolute()
+                .flex()
+                .items_center()
+                .whitespace_nowrap()
+                .tabular()
+                .text_color(p.secondary)
+                .cursor_pointer()
+                .hover(|pill| pill.text_color(p.primary))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.open_credits(cx);
+                    }),
+                )
+        };
 
-        div()
-            .relative()
-            .h(px(60.))
-            .flex_none()
-            .child(
-                rail_row("account", expansion, 60.)
-                    .when(open, |row| row.bg(p.alpha1))
-                    .hover(|row| row.bg(p.alpha1))
-                    .child(self.account_cell.track())
-                    .child(div().absolute().left(px(4.)).top(px(5. + 9. * expansion)).child(avatar(32., &name, image, Tone::Primary, p)))
-                    .children(reveal(expansion, 48., || {
-                        div()
-                            .v_flex()
+        div().relative().h(px(ACCOUNT)).flex_none().child(
+            div()
+                .id("account")
+                .absolute()
+                .top_0()
+                .left(px(-4. * shrink))
+                .h(px(ACCOUNT))
+                .w(px(44. + (132.) * expansion))
+                .rounded(px(10.))
+                .cursor_pointer()
+                .map(|card| match open {
+                    true => card.bg(p.chosen()),
+                    false => card.bg(p.well().opacity(expansion)).hover(|card| card.bg(p.alpha1)),
+                })
+                .child(self.account_cell.track())
+                .child(div().absolute().left(px(6. + 4. * expansion)).top(px(2. + 9. * expansion)).child(avatar(
+                    32.,
+                    &name,
+                    image,
+                    Tone::Primary,
+                    p,
+                )))
+                .when(expansion < 0.5, |card| {
+                    card.child(
+                        pill("credits")
+                            .left(px(0.))
+                            .right(px(0.))
+                            .top(px(38.))
+                            .h(px(12.))
                             .justify_center()
-                            .pr(px(76.))
-                            .child(div().truncate().t_body_strong().text_color(p.primary).child(name.clone()))
-                            .children(team.map(|team| div().truncate().t_caption().text_color(p.tertiary).child(team)))
-                    }))
-                    .when(expansion < 0.5 && !open, |row| row.tooltip(tooltip::text(name.clone())))
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.toggle_menu(cx))),
-            )
-            .child(
-                div()
-                    .id("credits")
-                    .absolute()
-                    .map(|pill| {
-                        if expansion < 0.5 {
-                            pill.left_0()
-                                .bottom(px(3.))
-                                .w(px(40.))
+                            .gap(px(2.))
+                            .text_size(px(9.))
+                            .line_height(px(12.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .opacity(1. - expansion * 2.)
+                            .child(icon("credit-solid", 12, p.accent))
+                            .child(brief_credits(credits)),
+                    )
+                })
+                .children(reveal(expansion, 50., || {
+                    div()
+                        .child(
+                            div()
+                                .absolute()
+                                .top(px(8.))
+                                .left_0()
+                                .right(px(28.))
+                                .truncate()
+                                .text_size(px(14.))
+                                .line_height(px(20.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.primary)
+                                .child(name.clone()),
+                        )
+                        .child(
+                            pill("credits-line")
+                                .left_0()
+                                .top(px(30.))
                                 .h(px(16.))
-                                .justify_center()
-                                .gap(px(2.))
-                                .text_size(px(9.))
-                                .line_height(px(12.))
-                                .opacity(1. - expansion * 2.)
-                        } else {
-                            pill.right(px(8.))
-                                .top(px(16.))
-                                .h(px(28.))
-                                .px(px(8.))
                                 .gap(px(4.))
-                                .rounded(px(8.))
                                 .t_caption()
-                                .opacity(expansion * 2. - 1.)
-                                .hover(|pill| pill.bg(p.alpha1))
-                        }
-                    })
-                    .flex()
-                    .items_center()
-                    .font_weight(FontWeight::MEDIUM)
-                    .tabular()
-                    .whitespace_nowrap()
-                    .text_color(p.secondary)
-                    .cursor_pointer()
-                    .occlude()
-                    .child(self.pill_cell.track())
-                    .child(icon("credit-solid", if expansion < 0.5 { 10 } else { 14 }, p.accent))
-                    .child(brief_credits(credits))
-                    .tooltip(tooltip::text(tip))
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.open_credits(cx))),
-            )
+                                .child(icon("credit-solid", 12, p.accent))
+                                .child(i18n::t_with("common.creditCount", &[("count", i18n_number(credits))])),
+                        )
+                        .child(div().absolute().top(px(19.)).right(px(12.)).child(icon("chevron-down", 16, p.primary)))
+                }))
+                .when(expansion < 0.5 && !open, |card| card.tooltip(tooltip::text(name.clone())))
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.toggle_menu(cx))),
+        )
     }
 }
 
-/// 侧栏底部各行的高度与名称的左边距
-const ROW: f32 = 32.;
+/// 侧栏底部各行的高度
+const ROW: f32 = 36.;
+/// 账户卡的高度
+const ACCOUNT: f32 = 54.;
 /// 弹层与触发行的距离：越过面板的内边距后再留 8
 const PANEL_GAP: f32 = 20.;
-const LABEL: f32 = 44.;
-
-fn rail_icon(name: &str, color: Rgba) -> Div {
-    div().w(px(40.)).h(px(ROW)).flex().items_center().justify_center().child(icon(name, 20, color))
-}
 
 /// 侧栏里的积分：一万以内写全，以上取一位小数的 k 与 m
 fn brief_credits(value: i64) -> String {
@@ -747,16 +791,30 @@ impl Render for Footer {
             let me = cx.entity().downgrade();
 
             let (side, gap) = if self.canvas.is_some() { (Side::Below, 8.) } else { (Side::Right, PANEL_GAP) };
-            let cell = if self.helping { &self.help_cell } else { &self.account_cell };
+            let cell = match (self.helping, self.canvas.is_some()) {
+                (true, _) => &self.help_cell,
+                (_, true) => &self.account_cell,
+                _ => &self.card_cell,
+            };
             popup(window, cx, cell.get(), Place::new(side, Align::End, gap).menu(), view.clone(), move |_, cx| {
                 let _ = me.update(cx, |footer, cx| footer.close_menu(cx));
+            })
+        });
+        let notices = self.notifying.then(|| {
+            let me = cx.entity().downgrade();
+
+            popup(window, cx, self.panel_cell.get(), Place::new(Side::Right, Align::End, 8.).menu(), self.notices.clone(), move |_, cx| {
+                let _ = me.update(cx, |footer, cx| {
+                    footer.notifying = false;
+                    cx.notify();
+                });
             })
         });
         let drawer = self.drawer.then(|| {
             let me = cx.entity().downgrade();
             let content = drawer::view(&self.store, p, cx);
 
-            popup(window, cx, self.account_cell.get(), Place::new(Side::Right, Align::End, PANEL_GAP), content, move |_, cx| {
+            popup(window, cx, self.card_cell.get(), Place::new(Side::Right, Align::End, PANEL_GAP), content, move |_, cx| {
                 let _ = me.update(cx, |footer, cx| {
                     footer.drawer = false;
                     cx.notify();
@@ -776,14 +834,19 @@ impl Render for Footer {
         }
 
         let expansion = Layout::expansion(window, cx);
+        let width = SIDEBAR_RAIL + (SIDEBAR_PANEL - SIDEBAR_RAIL) * expansion;
 
         div()
+            .relative()
             .v_flex()
             .flex_none()
-            .gap(px(4.))
+            .gap(px(8.))
+            .child(div().absolute().left(px(-12.)).w(px(width)).top_0().bottom(px(-12.)).child(self.panel_cell.track()))
+            .child(div().absolute().left(px(-4.)).w(px(44. + 136. * expansion)).top_0().bottom(px(-6.)).child(self.card_cell.track()))
             .children(self.update_notice(p, expansion, cx))
             .child(self.tools(p, expansion, cx))
-            .child(div().mt(px(8.)).child(self.account_block(p, expansion, cx)))
+            .child(div().mt(px(8.)).child(self.account_block(p, expansion, window, cx)))
+            .children(notices)
             .children(menu)
             .children(drawer)
             .children(dialog)

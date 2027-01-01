@@ -28,7 +28,7 @@ pub fn window_controls() -> Div {
 }
 
 /// 页面内容与侧栏、窗口边缘的距离，以及内容的最大宽度
-pub const GUTTER: f32 = 32.;
+pub const GUTTER: f32 = 40.;
 pub const PAGE_WIDTH: f32 = 1680.;
 
 /// 页面顶部的拖动条：高 44，右侧留出窗口按钮。macOS 由系统标题栏负责拖动，页面内容从窗口上沿开始

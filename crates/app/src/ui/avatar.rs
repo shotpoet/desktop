@@ -8,7 +8,7 @@ use crate::theme::{Palette, Typography};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
-    /// 侧栏的账户头像：首字母用宋体
+    /// 账户头像：首字母用 `Georgia` Bold
     Primary,
     Secondary,
     Tertiary,
@@ -40,7 +40,11 @@ pub fn avatar(size: f32, name: &str, image: Option<Arc<Image>>, tone: Tone, p: P
         base.t_body()
     };
 
-    let base = if tone == Tone::Primary { base.font_family(crate::theme::SERIF).text_size(px((size / 2.).round())) } else { base };
+    let base = if tone == Tone::Primary {
+        base.font_family("Georgia").font_weight(FontWeight::BOLD).text_size(px((size / 2.).round()))
+    } else {
+        base
+    };
 
     base.child(initial)
         .children(image.map(|image| img(image).rounded_full().absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover)))

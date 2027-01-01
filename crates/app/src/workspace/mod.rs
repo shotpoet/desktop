@@ -600,7 +600,7 @@ impl Render for WorkspaceView {
                             .bg(p.surface)
                             .border_1()
                             .border_color(p.panel_border())
-                            .shadow(p.floating(4.))
+                            .shadow(p.rail())
                             .child(self.chat.clone()),
                     )
                     .child(handle),

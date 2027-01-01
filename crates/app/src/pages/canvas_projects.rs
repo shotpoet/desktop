@@ -1,4 +1,4 @@
-//! 当前工作区的画布项目列表，项目封面与 Agent 共用缩略图缓存
+//! 当前工作区的画布项目：读取、改名、关联与删除，以及项目卡；项目封面与 Agent 共用缩略图缓存
 
 pub(crate) mod link;
 
@@ -15,14 +15,18 @@ use shotpoet_core::api::{
     canvas_projects::{CanvasProject, LinkedProject},
 };
 
-use super::widgets::first_cover;
+use super::cards::{Setting, folder_entry, recycle_entry, restore_entry};
+use super::widgets::{first_cover, rename_field};
 use super::{nav, projects::Kind};
 use crate::chat::time::{ago_of, now_millis};
 use crate::i18n::{t, t_with};
-use crate::store::{AppStore, OpenCanvas, OpenLibrary, SessionExpired, storyboard::failure_text};
+use crate::store::{
+    AppStore, OpenCanvas, SessionExpired,
+    shelf::{Space, item_id},
+    storyboard::failure_text,
+};
 use crate::theme::{ThemeExt, Typography};
 use crate::ui::{
-    button,
     dialog::{Confirm, confirm},
     icon,
     menu::{self, Entry, Item, MenuEvent, MenuView},
@@ -30,7 +34,6 @@ use crate::ui::{
     popup::{Align, CellMap, Place, Side},
     toast,
 };
-use crate::workspace::chrome;
 
 pub struct CanvasProjects {
     store: Entity<AppStore>,
@@ -52,6 +55,7 @@ enum Change {
     Rename { key: String, previous: String, name: String, keep_on_error: bool },
     ReviewDelete(CanvasProject),
     Delete(CanvasProject, Arc<[Comment]>),
+    Purge(Vec<CanvasProject>),
     Link { key: String, previous: Option<String>, agent: Option<String> },
     OpenLinked { key: String, agent: String },
 }
@@ -61,6 +65,8 @@ enum Update {
     Review(Vec<Comment>),
     CommentsChanged,
     Deleted,
+    /// 已删除的项目与第一个失败的原因
+    Purged(Vec<String>, Option<Error>),
     Open,
     Changed(Vec<CanvasProject>),
 }
@@ -73,7 +79,7 @@ impl Change {
     // 关联和评论变动不更新画布时间，删除时分别核对
     fn matches(&self, project: &CanvasProject) -> bool {
         match self {
-            Self::Create => true,
+            Self::Create | Self::Purge(_) => true,
             Self::ReviewDelete(before) | Self::Delete(before, _) => {
                 before.key == project.key
                     && before.board == project.board
@@ -96,6 +102,19 @@ impl Change {
     }
 
     async fn apply(&self, client: Arc<Client>) -> Result<Update, Error> {
+        if let Self::Purge(projects) = self {
+            let (mut done, mut failed) = (Vec::new(), None);
+            for project in projects {
+                match client.delete_canvas_project(&project.key).await {
+                    Ok(_) => done.push(project.key.clone()),
+                    Err(error) => {
+                        failed = Some(error);
+                        break;
+                    }
+                }
+            }
+            return Ok(Update::Purged(done, failed));
+        }
         if !matches!(self, Self::Create) {
             let current = client.canvas_projects().await?;
             if !current.iter().any(|project| self.matches(project)) {
@@ -114,6 +133,7 @@ impl Change {
             }
             Self::Link { key, agent, .. } => client.link_canvas_project(key, agent.as_deref()).await.map(Update::Saved),
             Self::OpenLinked { .. } => Ok(Update::Open),
+            Self::Purge(_) => Ok(Update::Purged(Vec::new(), None)),
         }
     }
 
@@ -121,7 +141,7 @@ impl Change {
         match self {
             Self::Create => "canvas.projects.createFailed",
             Self::Rename { .. } => "canvas.projects.renameFailed",
-            Self::ReviewDelete(_) | Self::Delete(..) => "canvas.projects.deleteFailed",
+            Self::ReviewDelete(_) | Self::Delete(..) | Self::Purge(_) => "canvas.projects.deleteFailed",
             Self::Link { agent: Some(_), .. } => "canvas.projects.linkFailed",
             Self::Link { agent: None, .. } => "canvas.projects.unlinkFailed",
             Self::OpenLinked { .. } => "canvas.projects.loadFailed",
@@ -199,8 +219,35 @@ impl CanvasProjects {
         self.write(Change::Create, cx);
     }
 
-    pub(super) fn project_card(&self, index: usize, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        self.card(&self.projects[index], width, window, cx)
+    pub(super) fn project_card(
+        &self,
+        index: usize,
+        width: f32,
+        setting: Setting,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match self.projects.get(index) {
+            Some(project) => self.card(project, width, setting, window, cx),
+            None => div().into_any_element(),
+        }
+    }
+
+    pub(super) fn loading(&self) -> bool {
+        self.loading.is_some()
+    }
+
+    /// 打开画布链接的弹窗
+    pub(crate) fn link(&self) -> Entity<LinkEntry> {
+        self.link.clone()
+    }
+
+    /// 从云端删除多个画布项目，跳过确认后有变化的项目
+    pub(super) fn purge(&mut self, keys: &[String], cx: &mut Context<Self>) {
+        let projects = self.projects.iter().filter(|project| keys.contains(&project.key)).cloned().collect::<Vec<_>>();
+        if !projects.is_empty() {
+            self.write(Change::Purge(projects), cx);
+        }
     }
 
     fn show_projects(&mut self, projects: Vec<CanvasProject>, cx: &mut Context<Self>) {
@@ -343,6 +390,18 @@ impl CanvasProjects {
                         if let Change::Delete(before, _) = change {
                             this.rename_drafts.remove(&before.key);
                             this.projects.retain(|item| item.key != before.key);
+                            this.store.update(cx, |store, cx| store.forget_item(&item_id(Kind::Canvas, &before.key), cx));
+                        }
+                    }
+                    Ok(Update::Purged(keys, error)) => {
+                        this.projects.retain(|item| !keys.contains(&item.key));
+                        this.store.update(cx, |store, cx| {
+                            for key in &keys {
+                                store.forget_item(&item_id(Kind::Canvas, key), cx);
+                            }
+                        });
+                        if let Some(error) = error {
+                            toast::error(cx, failure_text(&error, &t("canvas.projects.deleteFailed")));
                         }
                     }
                     Ok(Update::Changed(projects)) => {
@@ -453,7 +512,7 @@ impl CanvasProjects {
         );
     }
 
-    fn menu(&mut self, key: &str, cx: &mut Context<Self>) {
+    fn menu(&mut self, key: &str, recycled: bool, cx: &mut Context<Self>) {
         if self.writing || self.loading.is_some() {
             return;
         }
@@ -471,6 +530,7 @@ impl CanvasProjects {
             })
             .icon("edit")
         };
+        let item = item_id(Kind::Canvas, key);
         let mut entries = vec![Entry::Item(edit)];
         let store = self.store.read(cx);
         if let Some(linked) = &project.agent {
@@ -511,14 +571,17 @@ impl CanvasProjects {
                 }))],
             });
         }
-        let delete = {
+        if recycled {
             let before = project.clone();
-            Item::new(t("common.delete"), move |_, cx| {
+            let purge = Item::new(t("desktop.recycle.purge"), move |_, cx| {
                 let _ = page.update(cx, |this, cx| this.write(Change::ReviewDelete(before.clone()), cx));
             })
-            .icon("delete")
-        };
-        entries.extend([Entry::Separator, Entry::Item(delete)]);
+            .icon("delete");
+            entries = vec![restore_entry(&self.store, item), Entry::Separator, Entry::Item(purge)];
+        } else {
+            entries.insert(1, folder_entry(&self.store, Space::Projects, &item, cx));
+            entries.extend([Entry::Separator, recycle_entry(&self.store, item)]);
+        }
         let menu = cx.new(|_| MenuView::new(entries, 244.));
         cx.subscribe(&menu, |this, _, _: &MenuEvent, cx| {
             this.menu = None;
@@ -529,14 +592,14 @@ impl CanvasProjects {
         cx.notify();
     }
 
-    fn card(&self, project: &CanvasProject, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn card(&self, project: &CanvasProject, width: f32, setting: Setting, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = cx.theme();
         let key = &project.key;
         let cell = self.cells.get(key);
         let title = if let Some((_, input)) = self.editing.as_ref().filter(|(owner, _)| owner == key) {
             div()
                 .when(self.writing, |el| el.opacity(0.6))
-                .child(super::start::rename_field(
+                .child(rename_field(
                     input,
                     t("canvas.projects.name"),
                     p,
@@ -594,79 +657,29 @@ impl CanvasProjects {
             String::new()
         };
 
-        Paper::new(format!("canvas-card-{key}"), width, title)
+        let recycled = setting.recycled;
+        let card = Paper::new(format!("canvas-card-{key}"), width, title)
+            .look(setting.look)
+            .picked(setting.picked)
             .cover(first_cover(&self.store.read(cx).images, &project.covers))
             .tag(icon(Kind::Canvas.glyph(), 14, rgb(0xFFFFFF)), Kind::Canvas.label())
-            .info(info.join(" · "), updated)
-            .menu(cell, t_with("canvas.projects.options", &[("name", project.name.clone())]), menu, move |_, cx| {
-                let _ = menu_page.update(cx, |this, cx| this.menu(&menu_key, cx));
-            })
-            .on_open(move |_, cx| {
-                let _ = page.update(cx, |this, cx| this.open(slug.clone(), cx));
-            })
-            .into_any_element()
-    }
-}
+            .info(info.join(" · "), updated);
 
-impl Render for CanvasProjects {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = cx.theme();
-        let area = chrome::page_width(window, cx);
-        let (columns, card) = paper::columns(area);
-        let grid = div().mt(px(24.)).h_flex().items_start().flex_wrap().gap(px(paper::GAP));
-        let content = if self.failed {
-            div()
-                .mt(px(96.))
-                .v_flex()
-                .items_center()
-                .gap(px(16.))
-                .t_lead()
-                .text_color(p.secondary)
-                .child(t("canvas.projects.loadFailed"))
-                .child(button::outline("canvas-retry", t("common.retry")).on_click(cx.listener(|this, _, _, cx| this.reload(cx))))
-                .into_any_element()
-        } else if self.projects.is_empty() && self.loading.is_some() {
-            grid.children((0..columns).map(|index| paper::skeleton(("canvas-skeleton", index), card, p))).into_any_element()
-        } else {
-            let create = paper::create("canvas-new-card", card, t("desktop.home.canvas"), window, cx, |_, cx| {
-                nav::new_project(Some(Kind::Canvas), cx)
-            })
-            .into_any_element();
-            let cards = self.projects.iter().map(|project| self.card(project, card, window, cx)).collect::<Vec<_>>();
-
-            grid.child(div().when(self.writing, |card| card.opacity(0.5)).child(create)).children(cards).into_any_element()
-        };
-
-        div().id("canvas-projects-page").v_flex().size_full().children(chrome::page_bar()).child(
-            div().id("canvas-projects-scroll").flex_1().min_h_0().overflow_y_scroll().child(
-                div().w_full().px(px(chrome::GUTTER)).pt(px(chrome::PAGE_TOP)).pb(px(48.)).child(
-                    div()
-                        .w(px(area))
-                        .mx_auto()
-                        .child(
-                            div()
-                                .h(px(36.))
-                                .h_flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .child(div().t_display().flex_1().min_w_0().truncate().child(t("canvas.projects.title")))
-                                .child(self.link.clone())
-                                .child(
-                                    button::outline("canvas-disk", t("nav.folder"))
-                                        .icon("nav-library")
-                                        .on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |_, cx| cx.emit(OpenLibrary)))),
-                                )
-                                .child(
-                                    button::dark("canvas-new", t("canvas.projects.new"))
-                                        .icon("plus")
-                                        .busy(self.writing)
-                                        .on_click(|_, _, cx| nav::new_project(None, cx)),
-                                ),
-                        )
-                        .child(content),
-                ),
-            ),
-        )
+        match setting.on_pick {
+            Some(pick) => card.on_open(move |window, cx| pick(window, cx)),
+            None => {
+                let card = card.menu(cell, t_with("canvas.projects.options", &[("name", project.name.clone())]), menu, move |_, cx| {
+                    let _ = menu_page.update(cx, |this, cx| this.menu(&menu_key, recycled, cx));
+                });
+                match recycled {
+                    true => card,
+                    false => card.on_open(move |_, cx| {
+                        let _ = page.update(cx, |this, cx| this.open(slug.clone(), cx));
+                    }),
+                }
+            }
+        }
+        .into_any_element()
     }
 }
 

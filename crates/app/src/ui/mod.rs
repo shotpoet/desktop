@@ -11,11 +11,14 @@ pub mod model_icon;
 pub mod motion;
 pub mod number;
 pub mod paper;
+pub mod picker;
 pub mod popup;
 pub mod search;
 pub mod segmented;
 pub mod spinner;
+pub mod stub;
 pub mod switch;
+pub mod tabs;
 pub mod toast;
 pub mod tooltip;
 

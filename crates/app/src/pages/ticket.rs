@@ -12,10 +12,12 @@ use crate::ui::motion::{cubic_out, element_tween};
 const RADIUS: f32 = 20.;
 const NOTCH: f32 = 8.;
 const PADDING: f32 = 12.;
+/// 新建画布与导入区的间隔，撕票线在正中
+const SPLIT: f32 = 26.;
 /// 新建画布卡的高度
 const CANVAS: f32 = 210.;
 /// 雕刻画的尺寸，靠右摆放；左侧的颗粒底纹按原尺寸平铺
-const ART: f32 = 472.;
+const ART: f32 = 491.;
 const GRAIN: f32 = 412.;
 /// 标题占用的宽度，雕刻画从它右侧开始，放不下时裁去两侧
 const TITLE: f32 = 216.;
@@ -67,14 +69,14 @@ pub fn ticket(
 ) -> impl IntoElement {
     let p = cx.theme();
     let side = composer.as_ref().and_then(|_| side_width(width));
-    let notch = side.map(|side| width - PADDING - side - PADDING);
+    let notch = side.map(|side| width - PADDING - side - SPLIT / 2.);
     let (fill, edge, dash) = (p.panel(), p.panel_border(), if p.dark { rgb(0x5B564D) } else { p.border });
-    let main = width - PADDING * 2. - side.map_or(0., |side| side + PADDING * 2.);
+    let main = width - PADDING * 2. - side.map_or(0., |side| side + SPLIT);
 
     div()
         .relative()
         .w(px(width))
-        .child(div().absolute().inset_0().rounded(px(RADIUS)).shadow(p.floating(10.)))
+        .child(div().absolute().inset_0().rounded(px(RADIUS)).shadow(p.ticket()))
         .child(
             canvas(
                 |_, _, _| {},
@@ -104,7 +106,7 @@ pub fn ticket(
                 .w_full()
                 .h_flex()
                 .items_stretch()
-                .gap(px(PADDING * 2.))
+                .gap(px(SPLIT))
                 .p(px(PADDING))
                 .child(
                     div()
@@ -171,7 +173,7 @@ fn blank_canvas(
                 .h(px(CANVAS))
                 .object_fit(ObjectFit::Cover)
                 .rounded_r(px(12.))
-                .opacity(0.86 + 0.14 * glow),
+                .opacity(0.92 + 0.08 * glow),
         )
         // 裁切后的左缘渐隐到底色
         .when(art_width < ART, |card| {
@@ -191,9 +193,9 @@ fn blank_canvas(
                 .items_center()
                 .justify_center()
                 .rounded(px(12.))
-                .bg(white(0.26 + 0.14 * glow))
+                .bg(white(0.3 + 0.12 * glow))
                 .border_1()
-                .border_color(white(0.45 + 0.35 * glow))
+                .border_color(white(0.5 + 0.35 * glow))
                 .child(icon("plus", 24, rgb(0xFFFFFF))),
         )
         .child(
@@ -204,12 +206,12 @@ fn blank_canvas(
                 .v_flex()
                 .gap(px(6.))
                 .child(div().t_display().text_color(rgb(0xFAF8F3)).child(t("desktop.home.canvas")))
-                .child(div().t_body().text_color(white(0.56)).child(t("desktop.home.canvasHint"))),
+                .child(div().t_body().text_color(white(0.5)).child(t("desktop.home.canvasHint"))),
         )
         .child(div().absolute().inset_0().rounded(px(12.)).border_1().border_color(if p.dark {
             white(0.1 + 0.12 * glow)
         } else {
-            Rgba { a: 0.35 - 0.2 * glow, ..rgb(0xFAF8F3) }
+            p.panel_border()
         }))
         .on_hover(move |over, _, cx| {
             hovered.update(cx, |state, cx| {

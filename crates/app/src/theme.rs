@@ -1,4 +1,4 @@
-//! 主题：颜色、阴影、圆角与字号，取值同旧客户端 `ui/src/index.css`（`design/DesignSystem.html` 的 Token）；
+//! 主题：颜色、阴影、圆角与字号，取值见 `DESIGN.md`；
 //! 深浅色跟随系统，通过全局 `Theme` 读取，用 `cx.theme()` 取当前色板
 
 use gpui_kit::*;
@@ -81,6 +81,11 @@ impl Palette {
         if self.dark { self.border_strong } else { self.border }
     }
 
+    /// 悬浮面板上选中项的底色：侧栏的当前页面与打开弹层的按钮
+    pub fn chosen(&self) -> Rgba {
+        if self.dark { Self::DARK.surface_pressed } else { self.surface_hover }
+    }
+
     /// 嵌在悬浮面板里的凹槽底色
     pub fn well(&self) -> Rgba {
         self.background
@@ -91,13 +96,42 @@ impl Palette {
         if self.dark { Self::DARK.border_strong } else { self.surface }
     }
 
-    /// 悬浮面板的投影：`y` 为下移距离
-    pub fn floating(&self, y: f32) -> Vec<BoxShadow> {
-        if self.dark {
-            vec![shadow(0., y, 20., 0., 0x0000007A), shadow(0., 1., 2., 0., 0x0000003D)]
-        } else {
-            vec![shadow(0., y, 20., 0., 0xB9AC9652), shadow(0., 1., 2., 0., 0x1918160A)]
-        }
+    /// 面板投影：侧栏与悬浮面板
+    pub fn rail(&self) -> Vec<BoxShadow> {
+        vec![shadow(0., 4., 40., 0., if self.dark { 0x0000007A } else { 0xEAE5DCFF })]
+    }
+
+    /// 票券投影
+    pub fn ticket(&self) -> Vec<BoxShadow> {
+        vec![shadow(0., 10., 40., 0., if self.dark { 0x0000007A } else { 0xE0D9CEFF })]
+    }
+
+    /// 项目卡投影：`lift` 为悬停的进度
+    pub fn sheet(&self, lift: f32) -> Vec<BoxShadow> {
+        vec![shadow(0., 4. + 6. * lift, 20. + 8. * lift, 0., if self.dark { 0x0000007A } else { 0xE0D9CEFF })]
+    }
+
+    /// 画布节点的投影
+    pub fn node(&self) -> Vec<BoxShadow> {
+        let (far, near) = if self.dark { (0x00000066, 0x0000003D) } else { (0x00000014, 0x0000000A) };
+        vec![shadow(0., 5., 18., 0., far), shadow(0., 2., 5., 0., near)]
+    }
+
+    /// 节点生成器的投影
+    pub fn maker(&self) -> Vec<BoxShadow> {
+        let (far, near) = if self.dark { (0x00000080, 0x0000003D) } else { (0x00000014, 0x0000000A) };
+        vec![shadow(0., 9., 32., 0., far), shadow(0., 2., 9., 0., near)]
+    }
+
+    /// 悬浮工具条的投影
+    pub fn bar(&self) -> Vec<BoxShadow> {
+        let (far, near) = if self.dark { (0x00000066, 0x0000003D) } else { (0x00000014, 0x0000000A) };
+        vec![shadow(0., 6., 20., 0., far), shadow(0., 2., 4., 0., near)]
+    }
+
+    /// 图片与视频上的衬底
+    pub fn shade(&self) -> Rgba {
+        rgba(0x0000007A)
     }
 
     /// 弹层阴影：`--shadow-popover`
@@ -151,20 +185,30 @@ fn shadow(x: f32, y: f32, blur: f32, spread: f32, color: u32) -> BoxShadow {
     BoxShadow { color: rgba(color).into(), offset: point(px(x), px(y)), blur_radius: px(blur), spread_radius: px(spread), inset: false }
 }
 
-/// 界面字体：同旧客户端的 `--font-sans` 首选项，没有时回退到系统字体
 /// 界面字体：macOS 用 SF Pro Text（与旧界面一致），其他平台用系统界面字体
 pub const FONT: &str = if cfg!(target_os = "macos") { "SF Pro Text" } else { ".SystemUIFont" };
 
-/// 标题字体：思源宋体 Bold 的子集，随应用嵌入；子集之外的字由系统字体补齐
+/// 标题字体：思源宋体的子集，随应用嵌入：Bold 用于标题，Regular 用于未选中的页签，Heavy 只含数字与拉丁字母；
+/// 子集之外的字由系统字体补齐
 pub const SERIF: &str = "ShotPoet Serif";
+
+/// 票券上的时间用的等宽字体
+const STAMP: &str = if cfg!(target_os = "macos") {
+    "PT Mono"
+} else if cfg!(windows) {
+    "Consolas"
+} else {
+    "monospace"
+};
 
 /// 登记随应用嵌入的字体
 pub fn load_fonts(cx: &App) {
-    let fonts = cx.asset_source().load("fonts/ShotPoetSerif-Bold.otf").ok().flatten();
+    let fonts = ["Regular", "Bold", "Heavy"]
+        .iter()
+        .filter_map(|weight| cx.asset_source().load(&format!("fonts/ShotPoetSerif-{weight}.otf")).ok().flatten())
+        .collect::<Vec<_>>();
 
-    if let Some(font) = fonts
-        && let Err(error) = cx.text_system().add_fonts(vec![font])
-    {
+    if let Err(error) = cx.text_system().add_fonts(fonts) {
         eprintln!("load fonts: {error}");
     }
 }
@@ -271,6 +315,21 @@ pub trait Typography: Styled + Sized {
         self.font_family(SERIF).text_size(px(24.)).line_height(px(32.)).font_weight(FontWeight::BOLD)
     }
 
+    /// 一级页签：宋体 24/32，选中 Bold，未选 Regular
+    fn t_tab(self, selected: bool) -> Self {
+        self.t_display().font_weight(if selected { FontWeight::BOLD } else { FontWeight::NORMAL })
+    }
+
+    /// 统计数字：宋体 Heavy，24/32
+    fn t_figure(self) -> Self {
+        self.t_display().font_weight(FontWeight::BLACK)
+    }
+
+    /// 卡片名称：16/22
+    fn t_name(self) -> Self {
+        self.text_size(px(16.)).line_height(px(22.)).font_weight(FontWeight::SEMIBOLD)
+    }
+
     fn t_headline(self) -> Self {
         self.text_size(px(24.)).line_height(px(32.)).font_weight(FontWeight::MEDIUM)
     }
@@ -280,7 +339,7 @@ pub trait Typography: Styled + Sized {
     }
 
     fn t_heading(self) -> Self {
-        self.text_size(px(16.)).line_height(px(24.)).font_weight(FontWeight::MEDIUM)
+        self.text_size(px(16.)).line_height(px(24.)).font_weight(FontWeight::SEMIBOLD)
     }
 
     fn t_lead(self) -> Self {
@@ -296,7 +355,7 @@ pub trait Typography: Styled + Sized {
     }
 
     fn t_small(self) -> Self {
-        self.text_size(px(13.)).line_height(px(16.)).font_weight(FontWeight::NORMAL)
+        self.text_size(px(13.)).line_height(px(18.)).font_weight(FontWeight::NORMAL)
     }
 
     fn t_caption(self) -> Self {
@@ -309,6 +368,11 @@ pub trait Typography: Styled + Sized {
 
     fn t_tag(self) -> Self {
         self.text_size(px(11.)).line_height(px(12.)).font_weight(FontWeight::NORMAL)
+    }
+
+    /// 票券上的时间：等宽字体 12/16
+    fn t_stamp(self) -> Self {
+        self.font_family(STAMP).text_size(px(12.)).line_height(px(16.)).font_weight(FontWeight::NORMAL)
     }
 
     /// 等宽数字：`tabular-nums`

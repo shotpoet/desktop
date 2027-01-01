@@ -9,7 +9,7 @@ use shotpoet_core::{
 use shotpoet_local::{Chosen, Saver, SaverStatus, TaskLoop, TaskStatus, Workspace};
 use shotpoet_runner::runner::Runner;
 
-use crate::i18n::{t, translate_server};
+use crate::i18n::{t, t_with, translate_server};
 use crate::images::{self, Images};
 
 pub use export::*;
@@ -25,6 +25,8 @@ mod export;
 pub mod script;
 mod selection;
 pub use selection::Selection;
+pub mod library;
+pub mod shelf;
 pub mod start;
 pub mod storyboard;
 
@@ -115,6 +117,8 @@ pub struct AppStore {
     pub(crate) agent_exit: Rc<()>,
     pub selection: Selection,
     pub editing: editing::EditingState,
+    pub shelf: shelf::Shelf,
+    pub library: library::Library,
 }
 
 /// 存储向视图发出的事件
@@ -201,6 +205,7 @@ impl AppStore {
 
     pub fn new(client: Arc<Client>, account: Account, cx: &mut Context<Self>) -> Self {
         let mut this = Self::blank(client, account);
+        this.shelf = shelf::Shelf::open(&this.storage_scope());
         this.watch_workspace(cx);
         this.check_com(cx);
         this.load_projects(cx);
@@ -294,6 +299,8 @@ impl AppStore {
             agent_exit: Rc::new(()),
             selection: Selection::default(),
             editing: editing::EditingState::default(),
+            shelf: Default::default(),
+            library: Default::default(),
         }
     }
 

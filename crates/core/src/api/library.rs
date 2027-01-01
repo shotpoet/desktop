@@ -123,6 +123,16 @@ pub struct LibraryGeneration {
     pub duration: i64,
     #[serde(default, deserialize_with = "nullable")]
     pub outputs: Vec<Output>,
+    /// 发起这次生成的 Agent 项目
+    #[serde(default)]
+    pub agent: Option<GenerationProject>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct GenerationProject {
+    pub key: String,
+    #[serde(default)]
+    pub name: String,
 }
 
 /// 合集：`key` 是接口使用的标识，改名后不变，`slug` 是资源库地址中的短语，随名称更新；

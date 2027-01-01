@@ -233,7 +233,14 @@ impl Render for ProjectBrowser {
                         .h_flex()
                         .items_center()
                         .gap(px(8.))
-                        .child(div().flex_1().min_w_0().truncate().t_display().child(t("studio.list")))
+                        .child(crate::ui::tabs::tabs(
+                            "project-tabs",
+                            vec![t("desktop.nav.projects"), t("nav.editing")],
+                            1,
+                            cx,
+                            |_, _, cx| crate::pages::nav::go_page(1, cx),
+                        ))
+                        .child(div().flex_1())
                         .when(wide && !self.projects.is_empty(), |d| d.child(self.filters(window, cx)))
                         .child(
                             button::dark("studio-new", t("studio.newProject"))
@@ -263,7 +270,7 @@ impl Render for ProjectBrowser {
                         .mx_auto()
                         .h_flex()
                         .gap(px(paper::GAP))
-                        .children((0..columns).map(|index| paper::skeleton(("studio-skeleton", index), card, p))),
+                        .children((0..columns).map(|index| paper::skeleton(("studio-skeleton", index), card, paper::Look::Bound, p))),
                 )
                 .into_any_element()
         } else if self.projects.is_empty() {

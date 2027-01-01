@@ -1,6 +1,6 @@
 # 界面开发指南
 
-功能与旧客户端（Electron + React，`~/projects/shotpoet/desktop-electron`）逐项对齐。侧栏、首页、画布页、剪辑页与共用部件按客户端设计稿实现，规格见「外观规格」；其余界面的布局与旧界面一致，按钮、弹层与输入框用共用部件。
+功能与旧客户端（Electron + React，`~/projects/shotpoet/desktop-electron`）逐项对齐。外观以 `DESIGN.md` 为准，设计稿没有覆盖的界面沿用旧客户端的布局，按钮、弹层与输入框用共用部件。
 旧代码只读，不要改。云端是 `~/projects/shotpoet/shotpoet`（只读参考，不要改）。
 
 ## 代码结构（`crates/app/src`）
@@ -23,13 +23,13 @@ pages/                                   整页内容：首页（`start` 与创�
 
 ## 外观规格
 
-- 侧栏是悬浮面板，距窗口边缘 8px。收起时宽 64px，只显示图标，悬停显示名称与快捷键；展开时宽 240px，列出项目与对话。宽度取 `Layout::inset()`，动画进度取 `Layout::expansion()`，展开状态随布局保存。首页、画布、剪辑对应 ⌘1、⌘2、⌘3。
-- 首页、画布页、剪辑页的顶栏用 `chrome::page_bar()`，内容宽度用 `chrome::page_width()`，标题用 `paper::title()`，搜索框用 `ui::search`。
-- 项目卡片用 `ui::paper::Paper`，新建卡片用 `paper::create()`，加载占位用 `paper::skeleton()`，列数用 `paper::columns()`。
-- 页面标题用 `theme::SERIF`（`ShotPoet Serif`）。字体是思源宋体的子集，只含常用字与界面用字；项目名、对话等用户内容用正文字体。新增衬线文案时核对字形是否在子集中。
-- 悬浮面板的底色与描边取 `Palette::panel()`、`panel_border()`，凹陷区取 `well()`，投影取 `floating()`，选中滑块取 `slider()`。
-- 按钮、标签与提示条是圆角矩形：高 16px 的圆角 5px，20px 的 6px，24px 的 8px，28px 的 9px，32px 的 10px，36px 与 40px 的 12px，48px 的 14px，36px 的图标按钮 10px。圆形只用于头像、开关、滑块与进度条、色块、勾选标记、计数角标、状态点与播放按钮。
-- 分段控件与阶段页签的选中块滑动切换。弹层从触发侧移入并淡入，按 Esc 或点击弹层以外的位置关闭。动效用 `ui/motion.rs`，同一列表里的多个元素用 `element_tween`。
+颜色、字号、间距、圆角、投影、部件与动效见 `DESIGN.md`。实现时的对应关系如下。
+
+- 侧栏宽度取 `Layout::inset()`，展开进度取 `Layout::expansion()`，展开状态随布局保存。
+- 页面顶栏用 `chrome::page_bar()`，内容宽度用 `chrome::page_width()`，标题用 `paper::title()`，搜索框用 `ui::search`。
+- 悬浮面板的底色与描边取 `Palette::panel()`、`panel_border()`，凹陷区取 `well()`，选中滑块取 `slider()`，投影取 `Palette` 的同名方法。
+- 衬线字体 `theme::SERIF`（`ShotPoet Serif`）是思源宋体的子集，只含常用字与界面用字，新增衬线文案时核对字形是否在子集中。
+- 动效用 `ui/motion.rs`，同一列表里的多个元素用 `element_tween`。
 
 ## 还原界面的方法
 

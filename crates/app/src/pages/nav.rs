@@ -15,7 +15,7 @@ pub struct Nav {
     pub projects: Rc<dyn Fn(&mut App)>,
     pub project: OpenProject,
     pub create: CreateProject,
-    /// 按序号打开导航页：首页、画布、剪辑
+    /// 按序号打开导航页：首页、我的项目、资产库、回收站、剪辑工程
     pub page: OpenPage,
 }
 

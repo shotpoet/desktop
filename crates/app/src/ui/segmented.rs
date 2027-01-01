@@ -79,8 +79,8 @@ impl RenderOnce for Segmented {
             let (column, row) = ((index % columns) as f32, (index / columns) as f32);
 
             (
-                element_tween(window, cx, (self.id, 10_000usize), column, 220, cubic_out),
-                element_tween(window, cx, (self.id, 10_001usize), row, 220, cubic_out),
+                element_tween(window, cx, (self.id, 10_000usize), column, 320, cubic_out),
+                element_tween(window, cx, (self.id, 10_001usize), row, 320, cubic_out),
             )
         });
 

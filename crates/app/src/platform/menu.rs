@@ -26,7 +26,9 @@ actions!(
         CloseWindow,
         ToggleSidebar,
         GoHome,
-        GoCanvas,
+        GoProjects,
+        GoAssets,
+        GoRecycle,
         GoEditing,
         FullScreen,
         Minimize,
@@ -94,8 +96,9 @@ pub fn init(cx: &mut App, raise: impl Fn() + 'static) {
         KeyBinding::new("cmd-w", CloseWindow, None),
         KeyBinding::new("ctrl-cmd-s", ToggleSidebar, None),
         KeyBinding::new("cmd-1", GoHome, None),
-        KeyBinding::new("cmd-2", GoCanvas, None),
-        KeyBinding::new("cmd-3", GoEditing, None),
+        KeyBinding::new("cmd-2", GoProjects, None),
+        KeyBinding::new("cmd-3", GoAssets, None),
+        KeyBinding::new("cmd-4", GoRecycle, None),
         KeyBinding::new("ctrl-cmd-f", FullScreen, None),
         KeyBinding::new("cmd-m", Minimize, None),
         KeyBinding::new("cmd-shift-/", Help, None),
@@ -136,8 +139,10 @@ pub fn init(cx: &mut App, raise: impl Fn() + 'static) {
         }
     })
     .on_action(|_: &GoHome, cx| visit(0, cx))
-    .on_action(|_: &GoCanvas, cx| visit(1, cx))
-    .on_action(|_: &GoEditing, cx| visit(2, cx))
+    .on_action(|_: &GoProjects, cx| visit(1, cx))
+    .on_action(|_: &GoAssets, cx| visit(2, cx))
+    .on_action(|_: &GoRecycle, cx| visit(3, cx))
+    .on_action(|_: &GoEditing, cx| visit(4, cx))
     .on_action(|_: &FullScreen, cx| with_key_window(cx, |window| window.toggleFullScreen(None)))
     .on_action(|_: &Minimize, cx| with_key_window(cx, |window| window.performMiniaturize(None)))
     .on_action(|_: &Zoom, cx| with_key_window(cx, |window| window.performZoom(None)))
@@ -175,8 +180,10 @@ fn install(cx: &App, signed_in: bool, has_sidebar: bool) {
             dock.push(new_project());
             view.extend([
                 MenuItem::action(t("desktop.nav.home"), GoHome),
-                MenuItem::action(t("nav.canvas"), GoCanvas),
+                MenuItem::action(t("desktop.nav.projects"), GoProjects),
                 MenuItem::action(t("nav.editing"), GoEditing),
+                MenuItem::action(t("desktop.nav.assets"), GoAssets),
+                MenuItem::action(t("desktop.nav.recycle"), GoRecycle),
                 MenuItem::separator(),
                 MenuItem::action(t("menu.sidebar"), ToggleSidebar),
                 MenuItem::separator(),

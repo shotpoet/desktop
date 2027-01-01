@@ -19,24 +19,158 @@
     "show": "Expandir barra lateral",
     "hide": "Contraer barra lateral",
     "projects": "Proyectos",
-    "credits": "Créditos"
+    "credits": "Créditos",
+    "help": "Ayuda"
   },
   "update": {
     "install": "Reiniciar para actualizar a {version}",
     "download": "Descargar la versión {version}"
   },
   "nav": {
-    "home": "Inicio"
+    "home": "Inicio",
+    "projects": "Mis proyectos",
+    "assets": "Recursos",
+    "recycle": "Papelera"
   },
   "home": {
     "canvas": "Crear en un lienzo",
     "canvasHint": "Empieza con un lienzo en blanco",
     "import": "Crear con archivos",
-    "importHint": "Suelta o elige archivos de texto, imagen, audio o vídeo",
-    "prompt": "Describe una idea, añade archivos o pulsa {key} para usar habilidades",
+    "importHint": "Arrastra o elige texto, imágenes, audio o vídeo",
+    "prompt": "Describe una idea, sube referencias o escribe {key} para usar una habilidad y deja que el Agent empiece tu lienzo.",
     "recent": "Proyectos recientes",
     "search": "Buscar proyectos",
     "noMatch": "No hay proyectos que coincidan",
-    "promptPlain": "Describe una idea o añade archivos de referencia"
+    "promptPlain": "Describe una idea o sube referencias y deja que el Agent empiece tu lienzo.",
+    "empty": "Aún no hay proyectos",
+    "journey": "Tu trabajo",
+    "year": "Último año",
+    "month": "Últimos 30 días",
+    "week": "Últimos 7 días",
+    "projects": "Proyectos",
+    "images": "Imágenes",
+    "videos": "Vídeos",
+    "reminders": "En el set",
+    "calm": "Todo en orden en el set",
+    "failedTasks": {
+      "one": "{count} generación fallida",
+      "other": "{count} generaciones fallidas"
+    },
+    "standalone": "Generado fuera de proyectos",
+    "upload": "Subir archivos",
+    "fromAssets": "Añadir desde recursos",
+    "pickSkill": "Elegir habilidad",
+    "pickStyle": "Elegir estilo",
+    "fetchFailed": "No se pudo leer «{name}»",
+    "skills": "Habilidades"
+  },
+  "notice": {
+    "title": "Notificaciones",
+    "markAll": "Marcar todo como leído",
+    "all": "Todas",
+    "unread": "Sin leer",
+    "announcement": "Anuncio",
+    "release": "Novedades",
+    "expand": "Expandir",
+    "collapse": "Contraer",
+    "noUnread": "No hay notificaciones sin leer",
+    "empty": "No hay notificaciones",
+    "failed": "No se pudieron cargar las notificaciones"
+  },
+  "account": {
+    "personal": "Cuenta personal",
+    "balance": "Saldo de créditos",
+    "profile": "Perfil",
+    "billing": "Facturación",
+    "appearance": "Apariencia",
+    "settings": "Ajustes"
+  },
+  "shelf": {
+    "saveFailed": "No se pudieron guardar los cambios en este dispositivo: {reason}"
+  },
+  "folder": {
+    "new": "Nueva carpeta",
+    "untitled": "Carpeta sin título",
+    "name": "Nombre de la carpeta",
+    "rename": "Cambiar nombre",
+    "options": "Opciones de la carpeta",
+    "move": "Mover a carpeta",
+    "takeOut": "Sacar de la carpeta",
+    "empty": "La carpeta está vacía"
+  },
+  "recycle": {
+    "move": "Mover a la papelera",
+    "moved": "Movido a la papelera",
+    "restore": "Restaurar",
+    "purge": "Eliminar definitivamente",
+    "purgeText": {
+      "one": "Se eliminará definitivamente {count} elemento. Los proyectos eliminados no se pueden recuperar; los que están dentro de carpetas se conservan.",
+      "other": "Se eliminarán definitivamente {count} elementos. Los proyectos eliminados no se pueden recuperar; los que están dentro de carpetas se conservan."
+    },
+    "pick": "Seleccionar",
+    "picked": "{count} seleccionados",
+    "pickAll": "Seleccionar todo",
+    "pickNone": "Deseleccionar todo",
+    "hint": "Solo en este dispositivo. Los proyectos siguen disponibles en la web hasta eliminarlos definitivamente",
+    "empty": "La papelera está vacía"
+  },
+  "assets": {
+    "history": "Historial",
+    "personal": "Mis recursos",
+    "uploads": "Subidos",
+    "search": "Buscar recursos",
+    "noMatch": "No hay recursos coincidentes",
+    "empty": "Aún no hay recursos",
+    "loadFailed": "No se pudieron cargar los recursos",
+    "all": "Todo",
+    "image": "Imágenes",
+    "video": "Vídeos",
+    "audio": "Audio",
+    "character": "Personajes",
+    "scene": "Escenas",
+    "prop": "Utilería",
+    "style": "Estilos",
+    "sound": "Efectos de sonido",
+    "tags": "Etiquetas",
+    "newTag": "Nueva etiqueta",
+    "renameTag": "Cambiar nombre de etiqueta",
+    "deleteTag": "Eliminar etiqueta",
+    "tagName": "Nombre de la etiqueta",
+    "tagOptions": "Opciones de etiqueta",
+    "options": "Opciones del recurso",
+    "view": "Ver",
+    "favorite": "Añadir a favoritos",
+    "unfavorite": "Quitar de favoritos",
+    "saveAs": "Guardar como…",
+    "saved": "Archivo guardado",
+    "downloadFailed": "No se pudo guardar el archivo: {reason}",
+    "delete": "Eliminar recurso",
+    "deleteText": "«{name}» se eliminará y no se podrá recuperar.",
+    "deleteFailed": "No se pudo eliminar el recurso",
+    "saveFailed": "No se pudo guardar el cambio",
+    "upload": "Subir",
+    "uploadFailed": "No se pudo subir el archivo",
+    "filter": "Ordenar y filtrar",
+    "newest": "Más recientes primero",
+    "oldest": "Más antiguos primero",
+    "byName": "Por nombre",
+    "onlyFavorites": "Solo favoritos",
+    "more": "Mostrar más",
+    "use": "Añadir",
+    "picked": {
+      "one": "{count} seleccionado",
+      "other": "{count} seleccionados"
+    }
+  },
+  "time": {
+    "now": "Ahora",
+    "minutes": {
+      "one": "Hace {count} min",
+      "other": "Hace {count} min"
+    },
+    "hours": {
+      "one": "Hace {count} hora",
+      "other": "Hace {count} horas"
+    }
   }
 }
