@@ -909,7 +909,7 @@ impl ScriptStage {
                         .max_w(relative(0.9))
                         .px_4()
                         .py(px(10.))
-                        .rounded_full()
+                        .rounded(px(12.))
                         .bg(p.surface)
                         .shadow(p.popover())
                         .t_body()

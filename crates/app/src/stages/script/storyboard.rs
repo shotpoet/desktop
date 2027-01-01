@@ -148,7 +148,7 @@ pub(super) fn view(episodes: &[Episode], shots: &[Shot], assets: &[Asset], scale
                                 .px(scale.px(10.))
                                 .flex()
                                 .items_center()
-                                .rounded_full()
+                                .rounded(scale.px(8.))
                                 .bg(p.surface_hover)
                                 .text_color(p.secondary)
                                 .child(name)

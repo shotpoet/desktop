@@ -157,7 +157,7 @@ pub fn generating_cover(p: Palette, kind: Kind, progress: f32, opacity: f32, fad
         .into_any_element()
 }
 
-/// 生成进度条：高 32 的胶囊，1px `accent` 描边；内缩 3 为 `accent` 渐变的填充，左端 20 的圆形取消按钮；百分比居中，被填充盖住的部分为白色
+/// 生成进度条：高 32、圆角 10，1px `accent` 描边；内缩 3 为 `accent` 渐变的填充，左端 20 的取消按钮；百分比居中，被填充盖住的部分为白色
 pub fn progress_bar(p: Palette, width: f32, progress: f32, cancelling: bool, on_cancel: Option<WindowCallback>) -> AnyElement {
     let value = progress.clamp(0.0, 100.0);
     let fill = (26.0f32).max((width - 6.0) * value / 100.0);
@@ -175,7 +175,7 @@ pub fn progress_bar(p: Palette, width: f32, progress: f32, cancelling: bool, on_
         .w(px(width))
         .h(px(32.))
         .flex_none()
-        .rounded_full()
+        .rounded(px(10.))
         .border_1()
         .border_color(p.accent)
         .child(
@@ -191,7 +191,7 @@ pub fn progress_bar(p: Palette, width: f32, progress: f32, cancelling: bool, on_
                 .text_color(p.accent)
                 .child(label.clone()),
         )
-        .child(div().absolute().top(px(2.)).left(px(2.)).h(px(26.)).w(px(fill)).rounded_full().bg(linear_gradient(
+        .child(div().absolute().top(px(2.)).left(px(2.)).h(px(26.)).w(px(fill)).rounded(px(7.)).bg(linear_gradient(
             90.,
             linear_color_stop(light, 0.),
             linear_color_stop(p.accent, 1.),
@@ -220,7 +220,7 @@ pub fn progress_bar(p: Palette, width: f32, progress: f32, cancelling: bool, on_
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded_full()
+                .rounded(px(6.))
                 .bg(p.surface)
                 .opacity(if enabled || on_cancel.is_none() && !cancelling { if on_cancel.is_some() { 1.0 } else { 0.6 } } else { 0.6 })
                 .when(enabled, |button| button.cursor_pointer())

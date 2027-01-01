@@ -308,7 +308,7 @@ impl Canvas {
                 .left(px(5.))
                 .bg(p.overlay_image)
                 .text_color(p.on_image)
-                .rounded_full()
+                .rounded(px(7.))
                 .h_flex()
                 .items_center()
                 .h(px(22.))

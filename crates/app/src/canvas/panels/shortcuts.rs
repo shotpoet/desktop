@@ -22,7 +22,7 @@ fn cap(key: &str, p: Palette) -> Div {
     };
     if !gesture.is_empty() {
         return button
-            .rounded_full()
+            .rounded(px(6.))
             .t_caption()
             .bg(p.surface_hover)
             .text_color(p.secondary)

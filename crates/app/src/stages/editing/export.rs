@@ -93,7 +93,7 @@ pub fn switch(id: &'static str, p: Palette, on: bool, on_toggle: impl Fn(&mut Wi
         .on_click(move |_, window, cx| on_toggle(window, cx))
 }
 
-/// 导出对话框的取消按钮：高 32、圆角全圆、`alpha2` 内描边
+/// 导出对话框的取消按钮：高 32、圆角 10、`alpha2` 内描边
 pub fn outline_button(id: &'static str, p: Palette, label: String, disabled: bool) -> Stateful<Div> {
     div()
         .id(id)

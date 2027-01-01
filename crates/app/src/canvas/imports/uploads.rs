@@ -550,7 +550,7 @@ impl Canvas {
                                 .h_flex()
                                 .items_center()
                                 .gap(px(6.))
-                                .rounded_full()
+                                .rounded(px(8.))
                                 .py(px(4.))
                                 .px(px(8.))
                                 .t_caption_strong()

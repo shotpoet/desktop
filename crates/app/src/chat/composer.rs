@@ -27,7 +27,7 @@ use crate::{
     ui::{icon, switch},
 };
 
-/// 要求修改的结果卡：输入框上方显示它的胶囊，发送时随消息带上卡的标识
+/// 要求修改的结果卡：输入框上方显示它的标签，发送时随消息带上卡的标识
 #[derive(Clone)]
 pub struct ResultsRef {
     pub key: String,
@@ -824,7 +824,7 @@ impl Composer {
             .h_flex()
             .items_center()
             .gap(px(4.))
-            .rounded_full()
+            .rounded(px(8.))
             .bg(alpha(p.accent, 0.08))
             .pr(px(2.))
             .pl(px(4.))
@@ -847,7 +847,7 @@ impl Composer {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded_full()
+                    .rounded(px(6.))
                     .cursor_pointer()
                     .hover(|s| s.bg(alpha(p.accent, 0.16)))
                     .child(icon("close", 12, p.accent))

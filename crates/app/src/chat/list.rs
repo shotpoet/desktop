@@ -462,7 +462,7 @@ impl ChatPanel {
     }
 
     /// 用户消息：`background` 底、圆角 18、内边距 12 x 8 的气泡，右对齐，左侧至少留 24；附件缩略图在文字之上，
-    /// 要求修改的结果卡、技能与文字里找不到的引用为文字之下的胶囊
+    /// 要求修改的结果卡、技能与文字里找不到的引用为文字之下的标签
     fn user_bubble(
         &self,
         snap: &Snap,
@@ -515,7 +515,7 @@ impl ChatPanel {
                 .h_flex()
                 .items_center()
                 .gap(px(4.))
-                .rounded_full()
+                .rounded(px(8.))
                 .bg(alpha(p.accent, 0.08))
                 .pr(px(8.))
                 .pl(px(if image.is_some() || name == "type-image" { 4. } else { 6. }))
@@ -570,7 +570,7 @@ impl ChatPanel {
             .into_any_element()
     }
 
-    /// 用户消息的文字：文字里的 @ 名称换成引用的胶囊（16 缩略图加 `accent` 8% 底的名称），其余文字按字或词换行排列
+    /// 用户消息的文字：文字里的 @ 名称换成引用的标签（16 缩略图加 `accent` 8% 底的名称），其余文字按字或词换行排列
     fn inline_text(&self, key: &str, text: &str, mentions: &[MessageReference], p: Palette, cx: &Context<Self>) -> impl IntoElement {
         let mut pieces: Vec<AnyElement> = Vec::new();
         let mut rest = text;

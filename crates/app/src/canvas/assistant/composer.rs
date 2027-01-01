@@ -509,7 +509,7 @@ impl Canvas {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded_full()
+                            .rounded(px(6.))
                             .cursor_pointer()
                             .hover(|d| d.bg(p.accent.opacity(0.16)))
                             .tooltip(tooltip::text(label))

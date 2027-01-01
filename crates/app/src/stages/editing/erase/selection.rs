@@ -127,7 +127,7 @@ impl EraseDialog {
                             .left(px((area.right * width - 10.).max(0.).min((width - 20.).max(0.))))
                             .top(px((area.top * height - 10.).max(0.).min((height - 20.).max(0.))))
                             .size(px(20.))
-                            .rounded_full()
+                            .rounded(px(6.))
                             .bg(p.accent)
                             .border_1()
                             .border_color(p.on_image)

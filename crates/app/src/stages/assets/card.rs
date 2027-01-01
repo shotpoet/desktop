@@ -616,7 +616,7 @@ impl AssetsStage {
                 .h_flex()
                 .items_center()
                 .gap(px(8.))
-                .rounded_full()
+                .rounded(px(12.))
                 .bg(p.surface)
                 .shadow(p.popover())
                 .t_body()

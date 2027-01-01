@@ -492,7 +492,7 @@ impl Render for SegmentBlock {
                     .when(!self.wide, |el| el.flex_col())
                     .child(prompt_panel)
                     .child(div().absolute().top_0().bottom_0().left_0().right_0().flex().items_center().justify_center().child(
-                        div().w(px(32.)).h(px(32.)).flex().items_center().justify_center().rounded_full().bg(p.background).child(
+                        div().w(px(32.)).h(px(32.)).flex().items_center().justify_center().rounded(px(10.)).bg(p.background).child(
                             if self.wide {
                                 icon("arrow-right", 20, p.tertiary)
                             } else {

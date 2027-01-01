@@ -333,7 +333,7 @@ impl Canvas {
                             .top(px(4.))
                             .right(px(4.))
                             .p(px(2.))
-                            .rounded(px(6.))
+                            .rounded(px(5.))
                             .bg(p.overlay_image)
                             .opacity(0.)
                             .group_hover("cut-reference", |d| d.opacity(1.))

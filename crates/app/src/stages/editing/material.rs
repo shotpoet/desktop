@@ -494,8 +494,9 @@ impl EditingStage {
                         .h_flex()
                         .gap_1()
                         .children(
-                            tags.into_iter()
-                                .map(|tag| div().px(px(6.)).rounded_full().bg(p.overlay_image).t_label().text_color(p.on_image).child(tag)),
+                            tags.into_iter().map(|tag| {
+                                div().px(px(6.)).rounded(px(5.)).bg(p.overlay_image).t_label().text_color(p.on_image).child(tag)
+                            }),
                         )
                         .when(silent, |row| {
                             row.child(
@@ -503,7 +504,7 @@ impl EditingStage {
                                     .h_flex()
                                     .gap(px(2.))
                                     .px(px(6.))
-                                    .rounded_full()
+                                    .rounded(px(5.))
                                     .bg(p.overlay_image)
                                     .t_label()
                                     .text_color(p.on_image)
@@ -544,7 +545,7 @@ impl EditingStage {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded_full()
+                            .rounded(px(10.))
                             .bg(p.overlay_image)
                             .child(icon("plus", 16, p.on_image)),
                     ),

@@ -185,14 +185,14 @@ impl Camera {
             .children(models.into_iter().map(|(i, m)| {
                 let selected = self.draft["model"] == m.id;
                 let pill =
-                    || div().h_flex().h(px(16.)).px(px(6.)).gap(px(2.)).rounded_full().bg(p.alpha1).t_label().text_color(p.secondary);
+                    || div().h_flex().h(px(16.)).px(px(6.)).gap(px(2.)).rounded(px(5.)).bg(p.alpha1).t_label().text_color(p.secondary);
                 let labels = div()
                     .h_flex()
                     .gap(px(4.))
                     .child(model_icon(m, &self.icons, p))
                     .child(div().t_body().min_w_0().truncate().child(m.name.clone()))
                     .when(m.is_subscription, |el| {
-                        el.child(div().size(px(16.)).rounded_full().bg(p.accent).flex().items_center().justify_center().child(icon(
+                        el.child(div().size(px(16.)).rounded(px(5.)).bg(p.accent).flex().items_center().justify_center().child(icon(
                             "upgrade-mini",
                             12,
                             p.inverse,

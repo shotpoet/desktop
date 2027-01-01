@@ -120,11 +120,14 @@ impl ModelMenu {
                                 .flex_none()
                                 .when(model.is_subscription, |row| {
                                     row.child(
-                                        div().size(px(16.)).flex().items_center().justify_center().rounded_full().bg(p.accent).child(icon(
-                                            "upgrade-mini",
-                                            12,
-                                            p.inverse,
-                                        )),
+                                        div()
+                                            .size(px(16.))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded(px(5.))
+                                            .bg(p.accent)
+                                            .child(icon("upgrade-mini", 12, p.inverse)),
                                     )
                                 })
                                 .when(model.is_new, |row| {
@@ -135,7 +138,7 @@ impl ModelMenu {
                                             .flex()
                                             .items_center()
                                             .justify_center()
-                                            .rounded_full()
+                                            .rounded(px(5.))
                                             .bg(p.tertiary)
                                             .px(px(6.))
                                             .t_label()
@@ -165,7 +168,7 @@ impl ModelMenu {
                                 .gap(px(2.))
                                 .pr(px(6.))
                                 .pl(px(2.))
-                                .rounded_full()
+                                .rounded(px(5.))
                                 .bg(p.alpha1)
                                 .t_label()
                                 .text_color(p.secondary)
@@ -182,7 +185,7 @@ impl ModelMenu {
                                 .flex()
                                 .items_center()
                                 .px(px(6.))
-                                .rounded_full()
+                                .rounded(px(5.))
                                 .bg(p.alpha1)
                                 .t_label()
                                 .text_color(p.secondary)

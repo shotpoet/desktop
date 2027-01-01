@@ -570,7 +570,7 @@ impl StoryboardStage {
                             .py(px(10.))
                             .flex()
                             .items_center()
-                            .rounded_full()
+                            .rounded(px(12.))
                             .bg(p.surface)
                             .shadow(p.popover())
                             .t_body()

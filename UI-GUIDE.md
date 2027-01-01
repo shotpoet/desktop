@@ -28,7 +28,7 @@ pages/                                   整页内容：首页（`start` 与创�
 - 项目卡片用 `ui::paper::Paper`，新建卡片用 `paper::create()`，加载占位用 `paper::skeleton()`，列数用 `paper::columns()`。
 - 页面标题用 `theme::SERIF`（`ShotPoet Serif`）。字体是思源宋体的子集，只含常用字与界面用字；项目名、对话等用户内容用正文字体。新增衬线文案时核对字形是否在子集中。
 - 悬浮面板的底色与描边取 `Palette::panel()`、`panel_border()`，凹陷区取 `well()`，投影取 `floating()`，选中滑块取 `slider()`。
-- 按钮是圆角矩形：高 24px 的圆角 8px，28px 的 9px，32px 的 10px，36px 与 40px 的 12px，48px 的 14px，36px 的图标按钮 10px。圆形只用于头像、开关、状态点与播放按钮。
+- 按钮、标签与提示条是圆角矩形：高 16px 的圆角 5px，20px 的 6px，24px 的 8px，28px 的 9px，32px 的 10px，36px 与 40px 的 12px，48px 的 14px，36px 的图标按钮 10px。圆形只用于头像、开关、滑块与进度条、色块、勾选标记、计数角标、状态点与播放按钮。
 - 分段控件与阶段页签的选中块滑动切换。弹层从触发侧移入并淡入，按 Esc 或点击弹层以外的位置关闭。动效用 `ui/motion.rs`，同一列表里的多个元素用 `element_tween`。
 
 ## 还原界面的方法

@@ -503,7 +503,7 @@ impl Canvas {
                                 .ml(px(-4.))
                                 .bg(color)
                                 .text_color(p.inverse)
-                                .rounded_full()
+                                .rounded(px(6.))
                                 .max_w(px(160.))
                                 .px(px(8.))
                                 .py(px(2.))

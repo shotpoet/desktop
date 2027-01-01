@@ -173,7 +173,7 @@ impl StoryboardStage {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded_full()
+                                .rounded(px(5.))
                                 .bg(p.tertiary)
                                 .cursor_pointer()
                                 .opacity(0.)
@@ -461,7 +461,7 @@ impl StoryboardStage {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded_full()
+                        .rounded(px(5.))
                         .bg(p.tertiary)
                         .shadow(vec![BoxShadow {
                             color: p.surface.into(),
@@ -581,7 +581,7 @@ impl StoryboardStage {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded_full()
+                        .rounded(px(if width < 24. { 5. } else { 8. }))
                         .bg(p.tertiary)
                         .cursor_pointer()
                         .tip(tip, p)

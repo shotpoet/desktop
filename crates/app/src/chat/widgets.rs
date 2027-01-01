@@ -280,7 +280,7 @@ pub fn skill_menu(
     )
 }
 
-/// 技能胶囊：高 24、强调色淡底，图标后接技能名称
+/// 技能标签：高 24、强调色淡底，图标后接技能名称
 pub fn skill_chip(name: impl Into<SharedString>, p: Palette) -> Div {
     div()
         .h(px(24.))
@@ -288,7 +288,7 @@ pub fn skill_chip(name: impl Into<SharedString>, p: Palette) -> Div {
         .h_flex()
         .items_center()
         .gap(px(4.))
-        .rounded_full()
+        .rounded(px(8.))
         .bg(alpha(p.accent, 0.08))
         .pl(px(6.))
         .pr(px(8.))

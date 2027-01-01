@@ -116,14 +116,14 @@ pub fn table_empty(text: impl Into<SharedString>, p: Palette) -> Div {
     div().h(px(48.)).w_full().flex().items_center().justify_center().t_caption().text_color(p.disabled).child(text.into())
 }
 
-/// 表格中的状态标签：高 20、左右 6、全圆角
+/// 表格中的状态标签：高 20、左右 6、圆角 6
 pub fn status_pill(text: impl Into<SharedString>, p: Palette) -> Div {
     div()
         .h(px(20.))
         .px(px(6.))
         .flex()
         .items_center()
-        .rounded_full()
+        .rounded(px(6.))
         .bg(p.alpha2)
         .t_caption()
         .text_color(p.primary)

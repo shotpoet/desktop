@@ -841,7 +841,7 @@ impl EditingStage {
             .flex()
             .items_center()
             .justify_center()
-            .rounded_full()
+            .rounded(px(6.))
             .when(inside, |button| button.cursor_pointer().hover(move |style| style.bg(p.surface_hover)))
             .when(!inside, |button| button.opacity(0.4))
             .child(diamond_outline(color, p.surface_hover, existing))

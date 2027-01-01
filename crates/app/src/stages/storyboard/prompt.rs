@@ -1,4 +1,4 @@
-//! 段落的 Prompt 面板：提示词编辑器（资产引用为行内的胶囊）、撤销与重做、放大编辑、字数与参考主体
+//! 段落的 Prompt 面板：提示词编辑器（资产引用为行内的标签）、撤销与重做、放大编辑、字数与参考主体
 
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::input::{InlineToken, InlineTokenContext, InputContent, InputEvent, Textarea, TextareaState};
@@ -45,7 +45,7 @@ pub struct Mention {
     pub query: String,
 }
 
-/// 提示词转为编辑器内容：`@[资产标识]` 换成资产引用的行内胶囊，文字是资产名称
+/// 提示词转为编辑器内容：`@[资产标识]` 换成资产引用的行内标签，文字是资产名称
 pub fn prompt_content(prompt: &str, assets: &[Asset]) -> InputContent {
     let mut text = String::new();
     let mut tokens: Vec<(std::ops::Range<usize>, InlineToken)> = Vec::new();
@@ -77,7 +77,7 @@ pub fn prompt_content(prompt: &str, assets: &[Asset]) -> InputContent {
     content
 }
 
-/// 编辑器内容写回提示词：胶囊换成 `@[资产标识]`
+/// 编辑器内容写回提示词：标签换成 `@[资产标识]`
 pub fn serialize_prompt(content: &InputContent) -> String {
     let text = content.text().to_string();
     let mut out = String::new();
@@ -96,7 +96,7 @@ pub fn serialize_prompt(content: &InputContent) -> String {
     out
 }
 
-/// 资产引用的胶囊：16 的缩略图（圆角 4、1px `background` 描边）与 `accent` 8% 底的资产名；资产已删除时为 `text.tertiary` 的说明
+/// 资产引用的标签：16 的缩略图（圆角 4、1px `background` 描边）与 `accent` 8% 底的资产名；资产已删除时为 `text.tertiary` 的说明
 type ChipAsset = (String, String, String, Option<ImageSource>);
 
 fn chip(found: Option<&ChipAsset>, label: SharedString, selected: bool, height: Pixels, p: Palette) -> AnyElement {
@@ -140,7 +140,7 @@ fn chip(found: Option<&ChipAsset>, label: SharedString, selected: bool, height: 
                 .px(px(4.))
                 .flex()
                 .items_center()
-                .rounded(px(8.))
+                .rounded(px(5.))
                 .t_caption()
                 .whitespace_nowrap()
                 .when(found.is_some(), |el| el.bg(alpha(p.accent, 0.08)).text_color(p.accent))
@@ -209,7 +209,7 @@ fn text_units(text: &str) -> Vec<(String, bool)> {
 }
 
 /// 放大编辑弹窗的文档式显示：小标题 16/24 粗体，上方 24（第一行除外）、下方 8；空行保留 20 的行高，小标题之后的空行收为 8；
-/// 引号中的台词为粗斜体；风格小节连同小标题整节为次要文字色；资产引用为胶囊
+/// 引号中的台词为粗斜体；风格小节连同小标题整节为次要文字色；资产引用为标签
 fn doc_view(prompt: &str, table: &[ChipAsset], placeholder: String, p: Palette) -> AnyElement {
     let lines: Vec<&str> = prompt.split('\n').collect();
 
@@ -448,7 +448,7 @@ impl SegmentBlock {
         }
     }
 
-    /// 选中资产：把 `@` 与筛选文字换成资产引用的胶囊，其后补一个空格
+    /// 选中资产：把 `@` 与筛选文字换成资产引用的标签，其后补一个空格
     fn insert_mention(&mut self, asset: &Asset, window: &mut Window, cx: &mut Context<Self>) {
         let Some(mention) = self.prompt.mention.take() else { return };
         let editor = if mention.dialog { self.prompt.dialog.clone() } else { self.prompt.editor.clone() };
@@ -1225,7 +1225,7 @@ impl SegmentBlock {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded_full()
+                                .rounded(px(5.))
                                 .bg(p.tertiary)
                                 .cursor_pointer()
                                 .opacity(0.)

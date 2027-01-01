@@ -138,7 +138,7 @@ fn clip_row(store: &AppStore, clip: &Clip, p: Palette) -> Div {
             row.child(
                 div()
                     .flex_none()
-                    .rounded_full()
+                    .rounded(px(5.))
                     .px_2()
                     .bg(p.surface_hover)
                     .t_caption()

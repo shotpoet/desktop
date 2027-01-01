@@ -132,7 +132,7 @@ impl Render for Toasts {
                     .h_flex()
                     .items_center()
                     .gap(px(8.))
-                    .rounded(px(20.))
+                    .rounded(px(12.))
                     .bg(p.surface)
                     .shadow(p.popover())
                     .t_body()

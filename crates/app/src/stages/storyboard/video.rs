@@ -168,7 +168,7 @@ impl SegmentBlock {
                                     .h_flex()
                                     .items_center()
                                     .gap(px(4.))
-                                    .rounded_full()
+                                    .rounded(px(8.))
                                     .bg(p.overlay_image)
                                     .t_caption()
                                     .text_color(p.on_image)
