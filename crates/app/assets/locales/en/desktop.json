@@ -429,6 +429,37 @@
         "plain": "neutral white light.",
         "rim": " Add a rim light from behind that outlines the subject."
       }
+    },
+    "writing": {
+      "placeholder": "Write something",
+      "body": "Body",
+      "title": "Title",
+      "heading": "Heading",
+      "quote": "Quote",
+      "bold": "Bold",
+      "italic": "Italic",
+      "rule": "Divider",
+      "expand": "Expand",
+      "collapse": "Collapse",
+      "saving": "Saving to canvas",
+      "saved": "Saved to canvas",
+      "tooLong": "Keep the text within 32,000 characters to save it",
+      "savePreset": "Save as preset prompt",
+      "continue": {
+        "character": "Continue to character image",
+        "scene": "Continue to scene image",
+        "prop": "Continue to prop image"
+      },
+      "make": {
+        "character": "Character image",
+        "scene": "Scene image",
+        "prop": "Prop image"
+      },
+      "brief": {
+        "character": "Character sheet with front, side and back views at the same height and under the same light, on a white background.",
+        "scene": "Scene concept image showing the whole space, with no people.",
+        "prop": "Prop sheet with a single object shown in full, on a white background."
+      }
     }
   },
   "guide": {

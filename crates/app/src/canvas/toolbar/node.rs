@@ -175,6 +175,9 @@ impl Canvas {
         if self.renaming_node(node) || self.in_run(key(node)) || card.w < 52. {
             return None;
         }
+        if let Some(bar) = self.writing_bar(card, window, cx) {
+            return Some(bar);
+        }
         let groups = self.node_buttons(node, cx);
         if groups.is_empty() {
             return None;

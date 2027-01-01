@@ -123,7 +123,7 @@ impl Toolbar {
     }
 }
 
-fn between(n: f32, min: f32, max: f32) -> f32 {
+pub(super) fn between(n: f32, min: f32, max: f32) -> f32 {
     n.min(max).max(min).round()
 }
 

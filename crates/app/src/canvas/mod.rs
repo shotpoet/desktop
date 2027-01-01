@@ -732,7 +732,9 @@ impl Render for Canvas {
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| this.move_tools(e, cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.release_tools(cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.release_tools(cx)));
+        self.arrange_writing(cx);
         let selection_tools = self.selection_tools(window, cx).or_else(|| self.node_bar(window, cx));
+        let make_bar = self.make_bar(window, cx);
         let maker = self.maker_view(window, cx);
         let mut controls_visible = false;
         if self.board.is_empty() || (self.failed && self.nodes.is_empty()) {
@@ -775,6 +777,7 @@ impl Render for Canvas {
                 .children(self.map_view(p, cx))
                 .children(maker)
                 .children(selection_tools)
+                .children(make_bar)
                 .children(self.tidied_bar(p, cx))
                 .children(comments)
                 .children(self.control_popup(window, cx));
@@ -975,6 +978,7 @@ impl Render for Canvas {
             .children(self.director_progress(cx))
             .children(gallery)
             .children(self.transfer_dialog(window, cx))
+            .children(self.writing_sheet(window, cx))
             .children(self.preset_view(window, cx))
             .children(self.maker_dialog())
             .children(self.public_share_view(cx))

@@ -18,7 +18,10 @@ use super::{MEDIUM, PageScale};
 use crate::theme::{Palette, ThemeExt};
 use crate::ui::icon;
 
+mod manuscript;
 mod review;
+
+pub(crate) use manuscript::{Look, spoken};
 
 /// 编辑器向外发出的事件
 pub enum EditorEvent {
@@ -50,6 +53,7 @@ pub fn bind_keys(cx: &mut App) {
 pub struct Editor {
     pub model: Model,
     pub(super) scale: PageScale,
+    look: Look,
     focus: FocusHandle,
     pub editable: bool,
     /// 预览历史版本时只读，不能进入编辑
@@ -85,6 +89,7 @@ impl Editor {
         Self {
             model: Model::new(super::doc::Doc::empty()),
             scale: PageScale::NORMAL,
+            look: Look::Page,
             focus,
             editable: false,
             locked: false,
@@ -533,16 +538,17 @@ impl Editor {
                 }
                 "b" if !shift && !alt => return self.format(|m| m.toggle_mark(BOLD), cx),
                 "i" if !shift && !alt => return self.format(|m| m.toggle_mark(ITALIC), cx),
+                "1" | "2" | "3" if alt => {
+                    let level = key.parse::<u8>().unwrap_or(1);
+                    return self.format(move |m| m.toggle_heading(level), cx);
+                }
+                "b" if shift => return self.format(|m| m.toggle_quote(), cx),
+                _ if self.look != Look::Page => {}
                 "e" if !shift && !alt => return self.format(|m| m.toggle_mark(CODE), cx),
                 "s" if shift => return self.format(|m| m.toggle_mark(STRIKE), cx),
                 "x" if shift => return self.format(|m| m.toggle_mark(STRIKE), cx),
                 "8" if shift => return self.format(|m| m.toggle_list(false), cx),
                 "7" if shift => return self.format(|m| m.toggle_list(true), cx),
-                "b" if shift => return self.format(|m| m.toggle_quote(), cx),
-                "1" | "2" | "3" if alt => {
-                    let level = key.parse::<u8>().unwrap_or(1);
-                    return self.format(move |m| m.toggle_heading(level), cx);
-                }
                 _ => {}
             }
         }
@@ -675,6 +681,7 @@ impl Editor {
         let own: Option<String> = item.metadata().and_then(|meta| serde_json::from_str::<String>(meta).ok());
 
         match own {
+            own if self.look != Look::Page => self.model.insert_lines(&own.unwrap_or(text)),
             Some(markdown) if self.same_text(&markdown, &text) => self.model.insert_markdown(&markdown),
             _ if looks_like_markdown(&text) && !matches!(self.model.doc.blocks[self.model.head.block].kind, Kind::Code(_)) => {
                 self.model.insert_markdown(&text)
@@ -733,13 +740,15 @@ impl Editor {
             let selected = selection.as_ref().is_some_and(|range| range.contains(&at));
             let mark = self.marks.iter().find(|mark| mark.range.contains(&Pos { block: index, off: at }));
             let mut font = default_font.clone();
-            font.weight = if ch.s.marks & BOLD != 0 { FontWeight(600.) } else { base.weight };
+            font.weight = if ch.s.marks & BOLD != 0 { FontWeight(base.weight.0.max(600.)) } else { base.weight };
 
             if ch.s.marks & ITALIC != 0 {
                 font.style = FontStyle::Italic;
             }
             if base.mono || ch.s.marks & CODE != 0 {
                 font.family = MONO.into();
+            } else if base.serif {
+                font.family = crate::theme::SERIF.into();
             }
 
             let run = TextRun {
@@ -785,7 +794,11 @@ impl Editor {
             && !block.quote;
 
         let styled = if placeholder {
-            let color = if self.editable { p.disabled } else { p.primary };
+            let color = match (self.look, self.editable) {
+                (Look::Page, true) => p.disabled,
+                (Look::Page, false) => p.primary,
+                _ => p.tertiary,
+            };
             let mut font = window.text_style().font();
             font.weight = base.weight;
             let text: SharedString = self.placeholder.clone().into();
@@ -806,23 +819,29 @@ impl Editor {
             layouts[index] = Some(styled.layout().clone());
         }
 
-        div().w_full().min_h(self.scale.px(base.line)).child(styled).into_any_element()
+        div()
+            .w_full()
+            .min_h(self.scale.px(base.line))
+            .when(placeholder && self.look != Look::Page, |d| d.pl(self.scale.px(manuscript::LEAD)))
+            .child(styled)
+            .into_any_element()
     }
 
     fn block_style(&self, block: &Block, p: &Palette) -> TextStyleBase {
         let color = if block.quote { p.secondary } else { p.primary };
 
         match &block.kind {
-            Kind::Heading(1) => TextStyleBase { size: 22., line: 28., weight: MEDIUM, color, mono: false },
-            Kind::Heading(2) => TextStyleBase { size: 16., line: 24., weight: MEDIUM, color, mono: false },
-            Kind::Heading(_) => TextStyleBase { size: 14., line: 20., weight: MEDIUM, color, mono: false },
-            Kind::Code(_) => TextStyleBase { size: 13., line: 20., weight: FontWeight::NORMAL, color: p.primary, mono: true },
+            Kind::Heading(1) => TextStyleBase { size: 22., line: 28., weight: MEDIUM, color, mono: false, serif: false },
+            Kind::Heading(2) => TextStyleBase { size: 16., line: 24., weight: MEDIUM, color, mono: false, serif: false },
+            Kind::Heading(_) => TextStyleBase { size: 14., line: 20., weight: MEDIUM, color, mono: false, serif: false },
+            Kind::Code(_) => TextStyleBase { size: 13., line: 20., weight: FontWeight::NORMAL, color: p.primary, mono: true, serif: false },
             Kind::Cell(cell) => TextStyleBase {
                 size: 14.,
                 line: 20.,
                 weight: if cell.header { MEDIUM } else { FontWeight::NORMAL },
                 color: p.primary,
                 mono: false,
+                serif: false,
             },
             _ => {
                 let done = matches!(block.item, Some(Item { kind: ListKind::Task(true), .. }));
@@ -832,6 +851,7 @@ impl Editor {
                     weight: FontWeight::NORMAL,
                     color: if done { p.tertiary } else { color },
                     mono: false,
+                    serif: false,
                 }
             }
         }
@@ -1024,6 +1044,7 @@ struct TextStyleBase {
     weight: FontWeight,
     color: Rgba,
     mono: bool,
+    serif: bool,
 }
 
 fn same_run(a: &TextRun, b: &TextRun) -> bool {
@@ -1116,6 +1137,11 @@ impl Render for Editor {
 
         while index < count {
             let block = &self.model.doc.blocks[index];
+            if self.look != Look::Page {
+                column = column.child(self.line_view(index, window, &p));
+                index += 1;
+                continue;
+            }
             let (unit, next) = if let Kind::Cell(cell) = block.kind {
                 let mut end = index;
                 while end < count && matches!(self.model.doc.blocks[end].kind, Kind::Cell(c) if c.table == cell.table) {
@@ -1157,11 +1183,19 @@ impl Render for Editor {
         let caret_on = self.editable && self.caret_on && collapsed;
         let editable = self.editable;
         let focus = self.focus.clone();
-        let caret_color: Hsla = p.primary.into();
+        let lined = self.look != Look::Page;
+        let caret_color: Hsla = if lined { p.accent } else { p.primary }.into();
+        let caret_width = if lined { px(2.) } else { scale.px(1.5) };
+        let lead = if lined && count == 1 && self.model.doc.blocks[0].is_empty() && matches!(self.model.doc.blocks[0].kind, Kind::Paragraph)
+        {
+            scale.px(manuscript::LEAD)
+        } else {
+            px(0.)
+        };
         let head_byte = Self::char_to_byte(&self.model.doc.blocks[head.block.min(count - 1)], head.off);
         let first_byte = Self::char_to_byte(&self.model.doc.blocks[first.block.min(count - 1)], first.off);
         let last_byte = Self::char_to_byte(&self.model.doc.blocks[last.block.min(count - 1)], last.off);
-        let editing_top = px(64.);
+        let editing_top = px(if lined { 8. } else { 64. });
 
         let overlay = canvas(
             move |bounds, _, _| bounds,
@@ -1177,7 +1211,8 @@ impl Render for Editor {
 
                 if let Some((point, line)) = rect_of(head.block, head_byte) {
                     if caret_on {
-                        window.paint_quad(fill(Bounds { origin: point, size: size(scale.px(1.5), line) }, caret_color));
+                        let origin = Point { x: point.x - lead, y: point.y };
+                        window.paint_quad(fill(Bounds { origin, size: size(caret_width, line) }, caret_color));
                     }
 
                     let locate = center.replace(false);
@@ -1278,7 +1313,7 @@ impl Render for Editor {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                if this.keep.get().contains(&event.position) {
+                if this.look != Look::Page || this.keep.get().contains(&event.position) {
                     // 工具栏与「问 Agent」按钮上的点击不算文档之外
                 } else if this.editable {
                     cx.emit(EditorEvent::Finish);

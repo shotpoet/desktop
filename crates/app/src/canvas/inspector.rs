@@ -48,6 +48,7 @@ pub(super) mod sources;
 mod stale;
 pub(super) mod stills;
 pub(super) mod wiring;
+mod writing;
 pub(super) use launch::{Bypass, Launch};
 pub(super) use motion::Source as MotionSource;
 
@@ -76,6 +77,11 @@ pub(super) struct Inspector {
     retry_limit: Option<(std::time::Instant, Duration)>,
     failures: u8,
     pub(super) menu: Option<(Bounds<Pixels>, Entity<MenuView>, Subscription)>,
+    /// 当前菜单的位置，未指定时在按钮下方右对齐
+    menu_place: Option<Place>,
+    make: writing::Make,
+    /// 本次打开期间手写过的文本节点，内容为空时显示占位文字
+    handwritten: HashSet<String>,
     held: Vec<Edit>,
     pub(super) pending_wire: Option<(EntityId, Vec<Value>, Value)>,
     authors: HashMap<String, Option<String>>,
@@ -124,6 +130,7 @@ struct Edit {
     portrait: Option<String>,
     // 在代码成片面板中编辑
     motion: bool,
+    writing: Option<writing::Writing>,
 }
 
 pub(super) fn fields(node: &Value) -> Value {
@@ -332,6 +339,7 @@ impl Canvas {
             || self.inspector.voices.is_some()
             || self.inspector.active.as_ref().is_some_and(|edit| {
                 edit.editor.read(cx).focus_handle(cx).is_focused(window)
+                    || edit.writing.as_ref().is_some_and(|writing| writing.focused(window, cx))
                     || edit.name.read(cx).focus_handle(cx).is_focused(window)
                     || edit.audio_input.read(cx).focus_handle(cx).is_focused(window)
             })
@@ -596,6 +604,7 @@ impl Canvas {
             expansion_models: HashMap::new(),
             portrait: None,
             motion: false,
+            writing: None,
         });
         if kind == "script" {
             self.prefill_story(node, window, cx);

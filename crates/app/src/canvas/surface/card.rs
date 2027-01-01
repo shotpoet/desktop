@@ -233,7 +233,7 @@ impl Canvas {
             None if self.cutter.touches(id) => p.accent,
             None => p.border,
         };
-        let thick = target.is_none() && (selected || marked) && border == p.accent;
+        let thick = target.is_none() && (selected || marked) && border == p.accent && !self.writing_node(node);
         // 描边覆盖在画面之上，粗细变化不影响内容位置
         let edge = div()
             .absolute()

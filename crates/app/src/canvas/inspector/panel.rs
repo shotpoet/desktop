@@ -251,13 +251,14 @@ impl Canvas {
         self.inspector.menu.as_ref().map(|(bounds, view, _)| {
             let target = cx.entity().downgrade();
             let id = view.entity_id();
-            menu::show(window, cx, view, *bounds, Place::new(Side::Below, Align::End, 4.).menu(), move |window, cx| {
+            let place = self.inspector.menu_place.unwrap_or(Place::new(Side::Below, Align::End, 4.).menu());
+            menu::show(window, cx, view, *bounds, place, move |window, cx| {
                 let _ = target.update(cx, |this, cx| {
                     if !this.inspector.menu.as_ref().is_some_and(|(_, open, _)| open.entity_id() == id) {
                         return;
                     }
                     this.inspector.menu = None;
-                    this.focus.focus(window, cx);
+                    this.refocus(window, cx);
                     cx.notify();
                 });
             })

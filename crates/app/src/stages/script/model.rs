@@ -25,6 +25,8 @@ pub struct Model {
     pub head: Pos,
     /// 光标处下一个输入使用的样式：切换格式但没有选区时记下
     pub pending: Option<u8>,
+    /// 一行对应一个块：没有列表、代码块与段内换行
+    pub lined: bool,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
     last: (Step, Instant),
@@ -39,6 +41,7 @@ impl Model {
             anchor: Pos::default(),
             head: Pos::default(),
             pending: None,
+            lined: false,
             undo: Vec::new(),
             redo: Vec::new(),
             last: (Step::Other, Instant::now()),
@@ -121,7 +124,7 @@ impl Model {
             blocks.push(block);
         }
 
-        self.doc.range_markdown(&blocks)
+        if self.lined { super::lines::lines(&blocks) } else { self.doc.range_markdown(&blocks) }
     }
 
     // ---------- 撤销 ----------
@@ -245,6 +248,7 @@ impl Model {
 
         self.checkpoint(Step::Typing);
         self.delete_selection();
+        self.leave_rule();
 
         let mut first = true;
         let cell = self.doc.blocks[self.head.block].is_cell();
@@ -273,6 +277,65 @@ impl Model {
         if let (Some(c), None) = (chars.next(), chars.next()) {
             self.input_rules(c);
         }
+    }
+
+    /// 光标在分割线上时移到下一个段落
+    fn leave_rule(&mut self) {
+        let index = self.head.block;
+        if matches!(self.doc.blocks[index].kind, Kind::Rule) {
+            self.doc.blocks.insert(index + 1, Block::paragraph());
+            self.set_caret(Pos { block: index + 1, off: 0 });
+        }
+    }
+
+    /// 在光标处插入画布文本：首行与末行并入光标两侧的文字
+    pub fn insert_lines(&mut self, text: &str) {
+        self.checkpoint(Step::Other);
+        self.delete_selection();
+        self.leave_rule();
+
+        let mut incoming = Doc::from_lines(&text.replace("\r\n", "\n").replace('\r', "\n")).blocks.into_iter();
+        let Some(first) = incoming.next() else { return };
+        let mut at = self.head.block;
+        let tail = self.doc.blocks[at].text.split_off(self.head.off);
+
+        if matches!(first.kind, Kind::Paragraph) && !first.quote {
+            self.doc.blocks[at].text.extend(first.text);
+        } else if self.doc.blocks[at].is_empty() {
+            self.doc.blocks[at] = first;
+        } else {
+            at += 1;
+            self.doc.blocks.insert(at, first);
+        }
+        for block in incoming {
+            at += 1;
+            self.doc.blocks.insert(at, block);
+        }
+        if matches!(self.doc.blocks[at].kind, Kind::Rule) {
+            at += 1;
+            self.doc.blocks.insert(at, Block::paragraph());
+        }
+
+        let off = self.doc.blocks[at].len();
+        self.doc.blocks[at].text.extend(tail);
+        self.set_caret(Pos { block: at, off });
+    }
+
+    /// 在光标所在行之后插入分割线，光标移到分割线之后
+    pub fn insert_rule(&mut self) {
+        self.checkpoint(Step::Other);
+        let mut at = self.head.block;
+
+        if self.doc.blocks[at].is_empty() && !matches!(self.doc.blocks[at].kind, Kind::Rule) {
+            self.doc.blocks[at] = Block::new(Kind::Rule);
+        } else {
+            at += 1;
+            self.doc.blocks.insert(at, Block::new(Kind::Rule));
+        }
+        if at + 1 == self.doc.blocks.len() {
+            self.doc.blocks.push(Block::paragraph());
+        }
+        self.set_caret(Pos { block: at + 1, off: 0 });
     }
 
     /// 把粘贴的纯文本按行拆成块插入
@@ -338,6 +401,9 @@ impl Model {
     }
 
     pub fn shift_enter(&mut self) {
+        if self.lined {
+            return self.enter();
+        }
         self.checkpoint(Step::Other);
         self.delete_selection();
         self.insert_chars("\n");
@@ -724,7 +790,7 @@ impl Model {
                     .map(|number| Rule::List(ListKind::Ordered, number))
             };
 
-            if let Some(rule) = kind
+            if let Some(rule) = kind.filter(|rule| !self.lined || matches!(rule, Rule::Heading(1..=3) | Rule::Quote))
                 && before.len() == pos.off
                 && block.text[..pos.off].iter().all(|ch| ch.s == Style::default())
             {
@@ -742,6 +808,9 @@ impl Model {
         }
 
         for (delimiter, bit) in [("**", BOLD), ("~~", STRIKE), ("`", CODE), ("*", ITALIC), ("_", ITALIC)] {
+            if self.lined && !delimiter.starts_with('*') {
+                continue;
+            }
             if before.ends_with(delimiter) && delimiter.starts_with(typed) && self.inline_rule(delimiter, bit) {
                 return;
             }

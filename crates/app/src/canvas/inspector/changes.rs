@@ -390,7 +390,10 @@ impl Edit {
     }
 
     pub(super) fn composing(&self, cx: &App) -> bool {
-        self.name.read(cx).is_composing() || self.editor.read(cx).is_composing() || self.audio_input.read(cx).is_composing()
+        self.name.read(cx).is_composing()
+            || self.editor.read(cx).is_composing()
+            || self.audio_input.read(cx).is_composing()
+            || self.writing.as_ref().is_some_and(|writing| writing.composing(cx))
     }
 
     pub(super) fn combine(kind: &str, old: &mut Value, mine: &mut Value, remote: &Value, theirs: bool, models: &[Model]) -> bool {

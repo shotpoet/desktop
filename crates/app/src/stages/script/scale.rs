@@ -8,6 +8,10 @@ pub(super) struct PageScale(f32);
 impl PageScale {
     pub(super) const NORMAL: Self = Self(1.);
 
+    pub(super) fn of(factor: f32) -> Self {
+        Self(factor)
+    }
+
     pub(super) fn px(self, value: f32) -> Pixels {
         px(value * self.0)
     }

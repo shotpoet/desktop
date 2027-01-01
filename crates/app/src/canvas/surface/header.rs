@@ -25,6 +25,9 @@ impl Canvas {
         if self.renaming_node(node) {
             return HEAD;
         }
+        if self.writing_node(node) {
+            return 0.;
+        }
         let min_width = if self.auto && node["kind"] == "generation" && !self.read_only { 120. } else { 52. };
         let height = HEAD * self.node_ui_scale();
         if self.scale <= 0.14

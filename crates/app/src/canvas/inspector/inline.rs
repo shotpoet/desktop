@@ -8,11 +8,11 @@ use gpui_kit::component::input::RopeExt as _;
 const MAX_TEXT: usize = 32_000;
 
 #[derive(IntoElement)]
-struct SelectedText(Div);
+struct SelectedText(Div, Option<ScrollHandle>);
 
 impl RenderOnce for SelectedText {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let scroll = window.use_keyed_state("text-scroll", cx, |_, _| ScrollHandle::new()).read(cx).clone();
+        let scroll = self.1.unwrap_or_else(|| window.use_keyed_state("text-scroll", cx, |_, _| ScrollHandle::new()).read(cx).clone());
         let before = std::cell::Cell::new(scroll.offset());
         self.0.id("node-text").overflow_y_scroll().track_scroll(&scroll).on_scroll(move |event, _, cx| {
             let now = scroll.offset();
@@ -132,20 +132,20 @@ impl Canvas {
         let Some(edit) = self.inspector.active.as_ref().filter(|e| e.matches(node)) else { return };
         self.inspector.inline = Some(edit.editor.entity_id());
         self.inspector.timer = None;
-        edit.editor.update(cx, |state, cx| {
-            let end = state.text().offset_to_position(state.text().len());
-            state.set_cursor_position(end, window, cx);
-        });
-        let before = (self.camera, self.scale);
+        if edit.kind == "text" {
+            self.begin_writing(window, cx);
+        } else {
+            edit.editor.update(cx, |state, cx| {
+                let end = state.text().offset_to_position(state.text().len());
+                state.set_cursor_position(end, window, cx);
+            });
+        }
         let rect = self.boxes[layout::key(node)];
         let (w, h) = self.visible_size();
         if self.scale < 0.7 || rect.w * self.scale > w - 94. || rect.h * self.scale > h - 98. {
-            self.fit(true);
-        } else {
-            self.bring_into_view();
-        }
-        if before != (self.camera, self.scale) {
-            self.viewport_changed(cx);
+            self.show(true, cx);
+        } else if let Some(camera) = self.selection_camera() {
+            self.glide_to((camera, self.scale), cx);
         }
         cx.notify();
     }
@@ -154,6 +154,7 @@ impl Canvas {
         let Some(id) = self.inspector.inline.take() else { return };
         cx.notify();
         let Some(edit) = self.inspector.active.as_mut().filter(|edit| edit.editor.entity_id() == id) else { return };
+        edit.writing = None;
         if self.read_only || self.denied {
             return;
         }
@@ -175,7 +176,8 @@ impl Canvas {
         {
             let mut edit = self.inspector.active.take().unwrap();
             edit.capture_text(cx);
-            let focused = edit.editor.read(cx).focus_handle(cx).is_focused(window);
+            let focused = edit.editor.read(cx).focus_handle(cx).is_focused(window)
+                || edit.writing.take().is_some_and(|writing| writing.focused(window, cx));
             let audio = edit.audio_input.read(cx).focus_handle(cx).is_focused(window);
             if focused && edit.value["draft"]["prompt"].is_array() {
                 let content = edit.editor.read(cx).content();
@@ -219,7 +221,10 @@ impl Canvas {
                 || !self.boxes.contains_key(&edit.key)
                 || !self.node(&edit.key).is_some_and(|n| edit.matches(n))
         }) {
-            if active.is_some_and(|edit| edit.editor.read(cx).focus_handle(cx).is_focused(window)) {
+            if active.is_some_and(|edit| {
+                edit.editor.read(cx).focus_handle(cx).is_focused(window)
+                    || edit.writing.as_ref().is_some_and(|writing| writing.focused(window, cx))
+            }) {
                 self.focus.focus(window, cx);
             }
             self.finish_inline(window, cx);
@@ -369,9 +374,12 @@ impl Canvas {
     ) -> AnyElement {
         let active = self.inspector.active.as_ref().filter(|edit| edit.matches(node));
         let factor = self.text_scale();
-        let pad = 16. * factor;
+        let pad = 20. * factor;
         let font = px((14. * factor).max(4.));
         let line = px((20. * factor).max(6.));
+        if let Some(label) = self.work_label(node).filter(|_| node["kind"] == "text") {
+            return self.writing_pending(t(label), (w, h), p, cx);
+        }
         if let Some(label) = self.work_label(node) {
             return div()
                 .size_full()
@@ -383,7 +391,10 @@ impl Canvas {
                 .child(t(label))
                 .into_any_element();
         }
-        if let Some(edit) = active.filter(|edit| self.inspector.inline == Some(edit.editor.entity_id())) {
+        if let Some((body, scroll)) = active.and_then(|edit| edit.writing.as_ref()).and_then(|writing| writing.face(pad, cx)) {
+            return div().size_full().child(SelectedText(div().size_full().child(body), Some(scroll.clone()))).into_any_element();
+        }
+        if let Some(edit) = active.filter(|edit| edit.writing.is_none() && self.inspector.inline == Some(edit.editor.entity_id())) {
             let label = if self.script_video(node) {
                 "canvas.script.notes"
             } else if edit.kind == "script" {
@@ -438,13 +449,24 @@ impl Canvas {
         } else {
             layout::prompt(node)
         };
+        if text.trim().is_empty() && node["kind"] == "text" && self.inspector.handwritten.contains(layout::key(node)) {
+            let placeholder = t("desktop.canvas.writing.placeholder");
+            return div()
+                .size_full()
+                .p(px(pad))
+                .text_size(font)
+                .line_height(line)
+                .text_color(p.tertiary)
+                .child(placeholder)
+                .into_any_element();
+        }
         if text.trim().is_empty() {
             let note = self.script_video(node).then(|| t("canvas.script.notesEmpty"));
             return self.blank_face(node, String::new(), note, (w, h), p, cx);
         }
         let body = div().size_full().p(px(pad));
         if selected {
-            SelectedText(body.child(prose(&text, factor, None, p))).into_any_element()
+            SelectedText(body.child(prose(&text, factor, None, p)), None).into_any_element()
         } else {
             let rows = ((h - 2. * pad) / f32::from(line)).floor().max(1.) as usize;
             body.overflow_hidden().child(prose(&text, factor, Some(rows), p)).into_any_element()

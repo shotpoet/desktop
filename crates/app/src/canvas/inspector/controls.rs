@@ -192,9 +192,10 @@ impl Canvas {
                 return;
             }
             this.inspector.menu = None;
-            this.focus.focus(window, cx);
+            this.refocus(window, cx);
             cx.notify();
         });
+        self.inspector.menu_place = None;
         self.inspector.menu = Some((at, menu, sub));
         cx.notify();
     }

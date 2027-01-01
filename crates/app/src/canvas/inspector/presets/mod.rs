@@ -185,6 +185,17 @@ impl Session {
 }
 
 impl Canvas {
+    /// 把选中文本节点的正文存为预设提示词
+    pub(in crate::canvas) fn save_text_preset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(edit) = self.inspector.active.as_ref() else { return };
+        let session = Session::new(self, edit.editor.clone(), false, Stage::List, cx);
+        if session.scope.is_none() {
+            return;
+        }
+        self.inspector.presets.session = Some(session);
+        self.preset_form(None, false, window, cx);
+    }
+
     fn preset_input(&self, cx: &App) -> Option<(Entity<TextareaState>, bool)> {
         if self.closing || self.denied || self.read_only || self.client(cx).workspace_gone() || self.cut.full() {
             return None;

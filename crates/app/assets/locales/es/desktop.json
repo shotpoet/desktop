@@ -429,6 +429,37 @@
         "plain": "luz blanca neutra.",
         "rim": " Añade un contraluz que perfile al sujeto."
       }
+    },
+    "writing": {
+      "placeholder": "Escribe el contenido",
+      "body": "Texto",
+      "title": "Título",
+      "heading": "Subtítulo",
+      "quote": "Cita",
+      "bold": "Negrita",
+      "italic": "Cursiva",
+      "rule": "Separador",
+      "expand": "Ampliar",
+      "collapse": "Contraer",
+      "saving": "Guardando en el lienzo",
+      "saved": "Guardado en el lienzo",
+      "tooLong": "Reduce el texto a 32 000 caracteres para guardarlo",
+      "savePreset": "Guardar como prompt",
+      "continue": {
+        "character": "Crear imagen de personaje",
+        "scene": "Crear imagen de escena",
+        "prop": "Crear imagen de utilería"
+      },
+      "make": {
+        "character": "Imagen de personaje",
+        "scene": "Imagen de escena",
+        "prop": "Imagen de utilería"
+      },
+      "brief": {
+        "character": "Hoja de personaje con vistas frontal, lateral y posterior, a la misma altura y con la misma luz, sobre fondo blanco.",
+        "scene": "Imagen de escena que muestra todo el espacio, sin personas.",
+        "prop": "Hoja de utilería con un solo objeto completo y detallado, sobre fondo blanco."
+      }
     }
   },
   "guide": {

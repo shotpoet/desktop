@@ -20,6 +20,7 @@ mod dialogue;
 mod doc;
 mod editor;
 mod export;
+mod lines;
 mod marks;
 mod model;
 mod notes;
@@ -29,8 +30,11 @@ mod screen;
 mod screenplay;
 mod storyboard;
 
-use editor::{Editor, EditorEvent};
+pub(crate) use doc::{BOLD, ITALIC};
+pub(crate) use editor::{Editor, EditorEvent, Look, bind_keys, spoken};
 pub(crate) use export::{append_screenplays, preview_body};
+pub(crate) use lines::inline;
+pub(crate) use model::Model;
 use scale::{Excerpt, PageScale};
 use screen::{Documents, Sheet};
 

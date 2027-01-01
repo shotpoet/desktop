@@ -1,6 +1,7 @@
 //! 文本节点的轻量排版：标题、小标题、引用、分割线、粗体与斜体
 
 use super::*;
+use crate::stages::script::{self, spoken};
 
 enum Block<'a> {
     Title(&'a str),
@@ -8,11 +9,6 @@ enum Block<'a> {
     Quote(Vec<&'a str>),
     Rule,
     Body(Vec<&'a str>),
-}
-
-/// 整行都在引号里的对白按引用显示
-fn spoken(line: &str) -> bool {
-    line.chars().count() <= 60 && matches!((line.chars().next(), line.chars().last()), (Some('“'), Some('”')) | (Some('「'), Some('」')))
 }
 
 fn blocks(text: &str) -> Vec<Block<'_>> {
@@ -44,31 +40,25 @@ fn blocks(text: &str) -> Vec<Block<'_>> {
 /// 去掉粗体与斜体标记，返回文字与各段样式
 fn inline(text: &str) -> (String, Vec<(std::ops::Range<usize>, HighlightStyle)>) {
     let mut out = String::with_capacity(text.len());
-    let mut marks = vec![];
-    let mut rest = text;
-    while let Some(at) = rest.find('*') {
-        let (before, tail) = rest.split_at(at);
-        out.push_str(before);
-        let mark = if tail.starts_with("**") { "**" } else { "*" };
-        let inner = &tail[mark.len()..];
-        let end = inner.find(mark).filter(|end| *end > 0 && !inner[..*end].contains('\n'));
-        let Some(end) = end else {
-            out.push_str(mark);
-            rest = inner;
-            continue;
-        };
+    let mut marks: Vec<(std::ops::Range<usize>, u8)> = vec![];
+    for (c, bits) in script::inline(text) {
         let start = out.len();
-        out.push_str(&inner[..end]);
-        let style = if mark == "**" {
-            HighlightStyle { font_weight: Some(FontWeight::SEMIBOLD), ..Default::default() }
-        } else {
-            HighlightStyle { font_style: Some(FontStyle::Italic), ..Default::default() }
-        };
-        marks.push((start..out.len(), style));
-        rest = &inner[end + mark.len()..];
+        out.push(c);
+        match marks.last_mut() {
+            Some((range, last)) if *last == bits && range.end == start => range.end = out.len(),
+            _ if bits != 0 => marks.push((start..out.len(), bits)),
+            _ => {}
+        }
     }
-    out.push_str(rest);
-    (out, marks)
+    let styles = marks.into_iter().map(|(range, bits)| {
+        let style = HighlightStyle {
+            font_weight: (bits & script::BOLD != 0).then_some(FontWeight::SEMIBOLD),
+            font_style: (bits & script::ITALIC != 0).then_some(FontStyle::Italic),
+            ..Default::default()
+        };
+        (range, style)
+    });
+    (out, styles.collect())
 }
 
 /// `factor` 为 1 时正文 14/20。正文超过 `rows` 行时省略
